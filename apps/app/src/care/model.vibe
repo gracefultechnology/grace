@@ -52,6 +52,7 @@ export type CarePlatformSnapshot = {
   readonly stationUrls: Readonly<Record<string, string>>
   readonly videos: Videos
   readonly clipsMeta: Readonly<Record<string, VideoClipInfo>>
+  readonly showLinks: Readonly<Record<string, string>>
   readonly savedDetails: SavedDetails
   readonly rides: Rides
   readonly rideDraft: RideBookingDraft | null

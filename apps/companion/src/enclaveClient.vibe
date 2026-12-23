@@ -57,6 +57,7 @@ import {
   EnclaveErrorBodySchema,
   EnclaveHealthResponseSchema,
   LegacyInviteLookupSchema,
+  SavedShowsDataSchema,
   SavedStationsDataSchema,
   readHouseholdParity,
 } from "./enclaveWireSchemas.ts"
@@ -112,6 +113,11 @@ export interface EnclaveSavedStation {
 export interface EnclaveStationsRecord {
   readonly revision: number
   readonly stations: readonly EnclaveSavedStation[]
+  readonly onTablet: readonly string[]
+}
+
+export interface EnclaveShowsRecord {
+  readonly shows: readonly { readonly id: string; readonly title: string; readonly url: string }[]
   readonly onTablet: readonly string[]
 }
 
@@ -512,6 +518,7 @@ export service EnclaveClient {
   syncNotifications(payload: EnclaveNotificationActionPayload | EnclaveCompanionSyncPayload): EnclaveAck!EnclaveRequestError
   registerPushToken(payload: EnclavePushTokenPayload): void!EnclaveRequestError
   syncMedia(payload: EnclaveMediaActionPayload): EnclaveMediaReceipt!EnclaveRequestError
+  fetchShows(): EnclaveShowsRecord!EnclaveRequestError
   fetchStations(): EnclaveStationsRecord!EnclaveRequestError
   saveStations(action: string, expectedRevision: number, stations: readonly EnclaveSavedStation[]): EnclaveStationsRecord!EnclaveRequestError
   fetchRides(): EnclaveServiceRecord<Rides>!EnclaveRequestError
@@ -609,6 +616,7 @@ export const COMPANION_ENCLAVE_ENDPOINTS = [
   { method: "POST", path: ROUTE_PATHS.documents },
   { method: "GET", path: ROUTE_PATHS.notifications },
   { method: "POST", path: ROUTE_PATHS.notifications },
+  { method: "GET", path: ROUTE_PATHS.media },
   { method: "POST", path: ROUTE_PATHS.media },
   { method: "GET", path: ROUTE_PATHS.stations },
   { method: "POST", path: ROUTE_PATHS.stations },
@@ -663,6 +671,7 @@ function refusingShape(reason: string): EnclaveClient.Shape {
     syncNotifications: () => reject(ROUTE_PATHS.notifications),
     registerPushToken: () => reject(ROUTE_PATHS.pushToken),
     syncMedia: () => reject(ROUTE_PATHS.media),
+    fetchShows: () => reject(ROUTE_PATHS.media),
     fetchStations: () => reject(ROUTE_PATHS.stations),
     saveStations: () => reject(ROUTE_PATHS.stations),
     fetchRides: () => reject(ROUTE_PATHS.rides),
@@ -1334,6 +1343,16 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
           }
           const direct = Schema.decodeUnknownOption(EnclaveMediaReceiptBody)(raw)
           return Option.isSome(direct) ? direct.value : { id: fallbackId, tabletReported: false }
+        },
+        effect fetchShows() {
+          const endpoint = ROUTE_PATHS.media
+          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+          const envelope = Schema.decodeUnknownOption(CompanionSyncResponseSchema)(try readJson(endpoint, response, "shows"))
+          const data = Option.isSome(envelope) ? Schema.decodeUnknownOption(SavedShowsDataSchema)(envelope.value.data) : Option.none()
+          if (Option.isNone(data)) {
+            throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected shows payload" })
+          }
+          return { shows: data.value.shows ?? [], onTablet: data.value.onTablet ?? [] }
         },
         effect fetchStations() {
           const endpoint = ROUTE_PATHS.stations

@@ -182,6 +182,7 @@ export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
       syncNotifications: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/companion/notifications")),
       registerPushToken: () => Effect.void,
       syncMedia: (payload) => Effect.succeed({ id: "data" in payload ? payload.data.id : payload.id, tabletReported: false }),
+      fetchShows: () => Effect.succeed({ shows: [], onTablet: [] }),
       fetchStations: () =>
         Effect.succeed({
           revision: 1,

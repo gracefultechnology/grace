@@ -643,9 +643,11 @@ pure val meValues = Set("susan", "david", "senior")
 > stations for her Music, and send her shows by a YouTube link, with "Sent"
 > shown only once her tablet has them.
 
+Photos and clips are not offered yet: the phone does not send the file itself, so one sent from here would never reach her. **Send to** her offers radio stations and shows. The three-minute rule below holds for the day clips are offered.
+
 ### A clip is at most three minutes, at most six stations are kept, and "Sent" shows only on the tablet's report
 
-The **Send to** her button, named as this caregiver calls her (**Send to Mom** for Susan), sends photos and clips to her Photos; a clip longer than three minutes is refused. Her stations are hers: the Companion shows her station list as saved for her household, a caregiver may add a station to it, named with who added it, or remove one (a station sent from here must name who added it, and no later write changes a station already on her list), and her list keeps up to six stations added from the Companion. Shows arrive by a YouTube link. Each item reads "Sending…" until her tablet reports it in its catalogue, and only then "Sent"; a station reads "Sent" once her tablet reports it has her list with that station on it.
+The **Send to** her button, named as this caregiver calls her (**Send to Mom** for Susan), sends stations to her Music and shows to her Videos; a clip, once offered, longer than three minutes is refused. Her stations are hers: the Companion shows her station list as saved for her household, a caregiver may add a station to it, named with who added it, or remove one (a station sent from here must name who added it, and no later write changes a station already on her list), and her list keeps up to six stations added from the Companion. Shows arrive by a YouTube link, named with who added them, and stay on her list when another is sent; Watch on her tablet opens the link in Internet. Each item reads "Sending…" until her tablet reports it has it, and only then "Sent", also after the Companion is closed and opened again; a station reads "Sent" once her tablet reports it has her list with that station on it.
 
 ```quint
 pure val maxClipSeconds: int = 180

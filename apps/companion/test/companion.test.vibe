@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest"
 import * as TestClock from "effect/testing/TestClock"
 import { ExperimentalNodeFileSystem } from "vibelang-runtime/experimental/platform-node"
 import {
+  clipFits,
   callButtonWords,
   controlPillWords,
   resolvedSeniorLabel,
@@ -149,6 +150,7 @@ interface EnclaveFixture {
   readonly authHeaders: (string | undefined)[]
   readonly bodies: unknown[]
   readonly savedStations: { revision: number; stations: unknown[]; onTablet: string[] }
+  readonly savedShows: { shows: unknown[]; onTablet: string[] }
 }
 
 const herStation = { id: "wqxr", name: "WQXR New York", genre: "classical", streamUrl: "https://stream.wqxr.org/wqxr", addedBy: "" }
@@ -176,6 +178,7 @@ function enclaveFixture(): EnclaveFixture {
     authHeaders: [],
     bodies: [],
     savedStations: { revision: 1, stations: [herStation], onTablet: ["wqxr"] },
+    savedShows: { shows: [], onTablet: [] },
   }
 }
 
@@ -198,6 +201,14 @@ function savedStationsPayload(fixture: EnclaveFixture, method: string, body: unk
     saved.onTablet = saved.onTablet.filter((id) => ids.has(id))
   }
   return { householdId: "household-1", area: "stations", revision: saved.revision, data: { stations: saved.stations, onTablet: saved.onTablet } }
+}
+
+function savedShowsPayload(fixture: EnclaveFixture, method: string, body: unknown): unknown {
+  const saved = fixture.savedShows
+  if (method === "POST" && typeof body === "object" && body !== null && "action" in body && body.action === "sendVideoShow" && "data" in body && typeof body.data === "object") {
+    saved.shows = [...saved.shows, { ...body.data, addedBy: "Susan" }]
+  }
+  return { householdId: "household-1", area: "media", revision: saved.shows.length, data: { clips: [], ...saved } }
 }
 
 function mockEnclavePayload(method: string, url: string): unknown {
@@ -267,14 +278,6 @@ function mockEnclavePayload(method: string, url: string): unknown {
   if (url.endsWith("/documents") && method === "GET") {
     return { householdId: "household-1", documents: [] }
   }
-  if (url.endsWith("/companion/media")) {
-    return {
-      householdId: "household-1",
-      area: "media",
-      revision: 1,
-      data: { id: "media-1", tabletReported: false },
-    }
-  }
   return { ok: true }
 }
 
@@ -300,6 +303,8 @@ function respondingEnclave(fixture: EnclaveFixture, rawSessionToken = "eliza_ses
         if (Option.isSome(parsed)) fixture.bodies.push(parsed.value)
         let payload = req.url.endsWith("/companion/stations")
           ? savedStationsPayload(fixture, req.method, body)
+          : req.url.endsWith("/companion/media")
+          ? savedShowsPayload(fixture, req.method, body)
           : mockEnclavePayload(req.method, req.url)
         if (req.method === "POST" && req.url.endsWith("/companion/pairing") && fixture.removedDeviceId) {
           payload = {
@@ -1098,7 +1103,7 @@ it.effect(
         const todayHydrated = try today.get()
 
         try shell.createCalendarEvent({ kind: "Appointment", title: "Cardiology", place: "Heart Clinic", graceTells: true })
-        try shell.sendPhotoOrClip({ title: "Roses", durationSec: 20 })
+        try shell.sendVideoShow({ title: "Roses", youtubeUrl: "https://youtu.be/roses1" })
         try shell.unlockVault()
         try shell.readActivityLog()
 
@@ -1767,11 +1772,12 @@ it.effect(
         const notifyAfter = try notify.get()
         const lockCopy = formatLockScreenCopy("missed_reminder", 480, "Mom")
 
-        const overLimitClip = try exit(shell.sendPhotoOrClip({ title: "Too long", durationSec: 181 }))
-        const photoId = try shell.sendPhotoOrClip({ title: "Garden roses", durationSec: 45 })
+        const notYoutube = try exit(shell.sendVideoShow({ title: "Elsewhere", youtubeUrl: "https://video.example/1" }))
+        const showId = try shell.sendVideoShow({ title: "Gardening Hour", youtubeUrl: "https://youtu.be/abc123" })
         const beforeConfirmWords = sendWords((try sync(() => mediaStore.get())).items[0]?.tabletReported ?? false)
-        try shell.confirmMediaOnTablet(photoId)
-        const afterConfirmWords = sendWords((try sync(() => mediaStore.get())).items[0]?.tabletReported ?? false)
+        fixture.savedShows.onTablet = [showId]
+        try shell.sendVideoShow({ title: "Lawrence Welk", youtubeUrl: "https://youtu.be/welk22" })
+        try sync(() => mediaStore.update((current) => ({ ...current, items: [] })))
         try shell.hydrateFromEnclave()
         const herStationsLoaded = (try sync(() => mediaStore.get())).stations
         const plainLinkStation = try exit(shell.addRadioStation({ name: "Plain", streamUrl: "http://radio.example/plain" }))
@@ -1787,7 +1793,6 @@ it.effect(
         fixture.savedStations.onTablet = fixture.savedStations.stations.flatMap((s) => (typeof s === "object" && s !== null && "id" in s && typeof s.id === "string" ? [s.id] : []))
         try shell.hydrateFromEnclave()
         const sentAfterTablet = sendWords((try sync(() => mediaStore.get())).stations.find((s) => s.name === "Station 2")?.tabletReported ?? false)
-        try shell.sendVideoShow({ title: "Gardening Hour", youtubeUrl: "https://youtu.be/abc123" })
         const circleAfter = try circle.get()
         const todayAfter = try today.get()
         const mediaAfter = try sync(() => mediaStore.get())
@@ -1811,9 +1816,9 @@ it.effect(
           ])
           assert.strictEqual(notifyAfter.queuedPushes.some((p) => p.channel === "VoipPushKit" && p.pairedCallId === "call-1"), true)
           assert.strictEqual(lockCopy, "Mom hasn't answered her 8 am reminder")
-          assert.strictEqual(Exit.isFailure(overLimitClip), true)
+          assert.deepStrictEqual([clipFits(180), clipFits(181), "sendPhotoOrClip" in shell], [true, false, false])
+          assert.strictEqual(Exit.isFailure(notYoutube), true)
           assert.strictEqual(beforeConfirmWords, "Sending…")
-          assert.strictEqual(afterConfirmWords, "Sent")
           assert.deepStrictEqual(herStationsLoaded.map((s) => [s.name, s.addedBy, s.tabletReported]), [["WQXR New York", "", true]])
           assert.strictEqual(Exit.isFailure(plainLinkStation), true)
           assert.strictEqual(Exit.isFailure(seventhStation), true)
@@ -1822,7 +1827,10 @@ it.effect(
           assert.strictEqual(stationsAfterRemove.find((s) => s.name === "Station 2")?.addedBy, "Susan")
           assert.strictEqual(sendingBeforeTablet, "Sending…")
           assert.strictEqual(sentAfterTablet, "Sent")
-          assert.strictEqual(mediaAfter.items.length, 2)
+          assert.deepStrictEqual(mediaAfter.items.map((item) => [item.title, item.detail, sendWords(item.tabletReported)]), [
+            ["Gardening Hour", "https://youtu.be/abc123", "Sent"],
+            ["Lawrence Welk", "https://youtu.be/welk22", "Sending…"],
+          ])
         })
       }
       // spec/companion/todayDigest.md, "A problem at home or her ask reads in the Care Circle's words, offers Video call, and goes only when the Care Circle closes it"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"
@@ -2069,7 +2077,7 @@ it.effect(
             assert.strictEqual(sharedItem?.importedToShared, true)
             assert.strictEqual(outOnlyImported, false)
             assert.strictEqual(invalidGrantsFailed, true)
-            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 38)
+            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 39)
             assert.strictEqual(
               COMPANION_ENCLAVE_ENDPOINTS.some((endpoint) => endpoint.path.includes("/concierge/voice/carrier")),
               false,
@@ -2296,7 +2304,7 @@ it.effect(
         try shell.joinCircle()
         try shell.createCalendarEvent({ kind: "Appointment", title: "Dr. Patel", place: "Main St", graceTells: true })
         try shell.setQuietHoursWindow("21:30", "07:30")
-        try shell.sendPhotoOrClip({ title: "Roses", durationSec: 10 })
+        try shell.sendVideoShow({ title: "Roses", youtubeUrl: "https://youtu.be/roses1" })
 
         try vault.send({ type: "documentListed", docId: "doc-1", status: "ExtractedUnverified" }, testSender("EnclaveRelay"))
         try vault.send({ type: "documentChecked", docId: "doc-1" }, testSender("EnclaveRelay"))

@@ -30,6 +30,7 @@ export function fakeEnclave(
     readonly refillChannel?: boolean;
     readonly medicines?: Medicines;
     readonly stations?: readonly Record<string, unknown>[];
+    readonly shows?: readonly Record<string, unknown>[];
     readonly grocery?: unknown;
   } = {},
 ) {
@@ -206,6 +207,9 @@ export function fakeEnclave(
         savedStations.data = parsedBody.data ?? {};
       }
       return Response.json({ householdId: "household-1", area: "stations", revision: savedStations.revision, data: savedStations.data }, { status });
+    }
+    if (path === "/api/product/enclave/companion/media" && method === "GET" && options.shows !== undefined) {
+      return Response.json({ householdId: "household-1", area: "media", revision: 1, data: { clips: [], shows: options.shows, onTablet: [] } }, { status });
     }
     if (path === "/api/product/enclave/reminders") {
       auditSeq += 1;

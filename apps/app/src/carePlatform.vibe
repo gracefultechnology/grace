@@ -312,6 +312,7 @@ const snapshotKeys = [
   "stationUrls",
   "videos",
   "clipsMeta",
+  "showLinks",
   "savedDetails",
   "rides",
   "rideDraft",
@@ -343,8 +344,10 @@ function hydrateClipsFromPayload(payload: Record<string, unknown> | undefined): 
   readonly clipIds: readonly string[]
   readonly clipsMeta: Readonly<Record<string, VideoClipInfo>>
   readonly shows: readonly Show[]
+  readonly showLinks: Readonly<Record<string, string>>
+  readonly onTablet: readonly unknown[]
 } {
-  if (!payload) return { clipIds: [], clipsMeta: {}, shows: [] }
+  if (!payload) return { clipIds: [], clipsMeta: {}, shows: [], showLinks: {}, onTablet: [] }
   const data = isObject(payload.data) ? payload.data : payload
   const rawClips = Array.isArray(data.clips) ? data.clips : []
   const clipIds: string[] = []
@@ -365,14 +368,47 @@ function hydrateClipsFromPayload(payload: Record<string, unknown> | undefined): 
   }
   const rawShows = Array.isArray(data.shows) ? data.shows : []
   const shows: Show[] = []
+  const showLinks: Record<string, string> = {}
   for (const item of rawShows) {
     if (!isObject(item)) continue
     const id = typeof item.id === "string" ? item.id.trim() : ""
     const title = typeof item.title === "string" ? item.title.trim() : ""
     const addedBy = typeof item.addedBy === "string" ? item.addedBy.trim() : "Family"
-    if (id !== "" && title !== "") shows.push({ id, title, addedBy })
+    if (id === "" || title === "") continue
+    shows.push({ id, title, addedBy })
+    if (typeof item.url === "string" && URL.parse(item.url)?.protocol === "https:") showLinks[id] = item.url
   }
-  return { clipIds, clipsMeta, shows }
+  return { clipIds, clipsMeta, shows, showLinks, onTablet: Array.isArray(data.onTablet) ? data.onTablet : [] }
+}
+
+type ShowLinksRef = Ref.Ref<Readonly<Record<string, string>>>
+
+// spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"
+effect function receiveShows(
+  enclave: EnclaveSyncClient,
+  videos: VideosMachine.Shape,
+  showLinksRef: ShowLinksRef,
+  payload: Record<string, unknown> | undefined,
+) {
+  const { shows, showLinks, onTablet } = hydrateClipsFromPayload(payload)
+  if (shows.length === 0) return
+  if (!(try videos.get()).configured) videos.send({ type: "setUpVideos" }, sentBy("VideoHost")) catch () => undefined
+  const before = new Set((try videos.get()).shows.map((show) => show.id))
+  for (const show of shows) {
+    if (!before.has(show.id)) videos.send({ type: "addShow", show }, sentBy("VideoHost")) catch () => undefined
+  }
+  const links = try Ref.get(showLinksRef)
+  if (Object.keys(showLinks).some((id) => links[id] !== showLinks[id])) try Ref.set(showLinksRef, { ...links, ...showLinks })
+  const held = (try videos.get()).shows.map((show) => show.id).filter((id) => shows.some((show) => show.id === id))
+  if (held.some((id) => !onTablet.includes(id))) {
+    try enclave.postCompanion("media", { action: "confirmOnTablet", data: { onTablet: held } })
+  }
+}
+
+effect function syncSavedShows(enclave: EnclaveSyncClient, videos: VideosMachine.Shape, showLinksRef: ShowLinksRef) {
+  const epoch = enclave.currentEpoch()
+  const payload = try enclave.getCompanion("media")
+  if (enclave.currentEpoch() === epoch) try receiveShows(enclave, videos, showLinksRef, payload)
 }
 
 type CareDomain = {
@@ -695,6 +731,7 @@ effect function hydrateCareFromEnclave(input: {
   readonly receiveReminders: (payload: Record<string, unknown> | null) => void!!
   readonly morningMood: Ref.Ref<string | null>
   readonly clipsMetaRef: Ref.Ref<Readonly<Record<string, VideoClipInfo>>>
+  readonly showLinksRef: ShowLinksRef
   readonly stationStore: StationStore
   readonly syncCircleToCalling: () => void!!
   readonly recordSyncDegraded: (area: string | null) => void!!
@@ -716,6 +753,7 @@ effect function hydrateCareFromEnclave(input: {
     receiveReminders,
     morningMood,
     clipsMetaRef,
+    showLinksRef,
     stationStore,
     syncCircleToCalling,
     recordSyncDegraded,
@@ -911,17 +949,14 @@ effect function hydrateCareFromEnclave(input: {
     }
     if (mediaPayload !== undefined) {
       const hydratedMedia = hydrateClipsFromPayload(mediaPayload)
-      if (hydratedMedia.clipIds.length > 0 || hydratedMedia.shows.length > 0) {
+      if (hydratedMedia.clipIds.length > 0) {
         videos.send({ type: "setUpVideos" }, sentBy("VideoHost")) catch () => undefined
-        if (hydratedMedia.clipIds.length > 0) {
-          videos.send({ type: "observeClips", clips: [...hydratedMedia.clipIds] }, sentBy("VideoHost")) catch () => undefined
-          const existingMeta = try Ref.get(clipsMetaRef)
-          try Ref.set(clipsMetaRef, { ...existingMeta, ...hydratedMedia.clipsMeta })
-        }
-        for (const show of hydratedMedia.shows) {
-          videos.send({ type: "addShow", show }, sentBy("VideoHost")) catch () => undefined
-        }
+        videos.send({ type: "observeClips", clips: [...hydratedMedia.clipIds] }, sentBy("VideoHost")) catch () => undefined
+        const existingMeta = try Ref.get(clipsMetaRef)
+        try Ref.set(clipsMetaRef, { ...existingMeta, ...hydratedMedia.clipsMeta })
       }
+      try hydrateRead("media", receiveShows(enclave, videos, showLinksRef, mediaPayload))
+      if (!isCurrent()) return
     }
   }
 
@@ -1121,6 +1156,7 @@ effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | u
   const stationUrlsRef = try Ref.make<Readonly<Record<string, string>>>({ ...builtInStationStreams, ...boundary.stationUrls })
   const stationStore: StationStore = { streams: stationUrlsRef, revision: try Ref.make(0) }
   const clipsMetaRef = try Ref.make<Readonly<Record<string, VideoClipInfo>>>(boundary.clipsMeta ?? {})
+  const showLinksRef = try Ref.make<Readonly<Record<string, string>>>({})
   const rideDraftRef = try Ref.make<RideBookingDraft | null>(null)
   const storage = Option.getOrUndefined(try Effect.serviceOption(KeyValueStore.KeyValueStore))
   const initialPlans = boundary.reminders ?? (sharedReminders(enclave) ? [] : try localPlans(storage))
@@ -1160,6 +1196,7 @@ effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | u
       stationUrls: Ref.get(stationUrlsRef),
       videos: d.videos.get(),
       clipsMeta: Ref.get(clipsMetaRef),
+      showLinks: Ref.get(showLinksRef),
       savedDetails: savedDetails.get(),
       rides: d.rides.state(),
       rideDraft: Ref.get(rideDraftRef),
@@ -1212,7 +1249,7 @@ effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | u
   })
   return {
     sharedEnclave, enclave, dispatchContext, videoCallingEnabled, savedDetails, initialDomain, domainRef, initialCaller,
-    initialEpoch, householdReachRef, pendingPairingRef, answeredPairingRef, livekitRef, stationStore, clipsMetaRef, rideDraftRef,
+    initialEpoch, householdReachRef, pendingPairingRef, answeredPairingRef, livekitRef, stationStore, clipsMetaRef, showLinksRef, rideDraftRef,
     storage, companionEvents, companionRevision, remindersRef, dueReminderRef, reminderDraft, reminderRevision, familyAlertsRef,
     remoteOutcomes, remoteOutcome, householdIdRef, morningMood, lastNotice, syncDegradedRef, syncErrorRef,
     hydrationFiberRef, scope, gate, liveCall, remotePointerRef, stateRef, refresh, recordSyncDegraded, pollIntervalMs, waiting
@@ -1460,7 +1497,7 @@ export const carePlatform = (
     const runtime = try careRuntime(boundary, records)
     const {
       sharedEnclave, enclave, dispatchContext, videoCallingEnabled, savedDetails, initialDomain, domainRef, initialCaller,
-      initialEpoch, householdReachRef, pendingPairingRef, answeredPairingRef, livekitRef, stationStore, clipsMetaRef, rideDraftRef,
+      initialEpoch, householdReachRef, pendingPairingRef, answeredPairingRef, livekitRef, stationStore, clipsMetaRef, showLinksRef, rideDraftRef,
       storage, companionEvents, companionRevision, remindersRef, dueReminderRef, reminderDraft, reminderRevision, familyAlertsRef,
       remoteOutcomes, householdIdRef, morningMood, lastNotice, syncDegradedRef, syncErrorRef, hydrationFiberRef, scope,
       gate, liveCall, remotePointerRef, stateRef, refresh, recordSyncDegraded, pollIntervalMs, waiting
@@ -1568,7 +1605,11 @@ export const carePlatform = (
           && householdRequestAllowed(reach, reach.caller, "/api/product/enclave/calling")
       },
       recordSyncDegraded,
-      () => Effect.flatMap(Ref.get(domainRef), (d) => syncSavedStations(enclave, d.music, stationStore)),
+      () => effect {
+        const d = try Ref.get(domainRef)
+        syncSavedShows(enclave, d.videos, showLinksRef) catch () => undefined
+        return try syncSavedStations(enclave, d.music, stationStore)
+      },
       () => effect {
         const reach = try Ref.get(householdReachRef)
         return (!enclave.accountBound || reach.status === "HouseholdConnected")
@@ -1621,6 +1662,7 @@ export const carePlatform = (
         receiveReminders: (payload) => receiveReminders(payload, startEpoch),
         morningMood,
         clipsMetaRef,
+        showLinksRef,
         stationStore,
         syncCircleToCalling: syncCircle,
         recordSyncDegraded,
@@ -1671,6 +1713,7 @@ export const carePlatform = (
           try Ref.set(morningMood, null)
           try Ref.set(rideDraftRef, null)
           try Ref.set(clipsMetaRef, {})
+          try Ref.set(showLinksRef, {})
           try Ref.set(lastNotice, null)
           try Ref.set(syncDegradedRef, false)
           try Ref.set(syncErrorRef, null)

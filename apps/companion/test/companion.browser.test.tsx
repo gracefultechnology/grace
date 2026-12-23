@@ -563,10 +563,9 @@ it("My page manages Care Circle, Services, Bills limits, Quiet Hours and Media",
   let billsDown = true;
   const runtime = await mountAsMargaret(false, makeCompanionTestEnclave({ billsDown: () => billsDown }));
   await page.getByRole("button", { name: "Send to Margaret" }).click();
-  await userEvent.type(page.getByLabelText("Photo or clip caption"), "Garden roses");
-  await page.getByRole("button", { name: "Send to Margaret" }).last().click();
-  await expect.element(page.getByText("Sending…")).toBeVisible();
-  await page.getByRole("radio", { name: "Radio" }).click();
+  await expect.element(page.getByRole("radio", { name: "Radio" })).toBeVisible();
+  await expect.element(page.getByRole("radio", { name: /photo|clip/i })).not.toBeInTheDocument();
+  await expect.element(page.getByLabelText(/photo/i)).not.toBeInTheDocument();
   await userEvent.type(page.getByLabelText("Station name"), "Jazz FM");
   await userEvent.type(page.getByLabelText("Stream link"), "https://radio.example/jazz");
   await page.getByRole("button", { name: "Add station" }).click();
@@ -577,6 +576,8 @@ it("My page manages Care Circle, Services, Bills limits, Quiet Hours and Media",
   await userEvent.type(page.getByLabelText("Show title"), "Gardening Hour");
   await userEvent.type(page.getByLabelText("YouTube link"), "https://youtu.be/garden1");
   await page.getByRole("button", { name: "Send to Margaret" }).last().click();
+  await expect.element(page.getByText("Gardening Hour")).toBeVisible();
+  await expect.element(page.getByText("Sending…")).toBeVisible();
   await page.getByRole("button", { name: "Close send sheet" }).click();
 
   await page.getByRole("button", { name: /^People/ }).click();

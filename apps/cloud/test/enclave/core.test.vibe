@@ -2528,6 +2528,28 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge ver
       const stationsLoaded = try callEnclave("GET", "/api/product/enclave/companion/stations", undefined, { account: "acc_alpha_senior" })
       try expectDeep([stationsLoaded.status, stationsLoaded.body.data], [200, { stations: [wqxrStation, susansStation], onTablet: ["wqxr"] }])
 
+      const mediaPath = "/api/product/enclave/companion/media"
+      const sentShow = (id: string, title: string) => ({ action: "sendVideoShow", data: { kind: "VideoShow", id, title, url: `https://youtu.be/${id}` } })
+      const firstShow = try callEnclave("POST", mediaPath, sentShow("show-garden", "Gardening Hour"))
+      const secondShow = try callEnclave("POST", mediaPath, sentShow("show-welk", "Lawrence Welk"))
+      try expectDeep([firstShow.status, firstShow.body.id, secondShow.status, secondShow.body.id, secondShow.body.tabletReported], [200, "show-garden", 200, "show-welk", false])
+      const mediaAsTablet = () => effect {
+        const read = try callEnclave("GET", mediaPath, undefined, { account: "acc_alpha_senior" })
+        const { shows, onTablet } = read.body.data as { readonly shows: ReadonlyArray<Record<string, unknown>>; readonly onTablet: unknown }
+        return [shows.map((show) => [show.id, show.title, show.url]), onTablet]
+      }
+      const bothShows = [["show-garden", "Gardening Hour", "https://youtu.be/show-garden"], ["show-welk", "Lawrence Welk", "https://youtu.be/show-welk"]]
+      try expectDeep(try mediaAsTablet(), [bothShows, []], "A second show leaves the first in place")
+      const badShow = try callEnclave("POST", mediaPath, { action: "sendVideoShow", data: { id: "show-bad", title: "No link" } })
+      try expectDeep(badShow.status, 400)
+      try expectDeep((try callEnclave("POST", mediaPath, { action: "confirmOnTablet", data: { onTablet: ["show-garden", "show-gone"] } })).status, 200)
+      try expectDeep(try mediaAsTablet(), [bothShows, []], "Only her tablet says what her tablet holds")
+      try expectDeep((try callEnclave("POST", mediaPath, { action: "confirmOnTablet", data: { onTablet: ["show-garden", "show-gone"] } }, { account: "acc_alpha_senior" })).status, 200)
+      try expectDeep((try callEnclave("POST", mediaPath, { action: "share", data: { kind: "photo", id: "roses", name: "Roses.jpg", recipientId: "primary" } }, { account: "acc_alpha_senior" })).status, 200)
+      try expectDeep(try mediaAsTablet(), [bothShows, ["show-garden"]], "A photo she shares leaves her shows in place")
+      try expectDeep((try callEnclave("POST", mediaPath, { action: "removeMediaItem", data: { id: "show-garden" } })).status, 200)
+      try expectDeep(try mediaAsTablet(), [[bothShows[1]], []])
+
       const upstreams = try promise(() => startLoopbackEnclaveUpstreams())
       try ensuring(effect {
         const systemSecret = "enclave-system-authority-test-secret"
@@ -2730,6 +2752,8 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge ver
         const helperWriteMedia = try callEnclave("POST", "/api/product/enclave/companion/media", { action: "sendPhotoOrClip", data: { id: "p1" } }, { account: "acc_alpha_exec", env: envWithSecret })
         const famWriteRadio = try callEnclave("POST", "/api/product/enclave/companion/media", { action: "addRadioStation", data: { id: "r1" } }, { account: "acc_alpha_family", env: envWithSecret })
         const famSendPhoto = try callEnclave("POST", "/api/product/enclave/companion/media", { action: "sendPhotoOrClip", data: { id: "p2" } }, { account: "acc_alpha_family", env: envWithSecret })
+        const famSendShow = try callEnclave("POST", "/api/product/enclave/companion/media", { action: "sendVideoShow", data: { id: "s2", title: "Lawrence Welk", url: "https://youtu.be/welk" } }, { account: "acc_alpha_family", env: envWithSecret })
+        try expectDeep(famSendShow.status, 200)
         const famAddStation = try callEnclave("POST", "/api/product/enclave/companion/stations", { action: "addStation", data: { stations: [{ id: "station-wbgo", name: "WBGO", genre: "", streamUrl: "https://wbgo.example/live", addedBy: "Lily" }] } }, { account: "acc_alpha_family", env: envWithSecret })
         try expectDeep(
           [famWriteDigest.status, famWriteCalendar.status, helperWriteServices.status, helperWriteMedia.status, famWriteRadio.status, famSendPhoto.status, famAddStation.status],

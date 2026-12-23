@@ -1084,6 +1084,37 @@ it.live('LiveKit calling uses single capture, setMediaEnabled without reconnect,
   }, Effect.promise(() => server.close()))
 })
 
+it.live('A show Susan sends reaches Videos with its link while the tablet is on, and the tablet says it has it (spec/companion/index.md, "Story: Send photos, stations and shows to Margaret")', () => effect {
+  const shows = [{ id: "show-garden", title: "Gardening Hour", url: "https://youtu.be/garden1", addedBy: "Susan" }]
+  let onTablet: readonly unknown[] = []
+  const server = try tryPromise(() => startLoopbackEnclave((entry) => {
+    if (!entry.url.endsWith("/companion/media")) return { status: 200, payload: { ok: true, householdId: "household-1" } }
+    if (entry.method === "POST") {
+      onTablet = shows.map((show) => show.id).filter((id) => entry.body.includes('"confirmOnTablet"') && entry.body.includes(`"${id}"`))
+    }
+    return { status: 200, payload: { householdId: "household-1", area: "media", revision: 1, data: { clips: [], shows, onTablet } } }
+  }))
+  try Effect.ensuring(effect {
+    const enclave = createEnclaveClient(server.origin, "test-enclave-token")
+    provide Layer.provide(carePlatform(undefined, { enclave, pollIntervalMs: 40 }), workspacesMachine()) {
+      const care = try CarePlatform
+      const received = (count: number) => Stream.runHead(Stream.filter(care.changes, (s) => s.videos.shows.length === count && Object.keys(s.showLinks).length === count))
+      const first = Option.getOrThrow(try received(1))
+      shows.push({ id: "show-welk", title: "Lawrence Welk", url: "https://youtu.be/welk22", addedBy: "Susan" })
+      const second = Option.getOrThrow(try received(2))
+      let waited = 0
+      while (onTablet.length < 2 && waited < 100) {
+        waited += 1
+        try sleep(20)
+      }
+      try Effect.try(() => assert.deepStrictEqual(
+        [first.videos.configured, first.videos.shows[0]?.title, second.videos.shows.map((show) => [show.title, show.addedBy, second.showLinks[show.id]]), onTablet],
+        [true, "Gardening Hour", [["Gardening Hour", "Susan", "https://youtu.be/garden1"], ["Lawrence Welk", "Susan", "https://youtu.be/welk22"]], ["show-garden", "show-welk"]],
+      ))
+    }
+  }, Effect.promise(() => server.close()))
+})
+
 it.live('Account-bound enclave transport isolates account switch, sign-out, credential expiry, restart, and unrelated-account denial (spec/app/setup.md, "Story: Reach my household through my own account")', () => effect {
   try Effect.try(() => assert.deepStrictEqual({
     defaultUnconfigured: resolveTabletEnclaveOrigin(""),

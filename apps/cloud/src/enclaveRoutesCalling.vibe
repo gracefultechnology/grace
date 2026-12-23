@@ -50,6 +50,7 @@ import {
   decodeCallingBody,
   decodeCompanionPairingBody,
   decodeCompanionPushTokenBody,
+  decodeCompanionShow,
   decodeCompanionStationsData,
   decodeCompanionSyncBody,
 } from "./enclaveSchemas.ts"
@@ -116,7 +117,7 @@ function canWriteCompanionArea(role: ActorRole, area: CompanionSyncArea, action:
   if (role === "SeniorOwner" || role === "PrimaryCaregiver") return true
   if (area === "pairing") return action !== undefined && SELF_PAIRING_ACTIONS.has(action)
   if (role === "CaregiverEditor") return !OWNER_AND_PRIMARY_ONLY_AREAS.has(area)
-  if (area === "media") return role === "FamilyMember" && action === "sendPhotoOrClip"
+  if (area === "media") return role === "FamilyMember" && (action === "sendPhotoOrClip" || action === "sendVideoShow")
   if (area === "stations") return role === "FamilyMember" || role === "CareHelper"
   return false
 }
@@ -151,6 +152,41 @@ effect function stationsDataToSave(
     stations: decoded.value.stations,
     onTablet: storedOnTablet.filter((id): id is string => typeof id === "string" && ids.has(id)),
   }
+}
+
+// spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"
+effect function mediaDataToSave(
+  tx: EnclaveDbQueryable,
+  caller: { readonly householdId: string; readonly memberId: string; readonly actorRole: ActorRole },
+  action: string | undefined,
+  data: Readonly<Record<string, unknown>>,
+) {
+  try dbQuery(tx, "SELECT household_id FROM grace_households WHERE household_id = $1 FOR UPDATE", [caller.householdId])
+  const stored = (try loadCompanionSync(tx, caller.householdId, "media")).data
+  const clips: readonly unknown[] = Array.isArray(stored.clips) ? stored.clips : []
+  const savedShows: readonly unknown[] = Array.isArray(stored.shows) ? stored.shows : stored.kind === "VideoShow" ? [stored] : []
+  const shows = savedShows.flatMap((row) => {
+    const show = decodeCompanionShow(row)
+    return Option.isSome(show) ? [{ addedBy: "Family", ...show.value }] : []
+  })
+  const onTablet: readonly unknown[] = Array.isArray(stored.onTablet) ? stored.onTablet : []
+  if (action === "sendVideoShow") {
+    const sent = decodeCompanionShow(data)
+    if (Option.isNone(sent)) throw new InvalidRequestBody({ detail: "schema_validation_failed" })
+    const { id, title, url } = sent.value
+    const circle = try loadCareCircleState(tx, caller.householdId)
+    const addedBy = (circle.knownIds.includes(caller.memberId) ? personOf(circle, caller.memberId).name.trim() : "") || "Family"
+    return { clips, shows: [...shows.filter((show) => show.id !== id), { id, title, url, addedBy }], onTablet: onTablet.filter((held) => held !== id) }
+  }
+  if (action === "removeMediaItem") {
+    const kept = (row: unknown) => typeof row !== "object" || row === null || !("id" in row) || row.id !== data.id
+    return { clips: clips.filter(kept), shows: shows.filter(kept), onTablet: onTablet.filter((held) => held !== data.id) }
+  }
+  if (action === "confirmOnTablet" && caller.actorRole === "SeniorOwner") {
+    const held: readonly unknown[] = Array.isArray(data.onTablet) ? data.onTablet : []
+    return { clips, shows, onTablet: shows.map((show) => show.id).filter((id) => held.includes(id)) }
+  }
+  return clips.length === 0 && shows.length === 0 ? data : { ...data, clips, shows, onTablet }
 }
 
 function videoCallingDisabled(env: EnclaveEnv): Response | undefined {
@@ -757,6 +793,7 @@ effect function persistCompanionSyncPayload(
       const chosen = caller.actorRole === "SeniorOwner" && typeof claimed === "boolean" ? claimed : kept
       storedData = chosen === undefined ? report : { ...report, sharingEnabled: chosen }
     }
+    if (area === "media") storedData = try mediaDataToSave(tx, caller, body.action, body.data)
     if (area === "stations") storedData = try stationsDataToSave(tx, caller.householdId, caller.actorRole, body.data)
     const saved = try persistCompanionSync(tx, caller.householdId, area, storedData, body.expectedRevision)
     if (saved.conflict) {
@@ -777,10 +814,10 @@ effect function persistCompanionSyncPayload(
     })
     if (area === "media") {
       const mediaId =
-        typeof saved.data.id === "string" && saved.data.id.trim().length > 0
-          ? saved.data.id
+        typeof body.data.id === "string" && body.data.id.trim().length > 0
+          ? body.data.id
           : generateRequestId()
-      const tabletReported = typeof saved.data.tabletReported === "boolean" ? saved.data.tabletReported : false
+      const tabletReported = typeof body.data.tabletReported === "boolean" ? body.data.tabletReported : false
       return enclaveJson(200, {
         id: mediaId,
         tabletReported,

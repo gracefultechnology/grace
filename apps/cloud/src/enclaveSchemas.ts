@@ -780,6 +780,13 @@ export const CompanionStationsDataSchema = Schema.Struct({
   onTablet: Schema.optionalKey(Schema.Array(NonBlankText)),
 })
 
+export const CompanionShowSchema = Schema.Struct({
+  id: NonBlankText,
+  title: NonBlankText,
+  url: StationStreamUrl,
+  addedBy: Schema.optionalKey(Schema.String),
+})
+
 export const CompanionPairingBodySchema = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("lookupInvite"),
@@ -1069,6 +1076,7 @@ export const decodeConciergeOperationsBody = Schema.decodeUnknownOption(Concierg
 export const decodeProviderEventBody = Schema.decodeUnknownOption(ProviderEventBodySchema)
 export const decodeCompanionSyncBody = Schema.decodeUnknownOption(CompanionSyncBodySchema)
 export const decodeCompanionStationsData = Schema.decodeUnknownOption(CompanionStationsDataSchema)
+export const decodeCompanionShow = Schema.decodeUnknownOption(CompanionShowSchema)
 export const decodeCompanionPairingBody = Schema.decodeUnknownOption(CompanionPairingBodySchema)
 export const decodeCompanionPushTokenBody = Schema.decodeUnknownOption(CompanionPushTokenBodySchema)
 export const decodeRemindersBody = Schema.decodeUnknownOption(RemindersBodySchema)

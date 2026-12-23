@@ -95,6 +95,15 @@ export const SavedStationsDataSchema = Schema.Struct({
   onTablet: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 
+export const SavedShowsDataSchema = Schema.Struct({
+  shows: Schema.optionalKey(Schema.Array(Schema.Struct({
+    id: Schema.String,
+    title: Schema.String,
+    url: Schema.String,
+  }))),
+  onTablet: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+
 export const CloudInviteLookupSchema = Schema.Struct({
   valid: Schema.optionalKey(Schema.Boolean),
   inviteId: Schema.optionalKey(Schema.String),

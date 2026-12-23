@@ -44,7 +44,7 @@ export type HouseholdSession =
       readonly pushDeviceId?: string;
     };
 
-export type MediaKind = "PhotoClip" | "RadioStation" | "VideoShow";
+export type MediaKind = "RadioStation" | "VideoShow";
 
 export interface SentMediaItem {
   readonly id: string;

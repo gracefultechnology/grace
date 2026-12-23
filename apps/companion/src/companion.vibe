@@ -176,6 +176,7 @@ function makeOperatorAndHydrationActions(
   receiveServices: ServicesReceiver,
   videoCallingEnabled: boolean,
   loadStations: () => void!unknown,
+  loadShows: () => void!unknown,
 ) {
   return {
     effect hydrateFromEnclave() {
@@ -186,6 +187,8 @@ function makeOperatorAndHydrationActions(
 
       const stationsLoaded = Effect.as(loadStations(), true) catch () => false
       if (stationsLoaded) hydrated = true
+      const showsLoaded = Effect.as(loadShows(), true) catch () => false
+      if (showsLoaded) hydrated = true
 
       const circleSnap = enclave.fetchCircle() catch effect () => undefined
       const circleRead = circleSnap !== undefined &&
@@ -447,6 +450,7 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
         receiveServices,
         videoCallingEnabled,
         mediaActions.loadStations,
+        mediaActions.loadShows,
       )
 
       try syncVideoCallingFlag(pairing, calling, circle, videoCallingEnabled)
