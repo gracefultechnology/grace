@@ -80,6 +80,7 @@ export type Site = {
 export type SiteObservation =
   | { kind: "read"; selector?: string }
   | { kind: "inspectGuide" }
+  | { kind: "guideOutdated" }
   | { kind: "tapGuide" }
   | { kind: "hoverGuide" }
   | { kind: "control"; request: SurfaceCommand };
@@ -137,6 +138,7 @@ export async function observeSite(existing: Site, action: SiteObservation) {
     })()`);
     return { url, documentId: loaderId, ...Schema.decodeUnknownSync(PageText)(content) };
   }
+  if (action.kind === "guideOutdated") return { outdated: await evaluate("globalThis.__elizaPageGuidanceV1?.invalidated === true") };
   if (action.kind === "inspectGuide" || action.kind === "tapGuide" || action.kind === "hoverGuide") {
     if (action.kind !== "inspectGuide") await page.bringToFront();
     const point = Schema.decodeUnknownSync(Schema.NullOr(Schema.Struct({
