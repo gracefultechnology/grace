@@ -751,13 +751,14 @@ function renderWatch(opened) {
   document.getElementById('settings-cc-btn').addEventListener('click', toggleCaptions);
 
   document.getElementById('subscribe-btn').addEventListener('click', async e => {
-    if (!app.state.signedIn) return openSignInPrompt('Want to subscribe to this channel?', 'Sign in to subscribe to this channel.', e.currentTarget);
+    const button = e.currentTarget;
+    if (!app.state.signedIn) return openSignInPrompt('Want to subscribe to this channel?', 'Sign in to subscribe to this channel.', button);
     const res = await api('/api/youtube/subscribe', { method: 'POST', body: JSON.stringify({ channel: video.channel }) });
     if (res.ok) {
       app.state.subscribedChannels = res.data.subscribedChannels;
       const isSub = app.state.subscribedChannels.includes(video.channel);
-      e.currentTarget.setAttribute('aria-pressed', isSub ? 'true' : 'false');
-      e.currentTarget.textContent = isSub ? 'Subscribed' : 'Subscribe';
+      button.setAttribute('aria-pressed', isSub ? 'true' : 'false');
+      button.textContent = isSub ? 'Subscribed' : 'Subscribe';
       showToast(isSub ? `Subscribed to ${video.channel}` : `Unsubscribed from ${video.channel}`);
     }
   });

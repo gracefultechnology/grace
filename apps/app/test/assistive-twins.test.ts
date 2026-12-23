@@ -789,6 +789,13 @@ describe("Browser guidance through the eight local website emulators", () => {
         await s.page.locator(playing ? '#ytp-play-btn[aria-label="Pause (k)"]' : '#ytp-play-btn[aria-label="Play (k)"]').waitFor();
       };
       await setPlayback(false);
+      const subscribe = s.page.locator("#subscribe-btn");
+      for (const [pressed, message] of [["false", "Unsubscribed from Quiet Hearth Music"], ["true", "Subscribed to Quiet Hearth Music"]] as const) {
+        await subscribe.click();
+        await expect.poll(() => s.page.locator("#yt-toast").textContent()).toBe(message);
+        expect(await subscribe.getAttribute("aria-pressed")).toBe(pressed);
+        expect(await subscribe.textContent()).toBe(pressed === "true" ? "Subscribed" : "Subscribe");
+      }
       await checkPlayerVolume(s, "#ytp-volume-panel", "aria-valuenow");
 
       await s.takeStep("Grace", (el) => /^mute \(m\)$/iu.test(elementLabel(el)), "Mute");
