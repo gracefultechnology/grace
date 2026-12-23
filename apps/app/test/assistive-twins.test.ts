@@ -1015,6 +1015,62 @@ describe("Browser guidance through the eight local website emulators", () => {
   }, 45_000);
 
   // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
+  it("Spotify finds the song she names, brings her back to it after login and shares its link", async () => {
+    const twin = twins.sites.spotify;
+    const s = await openTwinSession(browser, twin);
+    try {
+      await s.context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: twin.origin });
+      const search = async (text: string) => {
+        await s.page.fill("#sp-search-input", text);
+        await s.page.press("#sp-search-input", "Enter");
+        await expect.poll(() => s.page.title()).toBe(`Search for ${text} | Spotify`);
+      };
+      const topResult = s.page.getByTestId("top-result-card");
+      await s.page.goto(`${twin.url}/`);
+      await search("Gentle Rain on Pine");
+      expect(await topResult.getByRole("button").getAttribute("aria-label")).toBe("Play Gentle Rain on Pine");
+      const back = `${twin.url}/search/Gentle%20Rain%20on%20Pine`;
+      const logins = s.page.getByRole("link", { name: "Log in", exact: true });
+      expect(await logins.evaluateAll((links) => links.map((link) => new URL((link as HTMLAnchorElement).href).searchParams.get("continue"))))
+        .toEqual(Array(2).fill(new URL(back).pathname));
+      await logins.first().click();
+      await s.page.fill("#username", twin.site.DEFAULT_CREDENTIALS.email);
+      await s.page.click("#continue-btn");
+      await s.page.fill("#password", twin.site.DEFAULT_CREDENTIALS.password);
+      await s.page.click("#login-submit-btn");
+      await s.page.waitForURL(back);
+
+      const toast = s.page.locator("#sp-toast");
+      const copyLink = async () => {
+        await s.page.getByRole("button", { name: "More options for Gentle Rain on Pine by Clara Lindqvist" }).click();
+        await s.page.getByRole("menuitem", { name: "Copy Song Link" }).click();
+      };
+      await copyLink();
+      await expect.poll(() => toast.textContent()).toBe("Link copied to clipboard");
+      expect(await s.page.evaluate(() => navigator.clipboard.readText())).toBe(back);
+      await s.page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error("denied")); });
+      await copyLink();
+      await expect.poll(() => toast.textContent()).toBe("The link could not be copied");
+
+      await search("100% piano");
+      const songs = s.page.getByRole("button", { name: "Songs", exact: true });
+      await songs.click();
+      expect(await songs.getAttribute("aria-pressed")).toBe("true");
+      await search("peaceful");
+      expect(await topResult.count()).toBe(0);
+      await s.page.locator("main").getByRole("button", { name: "Play Peaceful Piano" }).waitFor();
+      await search("zzzz");
+      expect(await topResult.count()).toBe(0);
+      expect(await s.page.locator("#main-view").innerText()).toContain('No results found for "zzzz"');
+      expect(await s.page.locator("#main-view").getByRole("button", { name: /^Play /u }).count()).toBe(0);
+      await s.page.goto(`${twin.url}/logout`);
+      await s.assertCleanEnd({ guided: false });
+    } finally {
+      await s.close();
+    }
+  }, 45_000);
+
+  // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
   it("records a wrong turn when she presses a control the practice site does not offer, and Shift+N plays the next video", async () => {
     const tapUnsupported = async (s: TwinSession, path: string, name: string | RegExp, role: "button" | "link" | "menuitem" = "button") => {
       if (path) await s.page.goto(`${s.handle.url}${path}`);

@@ -482,11 +482,19 @@ function renderSearch(rawQuery) {
     const hay = `${t.title} ${t.artist} ${t.album} ${t.genre}`.toLowerCase();
     return terms.some(w => hay.includes(w));
   });
+  const phrase = q.toLowerCase();
+  const closeness = t => {
+    const title = t.title.toLowerCase();
+    const hay = `${title} ${t.artist} ${t.album} ${t.genre}`.toLowerCase();
+    return (title === phrase ? 200 : title.includes(phrase) ? 100 : 0) + terms.filter(w => hay.includes(w)).length;
+  };
+  matchingTracks.sort((a, b) => closeness(b) - closeness(a));
   const matchingPlaylists = app.state.playlists.filter(p => {
     const hay = `${p.name} ${p.description} ${p.owner}`.toLowerCase();
     return terms.some(w => hay.includes(w));
   });
-  const topTrack = matchingTracks[0] || app.tracks[0];
+  const topTrack = matchingTracks[0];
+  const found = { all: matchingTracks.length + matchingPlaylists.length, playlists: matchingPlaylists.length }[app.searchTab] ?? matchingTracks.length;
   const tabs = [
     ['all', 'All'],
     ['songs', 'Songs'],
@@ -503,7 +511,9 @@ function renderSearch(rawQuery) {
         `).join('')}
       </div>
 
-      ${app.searchTab === 'all' ? `
+      ${found === 0 ? `<p>No results found for "${esc(q)}"</p>` : ''}
+
+      ${app.searchTab === 'all' && topTrack ? `
         <div class="sp-search-top-grid">
           <div>
             <h2 style="font-size:22px;margin:0 0 12px;">Top result</h2>
@@ -518,24 +528,24 @@ function renderSearch(rawQuery) {
           <div>
             <h2 style="font-size:22px;margin:0 0 12px;">Songs</h2>
             <div role="grid" id="search-songs-grid">
-              ${(matchingTracks.length ? matchingTracks : app.tracks.slice(0, 4)).slice(0, 4).map((t, i) => renderTrackRow(t, i, true)).join('')}
+              ${matchingTracks.slice(0, 4).map((t, i) => renderTrackRow(t, i, true)).join('')}
             </div>
           </div>
         </div>
       ` : ''}
 
-      ${app.searchTab === 'songs' ? `
+      ${app.searchTab === 'songs' && topTrack ? `
         <h2 style="font-size:22px;margin:0 0 12px;">Songs</h2>
         <div role="grid" id="search-songs-grid">
-          ${(matchingTracks.length ? matchingTracks : app.tracks).map((t, i) => renderTrackRow(t, i, false)).join('')}
+          ${matchingTracks.map((t, i) => renderTrackRow(t, i, false)).join('')}
         </div>
       ` : ''}
 
-      ${(app.searchTab === 'all' || app.searchTab === 'playlists') ? `
+      ${(app.searchTab === 'all' || app.searchTab === 'playlists') && matchingPlaylists.length ? `
         <section class="sp-shelf">
           <div class="sp-shelf-header"><h2>Playlists</h2></div>
           <div class="sp-card-grid">
-            ${(matchingPlaylists.length ? matchingPlaylists : app.state.playlists).map(pl => `
+            ${matchingPlaylists.map(pl => `
               <div class="sp-card">
                 <div class="sp-card-cover-wrap">
                   <a href="/playlist/${esc(pl.id)}" data-nav="true"><img class="sp-card-cover" src="${esc(pl.cover)}" alt="${esc(pl.name)}"></a>
@@ -551,7 +561,7 @@ function renderSearch(rawQuery) {
 
       ${(app.searchTab === 'artists' || app.searchTab === 'albums') ? `
         <div class="sp-card-grid">
-          ${(matchingTracks.length ? matchingTracks : app.tracks).map(t => `
+          ${matchingTracks.map(t => `
             <div class="sp-card">
               <img class="sp-card-cover" src="${esc(t.cover)}" alt="">
               <div class="sp-card-title" style="margin-top:10px;">${esc(app.searchTab === 'artists' ? t.artist : t.album)}</div>
@@ -572,7 +582,7 @@ function renderSearch(rawQuery) {
   const topPlay = document.getElementById('top-result-play');
   if (topPlay) topPlay.addEventListener('click', () => playTrack(topTrack.id, app.tracks.map(t => t.id)));
   const grid = document.getElementById('search-songs-grid');
-  if (grid) wireTrackRows(grid, (matchingTracks.length ? matchingTracks : app.tracks).map(t => t.id));
+  if (grid) wireTrackRows(grid, matchingTracks.map(t => t.id));
   mv.querySelectorAll('.search-play-pl').forEach(b => {
     b.addEventListener('click', () => {
       const pl = app.state.playlists.find(x => x.id === b.dataset.plId);
