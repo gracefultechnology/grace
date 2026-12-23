@@ -780,7 +780,13 @@ it("Health questions and replies are screened on the tablet", async () => {
   await expect.poll(lastSaid).toBe("I can't call for help from this tablet. Please use your phone now. I can't reach Susan without the internet. Please call her from a phone.");
   await expect.poll(() => circle().alerts.HelpAsked).toMatchObject({ tag: "AlertSent", delivery: "AlertNoInternet" });
   expect(state().waiting).toEqual([]);
+  // spec/app/conversation.md, "Back online, waiting messages and a missed question get one answer, or Grace says her cut-off reply again"
+  await say("How much warfarin should I take");
+  await say("What is the weather");
+  await expect.poll(() => state().waiting).toEqual(["How much warfarin should I take", "What is the weather"]);
   await internet("Online");
+  await expect.poll(lastSaid).toMatch(/pharmacist.*use your phone/);
+  expect(state().waiting).toEqual([]);
   expect(requests).toEqual([]);
 
   await say("Call my daughter");
