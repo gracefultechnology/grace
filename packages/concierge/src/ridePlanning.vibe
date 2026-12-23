@@ -287,9 +287,10 @@ export const ridePlanningFromMachine = Layer.effect(
             }
             const legs = snapshot.rides.filter((r) => (r.id === id || (r.leg === "RideHome" && r.returnOf === id)) && r.vendorRef !== "" && r.phase !== "Cancelled" && r.phase !== "OnTrip" && r.phase !== "Arrived")
             const cancelled: RideCancelReceipt[] = []
-            for (const leg of legs) {
+            for (const leg of [...legs.filter((r) => r.id !== id), ...legs.filter((r) => r.id === id)]) {
               const legKey = opts?.idempotencyKey === undefined ? undefined : `${opts.idempotencyKey}-${leg.id}`
               cancelled.push(try dispatchProvider.cancelTrip(leg.vendorRef, leg.quote.provider, legKey, opts?.correlationId))
+              if (leg.id !== id) try rides.send<RideEvent>({ type: "cancelRide", id: leg.id }, by)
             }
             const state = try rides.send<RideEvent>({ type: "cancelRide", id }, by)
             try recordRideReceipt("ride-cancel", state)

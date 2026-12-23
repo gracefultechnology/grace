@@ -321,11 +321,11 @@ export function listUberTripsByIdempotencyKey(
   })
 }
 
-export function cancelUberTrip(
+export async function cancelUberTrip(
   ctx: UberCallContext,
   tripRef: string,
 ): Promise<AdapterResult<typeof UberTripCancelResponseSchema.Type>> {
-  return callUberHealthApi(ctx, {
+  const cancelled = await callUberHealthApi(ctx, {
     method: "DELETE",
     endpointPath: `/v1/health/trips/${encodeURIComponent(tripRef)}`,
     invalidError: "uber_invalid_trip_response",
@@ -340,6 +340,11 @@ export function cancelUberTrip(
       )
     },
   })
+  if (cancelled.ok || cancelled.status !== 409) return cancelled
+  const trip = await getUberTrip(ctx, tripRef)
+  return trip.ok && trip.data.status === "cancelled"
+    ? { ok: true, status: 200, data: { tripRef, status: "cancelled" } }
+    : cancelled
 }
 
 export type UberWebhookVerifyResult =

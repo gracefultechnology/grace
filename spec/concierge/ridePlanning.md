@@ -452,7 +452,7 @@ pure def alwaysOnlyATapBooksARide(rs: Rides): bool =
 
 ### A ride is cancelled only by a person's tap, never automatically, and cancelling the ride there cancels the ride home
 
-The person or a caregiver can cancel a ride that has not picked her up yet, and a ride whose car never came; cancelling the ride there also cancels its ride home if that has not picked her up. Nothing else cancels a ride: a moved appointment or an expired quote waits for a decision, because cancelling can cost a fee. The fee is shown ("Cancel ride? Uber may charge $5.") only when the ride service reports one.
+The person or a caregiver can cancel a ride that has not picked her up yet, and a ride whose car never came; cancelling the ride there also cancels its ride home if that has not picked her up. The ride home is cancelled with the ride service first, and each of the two reads cancelled as soon as the service confirms it, so when only one can be cancelled the next tap finishes the other. Nothing else cancels a ride: a moved appointment or an expired quote waits for a decision, because cancelling can cost a fee. The fee is shown ("Cancel ride? Uber may charge $5.") only when the ride service reports one.
 
 ```quint
 pure def isCancellable(p: RidePhase): bool =

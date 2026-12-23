@@ -29,6 +29,7 @@ module node {
     onHoldEntered?: () => void
     failMode: "none" | "timeout_after_accept" | "timeout_not_accepted" | "reject_422"
     lookupsDown: boolean
+    cancelsBeforeRefusal?: number | undefined
     onBeforeReply?: (call: RecordedUpstreamCall, assignedRef: string) => Promise<void>
   }
 
@@ -180,6 +181,14 @@ module node {
           const tripCancelMatch = /^\/v1\/trips\/([^/]+)\/cancel$/.exec(pathname)
           if (method === "POST" && tripCancelMatch?.[1] !== undefined) {
             const ref = decodeURIComponent(tripCancelMatch[1])
+            if (controls.cancelsBeforeRefusal !== undefined) {
+              controls.cancelsBeforeRefusal -= 1
+              if (controls.cancelsBeforeRefusal < 0) {
+                controls.cancelsBeforeRefusal = undefined
+                replyJson(res, 422, { error: "validation_rejected", retryable: false })
+                return
+              }
+            }
             const hit = tripsByRef.get(ref)
             if (hit !== undefined) hit.status = "cancelled"
             replyJson(res, 200, { tripRef: ref, status: "cancelled", cancelled: true })
@@ -1015,7 +1024,17 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
       try expectDeep(try readRide(handler, "ride-lost-home"), ["Requested", "uh-trip-4"])
       try expectDeep(try report("uh-trip-4", "no_drivers_available"), 200)
       try expectDeep(try readRide(handler, "ride-lost-home"), ["NoCarCame", "uh-trip-4"])
-      try expectDeep(upstream.calls.filter((c) => c.url.endsWith("/cancel")), [])
+      const cancelCalls = () => upstream.calls.filter((c) => c.url.endsWith("/cancel")).map((c) => c.url)
+      try expectDeep(cancelCalls(), [])
+
+      const cancel = () => callHandler(handler, { method: "POST", path: ridesPath, body: { action: "cancelRide", id: "ride-both" } })
+      upstream.controls.cancelsBeforeRefusal = 1
+      const half = try cancel()
+      try expectDeep([half.status, half.body.error], [503, "concierge_provider_error"])
+      try expectDeep([try readRide(handler, "ride-both-home"), try readRide(handler, "ride-both")], [["Cancelled", "uh-trip-2"], ["Requested", "uh-trip-1"]])
+      try expectDeep((try cancel()).status, 200)
+      try expectDeep([try readRide(handler, "ride-both-home"), try readRide(handler, "ride-both")], [["Cancelled", "uh-trip-2"], ["Cancelled", "uh-trip-1"]])
+      try expectDeep(cancelCalls(), ["/v1/trips/uh-trip-2/cancel", "/v1/trips/uh-trip-1/cancel", "/v1/trips/uh-trip-1/cancel"])
     }),
   )
 

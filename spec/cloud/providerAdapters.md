@@ -95,6 +95,8 @@ pure def lawServerErrorIsUncertain(code: int): bool =
 
 ### Internal enclave callers drive Checkbook, Plaid, Instacart, and Uber Health adapter calls
 
+Cancelling a trip the service has already cancelled counts as cancelled.
+
 ```quint
 pure def canAdmitCheckbook(s: AdapterState, by: AdapterCaller): bool =
   by == InternalEnclave

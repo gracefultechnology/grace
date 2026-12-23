@@ -2448,6 +2448,7 @@ it.effect(
 
       const cancelledTrips: string[] = []
       let rideDispatchCount = 0
+      let outwardCancelRefused = false
       const dualFailRideProvider = Layer.succeed(RideDispatchProvider, {
         effect dispatchTrip(req) {
           rideDispatchCount += 1
@@ -2462,6 +2463,10 @@ it.effect(
           }
         },
         effect cancelTrip(tripRef) {
+          if (tripRef === "outbound-leg-3" && !outwardCancelRefused) {
+            outwardCancelRefused = true
+            throw new ProviderBoundaryError({ provider: "RideDispatchProvider", operation: "cancelTrip", reason: "Outward leg refused" })
+          }
           cancelledTrips.push(tripRef)
           return { tripRef, cancelled: true as const }
         },
@@ -2504,6 +2509,20 @@ it.effect(
         })
         const failedDual = try captureErrorTag(rides.bookRide("round-trip-1", sentBy("SeniorOwner")))
         try assertDeep([failedDual, cancelledTrips], ["ProviderBoundaryError", ["outbound-leg-1"]])
+
+        // spec/concierge/ridePlanning.md, "A ride is cancelled only by a person's tap, never automatically, and cancelling the ride there cancels the ride home"
+        try rides.bookRide("round-trip-1", sentBy("SeniorOwner"))
+        const halfCancelled = try captureErrorTag(rides.cancelRide("round-trip-1", sentBy("SeniorOwner")))
+        const afterHalf = try rides.state()
+        try assertDeep(
+          [halfCancelled, afterHalf.rides.find((r) => r.id === "round-trip-1-home")?.phase, afterHalf.rides.find((r) => r.id === "round-trip-1")?.phase],
+          ["ProviderBoundaryError", "Cancelled", "Requested"],
+        )
+        const finished = try rides.cancelRide("round-trip-1", sentBy("SeniorOwner"))
+        try assertDeep(
+          [finished.state.rides.find((r) => r.id === "round-trip-1")?.phase, cancelledTrips],
+          ["Cancelled", ["outbound-leg-1", "outbound-leg-4", "outbound-leg-3"]],
+        )
       }
 
       provide Layer.provideMerge(ridePlanningLive(), baseConciergeDeps()) {

@@ -34,6 +34,7 @@ import {
   type Ride,
   type RideActor,
   RideDispatchProvider,
+  type RideCancelReceipt,
   type RideDispatchReceipt,
   RidePhiBlocked,
   RidePlanningRejected,
@@ -1281,16 +1282,23 @@ effect function handleRideCancelPost(
       { glance: rideGlance(current) },
     )
     if (admittedOp.kind === "responded") return admittedOp
-    return { ...makeAdmittedRun(caller, by, current, admittedOp.operation), unbound }
+    const legIds = [...current.rides.filter((r) => r.returnOf === id).map((r) => r.id), id]
+    return { ...makeAdmittedRun(caller, by, current, admittedOp.operation), unbound, legIds }
   })
   if (admitted.kind === "responded") return admitted.response
 
+  const confirmedIds: string[] = []
   const externalOutcome = try captureExternalOutcome(effect {
     provide Layer.provideMerge(ridePlanningLive(admitted.current), verticalProvidersLayer(env, deps)) {
       const rides = try RidePlanningService
-      const { cancelled } = try rides.cancelRide(id, admitted.by, admitted.dispatchOpts)
-      const all = [...cancelled]
-      for (const op of admitted.unbound) all.push(try cancelBookedTrip(op))
+      const all: RideCancelReceipt[] = []
+      for (const legId of admitted.legIds) {
+        for (const op of admitted.unbound.filter((o) => o.subjectId === legId)) all.push(try cancelBookedTrip(op))
+        if (canCancelRide(admitted.current, legId, admitted.by)) {
+          all.push(...(try rides.cancelRide(legId, admitted.by, admitted.dispatchOpts)).cancelled)
+          confirmedIds.push(legId)
+        }
+      }
       return all
     }
   })
@@ -1298,15 +1306,18 @@ effect function handleRideCancelPost(
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const fresh = try loadConciergeVerticalState(tx, caller.householdId, "rides", ridePlanningInitial, decodeRidesState)
     if (!externalOutcome.ok) {
+      let known = fresh
+      for (const legId of confirmedIds) known = (try sendRideEvent(known, { type: action, id: legId }, admitted.by)) ?? known
+      if (known !== fresh) try persistAndAuditVertical(tx, caller, "rides", "concierge.rides.cancelRide", known)
       const uncertainResp = try settleExternalFailureOrUncertain(
         tx,
         caller.householdId,
         "rides",
         action,
         admitted.operation.operationId,
-        fresh,
+        known,
         externalOutcome.error,
-        { glance: rideGlance(fresh) },
+        { glance: rideGlance(known) },
       )
       if (uncertainResp !== undefined) return uncertainResp
       const denied = try denyRideError(tx, caller.householdId, action, externalOutcome.error)
@@ -1314,7 +1325,7 @@ effect function handleRideCancelPost(
       throw externalOutcome.error
     }
     const cancelled = externalOutcome.value
-    const ref = (cancelled[0]?.tripRef ?? admitted.operation.quoteRef) || `cancel-${id}`
+    const ref = (cancelled.at(-1)?.tripRef ?? admitted.operation.quoteRef) || `cancel-${id}`
     const acked = try completeOperationAck(tx, caller.householdId, admitted.operation.operationId, ref, { action })
     const next = try sendRideEvent(fresh, { type: action, id }, admitted.by)
     if (next === undefined) return try denyVerticalConflict(tx, caller.householdId, "concierge.rides.cancelRide", "rides", action)

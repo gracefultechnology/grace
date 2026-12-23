@@ -616,6 +616,12 @@ describe("Grace private provider adapter service (real HTTP against vendor emula
           headers,
         }),
       )
+      const cancelledAgain = try tryPromise(() =>
+        httpJson(`${adapter.url}/v1/trips/${encodeURIComponent(tripRef)}/cancel`, {
+          method: "POST",
+          headers,
+        }),
+      )
       const oauthCalls = emulators.uberHealth.requests.list({ path: "/oauth/v2/token", method: "POST" })
 
       try Effect.try(() => {
@@ -633,6 +639,7 @@ describe("Grace private provider adapter service (real HTTP against vendor emula
         assert.strictEqual((byKey.body.trips as readonly unknown[]).length, 1)
         assert.strictEqual(cancelled.status, 200)
         assert.strictEqual(cancelled.body.status, "cancelled")
+        assert.deepStrictEqual([cancelledAgain.status, cancelledAgain.body.status], [200, "cancelled"])
       })
     },
   )
