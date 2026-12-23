@@ -53,6 +53,7 @@ export effect function receiveCircle(
   if (session.kind !== "Connected" || (session.householdId && snapshot.householdId !== session.householdId) ||
       (try sessionSvc.get()) !== session) return false
   try records.replaceCircle(snapshot.state)
+  try records.replaceParity(snapshot.parity)
   try todaySync.receiveCircle(session, snapshot.state, snapshot.enclaveAck)
   return true
 }

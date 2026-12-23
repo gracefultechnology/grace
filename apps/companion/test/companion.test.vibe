@@ -129,6 +129,7 @@ interface EnclaveFixture {
   unreadable?: readonly string[]
   unwritable?: string | undefined
   documents?: readonly unknown[]
+  parity: Readonly<Record<string, unknown>>
   notifications?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>> }
   calendar?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>>; readonly householdId?: string }
   digest?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>> }
@@ -165,6 +166,7 @@ function enclaveFixture(): EnclaveFixture {
   return {
     circle: circleInitial,
     services: savedServices(),
+    parity: {},
     status: 200,
     requests: [],
     headers: [],
@@ -344,8 +346,14 @@ function respondingEnclave(fixture: EnclaveFixture, rawSessionToken = "eliza_ses
           payload = { householdId: fixture.healthHousehold, memberId: "primary", actorRole: "PrimaryCaregiver" }
         }
         if (req.url.endsWith("/circle")) {
-          if (req.method === "POST" && fixture.status === 200) fixture.circle = savedCircle(fixture.circle, body)
-          payload = circleWire(fixture.circle)
+          if (req.method === "POST" && fixture.status === 200) {
+            fixture.circle = savedCircle(fixture.circle, body)
+            const edit = Schema.decodeUnknownOption(Schema.Struct({
+              action: Schema.Literal("editHouseholdParity"), section: Schema.String, data: Schema.Unknown,
+            }))(body)
+            if (Option.isSome(edit)) fixture.parity = { ...fixture.parity, [edit.value.section]: edit.value.data }
+          }
+          payload = { ...circleWire(fixture.circle), householdParity: fixture.parity }
         }
         if (req.method === "GET" && req.url.endsWith("/documents") && fixture.documents) {
           payload = { householdId: "household-1", documents: fixture.documents }
@@ -2235,7 +2243,7 @@ it.effect(
           } else if (url.pathname.endsWith("/documents") && req.method === "GET") {
             responsePayload = { householdId, documents: [] }
           } else if (url.pathname.endsWith("/circle") && req.method === "GET") {
-            responsePayload = circleWire(circleInitial)
+            responsePayload = { ...circleWire(circleInitial), householdParity: {} }
           } else if (url.pathname.includes("/concierge/") && req.method === "GET") {
             responsePayload = servicesWire(savedServices(), url.pathname) ?? responsePayload
           } else if (url.pathname.endsWith("/audit/chain")) {
@@ -2602,6 +2610,7 @@ it.effect(
   () =>
     effect {
       const fixture = enclaveFixture()
+      let firstDetailId = ""
       provide connected(fixture) {
         const shell = try CompanionShell
         const calling = try CallingMachine
@@ -2637,6 +2646,7 @@ it.effect(
         const passwordChanges = (try vault.get()).passwordOpsCount
 
         const detailId = try shell.saveSavedDetail({ label: "Favorite tea", value: "Chamomile" })
+        try sync(() => { firstDetailId = detailId })
         try shell.updateTabletAccessibility({ textSize: "ExtraLarge", speechPace: "Slower", quietHoursEnabled: false })
         try sync(() => { fixture.documents = [{ documentId: "clinic-summary", quarantineStatus: "ExtractedUnverified" }] })
         try shell.hydrateFromEnclave()
@@ -2660,6 +2670,59 @@ it.effect(
           assert.deepStrictEqual(vaultAfter.docs.map((d) => [d.docId, d.status]), [["clinic-summary", "ExtractedUnverified"]])
           assert.deepStrictEqual(Object.keys(shell).filter((action) => /upload/i.test(action)), [])
           assert.strictEqual(fixture.bodies.some((body) => /ingest|ciphertext/.test(JSON.stringify(body))), false)
+        })
+      }
+
+      provide connected(fixture) {
+        const shell = try CompanionShell
+        const parityStore = (try HouseholdParityStore).store
+        try shell.saveSavedDetail({ id: "church", label: "Church", value: "St. Mark's" })
+        try shell.updateTabletAccessibility({ speechPace: "Faster" })
+        const kept = try sync(() => fixture.parity)
+        try sync(() => { fixture.unreadable = ["/circle"] })
+        const sentBefore = try sync(() => fixture.bodies.length)
+        const refusedWhenUnread = [
+          try refusal(shell.saveSavedDetail({ label: "Pet", value: "Biscuit" })),
+          try refusal(shell.updateTabletAccessibility({ textSize: "Standard" })),
+        ]
+        const sentWhenUnread = (try sync(() => fixture.bodies.length)) - sentBefore
+        try sync(() => { fixture.unreadable = [] })
+        try sync(() => {
+          fixture.parity = { ...fixture.parity, ManageSavedDetails: { savedDetails: [{ id: "tv", label: "TV", value: "Channel 5" }, { id: "church", label: "Church", value: "St. Mark's" }] } }
+        })
+        try shell.deleteSavedDetail("church")
+        const afterRemoval = try sync(() => parityStore.get().savedDetails)
+        try sync(() => { fixture.parity = { ManageSavedDetails: { savedDetails: "damaged" } } })
+        const refusedWhenDamaged = try refusal(shell.saveSavedDetail({ label: "Pet", value: "Biscuit" }))
+        try shell.hydrateFromEnclave()
+        const shownWhenDamaged = try sync(() => parityStore.get().savedDetails)
+        try Effect.try(() => {
+          assert.deepStrictEqual(kept, {
+            ManageSavedDetails: { savedDetails: [
+              { id: firstDetailId, label: "Favorite tea", value: "Chamomile" },
+              { id: "church", label: "Church", value: "St. Mark's" },
+            ] },
+            ManageTabletAccessibility: {
+              textSize: "ExtraLarge", speechPace: "Faster", quietHoursEnabled: false, quietHoursStart: "21:00", quietHoursEnd: "07:00",
+            },
+          })
+          assert.deepStrictEqual(refusedWhenUnread, Array.from({ length: 2 }, () => "Household enclave rejected the request (503)"))
+          assert.strictEqual(sentWhenUnread, 0)
+          assert.deepStrictEqual(afterRemoval, [{ id: "tv", label: "TV", value: "Channel 5" }])
+          assert.strictEqual(refusedWhenDamaged, "Couldn't read what's already saved, so nothing was changed.")
+          assert.deepStrictEqual(shownWhenDamaged, [{ id: "tv", label: "TV", value: "Channel 5" }])
+        })
+      }
+
+      provide connected(fixture) {
+        const shell = try CompanionShell
+        const parityStore = (try HouseholdParityStore).store
+        try sync(() => { fixture.parity = { ManageSavedDetails: { savedDetails: [{ id: "tv", label: "TV", value: "Channel 5" }] }, ManageTabletAccessibility: { textSize: "Standard" } } })
+        try shell.hydrateHousehold()
+        const shown = try sync(() => parityStore.get())
+        try Effect.try(() => {
+          assert.deepStrictEqual(shown.savedDetails, [{ id: "tv", label: "TV", value: "Channel 5" }])
+          assert.deepStrictEqual([shown.accessibility.textSize, shown.accessibility.speechPace], ["Standard", "Normal"])
         })
       }
 

@@ -16,6 +16,7 @@ import {
   type CaregiverRole,
   type HouseholdArea,
   type HouseholdSession,
+  type SavedHouseholdParity,
 } from "../companionTypes.ts"
 import {
   parseEnclaveSessionToken,
@@ -59,6 +60,7 @@ export service HouseholdResetter {
 export service HouseholdRecords {
   static readonly key = "@repo/companion/HouseholdRecords"
   replaceCircle(saved: CareCircle): void!!
+  replaceParity(saved: SavedHouseholdParity): void!!
   replaceRides(saved: Rides): void!!
   replaceDeliveries(saved: Deliveries): void!!
   replaceServices(saved: Services): void!!

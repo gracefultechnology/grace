@@ -1,6 +1,7 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import { Schemas as CompanionSchemas } from "../gen/companion.effect.vibe";
+import { INITIAL_HOUSEHOLD_PARITY, type SavedHouseholdParity } from "./companionTypes.ts";
 
 export const EnclaveAuditRecordBodySchema = Schema.Struct({
   seq: Schema.Number,
@@ -36,8 +37,33 @@ export const EnclaveCircleGetSchema = Schema.Struct({
     role: Schema.String,
     status: Schema.String,
   })),
+  householdParity: Schema.Record(Schema.String, Schema.Unknown),
   state: Schema.Unknown,
 });
+
+const SavedDetailsSectionSchema = Schema.Struct({
+  savedDetails: Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String, value: Schema.String })),
+});
+
+const TabletAccessibilitySectionSchema = Schema.Struct({
+  textSize: Schema.optionalKey(Schema.Literals(["Standard", "Large", "ExtraLarge"])),
+  speechPace: Schema.optionalKey(Schema.Literals(["Slower", "Normal", "Faster"])),
+  quietHoursEnabled: Schema.optionalKey(Schema.Boolean),
+  quietHoursStart: Schema.optionalKey(Schema.String),
+  quietHoursEnd: Schema.optionalKey(Schema.String),
+});
+
+// spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"
+/** @throws {never} */
+export function readHouseholdParity(saved: Readonly<Record<string, unknown>>): SavedHouseholdParity {
+  const { savedDetails, accessibility } = INITIAL_HOUSEHOLD_PARITY;
+  const details = Schema.decodeUnknownOption(SavedDetailsSectionSchema)(saved.ManageSavedDetails ?? { savedDetails });
+  const tablet = Schema.decodeUnknownOption(TabletAccessibilitySectionSchema)(saved.ManageTabletAccessibility ?? {});
+  return {
+    savedDetails: Option.isSome(details) ? details.value.savedDetails : undefined,
+    accessibility: Option.isSome(tablet) ? { ...accessibility, ...tablet.value } : undefined,
+  };
+}
 
 export const CompanionSyncResponseSchema = Schema.Struct({
   householdId: Schema.String,

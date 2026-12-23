@@ -39,6 +39,8 @@ interface SaveDetailInput {
   readonly value: string
 }
 
+const UNREADABLE = "Couldn't read what's already saved, so nothing was changed."
+
 export function makeVaultActions(
   sessionSvc: CompanionSession.Shape,
   bridge: CompanionNativeBridge,
@@ -56,6 +58,17 @@ export function makeVaultActions(
     }
   }
 
+  effect function readSaved() {
+    const session = try sessionSvc.get()
+    const saved = try enclave.fetchCircle()
+    try ensureAllowed(
+      session.kind === "Connected" && (!session.householdId || saved.householdId === session.householdId) &&
+        (try sessionSvc.get()) === session,
+      "The signed-in account changed.",
+    )
+    return saved.parity
+  }
+
   effect function commitSavedDetails(transform: (items: readonly SavedDetailItem[]) => readonly SavedDetailItem[]) {
     const by = try actorFor(sessionSvc, "vault", EDITOR_ROLES)
     if ((try vault.get()).attestation !== "AttestationVerified") try attest()
@@ -63,7 +76,9 @@ export function makeVaultActions(
       canEditHouseholdParity(try vault.get(), "ManageSavedDetails", by),
       "This device couldn't be verified.",
     )
-    const nextDetails = transform((try sync(() => parityStore.get())).savedDetails)
+    const { savedDetails } = try readSaved()
+    if (savedDetails === undefined) throw new ActionRefused({ reason: UNREADABLE })
+    const nextDetails = transform(savedDetails)
     try enclave.syncCircleAction({
       action: "editHouseholdParity",
       section: "ManageSavedDetails",
@@ -110,11 +125,9 @@ export function makeVaultActions(
         canEditHouseholdParity(try vault.get(), "ManageTabletAccessibility", by),
         "This device couldn't be verified.",
       )
-      const current = try sync(() => parityStore.get())
-      const nextAccessibility: TabletAccessibilityPrefs = {
-        ...current.accessibility,
-        ...patch,
-      }
+      const { accessibility } = try readSaved()
+      if (accessibility === undefined) throw new ActionRefused({ reason: UNREADABLE })
+      const nextAccessibility: TabletAccessibilityPrefs = { ...accessibility, ...patch }
       try enclave.syncCircleAction({
         action: "editHouseholdParity",
         section: "ManageTabletAccessibility",

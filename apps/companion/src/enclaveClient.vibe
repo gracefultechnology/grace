@@ -42,6 +42,7 @@ import {
   type CaregiverRole,
   type CompanionAuditRecord,
   type LiveKitConnection,
+  type SavedHouseholdParity,
   type WebsiteBillReview,
 } from "./companionTypes.ts"
 import { mintEnclaveAck, type EnclaveAck } from "./enclaveAck.ts"
@@ -57,6 +58,7 @@ import {
   EnclaveHealthResponseSchema,
   LegacyInviteLookupSchema,
   SavedStationsDataSchema,
+  readHouseholdParity,
 } from "./enclaveWireSchemas.ts"
 
 export error EnclaveRequestError {
@@ -127,6 +129,7 @@ export interface EnclaveCircleSnapshot {
     readonly role: string
     readonly status: string
   }[]
+  readonly parity: SavedHouseholdParity
   readonly state: CareCircle
   readonly enclaveAck: EnclaveAck
 }
@@ -965,8 +968,8 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
           const endpoint = ROUTE_PATHS.circle
           const { raw, status } = try transport.readSettled(endpoint, "care circle")
           return effect {
-            const snapshot = try Schema.decodeUnknownEffect(EnclaveCircleGetSchema)(raw)
-            return { ...snapshot, state: try decodeCareCircle(snapshot.state), enclaveAck: mintEnclaveAck(endpoint) }
+            const { householdParity, ...snapshot } = try Schema.decodeUnknownEffect(EnclaveCircleGetSchema)(raw)
+            return { ...snapshot, parity: readHouseholdParity(householdParity), state: try decodeCareCircle(snapshot.state), enclaveAck: mintEnclaveAck(endpoint) }
           } catch effect () => {
             throw new EnclaveRequestError({ endpoint, status, reason: "Unexpected care circle payload" })
           }

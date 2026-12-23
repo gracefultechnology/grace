@@ -28,6 +28,7 @@ import {
   type EnclaveReminderActionPayload,
   type EnclaveRemindersSnapshot,
 } from "../src/enclaveClient.vibe";
+import { readHouseholdParity } from "../src/enclaveWireSchemas.ts";
 import type { WebsiteBillReview } from "../src/companionTypes.ts";
 import { primeCompanion } from "../src/useCompanion.ts";
 import { savedCircle } from "./nativeBridge.fixture.ts";
@@ -62,6 +63,7 @@ export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
   };
   return Layer.sync(EnclaveClient, () => {
     let circle = overrides.circle ?? circleInitial;
+    let parity: Readonly<Record<string, unknown>> = {};
     return {
       appendAudit: () => Effect.void,
       fetchAuditChain: () => Effect.succeed(auditRecords),
@@ -81,12 +83,14 @@ export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
             carePlan: state.carePlan,
             members: state.knownIds.map((id) => ({ memberId: id, role: roleOf(state, id), status: statusOf(state, id) })),
             state,
+            parity: readHouseholdParity(parity),
             enclaveAck: mintEnclaveAck("/api/product/enclave/circle"),
           };
         }),
       syncCircleAction: (payload) =>
         Effect.sync(() => {
           circle = savedCircle(circle, payload);
+          if (payload.section !== undefined) parity = { ...parity, [payload.section]: payload.data };
           return {
             householdId: "household-1",
             action: payload.action,

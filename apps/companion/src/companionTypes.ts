@@ -107,6 +107,11 @@ export interface CompanionHouseholdParityState {
   readonly accessibility: TabletAccessibilityPrefs;
 }
 
+export interface SavedHouseholdParity {
+  readonly savedDetails: readonly SavedDetailItem[] | undefined;
+  readonly accessibility: TabletAccessibilityPrefs | undefined;
+}
+
 export const INITIAL_HOUSEHOLD_PARITY: CompanionHouseholdParityState = {
   savedDetails: [],
   accessibility: {

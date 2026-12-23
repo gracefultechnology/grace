@@ -572,6 +572,10 @@ export function companionApplication(options: CompanionOptions = {}) {
 
   const records: { -readonly [K in keyof HouseholdRecords.Shape]: HouseholdRecords.Shape[K] } = {
     replaceCircle: () => Effect.void,
+    replaceParity: (saved) => sync(() => parityStore.update((shown) => ({
+      savedDetails: saved.savedDetails ?? shown.savedDetails,
+      accessibility: saved.accessibility ?? shown.accessibility,
+    }))),
     replaceRides: () => Effect.void,
     replaceDeliveries: () => Effect.void,
     replaceServices: () => Effect.void,
