@@ -218,6 +218,11 @@ describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud 
       assert.deepStrictEqual(try carried("POST", "/api/v1/app-auth/mobile/renew", refresh), forwarded)
       assert.deepStrictEqual(try carried("POST", "/api/v1/app-auth/mobile/lease", refresh), forwarded)
       assert.deepStrictEqual(try carried("DELETE", "/api/v1/app-auth/mobile/lease", refresh), forwarded)
+      assert.deepStrictEqual(try carried("POST", "/api/v1/auth/google/native/challenge"), [200, { authorization: null }])
+      assert.deepStrictEqual(try carried("POST", "/api/auth/device/exchange"), [200, { authorization: null }])
+      for (const step of ["ack", "lease", "renew", "revoke"]) {
+        assert.deepStrictEqual(try carried("POST", "/api/auth/device/" + step, refresh), forwarded)
+      }
       assert.strictEqual((try request("POST", "/api/v1/auth/logout")).status, 200)
       assert.strictEqual((try request("DELETE", revoke)).status, 401)
       assert.strictEqual((try request("DELETE", revoke, { Authorization: "Bearer eliza_mobile_" + "a".repeat(64) })).status, 200)
@@ -228,7 +233,7 @@ describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud 
   it.effect("lowers all declared Endpoint instances and enforces sender admission with receipts", () => effect {
     provide machine() {
       assert.strictEqual(readOnlyEndpoints.length, 49)
-      assert.strictEqual(gatewayRoutes.length, 53)
+      assert.strictEqual(gatewayRoutes.length, 59)
       assert.strictEqual(instances.Endpoint.length, readOnlyEndpoints.length + gatewayRoutes.length)
       const chat = try admitGatewayRoute("POST", "/api/v1/chat/completions", "SignedInBrowser")
       assert.deepStrictEqual({ step: chat.receipt.step, effect: chat.receipt.effect, chatTurns: chat.proof.chatTurns }, {

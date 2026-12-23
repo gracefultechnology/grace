@@ -413,9 +413,12 @@ pure def acknowledgeMobileAuth(g: CloudGateway, by: CloudActor): CloudGateway =
 Grace Cloud forwards native email challenge requests, code verification, grant
 exchange, renewal, and temporary session logout to the identity service for
 proof validation. The tablet refreshes or ends its mail lease with the lease's
-own refresh credential, which the identity service also validates. Connecting a
-device or revoking its current key requires an explicit bearer. These routes do
-not acquire authorization from browser cookies or receive browser CORS grants.
+own refresh credential, which the identity service also validates. Google
+sign-in on the tablet starts with a one-time challenge. A tablet approved in a
+browser by an older build can still exchange, acknowledge, lease, renew and
+revoke that approval with its own proof. Connecting a device or revoking its
+current key requires an explicit bearer. These routes do not acquire
+authorization from browser cookies or receive browser CORS grants.
 
 ```quint
 pure def canSendMobileEmailCode(g: CloudGateway, by: CloudActor): bool =
@@ -470,6 +473,42 @@ pure def canEndMobileMailLease(g: CloudGateway, by: CloudActor): bool =
   by == PublicCaller
 
 pure def endMobileMailLease(g: CloudGateway, by: CloudActor): CloudGateway =
+  { ...g, sessionActions: g.sessionActions + 1 }
+
+pure def canStartMobileGoogleSignIn(g: CloudGateway, by: CloudActor): bool =
+  by == PublicCaller
+
+pure def startMobileGoogleSignIn(g: CloudGateway, by: CloudActor): CloudGateway =
+  { ...g, authChallenges: g.authChallenges + 1 }
+
+pure def canExchangeDeviceApproval(g: CloudGateway, by: CloudActor): bool =
+  by == PublicCaller
+
+pure def exchangeDeviceApproval(g: CloudGateway, by: CloudActor): CloudGateway =
+  { ...g, authChallenges: g.authChallenges + 1 }
+
+pure def canAcknowledgeDeviceApproval(g: CloudGateway, by: CloudActor): bool =
+  by == PublicCaller
+
+pure def acknowledgeDeviceApproval(g: CloudGateway, by: CloudActor): CloudGateway =
+  { ...g, authChallenges: g.authChallenges + 1 }
+
+pure def canRefreshDeviceMailLease(g: CloudGateway, by: CloudActor): bool =
+  by == PublicCaller
+
+pure def refreshDeviceMailLease(g: CloudGateway, by: CloudActor): CloudGateway =
+  { ...g, authChallenges: g.authChallenges + 1 }
+
+pure def canRenewDeviceApproval(g: CloudGateway, by: CloudActor): bool =
+  by == PublicCaller
+
+pure def renewDeviceApproval(g: CloudGateway, by: CloudActor): CloudGateway =
+  { ...g, authChallenges: g.authChallenges + 1 }
+
+pure def canRevokeDeviceApproval(g: CloudGateway, by: CloudActor): bool =
+  by == PublicCaller
+
+pure def revokeDeviceApproval(g: CloudGateway, by: CloudActor): CloudGateway =
   { ...g, sessionActions: g.sessionActions + 1 }
 ```
 
@@ -624,6 +663,12 @@ pure val mobileSessionLogoutRoute: Endpoint = { method: Post, path: "/api/v1/aut
 pure val mobileKeyRevokeRoute: Endpoint = { method: Delete, path: "/api/v1/api-keys/current", does: "revokeMobileDeviceKey", as: senderName(SignedInBrowser), machine: reflected }
 pure val mobileLeaseRefreshRoute: Endpoint = { method: Post, path: "/api/v1/app-auth/mobile/lease", does: "refreshMobileMailLease", as: senderName(PublicCaller), machine: reflected }
 pure val mobileLeaseEndRoute: Endpoint = { method: Delete, path: "/api/v1/app-auth/mobile/lease", does: "endMobileMailLease", as: senderName(PublicCaller), machine: reflected }
+pure val mobileGoogleChallengeRoute: Endpoint = { method: Post, path: "/api/v1/auth/google/native/challenge", does: "startMobileGoogleSignIn", as: senderName(PublicCaller), machine: reflected }
+pure val deviceExchangeRoute: Endpoint = { method: Post, path: "/api/auth/device/exchange", does: "exchangeDeviceApproval", as: senderName(PublicCaller), machine: reflected }
+pure val deviceAckRoute: Endpoint = { method: Post, path: "/api/auth/device/ack", does: "acknowledgeDeviceApproval", as: senderName(PublicCaller), machine: reflected }
+pure val deviceLeaseRoute: Endpoint = { method: Post, path: "/api/auth/device/lease", does: "refreshDeviceMailLease", as: senderName(PublicCaller), machine: reflected }
+pure val deviceRenewRoute: Endpoint = { method: Post, path: "/api/auth/device/renew", does: "renewDeviceApproval", as: senderName(PublicCaller), machine: reflected }
+pure val deviceRevokeRoute: Endpoint = { method: Post, path: "/api/auth/device/revoke", does: "revokeDeviceApproval", as: senderName(PublicCaller), machine: reflected }
 ```
 
 ### Billing webhook delivery requires the Stripe webhook sender

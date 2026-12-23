@@ -149,6 +149,12 @@ export const options: Options = {
     revokeMobileDeviceKey: ["/api/v1/api-keys/current"],
     refreshMobileMailLease: ["/api/v1/app-auth/mobile/lease"],
     endMobileMailLease: ["/api/v1/app-auth/mobile/lease"],
+    startMobileGoogleSignIn: ["/api/v1/auth/google/native/challenge"],
+    exchangeDeviceApproval: ["/api/auth/device/exchange"],
+    acknowledgeDeviceApproval: ["/api/auth/device/ack"],
+    refreshDeviceMailLease: ["/api/auth/device/lease"],
+    renewDeviceApproval: ["/api/auth/device/renew"],
+    revokeDeviceApproval: ["/api/auth/device/revoke"],
     deliverStripeWebhook: ["/api/v1/billing/webhook"],
   },
 };

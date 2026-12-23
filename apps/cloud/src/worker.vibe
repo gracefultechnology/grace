@@ -43,6 +43,7 @@ import {
   subscriptionPlansRoute, subscriptionPortalRoute, subscriptionRedeemRoute, userProfileRoute, validPathSegment,
   validRefreshToken, validSessionToken, validUuidParam,
   callerOnRoute, mobileLeaseEndRoute, mobileLeaseRefreshRoute,
+  deviceAckRoute, deviceExchangeRoute, deviceLeaseRoute, deviceRenewRoute, deviceRevokeRoute, mobileGoogleChallengeRoute,
 } from "../gen/cloud.effect.vibe"
 import { sentBy } from "./actors.auth.vibe"
 import { bindInferenceCache } from "./cache.egress.vibe"
@@ -220,6 +221,12 @@ const nativeAuthRoutes = [
   route(mobileKeyRevokeRoute, decodeEvent, sendGatewayEvent),
   route(mobileLeaseRefreshRoute, decodeEvent, sendGatewayEvent),
   route(mobileLeaseEndRoute, decodeEvent, sendGatewayEvent),
+  route(mobileGoogleChallengeRoute, decodeEvent, sendGatewayEvent),
+  route(deviceExchangeRoute, decodeEvent, sendGatewayEvent),
+  route(deviceAckRoute, decodeEvent, sendGatewayEvent),
+  route(deviceLeaseRoute, decodeEvent, sendGatewayEvent),
+  route(deviceRenewRoute, decodeEvent, sendGatewayEvent),
+  route(deviceRevokeRoute, decodeEvent, sendGatewayEvent),
 ] as const
 
 export const gatewayRoutes = [
