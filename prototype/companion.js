@@ -54,11 +54,9 @@
       .replace(/"/g, "&quot;");
   }
 
-  const PHOTO_CHOICES = [
-    { id: "garden", label: "Garden roses", sub: "Photo · Today", icon: "sun" },
-    { id: "leo", label: "Leo at soccer", sub: "14s clip · Yesterday", icon: "heart" },
-    { id: "dinner", label: "Sunday roast", sub: "Photo · Nov 29", icon: "utensils" },
-    { id: "card", label: "Dr. Patel card", sub: "Photo · Nov 24", icon: "file" },
+  const SHOW_CHOICES = [
+    { id: "gardening", label: "Gardening Hour", sub: "Show · Internet link", icon: "sun" },
+    { id: "kitchen", label: "Sunday Kitchen", sub: "Show · Internet link", icon: "utensils" },
   ];
 
   const ROUTE_CHIPS = [
@@ -84,8 +82,6 @@
       careMode: "SharedCare",
       quietHours: false,
       tabletSettings: {
-        textSize: "Normal",
-        volume: 70,
         homeAddress: "48 Elm Street, Springfield",
       },
       tablet: {
@@ -101,7 +97,7 @@
         { id: "r4", kind: "heart", title: "Morning check-in · Feeling good", time: "9:15 AM", tone: "lavender" },
       ],
       sentToMom: [
-        { id: "s1", label: "Leo's piano recital", caption: "Thought you'd love this!", time: "Yesterday" },
+        { id: "s1", label: "Classic Movies", caption: "Thought you'd love this!", time: "Yesterday" },
       ],
       calSearch: "",
       events: [
@@ -285,7 +281,7 @@
         { seq: 101, category: "Auth", actor: "Anna", summary: "Shared calendar opened", hash: "3c19b4...8810", time: "8:55 AM" },
       ],
       sheet: null,
-      sendDraft: { pick: "garden", caption: "", sent: false },
+      sendDraft: { pick: "gardening", caption: "", sent: false },
       toast: null,
     };
   }
@@ -449,7 +445,7 @@
         <section class="p-card" aria-label="Send to Mom" data-proto-id="card-send-to-mom">
           <div class="p-card-hdr">
             <h2 class="p-card-title">${ico("send", 17)} Send to Mom</h2>
-            <button type="button" class="p-btn sm primary" data-act="open-sheet" data-sheet="send-to-mom" data-proto-id="btn-open-send-to-mom">${ico("camera", 14)} Send photo</button>
+            <button type="button" class="p-btn sm primary" data-act="open-sheet" data-sheet="send-to-mom" data-proto-id="btn-open-send-to-mom">${ico("send", 14)} Send a show</button>
           </div>
           ${S.sentToMom.slice(0, 2).map((item) => `
             <div class="c-row">
@@ -622,22 +618,11 @@
       </section>
 
       <section class="p-card" data-proto-id="card-tablet-settings">
-        <h2 class="p-card-title">${ico("shield", 17)} Tablet Settings &amp; Saved Details</h2>
-        <div class="p-seg" role="group" aria-label="Tablet text size">
-          ${["Normal", "Larger", "Largest"].map((sz) => `
-            <button type="button" class="p-seg-btn ${S.tabletSettings.textSize === sz ? "active" : ""}" aria-pressed="${S.tabletSettings.textSize === sz}" data-act="set-tablet-text" data-size="${sz}">${sz}</button>
-          `).join("")}
-        </div>
-        <div class="c-row">
-          <div><strong>Tablet volume</strong><div class="p-muted">${S.tabletSettings.volume}%</div></div>
-          <div style="display:flex;gap:6px;">
-            <button type="button" class="p-btn sm" data-act="tablet-vol" data-delta="-10">-</button>
-            <button type="button" class="p-btn sm" data-act="tablet-vol" data-delta="10">+</button>
-          </div>
-        </div>
+        <h2 class="p-card-title">${ico("shield", 17)} Saved Details</h2>
         <div class="p-field">
           <label for="tabletHomeAddr">Saved home address</label>
           <input class="p-input" id="tabletHomeAddr" value="${esc(S.tabletSettings.homeAddress)}" placeholder="Home address">
+          <span class="p-muted">Kept for the family. Grace on her tablet does not use it yet.</span>
         </div>
         <div class="p-switch-row" data-act="toggle-quiet" data-proto-id="switch-quiet-hours">
           <span><strong>Quiet hours</strong> · Hold non-urgent nudges</span>
@@ -920,7 +905,7 @@
           <button type="button" class="p-icon-btn" data-act="close-sheet" aria-label="Close">${ico("x", 16)}</button>
         </div>
         <div class="c-photo-grid">
-          ${PHOTO_CHOICES.map((p) => `
+          ${SHOW_CHOICES.map((p) => `
             <button type="button" class="c-photo-tile ${S.sendDraft.pick === p.id ? "selected" : ""}" data-act="send-pick" data-pick="${p.id}" data-proto-id="send-tile-${p.id}">
               <span class="c-row-icon ${S.sendDraft.pick === p.id ? "ok" : "info"}">${ico(p.icon, 20)}</span>
               <strong>${esc(p.label)}</strong>
@@ -1257,7 +1242,7 @@
     if (act === "send-to-mom-submit") {
       const captionInput = document.getElementById("sendCaptionInput");
       const caption = captionInput ? captionInput.value.trim() : S.sendDraft.caption;
-      const picked = PHOTO_CHOICES.find((p) => p.id === S.sendDraft.pick) || PHOTO_CHOICES[0];
+      const picked = SHOW_CHOICES.find((p) => p.id === S.sendDraft.pick) || SHOW_CHOICES[0];
       S.sentToMom.unshift({ id: `s${Date.now()}`, label: picked.label, caption, time: "Just now" });
       S.sendDraft.caption = "";
       S.sheet = null;
@@ -1347,21 +1332,6 @@
       const r = S.reminders.find((x) => x.id === target.dataset.id);
       S.reminders = S.reminders.filter((x) => x.id !== target.dataset.id);
       if (r) showToast(`Deleted "${r.title}"`);
-      render();
-      return;
-    }
-
-    if (act === "set-tablet-text") {
-      S.tabletSettings.textSize = target.dataset.size || "Normal";
-      showToast(`Tablet text size: ${S.tabletSettings.textSize}`);
-      render();
-      return;
-    }
-
-    if (act === "tablet-vol") {
-      const delta = Number(target.dataset.delta || 0);
-      S.tabletSettings.volume = Math.max(0, Math.min(100, S.tabletSettings.volume + delta));
-      showToast(`Tablet volume: ${S.tabletSettings.volume}%`);
       render();
       return;
     }
