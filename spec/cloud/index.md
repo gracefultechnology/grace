@@ -2,7 +2,8 @@
 
 The Cloudflare Worker that fronts Grace Cloud. It serves Android App Links,
 hardens the password-backup approval page, translates a signed-in browser's
-same-origin session cookie into a bearer token on the hosted API routes,
+same-origin session cookie into a bearer token on the hosted API routes, leaves
+that cookie as it is on the Google routes that recognize a browser by it,
 enforces sender admission on every modeled mutating route, validates checked
 cookie and route parameter shapes, derives per-session file-scope digests,
 keeps refresh cookies, inference cache credentials, and database connection

@@ -168,13 +168,35 @@ const signedInBrowserRoutes = [
   route(decisionsRoute, decodeEvent, sendGatewayEvent),
 ] as const
 
-const hostedSessionEndpoints: readonly Endpoint[] = [
+const signedInBrowserEndpoints: readonly Endpoint[] = [
   ...sessionReadOnlyEndpoints,
   ...signedInBrowserRoutes.map((candidate) => candidate.endpoint),
 ]
 
+const cookieOnlyEndpoints: ReadonlySet<Endpoint> = new Set<Endpoint>([
+  googleStatusRoute.instance,
+  googleGmailTriageRoute.instance,
+  googleGmailSearchRoute.instance,
+  googleGmailReadRoute.instance,
+  googleGmailAttachmentRoute.instance,
+  googleGmailSendRoute.instance,
+  googleGmailSendStatusRoute.instance,
+  googleGmailTrashRoute.instance,
+  googleGmailInboxArrivalRoute.instance,
+  googleCalendarFeedRoute.instance,
+  googleCalendarSeriesRoute.instance,
+  googleCalendarReminderRoute.instance,
+  googleCalendarReminderEventRoute.instance,
+  googleCalendarChangeRoute.instance,
+  googleConnectInitiateRoute.instance,
+  googleConnectNativeRoute.instance,
+  googleDisconnectRoute.instance,
+])
+
+const hostedSessionEndpoints = signedInBrowserEndpoints.filter((endpoint) => !cookieOnlyEndpoints.has(endpoint))
+
 const browserApiEndpoints: readonly Endpoint[] = [
-  ...hostedSessionEndpoints,
+  ...signedInBrowserEndpoints,
   authSessionRoute.instance,
   authProvidersRoute.instance,
   authEmailSendRoute.instance,
