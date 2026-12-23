@@ -1333,6 +1333,7 @@ LAYER.provide('calling', {
   relation: (name) => RELATION[name] || '',
   helpers: () => HELPERS.filter((name) => callable().includes(name)),
   family: () => callable(),
+  offers: (name) => CALLING_ON && callable().includes(name),
   levelOf,
   canSeeScreen,
   canControlScreen,

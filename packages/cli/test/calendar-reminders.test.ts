@@ -1,4 +1,4 @@
-import { chromium, type Locator } from "playwright";
+import { chromium, type Locator, type Page } from "playwright";
 import { expect, test } from "vitest";
 import { prototypePage } from "./prototype-browser.ts";
 
@@ -12,6 +12,46 @@ async function press(surface: Locator, name: string, action: string, source = st
   expect(await button.getAttribute("data-quint")).toBe(action);
   await button.click();
 }
+
+type PrototypeWindow = {
+  GraceCore: { S: { view: string; g: { text?: string; state: string } | null } };
+  LAYER: { problems: string[]; open: (id: string) => void; run: (name: string, value: string) => void };
+};
+
+async function inPrototype(options: Parameters<typeof prototypePage>[1], walk: (page: Page) => Promise<void>) {
+  const browser = await chromium.launch();
+  try {
+    const { page, errors } = await prototypePage(browser, options);
+    await walk(page);
+    expect(errors).toEqual([]);
+    expect(await page.evaluate(() => (window as unknown as PrototypeWindow).LAYER.problems)).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+}
+
+const openApp = (page: Page, id: string) => page.evaluate((view) => (window as unknown as PrototypeWindow).LAYER.open(view), id);
+
+const onSusansPhone = (page: Page, action: string, value = "") =>
+  page.evaluate(([name, given]) => (window as unknown as PrototypeWindow).LAYER.run(name, given), [action, value] as const);
+
+const shownView = (page: Page) => page.evaluate(() => (window as unknown as PrototypeWindow).GraceCore.S.view);
+
+const tap = (page: Page, name: string | RegExp) => page.locator("#apg").getByRole("button", { name, exact: true }).click();
+
+async function say(page: Page, words: string) {
+  if (!await page.locator("#msgs").isVisible()) await page.locator("#askB").click();
+  await page.evaluate((said) => {
+    const field = document.querySelector<HTMLTextAreaElement>("#simText");
+    if (field) field.value = said;
+    document.querySelector<HTMLButtonElement>("#simGo")?.click();
+  }, words);
+}
+
+const answer = (page: Page) => expect.poll(() => page.evaluate(() => {
+  const said = (window as unknown as PrototypeWindow).GraceCore.S.g;
+  return said?.state === "done" ? said.text : "";
+}), { timeout: 20_000 });
 
 // spec/app/calendar.md, "Story: Be reminded at the time and say I did it"
 // spec/app/calendar.md, "Story: See a reminder and choose what to do"
@@ -104,3 +144,35 @@ test("A Home appointment reopens from Calendar and a ride stays a draft until a 
     await browser.close();
   }
 }, 60_000);
+
+// spec/concierge/ridePlanning.md, "Story: Susan approves a ride"
+// spec/concierge/groceryAndErrands.md, "Story: Over the limit"
+// spec/app/files.md, "A photo offers Video call only to the family member who sent it, while she can call them"
+// spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"
+test("While video calling is off, no screen offers a video call and each still has a button that works", async () => {
+  await inPrototype({ ...calendarOptions, fixedTimeUtc: "2026-12-15T09:45:00Z" }, async (page) => {
+    const app = page.locator("#apg");
+    const videoCalls = page.locator("#screen").getByRole("button", { name: /Video call/ });
+    await page.locator("#gxStates").getByRole("button", { name: "Susan says not now" }).first().click();
+    await app.getByRole("heading", { name: "Susan said not now" }).waitFor();
+    expect(await videoCalls.count()).toBe(0);
+    await tap(page, "Close");
+    await expect.poll(() => shownView(page)).toBe("home");
+    await onSusansPhone(page, "cp-every-time");
+    await openApp(page, "delivery");
+    await tap(page, "Ask Susan to OK it");
+    await onSusansPhone(page, "cmp-ds-not-now");
+    await app.getByRole("heading", { name: "Susan said not now" }).waitFor();
+    expect(await videoCalls.count()).toBe(0);
+    await tap(page, "Change order");
+    await app.getByRole("button", { name: "Ask Susan to OK it" }).waitFor();
+    await openApp(page, "photos");
+    await app.getByRole("button", { name: /^Photo from Susan/ }).first().click();
+    await app.getByRole("button", { name: "Share", exact: true }).waitFor();
+    expect(await videoCalls.count()).toBe(0);
+    await say(page, "Help me, I fell");
+    await page.locator("#screen").getByRole("button", { name: "Call Susan from my phone" }).click({ timeout: 20_000 });
+    expect(await videoCalls.count()).toBe(0);
+    await answer(page).toBe("Please use your phone to call Susan.");
+  });
+}, 90_000);

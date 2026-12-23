@@ -451,7 +451,7 @@ function visitView(job, pro) {
     if (!job.left) return arrivalView(job, pro);
     if (!job.notFixed) return C.decision({ art: avatar(pro.id, 96), title: `${short} left`, lines: [`${job.problem}. Is it fixed now?`], primary: { label: 'Yes, it’s fixed', key: 'gx-sv-fixed:yes', target: 'sv-fixed', icon: 'check' }, secondary: { label: 'Not yet', key: 'gx-sv-fixed:no' } });
     const back = job.comeBack === 'calling' ? C.pendingLine(`I’m calling ${short}…`) : job.comeBack === 'yes' ? C.graceLine(`${short} said they’ll come back. They’ll call you to pick a time.`) : `<button class="a-btn" data-ax="gx-sv-come-back" data-t="sv-come-back">${axi('phone', 22, 2.2)}Ask ${esc(short)} to come back</button>`;
-    const callSusan = LAYER.need('calling') ? `<button class="a-btn prom" data-ax="gx-ds-call-susan">${axi('video', 22, 2.2)}Video call Susan</button>` : '';
+    const callSusan = C.canCallSusan() ? `<button class="a-btn prom" data-ax="gx-ds-call-susan">${axi('video', 22, 2.2)}Video call Susan</button>` : '';
     return `<div class="gx-c-center">${avatar(pro.id, 120)}<div class="gx-c-big">Not fixed yet</div><div class="a-s">${esc(`${job.problem} · Susan can see it on her phone`)}</div><div class="gx-c-btns">${callSusan}${job.comeBack ? '' : back}</div>${job.comeBack ? back : ''}</div>`;
   }
 
@@ -476,7 +476,7 @@ function arrivalView(job, pro) {
   const check = worker ? `${worker.vehicle}. Ask to see ${worker.name}’s ${short} ID before you let ${worker.him} in.` : `${short} didn’t say who is coming. Ask to see their ID before you let them in.`;
   const lines = [check, X.online ? '' : saidBy ? `No internet. This is what ${short} said at ${tLab(job.arrivedAt)}.` : 'No internet right now.'].filter(Boolean);
   const art = worker ? LAYER.avatar(worker.name, 88) : avatar(pro.id, 88);
-  const callSusan = LAYER.need('calling') ? `<button class="a-btn" data-ax="gx-ds-call-susan">${axi('video', 22, 2.2)}Video call Susan</button>` : '';
+  const callSusan = C.canCallSusan() ? `<button class="a-btn" data-ax="gx-ds-call-susan">${axi('video', 22, 2.2)}Video call Susan</button>` : '';
   const left = `<button class="a-btn" ${X.online ? 'data-ax="gx-sv-left"' : 'aria-disabled="true"'} data-t="sv-left">${axi('door', 22, 2.2)}${worker ? `${worker.name} is finished` : 'They’re finished'}</button>`;
   return `<div class="gx-empty gx-rides-centre">${art}<h2 class="a-h">${esc(title)}</h2>${lines.map((line) => `<p class="a-s gx-rides-line">${esc(line)}</p>`).join('')}<div class="a-btns gx-rides-btns">${callSusan}${left}</div></div>`;
 }
@@ -777,7 +777,7 @@ LAYER.notice('sv-answer', {
     if (!job || !job.pick) return null;
     const pro = pickedPro(job);
     if (job.stage === 'booked' && job.tappedBy === 'susan') return { t: `${business(pro.id).name} is booked`, l: [slotWhen(pro.slot).replace(/^./, (first) => first.toUpperCase()), 'Susan said yes', job.ref ? `Confirmation ${job.ref.replace('#', '')}` : ''].filter(Boolean).join(' · '), i: avatar(pro.id, 56), b: [] };
-    if (job.stage === 'asking' && job.wait.answer === 'notNow') return { t: `Susan said not now to ${business(pro.id).short}`, i: C.susan(56), b: LAYER.need('calling') ? [['Video call Susan', 'gx-ds-call-susan', 1]] : [] };
+    if (job.stage === 'asking' && job.wait.answer === 'notNow') return { t: `Susan said not now to ${business(pro.id).short}`, i: C.susan(56), b: C.canCallSusan() ? [['Video call Susan', 'gx-ds-call-susan', 1]] : [] };
     return null;
   },
 });

@@ -153,8 +153,10 @@ function decision({ art, title, lines, primary, secondary }) {
   return `<div class="gx-empty gx-rides-centre">${art}<h2 class="a-h gx-rides-title">${esc(title)}</h2>${(lines || []).filter(Boolean).map((line) => `<p class="a-b gx-rides-line">${esc(line)}</p>`).join('')}<div class="a-btns gx-rides-btns">${button(primary, true)}${button(secondary, false)}</div></div>`;
 }
 
+const canCallSusan = () => { const calling = LAYER.need('calling'); return !!calling && calling.offers('Susan'); };
+
 function cosignPanel({ wait, art, title, sub, amount, cancelKey, changeKey, changeLabel, nothingYet }) {
-  const canCall = !!LAYER.need('calling');
+  const canCall = canCallSusan();
   const callSusan = canCall ? `<button class="a-btn prom" data-ax="gx-ds-call-susan">${axi('video', 22, 2.2)}Video call Susan</button>` : '';
   const row = `<div class="a-row">${art}<div style="min-width:0"><div class="a-ttl">${esc(title)}</div><div class="a-sub">${esc(sub)}</div></div><span class="gx-c-amt">${esc(amount)}</span></div>`;
   if (wait.answer === 'notNow') {
@@ -735,7 +737,7 @@ LAYER.notice('ds-answer', {
     const order = delivery.order;
     if (!order) return null;
     if (order.stage === 'approved') return { t: 'Susan said yes', l: `Check out at ${STORE.name} when you’re ready.`, i: susan(56), b: [[CHECK_OUT, 'gx-ds-open-order', 1]] };
-    if (order.stage === 'asking' && order.wait.answer === 'notNow') return { t: 'Susan said not now to the groceries', i: susan(56), b: LAYER.need('calling') ? [['Video call Susan', 'gx-ds-call-susan', 1]] : [] };
+    if (order.stage === 'asking' && order.wait.answer === 'notNow') return { t: 'Susan said not now to the groceries', i: susan(56), b: canCallSusan() ? [['Video call Susan', 'gx-ds-call-susan', 1]] : [] };
     return null;
   },
 });
@@ -985,7 +987,7 @@ LAYER.scenario('Groceries arrive', () => {
   delivery.asking = true;
 });
 
-LAYER.provide('concierge', { money, tLab, whenWords, whenTitle, susan, graceLine, pendingLine, cosignPanel, decision, startCosign, notSetUpView, setup, isQuietHours, herName, minutesNow, icon, spendLimitCents, dayOffset });
+LAYER.provide('concierge', { money, tLab, whenWords, whenTitle, susan, graceLine, pendingLine, cosignPanel, canCallSusan, decision, startCosign, notSetUpView, setup, isQuietHours, herName, minutesNow, icon, spendLimitCents, dayOffset });
 LAYER.provide('needs:delivery', deliveryNeeds);
 LAYER.provide('delivery', { isSetUp: deliverySetUp, status: () => deliveryGlance().status, open: () => openDelivery(defaultDeliveryView()) });
 LAYER.provide('now:delivery', () => groceriesNow());

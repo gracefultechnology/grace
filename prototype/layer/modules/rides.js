@@ -78,6 +78,8 @@ const quietHours = () => {
   return hour >= 21 || hour < 7;
 };
 const calling = () => LAYER.need('calling');
+const canCallSusan = () => !!calling() && calling().offers('Susan');
+const closeButton = '<button class="a-btn prom" data-ax="gx-rides-go-home">Close</button>';
 
 const carWords = (vendor) => `${vendor.colour[0].toUpperCase()}${vendor.colour.slice(1)} ${vendor.car}`;
 
@@ -678,7 +680,7 @@ function anotherButton(ride) {
 }
 
 function videoSusanButton() {
-  return LAYER.need('calling') ? `<button class="a-btn" data-ax="gx-rides-call-susan">${axi('video', 24, 2.2)}Video call Susan</button>` : '';
+  return canCallSusan() ? `<button class="a-btn" data-ax="gx-rides-call-susan">${axi('video', 24, 2.2)}Video call Susan</button>` : '';
 }
 
 function driverPanel(ride) {
@@ -718,13 +720,13 @@ function rideHtml(ride) {
     case 'asking': {
       const heading = ride.waitLong ? 'Susan hasn’t answered' : 'Waiting for Susan’s OK';
       const quietLine = !ride.waitLong && quietHours() ? [esc('It’s Susan’s quiet time, so her phone won’t ring. She may answer in the morning. Nothing is booked yet.')] : [];
-      const buttons = ride.waitLong
+      const buttons = ride.waitLong && canCallSusan()
         ? `<button class="a-btn prom" data-ax="gx-rides-call-susan">${axi('video', 24, 2.2)}Video call Susan</button><button class="a-btn" data-ax="gx-rides-go-home">Close</button>`
-        : `<button class="a-btn prom" data-ax="gx-rides-go-home">Close</button>`;
+        : closeButton;
       return centred(LAYER.avatar('Susan', 112), heading, quietLine, `${summaryRow(ride)}${buttons}<button class="a-btn warn" data-ax="gx-rides-withdraw:${ride.id}" data-t="rides-withdraw">Stop asking Susan</button>`);
     }
     case 'notNow':
-      return centred(LAYER.avatar('Susan', 112), 'Susan said not now', [esc(`The ride to ${place.label} isn’t booked.`)], `<button class="a-btn prom" data-ax="gx-rides-call-susan">${axi('video', 24, 2.2)}Video call Susan</button>`);
+      return centred(LAYER.avatar('Susan', 112), 'Susan said not now', [esc(`The ride to ${place.label} isn’t booked.`)], canCallSusan() ? `<button class="a-btn prom" data-ax="gx-rides-call-susan">${axi('video', 24, 2.2)}Video call Susan</button>` : closeButton);
     case 'refused':
       return centred(stateArt('alert', 'warn'), 'Ride not booked', [esc(`${ride.vendor} can’t take this ride. ${otherVendor(ride)} can.`)], againButton(ride));
     case 'noCar':
@@ -1306,7 +1308,7 @@ LAYER.notice('rides-left', {
   when: () => {
     const ride = rides.list.find((candidate) => candidate.phase === 'left' && !candidate.noticeClosed);
     if (!ride || rideOnScreen(ride)) return null;
-    return { i: axi('car', 30, 2.2), c: 'err', t: `${vendorOf(ride).driver} left without you`, l: 'No charge yet.', b: [[`Get another car · About ${money(anotherFare(ride))}`, `gx-rides-another:${ride.id}`, 1], ...(calling() ? [['Video call Susan', 'gx-rides-call-susan']] : [])], x: `gx-rides-notice-x:${ride.id}` };
+    return { i: axi('car', 30, 2.2), c: 'err', t: `${vendorOf(ride).driver} left without you`, l: 'No charge yet.', b: [[`Get another car · About ${money(anotherFare(ride))}`, `gx-rides-another:${ride.id}`, 1], ...(canCallSusan() ? [['Video call Susan', 'gx-rides-call-susan']] : [])], x: `gx-rides-notice-x:${ride.id}` };
   },
 });
 LAYER.notice('rides-answer', {
@@ -1315,7 +1317,7 @@ LAYER.notice('rides-answer', {
   when: () => {
     const ride = rides.list.find((candidate) => candidate.phase === 'notNow');
     if (!ride) return null;
-    return { i: LAYER.avatar('Susan', 56), t: 'Susan said not now to the ride', l: `To ${placeOf(ride).label}`, b: [['Video call Susan', 'gx-rides-call-susan', 1]] };
+    return { i: LAYER.avatar('Susan', 56), t: 'Susan said not now to the ride', l: `To ${placeOf(ride).label}`, b: canCallSusan() ? [['Video call Susan', 'gx-rides-call-susan', 1]] : [] };
   },
 });
 

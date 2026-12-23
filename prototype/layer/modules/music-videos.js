@@ -61,7 +61,7 @@ const minutes = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(se
 const whenOf = (video) => `${video.from} · ${video.kind === 'clip' ? video.day : `${Math.floor(video.seconds / 60)} minutes`}`;
 const NEW_DOT = '<span role="img" aria-label="New" style="display:inline-block;width:12px;height:12px;margin-left:10px;border-radius:50%;background:var(--gx-unread);vertical-align:middle"></span>';
 const captionAt = (video, at) => (video.captions || []).filter(([from]) => at >= from).map(([, line]) => line).pop() || '';
-const callable = (video) => video.kind === 'clip' && !!LAYER.need('calling') && LAYER.need('calling').helpers().includes(video.from);
+const callable = (video) => video.kind === 'clip' && !!LAYER.need('calling') && LAYER.need('calling').helpers().includes(video.from) && LAYER.need('calling').offers(video.from);
 const nextAfter = (video) => library.list[(library.list.indexOf(video) + 1) % library.list.length];
 
 function stationTile(id, size) {
