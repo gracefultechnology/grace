@@ -873,9 +873,9 @@ pure def speechFailureText(failure: SpeechFailure): str = match failure {
 }
 pure val replyRefused = "I couldn't answer just now."
 pure def refusedForAccount(c: Conversation): bool =
-  val last = c.messages.nthOr(c.messages.length() - 1, emptyHumanMessage)
-  last.author == GraceMessage and
-    (last.text == replyRefused or last.text == speechFailureText(SignedOut) or last.text == speechFailureText(NoAllowance))
+  val newest = c.messages.nthOr(c.messages.length() - 1, emptyHumanMessage)
+  newest.author == GraceMessage and
+    (newest.text == replyRefused or newest.text == speechFailureText(SignedOut) or newest.text == speechFailureText(NoAllowance))
 pure def lawARefusedVoiceReadsTheAccountAgain(c: Conversation): bool =
   refusedForAccount(speechFailure(c, c.generation, SignedOut, ConversationRuntime)) and
   refusedForAccount(speechFailure(c, c.generation, NoAllowance, ConversationRuntime))
