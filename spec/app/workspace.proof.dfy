@@ -2679,3 +2679,289 @@ lemma lawSortNameCorrectionExampleIsCurrent_ensures(by_: WorkspaceActor)
     assert !canConfirmGuidedNameCorrection(followWebsite(offered, aPermissionWaits, WorkspaceActor.Host), correction, by_);
   }
 }
+
+lemma followHerPage_ensures(w: Workspace, herMove: HerPageMove, by_: WorkspaceActor)
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysDeviceRules(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysBrowserRules(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysAssistantRules(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysExecutionRules(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysCommitmentRules(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysCommitmentRegistryIsCanonical(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysCommitmentAssociation(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysCommitmentUsesCanonicalIdentity(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysCommitmentReviewUsesCurrentContext(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysPausedCommitmentCannotSubmit(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysOneTask(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysPausedTogether(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysCurrentBeforeAction(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysRecordingHasPermission(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysOperationHasVisibleTask(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysEvidenceVersionsAreNonnegative(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysWakeRules(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysActiveWakePausesWebsiteWork(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysPreferencesRules(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysTheStepLineCountsWithinThePlan(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> stepInterruptionsKeepTask(w, "followHerPage", followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> stepWakeNeverDispatchesWebsite(w, "followHerPage", followHerPage(w, herMove, by_), []))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> stepFollowingHerPageSendsNothing(w, "followHerPage", followHerPage(w, herMove, by_), []))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> stepEffectsRequireCurrentContext(w, followHerPage(w, herMove, by_), []))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> stepCommitmentSwitchRetainsRecords(w, "followHerPage", followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "followHerPage", followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> stepRestoringKeepsEveryRecord(w, "followHerPage", followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "followHerPage", followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> stepAHeldTaskDoesNotAdvance(w, "followHerPage", followHerPage(w, herMove, by_)))
+{
+  if inv(w) && canFollowHerPage(w, herMove, by_) {
+    ComponentInvariants(w);
+    app__browser_pageMoved_ensures(w.browser, herMove.unexpected.destination);
+    var after := followHerPage(w, herMove, by_);
+    assert after.browser == app__browser_pageMoved(w.browser, herMove.unexpected.destination);
+    assert app__browser_inv(after.browser);
+  }
+}
+
+lemma RestoredRecords(w: Workspace, savedCommitments: SavedCommitments, by_: WorkspaceActor)
+  ensures |restoreCommitments(w, savedCommitments, by_).otherCommitments| == |w.otherCommitments| + |savedCommitments.records|
+  ensures forall i :: 0 <= i < |w.otherCommitments| ==>
+    (restoreCommitments(w, savedCommitments, by_).otherCommitments[i] == w.otherCommitments[i])
+  ensures forall i :: 0 <= i < |savedCommitments.records| ==>
+    (restoreCommitments(w, savedCommitments, by_).otherCommitments[|w.otherCommitments| + i] ==
+      app__commitment_restart(savedCommitments.records[i], app__task_TaskActor.Store))
+  ensures restoreCommitments(w, savedCommitments, by_) ==
+    w.(otherCommitments := restoreCommitments(w, savedCommitments, by_).otherCommitments)
+{
+}
+
+lemma RestoredMember(w: Workspace, savedCommitments: SavedCommitments, by_: WorkspaceActor, p: app__commitment_Commitment)
+  requires p in savedCommitments.records
+  ensures app__commitment_restart(p, app__task_TaskActor.Store) in restoreCommitments(w, savedCommitments, by_).otherCommitments
+  ensures app__commitment_restart(p, app__task_TaskActor.Store) in commitmentRecords(restoreCommitments(w, savedCommitments, by_))
+{
+  RestoredRecords(w, savedCommitments, by_);
+  var after := restoreCommitments(w, savedCommitments, by_);
+  var i :| 0 <= i < |savedCommitments.records| && savedCommitments.records[i] == p;
+  assert after.otherCommitments[|w.otherCommitments| + i] == app__commitment_restart(p, app__task_TaskActor.Store);
+}
+
+lemma SavedRecordsView(w: Workspace, savedCommitments: SavedCommitments, by_: WorkspaceActor)
+  requires canRestoreCommitments(w, savedCommitments, by_)
+  ensures forall p :: p in savedCommitments.records ==>
+    p.key.owner == savedCommitments.owner && !p.stage.Empty? && app__commitment_validCommitment(p) &&
+    !p.durable.result.NotSubmitted? && commitmentByKey(w, p.key).stage.Empty? &&
+    |ProofLib.Filter((other: app__commitment_Commitment) => (other.key == p.key), savedCommitments.records)| == 1
+{
+}
+
+lemma SavedRecordsDistinct(w: Workspace, savedCommitments: SavedCommitments, by_: WorkspaceActor)
+  requires canRestoreCommitments(w, savedCommitments, by_)
+  ensures ProofLib.DistinctBy(savedCommitments.records, (p: app__commitment_Commitment) => p.key)
+{
+  SavedRecordsView(w, savedCommitments, by_);
+  forall i, j | 0 <= i < |savedCommitments.records| && 0 <= j < |savedCommitments.records| && i != j
+    ensures savedCommitments.records[i].key != savedCommitments.records[j].key
+  {
+    var p := savedCommitments.records[i];
+    assert p in savedCommitments.records;
+    if savedCommitments.records[j].key == p.key {
+      ProofLib.FilterTwo((other: app__commitment_Commitment) => (other.key == p.key), savedCommitments.records, i, j);
+    }
+  }
+}
+
+lemma SavedRecordIsNew(w: Workspace, savedCommitments: SavedCommitments, by_: WorkspaceActor, p: app__commitment_Commitment)
+  requires alwaysCommitmentRegistryIsCanonical(w)
+  requires canRestoreCommitments(w, savedCommitments, by_)
+  requires p in savedCommitments.records
+  ensures w.commitment.stage.Empty? || w.commitment.key != p.key
+  ensures forall q :: q in w.otherCommitments ==> q.key != p.key
+{
+  SavedRecordsView(w, savedCommitments, by_);
+  RegistryFilterView(w);
+  RegistryDistinct(w);
+  if w.commitment.stage.Empty? || w.commitment.key != p.key {
+    forall q | q in w.otherCommitments
+      ensures q.key != p.key
+    {
+      if q.key == p.key {
+        RegistryStoredExact(w.otherCommitments, q);
+        assert storedCommitment(p.key, w.otherCommitments) == q;
+      }
+    }
+  }
+}
+
+lemma RestoredRegistry(w: Workspace, savedCommitments: SavedCommitments, by_: WorkspaceActor)
+  requires alwaysCommitmentRegistryIsCanonical(w)
+  requires canRestoreCommitments(w, savedCommitments, by_)
+  ensures alwaysCommitmentRegistryIsCanonical(restoreCommitments(w, savedCommitments, by_))
+{
+  var after := restoreCommitments(w, savedCommitments, by_);
+  var size := |w.otherCommitments|;
+  RestoredRecords(w, savedCommitments, by_);
+  RegistryFilterView(w);
+  RegistryDistinct(w);
+  SavedRecordsView(w, savedCommitments, by_);
+  SavedRecordsDistinct(w, savedCommitments, by_);
+  forall i, j | 0 <= i < |after.otherCommitments| && 0 <= j < |after.otherCommitments| && i != j
+    ensures after.otherCommitments[i].key != after.otherCommitments[j].key
+  {
+    if i >= size {
+      var p := savedCommitments.records[i - size];
+      assert after.otherCommitments[size + (i - size)] == app__commitment_restart(p, app__task_TaskActor.Store);
+      SavedRecordIsNew(w, savedCommitments, by_, p);
+    }
+    if j >= size {
+      var q := savedCommitments.records[j - size];
+      assert after.otherCommitments[size + (j - size)] == app__commitment_restart(q, app__task_TaskActor.Store);
+      SavedRecordIsNew(w, savedCommitments, by_, q);
+    }
+  }
+  forall p | p in after.otherCommitments
+    ensures !p.stage.Empty? && !p.live && !p.fresh_ && !p.readBack
+    ensures after.commitment.stage.Empty? || p.key != after.commitment.key
+  {
+    var i :| 0 <= i < |after.otherCommitments| && after.otherCommitments[i] == p;
+    if i >= size {
+      var saved_ := savedCommitments.records[i - size];
+      assert after.otherCommitments[size + (i - size)] == app__commitment_restart(saved_, app__task_TaskActor.Store);
+      SavedRecordIsNew(w, savedCommitments, by_, saved_);
+    } else {
+      assert p == w.otherCommitments[i];
+    }
+  }
+  RegistryFromDistinct(after);
+}
+
+lemma restoreCommitments_ensures(w: Workspace, savedCommitments: SavedCommitments, by_: WorkspaceActor)
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysDeviceRules(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysBrowserRules(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysAssistantRules(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysExecutionRules(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysCommitmentRules(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysCommitmentRegistryIsCanonical(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysCommitmentAssociation(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysCommitmentUsesCanonicalIdentity(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysCommitmentReviewUsesCurrentContext(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysPausedCommitmentCannotSubmit(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysOneTask(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysPausedTogether(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysCurrentBeforeAction(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysRecordingHasPermission(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysOperationHasVisibleTask(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysEvidenceVersionsAreNonnegative(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysWakeRules(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysActiveWakePausesWebsiteWork(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysPreferencesRules(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysTheStepLineCountsWithinThePlan(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> stepInterruptionsKeepTask(w, "restoreCommitments", restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> stepWakeNeverDispatchesWebsite(w, "restoreCommitments", restoreCommitments(w, savedCommitments, by_), []))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> stepFollowingHerPageSendsNothing(w, "restoreCommitments", restoreCommitments(w, savedCommitments, by_), []))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> stepEffectsRequireCurrentContext(w, restoreCommitments(w, savedCommitments, by_), []))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> stepCommitmentSwitchRetainsRecords(w, "restoreCommitments", restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "restoreCommitments", restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> stepRestoringKeepsEveryRecord(w, "restoreCommitments", restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "restoreCommitments", restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> stepAHeldTaskDoesNotAdvance(w, "restoreCommitments", restoreCommitments(w, savedCommitments, by_)))
+{
+  if inv(w) && canRestoreCommitments(w, savedCommitments, by_) {
+    ComponentInvariants(w);
+    var after := restoreCommitments(w, savedCommitments, by_);
+    RestoredRecords(w, savedCommitments, by_);
+    RestoredRegistry(w, savedCommitments, by_);
+    SavedRecordsView(w, savedCommitments, by_);
+    forall p | p in after.otherCommitments
+      ensures app__commitment_validCommitment(p)
+    {
+      var i :| 0 <= i < |after.otherCommitments| && after.otherCommitments[i] == p;
+      if i >= |w.otherCommitments| {
+        var saved_ := savedCommitments.records[i - |w.otherCommitments|];
+        assert after.otherCommitments[|w.otherCommitments| + (i - |w.otherCommitments|)] == app__commitment_restart(saved_, app__task_TaskActor.Store);
+        app__commitment_restart_ensures(saved_, app__task_TaskActor.Store);
+      } else {
+        assert p == w.otherCommitments[i];
+      }
+    }
+    forall prior | prior in commitmentRecords(w)
+      ensures exists p :: p in commitmentRecords(after) && p == prior
+    {
+      if prior in w.otherCommitments {
+        var i :| 0 <= i < |w.otherCommitments| && w.otherCommitments[i] == prior;
+        assert after.otherCommitments[i] == prior;
+        assert prior in after.otherCommitments;
+      }
+      assert prior in commitmentRecords(after);
+    }
+  }
+}
+
+lemma lawRestoringRecordsSendsNothing_ensures(w: Workspace, savedCommitments: SavedCommitments, by_: WorkspaceActor)
+  ensures (lawRestoringRecordsSendsNothing(w, savedCommitments, by_) == true)
+{
+  if canRestoreCommitments(w, savedCommitments, by_) {
+    var after := restoreCommitments(w, savedCommitments, by_);
+    RestoredRecords(w, savedCommitments, by_);
+    forall prior | prior in savedCommitments.records
+      ensures exists p :: p in after.otherCommitments &&
+        (((sameDurableCommitmentRecord(prior, p) && (p.result == prior.durable.result)) && !(p.live)) && !(p.confirmed))
+    {
+      RestoredMember(w, savedCommitments, by_, prior);
+      var restored := app__commitment_restart(prior, app__task_TaskActor.Store);
+      assert restored in after.otherCommitments;
+      assert sameDurableCommitmentRecord(prior, restored);
+    }
+  }
+}
+
+lemma AttemptsMember(w: Workspace, owner: string, lookedAt: seq<app__task_Subject>, p: app__commitment_Commitment)
+  ensures p in attemptsToLookAt(w, owner, lookedAt) <==>
+    (p in commitmentRecords(w) &&
+      (((mayHaveBeenSent(p) && (p.key.owner == owner)) && !((p.key in lookedAt))) && (((p.key != w.commitment.key) || (w.commitmentTask == "")) || !(app__assistant_unfinished(w.assistant)))))
+{
+  assert attemptsToLookAt(w, owner, lookedAt) ==
+    ProofLib.Filter((p: app__commitment_Commitment) => (((mayHaveBeenSent(p) && (p.key.owner == owner)) && !((p.key in lookedAt))) && (((p.key != w.commitment.key) || (w.commitmentTask == "")) || !(app__assistant_unfinished(w.assistant)))), commitmentRecords(w));
+  ProofLib.FilterMember((p: app__commitment_Commitment) => (((mayHaveBeenSent(p) && (p.key.owner == owner)) && !((p.key in lookedAt))) && (((p.key != w.commitment.key) || (w.commitmentTask == "")) || !(app__assistant_unfinished(w.assistant)))), commitmentRecords(w), p);
+}
+
+lemma lawAnAttemptThatMayHaveBeenSentHoldsBackAnother_ensures(w: Workspace, savedCommitments: SavedCommitments, by_: WorkspaceActor, key: app__task_Subject)
+  ensures (lawAnAttemptThatMayHaveBeenSentHoldsBackAnother(w, savedCommitments, by_, key) == true)
+{
+  if canRestoreCommitments(w, savedCommitments, by_) {
+    var after := restoreCommitments(w, savedCommitments, by_);
+    RestoredRecords(w, savedCommitments, by_);
+    forall p | p in savedCommitments.records && p.durable.result.Unknown?
+      ensures !(((key != p.key) && (key.owner == p.key.owner))) || !(mayOpenAnotherReview(after, key, [], [p.key.origin]))
+      ensures !((exists other :: other in attemptsToLookAt(after, savedCommitments.owner, [p.key]) && !((other.key != p.key))))
+    {
+      RestoredMember(w, savedCommitments, by_, p);
+      var restored := app__commitment_restart(p, app__task_TaskActor.Store);
+      assert restored.key == p.key && restored.result.Unknown? && mayHaveBeenSent(restored);
+      assert p.key.origin in [p.key.origin];
+      forall other | other in attemptsToLookAt(after, savedCommitments.owner, [p.key])
+        ensures other.key != p.key
+      {
+        AttemptsMember(after, savedCommitments.owner, [p.key], other);
+        assert p.key in [p.key];
+      }
+    }
+  }
+}
+
+lemma lawHerWordThatSheLookedCountsForOneAttempt_ensures(w: Workspace, savedCommitments: SavedCommitments, by_: WorkspaceActor, key: app__task_Subject)
+  ensures (lawHerWordThatSheLookedCountsForOneAttempt(w, savedCommitments, by_, key) == true)
+{
+  if canRestoreCommitments(w, savedCommitments, by_) {
+    var after := restoreCommitments(w, savedCommitments, by_);
+    RestoredRecords(w, savedCommitments, by_);
+    forall p | p in savedCommitments.records && ((p.durable.result.Unknown? && (key != p.key)) && (w.commitment.key != p.key))
+      ensures exists other :: other in attemptsToLookAt(after, p.key.owner, [key]) && (other.key == p.key)
+    {
+      RestoredMember(w, savedCommitments, by_, p);
+      var restored := app__commitment_restart(p, app__task_TaskActor.Store);
+      assert restored.key == p.key && mayHaveBeenSent(restored);
+      AttemptsMember(after, p.key.owner, [key], restored);
+      assert restored in attemptsToLookAt(after, p.key.owner, [key]);
+    }
+  }
+}
