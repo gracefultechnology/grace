@@ -849,6 +849,12 @@ it("Admin manages reminders, appointment edits, and household parity controls, a
   await expect.element(page.getByRole("region", { name: "Passwords" })).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: /password/i })).not.toBeInTheDocument();
 
+  await page.getByRole("button", { name: "Edit details" }).click();
+  await userEvent.type(page.getByLabelText("Allergies"), "Penicillin");
+  await page.getByRole("button", { name: "Save details" }).click();
+  await expect.element(page.getByText("Penicillin", { exact: true })).toBeVisible();
+  await expect.element(page.getByLabelText("Allergies")).not.toBeInTheDocument();
+
   await page.getByRole("button", { name: "Add saved detail" }).click();
   await userEvent.type(page.getByLabelText("Topic"), "Favorite tea");
   await userEvent.type(page.getByLabelText("Detail"), "Chamomile");

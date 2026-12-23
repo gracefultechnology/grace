@@ -13,7 +13,7 @@ import {
 } from "@repo/ui";
 import { Exit } from "effect";
 import { ArrowLeft, Camera, ChevronRight, Fingerprint, Lock, Pencil, Send, Smartphone, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useState, type ChangeEvent } from "react";
 import type { CompanionPairing } from "../../gen/companion.ts";
 import { vaultGateOpen } from "../../gen/companion__vaultManager.ts";
 import { personOf, type CareCircle } from "../../gen/shared__careCircle.ts";
@@ -23,6 +23,7 @@ import {
   hashPhotoFile,
   resolveMemberId,
   roleIn,
+  type CompanionAboutHerState,
 } from "../companionTypes.ts";
 import { JoinCirclePrompt } from "../NotConnected.tsx";
 import { PairingFlow } from "../sheets/PairingFlow.tsx";
@@ -49,6 +50,7 @@ type PeopleSubPage = "her-page" | "my-page";
 const selectPairing = (pairing: CompanionPairing) => pairing;
 const selectCircle = (circle: CareCircle) => circle;
 
+// spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"
 function AboutHerSection({
   seniorLabel,
   canEdit,
@@ -62,20 +64,17 @@ function AboutHerSection({
 }) {
   const about = useAboutHerState();
   const [editing, setEditing] = useState(false);
-  const [address, setAddress] = useState(about.homeAddress);
-  const [phone, setPhone] = useState(about.phoneNumber);
-  const [doctor, setDoctor] = useState(about.doctorName);
-  const [pharmacy, setPharmacy] = useState(about.pharmacyName);
-  const [allergies, setAllergies] = useState(about.allergies);
+  const [draft, setDraft] = useState<Partial<CompanionAboutHerState>>({});
+  const shown = { ...about, ...draft };
   const nameForHer = seniorLabel || "Her";
 
   const openEditor = () => {
-    setAddress(about.homeAddress);
-    setPhone(about.phoneNumber);
-    setDoctor(about.doctorName);
-    setPharmacy(about.pharmacyName);
-    setAllergies(about.allergies);
+    setDraft({});
     setEditing(true);
+  };
+  const type = (field: keyof CompanionAboutHerState) => (event: ChangeEvent<HTMLInputElement>) => {
+    const value = event.currentTarget.value;
+    setDraft((typed) => ({ ...typed, [field]: value }));
   };
 
   return (
@@ -105,8 +104,8 @@ function AboutHerSection({
             <Input
               id="about-address"
               placeholder="120 Oak St"
-              value={address}
-              onChange={(event) => setAddress(event.currentTarget.value)}
+              value={shown.homeAddress}
+              onChange={type("homeAddress")}
               className="h-12 text-detail"
             />
           </div>
@@ -116,8 +115,8 @@ function AboutHerSection({
               id="about-phone"
               type="tel"
               placeholder="+1 555 0100"
-              value={phone}
-              onChange={(event) => setPhone(event.currentTarget.value)}
+              value={shown.phoneNumber}
+              onChange={type("phoneNumber")}
               className="h-12 text-detail"
             />
           </div>
@@ -127,8 +126,8 @@ function AboutHerSection({
               <Input
                 id="about-doctor"
                 placeholder="Dr. Patel"
-                value={doctor}
-                onChange={(event) => setDoctor(event.currentTarget.value)}
+                value={shown.doctorName}
+                onChange={type("doctorName")}
                 className="h-12 text-detail"
               />
             </div>
@@ -137,8 +136,8 @@ function AboutHerSection({
               <Input
                 id="about-pharmacy"
                 placeholder="Main St Pharmacy"
-                value={pharmacy}
-                onChange={(event) => setPharmacy(event.currentTarget.value)}
+                value={shown.pharmacyName}
+                onChange={type("pharmacyName")}
                 className="h-12 text-detail"
               />
             </div>
@@ -148,8 +147,8 @@ function AboutHerSection({
             <Input
               id="about-allergies"
               placeholder="Penicillin, shellfish"
-              value={allergies}
-              onChange={(event) => setAllergies(event.currentTarget.value)}
+              value={shown.allergies}
+              onChange={type("allergies")}
               className="h-12 text-detail"
             />
           </div>
@@ -161,13 +160,9 @@ function AboutHerSection({
             className="min-h-12 self-start rounded-full text-control font-bold"
             onClick={() => {
               void run((shell) =>
-                shell.updateAboutHer({
-                  homeAddress: address.trim(),
-                  phoneNumber: phone.trim(),
-                  doctorName: doctor.trim(),
-                  pharmacyName: pharmacy.trim(),
-                  allergies: allergies.trim(),
-                }),
+                shell.updateAboutHer(
+                  Object.fromEntries(Object.entries(draft).map(([field, value]) => [field, value.trim()])),
+                ),
               ).then((exit) => {
                 if (Exit.isSuccess(exit)) setEditing(false);
               });
@@ -386,7 +381,7 @@ export function VaultCircleTab() {
             <ChevronRight aria-hidden size={18} className="text-muted-foreground" />
           </button>
 
-          <AboutHerSection seniorLabel={seniorLabel} canEdit={editor !== undefined} run={run} busy={busy} />
+          <AboutHerSection seniorLabel={seniorLabel} canEdit={roleIn(session, "vault", EDITOR_ROLES) !== undefined} run={run} busy={busy} />
           <CircleSection seniorLabel={seniorLabel} />
 
           <section aria-label="Her things" className="flex flex-col gap-4 rounded-card border border-border bg-card p-5 shadow-float">

@@ -71,6 +71,7 @@ import {
   videoCallingConfigSenders,
 } from "./actors.auth.vibe"
 import {
+  INITIAL_ABOUT_HER,
   INITIAL_HOUSEHOLD_PARITY,
   INITIAL_UI_META,
   type CompanionAboutHerState,
@@ -92,7 +93,7 @@ import { MediaShareStore, makeMediaActions } from "./domains/media.vibe"
 import { NotificationPrefsStore, makeNotificationActions, receiveNotifications, receivePlanWatches } from "./domains/notifications.vibe"
 import { makePairingActions } from "./domains/pairing.vibe"
 import { createReactiveStore, type ReactiveStore } from "./domains/reactiveStore.ts"
-import { AboutHerStore, BillCoSignStore, makeServicesHubActions, makeServicesReceiver, type ServicesReceiver } from "./domains/servicesHub.vibe"
+import { BillCoSignStore, makeServicesHubActions, makeServicesReceiver, type ServicesReceiver } from "./domains/servicesHub.vibe"
 import { makeTodayActions, makeTodaySync, type TodaySync } from "./domains/today.vibe"
 import {
   CompanionSession,
@@ -103,6 +104,7 @@ import {
   loadPersistedSession,
 } from "./domains/session.vibe"
 import {
+  AboutHerStore,
   ActivityLogStore,
   HouseholdParityStore,
   makeVaultActions,
@@ -481,11 +483,10 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
           circle,
           uiMetaStore,
           billStore,
-          aboutHerStore,
           enclave,
         ),
         ...mediaActions,
-        ...makeVaultActions(sessionSvc, bridge, vault, activityLogStore, parityStore, enclave),
+        ...makeVaultActions(sessionSvc, bridge, vault, activityLogStore, parityStore, aboutHerStore, enclave),
         ...makeDocumentActions(sessionSvc, vault, enclave),
         ...calendarActions,
         ...makeTodayActions(sessionSvc, todaySync, uiMetaStore, calendarMetaStore, calendarActions.completeReminder),
@@ -506,15 +507,6 @@ export function companionApplication(options: CompanionOptions = {}) {
   const initialBillState: CompanionBillState = {
     bills: [],
     billLimitCents: 15000,
-  }
-  const initialAboutHerState: CompanionAboutHerState = {
-    homeAddress: "",
-    phoneNumber: "",
-    doctorName: "",
-    doctorPhone: "",
-    pharmacyName: "",
-    pharmacyPhone: "",
-    allergies: "",
   }
   const initialNotifPrefs: CompanionNotificationPrefs = {
     quietFrom: "22:00",
@@ -545,7 +537,7 @@ export function companionApplication(options: CompanionOptions = {}) {
       : INITIAL_IDENTITY_SESSION)
   const identityStore = createReactiveStore<CompanionIdentitySession>(initialIdentity)
   const billStore = createReactiveStore<CompanionBillState>(initialBillState)
-  const aboutHerStore = createReactiveStore<CompanionAboutHerState>(initialAboutHerState)
+  const aboutHerStore = createReactiveStore<CompanionAboutHerState>(INITIAL_ABOUT_HER)
   const notifPrefsStore = createReactiveStore<CompanionNotificationPrefs>(initialNotifPrefs)
   const calendarMetaStore = createReactiveStore<CompanionCalendarMeta>(initialCalendarMeta)
   const callMediaStore = createReactiveStore<CompanionCallMediaState>(initialCallMedia)
@@ -562,7 +554,7 @@ export function companionApplication(options: CompanionOptions = {}) {
         parityStore.set(INITIAL_HOUSEHOLD_PARITY)
         uiMetaStore.set(INITIAL_UI_META)
         billStore.set(initialBillState)
-        aboutHerStore.set(initialAboutHerState)
+        aboutHerStore.set(INITIAL_ABOUT_HER)
         notifPrefsStore.set(initialNotifPrefs)
         calendarMetaStore.set(initialCalendarMeta)
         callMediaStore.set(initialCallMedia)
@@ -572,10 +564,13 @@ export function companionApplication(options: CompanionOptions = {}) {
 
   const records: { -readonly [K in keyof HouseholdRecords.Shape]: HouseholdRecords.Shape[K] } = {
     replaceCircle: () => Effect.void,
-    replaceParity: (saved) => sync(() => parityStore.update((shown) => ({
-      savedDetails: saved.savedDetails ?? shown.savedDetails,
-      accessibility: saved.accessibility ?? shown.accessibility,
-    }))),
+    replaceParity: (saved) => sync(() => {
+      parityStore.update((shown) => ({
+        savedDetails: saved.savedDetails ?? shown.savedDetails,
+        accessibility: saved.accessibility ?? shown.accessibility,
+      }))
+      aboutHerStore.update((shown) => saved.aboutHer ?? shown)
+    }),
     replaceRides: () => Effect.void,
     replaceDeliveries: () => Effect.void,
     replaceServices: () => Effect.void,
@@ -665,6 +660,7 @@ export effect function readCompanion() {
 }
 
 export {
+  AboutHerStore,
   ActivityLogStore,
   BillCoSignStore,
   BillPayMachine,

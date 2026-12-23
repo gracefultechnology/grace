@@ -110,6 +110,7 @@ export interface CompanionHouseholdParityState {
 export interface SavedHouseholdParity {
   readonly savedDetails: readonly SavedDetailItem[] | undefined;
   readonly accessibility: TabletAccessibilityPrefs | undefined;
+  readonly aboutHer: CompanionAboutHerState | undefined;
 }
 
 export const INITIAL_HOUSEHOLD_PARITY: CompanionHouseholdParityState = {
@@ -156,6 +157,16 @@ export interface CompanionAboutHerState {
   readonly pharmacyPhone: string;
   readonly allergies: string;
 }
+
+export const INITIAL_ABOUT_HER: CompanionAboutHerState = {
+  homeAddress: "",
+  phoneNumber: "",
+  doctorName: "",
+  doctorPhone: "",
+  pharmacyName: "",
+  pharmacyPhone: "",
+  allergies: "",
+};
 
 export interface CompanionNotificationPrefs {
   readonly quietFrom: string;

@@ -1,7 +1,7 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
 import { Option, Schema } from "effect";
 import { Schemas as CompanionSchemas } from "../gen/companion.effect.vibe";
-import { INITIAL_HOUSEHOLD_PARITY, type SavedHouseholdParity } from "./companionTypes.ts";
+import { INITIAL_ABOUT_HER, INITIAL_HOUSEHOLD_PARITY, type SavedHouseholdParity } from "./companionTypes.ts";
 
 export const EnclaveAuditRecordBodySchema = Schema.Struct({
   seq: Schema.Number,
@@ -53,15 +53,27 @@ const TabletAccessibilitySectionSchema = Schema.Struct({
   quietHoursEnd: Schema.optionalKey(Schema.String),
 });
 
+const AboutHerSectionSchema = Schema.Struct({
+  homeAddress: Schema.optionalKey(Schema.String),
+  phoneNumber: Schema.optionalKey(Schema.String),
+  doctorName: Schema.optionalKey(Schema.String),
+  doctorPhone: Schema.optionalKey(Schema.String),
+  pharmacyName: Schema.optionalKey(Schema.String),
+  pharmacyPhone: Schema.optionalKey(Schema.String),
+  allergies: Schema.optionalKey(Schema.String),
+});
+
 // spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"
 /** @throws {never} */
 export function readHouseholdParity(saved: Readonly<Record<string, unknown>>): SavedHouseholdParity {
   const { savedDetails, accessibility } = INITIAL_HOUSEHOLD_PARITY;
   const details = Schema.decodeUnknownOption(SavedDetailsSectionSchema)(saved.ManageSavedDetails ?? { savedDetails });
   const tablet = Schema.decodeUnknownOption(TabletAccessibilitySectionSchema)(saved.ManageTabletAccessibility ?? {});
+  const about = Schema.decodeUnknownOption(AboutHerSectionSchema)(saved.ManageAboutHer ?? {});
   return {
     savedDetails: Option.isSome(details) ? details.value.savedDetails : undefined,
     accessibility: Option.isSome(tablet) ? { ...accessibility, ...tablet.value } : undefined,
+    aboutHer: Option.isSome(about) ? { ...INITIAL_ABOUT_HER, ...about.value } : undefined,
   };
 }
 

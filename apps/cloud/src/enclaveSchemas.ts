@@ -243,7 +243,7 @@ export const CareCircleBodySchema = Schema.Union([
   Schema.Struct({ action: Schema.Literals(["revoke", "revokeMember"]), memberId: NonBlankText }),
   Schema.Struct({
     action: Schema.Literal("editHouseholdParity"),
-    section: Schema.Literals(["ManageSavedDetails", "ManageTabletAccessibility", "ManagePhotos"]),
+    section: Schema.Literals(["ManageSavedDetails", "ManageTabletAccessibility", "ManagePhotos", "ManageAboutHer"]),
     data: Schema.Record(Schema.String, Schema.Unknown),
   }),
   Schema.Struct({ action: Schema.Literal("changeCarePlan"), targetPlan: CarePlanModeSchema }),

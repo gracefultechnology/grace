@@ -205,10 +205,10 @@ Passwords are not offered yet: nothing keeps a household password for the Compan
 
 ### Only Admin (`PrimaryCaregiver`) may unlock and manage passwords; editors and admins may edit non-password household parity items
 
-Opening or managing household passwords requires `PrimaryCaregiver` and an unlocked attested vault gate; `CaregiverEditor`, `CareHelper`, and `FamilyMember` are hard-denied. Managing photos, saved details ("What Grace remembers"), and tablet accessibility settings (text size, voice pace, quiet hours) is permitted for `PrimaryCaregiver` and `CaregiverEditor` on a verified phone.
+Opening or managing household passwords requires `PrimaryCaregiver` and an unlocked attested vault gate; `CaregiverEditor`, `CareHelper`, and `FamilyMember` are hard-denied. Managing photos, saved details ("What Grace remembers"), tablet accessibility settings (text size, voice pace, quiet hours), and About her (her home address, phone number, doctor, pharmacy and allergies) is permitted for `PrimaryCaregiver` and `CaregiverEditor` on a verified phone. A change is made to what the household has saved, read again just before saving, so it keeps what was added before. It reads as saved only once the household has it.
 
 ```quint
-type ParitySection = ManagePhotos | ManageSavedDetails | ManageTabletAccessibility
+type ParitySection = ManagePhotos | ManageSavedDetails | ManageTabletAccessibility | ManageAboutHer
 
 pure def canOpenPasswords(v: CompanionVaultManager, by: VaultRole): bool =
   by == PrimaryCaregiver and vaultGateOpen(v) and not(v.passwordsOpen)

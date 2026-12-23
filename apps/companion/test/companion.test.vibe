@@ -47,6 +47,7 @@ import { initial as ridesInitial, type Rides } from "../gen/concierge__ridePlann
 import { Schemas as NotificationSchemas } from "../gen/companion__notifications.effect.vibe"
 import { testSender } from "../src/actors.auth.vibe"
 import {
+  AboutHerStore,
   ActivityLogStore,
   BillCoSignStore,
   BillPayMachine,
@@ -2624,6 +2625,9 @@ it.effect(
     effect {
       const fixture = enclaveFixture()
       let firstDetailId = ""
+      const savedAbout = (known: Readonly<Record<string, string>>) => ({
+        homeAddress: "", phoneNumber: "", doctorName: "", doctorPhone: "", pharmacyName: "", pharmacyPhone: "", allergies: "", ...known,
+      })
       provide connected(fixture) {
         const shell = try CompanionShell
         const calling = try CallingMachine
@@ -2691,12 +2695,16 @@ it.effect(
         const parityStore = (try HouseholdParityStore).store
         try shell.saveSavedDetail({ id: "church", label: "Church", value: "St. Mark's" })
         try shell.updateTabletAccessibility({ speechPace: "Faster" })
+        const aboutStore = (try AboutHerStore).store
+        try shell.updateAboutHer({ allergies: "penicillin" })
+        const aboutShown = try sync(() => aboutStore.get().allergies)
         const kept = try sync(() => fixture.parity)
         try sync(() => { fixture.unreadable = ["/circle"] })
         const sentBefore = try sync(() => fixture.bodies.length)
         const refusedWhenUnread = [
           try refusal(shell.saveSavedDetail({ label: "Pet", value: "Biscuit" })),
           try refusal(shell.updateTabletAccessibility({ textSize: "Standard" })),
+          try refusal(shell.updateAboutHer({ doctorName: "Dr. Patel" })),
         ]
         const sentWhenUnread = (try sync(() => fixture.bodies.length)) - sentBefore
         try sync(() => { fixture.unreadable = [] })
@@ -2718,8 +2726,10 @@ it.effect(
             ManageTabletAccessibility: {
               textSize: "ExtraLarge", speechPace: "Faster", quietHoursEnabled: false, quietHoursStart: "21:00", quietHoursEnd: "07:00",
             },
+            ManageAboutHer: savedAbout({ allergies: "penicillin" }),
           })
-          assert.deepStrictEqual(refusedWhenUnread, Array.from({ length: 2 }, () => "Household enclave rejected the request (503)"))
+          assert.deepStrictEqual(refusedWhenUnread, Array.from({ length: 3 }, () => "Household enclave rejected the request (503)"))
+          assert.strictEqual(aboutShown, "penicillin")
           assert.strictEqual(sentWhenUnread, 0)
           assert.deepStrictEqual(afterRemoval, [{ id: "tv", label: "TV", value: "Channel 5" }])
           assert.strictEqual(refusedWhenDamaged, "Couldn't read what's already saved, so nothing was changed.")
@@ -2733,7 +2743,15 @@ it.effect(
         try sync(() => { fixture.parity = { ManageSavedDetails: { savedDetails: [{ id: "tv", label: "TV", value: "Channel 5" }] }, ManageTabletAccessibility: { textSize: "Standard" } } })
         try shell.hydrateHousehold()
         const shown = try sync(() => parityStore.get())
+        const aboutStore = (try AboutHerStore).store
+        try sync(() => { fixture.parity = { ManageAboutHer: savedAbout({ allergies: "penicillin" }) } })
+        try shell.hydrateHousehold()
+        const about = try sync(() => aboutStore.get())
+        try shell.updateAboutHer({ doctorName: "Dr. Patel" })
+        const aboutKept = try sync(() => fixture.parity)
         try Effect.try(() => {
+          assert.deepStrictEqual(about, savedAbout({ allergies: "penicillin" }))
+          assert.deepStrictEqual(aboutKept, { ManageAboutHer: savedAbout({ allergies: "penicillin", doctorName: "Dr. Patel" }) })
           assert.deepStrictEqual(shown.savedDetails, [{ id: "tv", label: "TV", value: "Channel 5" }])
           assert.deepStrictEqual([shown.accessibility.textSize, shown.accessibility.speechPace], ["Standard", "Normal"])
         })
@@ -2750,6 +2768,13 @@ it.effect(
           try Effect.try(() =>
             assert.deepStrictEqual(Object.keys(shell).filter((action) => /password/i.test(action)), []),
           )
+          if (nonAdmin !== "CaregiverEditor") {
+            const aboutRefused = try refusal(shell.updateAboutHer({ allergies: "penicillin" }))
+            try Effect.try(() => {
+              assert.strictEqual(aboutRefused, "Your role in this household can't do that.")
+              assert.deepStrictEqual(deniedFixture.parity, {})
+            })
+          }
         }
       }
     },

@@ -11,6 +11,7 @@ import { attestationHostSender } from "../actors.auth.vibe"
 import {
   EDITOR_ROLES,
   newId,
+  type CompanionAboutHerState,
   type CompanionActivityLogState,
   type CompanionHouseholdParityState,
   type SavedDetailItem,
@@ -33,6 +34,11 @@ export service HouseholdParityStore {
   readonly store: ReactiveStore<CompanionHouseholdParityState>
 }
 
+export service AboutHerStore {
+  static readonly key = "@repo/companion/AboutHerStore"
+  readonly store: ReactiveStore<CompanionAboutHerState>
+}
+
 interface SaveDetailInput {
   readonly id?: string
   readonly label: string
@@ -47,6 +53,7 @@ export function makeVaultActions(
   vault: Machine.Shape,
   activityLogStore: ReactiveStore<CompanionActivityLogState>,
   parityStore: ReactiveStore<CompanionHouseholdParityState>,
+  aboutHerStore: ReactiveStore<CompanionAboutHerState>,
   enclave: EnclaveClient.Shape,
 ) {
   effect function attest() {
@@ -141,6 +148,24 @@ export function makeVaultActions(
       })
       try vault.send({ type: "editHouseholdParity", section: "ManageTabletAccessibility" }, by)
       try sync(() => parityStore.update((prev) => ({ ...prev, accessibility: nextAccessibility })))
+    },
+    effect updateAboutHer(patch: Partial<CompanionAboutHerState>) {
+      const by = try actorFor(sessionSvc, "vault", EDITOR_ROLES)
+      if ((try vault.get()).attestation !== "AttestationVerified") try attest()
+      try ensureAllowed(
+        canEditHouseholdParity(try vault.get(), "ManageAboutHer", by),
+        "This device couldn't be verified.",
+      )
+      const { aboutHer } = try readSaved()
+      if (aboutHer === undefined) throw new ActionRefused({ reason: UNREADABLE })
+      const nextAboutHer: CompanionAboutHerState = { ...aboutHer, ...patch }
+      try enclave.syncCircleAction({
+        action: "editHouseholdParity",
+        section: "ManageAboutHer",
+        data: { ...nextAboutHer },
+      })
+      try vault.send({ type: "editHouseholdParity", section: "ManageAboutHer" }, by)
+      try sync(() => aboutHerStore.set(nextAboutHer))
     },
     effect readActivityLog() {
       const by = try actorFor(sessionSvc, "vault", EDITOR_ROLES)

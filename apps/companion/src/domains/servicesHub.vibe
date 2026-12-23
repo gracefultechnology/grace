@@ -65,7 +65,6 @@ import {
   PRIMARY_ROLES,
   newId,
   type BillCoSignItem,
-  type CompanionAboutHerState,
   type CompanionBillState,
   type CompanionUiMetaState,
   type HouseholdSession,
@@ -84,11 +83,6 @@ import type { TodaySync } from "./today.vibe"
 export service BillCoSignStore {
   static readonly key = "@repo/companion/BillCoSignStore"
   readonly store: ReactiveStore<CompanionBillState>
-}
-
-export service AboutHerStore {
-  static readonly key = "@repo/companion/AboutHerStore"
-  readonly store: ReactiveStore<CompanionAboutHerState>
 }
 
 interface SetupRideServiceInput {
@@ -481,7 +475,6 @@ function makeServiceSetupActions(
   circle: CareCircleMachine.Shape,
   uiMetaStore: ReactiveStore<CompanionUiMetaState>,
   billStore: ReactiveStore<CompanionBillState>,
-  aboutHerStore: ReactiveStore<CompanionAboutHerState>,
   enclave: EnclaveClient.Shape,
 ) {
   effect function requireServicesRead() {
@@ -562,10 +555,7 @@ function makeServiceSetupActions(
         { type: "setUpServices", homeAddress: Schema.decodeUnknownSync(HomeServicesSchemas.SecretHomeAddress)(trimmed) },
         by,
       )
-      try sync(() => {
-        uiMetaStore.update((meta) => ({ ...meta, serviceHomeAddress: trimmed }))
-        aboutHerStore.update((prev) => ({ ...prev, homeAddress: trimmed }))
-      })
+      try sync(() => uiMetaStore.update((meta) => ({ ...meta, serviceHomeAddress: trimmed })))
     },
     effect addTrustedPro(proId: string, phoneInput: string) {
       const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
@@ -575,10 +565,6 @@ function makeServiceSetupActions(
       try ensureAllowed(canAddTrustedPro(try services.get(), trimmed, phone, by), "That pro is already on your trusted list.")
       try enclave.syncHomeService({ action: "addTrustedPro", proId: trimmed, phone })
       try services.send({ type: "addTrustedPro", proId: trimmed, phone }, by)
-    },
-    effect updateAboutHer(patch: Partial<CompanionAboutHerState>) {
-      try actorFor(sessionSvc, "services", EDITOR_ROLES)
-      try sync(() => aboutHerStore.update((prev) => ({ ...prev, ...patch })))
     },
     effect updateSpendingLimits(input: UpdateSpendingLimitsInput) {
       const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
@@ -678,11 +664,10 @@ export function makeServicesHubActions(
   circle: CareCircleMachine.Shape,
   uiMetaStore: ReactiveStore<CompanionUiMetaState>,
   billStore: ReactiveStore<CompanionBillState>,
-  aboutHerStore: ReactiveStore<CompanionAboutHerState>,
   enclave: EnclaveClient.Shape,
 ) {
   return {
     ...makeCoSignActions(sessionSvc, bridge, rides, deliveries, services, billPay, calendar, today, billStore, enclave),
-    ...makeServiceSetupActions(sessionSvc, rides, deliveries, services, billPay, circle, uiMetaStore, billStore, aboutHerStore, enclave),
+    ...makeServiceSetupActions(sessionSvc, rides, deliveries, services, billPay, circle, uiMetaStore, billStore, enclave),
   }
 }

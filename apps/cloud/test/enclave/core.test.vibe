@@ -2407,6 +2407,11 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge ver
       try expectDeep([editorAfterControl?.canViewScreen, editorAfterControl?.canControlScreen], [true, true])
       const paritySaved = try callEnclave("POST", "/api/product/enclave/circle", { action: "editHouseholdParity", section: "ManageTabletAccessibility", data: { textScale: "large" } }, { account: "acc_alpha_editor" })
       try expectDeep(paritySaved.status, 200)
+      const aboutHer = { homeAddress: "120 Oak St", phoneNumber: "", doctorName: "Dr. Patel", doctorPhone: "", pharmacyName: "", pharmacyPhone: "", allergies: "penicillin" }
+      const aboutSaved = try callEnclave("POST", "/api/product/enclave/circle", { action: "editHouseholdParity", section: "ManageAboutHer", data: aboutHer })
+      try expectDeep(aboutSaved.status, 200)
+      const aboutRead = try callEnclave("GET", "/api/product/enclave/circle")
+      try expectDeep((aboutRead.body.householdParity as Record<string, unknown>).ManageAboutHer, aboutHer)
       const parityDenied = try callEnclave("POST", "/api/product/enclave/circle", { action: "editHouseholdParity", section: "ManageSavedDetails", data: { note: "blocked" } }, { account: "acc_alpha_concierge" })
       try expectDeep(parityDenied.status, 403)
       try expectDeep((try callEnclave("POST", "/api/product/enclave/circle", { action: "setPhoto", memberId: "primary", hash: "a1b2" })).status, 200)
