@@ -12,6 +12,7 @@ import { alertOf } from "@repo/shared";
 import { CarePlatform } from "../src/carePlatform.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
 import { SpeechActions } from "../src/graceSpeech.vibe";
+import type { WakePort } from "../src/graceSpeechPlatform.ts";
 import { fixtureRelay, relayQueueFrames, speechMarks, speechUplink, spokenTurn } from "./speechRelay.ts";
 
 type Socket = InstanceType<ReturnType<typeof fixtureRelay>["Socket"]>;
@@ -19,7 +20,7 @@ const network: { answer: typeof fetch } = { answer: fetch };
 const throughNetwork: typeof fetch = (input, init) => network.answer(input, init);
 const soon = <T>(read: () => T) => expect.poll(read, { timeout: 10_000, interval: 5 });
 
-async function talking(accountId?: string) {
+async function talking(accountId?: string, byWake = false) {
   const speechPath = "/api/v1/voice/speech";
   const sessionId = (session: number) => `a0fe147c-3ee9-4e45-8104-e31cd1a2b6d${session}`;
   const sessions: string[] = [];
@@ -82,7 +83,19 @@ async function talking(accountId?: string) {
     }
     return Promise.resolve(new Response(null, { status: 404 }));
   };
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, cloud: { url: "https://cloud.example.test", key: "test" } }));
+  const wake: { generation: number | null; detected: ((value: unknown) => void) | undefined } = { generation: null, detected: undefined };
+  const wakeStatus = () => Promise.resolve({ available: true, permitted: true });
+  const wakePort: WakePort | undefined = byWake ? {
+    status: wakeStatus,
+    requestPermission: wakeStatus,
+    configure: ({ generation }) => { wake.generation = generation; return Promise.resolve(); },
+    chime: () => Promise.resolve(),
+    addListener: (event, callback) => {
+      if (event === "wakeDetected") wake.detected = callback;
+      return Promise.resolve({ remove: () => Promise.resolve() });
+    },
+  } : undefined;
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, cloud: { url: "https://cloud.example.test", key: "test" }, wake: wakePort }));
   onTestFinished(async () => {
     relay.ready?.openUnsafe();
     relay.connected?.openUnsafe();
@@ -132,6 +145,13 @@ async function talking(accountId?: string) {
     said: () => conversation().messages.map(({ text }) => text),
     socket: () => relay.sockets[relay.sockets.length - 1],
     talk: (told = true) => runtime.runPromise(Effect.flatMap(SpeechActions, (speech) => speech.talk(told ? { scope: accountId === undefined ? undefined : `web/${accountId}`, use: "talk" } : undefined))),
+    sayHeyGrace: async () => {
+      await send({ type: "closeGrace" }, "Person");
+      await soon(() => {
+        if (wake.generation !== null) wake.detected?.({ generation: wake.generation });
+        return conversation().voice;
+      }).toBe(true);
+    },
     speak: (frames: number) => {
       for (let frame = 0; frame < frames; frame++) {
         level++;
@@ -514,14 +534,15 @@ it.each([
 });
 
 // spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
-it("Words still waiting when her turn ends never reach the service after Grace replies", async () => {
-  const { relay, socket, talk, speak, levels, conversation, state, send, sessions } = await talking();
+it.each(["Talk", "Hey Grace"])("Words still waiting when her turn ends never reach the service after Grace replies, started with %s", async (start) => {
+  const { relay, socket, talk, sayHeyGrace, speak, levels, conversation, state, send, sessions } = await talking(undefined, start === "Hey Grace");
   relay.holdComplete = true;
   const reply = (audible: boolean) => send({ type: "interact", input: {
     tag: "Respond", token: conversation().generation, text: "Shall I call Anna?", isQuestion: true, answers: ["Yes, call Anna", "Not now"], audible,
   } }, "Host");
-  await talk();
+  await (start === "Talk" ? talk() : sayHeyGrace());
   await soon(() => { speak(1); return relay.heardFrames; }).toBeGreaterThan(0);
+  const { finishes } = relay;
   relay.uplinkHeld = true;
   speak(100);
   const spoken = levels.length + 100;
@@ -532,7 +553,7 @@ it("Words still waiting when her turn ends never reach the service after Grace r
   await reply(true);
   relay.uplinkHeld = false;
   socket().drain();
-  await soon(() => { socket().drain(); return relay.finishes; }).toBe(1);
+  await soon(() => { socket().drain(); return relay.finishes; }).toBe(finishes + 1);
   await soon(() => { speak(1); return levels.at(-1) ?? 0; }).toBeGreaterThan(spoken);
   expect(conversation().turn).toBe("Speaking");
   expect(levels.filter((level) => level > accepted && level <= spoken)).toEqual([]);
@@ -540,8 +561,9 @@ it("Words still waiting when her turn ends never reach the service after Grace r
   relay.release();
   await soon(() => conversation().turn).toBe("Ready");
   relay.connected = Latch.makeUnsafe();
+  const next = `opened ${relay.sockets.length + 1}`;
   await talk();
-  await soon(() => sessions).toContain("opened 2");
+  await soon(() => sessions).toContain(next);
   await send({ type: "changePreferences", settings: { ...state().preferences.session, voiceOutput: false } }, "Person");
   speak(5);
   const before = levels.length;
