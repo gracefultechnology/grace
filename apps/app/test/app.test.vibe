@@ -199,20 +199,24 @@ it.live("Choose what each email brings and take it off the tablet: ending access
   }
 })
 
+const emailSettings = { ...initialWorkspace, device: { ...initialWorkspace.device, surface: "DeviceSettings" as const, settingsPage: "EmailCalendarSettings" as const } }
+const emailSettingsWith = (key: string, row: number, address: string, visits: readonly Visit[]) => Layer.unwrap(effect {
+  const storage = try KeyValueStore.KeyValueStore
+  const saved = try Effect.try(() => {
+    const registry = JSON.parse(savedState.accounts)
+    return JSON.stringify({ ...registry, accounts: [{ ...registry.accounts[row], address }], shown: 0, page: "AccountList", inboxFilter: 0, lastFrom: [] })
+  })
+  try storage.set("accounts", saved)
+  return Layer.provideMerge(signIns(() => false), Layer.mergeAll(connectorAt(key, visits), tabletWith(storage), workspacesMachine(emailSettings), setupMachine()))
+})
+
 // spec/app/accounts.md, "Accounts start empty and each address is on the tablet once"; spec/app/accounts.md, "Removing an email also ends Grace’s access to it at its company"
 it.live("Choose what each email brings and take it off the tablet: an address removed while its company was out of reach and added again in other letters keeps its new access", () => effect {
   const capitals = "Margaret@Outlook.com"
-  const saved = try Effect.try(() => {
-    const registry = JSON.parse(savedState.accounts)
-    return JSON.stringify({ ...registry, accounts: [{ ...registry.accounts[1], address: capitals }], shown: 0, page: "AccountList", inboxFilter: 0, lastFrom: [] })
-  })
-  const settings = { ...initialWorkspace, device: { ...initialWorkspace.device, surface: "DeviceSettings" as const, settingsPage: "EmailCalendarSettings" as const } }
   const visits = [{ choice: "allow", address: outlook.address }, { choice: "allow", address: outlook.address }] as const
   provide Layer.merge(client, Layer.fresh(KeyValueStore.layerMemory)) {
     const { secret } = try signIn(cloud)
-    const storage = try KeyValueStore.KeyValueStore
-    try storage.set("accounts", saved)
-    provide Layer.provideMerge(signIns(() => false), Layer.mergeAll(connectorAt(secret, visits), tabletWith(storage), workspacesMachine(settings), setupMachine())) {
+    provide emailSettingsWith(secret, 1, capitals, visits) {
       const registry = try AccountsMachine
       const { id } = (try registry.get()).accounts[0]
       try (try Connector).signIn({ provider: "Outlook", attempt: 1, renewing: "" })
@@ -233,17 +237,10 @@ it.live("Choose what each email brings and take it off the tablet: an address re
 
 // spec/app/accounts.md, "Removing an email also ends Grace’s access to it at its company"
 it.live("Choose what each email brings and take it off the tablet: adding an address at another company still ends the access owed at the first", () => effect {
-  const saved = try Effect.try(() => {
-    const registry = JSON.parse(savedState.accounts)
-    return JSON.stringify({ ...registry, accounts: [{ ...registry.accounts[0], address: gmail.address }], shown: 0, page: "AccountList", inboxFilter: 0, lastFrom: [] })
-  })
-  const settings = { ...initialWorkspace, device: { ...initialWorkspace.device, surface: "DeviceSettings" as const, settingsPage: "EmailCalendarSettings" as const } }
   const visits = [{ choice: "allow", address: gmail.address }, { choice: "cancel" }] as const
   provide Layer.merge(client, Layer.fresh(KeyValueStore.layerMemory)) {
     const { secret } = try signIn(cloud)
-    const storage = try KeyValueStore.KeyValueStore
-    try storage.set("accounts", saved)
-    provide Layer.provideMerge(signIns(() => false), Layer.mergeAll(connectorAt(secret, visits), tabletWith(storage), workspacesMachine(settings), setupMachine())) {
+    provide emailSettingsWith(secret, 0, gmail.address, visits) {
       const registry = try AccountsMachine
       const { id } = (try registry.get()).accounts[0]
       const until = (met: (a: AccountsState) => boolean) => Effect.map(Stream.runHead(Stream.filter(registry.changes, met)), Option.getOrThrow)
