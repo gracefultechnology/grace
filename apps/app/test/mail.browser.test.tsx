@@ -707,6 +707,10 @@ it("Write or reply and confirm before sending", async () => {
   // spec/app/mailboxes.md, "Changing From moves a draft never saved, whole and unapproved, and a saved draft stays"
   await writeTo("Susan");
   await act(() => userEvent.fill(subject(), "Sunday"));
+  // spec/app/email.md, "The visible Send button approves exactly the composer the user sees"
+  await act(() => userEvent.keyboard("{Enter}"));
+  await expect.element(words()).toHaveFocus();
+  await expect.element(words()).toHaveValue("");
   await act(() => userEvent.fill(words(), "See you on Sunday."));
   for (const extra of ["ann@family.test", "ben@family.test", "cleo@family.test", "dan@family.test"]) {
     await click(page.getByRole("button", { name: "Add to To" }));
