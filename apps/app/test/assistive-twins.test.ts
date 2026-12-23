@@ -1315,6 +1315,19 @@ describe("Browser guidance through the eight local website emulators", () => {
       await expect.poll(async () => ((await fetchTwinState(twin)).state.bookings as unknown[]).length).toBe(1);
       expect(await verifyTwinTask(twin, "taskrabbit-book-plumbing")).toBe(true);
 
+      const refused = s.page.getByRole("alert").filter({ hasText: "This appointment has already been booked" });
+      await s.page.goBack();
+      await s.page.getByRole("button", { name: "Confirm and book", exact: true }).click();
+      await refused.waitFor();
+      await s.page.goBack();
+      await s.page.selectOption("#tr-time-select", "3:00pm");
+      await s.page.getByText("Dec 12, 3:00pm", { exact: true }).waitFor();
+      await s.page.click("#tr-schedule-continue");
+      await s.page.getByText("at 3:00pm").waitFor();
+      expect(await refused.count()).toBe(0);
+      expect(s.errors.splice(0)).toEqual(["console.error: Failed to load resource: the server responded with a status of 409 (Conflict)"]);
+      await s.page.goto(`${twin.url}/tasks`);
+
       const verifyStillBooked = async () => {
         const bookings = (await fetchTwinState(twin)).state.bookings as { status: string }[];
         expect(bookings[0]?.status).toBe("confirmed");

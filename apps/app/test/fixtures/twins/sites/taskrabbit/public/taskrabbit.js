@@ -85,6 +85,7 @@ function navigate(url) {
   ui.accountOpen = false;
   ui.searchOpen = false;
   ui.searchError = "";
+  ui.confirmError = "";
   render();
 }
 
@@ -873,7 +874,10 @@ async function init() {
   ui.taskers = data.taskers;
   ui.dates = data.dates;
   ui.times = data.times;
-  window.addEventListener("popstate", render);
+  window.addEventListener("popstate", () => {
+    ui.confirmError = "";
+    render();
+  });
   render();
 }
 
