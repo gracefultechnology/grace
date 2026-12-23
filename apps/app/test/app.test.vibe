@@ -14,7 +14,7 @@ import { Machine as SetupMachine, machine as setupMachine, tabletAccount } from 
 import { machine as workspacesMachine } from "../gen/app__workspace.effect.vibe"
 import { exampleDetection, graceWakeConfigureCall, graceWakeStatusCall, Machine as WakeMachine, machine as wakeMachine } from "../gen/app__wake.effect.vibe"
 import { type AccountBridge, type TabletEnclaveRequest } from "../src/accountPlugin.ts"
-import { accounts } from "../src/accounts.vibe"
+import { accounts, signIns } from "../src/accounts.vibe"
 import { createLiveCall } from "../src/care/liveCall.ts"
 import { CarePlatform, carePlatform, type RemoteHelpRequest } from "../src/carePlatform.vibe"
 import { createEnclaveClient, householdEnclave, resolveTabletEnclaveOrigin } from "../src/enclaveClient.vibe"
@@ -193,6 +193,37 @@ it.live("Choose what each email brings and take it off the tablet: ending access
         after: { listed: "NeedsSignIn", held: [gmail.address] },
         notFound: { ended: false, held: [gmail.address] },
         google: { ended: true, held: [] }
+      }))
+    }
+  }
+})
+
+// spec/app/accounts.md, "Accounts start empty and each address is on the tablet once"; spec/app/accounts.md, "Removing an email also ends Grace’s access to it at its company"
+it.live("Choose what each email brings and take it off the tablet: an address removed while its company was out of reach and added again in other letters keeps its new access", () => effect {
+  const capitals = "Margaret@Outlook.com"
+  const saved = try Effect.try(() => {
+    const registry = JSON.parse(savedState.accounts)
+    return JSON.stringify({ ...registry, accounts: [{ ...registry.accounts[1], address: capitals }], shown: 0, page: "AccountList", inboxFilter: 0, lastFrom: [] })
+  })
+  const visits = [{ choice: "allow", address: outlook.address }, { choice: "allow", address: outlook.address }] as const
+  provide Layer.merge(client, Layer.fresh(KeyValueStore.layerMemory)) {
+    const { secret } = try signIn(cloud)
+    const storage = try KeyValueStore.KeyValueStore
+    try storage.set("accounts", saved)
+    provide Layer.provideMerge(signIns(() => false), Layer.mergeAll(connectorAt(secret, visits), tabletWith(storage), workspacesMachine(), setupMachine())) {
+      const registry = try AccountsMachine
+      const { id } = (try registry.get()).accounts[0]
+      try (try Connector).signIn({ provider: "Outlook", attempt: 1, renewing: "" })
+      try outage(cloud, secret, true)
+      try registry.send({ type: "openAccount", id }, sentBy("AccountPerson"))
+      try registry.send({ type: "requestRemoval", id }, sentBy("AccountPerson"))
+      const { leaving } = try registry.send({ type: "removeAccount", id, waiting: 0 }, sentBy("AccountPerson"))
+      try outage(cloud, secret, false)
+      try registry.send({ type: "chooseProvider", provider: "Outlook" }, sentBy("AccountPerson"))
+      const settled = try Stream.runHead(Stream.filter(registry.changes, (a) => a.accounts.length === 1 && a.leaving.length === 0))
+      const held = try connectedAddresses(cloud, secret)
+      try Effect.try(() => assert.deepStrictEqual({ leaving, added: Option.getOrThrow(settled).accounts.map((a) => a.address), held }, {
+        leaving: [{ provider: "Outlook", address: capitals }], added: [outlook.address], held: [gmail.address, outlook.address]
       }))
     }
   }
