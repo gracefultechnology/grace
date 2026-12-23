@@ -6,7 +6,7 @@ import { type admits as mailAdmits, canEditDraft, canPersistSendResult, canRecei
 import { recordMailSendReceipt } from "./receipts.vibe"
 import { isRefusal, refusalLine, type SavedFile } from "../gen/app__files.effect.vibe"
 import { validMessageRecord, type MessageChange, type MessageRecord, type ValidMessageRecord } from "../gen/app__emailItem.effect.vibe"
-import { contactAccounts, Machine as MailChoices, moveDraft as movedDraft, sendsFrom, told, undoable } from "../gen/app__mailboxes.effect.vibe"
+import { contactAccounts, Machine as MailChoices, moveDraft as movedDraft, pickerBack, sendsFrom, told, undoable } from "../gen/app__mailboxes.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { Connector, sendableAttachment, sendableAttachments, type Contact, type MailConnection, type NeedsSignIn, type SendOutcome, type Unsendable } from "./connector.vibe"
 import { Library } from "./files.vibe"
@@ -697,6 +697,7 @@ export const mailing = Layer.effect(Mail, effect {
     }
     const moved = place(chosen, before.draft, before.draftAttachments) catch () => false
     if (!moved) place(drafting, before.draft, before.draftAttachments) catch () => false
+    if (pickerBack(before) === "BackToComposer") (moved ? chosen : drafting).send({ type: "closeChooser" }, sentBy("MailUser")) catch () => undefined
   }
 
   effect function attach(id: number, asset: SavedFile) {

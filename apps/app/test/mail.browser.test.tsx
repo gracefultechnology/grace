@@ -732,6 +732,20 @@ it("Write or reply and confirm before sending", async () => {
   // spec/app/accounts.md, "A new email comes from the account last used with that person, else the most used"
   await expect.poll(() => parseAccounts(JSON.parse(localStorage.getItem("accounts") ?? "null"))?.accounts.map((a) => [a.address, a.sent])).toEqual([[gmail, 1], [outlook, 1]]);
 
+  await writeTo("Susan");
+  await expect.element(page.getByRole("button", { name: outlook })).toBeVisible();
+  await click(page.getByRole("button", { name: "Remove Susan" }));
+  await act(() => userEvent.fill(subject(), "Not yet addressed"));
+  await act(() => userEvent.fill(words(), "Who shall I send this to?"));
+  await click(page.getByRole("button", { name: outlook }));
+  await click(page.getByRole("menuitemradio", { name: new RegExp(gmail) }));
+  await expect.element(page.getByRole("button", { name: gmail })).toBeVisible();
+  await expect.element(subject()).toHaveValue("Not yet addressed");
+  await expect.element(words()).toHaveValue("Who shall I send this to?");
+  await expect.element(page.getByRole("heading", { name: "Who is it to?" })).not.toBeInTheDocument();
+  await click(page.getByRole("button", { name: "Discard" }));
+  await expect.element(page.getByText("Email discarded")).toBeVisible();
+
   // spec/app/email.md, "Attachment actions preserve exact asset and message identity"
   await opened(/Main St Clinic/, "Reminder: your appointment tomorrow at 10 am");
   await click(page.getByRole("button", { name: "Forward" }));
