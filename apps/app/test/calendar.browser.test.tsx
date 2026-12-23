@@ -1520,7 +1520,8 @@ it.each([
   { label: "pending reconciliation", response: { pending: true, reconciliationRequired: true, tripRef: "unconfirmed" } },
 ])("The tablet leaves a ride unbooked with $label", async ({ response }) => {
   let observed: Record<string, unknown> = {};
-  const enclave = fakeEnclave(undefined, { rideBooking: response, rideStatus: () => observed });
+  let turnedDown = true;
+  const enclave = fakeEnclave((r) => turnedDown && r.body.includes('"bookRide"') ? 422 : 200, { rideBooking: response, rideStatus: () => observed });
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: false, care: seededCareBoundary(enclave.client, { reminders: [], householdId: "household-1" }),
   }));
@@ -1540,7 +1541,12 @@ it.each([
   await expect.poll(async () => (await read()).rides.rides.map((r) => r.phase), atCloud).toEqual(["Quoted"]);
   await expect.element(page.getByRole("button", { name: "Book ride", exact: true }), atCloud).toBeEnabled();
   await click("Book ride");
-  await expect.poll(() => enclave.requests.filter((r) => r.body.includes('"bookRide"')).length, atCloud).toBe(1);
+  await expect.element(page.getByText("Ride not booked. The ride service can’t take this ride."), atCloud).toBeVisible();
+  expect((await read()).rides.rides).toMatchObject([{ phase: "Quoted", vendorRef: "" }]);
+  await expect.element(page.getByRole("button", { name: "Check ride status" })).not.toBeInTheDocument();
+  turnedDown = false;
+  await click("Book ride");
+  await expect.poll(() => enclave.requests.filter((r) => r.body.includes('"bookRide"')).length, atCloud).toBe(2);
   await expect.poll(async () => (await read()).rides.rides.map((r) => r.phase), atCloud).toEqual(["Requested"]);
   const snapshot = await read();
   expect(snapshot.rides.rides).toMatchObject([{ phase: "Requested", vendorRef: "", attempts: 1 }]);
@@ -1557,7 +1563,7 @@ it.each([
     whenMode: ride.whenMode, whenMin: ride.whenMin, provider: ride.quote.provider, returnMode: ride.returnMode, fareCents: ride.quote.fareCents,
   })));
   expect(enclave.requests.filter((r) => r.body.includes('"prepareRide"'))).toHaveLength(1);
-  expect(enclave.requests.filter((r) => r.body.includes('"bookRide"'))).toHaveLength(1);
+  expect(enclave.requests.filter((r) => r.body.includes('"bookRide"'))).toHaveLength(2);
   // spec/concierge/ridePlanning.md, "Story: Ride day"
   await expect.element(check).toHaveAttribute("data-story", 'spec/concierge/ridePlanning.md, "Story: Ride day"');
   await expect.element(check).toHaveAttribute("data-quint", "canAcceptRequest");
@@ -1570,7 +1576,7 @@ it.each([
   await act(() => userEvent.click(check));
   await expect.poll(async () => (await read()).rides.rides[0].vendorRef, atCloud).toBe("matched-receipt");
   await expect.element(page.getByText("Booked", { exact: true }), atCloud).toBeVisible();
-  expect(enclave.requests.filter((r) => r.body.includes('"bookRide"'))).toHaveLength(1);
+  expect(enclave.requests.filter((r) => r.body.includes('"bookRide"'))).toHaveLength(2);
 }, journey);
 
 // spec/concierge/ridePlanning.md, "Story: The ride home"

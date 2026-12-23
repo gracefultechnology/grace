@@ -2490,7 +2490,7 @@ async function dispatchRide(ctx: RouteContext, data: RideRequest, state: Record<
   const provider = ride?.provider;
   if (!ride || !provider || !ride.quoteRef || (action === "cancelRide" && !ride.receipt) || (action === "bookRide" && ride.cancelled)) return denied();
   const origin = provider === "LyftConcierge" ? options.lyftHealthcareOrigin : options.uberHealthOrigin;
-  const rejected = () => auditedDeny(ctx, "Phi", `concierge.rides.${action}.provider_error`, 503, {
+  const rejected = () => auditedDeny(ctx, "Phi", `concierge.rides.${action}.provider_error`, action === "bookRide" ? 422 : 503, {
     error: "concierge_provider_error", reason: "Ride dispatch was not accepted",
   });
   if (!origin) return rejected();

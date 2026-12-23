@@ -1468,8 +1468,8 @@ export const carePlatform = (
 
     const run: RunCareEffect = (action, refusalNotice = "That action isn’t available right now") =>
       gate.withPermits(1)(effect {
-        const ok = Effect.as(action(), true) catch () => false
-        return try refresh(ok ? null : refusalNotice)
+        const refused = Effect.as(action(), null) catch (error) => typeof refusalNotice === "string" ? refusalNotice : refusalNotice(error)
+        return try refresh(refused)
       })
 
     function buildHandlers(d: CareDomain) {

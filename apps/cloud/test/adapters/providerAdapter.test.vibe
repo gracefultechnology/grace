@@ -30,6 +30,7 @@ module node {
         readonly method: string
         readonly path: string
         readonly headers: Readonly<Record<string, string>>
+        readonly body?: unknown
       }[]
       /** @throws {never} */
       clear(): void
@@ -581,6 +582,7 @@ describe("Grace private provider adapter service (real HTTP against vendor emula
         pickup: { latitude: 39.9612, longitude: -82.9988, address: "742 Evergreen Terrace" },
         dropoff: { latitude: 39.985, longitude: -83.005, address: "500 Medical Plaza" },
         pickupTimeMin: 15,
+        pickupAt: 1798020000000,
         mobilityClass: "Standard",
         driverNote: "Front porch entrance",
         rider: { firstName: "Eleanor", phone: "+15550192834" },
@@ -591,7 +593,45 @@ describe("Grace private provider adapter service (real HTTP against vendor emula
           headers: { ...headers, "Idempotency-Key": idemKey },
           body: JSON.stringify(tripPayload),
         })
+      const vendorTrips = () => emulators.uberHealth.requests.list({ method: "POST" }).filter((r) => r.path === "/v1/health/trips")
+      const refusals: unknown[] = []
+      for (const change of [
+        { pickup: undefined },
+        { dropoff: undefined },
+        { rider: undefined },
+        { pickupAt: undefined },
+        { mobilityClass: "DoorThroughDoor" },
+      ]) {
+        const refused = try tryPromise(() =>
+          httpJson(`${adapter.url}/v1/trips`, { method: "POST", headers, body: JSON.stringify({ ...tripPayload, ...change }) }),
+        )
+        refusals.push([refused.status, refused.body.retryable])
+      }
+      const noCarQuote = try tryPromise(() =>
+        httpJson(`${adapter.url}/v1/quotes`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ pickup: tripPayload.pickup, dropoff: tripPayload.dropoff, mobility: "DoorThroughDoor" }),
+        }),
+      )
+      try Effect.try(() => {
+        assert.deepStrictEqual(refusals, [[400, false], [400, false], [400, false], [400, false], [422, false]])
+        assert.deepStrictEqual([noCarQuote.status, noCarQuote.body.error], [422, "no_vehicle_for_mobility"])
+        assert.strictEqual(vendorTrips().length, 0)
+      })
+      const wheelchair = try tryPromise(() =>
+        httpJson(`${adapter.url}/v1/trips`, { method: "POST", headers, body: JSON.stringify({ ...tripPayload, mobilityClass: "WheelchairAccessible" }) }),
+      )
       const created = try tryPromise(() => postTrip("idem-uber-adapter-1"))
+      const sentTrips = vendorTrips().map((r) => r.body as Record<string, unknown>)
+      try Effect.try(() => {
+        assert.strictEqual(wheelchair.status, 200)
+        assert.deepStrictEqual(sentTrips.map((t) => [t.product_id, t.scheduling]), [
+          ["uberwav-health", { pickup_time: 1798020000000 }],
+          ["uberx-health-standard", { pickup_time: 1798020000000 }],
+        ])
+        assert.deepStrictEqual([sentTrips[1]?.pickup, sentTrips[1]?.dropoff], [tripPayload.pickup, tripPayload.dropoff])
+      })
       const replayed = try tryPromise(() => postTrip("idem-uber-adapter-1"))
       const tripRef = String(created.body.tripRef)
       const polled = try tryPromise(() =>

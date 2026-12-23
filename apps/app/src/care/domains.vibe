@@ -20,6 +20,7 @@ import {
   type MedicationsService,
   type Medicines,
   type PlaceCandidate,
+  ProviderBoundaryError,
   decodeMedicationsState,
   type RidePlanningService,
 } from "@repo/concierge"
@@ -718,7 +719,9 @@ function rideHandlers(deps: {
         }
         try applyDriverFromResponse(id, response)
       }
-    }, "Grace couldn’t confirm the ride. Check with the ride service before booking again."),
+    }, (error) => error instanceof ProviderBoundaryError && error.uncertain !== true
+      ? "Ride not booked. The ride service can’t take this ride."
+      : "Grace couldn’t confirm the ride. Check with the ride service before booking again."),
     observeRideDriver: (req: {
       readonly id: string
       readonly firstName: string

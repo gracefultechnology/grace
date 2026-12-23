@@ -386,6 +386,43 @@ module node {
     }
   }
 
+  export function startRideDetailsRelay(
+    adapterOrigin: string,
+    details: Readonly<Record<string, unknown>>,
+  ): Promise<{ readonly origin: string; readonly close: () => Promise<void> }> {
+    return new Promise((resolve, reject) => {
+      const server = createServer((req, res) => {
+        void (async () => {
+          const body = { ...details, ...(await readBodyRecord(req)) }
+          const headers = Object.fromEntries(["authorization", "content-type", "idempotency-key", "x-grace-correlation-id"].flatMap((name) => {
+            const value = req.headers[name]
+            return typeof value === "string" ? [[name, value]] : []
+          }))
+          const answer = await fetch(new URL(req.url ?? "/", adapterOrigin), {
+            method: req.method ?? "GET",
+            headers,
+            ...(req.method === "POST" ? { body: JSON.stringify(body) } : {}),
+          })
+          replyJson(res, answer.status, (await answer.json()) as Record<string, unknown>)
+        })()
+      })
+      server.on("error", reject)
+      server.listen(0, "127.0.0.1", () => {
+        const bound = server.address()
+        if (bound === null || typeof bound === "string") {
+          reject(new Error("ride details relay failed to bind"))
+          return
+        }
+        resolve({
+          origin: `http://127.0.0.1:${String(bound.port)}`,
+          close: () => new Promise((done) => {
+            server.close(() => done())
+          }),
+        })
+      })
+    })
+  }
+
   /** @throws {never} */
   export function makeEnclaveCallbackFetch(
     enclaveLoopbackOrigin: string,
@@ -410,6 +447,7 @@ import {
   signedProviderEventHeaders,
   startE2eEmulators,
   startFulfillmentUpstreamServer,
+  startRideDetailsRelay,
 } from node
 
 const enclaveOrigin = "https://api.graceforseniors.com"
@@ -1098,6 +1136,13 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
         fetchImpl: makeEnclaveCallbackFetch(callbackLoopback, () => activeHandler),
       },
     })
+    const places = {
+      pickup: { latitude: 47.6, longitude: -122.3, address: "100 Main St" },
+      dropoff: { latitude: 47.62, longitude: -122.34, address: "200 Clinic Way" },
+    }
+    const relay = try tryPromise(() =>
+      startRideDetailsRelay(adapter.url, { ...places, pickupAt: 1798020000000, rider: { firstName: "Eleanor", phone: "+15550192834" } }),
+    )
     try Effect.ensuring(
       effect {
         provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
@@ -1114,12 +1159,16 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
               action: "requestProviderQuote",
               id: "ride-e2e-1",
               provider: "UberHealth",
-              pickup: { latitude: 47.6, longitude: -122.3, address: "100 Main St" },
-              dropoff: { latitude: 47.62, longitude: -122.34, address: "200 Clinic Way" },
+              ...places,
             },
           })
           try expectDeep(liveQuote.status, 200)
-          const booked = try callHandler(handler, { method: "POST", path: ridesPath, body: { action: "bookRide", id: "ride-e2e-1" } })
+          const bookIt = { method: "POST", path: ridesPath, body: { action: "bookRide", id: "ride-e2e-1" } } as const
+          // spec/cloud/providerAdapters.md, "Internal enclave callers drive Checkbook, Plaid, Instacart, and Uber Health adapter calls"
+          const withoutDetails = try callHandler(handler, bookIt)
+          try expectDeep([withoutDetails.status, withoutDetails.body.error], [422, "concierge_provider_error"])
+          try expectDeep(try readRide(handler, "ride-e2e-1"), ["Quoted", ""])
+          const booked = try callHandler(try buildHandler(makeEnv(adapter.url, { UBER_HEALTH_API_URL: relay.origin })), bookIt)
           try expectDeep(booked.status, 200)
           const rideOp = booked.body.operation as Record<string, unknown>
           try expectDeep(rideOp.phase, "OpAccepted")
@@ -1213,6 +1262,7 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
         }
       },
       Effect.promise(async () => {
+        await relay.close()
         await adapter.close()
         await emus.close()
       }),

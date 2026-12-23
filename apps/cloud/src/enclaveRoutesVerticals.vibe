@@ -1156,6 +1156,13 @@ effect function handleRideBookingPost(
     for (const leg of booked) try writeBookingOntoRide(tx, householdId, leg.operation)
     const outward = trips[0]
     if (refused && outward !== undefined && !outward.ok) {
+      if (outward.error instanceof ProviderBoundaryError) {
+        const response = try auditedDeny(tx, householdId, "Phi", "concierge.rides.bookRide.refused", "AuditEnclaveService", 422, {
+          error: "concierge_provider_error",
+          reason: outward.error.reason,
+        })
+        return { kind: "responded" as const, response }
+      }
       const denied = try denyRideError(tx, householdId, action, outward.error)
       if (denied !== undefined) return { kind: "responded" as const, response: denied }
       throw outward.error

@@ -76,7 +76,7 @@ export type CarePlatformSnapshot = {
 }
 
 export type RefreshCare = (notice?: string | null) => CarePlatformSnapshot!!
-export type RunCareEffect = (action: () => void!unknown, refusalNotice?: string) => CarePlatformSnapshot!!
+export type RunCareEffect = (action: () => void!unknown, refusalNotice?: string | ((error: unknown) => string)) => CarePlatformSnapshot!!
 
 export function primaryHelperNameOf(circle: CareCircle): string {
   const primaryId = circle.knownIds.find(

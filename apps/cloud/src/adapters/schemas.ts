@@ -243,17 +243,16 @@ export const UberQuoteResponseSchema = Schema.Struct({
 
 export const UberTripCreateRequestSchema = Schema.Struct({
   quoteRef: Schema.optionalKey(Schema.NonEmptyString),
-  pickup: Schema.optionalKey(GeoPointSchema),
-  dropoff: Schema.optionalKey(GeoPointSchema),
+  pickup: GeoPointSchema,
+  dropoff: GeoPointSchema,
+  pickupAt: PositiveInt,
   pickupTimeMin: PositiveInt,
   mobilityClass: Schema.NonEmptyString,
   driverNote: Schema.String,
-  rider: Schema.optionalKey(
-    Schema.Struct({
-      firstName: Schema.NonEmptyString,
-      phone: Schema.NonEmptyString,
-    }),
-  ),
+  rider: Schema.Struct({
+    firstName: Schema.NonEmptyString,
+    phone: Schema.NonEmptyString,
+  }),
 })
 
 export type UberTripCreateRequest = typeof UberTripCreateRequestSchema.Type
@@ -299,6 +298,7 @@ export const UberVendorEstimatesResponseSchema = Schema.Struct({
   trip_estimates: Schema.Array(
     Schema.Struct({
       product_id: Schema.NonEmptyString,
+      display_name: Schema.optionalKey(Schema.String),
       fare_id: Schema.NonEmptyString,
       fare_value: Schema.Finite,
       fare_low: Schema.optionalKey(Schema.Finite),

@@ -95,6 +95,11 @@ pure def lawServerErrorIsUncertain(code: int): bool =
 
 ### Internal enclave callers drive Checkbook, Plaid, Instacart, and Uber Health adapter calls
 
+A ride is sent to the ride service only with its real pickup and destination,
+the rider's name and phone, the moment of pickup and a kind of car that fits
+the rider's mobility. When any of these is missing, or the service has no such
+car, the adapter refuses and nothing is booked; it never fills one in.
+
 Cancelling a trip the service has already cancelled counts as cancelled.
 
 ```quint
