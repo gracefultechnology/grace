@@ -444,7 +444,7 @@ function renderHome() {
 }
 
 function renderSearch(rawQuery) {
-  const q = decodeURIComponent(rawQuery || '').trim();
+  const q = rawQuery.trim();
   const sin = document.getElementById('sp-search-input');
   sin.value = q;
   document.getElementById('sp-clear-btn').hidden = !q;
@@ -791,7 +791,7 @@ function renderRoute() {
   document.getElementById('home-btn').setAttribute('aria-current', path === '/' ? 'page' : 'false');
   renderSidebar();
   if (path === '/search') return renderSearch('');
-  if (path.startsWith('/search/')) return renderSearch(path.slice('/search/'.length));
+  if (path.startsWith('/search/')) return renderSearch(decodeURIComponent(path.slice('/search/'.length)));
   if (path.startsWith('/playlist/')) return renderPlaylistPage(path.slice('/playlist/'.length));
   if (path === '/collection/tracks') return renderLikedSongs();
   return renderHome();
