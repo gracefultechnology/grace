@@ -23,7 +23,7 @@ import {
   spendingLimits,
 } from "../gen/companion__servicesHub.effect.vibe"
 import { canConnectExternalSync, canSyncExternalItem, gettingThereFor, tellsNeverConnected } from "../gen/companion__sharedCalendar.effect.vibe"
-import { canChangeCarePlanMode, needsShown, nothingNeedsYou, shownWord, todayLine } from "../gen/companion__todayDigest.effect.vibe"
+import { canChangeCarePlanMode, heroLine, needsShown, nothingNeedsYou, shownWord, todayLine } from "../gen/companion__todayDigest.effect.vibe"
 import { canManagePasswordItem, canOpenPasswords } from "../gen/companion__vaultManager.effect.vibe"
 import {
   alertLine,
@@ -449,7 +449,7 @@ it.effect(
         const refusedWhileIndependent = try exit(shell.changeCarePlan("Collaborative"))
         const requestsWhileIndependent = fixture.requests.length
 
-        try today.send({ type: "changeCarePlanMode", nextMode: "Collaborative" }, testSender("SeniorOwner"))
+        try sync(() => { fixture.circle = { ...circleInitial, carePlan: "Collaborative" } })
         const plan = { title: "Morning walk", recurrence: "Daily", startDate: "2026-12-01", tellFamily: true }
         try sync(() => {
           fixture.reminders = {
@@ -504,6 +504,33 @@ it.effect(
           assert.strictEqual(afterIndependent.entries.length, 0)
           assert.strictEqual(afterPause.sharingEnabled, false)
           assert.strictEqual(afterPause.health.stuckTask, "NoStuckTask")
+        })
+      }
+      const unheard = enclaveFixture()
+      provide connected(unheard) {
+        const shell = try CompanionShell
+        const today = try TodayDigestMachine
+        try shell.hydrateHousehold()
+        try shell.hydrateFromEnclave()
+        const neverReported = try today.get()
+        unheard.digest = { revision: 2, data: { tabletReported: true, lastSeenMin: 545, batteryPct: 62 } }
+        unheard.circle = { ...circleInitial, carePlan: "Collaborative" }
+        try shell.hydrateHousehold()
+        const firstReport = try today.get()
+        unheard.circle = { ...circleInitial, carePlan: "ManagedMemorySupport" }
+        try shell.hydrateFromEnclave()
+        const managed = (try today.get()).careMode
+        unheard.circle = circleInitial
+        try shell.hydrateFromEnclave()
+        const tightened = (try today.get()).careMode
+        try Effect.try(() => {
+          assert.strictEqual(neverReported.seniorName, "Margaret")
+          assert.deepStrictEqual([heroLine(neverReported), nothingNeedsYou(neverReported)], ["HeroNotYetHeard", false])
+          assert.deepStrictEqual([firstReport.health.batteryPct, firstReport.health.lastSeenMin], [62, 545])
+          assert.deepStrictEqual([heroLine(firstReport), nothingNeedsYou(firstReport)], ["HeroTalkedToGrace", true])
+          assert.deepStrictEqual([neverReported.careMode, firstReport.careMode, managed, tightened], [
+            "Independent", "Collaborative", "ManagedMemorySupport", "Independent",
+          ])
         })
       }
     },

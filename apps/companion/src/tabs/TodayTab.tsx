@@ -782,7 +782,9 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
         {nothingNeedsYou(today) ? (
           websiteBill ? null : <p className="m-0 text-detail text-muted-foreground">Nothing needs you</p>
         ) : needs.length === 0 ? (
-          <p className="m-0 text-detail text-muted-foreground">Waiting for her tablet to reconnect.</p>
+          <p className="m-0 text-detail text-muted-foreground">
+            {isOffline ? "Waiting for her tablet to reconnect." : "Waiting for her tablet’s first report."}
+          </p>
         ) : (
           <ul className="m-0 flex list-none flex-col gap-2 p-0">
             {needs.map((need) => (

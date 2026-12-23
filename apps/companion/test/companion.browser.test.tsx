@@ -95,7 +95,8 @@ it("Exercises all 3 companion tabs end to end", async () => {
     .toEqual(["home", "calendar", "people"]);
 
   await expect.element(page.getByText("No report from her tablet yet")).toBeVisible();
-  expect(document.body.textContent).not.toMatch(/\d%|Offline|Battery/);
+  await expect.element(page.getByText("Waiting for her tablet’s first report.")).toBeVisible();
+  expect(document.body.textContent).not.toMatch(/\d%|Offline|Battery|Tablet online|Nothing needs you/);
   await runtime.runPromise(
     Effect.flatMap(TodayDigestMachine, (m) =>
       Effect.all([
@@ -475,7 +476,6 @@ it("Home handles hazards, co-sign, bills, and missed reminders", async () => {
     Effect.all([
       Effect.flatMap(TodayDigestMachine, (m) =>
         Effect.all([
-          m.send({ type: "changeCarePlanMode", nextMode: "Collaborative" }, testSender("SeniorOwner")),
           m.send({ type: "renameSeniorProfile", nextName: "Margaret" }, testSender("SeniorOwner")),
           m.send({ type: "updateTabletHealth", batteryPct: 80, lastSeenMin: 580, graceTalkMin: 575, onCall: false, stuckTask: "NoStuckTask" }, testSender("TabletHost")),
         ]),

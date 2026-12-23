@@ -2,8 +2,6 @@
 import {
   canChangeCarePlanMode,
   canCircleClosed,
-  canRenameSeniorProfile,
-  canUpdateTabletHealth,
   type CarePlanMode,
   type Machine as TodayDigestMachine,
 } from "../../gen/companion__todayDigest.effect.vibe"
@@ -20,7 +18,7 @@ import {
   type ActorRole,
   type Machine as CareCircleMachine,
 } from "../../gen/shared__careCircle.effect.vibe"
-import { cloudRelayAckSender, tabletHostAckSender } from "../actors.auth.vibe"
+import { cloudRelayAckSender } from "../actors.auth.vibe"
 import {
   ALL_CAREGIVER_ROLES,
   ALL_HOUSEHOLD_AREAS,
@@ -33,7 +31,7 @@ import type { EnclaveCircleSnapshot, EnclaveClient } from "../enclaveClient.vibe
 import { recordTodayDigestReceipt } from "../receipts.vibe"
 import { ActionRefused, actorFor, ensureAllowed, type CompanionSession, type HouseholdRecords } from "./session.vibe"
 import type { ServicesReceiver } from "./servicesHub.vibe"
-import type { TodaySync } from "./today.vibe"
+import { receiveTabletReport, type TodaySync } from "./today.vibe"
 
 interface InviteCircleMemberInput {
   readonly memberId: string
@@ -91,48 +89,11 @@ export function makeCircleActions(
           try sessionSvc.set(session)
         }
         circleRead = try receiveCircle(sessionSvc, records, todaySync, session, snap)
-        if (session.kind === "Connected") {
-          const nextMode = snap.carePlan === "Independent" || snap.carePlan === "Collaborative" || snap.carePlan === "ManagedMemorySupport"
-            ? snap.carePlan
-            : undefined
-          if (nextMode !== undefined) {
-            const by = try exit(actorFor(sessionSvc, "circle", PRIMARY_ROLES))
-            if (Exit.isSuccess(by) && canChangeCarePlanMode(try today.get(), nextMode, by.value)) {
-              try exit(today.send({ type: "changeCarePlanMode", nextMode }, by.value))
-            }
-          }
-        }
       }
       if (session.kind !== "Connected") return
       try receiveServices(session, circleRead)
       const digestExit = try exit(enclave.fetchDigest())
-      if (Exit.isSuccess(digestExit)) {
-        const snap = digestExit.value
-        const by = try exit(actorFor(sessionSvc, "today", PRIMARY_ROLES))
-        if (Exit.isSuccess(by) && snap.seniorName.trim() !== "" && canRenameSeniorProfile(try today.get(), snap.seniorName, by.value)) {
-          try exit(today.send({ type: "renameSeniorProfile", nextName: snap.seniorName }, by.value))
-        }
-        const host = tabletHostAckSender(snap.enclaveAck)
-        if (host !== undefined && snap.online) {
-          const current = try today.get()
-          const nextSeen = Math.max(current.health.lastSeenMin, 1)
-          if (canUpdateTabletHealth(current, snap.batteryPct, nextSeen, current.health.lastGraceTalkMin, current.health.onCall, current.health.stuckTask, host)) {
-            try exit(
-              today.send(
-                {
-                  type: "updateTabletHealth",
-                  batteryPct: snap.batteryPct,
-                  lastSeenMin: nextSeen,
-                  graceTalkMin: current.health.lastGraceTalkMin,
-                  onCall: current.health.onCall,
-                  stuckTask: current.health.stuckTask,
-                },
-                host,
-              ),
-            )
-          }
-        }
-      }
+      if (Exit.isSuccess(digestExit)) try receiveTabletReport(today, digestExit.value)
     },
     effect changeCarePlan(nextMode: CarePlanMode) {
       const by = try actorFor(sessionSvc, "circle", PRIMARY_ROLES)

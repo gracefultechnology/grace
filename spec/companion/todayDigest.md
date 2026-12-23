@@ -348,7 +348,7 @@ pure def stepNeedsRowsOnlyFromTheRelay(before: TodayDigest, via: str, after: Tod
 
 ### Needs you ranks a problem at home first, and the calm line never shows while the tablet is offline
 
-Rows are ordered: a problem at home, her ask for help, a missed call, a missed reminder, a co-sign, and being stuck. "Nothing needs you" shows only while the tablet is online and no row waits.
+Rows are ordered: a problem at home, her ask for help, a missed call, a missed reminder, a co-sign, and being stuck. "Nothing needs you" shows only while the tablet is online and no row waits, so never before the tablet's first report.
 
 ```quint
 pure def needRank(kind: NeedKind): int =
@@ -371,10 +371,10 @@ pure def needsShown(d: TodayDigest): List[NeedsYouItem] =
   rowsRanked(d, 1).concat(rowsRanked(d, 2)).concat(rowsRanked(d, 3)).concat(rowsRanked(d, 4)).concat(rowsRanked(d, 5))
     .concat(stuckRows(d))
 
-pure def nothingNeedsYou(d: TodayDigest): bool = not(tabletOffline(d)) and needsShown(d).length() == 0
+pure def nothingNeedsYou(d: TodayDigest): bool = d.health.online and needsShown(d).length() == 0
 
 pure def lawCalmLineNeverShowsWhileOffline(d: TodayDigest): bool =
-  tabletOffline(d) implies not(nothingNeedsYou(d))
+  not(d.health.online) implies not(nothingNeedsYou(d))
 
 pure def lawHazardLeads(d: TodayDigest): bool =
   d.needs.some(n => n.kind == HazardNeed) implies

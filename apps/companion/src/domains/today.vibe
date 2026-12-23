@@ -1,13 +1,17 @@
-// spec/companion/todayDigest.md, "Story: See Margaret's day: her reminders and appointments, and how each went"; spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"; spec/companion/todayDigest.md, "An entry that no longer stands on her tablet leaves Home with its missed row"; spec/companion/todayDigest.md, "Home says nothing is on today only after her day was read"; spec/companion/todayDigest.md, "Tightening the care plan or pausing sharing clears what is out of scope"
+// spec/companion/todayDigest.md, "Tablet reports stay bounded, only the relay reports it offline, and stuck details respect her sharing"; spec/companion/todayDigest.md, "Story: See Margaret's day: her reminders and appointments, and how each went"; spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"; spec/companion/todayDigest.md, "An entry that no longer stands on her tablet leaves Home with its missed row"; spec/companion/todayDigest.md, "Home says nothing is on today only after her day was read"; spec/companion/todayDigest.md, "Tightening the care plan or pausing sharing clears what is out of scope"
 import {
+  canChangeCarePlanMode,
   canCircleClosed,
   canEntryLeft,
   canRaiseMissedReminder,
   canRaiseNeed,
   canRecordOutcome,
   canRecordToday,
+  canRenameSeniorProfile,
   canResolveNeed,
   canSetSharingEnabled,
+  canTabletWentOffline,
+  canUpdateTabletHealth,
   closedRowKind,
   entryStands,
   hasNeed,
@@ -94,6 +98,52 @@ function sourcesFor(meta: CompanionCalendarMeta, day: string): TodaySource[] {
     })
   }
   return sources.sort((a, b) => a.minuteOfDay - b.minuteOfDay)
+}
+
+export effect function receiveTabletReport(today: TodayDigestMachine.Shape, snapshot: EnclaveDigestSnapshot) {
+  const currentToday = try today.get()
+  const seniorSender = seniorOwnerAckSender(snapshot.enclaveAck)
+  if (
+    seniorSender !== undefined &&
+    snapshot.seniorName !== "" &&
+    canRenameSeniorProfile(currentToday, snapshot.seniorName, seniorSender)
+  ) {
+    today.send({ type: "renameSeniorProfile", nextName: snapshot.seniorName }, seniorSender) catch effect () => undefined
+  }
+  const afterRename = try today.get()
+  const hasTabletTelemetry =
+    snapshot.data.tabletReported === true || typeof snapshot.data.lastSeenMin === "number"
+  const tabletHost = tabletHostAckSender(snapshot.enclaveAck)
+  const cloudRelay = cloudRelayAckSender(snapshot.enclaveAck)
+  if (hasTabletTelemetry && snapshot.online && tabletHost !== undefined) {
+    const reportedMin = typeof snapshot.data.lastSeenMin === "number" ? snapshot.data.lastSeenMin : 540
+    const lastSeenMin = Math.max(afterRename.health.lastSeenMin, reportedMin)
+    if (
+      canUpdateTabletHealth(
+        afterRename,
+        snapshot.batteryPct,
+        lastSeenMin,
+        afterRename.health.lastGraceTalkMin,
+        afterRename.health.onCall,
+        afterRename.health.stuckTask,
+        tabletHost,
+      )
+    ) {
+      today.send(
+        {
+          type: "updateTabletHealth",
+          batteryPct: snapshot.batteryPct,
+          lastSeenMin,
+          graceTalkMin: afterRename.health.lastGraceTalkMin,
+          onCall: afterRename.health.onCall,
+          stuckTask: afterRename.health.stuckTask,
+        },
+        tabletHost,
+      ) catch effect () => undefined
+    }
+  } else if (hasTabletTelemetry && !snapshot.online && cloudRelay !== undefined && canTabletWentOffline(afterRename, cloudRelay)) {
+    today.send({ type: "tabletWentOffline" }, cloudRelay) catch effect () => undefined
+  }
 }
 
 export effect function makeTodaySync(
@@ -213,7 +263,11 @@ export effect function makeTodaySync(
       try serial.withPermit(effect {
         const stillHere = isCurrent(session)
         const relay = cloudRelayAckSender(ack)
-        if (!stillHere() || relay === undefined) return
+        const senior = seniorOwnerAckSender(ack)
+        if (!stillHere() || relay === undefined || senior === undefined) return
+        if (canChangeCarePlanMode(try today.get(), circle.carePlan, senior)) {
+          today.send({ type: "changeCarePlanMode", nextMode: circle.carePlan }, senior, stillHere) catch effect () => undefined
+        }
         const atMin = try minuteNow()
         for (const concern of CIRCLE_CONCERNS) {
           const current = try today.get()

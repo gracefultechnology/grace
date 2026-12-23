@@ -17,9 +17,6 @@ import {
   machineOver as sharedCalendarMachineOver,
 } from "../gen/companion__sharedCalendar.effect.vibe"
 import {
-  canRenameSeniorProfile,
-  canTabletWentOffline,
-  canUpdateTabletHealth,
   Machine as TodayDigestMachine,
   initial as todayInitial,
   machineOver as todayDigestMachineOver,
@@ -64,10 +61,7 @@ import {
   machineOver as careCircleMachineOver,
 } from "../gen/shared__careCircle.effect.vibe"
 import {
-  cloudRelayAckSender,
   enclaveRelayAckSender,
-  seniorOwnerAckSender,
-  tabletHostAckSender,
   videoCallingConfigSenders,
 } from "./actors.auth.vibe"
 import {
@@ -94,7 +88,7 @@ import { NotificationPrefsStore, makeNotificationActions, receiveNotifications, 
 import { makePairingActions } from "./domains/pairing.vibe"
 import { createReactiveStore, type ReactiveStore } from "./domains/reactiveStore.ts"
 import { BillCoSignStore, makeServicesHubActions, makeServicesReceiver, type ServicesReceiver } from "./domains/servicesHub.vibe"
-import { makeTodayActions, makeTodaySync, type TodaySync } from "./domains/today.vibe"
+import { makeTodayActions, makeTodaySync, receiveTabletReport, type TodaySync } from "./domains/today.vibe"
 import {
   CompanionSession,
   HouseholdRecords,
@@ -198,49 +192,7 @@ function makeOperatorAndHydrationActions(
       const digestSnap = enclave.fetchDigest() catch effect () => undefined
       if (digestSnap !== undefined) {
         hydrated = true
-        const currentToday = try today.get()
-        const seniorSender = seniorOwnerAckSender(digestSnap.enclaveAck)
-        if (
-          seniorSender !== undefined &&
-          digestSnap.seniorName !== "" &&
-          canRenameSeniorProfile(currentToday, digestSnap.seniorName, seniorSender)
-        ) {
-          today.send({ type: "renameSeniorProfile", nextName: digestSnap.seniorName }, seniorSender) catch effect () => undefined
-        }
-        const afterRename = try today.get()
-        const hasTabletTelemetry =
-          digestSnap.data.tabletReported === true || typeof digestSnap.data.lastSeenMin === "number"
-        const tabletHost = tabletHostAckSender(digestSnap.enclaveAck)
-        const cloudRelay = cloudRelayAckSender(digestSnap.enclaveAck)
-        if (hasTabletTelemetry && digestSnap.online && tabletHost !== undefined) {
-          const reportedMin = typeof digestSnap.data.lastSeenMin === "number" ? digestSnap.data.lastSeenMin : 540
-          const lastSeenMin = Math.max(afterRename.health.lastSeenMin, reportedMin)
-          if (
-            canUpdateTabletHealth(
-              afterRename,
-              digestSnap.batteryPct,
-              lastSeenMin,
-              afterRename.health.lastGraceTalkMin,
-              afterRename.health.onCall,
-              afterRename.health.stuckTask,
-              tabletHost,
-            )
-          ) {
-            today.send(
-              {
-                type: "updateTabletHealth",
-                batteryPct: digestSnap.batteryPct,
-                lastSeenMin,
-                graceTalkMin: afterRename.health.lastGraceTalkMin,
-                onCall: afterRename.health.onCall,
-                stuckTask: afterRename.health.stuckTask,
-              },
-              tabletHost,
-            ) catch effect () => undefined
-          }
-        } else if (hasTabletTelemetry && !digestSnap.online && cloudRelay !== undefined && canTabletWentOffline(afterRename, cloudRelay)) {
-          today.send({ type: "tabletWentOffline" }, cloudRelay) catch effect () => undefined
-        }
+        try receiveTabletReport(today, digestSnap)
       }
 
       const sharing = digestSnap && (!session.householdId || digestSnap.householdId === session.householdId) &&
