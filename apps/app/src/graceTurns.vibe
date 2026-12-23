@@ -14,7 +14,7 @@ import { divertedWords, looker, render, requestWords, sendable } from "./context
 import { answersNow, Conversation, helpAsked, hostStarted, makeOpeningOffers, noInternetText, purgePrivateMessages } from "./conversation.vibe"
 import { HealthGuard, healthBoundary } from "./healthGuard.vibe"
 import { SpeechActions } from "./graceSpeech.vibe"
-import { LocalPii } from "./localPii.vibe"
+import { LocalPii, type LocalPiiSession } from "./localPii.vibe"
 import { withhold } from "./private.ts"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
 import { ManagedReads, guidedAuthority, guidedOwner } from "./managedReads.vibe"
@@ -67,7 +67,7 @@ type StreamFold = { readonly raw: string; readonly activity?: string; readonly d
 type TrackedReply = { readonly conversationId: string; readonly messageId: string; readonly messageIndex: number; readonly text: string }
 
 type AgentConversation = typeof Creation.Type.data.conversation
-type AgentRoom = { readonly conversation?: AgentConversation; readonly lost: boolean; readonly from: number }
+type AgentRoom = { readonly conversation?: AgentConversation; readonly lost: boolean; readonly from: number; readonly pii?: LocalPiiSession }
 
 error TurnUnavailable
 error TurnRefused { status: number }
@@ -315,7 +315,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
   }
 
   function loseRoom() {
-    return Ref.update(room, (held) => held.conversation === undefined ? held : { lost: true, from: held.from })
+    return Ref.update(room, (held) => held.conversation === undefined ? held : { lost: true, from: held.from, pii: held.pii })
   }
 
   effect function setReady(raw: unknown) {
@@ -393,8 +393,11 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     }
     // spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"
     if (try turns.settlingReply(openingOffers.answer(words, token, source.origin, authority))) return
-    const piiSession = try pii.createSession()
-    const redactLocal = (value: string) => piiSession === undefined ? value : piiSession.redact(value)
+    // spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"
+    const scanning = try pii.createSession()
+    const piiSession = (try Ref.get(room)).pii ?? scanning
+    try Ref.update(room, (held) => ({ ...held, pii: piiSession }))
+    const redactLocal = (value: string) => scanning === undefined || piiSession === undefined ? value : piiSession.redact(value)
     const restoreLocal = (value: string) => piiSession === undefined ? value : piiSession.restore(value)
     const notes = try turns.contextNotes()
     const shown = render(try look(), try Clock.currentTimeMillis, notes.last, notes.news, try managed.guidedSelection(), "WebsitesOnly")
@@ -447,9 +450,8 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
       const parsedReply = try Schema.decodeUnknownEffect(Reply)(raw)
       const reply = piiSession === undefined
         ? parsedReply
-        : parsedReply.isQuestion
-          ? { ...parsedReply, text: restoreLocal(parsedReply.text), answers: parsedReply.answers.map(restoreLocal) }
-          : { ...parsedReply, text: restoreLocal(parsedReply.text) }
+        : try Schema.decodeUnknownEffect(Reply)(JSON.stringify(parsedReply, (key, value: unknown) =>
+            key !== "kind" && typeof value === "string" ? restoreLocal(value) : value))
       if (try health.replacesReply(token, reply)) return
       const unread = try Effect.orDie(Effect.try(() => unreadable(raw)))
       const safe = try Effect.orDie(Effect.try(() => withhold({ text: reply.text, passwords: [] })))

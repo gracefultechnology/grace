@@ -931,6 +931,52 @@ it('Start a website task from the tablet agent (spec/app/workspace.md, "Grace\'s
   await expect.element(page.getByText("I’ll open Portal’s website. Would you like to watch me do it?")).toBeVisible();
 });
 
+// spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"
+it("Keep each phone number apart for the agent", async () => {
+  const { agent, requests, answer, piiToggles, listeners } = deviceAgent();
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent, care: seededCareBoundary() }));
+  const { workspace, say } = await openChat(runtime);
+  const care = await runtime.runPromise(Effect.service(CarePlatform));
+  const said = (index: number) => sentTurn(requests[index]?.body).said;
+  await expect.poll(() => piiToggles).toEqual([true]);
+
+  await say("Remind me to call Bob at 555-123-4567");
+  await expect.poll(() => said(0)).toBe("Remind me to call Bob at [PHONE_1]");
+  await answer(0, { text: "Shall I add that?", isQuestion: false, answers: [], actions: [{ kind: "addReminder", title: "Call Bob at [PHONE_1]" }] });
+  await act(() => userEvent.click(page.getByRole("button", { name: "Add reminder: Call Bob at 555-123-4567", exact: true })));
+  await expect.poll(() => runtime.runSync(care.snapshot()).reminderDraft?.title).toBe("Call Bob at 555-123-4567");
+
+  await say("The plumber is at 555-987-6543");
+  await expect.poll(() => said(1)).toBe("The plumber is at [PHONE_2]");
+  await answer(1, { text: "Bob is at [PHONE_1] and the plumber is at [PHONE_2].", isQuestion: false, answers: [] });
+  await expect.element(page.getByText("Bob is at 555-123-4567 and the plumber is at 555-987-6543.", { exact: true })).toBeVisible();
+
+  for (const running of [false, true]) {
+    await act(() => Promise.resolve(listeners.get("status")?.({ state: running ? "running" : "stopped" })));
+    await expect.poll(() => runtime.runSync(workspace.get()).device.reasoningAvailable).toBe(running);
+  }
+  await say("Which number is the plumber?");
+  await expect.poll(() => said(2)).toBe("Which number is the plumber?");
+  expect(sentTurn(requests[2].body).shown).toContain("The plumber is at [PHONE_2]");
+  await answer(2, { text: "The plumber is at [PHONE_2].", isQuestion: false, answers: [] });
+  await expect.element(page.getByText("The plumber is at 555-987-6543.", { exact: true })).toBeVisible();
+
+  const { preferences } = runtime.runSync(workspace.get());
+  await act(() => runtime.runPromise(workspace.send({ type: "changePreferences", settings: { ...preferences.session, localPiiRedaction: false } }, sentBy("Person"))));
+  await expect.poll(() => piiToggles).toEqual([true, false]);
+  await say("Bob also has 555-222-3333");
+  await expect.poll(() => said(3)).toBe("Bob also has 555-222-3333");
+  await answer(3, { text: "Bob has [PHONE_1] and 555-222-3333.", isQuestion: false, answers: [] });
+  await expect.element(page.getByText("Bob has 555-123-4567 and 555-222-3333.", { exact: true })).toBeVisible();
+
+  await act(() => runtime.runPromise(workspace.send({ type: "changePreferences", settings: preferences.session }, sentBy("Person"))));
+  await expect.poll(() => piiToggles).toEqual([true, false, true]);
+  await act(() => runtime.runPromise(workspace.send({ type: "newConversation" }, sentBy("Person"))));
+  await say("Joan is at 555-444-1212");
+  await expect.poll(() => said(4)).toBe("Joan is at [PHONE_2]");
+  expect(sentTurn(requests[4].body).shown).toContain("Call Bob at [PHONE_1]");
+});
+
 it.each(emergencyMoments)('No hazard report control is offered through %s (spec/app/workspace.md, "A reply offers controls for its current turn and visible context")', async (moment) => {
   const replies: string[] = [];
   const { agent, requests } = deviceAgent(() => replies.length > 0 ? Promise.resolve(replies.shift()!) : new Promise(() => undefined));
