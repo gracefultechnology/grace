@@ -108,6 +108,20 @@ function matchingArticles(q) {
   );
 }
 
+function renderSuggestions(suggestions) {
+  if (suggestions.length === 0) return "";
+  return `<ul class="wiki-search-dropdown" role="listbox" aria-label="Search suggestions">
+    ${suggestions
+      .map(
+        (a) => `<li class="wiki-search-item" role="option" tabindex="0" data-open-article="${esc(a.slug)}">
+          <div class="wiki-search-title">${esc(a.title)}</div>
+          <div class="wiki-search-desc">${esc(a.shortDesc)}</div>
+        </li>`,
+      )
+      .join("")}
+  </ul>`;
+}
+
 function renderHeader() {
   const st = ui.state;
   const suggestions = ui.searchFocused ? matchingArticles(ui.searchInput) : [];
@@ -139,20 +153,7 @@ function renderHeader() {
             >
             <button type="submit" id="searchButton">Search</button>
           </form>
-          ${
-            suggestions.length > 0
-              ? `<ul class="wiki-search-dropdown" role="listbox" aria-label="Search suggestions">
-                  ${suggestions
-                    .map(
-                      (a) => `<li class="wiki-search-item" role="option" tabindex="0" data-open-article="${esc(a.slug)}">
-                        <div class="wiki-search-title">${esc(a.title)}</div>
-                        <div class="wiki-search-desc">${esc(a.shortDesc)}</div>
-                      </li>`,
-                    )
-                    .join("")}
-                </ul>`
-              : ""
-          }
+          ${renderSuggestions(suggestions)}
         </div>
 
         <nav id="p-personal" class="vector-header-end wiki-personal-links" aria-label="Personal tools">
@@ -500,6 +501,15 @@ function render() {
   wireEvents(r);
 }
 
+function wireArticleRows(rows) {
+  rows.forEach((row) => {
+    row.addEventListener("click", () => {
+      const slug = row.getAttribute("data-open-article");
+      if (slug) navigate(`/wiki/${slug}`);
+    });
+  });
+}
+
 function wireEvents(route) {
   const menuBtn = document.getElementById("vector-main-menu-btn");
   if (menuBtn) {
@@ -521,12 +531,11 @@ function wireEvents(route) {
     searchInput.addEventListener("input", () => {
       ui.searchInput = searchInput.value;
       ui.searchFocused = true;
-      render();
-      const el = document.getElementById("searchInput");
-      if (el) {
-        el.focus();
-        el.setSelectionRange(ui.searchInput.length, ui.searchInput.length);
-      }
+      const suggestions = matchingArticles(ui.searchInput);
+      searchInput.setAttribute("aria-expanded", String(suggestions.length > 0));
+      root.querySelector(".wiki-search-dropdown")?.remove();
+      document.getElementById("searchform").insertAdjacentHTML("afterend", renderSuggestions(suggestions));
+      wireArticleRows(root.querySelectorAll(".wiki-search-dropdown [data-open-article]"));
     });
   }
 
@@ -544,12 +553,7 @@ function wireEvents(route) {
     });
   }
 
-  root.querySelectorAll("[data-open-article]").forEach((li) => {
-    li.addEventListener("click", () => {
-      const slug = li.getAttribute("data-open-article");
-      if (slug) navigate(`/wiki/${slug}`);
-    });
-  });
+  wireArticleRows(root.querySelectorAll("[data-open-article]"));
 
   root.querySelectorAll('a[data-nav="true"]').forEach((a) => {
     a.addEventListener("click", (e) => {
