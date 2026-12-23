@@ -621,7 +621,14 @@ it("My page manages Care Circle, Services, Bills limits, Quiet Hours and Media",
   await expect.element(page.getByLabelText("Bills ($)")).toBeVisible();
   await expect.element(page.getByText("Grace always asks you before paying someone new.")).toBeVisible();
   await expect.element(page.getByRole("switch", { name: "Ask before paying a new payee" })).not.toBeInTheDocument();
+  for (const label of ["Rides ($)", "Delivery ($)", "Services ($)", "Bills ($)"]) {
+    const limit = page.getByLabelText(label);
+    await userEvent.clear(limit);
+    await userEvent.type(limit, "120");
+    await expect.element(limit).toHaveValue(120);
+  }
   await page.getByRole("button", { name: "Save spending limits" }).click();
+  await expect.element(page.getByText(/more than \$120 on rides, \$120 on delivery, \$120 on services, or \$120 on bills/)).toBeVisible();
   await page.getByRole("switch", { name: "Quiet hours" }).click();
   await page.getByRole("button", { name: "Save quiet hours" }).click();
 

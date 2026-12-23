@@ -362,7 +362,10 @@ function SpendingLimitsCard({
                 type="number"
                 min={0}
                 value={ridesDollars}
-                onChange={(event) => setDraft((prev) => ({ ...prev, rides: event.currentTarget.value }))}
+                onChange={(event) => {
+                  const rides = event.currentTarget.value;
+                  setDraft((prev) => ({ ...prev, rides }));
+                }}
                 className="h-12 px-4 text-detail"
               />
             </div>
@@ -373,7 +376,10 @@ function SpendingLimitsCard({
                 type="number"
                 min={1}
                 value={deliveryDollars}
-                onChange={(event) => setDraft((prev) => ({ ...prev, delivery: event.currentTarget.value }))}
+                onChange={(event) => {
+                  const delivery = event.currentTarget.value;
+                  setDraft((prev) => ({ ...prev, delivery }));
+                }}
                 className="h-12 px-4 text-detail"
               />
             </div>
@@ -384,7 +390,10 @@ function SpendingLimitsCard({
                 type="number"
                 min={1}
                 value={servicesDollars}
-                onChange={(event) => setDraft((prev) => ({ ...prev, services: event.currentTarget.value }))}
+                onChange={(event) => {
+                  const services = event.currentTarget.value;
+                  setDraft((prev) => ({ ...prev, services }));
+                }}
                 className="h-12 px-4 text-detail"
               />
             </div>
@@ -395,7 +404,10 @@ function SpendingLimitsCard({
                 type="number"
                 min={0}
                 value={billsDollars}
-                onChange={(event) => setDraft((prev) => ({ ...prev, bills: event.currentTarget.value }))}
+                onChange={(event) => {
+                  const bills = event.currentTarget.value;
+                  setDraft((prev) => ({ ...prev, bills }));
+                }}
                 className="h-12 px-4 text-detail"
               />
             </div>

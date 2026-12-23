@@ -344,11 +344,10 @@ function TabletSettingsParityCard({
                   id="tablet-quiet-start"
                   type="time"
                   value={accessibility.quietHoursStart}
-                  onChange={(event) =>
-                    void run((shell) =>
-                      shell.updateTabletAccessibility({ quietHoursStart: event.currentTarget.value }),
-                    )
-                  }
+                  onChange={(event) => {
+                    const quietHoursStart = event.currentTarget.value;
+                    void run((shell) => shell.updateTabletAccessibility({ quietHoursStart }));
+                  }}
                   className="h-11 text-detail"
                 />
               </div>
@@ -358,11 +357,10 @@ function TabletSettingsParityCard({
                   id="tablet-quiet-end"
                   type="time"
                   value={accessibility.quietHoursEnd}
-                  onChange={(event) =>
-                    void run((shell) =>
-                      shell.updateTabletAccessibility({ quietHoursEnd: event.currentTarget.value }),
-                    )
-                  }
+                  onChange={(event) => {
+                    const quietHoursEnd = event.currentTarget.value;
+                    void run((shell) => shell.updateTabletAccessibility({ quietHoursEnd }));
+                  }}
                   className="h-11 text-detail"
                 />
               </div>
