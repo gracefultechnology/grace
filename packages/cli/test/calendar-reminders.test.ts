@@ -969,3 +969,15 @@ test("Susan's changes wait while the tablet is offline, and she can still change
     expect(await calendarTitles(page)).toContain("Late lunch");
   });
 }, 120_000);
+
+// spec/app/videos.md, "Story: Watch what my family sent"
+test("Grace shows the newest video from the person she names", async () => {
+  await inPrototype(morning, async (page) => {
+    await say(page, "Play the video from David");
+    await answer(page).toBe("Here’s the video David sent: Pepper finds the box. Tap it to play.");
+    await say(page, "Play the lake video from Susan");
+    await answer(page).toBe("Here’s the video Susan sent: Sunset at the lake. Tap it to play.");
+    await say(page, "Play a video");
+    await answer(page).toBe("Here’s the video Susan sent: Lily plays at her recital. Tap it to play.");
+  });
+}, 120_000);
