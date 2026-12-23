@@ -876,7 +876,7 @@ async function expectShortcut(name: string) {
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: See video calling on Home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
 it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen control while exposing tablet parity settings", async () => {
   const enclave = fakeEnclave();
-  await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
+  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 2", exact: true })));
   await expect.element(page.getByRole("button", { name: /^Reminders\b/ })).toBeVisible();
@@ -899,6 +899,15 @@ it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen co
   expect(page.getByText("Can control my screen").query()).toBeNull();
   await expect.element(page.getByText("Invite someone to help")).toBeVisible();
   await expect.element(page.getByText("Spending limits")).toBeVisible();
+  const saveLimits = page.getByRole("button", { name: "Save spending limits" });
+  const servicesCap = () => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => Effect.map(care.snapshot(), (snap) => snap.services.serviceCapCents)));
+  for (const unreadable of ["abc", "", "0", "1,50", "75.50"]) {
+    await act(() => userEvent.fill(page.getByLabelText("Home services ($)"), unreadable));
+    await expect.element(saveLimits).toBeDisabled();
+  }
+  await act(() => userEvent.fill(page.getByLabelText("Home services ($)"), "1,500"));
+  await act(() => userEvent.click(saveLimits));
+  await expect.poll(servicesCap).toBe(150000);
   await expect.element(page.getByText("Activity log")).toBeVisible();
 
   await act(() => userEvent.type(page.getByLabelText("Name"), "Claire"));

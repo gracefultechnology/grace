@@ -141,9 +141,9 @@ function dollarsOf(cents: number): string {
   return String(Math.max(1, Math.round(cents / 100)));
 }
 
-function parseDollarsToCents(raw: string, fallbackCents: number): number {
-  const parsed = Number.parseInt(raw.trim(), 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed * 100 : fallbackCents;
+function parseDollarsToCents(raw: string): number | undefined {
+  const whole = /^\$?\s*([1-9]\d{0,2}(?:,\d{3}){1,2}|[1-9]\d{0,6})(?:\.0{0,2})?$/.exec(raw.trim())?.[1];
+  return whole === undefined ? undefined : Number(whole.replaceAll(",", "")) * 100;
 }
 
 const knownFactLabels: Readonly<Record<string, string>> = {
@@ -293,6 +293,9 @@ function SpendingLimitsSection({ helperName }: { helperName: string }) {
   const ridesDollars = ridesLimitDraft ?? dollarsOf(care.rides.fareCapCents);
   const deliveryDollars = deliveryLimitDraft ?? dollarsOf(care.deliveries.spendCapCents);
   const servicesDollars = servicesLimitDraft ?? dollarsOf(care.services.serviceCapCents);
+  const ridesCents = parseDollarsToCents(ridesDollars);
+  const deliveryCents = parseDollarsToCents(deliveryDollars);
+  const servicesCents = parseDollarsToCents(servicesDollars);
   const askEveryTime = askEveryTimeDraft ?? (care.rides.askEveryTime && care.deliveries.askEveryTime && care.services.askEveryTime);
   return (
     <section aria-label="Spending limits" className="flex flex-col gap-3">
@@ -337,13 +340,10 @@ function SpendingLimitsSection({ helperName }: { helperName: string }) {
           <Button
             variant="prominent"
             size="pill"
+            disabled={ridesCents === undefined || deliveryCents === undefined || servicesCents === undefined}
             onClick={() => {
-              void run((service) => service.updateSpendingLimits({
-                ridesCents: parseDollarsToCents(ridesDollars, care.rides.fareCapCents),
-                deliveryCents: parseDollarsToCents(deliveryDollars, care.deliveries.spendCapCents),
-                servicesCents: parseDollarsToCents(servicesDollars, care.services.serviceCapCents),
-                askEveryTime,
-              }));
+              if (ridesCents === undefined || deliveryCents === undefined || servicesCents === undefined) return;
+              void run((service) => service.updateSpendingLimits({ ridesCents, deliveryCents, servicesCents, askEveryTime }));
               setRidesLimitDraft(null);
               setDeliveryLimitDraft(null);
               setServicesLimitDraft(null);
