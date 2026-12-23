@@ -2067,6 +2067,14 @@ it("On the tablet help with signing in becomes a bill when she asks to pay it, a
   expect(await billUnderWayOn(bill)).toBe(true);
   expect(bill.workspace().commitment.stage).toBe("Empty");
   expect(bill.pressed).toEqual([]);
+
+  // spec/app/workspace.md, "Workspace reply actions drive person-admitted workspace steps"
+  await bill.say("Why not?");
+  await expect.poll(() => bill.requests.length).toBe(next + 2);
+  expect(sentTurn(bill.requests[next + 1].body).text).toContain("On a bill the person taps the website's own buttons");
+  await bill.reply(next + 1, "Only you tap Pay now. Tap it when you're ready.");
+  expect(bill.workspace().commitment.stage).toBe("Empty");
+  expect(bill.pressed).toEqual([]);
 });
 
 const checkWithSusan = "Check with Susan before you tap Submit payment.";

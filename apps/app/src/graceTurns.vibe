@@ -513,11 +513,12 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
             sameContext(replyControlContext(before), request.context)
         const answered = try workspace.send(response, sentBy("Host"))
         const settled = try health.settled(token, words, answered.state)
-        try turns.acknowledgeContext(notes.seen, { notDone: [], unread })
+        // spec/app/workspace.md, "Workspace reply actions drive person-admitted workspace steps"
+        const withheld = offerable ? try controls.offer(request, settled, resolvedActions.filter((action) => !needsHerYes(action, before))) : []
+        try turns.acknowledgeContext(notes.seen, { notDone: withheld, unread })
         if (done.messageId !== undefined && done.messageId !== "") {
           try Ref.set(lastReply, { conversationId: conversation.id, messageId: done.messageId, messageIndex: answered.state.assistant.conversation.messages.length - 1, text: safe })
         }
-        if (offerable) try controls.offer(request, settled, resolvedActions.filter((action) => !needsHerYes(action, before)))
         try turns.pointAfterReply(settled, safe, offerable ? resolvedActions.filter(pointsAtThePage(settled)) : [], restoreLocal)
         try logInfo("Grace's reply", { ...replyMeta, actions: resolvedActions.map((action) => action.kind === "beginTask" ? `beginTask${action.site === undefined ? "" : " with site"}` : action.kind), herWords: words !== undefined, from: source.origin })
       }))

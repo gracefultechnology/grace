@@ -4065,7 +4065,9 @@ final control up for her review instead of pressing it, it asks for an
 unticked authorization before a review, and on a bill's page it reviews
 nothing. How the step ended reaches Grace's next turn, with the reason when it
 was not done, so Grace never says that a step was done when it was not
-([conversation](./conversation.md)).
+([conversation](./conversation.md)). A review Grace offers where she may not
+ask for one, as on a bill, is never drawn as a button, and why it was withheld
+reaches her next turn the same way.
 
 ```quint
 import agentAction.* from "../kinds/agentAction"

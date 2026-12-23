@@ -83,7 +83,7 @@ export service ReplyControls {
   readonly state: Stream.Stream<ReplyOffer | undefined>
   get(): (ReplyOffer | undefined)!!
   capture(): RequestScene!!
-  offer(scene: RequestScene, response: Workspace, actions: readonly Suggested[]): void!!
+  offer(scene: RequestScene, response: Workspace, actions: readonly Suggested[]): readonly Applied[]!!
   choose(id: number, index: number): boolean!!
 }
 
@@ -483,13 +483,15 @@ export const replyControls = Layer.effect(ReplyControls, effect {
     try keep(offered, blocked ? bound("ForThisExchange") : undefined)
   }
 
-  effect function offer(scene: RequestScene, response: Workspace, suggested: readonly Suggested[]) {
+  effect function offer(scene: RequestScene, response: Workspace, suggested: readonly Suggested[]): readonly Applied[]!! {
     const w = response
     const page = pointsAtThePage(w)
     // spec/app/billCues.md, "Only the person presses the bill page's buttons"
-    const onBill = Option.isSome(walkthrough) && (try walkthrough.value.stagingRefusal()) !== undefined
-    const actions = suggested.filter((action) => !page(action) && !(onBill && action.kind === "stageCommitment"))
-    if (!actions.length) return
+    const refusal = Option.isSome(walkthrough) ? try walkthrough.value.stagingRefusal() : undefined
+    const withheld = refusal === undefined ? [] : suggested.flatMap((action): Applied[] =>
+      action.kind === "stageCommitment" ? [{ action, outcome: "OwnerRefused", detail: refusal }] : [])
+    const actions = suggested.filter((action) => !page(action) && !(refusal !== undefined && action.kind === "stageCommitment"))
+    if (!actions.length) return withheld
     const account = try setup.get()
     const planned = actions.slice(0, 3).map((action) => {
       const direct = plan(action, w, scene)
@@ -504,6 +506,7 @@ export const replyControls = Layer.effect(ReplyControls, effect {
       return allowed ? control : undefined
     })
     try add(w, planned.flatMap((control) => control ? [control] : []), planned.some((item) => item === undefined))
+    return withheld
   }
 
   effect function showCareSurface(planned: CareStep) {
