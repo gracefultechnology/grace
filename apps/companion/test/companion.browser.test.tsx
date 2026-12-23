@@ -860,6 +860,8 @@ it("Admin manages reminders, appointment edits, and household parity controls, a
   await userEvent.type(page.getByLabelText("Detail"), "Chamomile");
   await page.getByRole("button", { name: "Save detail" }).click();
   await expect.element(page.getByText("Favorite tea")).toBeVisible();
+  await expect.element(page.getByText("Kept for the family. Grace on her tablet does not use them yet.")).toBeVisible();
+  await expect.element(page.getByText(/Tablet settings|Text size|Speech pace|What Grace remembers/)).not.toBeInTheDocument();
 
   await expect.element(page.getByRole("region", { name: "Documents" })).toBeVisible();
   await expect.element(page.getByRole("button", { name: /upload/i })).not.toBeInTheDocument();
