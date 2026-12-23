@@ -12515,7 +12515,9 @@ LAYER.act('scan-save', () => {
     const when = monthDay(D0);
     const want = state.want;
     const name = want ? SCAN_WANTS[want].name : 'Paper you scanned';
-    const unique = X.files.docs.some((doc) => doc.name === name) ? `${name} (${X.files.docs.filter((doc) => doc.name.startsWith(name)).length + 1})` : name;
+    const taken = (called) => docByName(called) || (state.undo && state.undo.doc.name === called);
+    let unique = name;
+    for (let copy = 2; taken(unique); copy += 1) unique = `${name} (${copy})`;
     X.files.docs.unshift({ name: unique, sub: 'Scanned today', pages: state.kept });
     const scannedPaper = scanPaper(when, want);
     const kept = state.kept;

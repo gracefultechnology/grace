@@ -16,7 +16,7 @@ async function press(surface: Locator, name: string, action: string, source = st
 }
 
 type PrototypeWindow = {
-  GraceCore: { X: { vol: number; muted: boolean; cal: { events: { id: number | string; title: string; day: Date }[] } }; D0: Date; S: { view: string; g: { text?: string; state: string } | null } };
+  GraceCore: { X: { vol: number; muted: boolean; cal: { events: { id: number | string; title: string; day: Date }[] }; files: { docs: { name: string }[] } }; D0: Date; S: { view: string; g: { text?: string; state: string } | null } };
   LAYER: { problems: string[]; open: (id: string) => void; run: (name: string, value: string) => void; need: { (name: "hazard"): { kindOf: (words: string) => string | null }; (name: "rides"): { list: () => { id: number }[]; approve: (id: number) => boolean }; (name: "reminders"): { plans: () => { title: string; schedule: string }[] } } };
 };
 
@@ -644,3 +644,38 @@ test("Grace takes the time from a spoken reminder, not another number in it", as
     }
   });
 }, 240_000);
+
+// spec/app/files.md, "A scan is one paper made of the pages she photographed, in order"
+// spec/app/files.md, "Delete takes the photo or paper away at once, with Undo, and does not delete its source email"
+test("Every scanned paper has its own name, so deleting one leaves the others", async () => {
+  await inPrototype(morning, async (page) => {
+    const app = page.locator("#apg");
+    const papers = () => page.evaluate(() => (window as unknown as PrototypeWindow).GraceCore.X.files.docs.map((doc) => doc.name).filter((name) => name.startsWith("Paper you scanned")));
+    const tapAbove = (name: string) => page.locator("#awin").getByRole("button", { name, exact: true }).first().click();
+    const scan = async () => {
+      const before = (await papers()).length;
+      await tapAbove("Scan a paper");
+      for (const step of ["Take the photo", "Keep this page", "Save the paper"]) await tap(page, step);
+      await expect.poll(async () => (await papers()).length, { timeout: 15_000 }).toBe(before + 1);
+    };
+    const remove = async (at: number) => {
+      const before = (await papers()).length;
+      await app.locator(`[data-t="fd-${at}"]`).click();
+      await tapAbove("Delete");
+      await tapInBox(page, "Delete it");
+      await expect.poll(async () => (await papers()).length, { timeout: 15_000 }).toBe(before - 1);
+    };
+    await openApp(page, "documents");
+    for (let paper = 0; paper < 3; paper++) await scan();
+    await remove(1);
+    await scan();
+    const [newest, older, oldest] = await papers();
+    expect(new Set([newest, older, oldest]).size).toBe(3);
+    await remove(1);
+    expect(await papers()).toEqual([newest, oldest]);
+    await scan();
+    await onSusansPhone(page, "doc-undo");
+    const all = await papers();
+    expect(new Set(all).size).toBe(all.length);
+  });
+}, 120_000);
