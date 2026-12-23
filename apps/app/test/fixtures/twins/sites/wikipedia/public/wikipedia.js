@@ -104,7 +104,8 @@ function matchingArticles(q) {
     (a) =>
       a.title.toLowerCase().includes(lower) ||
       a.shortDesc.toLowerCase().includes(lower) ||
-      a.summary.toLowerCase().includes(lower),
+      a.summary.toLowerCase().includes(lower) ||
+      a.sections.some((sec) => sec.heading.toLowerCase().includes(lower) || sec.body.toLowerCase().includes(lower)),
   );
 }
 

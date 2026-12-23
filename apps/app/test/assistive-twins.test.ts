@@ -1601,6 +1601,12 @@ describe("Browser guidance through the eight local website emulators", () => {
       );
       await expect.poll(async () => (((await fetchTwinState(twin)).state.tocJumps as unknown[]) ?? []).length).toBeGreaterThanOrEqual(1);
 
+      await s.page.focus("#searchInput");
+      await s.page.fill("#searchInput", "polonium");
+      await s.page.locator("#searchInput").press("Enter");
+      await s.waitForUrlMatch(/search=polonium$/u);
+      await expect.poll(() => s.page.locator("main p").first().textContent()).toBe("Showing 1 result for polonium.");
+
       await s.takeStep(
         "Grace",
         (el) => el.targetSelector?.includes("custom-font-size-value-2") === true || (el.type === "radio" && /^large$/iu.test(elementLabel(el))),
