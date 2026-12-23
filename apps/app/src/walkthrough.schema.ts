@@ -117,7 +117,7 @@ const confirmshamePattern = /\b(?:no\s+thanks.*full\s+price|keep\s+my\s+benefits
 const feePattern = /\b(?:convenience\s+fee|processing\s+fee|surcharge|express\s+shipping)\b/iu
 const authCodeInputPattern = /\b(?:password|passcode|verification\s+code|one[- ]time\s+code|otp|security\s+code|(?:auth(?:entication)?|sms|text|email|\d[- ]?digit|enter(?:\s+(?:your|the))?)\s+code)\b/iu
 const paymentInputPattern = /\b(?:cc[-_ ]?(?:name|num(?:ber)?|exp(?:[-_ ]?(?:year|month))?|csc)|card[-_ ]?(?:num(?:ber)?|holder|expiry|exp(?:iration)?|cvc|cvv)|name on card|expiry|expiration|exp(?:iry)?\.?[-_ ]?(?:date|month|year)|mm\s*\/\s*yy(?:yy)?|cvv2?|cvc2?|csc|iban|pin)\b/iu
-const loginIdentifierPattern = /\b(?:username|user[-_ ]?id|email|e-mail|phone|mobile)\b/iu
+const loginIdentifierPattern = /\b(?:user[-_ ]?(?:name|id)|email|e-mail|phone|mobile)\b/iu
 const loginPagePattern = /(?:^|\W)(?:sign[- ]?in|log[- ]?in|authenticate)(?:$|\W)/iu
 const personOnlyLabelPattern = /\b(?:password|passcode|verification\s+code|one[- ]time\s+code|otp|security\s+code|(?:auth(?:entication)?|sms|text|email|\d[- ]?digit|enter(?:\s+(?:your|the))?)\s+code|cvv|cvc|ssn|social\s+security|routing\s+number|account\s+number|card\s+number|sign\s+in|log\s+in|sign\s+out|log\s+out|continue\s+with\s+(?:google|apple|facebook))\b/iu
 const logoutActionPattern = /\b(?:(?:sign|log)[- ]?out|continue\s+with\s+(?:google|apple|facebook))\b/iu
@@ -419,10 +419,14 @@ function isUnfilledPrivateInput(element: PageElement): boolean {
     !(element.value && element.value.trim() !== "")
 }
 
-export function hasLoginIdentifier(result: LinkObservation["result"]): boolean {
+export function loginIdentifiers(result: LinkObservation["result"]): readonly PageElement[] {
   const loginPage = [URL.parse(result.url)?.pathname, result.title, result.structuredRegions?.pageHeading].some((text) => text && loginPagePattern.test(text))
-  return loginPage && result.elements.some((item) => !item.disabled && isEditableControl(item) &&
-    (item.type === "email" || loginIdentifierPattern.test(item.label ?? item.fieldName ?? "")))
+  return loginPage ? result.elements.filter((item) => !item.disabled && isEditableControl(item) &&
+    (item.type === "email" || loginIdentifierPattern.test(item.label ?? item.fieldName ?? ""))) : []
+}
+
+export function hasLoginIdentifier(result: LinkObservation["result"]): boolean {
+  return loginIdentifiers(result).length > 0
 }
 
 export function collectPrivateFormContext(result: LinkObservation["result"]): PrivateFormContext {

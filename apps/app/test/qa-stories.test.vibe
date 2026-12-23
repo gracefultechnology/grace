@@ -38,6 +38,7 @@ import { sentBy } from "../src/actors.auth.vibe"
 import { Agent, settingSteps, visitSteps } from "../src/agent.vibe"
 import { application } from "../src/app.vibe"
 import { billChoices, billLines, billWords, fillOffer, readBill } from "../src/billFacts.ts"
+import { billTargets, targetNames } from "../src/billPage.ts"
 import { detectBillInMessage } from "../src/mail.vibe"
 import { CalendarNews } from "../src/calendar.vibe"
 import { dayOf, instant, shownDays, startDay } from "../src/calendarWindow.vibe"
@@ -1972,6 +1973,17 @@ describe("Grace story-driven QA coverage", () => {
     result: { snapshotId: "snap-1", url: "https://utility.example/pay", complete: true, readyState: "complete", title, text, domRevision: 1, blockers: [], elements },
   })
   const factsOn = (text: string, elements: readonly StubElement[] = []) => readBill(pageWith(text, elements), 20000, undefined).facts
+
+  // spec/app/billCues.md, "When Grace names nothing, the cue is the obvious next step of the page"
+  it("A sign-in page that asks for the user name alone has a user name box to mark, and a newsletter box is not one", () => {
+    const next = stubField("e-next", "Continue", { tag: "button", type: "submit" })
+    const targets = (title: string, box: StubElement) => [...billTargets(pageWith("", [box, next], title))].map(([target, { nodeId, done }]) => [targetNames[target], nodeId, done])
+    for (const label of ["User ID", "User name", "Email or phone"]) {
+      assert.deepStrictEqual(targets("City Water: sign in", stubField("e-user", label)), [["username", "e-user", false], ["continue", "e-next", false]], label)
+      assert.deepStrictEqual(targets("City Water: sign in", stubField("e-user", label, { hasInput: true })), [["username", "e-user", true], ["continue", "e-next", false]], label)
+    }
+    assert.deepStrictEqual(targets("City Water newsletter", stubField("e-news", "Email")), [["continue", "e-next", false]])
+  })
 
   // spec/app/billKind.md, "A bill's facts keep unknown amounts apart from zero, and whole facts never hold a negative fee"
   it("A fee for paying late or for a returned payment is not a fee for paying now", () => {
