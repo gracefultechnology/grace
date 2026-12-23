@@ -99,7 +99,7 @@ effect function expired(box: MailMachine.Shape) {
 
 effect function relist(box: MailMachine.Shape) {
   const m = try box.get()
-  if (m.view === "Inbox" && m.readStatus === "ReadIdle") box.send({ type: "readMail", kind: "Search", ref: m.query, approved: true }, sentBy("MailUser")) catch () => undefined
+  if (m.view === "Inbox" && (m.readStatus === "ReadIdle" || (m.readStatus === "ReadFailed" && m.readKind === "Search"))) box.send({ type: "readMail", kind: "Search", ref: m.query, approved: true }, sentBy("MailUser")) catch () => undefined
 }
 
 effect function closeUndo(box: MailMachine.Shape, record: MessageRecord) {
@@ -182,6 +182,10 @@ type Reach = {
   readonly tries: Map<string, number>
   readonly refusals: Map<string, number>
 }
+
+type Refresh = { online: boolean; at: number }
+
+const refreshEvery = 5 * 60_000
 
 const maxRefusals = 10
 
@@ -610,6 +614,18 @@ export const mailing = Layer.effect(Mail, effect {
     if (!reach.failed && m.outbox.some((q) => q.status !== "DispatchFailed")) try flush(box, mail, library, m, reach, nudged, canPersist)
   }
 
+  // spec/app/email.md, "Each search or content read needs current access and the user's choice"
+  effect function refreshed(box: MailMachine.Shape, last: Refresh) {
+    const online = try reachable()
+    const now = try Clock.currentTimeMillis
+    if (online && !last.online) last.at = 0
+    last.online = online
+    const m = try box.get()
+    if (!online || now - last.at < refreshEvery || m.view !== "Inbox" || m.connection !== "Connected" || m.folder !== "InboxFolder" || m.query !== "") return
+    last.at = now
+    try relist(box)
+  }
+
   effect function watch(account: Account, box: MailMachine.Shape) {
     const mail = connectionOf(account)
     const first = try box.get()
@@ -617,11 +633,15 @@ export const mailing = Layer.effect(Mail, effect {
     for (const record of undoable(first)) try closeUndo(box, record)
     const seen = try Ref.make(first)
     const reach: Reach = { failed: false, attempt: undefined, tries: new Map(), refusals: new Map() }
+    const last: Refresh = { online: try reachable(), at: try Clock.currentTimeMillis }
     const states = Stream.map(box.changes, (m): Mailbox | undefined => m)
     const nudged = Stream.map(nudges(workspace, () => webView.hidden()), (): Mailbox | undefined => undefined)
     const work = Stream.mapEffect(Stream.merge(states, nudged), effect (emitted) => {
       if (emitted !== undefined) try heard(account, mail, box, try Ref.getAndSet(seen, emitted), emitted)
-      else reach.failed = false
+      else {
+        reach.failed = false
+        try refreshed(box, last)
+      }
       try drive(account, mail, box, reach, emitted === undefined)
     })
     return try fork.in(scope) Stream.runDrain(Stream.merge(work, draftCounts(mail, box)))

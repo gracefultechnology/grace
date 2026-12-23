@@ -1,4 +1,5 @@
 // spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/files.md, "A file that cannot be added says why in one plain line"
+import type { SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
 import { type Setup as SetupState, Machine as Setup, isSelectedVersion, isTheSelectedSeries, isAReviewableAppointment, isTheReviewedAppointment, trashableVersion, undoesTheTrashReceipt, changeReceiptMatches, managedReadMatches, managedMailLinkCurrent, managedReadAccountId, mayReadManaged, maySendManagedMail, mayChangeManaged, showsMailLeaseUpgrade } from "../gen/app__setup.effect.vibe"
 import { guidedDetails, Machine as Workspaces, type GuidedStep, type ReleasedEmailLink } from "../gen/app__workspace.effect.vibe"
@@ -18,6 +19,7 @@ import { Walkthrough, observedOnActiveTab, type ObservedPage } from "./walkthrou
 import { websiteCodeHelp } from "./walkthrough.schema.ts"
 import { Machine as Accounts, mailAccounts } from "../gen/app__accounts.effect.vibe"
 import { type MailSource, mailContext } from "../gen/app__mailboxes.effect.vibe"
+import type { admits as mailAdmits, Event as MailEvent, Machine as MailMachine } from "../gen/app__email.effect.vibe"
 import { Instances, tablet } from "./instances.vibe"
 
 export type ReadView = "Email" | "Calendar"
@@ -223,6 +225,15 @@ export function guidedOwner(authority: GuidedAuthority, steps: readonly GuidedSt
 export type HomeCards = { accountId: string; grant: string; mail: readonly MailRow[] | undefined; unread: number; events: readonly EventRow[] | undefined }
 
 // spec/app/browserControls.md, "Story: Find a sign-in code"
+effect function refreshInbox(box: MailMachine.Shape) {
+  if ((try box.get()).readStatus === "Reading") box.send({ type: "showInbox" }, sentBy("MailUser")) catch () => undefined
+  const latest: SentBy<MailEvent, typeof mailAdmits, "MailUser"> = (try box.get()).folder === "InboxFolder"
+    ? { type: "readMail", kind: "Search", ref: "", approved: true } : { type: "chooseFolder", folder: "InboxFolder" }
+  box.send(latest, sentBy("MailUser")) catch () => undefined
+  try Effect.ignore(Effect.timeout(Stream.runHead(Stream.filter(box.changes, (m) => m.readStatus !== "Reading")), "10 seconds"))
+}
+
+// spec/app/browserControls.md, "Story: Find a sign-in code"
 export effect function openWebsiteEmail(previous: ObservedPage) {
   const desk = try Workspaces
   const guide = try Walkthrough
@@ -250,10 +261,18 @@ export effect function openWebsiteEmail(previous: ObservedPage) {
     return version
   }
   const shelf = try Instances
-  const sources: MailSource[] = []
+  const boxes: { account: number; box: MailMachine.Shape }[] = []
   for (const account of mailAccounts(registry)) {
     const box = shelf.mail(account.id) catch () => undefined
-    if (box) sources.push({ account: account.id, mailbox: try box.get() })
+    if (box) boxes.push({ account: account.id, box })
+  }
+  const online = visited.state.device.connectivity === "Online"
+  if (online) try Effect.forEach(boxes, ({ box }) => refreshInbox(box), { concurrency: "unbounded", discard: true })
+  const sources: MailSource[] = []
+  for (const { account, box } of boxes) {
+    const mailbox = try box.get()
+    if (online && mailbox.readKind !== "Search") return version
+    if (!online || mailbox.readStatus === "ReadIdle") sources.push({ account, mailbox })
   }
   const first = mailContext(registry, sources).filter((row) => row.record.folder === "InboxFolder")
     .toSorted((a, b) => (shelf.content(b.account, b.record.identity.ref)?.receivedAt ?? 0) - (shelf.content(a.account, a.record.identity.ref)?.receivedAt ?? 0))[0]

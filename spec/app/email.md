@@ -177,6 +177,8 @@ A metadata search is distinct from opening a body or attachment. Search text may
 be empty to show the inbox. An attachment read retains its parent message. An
 error preserves the previous view and can be retried explicitly. Returning to
 the inbox is a local navigation action and does not read the provider again.
+While the inbox shows no search, it is listed again when the internet comes
+back and every five minutes, so new mail appears by itself.
 
 Discovered by the proof: a pending content read retains the validated selection
 that started it. Without that fact, a successful result could open an empty

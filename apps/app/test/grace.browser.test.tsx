@@ -548,8 +548,15 @@ it("opens the latest inbox message only for email delivery and returns to the sa
       });
     },
   });
+  const connectivity = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  onTestFinished(() => connectivity.mockRestore());
   const { ui, runtime, workspace } = await launch(surface.plugin, { url: cloud, key: secret });
   await expect.element(ui.getByRole("button", { name: /^Email/ })).toHaveAccessibleDescription(/Riverside Power/);
+  const deliver = async (subject: string) => expect((await fetch(new URL("/fake/gmail/incoming", cloud), {
+    method: "POST", headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+    body: JSON.stringify({ to: gmail, from: "Library", fromEmail: "library@library.example", subject, body: "Use this code on our website." }),
+  })).ok).toBe(true);
+  await deliver("Your library sign-in code");
   await tap(ui.getByRole("button", { name: "Internet", exact: true }));
   await act(() => ui.getByRole("textbox", { name: "Address" }).fill(url));
   await tap(ui.getByRole("button", { name: "Go", exact: true }));
@@ -590,7 +597,7 @@ it("opens the latest inbox message only for email delivery and returns to the sa
   expect(workspace().device.surface).toBe("Browser");
   await tap(check);
   await expect.poll(() => workspace().device.surface).toBe("Email");
-  await expect.element(ui.getByText("Your Riverside Power bill is ready", { exact: true })).toBeVisible();
+  await expect.element(ui.getByRole("heading", { name: "Your library sign-in code", exact: true })).toBeVisible();
   const back = ui.getByRole("button", { name: "Back to website", exact: true });
   await expect.element(back).toHaveAttribute("data-story", 'spec/app/workspace.md, "Story: Leave and return without hidden work"');
   await expect.element(back).toHaveAttribute("data-quint", "visit");
@@ -598,6 +605,17 @@ it("opens the latest inbox message only for email delivery and returns to the sa
   await expect.poll(() => workspace().device.surface).toBe("Browser");
   expect(workspace().browser.tabs[0]?.history).toContain(url);
   await expect.element(passwords).not.toBeInTheDocument();
+  // spec/app/email.md, "Each search or content read needs current access and the user's choice"
+  await act(() => runtime.runPromise(desk.send({ type: "visit", destination: "Email" }, sentBy("Person"))));
+  await tap(ui.getByRole("button", { name: "Back to Inbox", exact: true }));
+  await expect.element(ui.getByRole("button", { name: /Your library sign-in code/ })).toBeVisible();
+  await deliver("Your library books are due");
+  for (const online of [false, true]) {
+    connectivity.mockReturnValue(online);
+    await act(() => Promise.resolve(window.dispatchEvent(new Event(online ? "online" : "offline"))));
+    await expect.poll(() => workspace().device.connectivity).toBe(online ? "Online" : "Offline");
+  }
+  await expect.element(ui.getByRole("button", { name: /Your library books are due/ })).toBeVisible();
   expect(actions).not.toContain("fill");
   expect(actions).not.toContain("click");
 });
