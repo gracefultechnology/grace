@@ -5,8 +5,10 @@ import type { Driver, Options } from "../../gen/cloud.conformance.ts";
 import type { CloudActor } from "../../gen/cloud.ts";
 import {
   gatewayMachineLayer,
+  gatewayRoutes,
   handleGatewayRequest,
   readGateway,
+  receiveGateway,
   routeTargetForEvent,
   type GraceCloud,
 } from "../../src/worker.vibe";
@@ -35,6 +37,11 @@ const nativeAuthPaths = new Set<string>([
   "/api/v1/api-keys/current",
 ]);
 
+function servesPublicCaller(target: { readonly method: string; readonly path: string }): boolean {
+  return gatewayRoutes.some(({ endpoint }) =>
+    endpoint.as === "PublicCaller" && endpoint.method.toUpperCase() === target.method && endpoint.path === target.path);
+}
+
 function headersForActor(actor: CloudActor, path: string): Record<string, string> {
   if (actor === "SignedInBrowser") {
     if (nativeAuthPaths.has(path)) {
@@ -58,6 +65,9 @@ const stepGateway = (key: string, raw: unknown, by?: unknown) => {
   if (!isCloudActor(by)) return Effect.succeed("refused" as const);
   return routeTargetForEvent(raw).pipe(
     Effect.flatMap((target) => {
+      if (by !== "PublicCaller" && servesPublicCaller(target)) {
+        return Effect.map(receiveGateway(raw, by), ({ receipts }) => ({ response: new Response(null), receipts }));
+      }
       const hasBody = target.method !== "GET" && target.method !== "HEAD" && target.method !== "DELETE";
       const request = new Request(driverEnv.PUBLIC_API_ORIGIN + target.path, {
         method: target.method,
@@ -77,6 +87,7 @@ const stepGateway = (key: string, raw: unknown, by?: unknown) => {
     Effect.catchTags({
       NoGatewayRoute: () => Effect.succeed("refused" as const),
       NotAnEvent: () => Effect.succeed("refused" as const),
+      NotThisSender: () => Effect.succeed("refused" as const),
     }),
   );
 };
@@ -136,6 +147,8 @@ export const options: Options = {
     renewMobileDeviceGrant: ["/api/v1/app-auth/mobile/renew"],
     closeMobileSignInSession: ["/api/v1/auth/logout"],
     revokeMobileDeviceKey: ["/api/v1/api-keys/current"],
+    refreshMobileMailLease: ["/api/v1/app-auth/mobile/lease"],
+    endMobileMailLease: ["/api/v1/app-auth/mobile/lease"],
     deliverStripeWebhook: ["/api/v1/billing/webhook"],
   },
 };

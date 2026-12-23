@@ -363,7 +363,14 @@ pure def requestDecision(g: CloudGateway, by: CloudActor): CloudGateway =
 
 ### Public callers request and verify email, SMS, and mobile sign-in challenges
 
+On a public route the gateway asks as a public caller whatever credential the
+request carries, so holding a session or a device credential never refuses it.
+The identity service checks the credential itself.
+
 ```quint
+pure def callerOnRoute(admitted: CloudActor, presented: CloudActor): CloudActor =
+  if (admitted == PublicCaller) PublicCaller else presented
+
 pure def canSendEmailCode(g: CloudGateway, by: CloudActor): bool =
   by == PublicCaller
 
@@ -405,9 +412,10 @@ pure def acknowledgeMobileAuth(g: CloudGateway, by: CloudActor): CloudGateway =
 
 Grace Cloud forwards native email challenge requests, code verification, grant
 exchange, renewal, and temporary session logout to the identity service for
-proof validation. Connecting a device or revoking its current key requires an
-explicit bearer. These routes do not acquire authorization from browser cookies
-or receive browser CORS grants.
+proof validation. The tablet refreshes or ends its mail lease with the lease's
+own refresh credential, which the identity service also validates. Connecting a
+device or revoking its current key requires an explicit bearer. These routes do
+not acquire authorization from browser cookies or receive browser CORS grants.
 
 ```quint
 pure def canSendMobileEmailCode(g: CloudGateway, by: CloudActor): bool =
@@ -450,6 +458,18 @@ pure def canRevokeMobileDeviceKey(g: CloudGateway, by: CloudActor): bool =
   by == SignedInBrowser
 
 pure def revokeMobileDeviceKey(g: CloudGateway, by: CloudActor): CloudGateway =
+  { ...g, sessionActions: g.sessionActions + 1 }
+
+pure def canRefreshMobileMailLease(g: CloudGateway, by: CloudActor): bool =
+  by == PublicCaller
+
+pure def refreshMobileMailLease(g: CloudGateway, by: CloudActor): CloudGateway =
+  { ...g, authChallenges: g.authChallenges + 1 }
+
+pure def canEndMobileMailLease(g: CloudGateway, by: CloudActor): bool =
+  by == PublicCaller
+
+pure def endMobileMailLease(g: CloudGateway, by: CloudActor): CloudGateway =
   { ...g, sessionActions: g.sessionActions + 1 }
 ```
 
@@ -602,6 +622,8 @@ pure val mobileTokenRoute: Endpoint = { method: Post, path: "/api/v1/app-auth/mo
 pure val mobileRenewRoute: Endpoint = { method: Post, path: "/api/v1/app-auth/mobile/renew", does: "renewMobileDeviceGrant", as: senderName(PublicCaller), machine: reflected }
 pure val mobileSessionLogoutRoute: Endpoint = { method: Post, path: "/api/v1/auth/logout", does: "closeMobileSignInSession", as: senderName(PublicCaller), machine: reflected }
 pure val mobileKeyRevokeRoute: Endpoint = { method: Delete, path: "/api/v1/api-keys/current", does: "revokeMobileDeviceKey", as: senderName(SignedInBrowser), machine: reflected }
+pure val mobileLeaseRefreshRoute: Endpoint = { method: Post, path: "/api/v1/app-auth/mobile/lease", does: "refreshMobileMailLease", as: senderName(PublicCaller), machine: reflected }
+pure val mobileLeaseEndRoute: Endpoint = { method: Delete, path: "/api/v1/app-auth/mobile/lease", does: "endMobileMailLease", as: senderName(PublicCaller), machine: reflected }
 ```
 
 ### Billing webhook delivery requires the Stripe webhook sender
