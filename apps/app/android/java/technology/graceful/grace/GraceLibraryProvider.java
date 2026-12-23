@@ -87,11 +87,7 @@ public final class GraceLibraryProvider extends DocumentsProvider {
   File small = null;
   try {
    small = File.createTempFile("picker-", ".jpg", getContext().getCacheDir());
-   Bitmap picture = ImageDecoder.decodeBitmap(ImageDecoder.createSource(photo), (decoder, info, source) -> {
-    float scale = Math.min(1f, (float) Math.max(size.x, size.y) / Math.max(info.getSize().getWidth(), info.getSize().getHeight()));
-    decoder.setTargetSize(Math.max(1, Math.round(scale * info.getSize().getWidth())), Math.max(1, Math.round(scale * info.getSize().getHeight())));
-    decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
-   });
+   Bitmap picture = ImageDecoder.decodeBitmap(ImageDecoder.createSource(photo), new GraceFiles.Fit(Math.max(size.x, size.y)));
    try (FileOutputStream output = new FileOutputStream(small)) { picture.compress(Bitmap.CompressFormat.JPEG, 80, output); }
    finally { picture.recycle(); }
    return new AssetFileDescriptor(ParcelFileDescriptor.open(small, ParcelFileDescriptor.MODE_READ_ONLY), 0, AssetFileDescriptor.UNKNOWN_LENGTH);

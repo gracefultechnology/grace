@@ -370,7 +370,7 @@ public class GraceFiles extends Plugin {
   return picture ? "picture" : "";
  }
 
- private record Fit(int side) implements ImageDecoder.OnHeaderDecodedListener {
+ record Fit(int side) implements ImageDecoder.OnHeaderDecodedListener {
   @Override public void onHeaderDecoded(ImageDecoder decoder, ImageDecoder.ImageInfo info, ImageDecoder.Source source) {
    int width = info.getSize().getWidth(), height = info.getSize().getHeight();
    float scale = Math.min(1f, (float) side / Math.max(width, height));

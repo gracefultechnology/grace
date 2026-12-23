@@ -112,12 +112,7 @@ final class GracePaperScan {
  }
 
  private static Bitmap decoded(File photo) throws IOException {
-  return ImageDecoder.decodeBitmap(ImageDecoder.createSource(photo), (decoder, info, source) -> {
-   int width = info.getSize().getWidth(), height = info.getSize().getHeight();
-   float scale = Math.min(1f, (float) LONGEST / Math.max(width, height));
-   decoder.setTargetSize(Math.max(1, Math.round(scale * width)), Math.max(1, Math.round(scale * height)));
-   decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
-  });
+  return ImageDecoder.decodeBitmap(ImageDecoder.createSource(photo), new GraceFiles.Fit(LONGEST));
  }
 
  static boolean page(File photo, File kept) throws IOException {
