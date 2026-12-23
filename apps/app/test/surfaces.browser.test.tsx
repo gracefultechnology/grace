@@ -694,6 +694,13 @@ it("Photos and Documents never claim an unreceived share, keep what she opened a
   await expect.element(letterRow).toBeVisible();
   expect(unread.query()).toBeNull();
 
+  // spec/app/files.md, "A slideshow shows her photos newest first, one each tick, and a tap or a call stops it"
+  await first.visit("Home");
+  await first.visit("Photos");
+  await expect.element(page.getByRole("button", { name: "Garden.jpg" })).toBeVisible();
+  await press("Slideshow");
+  await press("Stop slideshow");
+
   await first.view.dispose();
 
   const second = await start();

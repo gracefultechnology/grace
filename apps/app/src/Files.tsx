@@ -706,7 +706,7 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
   const pick = importing ? () => run({ kind: "pick", file: currentTab === "Photos" ? "photo" : "pdf" }) : undefined;
   const capture = importing && currentTab === "Photos" ? () => run({ kind: "capture" }) : undefined;
   const scan = importing && readySnapshot.scanner && currentTab === "Documents" ? () => run({ kind: "scanPage" }) : undefined;
-  const canStartSlideshow = currentTab === "Photos" && !waiting && enabled(model, { type: "startSlideshow" }, "FileUser");
+  const canStartSlideshow = currentTab === "Photos" && !waiting && enabled({ ...model, tab: currentTab }, { type: "startSlideshow" }, "FileUser");
   const tab = (next: "Photos" | "Documents") => idle({ type: "openFiles", owner: readySnapshot.lease, tab: next }, () => run({ kind: "tab", tab: next }));
   const undo = idle({ type: "undoDelete" }, () => run({ kind: "undoDelete" }));
   const undoOpen = model.feedback === "FileDeleted" || model.feedback === "UndoFailed";
