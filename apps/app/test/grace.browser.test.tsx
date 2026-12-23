@@ -1545,6 +1545,9 @@ async function payBillOnTablet(bank: string, account: Parameters<typeof launchTa
   await reply(0, "I'll go through it with you.", [{ kind: "beginTask", task, goal: task === "PayBill" ? "Pay my Riverside Power bill" : "Sign in to Riverside Power" }]);
   await tap(ui.getByRole("button", { name: "Start guided walkthrough", exact: true }));
   await expect.poll(() => workspace().assistant.presentation).toBe("Compact");
+  const panel = ui.getByRole("region", { name: "Grace", exact: true });
+  await expect.element(panel).toHaveAttribute("data-size", "compact");
+  await expect.element(panel).not.toHaveAttribute("data-moving");
   return { ...site, ui, workspace, runtime, requests, say, answered, reply };
 }
 
