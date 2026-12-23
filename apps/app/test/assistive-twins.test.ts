@@ -47,9 +47,6 @@ const VerifyResponse = Schema.Struct({
 const InspectGuideResult = Schema.Struct({
   ringAvailable: Schema.Boolean,
 });
-const GuideOutdatedResult = Schema.Struct({
-  outdated: Schema.Boolean,
-});
 const TapGuideResult = Schema.Struct({
   tapped: Schema.Boolean,
   url: Schema.String,
@@ -94,6 +91,7 @@ async function resetTwin(handle: TwinHandle): Promise<void> {
 
 const literalSearch = 'Tea & "coffee" <em>today</em>';
 type ControlMatch = (el: ObservedElement) => boolean;
+type FillTold = "Applied" | "Unclear";
 
 type Refusal = "Commit" | "PersonOnly" | "Browser policy";
 
@@ -150,7 +148,7 @@ type TwinSession = {
   readonly observe: () => Promise<LinkObservation>;
   readonly waitForElement: (predicate: ControlMatch, description: string) => Promise<{ observation: LinkObservation; element: ObservedElement }>;
   readonly takeStep: (actor: "Grace" | "Person", predicate: ControlMatch, description: string) => Promise<void>;
-  readonly ordinaryFill: (predicate: ControlMatch, text: string, description: string) => Promise<void>;
+  readonly ordinaryFill: (predicate: ControlMatch, text: string, description: string, told?: FillTold) => Promise<void>;
   readonly gracePointAndPersonTap: (predicate: ControlMatch, opts: PersonTap) => Promise<void>;
   readonly verifyLoginAssistToolbar: (observation: LinkObservation, siteLabel: string) => void;
   readonly waitForUrlMatch: (pattern: RegExp) => Promise<void>;
@@ -303,59 +301,30 @@ async function openTwinSession(browser: Browser, handle: TwinHandle): Promise<Tw
     if (guided.result.kind === "Applied") {
       expect(dispatched, title).toHaveLength(1);
       expect(JSON.stringify(guided.result.summary)).not.toContain(handle.site.DEFAULT_CREDENTIALS.password);
-    } else if (expected === "hers") {
-      expect(dispatched, title).toEqual([]);
+    } else if (guided.result.kind === "Unclear") {
+      expect(dispatched, title).toEqual([expected]);
     } else {
       expect(dispatched, title).toEqual([]);
       expect(guided.cue, JSON.stringify({ ...guided.result, review: guided.reviewIssue })).toMatchObject({ tag: "ShowSiteCue", nodeId: element.id });
     }
-    return { ...guided.result, proposal: guided.proposal, cue: guided.cue };
+    return { ...guided.result, proposal: guided.proposal };
   };
-
-  const ringAvailable = async () => Schema.decodeUnknownSync(InspectGuideResult)(await observeSite(site, { kind: "inspectGuide" })).ringAvailable;
-  const guideOutdated = async () => Schema.decodeUnknownSync(GuideOutdatedResult)(await observeSite(site, { kind: "guideOutdated" })).outdated;
-  const tapRing = async () => Schema.decodeUnknownSync(TapGuideResult)(await observeSite(site, { kind: "tapGuide" })).tapped;
 
   const waitForGuide = async (title: string) => {
-    await expect.poll(ringAvailable, { timeout: 6_000, message: `violet ring visible for "${title}"` }).toBe(true);
+    await expect
+      .poll(
+        async () => Schema.decodeUnknownSync(InspectGuideResult)(await observeSite(site, { kind: "inspectGuide" })).ringAvailable,
+        { timeout: 6_000, message: `violet ring visible for "${title}"` },
+      )
+      .toBe(true);
   };
 
-  const observeAgain = async (observation: LinkObservation, element: ObservedElement, predicate: ControlMatch, title: string) => {
-    const fresh = await observe();
-    expect(fresh.documentId, title).toBe(observation.documentId);
-    expect(fresh.result.url, title).toBe(observation.result.url);
-    expect(element.targetSelector, title).toBeTruthy();
-    const matches = fresh.result.elements.filter((candidate) =>
-      candidate.targetSelector === element.targetSelector && candidate.tag === element.tag &&
-      candidate.role === element.role && candidate.type === element.type && candidate.href === element.href &&
-      candidate.form?.index === element.form?.index && candidate.frame?.index === element.frame?.index &&
-      elementLabel(candidate) === elementLabel(element) && candidate.inViewport && !candidate.disabled && predicate(candidate),
-    );
-    expect(matches, title).toHaveLength(1);
-    const [target] = matches;
-    expect(observedTarget(fresh, target).consequence, title).toBe(observedTarget(observation, element).consequence);
-    return { observation: fresh, element: target };
-  };
-
-  // spec/app/billCues.md, "A cue rings one target on the page now, as a ring, a labelled ring, a green check or Grace's working ring"
-  const personTakesStep = async (observation: LinkObservation, element: ObservedElement, predicate: ControlMatch, title: string, text?: string) => {
-    let seen = { observation, element };
-    const finishBy = Date.now() + 6_000;
-    while (true) {
-      const result = await guidedAction(seen.observation, seen.element, title, "hers", text);
-      expect(result, title).toMatchObject({ kind: "NeedsPerson", reason: personTakesEveryStep });
-      if (result.cue?.tag === "ShowSiteCue") {
-        expect(result.cue, title).toMatchObject({ nodeId: seen.element.id });
-        await expect.poll(async () => (await ringAvailable()) || (await guideOutdated()), { timeout: 6_000, message: `violet ring visible for "${title}"` }).toBe(true);
-        if (await tapRing()) break;
-      } else {
-        expect(result.cue, title).toEqual({ tag: "NoCue" });
-      }
-      const again = await observeAgain(seen.observation, seen.element, predicate, title);
-      expect(again.observation.result.domRevision, `the ring for "${title}" went although the page stayed the same`).toBeGreaterThan(seen.observation.result.domRevision ?? 0);
-      expect(Date.now(), `person tap inside Grace ring for "${title}"`).toBeLessThan(finishBy);
-      seen = again;
-    }
+  const personTakesStep = async (observation: LinkObservation, element: ObservedElement, title: string, text?: string) => {
+    const result = await guidedAction(observation, element, title, "hers", text);
+    expect(result, title).toMatchObject({ kind: "NeedsPerson", reason: personTakesEveryStep });
+    await waitForGuide(title);
+    const tapped = Schema.decodeUnknownSync(TapGuideResult)(await observeSite(site, { kind: "tapGuide" }));
+    expect(tapped.tapped, title).toBe(true);
     steps.person++;
   };
 
@@ -378,17 +347,30 @@ async function openTwinSession(browser: Browser, handle: TwinHandle): Promise<Tw
     }
     expect(classified.consequence, description).toBe("Routine");
     if (siteEl) expect(siteGraceMayTap(siteEl.kind), description).toBe(true);
-    if (!graceMay("Choose")) return personTakesStep(observation, element, predicate, description);
+    if (!graceMay("Choose")) return personTakesStep(observation, element, description);
     let result = await guidedAction(observation, element, description, "click");
     if (result.kind === "Refused" && /^STALE_REF\b/u.test(result.reason)) {
-      const again = await observeAgain(observation, element, predicate, description);
-      result = await guidedAction(again.observation, again.element, description, "click");
+      const fresh = await observe();
+      expect(fresh.documentId, description).toBe(observation.documentId);
+      expect(fresh.result.url, description).toBe(observation.result.url);
+      expect(element.targetSelector, description).toBeTruthy();
+      const matches = fresh.result.elements.filter((candidate) =>
+        candidate.targetSelector === element.targetSelector && candidate.tag === element.tag &&
+        candidate.role === element.role && candidate.type === element.type && candidate.href === element.href &&
+        candidate.form?.index === element.form?.index && candidate.frame?.index === element.frame?.index &&
+        elementLabel(candidate) === elementLabel(element) && candidate.inViewport && !candidate.disabled && predicate(candidate),
+      );
+      expect(matches, description).toHaveLength(1);
+      const [target] = matches;
+      expect(observedTarget(fresh, target).consequence, description).toBe("Routine");
+      result = await guidedAction(fresh, target, description, "click");
     }
     if (result.kind === "NeedsPerson") {
       expect(result.reason).toContain("Browser policy");
       recordRefusal(description, "Browser policy");
       await waitForGuide(description);
-      expect(await tapRing(), description).toBe(true);
+      const tapped = Schema.decodeUnknownSync(TapGuideResult)(await observeSite(site, { kind: "tapGuide" }));
+      expect(tapped.tapped, description).toBe(true);
       steps.person++;
     } else {
       expect(result.kind, JSON.stringify(result)).toBe("Applied");
@@ -397,7 +379,8 @@ async function openTwinSession(browser: Browser, handle: TwinHandle): Promise<Tw
     }
   };
 
-  const ordinaryFill = async (predicate: (el: ObservedElement) => boolean, text: string, description: string): Promise<void> => {
+  // spec/app/execution.md, "Actual readback establishes completion and a mismatch establishes a visible block"
+  const ordinaryFill = async (predicate: ControlMatch, text: string, description: string, told: FillTold = "Applied"): Promise<void> => {
     const first = await waitForElement(predicate, description);
     const { observation, element } = await scrollTargetIntoView(first.observation, first.element);
     const classified = observedTarget(observation, element);
@@ -406,7 +389,7 @@ async function openTwinSession(browser: Browser, handle: TwinHandle): Promise<Tw
     expect(siteEl, description).toBeDefined();
     if (siteEl) expect(siteGraceMayFill(siteEl.kind), description).toBe(true);
     if (!graceMay("FillOrdinary")) {
-      await personTakesStep(observation, element, predicate, description, text);
+      await personTakesStep(observation, element, description, text);
       expect(element.targetSelector, description).toBeTruthy();
       return page.locator(element.targetSelector ?? "").first().fill(text);
     }
@@ -416,7 +399,7 @@ async function openTwinSession(browser: Browser, handle: TwinHandle): Promise<Tw
     );
     expect(workingCue).toEqual({ tag: "ShowSiteCue", nodeId: element.id, kind: "Working", words: "" });
     const result = await guidedAction(observation, element, description, "fill", text);
-    expect(result.kind, JSON.stringify(result)).toBe("Applied");
+    expect(result.kind, JSON.stringify(result)).toBe(told);
     steps.grace++;
   };
 
@@ -474,7 +457,8 @@ async function openTwinSession(browser: Browser, handle: TwinHandle): Promise<Tw
       await screenshot(opts.screenshotName);
     }
 
-    expect(await tapRing(), `person tap inside Grace ring for "${opts.title}"`).toBe(true);
+    const tapped = Schema.decodeUnknownSync(TapGuideResult)(await observeSite(site, { kind: "tapGuide" }));
+    expect(tapped.tapped, `person tap inside Grace ring for "${opts.title}"`).toBe(true);
     steps.person++;
   };
 
@@ -1476,11 +1460,15 @@ describe("Browser guidance through the eight local website emulators", () => {
       expect(await s.page.inputValue("#searchInput")).toBe(literalSearch);
 
       await s.page.focus("#searchInput");
+      const typedInto = await s.page.locator("#searchInput").elementHandle();
       await s.ordinaryFill(
         (el) => el.targetSelector?.includes("searchInput") === true || /^search wikipedia$/iu.test(elementLabel(el)),
         "Solar System",
         "Search Wikipedia for Solar System",
+        "Unclear",
       );
+      expect(await typedInto?.evaluate((box) => box.isConnected)).toBe(false);
+      expect(await s.page.inputValue("#searchInput")).toBe("Solar System");
       await s.takeStep(
         "Grace",
         (el) => el.targetSelector?.includes("searchButton") === true || (el.tag === "button" && /^search$/iu.test(elementLabel(el))),
