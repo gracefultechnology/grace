@@ -383,6 +383,10 @@ export function currentPageLayer(runtime: Runtime): PageLayer {
   return runtime.runSync(Effect.flatMap(Effect.service(PageLayers), (m) => m.get()));
 }
 
+export function currentSetup(runtime: Runtime): SetupState {
+  return runtime.runSync(Effect.flatMap(Effect.service(Setup), (m) => m.get()));
+}
+
 export function leaveFullscreenPage(runtime: Runtime): Promise<unknown> {
   return runtime.runPromiseExit(Effect.flatMap(Effect.service(PageLayers), (m) => m.send({ type: "leaveFullscreen" })));
 }
