@@ -1292,8 +1292,9 @@ lemma lawAnsweringTheOnlyMessageReleasesThePage_ensures(s: WebsiteRequests, id: 
 
 lemma FinishKeepsEachDownload(s: WebsiteRequests, id: int, ended: DownloadStatus, by_: WebsiteActor)
   ensures |finishDownload(s, id, ended, by_).downloads| == |s.downloads|
-  ensures forall i :: 0 <= i < |s.downloads| ==> finishDownload(s, id, ended, by_).downloads[i] ==
-    (if s.downloads[i].id == id && s.downloads[i].status.Saving? then s.downloads[i].(status := ended) else s.downloads[i])
+  ensures forall i :: 0 <= i < |s.downloads| ==>
+    (finishDownload(s, id, ended, by_).downloads[i] ==
+      (if s.downloads[i].id == id && s.downloads[i].status.Saving? then s.downloads[i].(status := ended) else s.downloads[i]))
 {
 }
 
