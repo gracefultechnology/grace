@@ -585,6 +585,24 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         }, category)
       }
 
+      // spec/shared/careCircle.md, "Role permissions exclude revoked members, restrict passwords strictly to senior and Admin, and bar the concierge from documents, passwords or spend control"
+      const alertAfterRemoval = effect () => {
+        const before = egressServer.requests.length
+        const alerted = try invokeRoute({ method: "POST", path: "/api/product/enclave/circle", body: { action: "askSusanForHelp" }, account: "acc_p7_senior", env: fullEnv })
+        return [alerted.status, alerted.body.pushDispatched, egressServer.requests.slice(before).some((r) => r.body.includes("fcm-tok-2"))]
+      }
+      try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/circle", body: { action: "revoke", memberId: "editor" } })).status, 200)
+      const removedStore = try Store
+      const keptTokens = try removedStore.transaction(effect (tx) => {
+        return try tx.query("SELECT member_id FROM grace_push_tokens WHERE member_id = 'editor'")
+      })
+      try expectDeep(keptTokens, [])
+      try expectDeep(try alertAfterRemoval(), [200, 2, false])
+      try removedStore.transaction(effect (tx) => {
+        try tx.query("INSERT INTO grace_push_tokens (household_id, member_id, device_id, platform, token) VALUES ('hh_pass7', 'editor', 'android-ed', 'fcm', 'fcm-tok-2')")
+      })
+      try expectDeep(try alertAfterRemoval(), [200, 2, false], "a phone left from an earlier removal")
+
       const zone2Places = try invokeRoute({
         method: "POST",
         path: "/api/product/enclave/zone2/dispatch",

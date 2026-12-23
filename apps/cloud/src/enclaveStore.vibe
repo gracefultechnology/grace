@@ -1168,6 +1168,7 @@ export effect function persistCircleAccept(
   }
 }
 
+// spec/shared/careCircle.md, "Role permissions exclude revoked members, restrict passwords strictly to senior and Admin, and bar the concierge from documents, passwords or spend control"
 export effect function persistCircleRevokeAndRotateVault(
   db: EnclaveDbQueryable,
   householdId: string,
@@ -1184,6 +1185,7 @@ export effect function persistCircleRevokeAndRotateVault(
     "DELETE FROM grace_vault_envelopes WHERE household_id = $1 AND envelope_kind = 'wrappedKek' AND item_id = $2",
     [householdId, `kek:${memberId}`],
   )
+  try dbQuery(db, "DELETE FROM grace_push_tokens WHERE household_id = $1 AND member_id = $2", [householdId, memberId])
   try dbQuery(
     db,
     "UPDATE grace_households SET circle_revision = $1, vault_epoch = vault_epoch + 1, updated_at = NOW() WHERE household_id = $2",
@@ -2110,6 +2112,9 @@ export effect function removeUnregisteredPushToken(db: EnclaveDbQueryable, house
   )
 }
 
+const ACTIVE_PHONE =
+  "EXISTS (SELECT 1 FROM grace_care_circle_members m WHERE m.household_id = t.household_id AND m.member_id = t.member_id AND m.member_status = 'ActiveMember')"
+
 export effect function loadPushTokens(
   db: EnclaveDbQueryable,
   householdId: string,
@@ -2118,12 +2123,12 @@ export effect function loadPushTokens(
   const rows = targetMemberId !== undefined
     ? (try dbQuery(
         db,
-        "SELECT member_id, device_id, platform, token FROM grace_push_tokens WHERE household_id = $1 AND member_id = $2 ORDER BY updated_at DESC",
+        `SELECT member_id, device_id, platform, token FROM grace_push_tokens t WHERE household_id = $1 AND member_id = $2 AND ${ACTIVE_PHONE} ORDER BY updated_at DESC`,
         [householdId, targetMemberId],
       )).rows
     : (try dbQuery(
         db,
-        "SELECT member_id, device_id, platform, token FROM grace_push_tokens WHERE household_id = $1 ORDER BY updated_at DESC",
+        `SELECT member_id, device_id, platform, token FROM grace_push_tokens t WHERE household_id = $1 AND ${ACTIVE_PHONE} ORDER BY updated_at DESC`,
         [householdId],
       )).rows
   const tokens: StoredPushToken[] = []
