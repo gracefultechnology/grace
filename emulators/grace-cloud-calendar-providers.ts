@@ -916,9 +916,11 @@ async function handleProviderMailRoutes(
   }
 
   const folder = req.query.folder ?? "inbox";
-  const messages = await proxyProviderMail(req, options, slug, folder === "trash");
+  const q = (req.query.query ?? req.query.q ?? "").toLowerCase();
+  const wantsTrash = folder === "trash" || /\bin:trash\b/.test(q);
+  const msgId = req.query.messageId ?? req.query.id ?? "";
+  const messages = await proxyProviderMail(req, options, slug, wantsTrash || (sub === "read" && msgId !== ""));
   if (sub === "read") {
-    const msgId = req.query.messageId ?? req.query.id ?? "";
     const found = messages.find((m) => m.externalId === msgId) ?? (msgId ? undefined : messages[0]);
     if (!found) {
       jsonReply(req, res, 404, { error: "Message not found" });
@@ -944,9 +946,7 @@ async function handleProviderMailRoutes(
     });
     return true;
   }
-  const q = (req.query.query ?? req.query.q ?? "").toLowerCase();
   const wantsSent = folder === "sent" || /\bin:sent\b/.test(q);
-  const wantsTrash = folder === "trash" || /\bin:trash\b/.test(q);
   const folderFiltered = wantsTrash
     ? messages.filter((m) => Array.isArray(m.labels) && (m.labels as string[]).includes("TRASH"))
     : wantsSent

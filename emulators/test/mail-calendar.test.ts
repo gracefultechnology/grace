@@ -249,3 +249,21 @@ test.each(["google", "outlook"])("%s sends only the message she approved, and se
   expect(await sentCopies("Lunch on Sunday")).toBe(1);
   expect(prepared(await (await request(`${at}/inbox-v1/operations/send-1?grantId=${grantId}`)).json()).receipt.state).toBe("succeeded");
 });
+
+// spec/app/emailItem.md, "Story: Delete a message and recover it safely"
+test.each(["outlook", "yahoo", "icloud", "aol"])("%s shows a deleted email in Trash, opens it and puts it back", async (provider) => {
+  const { request, connect } = client(provider, `trash-${provider}`);
+  await connect(`member@${provider}.example`);
+  const at = `/mail/${provider}`;
+  const listed = async (query: string) =>
+    mailbox(await (await request(`${at}/search?query=${encodeURIComponent(query)}`)).json()).messages.map(({ externalId }) => externalId);
+  const [messageId] = await listed("");
+  expect(messageId).toBeDefined();
+  expect((await request(`${at}/trash`, "POST", { messageId, operationId: "trash-1" })).status).toBe(200);
+  expect(await listed("in:trash")).toEqual([messageId]);
+  expect(await listed("")).not.toContain(messageId);
+  expect((await request(`${at}/read?messageId=${encodeURIComponent(messageId ?? "")}`)).status).toBe(200);
+  expect((await request(`${at}/trash`, "POST", { messageId, operationId: "trash-2", undoOf: "trash-1" })).status).toBe(200);
+  expect(await listed("in:trash")).toEqual([]);
+  expect(await listed("")).toContain(messageId);
+});
