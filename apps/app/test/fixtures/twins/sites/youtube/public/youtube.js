@@ -312,9 +312,9 @@ function renderHome() {
 function renderSearch() {
   const params = new URLSearchParams(location.search);
   const q = (params.get('search_query') || '').trim();
-  const upload = params.get('upload') || app.searchFilters.upload || '';
-  const duration = params.get('duration') || app.searchFilters.duration || '';
-  const sort = params.get('sort') || app.searchFilters.sort || 'relevance';
+  const upload = params.get('upload') || '';
+  const duration = params.get('duration') || '';
+  const sort = params.get('sort') || 'relevance';
   app.searchFilters = { upload, duration, sort };
 
   const searchInput = document.getElementById('search');

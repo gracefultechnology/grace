@@ -771,9 +771,12 @@ describe("Browser guidance through the eight local website emulators", () => {
       });
 
       await s.page.getByRole("button", { name: "Account menu", exact: true }).waitFor();
+      await s.page.goto(`${twin.url}/results?search_query=news&upload=today`, { waitUntil: "domcontentloaded" });
+      await s.page.getByText("(Filtered)").waitFor();
       await s.graceRoutineFill((el) => el.tag === "input" && el.fieldName === "search_query", "relaxing piano", "YouTube search input");
       await s.takeStep("Grace", (el) => el.targetSelector?.includes("search-icon-legacy") === true || (el.tag === "button" && /^search$/iu.test(elementLabel(el))), "YouTube search submit");
-      await s.waitForUrlMatch(/\/results\?search_query=/u);
+      await s.waitForUrlMatch(/\/results\?search_query=relaxing/u);
+      expect(await s.page.locator("ytd-search-sub-menu-renderer").innerText()).not.toContain("(Filtered)");
 
       await s.takeStep("Grace", (el) => /relaxing piano/iu.test(elementLabel(el)) && (el.tag === "a" || el.role === "link"), "Select relaxing piano video");
       await s.waitForUrlMatch(/\/watch\?v=/u);
