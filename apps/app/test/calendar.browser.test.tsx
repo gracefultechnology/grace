@@ -429,6 +429,13 @@ it('Add, change and delete on the tablet (spec/app/calendarView.md, "Story: Dele
   await edit("Bridge night", "Never");
   await expect.poll(async () => (await tablet()).entries.filter((entry) => entry.phase === "Saved" && entry.committed.title === "Bridge night").map((entry) => entry.identity.occurrenceId)).toEqual([retainedId]);
   await expect.element(page.getByText("Doesn’t repeat")).toBeVisible();
+  const bridgeNights = async () => (await tablet()).entries.filter((entry) => entry.phase === "Saved" && entry.committed.title === "Bridge night");
+  const stoppedAt = dayOf((await bridgeNights())[0].committed.startAt);
+  await edit("Bridge night", "Every week");
+  await expect.poll(async () => (await bridgeNights()).map((entry) => dayOf(entry.committed.startAt)).sort((a, b) => a - b).slice(0, 4)).toEqual([0, 7, 14, 21].map((later) => stoppedAt + later));
+  expect((await tablet()).entries.find((entry) => entry.identity.occurrenceId === second.identity.occurrenceId)?.phase).toBe("Deleted");
+  await edit("Bridge night", "Never");
+  await expect.poll(async () => (await bridgeNights()).map((entry) => entry.identity.occurrenceId)).toEqual([retainedId]);
   await click("Back to Calendar");
   await click("Previous week");
   await click("Previous week");
