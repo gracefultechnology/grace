@@ -2464,6 +2464,21 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     });
     expect(uberCancelAgain.status).toBe(409);
 
+    const vendorTrips = `${emulators.uberHealth.origin}/v1/health/trips`;
+    const inA = { ...auth, [NAMESPACE_HEADER]: "uber-a" };
+    const { request_id: tripInA } = (await (
+      await fetch(vendorTrips, {
+        method: "POST",
+        headers: inA,
+        body: JSON.stringify({ guest: { first_name: "Margaret", phone_number: "+15550100200" } }),
+      })
+    ).json()) as { readonly request_id: string };
+    const inB = await fetch(vendorTrips, { headers: { ...auth, [NAMESPACE_HEADER]: "uber-b" } });
+    expect(await inB.json()).toEqual({ trips: [] });
+    expect((await fetch(`${vendorTrips}/${tripInA}`, { headers: inA })).status).toBe(200);
+    await createEmulatorControlClient(emulators.uberHealth.origin, "uber-a").reset();
+    expect((await fetch(`${vendorTrips}/${tripInA}`, { headers: inA })).status).toBe(404);
+
     const lyftTrip = (await (
       await fetch(`${emulators.lyftHealthcare.origin}/v1/trips`, {
         method: "POST",

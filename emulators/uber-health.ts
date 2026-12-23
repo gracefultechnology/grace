@@ -80,18 +80,21 @@ export async function createUberHealthEmulator(
   options: UberHealthEmulatorOptions = {},
 ): Promise<RunningEmulator<UberHealthEmulatorState>> {
   const requireAuth = options.requireAuth ?? true;
-  let vendor = createVendorState();
+  const vendors = new WeakMap<UberHealthEmulatorState, UberVendorState>();
+  const vendorOf = (state: UberHealthEmulatorState): UberVendorState => {
+    const vendor = vendors.get(state) ?? createVendorState();
+    vendors.set(state, vendor);
+    return vendor;
+  };
 
   return createRideDispatchEmulator(
     {
       label: "Uber Health",
       tripPrefix: "uber-trip",
       defaultProvider: "UberHealth",
-      onResetExtra: () => {
-        vendor = createVendorState();
-      },
-      onExtraControl: async (req, res) => {
+      onExtraControl: async (req, res, state) => {
         if (req.method !== "POST" || req.pathname !== "/__control/send-webhook") return false;
+        const vendor = vendorOf(state);
         const body = asRecord(req.body) ?? {};
         const targetUrl = asString(body.targetUrl)?.trim();
         const requestId = asString(body.requestId)?.trim();
@@ -142,7 +145,8 @@ export async function createUberHealthEmulator(
         });
         return true;
       },
-      onExtraRequest: (req, res) => {
+      onExtraRequest: (req, res, state) => {
+        const vendor = vendorOf(state);
         if (req.method === "POST" && req.pathname === "/oauth/v2/token") {
           const fields = readFormOrJson(req.body, req.rawBody);
           const grantType = fields.grant_type?.trim();
