@@ -22,8 +22,7 @@ final class GraceEnclaveRequest {
         || !(input.opt("method") instanceof String method)
         || !("GET".equals(method) || "POST".equals(method) || "DELETE".equals(method))
         || !(input.opt("path") instanceof String path)
-        || !path.matches("/api/product/enclave/[a-z0-9/_-]+")
-        || path.contains("..") || path.contains("//")) {
+        || !allowed(method, path)) {
      throw new IllegalArgumentException("Invalid household request");
     }
     JSObject body = null;
@@ -74,6 +73,12 @@ final class GraceEnclaveRequest {
     call.reject("Household request is unavailable");
    }
   });
+ }
+
+ // spec/app/files.md, "Story: Save, share and remove the chosen file"
+ static boolean allowed(String method, String path) {
+  if ("DELETE".equals(method) && path.matches("/api/product/enclave/documents\\?documentId=[A-Za-z0-9%._~!'()*-]{1,300}")) return true;
+  return path.matches("/api/product/enclave/[a-z0-9/_-]+") && !path.contains("//");
  }
 
  private static String validatedOrigin() {
