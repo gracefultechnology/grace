@@ -858,5 +858,8 @@
     "katalon-demo-cura.herokuapp.com",
     "mock.health",
     "youtu.be"
+  ],
+  "ignoreDirs": [
+    "apps/app/src/knownSites"
   ]
 }
