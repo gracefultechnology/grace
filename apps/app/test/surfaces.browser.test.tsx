@@ -12,6 +12,7 @@ import { Agent } from "../src/agent.vibe";
 import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
 import { FileLibrary } from "../src/fileLibrary.vibe";
+import { Library } from "../src/files.vibe";
 import { careStep } from "../src/replyControls.vibe";
 import { homeTrack, type Shortcut } from "../src/shortcuts.vibe";
 import { seededCareBoundary, setTabletOnline, testCircleFixture, testMedicinesFixture } from "./careFixtures.ts";
@@ -328,8 +329,8 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   const lease = "7a1d88d0-0a4a-4cf8-91c2-51e2b7000001";
   const photo1 = { id: "11111111-1111-4111-8111-111111111111", kind: "photo" as const, name: "Roses.jpg", savedAt: 25, pages: 0, from: "Susan" };
   const photo2 = { id: "22222222-2222-4222-8222-222222222222", kind: "photo" as const, name: "Recital.jpg", savedAt: 20, pages: 0, from: "David" };
-  const doc1 = { id: "33333333-3333-4333-8333-333333333333", kind: "pdf" as const, name: "Clinic Summary.pdf", savedAt: 30, pages: 2, from: "Clinic" };
   const photo3 = { id: "99999999-9999-4999-8999-999999999999", kind: "photo" as const, name: "Lake.jpg", savedAt: 10, pages: 0, from: "Ann" };
+  const doc1 = { id: "33333333-3333-4333-8333-333333333333", kind: "pdf" as const, name: "Clinic Summary.pdf", savedAt: 30, pages: 2, from: "Clinic" };
   const paper = { id: "44444444-4444-4444-8444-444444444444", kind: "scan" as const, name: "Scan December 22, 2026 at 9.05 AM.pdf", savedAt: 40, pages: 2 };
   const library = [doc1, photo1, photo2, photo3];
   const bytes = new Map([[photo1.id, "/9j/2Q=="], [photo2.id, "/9j/3Q=="], [photo3.id, "/9j/7Q=="], [doc1.id, "/9j/4Q=="], [paper.id, "/9j/5Q=="]]);
@@ -339,8 +340,8 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   let paperKept = false;
   let held: string | undefined;
   let restoreRefused = true;
-  let intake = "too_large";
   let removeRefused = false;
+  let intake = "too_large";
   const refuse = () => Promise.reject(Object.assign(new Error("The file was refused"), { code: intake }));
   const widths: (number | undefined)[] = [];
   const stored = (id: string) => entries.some((entry) => entry.id === id) ? Promise.resolve(bytes.get(id) ?? "") : Promise.reject(new Error("No such file on the device"));
@@ -383,8 +384,8 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
       },
       content: async ({ id }) => ({ id, mimeType: "image/jpeg", data: await stored(id) }),
       remove: ({ id }) => {
-        held = id;
         if (removeRefused) return Promise.reject(new Error("Device storage unavailable"));
+        held = id;
         entries = entries.filter((e) => e.id !== id);
         return Promise.resolve();
       },
@@ -493,10 +494,10 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   const recital = page.getByRole("button", { name: "Recital.jpg" });
   await act(() => userEvent.click(recital));
   await expect.element(page.getByRole("img", { name: "Recital.jpg" })).toHaveAttribute("src", "data:image/jpeg;base64,/9j/3Q==");
+  await expect.element(page.getByText("Photo 2 of 3")).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Photos" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Photos" })));
   await openHomeApp(3, /^Photos\b/, "Photos");
-  await expect.element(page.getByText("Photo 2 of 3")).toBeVisible();
   await expect.element(recital).toBeVisible();
   // spec/app/files.md, "Ordinary words find a file by its name, who sent it, what it was about, its kind and when it was saved"
   const find = async (words: string) => {
@@ -554,16 +555,16 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   expect(sendTo.query()).toBeNull();
   await press("Cancel");
 
-  await act(() => userEvent.click(page.getByRole("button", { name: "Delete" })));
   const notDeleted = page.getByText("This document wasn’t deleted.");
   removeRefused = true;
+  await act(() => userEvent.click(page.getByRole("button", { name: "Delete" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Delete document" })));
-  await expect.element(page.getByText("Document deleted.")).toBeVisible();
   await expect.element(notDeleted).toBeVisible();
   removeRefused = false;
   await press("Try again");
-  await act(() => userEvent.click(undo));
+  await expect.element(page.getByText("Document deleted.")).toBeVisible();
   expect(notDeleted.query()).toBeNull();
+  await act(() => userEvent.click(undo));
   const clinicSummary = page.getByRole("button", { name: /Clinic Summary\.pdf/ });
   await expect.element(clinicSummary).toBeVisible();
   const vaultDeletes = () => enclave.requests.filter((r) => r.path === "/api/product/enclave/documents" && r.method === "DELETE").length;
@@ -646,6 +647,10 @@ it("Photos and Documents never claim an unreceived share, keep what she opened a
     id: "88888888-8888-4888-8888-888888888888", kind: "Photo" as const, name: "Birthday.jpg", origin: "companion", account: "ann",
     container: "share", sourceRef: "share-birthday", contentRef: "blob-birthday", group: "", savedAt: 10, pages: 0,
   } };
+  const lake = { id: "mail-lake", kind: "Photo" as const, name: "Lake.jpg", origin: "google", account: "margaret@grace.test",
+    container: "message-lake", sourceRef: "part-lake", contentRef: "blob-lake", group: "", savedAt: 40, pages: 0 };
+  const savedLake = { id: "99999999-9999-4999-8999-999999999999", kind: "photo" as const, name: lake.name, savedAt: 40, pages: 0, source: lake, version: "1", from: "Ruth", subject: "The lake" };
+  let entries: (typeof letter | typeof emailed | typeof shared | typeof savedLake)[] = [letter, emailed, shared];
   const unused = () => Promise.reject(new Error("unused"));
   const enclave = fakeEnclave();
   const circle = testCircleFixture();
@@ -665,9 +670,18 @@ it("Photos and Documents never claim an unreceived share, keep what she opened a
       files: {
         open: () => Promise.resolve({ lease }),
         close: () => Promise.resolve(),
-        list: () => Promise.resolve({ entries: [letter, emailed, shared] }),
+        list: () => Promise.resolve({ entries }),
         preview: ({ id, page: pageNo }) => Promise.resolve({ id, page: pageNo, image: "data:image/jpeg;base64,/9j/2Q==" }),
-        content: unused, saveAttachments: unused, remove: unused, restore: unused, forget: unused,
+        saveAttachments: () => {
+          entries = [savedLake, ...entries];
+          return Promise.resolve({ entries: [savedLake] });
+        },
+        remove: ({ id }) => {
+          entries = entries.filter((entry) => entry.id !== id);
+          return Promise.resolve();
+        },
+        forget: () => Promise.resolve(),
+        content: unused, restore: unused,
       },
     }));
     const view = await mount(runtime);
@@ -727,6 +741,21 @@ it("Photos and Documents never claim an unreceived share, keep what she opened a
   await second.visit("Documents");
   await expect.element(letterRow).toBeVisible();
   expect(unread.query()).toBeNull();
+
+  // spec/app/files.md, "Saving one attachment or all selected photos is one acknowledged local transaction"
+  const mailLibrary = await second.runtime.runPromise(Library);
+  const isSaved = () => second.runtime.runPromise(Effect.map(mailLibrary.get(), (files) => files.loaded && files.entries.some((file) => file.id === lake.id)));
+  await second.visit("Home");
+  expect(await act(() => second.runtime.runPromise(mailLibrary.save([lake], () => Effect.succeed({ mimeType: "image/jpeg", data: "/9j/2Q==" }), "save-choice", "1", { from: "Ruth", subject: "The lake" })))).toBe("FilesSaved");
+  expect(await isSaved()).toBe(true);
+  await second.visit("Photos");
+  await expect.element(page.getByRole("button", { name: "Lake.jpg" })).toBeVisible();
+  expect(await isSaved()).toBe(true);
+  await press("Lake.jpg");
+  await press("Delete");
+  await press("Delete photo");
+  await expect.element(page.getByText("Photo deleted.")).toBeVisible();
+  await expect.poll(isSaved).toBe(false);
 });
 
 // spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Story: Check delivery status"
