@@ -206,9 +206,19 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
       relay.ready.openUnsafe();
       relay.ready = undefined;
       await expect.poll(() => relay.heardFrames).toBeGreaterThan(beforeSilence);
+      // spec/app/conversation.md, "Unusable speech gets one repeat request and then stops listening"; spec/app/wake.md, "Silence uses the current timer and cannot close a later conversation"
+      const hear = async (...turns: typeof relay.turns) => {
+        relay.turns = turns;
+        await expect.poll(() => relay.turns.length).toBe(0);
+        await Effect.runPromise(Effect.sleep("200 millis"));
+      };
+      await hear(...spokenTurn(""));
       await act(() => runtime.runPromise(TestClock.adjust("7 seconds")));
       expect([workspace().wake.phase, workspace().assistant.conversation.voice]).toEqual(["AwaitingSpeech", true]);
+      await hear({ type: "start-of-turn" });
       await act(() => runtime.runPromise(TestClock.adjust("1 second")));
+      expect([workspace().wake.phase, workspace().assistant.conversation.voice]).toEqual(["AwaitingSpeech", true]);
+      await hear({ type: "end-of-turn", transcript: "" });
       await expect.poll(() => workspace().wake.phase).toBe("SilenceNotice");
       await expect.poll(() => captures.map((track) => track.readyState)).toEqual(["ended", "ended"]);
       await expect.element(button("Close Grace")).toBeVisible();
@@ -240,9 +250,15 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
       heldWorklet = undefined;
       pendingWorklet.release.openUnsafe();
       await press(button("Close Grace"));
-      relay.turns = spokenTurn(voiceInput);
       relay.holdComplete = true;
+      const beforeLateWords = relay.heardFrames;
       await hearWake();
+      await expect.poll(() => relay.heardFrames).toBeGreaterThan(beforeLateWords);
+      await act(() => runtime.runPromise(TestClock.adjust("7 seconds")));
+      await hear({ type: "start-of-turn" });
+      await act(() => runtime.runPromise(TestClock.adjust("2 seconds")));
+      expect([workspace().wake.phase, workspace().assistant.conversation.voice]).toEqual(["AwaitingSpeech", true]);
+      await hear({ type: "end-of-turn", transcript: voiceInput });
       await expect.poll(() => requests.map(({ body }) => sentTurn(body).said)).toEqual([voiceInput, voiceInput]);
       const priorFinishes = relay.finishes;
       const writtenReply = "It is just past noon.";

@@ -64,6 +64,7 @@ type InputFrame = { kind: "setup"; setup: SetupState } | { kind: "view"; view: P
 type VoiceCapture = { microphone: Microphone; guide?: { person: string; ticket: number } }
 type VoiceUse = "talk" | "command"
 export type WakeStatus = typeof NativeWakeStatus.Type & { armed: boolean }
+type HeardIn = SubscriptionRef.SubscriptionRef<{ token: number | null; turnOpen: boolean }>
 type SpeechReadiness = SubscriptionRef.SubscriptionRef<number | "Talk" | null>
 type OpeningCapture = Ref.Ref<Deferred.Deferred<void> | undefined>
 type WakeArm = { generation: number; interaction: number }
@@ -467,7 +468,7 @@ function unsentWords({ workspace, passwords, turns, notifications, heard, said, 
   }
 }
 
-effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref.Ref<VoiceCapture | null>, currentMic: () => VoiceCapture | null, heardIn: Ref.Ref<number | null>, heard: SubscriptionRef.SubscriptionRef<Heard>, said: Ref.Ref<Unsent>, connected: SpeechReadiness, spoken: SubscriptionRef.SubscriptionRef<Spoken>, openingCapture: OpeningCapture, closing: Scope.Scope, wake?: WakePort) {
+effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref.Ref<VoiceCapture | null>, currentMic: () => VoiceCapture | null, heardIn: HeardIn, heard: SubscriptionRef.SubscriptionRef<Heard>, said: Ref.Ref<Unsent>, connected: SpeechReadiness, spoken: SubscriptionRef.SubscriptionRef<Spoken>, openingCapture: OpeningCapture, closing: Scope.Scope, wake?: WakePort) {
   const passwords = try Passwords
   const care = try CarePlatform
   const turns = try Conversation
@@ -516,6 +517,7 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
     () => { Queue.offerUnsafe(notifications, { kind: "behind" }) })
   try addFinalizer(() => Effect.sync(uplink.stop))
   try addFinalizer(() => SubscriptionRef.set(heard, undefined))
+  try addFinalizer(() => SubscriptionRef.update(heardIn, ({ token: earlier }) => ({ token: earlier, turnOpen: false })))
   try addFinalizer(turns.addingEnded)
   try addFinalizer(() => SubscriptionRef.set(connected, null))
   try addFinalizer(() => SubscriptionRef.set(spoken, undefined))
@@ -673,6 +675,11 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
     const beganBefore = utterance.replies < replies
     const dropped = overtaken(asked, utterance.exchange) || (asked.turn === "Thinking" && !thinksAboutWhatSheSaid(asked))
     if (event.type === "end-of-turn") utterance = null
+    const hers = !dropped && !echo
+    try SubscriptionRef.update(heardIn, ({ token: earlier, turnOpen }) => ({
+      token: hers && words !== "" ? asked.generation : earlier,
+      turnOpen: event.type !== "end-of-turn" && (turnOpen || (hers && event.type === "start-of-turn")),
+    }))
     if (dropped) return
     try dropOvertaken(asked)
     if (echo) {
@@ -682,7 +689,6 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
       }
       return
     }
-    if (event.type === "start-of-turn" || words !== "") try Ref.set(heardIn, asked.generation)
     if (words !== "") goesOn()
     if (words !== "" && asked.turn === "Thinking") try turns.addToRequest(asked.generation)
     if (words !== "" && (asked.turn === "Speaking" || (beganBefore && asked.turn === "Listening" && !interruptedLatest(asked)))) try interrupt(asked)
@@ -861,7 +867,7 @@ effect function failWake(workspace: Workspaces.Shape, session: Workspace["wake"]
     (state) => state.wake.phase === "AwaitingSpeech" && state.wake.generation === session.generation) catch () => undefined
 }
 
-effect function watchWakeTimers(workspace: Workspaces.Shape, connected: SpeechReadiness, heardIn: Ref.Ref<number | null>) {
+effect function watchWakeTimers(workspace: Workspaces.Shape, connected: SpeechReadiness, heardIn: HeardIn) {
   const timers = Stream.changesWith(Stream.map(workspace.changes, (state) => state.wake),
     (previous, next) => previous.phase === next.phase && previous.generation === next.generation)
   try Stream.runDrain(Stream.switchMap(timers, (session) => session.phase === "Dormant" ? Stream.empty : Stream.fromEffect(effect {
@@ -869,9 +875,10 @@ effect function watchWakeTimers(workspace: Workspaces.Shape, connected: SpeechRe
     const now = try Clock.currentTimeMillis
     const startedAt = session.phase === "SilenceNotice" ? session.deadline - firstWordLimitMs : now
     try Effect.sleep(Math.max(0, startedAt + firstWordLimitMs - now))
+    if (session.phase === "AwaitingSpeech") try Stream.runHead(Stream.filter(SubscriptionRef.changes(heardIn), ({ turnOpen }) => !turnOpen))
     const timer = { generation: session.generation, conversationVersion: session.conversationVersion, startedAt, now: try Clock.currentTimeMillis }
     if (session.phase === "SilenceNotice") workspace.send({ type: "wakeReturn", timer }, sentBy("Host")) catch () => undefined
-    else if ((try Ref.get(heardIn)) !== session.conversationVersion) workspace.send({ type: "wakeNoSpeech", timer }, sentBy("Host")) catch () => undefined
+    else if ((try SubscriptionRef.get(heardIn)).token !== session.conversationVersion) workspace.send({ type: "wakeNoSpeech", timer }, sentBy("Host")) catch () => undefined
   })))
 }
 
@@ -1132,7 +1139,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     try Ref.set(mic, next)
   }
   try fork.scoped Stream.runForEach(Stream.changes(Stream.map(workspace.changes, microphoneTurn)), (turn) => sync(() => { activeMic?.microphone.turn(turn) }))
-  const heardIn = try Ref.make<number | null>(null)
+  const heardIn = try SubscriptionRef.make<{ token: number | null; turnOpen: boolean }>({ token: null, turnOpen: false })
   const openingCapture = try Ref.make<Deferred.Deferred<void> | undefined>(undefined)
   const opening = try Semaphore.make(1)
   const closing = try acquireRelease(Scope.make(), (scope) => Scope.close(scope, Exit.void))
