@@ -643,6 +643,8 @@ it('Use the current typed Passwords command when cloud speech is unavailable (sp
 
 // spec/app/workspace.md, "Device changes and permission changes stop work before the new context is used"; spec/app/shell.md, "Low battery pauses background work and lets Android sleep"
 it.each([false, true])('Ask for email help (spec/app/conversation.md, "A turn may start without her words, marked with where it came from") with a paused agent %s', async (paused) => {
+  localStorage.clear();
+  onTestFinished(() => localStorage.clear());
   const { agent, requests, answer, listeners } = deviceAgent();
   const wake = wakeBoundary(true);
   const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent, ...(paused ? { wake: wake.port, onboarding: true } : {}) }));
