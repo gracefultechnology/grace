@@ -13,7 +13,7 @@ import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
 import { careStep } from "../src/replyControls.vibe";
 import { homeTrack, type Shortcut } from "../src/shortcuts.vibe";
-import { seededCareBoundary, setTabletOnline, testMedicinesFixture } from "./careFixtures.ts";
+import { seededCareBoundary, setTabletOnline, testClipsMetaFixture, testMedicinesFixture } from "./careFixtures.ts";
 import { fakeEnclave } from "./fakeEnclave.ts";
 import { actOnScreen, mount, signInToGrace } from "./screen.tsx";
 import "../src/main.css";
@@ -249,18 +249,25 @@ it("Music uses real audio element with StreamFailed retry, lets her reorder and 
       { id: "wbgo", name: "WBGO Jazz 88.3", genre: "jazz", streamUrl: "https://ais-sa8.cdnstream1.com/3630_128.mp3", addedBy: "" },
     ],
   });
-  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true }) });
+  const clipsMeta = { ...testClipsMetaFixture, "clip-garden-tour": { title: "Backyard roses", sender: "David", senderId: "david", duration: "1 min", url: "https://clips.example/roses.mp4" } };
+  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true, clipsMeta }) });
   const care = <A,>(use: (platform: CarePlatform["Service"]) => Effect.Effect<A>) => act(() => runtime.runPromise(Effect.flatMap(CarePlatform, use)));
+  const say = (media: HTMLMediaElement | null, event: "playing" | "ended" | "error") => act(() => {
+    media?.dispatchEvent(new Event(event));
+    return Promise.resolve();
+  });
+  const failures = (media: HTMLMediaElement | null) => {
+    let count = 0;
+    media?.addEventListener("error", () => { count++; });
+    return () => count;
+  };
   await expect.poll(() => enclave.savedStations.data.onTablet).toEqual(["npr-news", "station-wfmt", "wbgo"]);
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Play", exact: true })));
   const audio = document.querySelector<HTMLAudioElement>('audio[aria-label="Radio audio"][data-station-id]');
   expect(audio).not.toBeNull();
-  await act(() => {
-    audio?.dispatchEvent(new Event("playing"));
-    return Promise.resolve();
-  });
+  await say(audio, "playing");
   await expect.element(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
 
   await act(() => userEvent.click(page.getByRole("button", { name: /^Music\b/ })));
@@ -274,10 +281,15 @@ it("Music uses real audio element with StreamFailed retry, lets her reorder and 
   await care((platform) => platform.declineCall());
   await expect.poll(() => audio?.volume).toBe(1);
 
-  await act(() => {
-    audio?.dispatchEvent(new Event("error"));
-    return Promise.resolve();
-  });
+  // spec/app/music.md, "Music shows Playing only once the player says sound is playing"
+  await say(audio, "ended");
+  await expect.element(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Play", exact: true }).nth(1)));
+  await expect.poll(() => document.querySelector<HTMLAudioElement>('audio[data-station-id="station-wfmt"]')?.error ?? null, { timeout: 10_000 }).not.toBeNull();
+  const unreachable = document.querySelector<HTMLAudioElement>('audio[data-station-id="station-wfmt"]');
+  const stationFailures = failures(unreachable);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Try again" })));
+  await expect.poll(stationFailures).toBe(1);
   await expect.element(page.getByRole("button", { name: "Try again" })).toBeVisible();
 
   await expect.element(page.getByText("Added by Susan")).toBeVisible();
@@ -308,20 +320,34 @@ it("Music uses real audio element with StreamFailed retry, lets her reorder and 
   await act(() => userEvent.click(page.getByRole("button", { name: "Watch" }).first()));
   expect(page.getByRole("button", { name: "Finish video" }).query()).toBeNull();
 
-  const video = document.querySelector<HTMLVideoElement>('video[aria-label="Leo’s piano recital"][data-video-id]');
-  expect(video).not.toBeNull();
-  await act(() => {
-    video?.dispatchEvent(new Event("playing"));
-    return Promise.resolve();
-  });
+  const recital = () => document.querySelector<HTMLVideoElement>('video[aria-label="Leo’s piano recital"][data-video-id]');
+  expect(recital()?.controls).toBe(false);
+  await say(recital(), "playing");
+  await act(() => userEvent.click(page.getByRole("button", { name: "Pause", exact: true })));
+  await expect.element(page.getByText("Paused", { exact: true })).toBeVisible();
+  expect(recital()?.paused).toBe(true);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Play", exact: true })));
+  await say(recital(), "playing");
+  await expect.element(page.getByText("Playing now")).toBeVisible();
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close video" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Watch" }).nth(1)));
+  await expect.element(page.getByText("This video couldn’t play.")).toBeVisible();
+  const roses = document.querySelector<HTMLVideoElement>('video[data-video-id="clip-garden-tour"]');
+  expect(roses?.error).not.toBeNull();
+  const videoFailures = failures(roses);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Try again" })));
+  await expect.poll(videoFailures).toBe(1);
+  await expect.element(page.getByText("This video couldn’t play.")).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close video" })));
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Watch" }).first()));
+  await say(recital(), "playing");
   await expect.element(page.getByRole("button", { name: "Captions on" })).toHaveAttribute("aria-pressed", "true");
   await act(() => userEvent.click(page.getByRole("button", { name: "Captions on" })));
   await expect.element(page.getByRole("button", { name: "Captions off" })).toHaveAttribute("aria-pressed", "false");
 
-  await act(() => {
-    video?.dispatchEvent(new Event("ended"));
-    return Promise.resolve();
-  });
+  await say(recital(), "ended");
   await expect.element(page.getByRole("button", { name: "Watch again" })).toBeVisible();
   await expect.element(page.getByRole("button", { name: /^Next:/ })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Video call Susan" })).toBeVisible();

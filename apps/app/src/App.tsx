@@ -1101,12 +1101,14 @@ function MusicAudioHost() {
     if (!el) return;
     el.volume = music.ringing ? 0.3 : 1;
     if (shouldPlay) {
-      const p = el.play();
-      if (p !== undefined) void p.catch(() => undefined);
+      if (el.error || el.ended) el.load();
+      void el.play().catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "NotAllowedError") void run((care) => care.reportMusicStreamFailed());
+      });
     } else {
       el.pause();
     }
-  }, [shouldPlay, music.ringing]);
+  }, [shouldPlay, music.ringing, run]);
 
   if (!activeUrl) return null;
   return (
@@ -1118,6 +1120,7 @@ function MusicAudioHost() {
       preload="none"
       aria-label="Radio audio"
       onPlaying={() => void run((care) => care.reportMusicPlaying())}
+      onEnded={() => void run((care) => care.reportMusicStreamFailed())}
       onError={() => void run((care) => care.reportMusicStreamFailed())}
     />
   );
