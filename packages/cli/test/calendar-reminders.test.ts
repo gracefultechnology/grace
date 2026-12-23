@@ -16,8 +16,8 @@ async function press(surface: Locator, name: string, action: string, source = st
 }
 
 type PrototypeWindow = {
-  GraceCore: { X: { vol: number; muted: boolean; cal: { events: { id: number | string; title: string; day: Date; where?: string; who?: string; getThere?: string }[] }; files: { docs: { name: string }[] } }; D0: Date; S: { view: string; g: { text?: string; state: string } | null } };
-  LAYER: { problems: string[]; open: (id: string) => void; run: (name: string, value: string) => void; need: { (name: "hazard"): { kindOf: (words: string) => string | null }; (name: "rides"): { list: () => { id: number }[]; approve: (id: number) => boolean }; (name: "reminders"): { plans: () => { title: string; schedule: string }[] } } };
+  GraceCore: { X: { vol: number; muted: boolean; cal: { events: { id: number | string; title: string; day: Date; where?: string; who?: string; getThere?: string }[] }; files: { docs: { name: string }[] } }; D0: Date; render: () => void; S: { view: string; site: object; g: { text?: string; state: string } | null } };
+  LAYER: { problems: string[]; open: (id: string) => void; run: (name: string, value: string) => void; need: { (name: "chaseCoSign"): { state: () => string; summary: () => string; approve: () => void }; (name: "hazard"): { kindOf: (words: string) => string | null }; (name: "rides"): { list: () => { id: number }[]; approve: (id: number) => boolean }; (name: "reminders"): { plans: () => { title: string; schedule: string }[] } } };
 };
 
 async function inBrowser(options: Parameters<typeof prototypePage>[1], walk: (page: Page) => Promise<void>) {
@@ -813,5 +813,40 @@ test("With one ride booked, asking for a ride somewhere else sets up the new one
       await say(page, words);
       await answer(page).toBe(heard);
     }
+  });
+}, 120_000);
+
+// spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"
+test("Susan's OK for a bill covers only the amount she saw", async () => {
+  await inPrototype(morning, async (page) => {
+    const site = page.locator("#pg");
+    const approval = () => page.evaluate(() => {
+      const chase = (window as unknown as PrototypeWindow).LAYER.need("chaseCoSign");
+      return `${chase.state()} ${chase.summary()}`;
+    });
+    const reviewed = async (amount: string) => {
+      await site.locator(`[data-amt="${amount}"]`).click();
+      await site.locator('[data-act="continue"]').click();
+      await site.locator('[data-act="submit"]').waitFor();
+    };
+    await onSusansPhone(page, "cp-new-payee");
+    await page.evaluate(() => {
+      const { S, render } = (window as unknown as PrototypeWindow).GraceCore;
+      Object.assign(S, { view: "browser", page: "pay", browserClosed: false });
+      Object.assign(S.site, { date: "11/12/2026" });
+      render();
+    });
+    await reviewed("minimum");
+    await expect.poll(approval).toBe("asked Chase bill · $35.00 · new payee");
+    await site.locator('[data-act="edit"]').click();
+    await reviewed("statement");
+    await expect.poll(approval).toBe("asked Chase bill · $84.20 · new payee");
+    await page.evaluate(() => { (window as unknown as PrototypeWindow).LAYER.need("chaseCoSign").approve(); });
+    await site.locator('[data-act="edit"]').click();
+    await reviewed("statement");
+    expect(await approval()).toBe("approved Chase bill · $84.20 · new payee");
+    await site.locator('[data-act="edit"]').click();
+    await reviewed("minimum");
+    await expect.poll(approval).toBe("asked Chase bill · $35.00 · new payee");
   });
 }, 120_000);
