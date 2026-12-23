@@ -362,7 +362,7 @@ export function MailCompose({
           {guided(
             guide,
             "send",
-            <Button type="submit" variant="prominent" size="pill" className={appProminent} aria-busy={sending || undefined} disabled={!canSend}>
+            <Button type="submit" data-tablet-only="true" variant="prominent" size="pill" className={appProminent} aria-busy={sending || undefined} disabled={!canSend}>
               {pendingMark(sending, <ArrowUp size={22} strokeWidth={2.4} aria-hidden />)}
               {l.send}
             </Button>,

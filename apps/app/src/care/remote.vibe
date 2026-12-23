@@ -20,10 +20,12 @@ import {
   parseScreenControl,
   readViewportSync,
   safeZoneBounds,
+  strictestTarget,
   type RemotePointer,
   type ScreenAckStatus,
   type ScreenControl,
 } from "./screenControl.ts"
+import type { WebsiteTouch } from "./websiteTouch.vibe"
 
 export type RemoteHelpRequest = { readonly who: string }
 
@@ -72,21 +74,21 @@ function toNativeRemoteAction(control: ScreenControl, doc: Document | undefined)
     case "Point":
       return undefined
     case "Tap":
-      return { ...base, kind: "tap", x: control.x / 100, y: control.y / 100 }
+      return { ...base, kind: "tap", x: control.x, y: control.y }
     case "LongPress":
-      return { ...base, kind: "longPress", x: control.x / 100, y: control.y / 100, ...(control.durationMs !== undefined ? { durationMs: control.durationMs } : {}) }
+      return { ...base, kind: "longPress", x: control.x, y: control.y, ...(control.durationMs !== undefined ? { durationMs: control.durationMs } : {}) }
     case "Drag":
       return {
         ...base,
         kind: "drag",
-        x: control.x / 100,
-        y: control.y / 100,
-        x2: (control.toX ?? control.x) / 100,
-        y2: (control.toY ?? control.y) / 100,
+        x: control.x,
+        y: control.y,
+        x2: control.toX ?? control.x,
+        y2: control.toY ?? control.y,
         ...(control.durationMs !== undefined ? { durationMs: control.durationMs } : {}),
       }
     case "Scroll":
-      return { ...base, kind: "scroll", x: control.x / 100, y: control.y / 100, dx: control.dx, dy: control.dy }
+      return { ...base, kind: "scroll", x: control.x, y: control.y, dx: control.dx, dy: control.dy }
     case "TypeText":
       return control.text !== "" ? { ...base, kind: "typeText", text: control.text } : undefined
     case "PressKey":
@@ -385,6 +387,7 @@ export effect function applyScreenControl(
     readonly remoteControlEnabled?: boolean
     readonly liveCall?: LiveCall
     readonly screenCapture?: ScreenCapturePlugin
+    readonly websiteTarget?: WebsiteTouch
     readonly onKillSwitch?: (trigger: KillTrigger) => CarePlatformSnapshot!!
   },
 ): boolean!! {
@@ -427,7 +430,10 @@ export effect function applyScreenControl(
     try publishAck("Rejected", "remote_control_disabled")
     return false
   }
-  const target = doc === undefined ? parsed.msg.target : classifyScreenTarget(doc, parsed)
+  const launcherTarget = doc === undefined ? strictestTarget("TabletOnlyControl", parsed.msg.target) : classifyScreenTarget(doc, parsed)
+  const target = options?.websiteTarget === undefined || parsed.msg.targetViewportEpoch !== before.viewportEpoch || before.videoRedacted
+    ? launcherTarget
+    : strictestTarget(launcherTarget, try options.websiteTarget(doc, parsed))
   const msg = { ...parsed.msg, target }
   const verdict = evaluateRemoteCommand(before, parsed.who, msg)
   const recorded = Effect.as(remote.receive({ type: "sendScreenMsg", who: parsed.who, msg }, sharedSentBy("Phone")), true) catch () => false

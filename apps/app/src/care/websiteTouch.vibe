@@ -1,0 +1,31 @@
+// spec/shared/calling.md, "A helper's tap on a button only Margaret may press shows as a point and is never dispatched"; spec/shared/calling.md, "Remote input into a password, card-number or security-code field on a website is always dropped"
+import type { ScreenTarget } from "@repo/shared"
+import { activeTab } from "../../gen/app__browser.effect.vibe"
+import { covers, Machine as PageLayers } from "../../gen/app__surface.effect.vibe"
+import { Machine as Workspaces } from "../../gen/app__workspace.effect.vibe"
+import { NativePage } from "../nativePage.vibe"
+import { PageId } from "../nativePage.schema.ts"
+import { movesAway, type ScreenControl, touchPoints, typesIntoLauncher } from "./screenControl.ts"
+import { classifyWebsiteTarget } from "./websiteTarget.ts"
+
+export type WebsiteTouch = (doc: Document | undefined, control: ScreenControl) => ScreenTarget!!
+
+export effect function websiteTouch() {
+  const desk = try Workspaces
+  const layers = Option.getOrUndefined(try Effect.serviceOption(PageLayers))
+  const native = Option.getOrUndefined(try Effect.serviceOption(NativePage))
+  const targetOf: WebsiteTouch = effect (doc, control) => {
+    if (layers === undefined || native === undefined || doc === undefined || movesAway(control)) return "PlainTarget"
+    const layer = try layers.get()
+    if (!layer.shown) return "PlainTarget"
+    if (layer.fullscreen) return "TabletOnlyControl"
+    const typing = control.msg.kind === "TypeText" || control.msg.kind === "PressKey"
+    const points = control.msg.kind === "PressKey" ? []
+      : touchPoints(doc, control).filter((point) => covers(layer.page, point) && !layer.routed.some((rect) => covers(rect, point)))
+    if (points.length === 0 && (!typing || typesIntoLauncher(doc))) return "PlainTarget"
+    const id = PageId.make(`tab-${activeTab((try desk.get()).browser).id}`)
+    const seen = timeout(native.observeLinks(id), "2 seconds") catch () => undefined
+    return Effect.try(() => classifyWebsiteTarget(seen, layer.page, control, points)) catch (): ScreenTarget => "TabletOnlyControl"
+  }
+  return targetOf
+}

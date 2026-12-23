@@ -201,7 +201,7 @@ function LiveCallStage({
         </div>
 
         {remote.joinAsked.length > 0 ? (
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-2" data-tablet-only="true">
             {remote.joinAsked.map((person) => (
               <ListRow
                 key={person}
@@ -233,7 +233,7 @@ function LiveCallStage({
           </div>
         ) : null}
 
-        <div className="flex flex-wrap items-center gap-3 pt-2">
+        <div className="flex flex-wrap items-center gap-3 pt-2" data-tablet-only="true">
           <Button
             variant="tinted"
             size="pill"
@@ -453,7 +453,7 @@ export function VideoCalling({ onClose, ...cover }: Covered & { onClose: () => v
         )}
 
         <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
-          <DialogContent className="gap-4">
+          <DialogContent className="gap-4" data-tablet-only="true">
             <DialogTitle>Add someone to the call</DialogTitle>
             <div className="flex flex-col gap-2.5">
               {addable.map((id) => (

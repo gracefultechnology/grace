@@ -371,7 +371,7 @@ function formScopeKey(element: PageElement): string | undefined {
   return element.form ? `${frameScopeKey(element)}|form:${element.form.index}` : undefined
 }
 
-function isPrivateInputElement(element: PageElement, context?: PrivateFormContext): boolean {
+export function isPrivateInputElement(element: PageElement, context?: PrivateFormContext): boolean {
   const label = [element.label, element.title, element.fieldName].filter(Boolean).join(" ").trim()
   const type = (element.type ?? "").toLowerCase()
   return element.sensitive != null ||

@@ -77,6 +77,7 @@ export function PasswordBackupConsent({ approval, account: originalAccount, prov
               disabled={pending}
               data-story='spec/app/setup.md, "Story: Approve a password backup in my browser"'
               data-quint="mayApprovePasswordBackup"
+              data-tablet-only="true"
               onClick={() => run(async () => {
                 if (!mayApprovePasswordBackup(...gate, true)) return;
                 setStatus(await confirmPasswordApproval(approval, account.id, account.organizationId));

@@ -1014,7 +1014,7 @@ function CompanionJoinOverlay() {
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next && pending !== null) void run((care) => care.answerCompanionJoin(pending.memberId, false)); }}>
       {open && <OverPage aria-hidden className="fixed inset-0 z-[49] pointer-events-none" />}
-      <DialogContent className="gap-4">
+      <DialogContent className="gap-4" data-tablet-only="true">
         <div className="flex flex-col items-center gap-3 text-center">
           <Avatar name={label} size={88} />
           <DialogTitle>{label} wants to join</DialogTitle>

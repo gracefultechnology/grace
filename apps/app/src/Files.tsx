@@ -104,7 +104,7 @@ function FamilyShareDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-4">
+      <DialogContent className="gap-4" data-tablet-only="true">
         <DialogTitle>Share {itemName}</DialogTitle>
         {!online ? (
           <PageText tone="secondary">Sharing with family needs the internet.</PageText>

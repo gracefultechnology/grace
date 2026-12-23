@@ -76,6 +76,7 @@ export function GoogleConnection({ onSetUp, onAskGrace }: { onSetUp: () => void;
               disabled={pending}
               data-story='spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"'
               data-quint="mayStartGoogleConsent"
+              data-tablet-only="true"
               className="max-sm:h-auto max-sm:min-h-16 max-sm:max-w-full max-sm:px-4 max-sm:whitespace-normal"
             >
               Connect Gmail and Calendar
@@ -179,6 +180,7 @@ export function GraceAccountSettings() {
                 disabled={pending}
                 data-story='spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"'
                 data-quint="confirmTabletSignIn"
+                data-tablet-only="true"
                 onClick={() => run({ kind: "authorizeDevice", expectedAccountId: snapshot.accountId })}
               >
                 Sign in on tablet

@@ -196,6 +196,7 @@ function MailDraft({ accountId, email, grant, reply, open, onEditing }: {
           loading={pending}
           data-story='spec/app/setup.md, "Story: Read the Google mail and calendar I connected"'
           data-quint="maySendManagedMail"
+          data-tablet-only="true"
           onClick={() => send(false)}
         >
           Confirm and send
@@ -285,7 +286,7 @@ function AppointmentEditor({ event, selectedDay, seriesFor, proposal, reviewing,
       <PageText>{shown?.location}</PageText>
       <div className="flex flex-wrap gap-3">
         <Button variant="tinted" size="pill" disabled={pending} onClick={() => review(undefined)}>Back</Button>
-        <Button variant={removing ? "tinted-warn" : "prominent"} size="pill" loading={pending} onClick={() => write(reviewing)}>
+        <Button data-tablet-only="true" variant={removing ? "tinted-warn" : "prominent"} size="pill" loading={pending} onClick={() => write(reviewing)}>
           {removing ? "Confirm removal" : "Confirm appointment"}
         </Button>
       </div>

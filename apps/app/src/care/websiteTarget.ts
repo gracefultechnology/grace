@@ -1,0 +1,77 @@
+// spec/shared/calling.md, "A helper's tap on a button only Margaret may press shows as a point and is never dispatched"; spec/shared/calling.md, "Remote input into a password, card-number or security-code field on a website is always dropped"
+import type { ScreenTarget } from "@repo/shared";
+import type { Point, Rect } from "../../gen/app__surface.ts";
+import { finalPaymentButtons } from "../billPage.ts";
+import type { LinkObservation } from "../nativePage.schema.ts";
+import { classifyControl, collectPrivateFormContext, isEditableControl, isPrivateInputElement } from "../walkthrough.schema.ts";
+import { type ScreenControl, strictestTarget } from "./screenControl.ts";
+
+type PageResult = LinkObservation["result"];
+type PageElement = PageResult["elements"][number];
+
+const fingerReachPx = 24;
+const unseen: ScreenTarget = "TabletOnlyControl";
+
+function onPage(result: PageResult, page: Rect, at: Point): Point | undefined {
+  const viewport = result.viewport;
+  if (viewport === undefined || viewport.scale <= 0 || page.width <= 0) return undefined;
+  const ratio = viewport.width / viewport.scale / page.width;
+  return { x: viewport.offsetLeft + (at.x - page.x) * ratio, y: viewport.offsetTop + (at.y - page.y) * ratio };
+}
+
+const covers = (bounds: Rect, at: Point, reach: number) =>
+  at.x >= bounds.x - reach && at.x <= bounds.x + bounds.width + reach && at.y >= bounds.y - reach && at.y <= bounds.y + bounds.height + reach;
+
+const sameForm = (a: PageElement, b: PageElement) =>
+  a.form != null && b.form != null && a.form.index === b.form.index && a.frame?.index === b.frame?.index;
+
+function pageTargets(observation: LinkObservation) {
+  const result = observation.result;
+  const context = collectPrivateFormContext(result);
+  const payments = new Set(finalPaymentButtons(observation));
+  const hiddenFrames = (result.childFrames ?? []).filter((frame) => !frame.read && frame.reason !== "not-rendered");
+  const controls = result.elements.filter((element) => element.scrollOnly !== true);
+
+  const targetOf = (element: PageElement): ScreenTarget => {
+    if (isPrivateInputElement(element)) return "SecretField";
+    if (isEditableControl(element)) return "PlainTarget";
+    const { consequence } = classifyControl(element, context);
+    return consequence === "Commit" || consequence === "PersonOnly" || element.consequence === "commit" || element.actionTier === "commit" || payments.has(element.id)
+      ? "TabletOnlyControl"
+      : "PlainTarget";
+  };
+  const strictest = (elements: readonly PageElement[]) => elements.map(targetOf).reduce(strictestTarget, "PlainTarget");
+
+  return {
+    touched: (at: Point, scrolling: boolean): ScreenTarget => {
+      const under = (reach: number) => controls.filter((element) => element.bounds !== undefined && covers(element.bounds, at, reach));
+      if (!scrolling && hiddenFrames.some((frame) => covers(frame.bounds, at, 0))) return unseen;
+      const direct = under(0);
+      return strictest(direct.length > 0 ? direct : under(fingerReachPx));
+    },
+    typed: (sendsForm: boolean, needsField: boolean): ScreenTarget => {
+      const focused = controls.filter((element) => element.focused === true);
+      if (focused.length === 0) return needsField || hiddenFrames.length > 0 ? unseen : "PlainTarget";
+      const sent = sendsForm ? controls.filter((element) => element.submits === true && focused.some((field) => field.tag !== "textarea" && sameForm(field, element))) : [];
+      return strictest([...focused, ...sent]);
+    },
+  };
+}
+
+export function classifyWebsiteTarget(
+  observation: LinkObservation | undefined,
+  page: Rect,
+  control: Pick<ScreenControl, "msg" | "key" | "text">,
+  points: readonly Point[],
+): ScreenTarget {
+  if (observation === undefined) return unseen;
+  const { touched, typed } = pageTargets(observation);
+  const kind = control.msg.kind;
+  const under = points.map((point) => {
+    const at = onPage(observation.result, page, point);
+    return at === undefined ? unseen : touched(at, kind === "Scroll");
+  });
+  const focus = kind === "TypeText" ? [typed(/[\r\n]/u.test(control.text), points.length > 0)]
+    : kind === "PressKey" ? [typed(control.key === "Enter", false)] : [];
+  return [...under, ...focus].reduce(strictestTarget, "PlainTarget");
+}
