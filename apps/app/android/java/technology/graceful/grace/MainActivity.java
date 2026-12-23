@@ -71,6 +71,7 @@ public class MainActivity extends ElizaBridgeActivity {
  private boolean volumeDownPressed;
  private VolumeGesture volumeGesture = VolumeGesture.NONE;
  private int volumeBeforeGesture;
+ private Integer filePickerRequest;
  private final Runnable fireHardwareKillChord = () -> {
   if (!volumeUpPressed || !volumeDownPressed || volumeGesture != VolumeGesture.CHORD) return;
   volumeGesture = VolumeGesture.KILLED;
@@ -294,6 +295,29 @@ public class MainActivity extends ElizaBridgeActivity {
    .build(), wifiNetwork);
   GracePower.get(this).start(this);
   ManagedCalendarReminders.reconcile(this);
+ }
+
+ private void filePickerShown(Integer request) {
+  filePickerRequest = request;
+  var bridge = getBridge();
+  var handle = bridge == null ? null : bridge.getPlugin("GracePrivateView");
+  if (handle != null && handle.getInstance() instanceof PrivateViewPlugin privacy) privacy.filePickerShown(request != null);
+ }
+
+ // spec/shared/calling.md, "A protected screen hides itself from viewers and refuses every remote tap and point"
+ @Override public void startActivityForResult(@NonNull Intent intent, int requestCode, Bundle options) {
+  boolean picker = Intent.ACTION_OPEN_DOCUMENT.equals(intent.getAction());
+  if (picker) filePickerShown(requestCode);
+  try { super.startActivityForResult(intent, requestCode, options); }
+  catch (RuntimeException failed) {
+   if (picker) filePickerShown(null);
+   throw failed;
+  }
+ }
+
+ @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+  if (filePickerRequest != null && filePickerRequest == requestCode) filePickerShown(null);
+  super.onActivityResult(requestCode, resultCode, data);
  }
 
  @Override public void onResume() {

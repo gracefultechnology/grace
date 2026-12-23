@@ -37,6 +37,8 @@ export type PrivateVerificationApp = "email" | "messages";
 export type PrivateViewKind = "vault" | "browser" | "account" | "remoteRedacted";
 export type RemoteKillTrigger = "StopSafeZonePill" | "HardwareVolumeChord1s" | "LocalVoiceStopCommand";
 export type RemoteKillSwitchEvent = { readonly trigger: RemoteKillTrigger; readonly teardownMs: number };
+export type FilePickerEvent = { readonly open: boolean };
+type PrivateViewEvents = { readonly remoteKillSwitch: RemoteKillSwitchEvent; readonly filePickerChanged: FilePickerEvent };
 
 export type PrivateViewPlugin = {
   matchingLogin?(input: { origin: string }): Promise<unknown>;
@@ -45,7 +47,7 @@ export type PrivateViewPlugin = {
   protect(input: { view: PrivateViewKind; active: boolean }): Promise<void>;
   setHostSurface?(input: { transparent: boolean }): Promise<void>;
   terminateRemoteSession?(input: { trigger: RemoteKillTrigger }): Promise<{ teardownMs: number }>;
-  addListener?(event: "remoteKillSwitch", listener: (event: RemoteKillSwitchEvent) => void): Promise<PluginListenerHandle>;
+  addListener?<Name extends keyof PrivateViewEvents>(event: Name, listener: (event: PrivateViewEvents[Name]) => void): Promise<PluginListenerHandle>;
 };
 
 export type RemoteSessionStatus = {

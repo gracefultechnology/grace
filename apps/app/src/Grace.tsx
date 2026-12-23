@@ -691,7 +691,7 @@ function WalkthroughPrepControls({
       {words !== undefined && <PageText role="status" data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="readFacts">{words}</PageText>}
       {prep.phase === "Choosing" && !prep.factsConfirmed && (
         <AnswerChips>
-          <AnswerChip data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="confirmFacts" onClick={onConfirmFacts}>{"Yes, that's right"}</AnswerChip>
+          <AnswerChip data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="confirmFacts" data-tablet-only="true" onClick={onConfirmFacts}>{"Yes, that's right"}</AnswerChip>
           <AnswerChip data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="disputeFacts" onClick={onDisputeFacts}>{"That doesn't look right"}</AnswerChip>
         </AnswerChips>
       )}
@@ -702,13 +702,13 @@ function WalkthroughPrepControls({
       )}
       {choices.length > 0 && (
         <AnswerChips>{choices.map(({ words: chosen, pay }) =>
-          <AnswerChip key={chosen} data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="choose" onClick={() => onChoosePay(pay)}>{chosen}</AnswerChip>)}</AnswerChips>
+          <AnswerChip key={chosen} data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="choose" data-tablet-only="true" onClick={() => onChoosePay(pay)}>{chosen}</AnswerChip>)}</AnswerChips>
       )}
       {offer !== undefined && <PageText role="status" data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="decideFill">{offer}</PageText>}
       {prep.phase === "Preparing" && prep.fillBy === "NotAsked" && (
         <AnswerChips>
-          <AnswerChip data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="decideFill" onClick={() => onDecideFill("GraceFills")}>Yes, fill it in</AnswerChip>
-          <AnswerChip data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="decideFill" onClick={() => onDecideFill("PersonFills")}>{"No, I'll do it"}</AnswerChip>
+          <AnswerChip data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="decideFill" data-tablet-only="true" onClick={() => onDecideFill("GraceFills")}>Yes, fill it in</AnswerChip>
+          <AnswerChip data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="decideFill" data-tablet-only="true" onClick={() => onDecideFill("PersonFills")}>{"No, I'll do it"}</AnswerChip>
         </AnswerChips>
       )}
       {billInView && (

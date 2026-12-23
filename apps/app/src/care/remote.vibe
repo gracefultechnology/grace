@@ -1,11 +1,12 @@
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
 import { type Call, type CallingService, type KillTrigger, type ScreenKind, type ScreenTarget, type SharePhase, evaluateRemoteCommand, maxKillTeardownMs, ringTimeoutSec, sealCallContext, sentBy as sharedSentBy } from "@repo/shared"
+import { screenShownOf } from "../../gen/app__handoffs.effect.vibe"
 import type { Machine as MusicMachine } from "../../gen/app__music.effect.vibe"
 import type { Machine as VideosMachine } from "../../gen/app__videos.effect.vibe"
 import { Machine as Workspaces, privateSurfaceActive, type Workspace } from "../../gen/app__workspace.effect.vibe"
 import { sentBy } from "../actors.auth.vibe"
 import { isVerifiedEnclavePayload, type EnclavePayload, type EnclaveSyncClient } from "../enclaveClient.vibe"
-import type { NativeRemoteActionInput, PrivateViewPlugin, RemoteKillSwitchEvent, RemoteSessionTerminatedEvent, ScreenCapturePlugin } from "../surfacePlugin.ts"
+import type { FilePickerEvent, NativeRemoteActionInput, PrivateViewPlugin, RemoteKillSwitchEvent, RemoteSessionTerminatedEvent, ScreenCapturePlugin } from "../surfacePlugin.ts"
 import type { LiveCall, LiveCallControl, LiveCallWanted } from "./liveCall.ts"
 import type { CarePlatformSnapshot, LiveKitConnection, RefreshCare, RunCareEffect } from "./model.vibe"
 import {
@@ -111,11 +112,8 @@ export function visibleRemotePointer(call: Call, pointer: RemotePointer | null, 
 }
 
 // spec/app/handoffs.md, "Story: Keep my private screens to myself while I share my screen"
-function screenKindOf(state: Workspace): ScreenKind {
-  if (privateSurfaceActive(state)) return "PasswordsScreen"
-  if (state.device.surface === "Documents") return "DocumentsScreen"
-  if (state.device.surface === "DeviceSettings" && state.device.settingsPage === "PeopleWhoHelpSettings") return "AccessSettings"
-  return "OrdinaryScreen"
+function screenKindOf(state: Workspace, filePickerOpen: boolean): ScreenKind {
+  return privateSurfaceActive(state) ? "PasswordsScreen" : screenShownOf(state.device, filePickerOpen)
 }
 
 effect function applyRemoteRedaction(
@@ -508,8 +506,13 @@ export effect function wireWorkspaceAndKillListeners(
 ) {
   const workspace = try Workspaces
   let mirroredScreen: ScreenKind = "OrdinaryScreen"
-  try fork.scoped Stream.runForEach(workspace.changes, effect (state) => {
-    const nextScreen = screenKindOf(state)
+  const listenPrivacy = privacy?.addListener?.bind(privacy)
+  const filePicker = listenPrivacy === undefined ? Stream.never : Stream.callback<FilePickerEvent>((queue) => acquireRelease(
+    tryPromise(() => listenPrivacy("filePickerChanged", (event) => { Queue.offerUnsafe(queue, event) })),
+    (handle) => Effect.ignore(tryPromise(() => handle.remove())),
+  ).pipe(Effect.ignore))
+  const screens = Stream.zipLatestWith(workspace.changes, Stream.concat(Stream.succeed({ open: false }), filePicker), (state, picker) => screenKindOf(state, picker.open))
+  try fork.scoped Stream.runForEach(screens, effect (nextScreen) => {
     if (nextScreen !== mirroredScreen) {
       mirroredScreen = nextScreen
       const remote = try currentRemote()
@@ -575,7 +578,6 @@ export effect function wireWorkspaceAndKillListeners(
       })
     })
   }
-  const listenPrivacy = privacy?.addListener?.bind(privacy)
   if (listenPrivacy !== undefined) {
     try fork.scoped Stream.runForEach(
       Stream.callback<RemoteKillSwitchEvent>((queue) => acquireRelease(

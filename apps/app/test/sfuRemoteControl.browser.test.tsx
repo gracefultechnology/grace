@@ -16,7 +16,7 @@ import { sentBy } from "../src/actors.auth.vibe";
 import { application } from "../src/app.vibe";
 import { createLiveCall, type LiveCallWanted } from "../src/care/liveCall.ts";
 import { CarePlatform, type RemoteHelpRequest } from "../src/carePlatform.vibe";
-import type { NativeRemoteActionInput, RemoteSessionStatus, ScreenCapturePlugin } from "../src/surfacePlugin.ts";
+import type { FilePickerEvent, NativeRemoteActionInput, PrivateViewPlugin, RemoteSessionStatus, ScreenCapturePlugin } from "../src/surfacePlugin.ts";
 import { seededCareBoundary, setTabletOnline } from "./careFixtures.ts";
 import { androidPagePluginAtItsBoundary } from "./journey.tsx";
 import { liveCallWithAnna } from "./liveCall.ts";
@@ -298,6 +298,7 @@ async function connectBothBrowserSfuPeers(
 function nativeInjection() {
   const session = { active: false };
   const actions: NativeRemoteActionInput[] = [];
+  const pauses: boolean[] = [];
   const status = (): Promise<RemoteSessionStatus> => Promise.resolve({
     active: session.active, paused: false, pauseReason: "", videoCallingEnabled: true, remoteControlEnabled: true,
     remoteAgentInstalled: true, lastTeardownMs: 0, lastKillTrigger: "",
@@ -310,9 +311,20 @@ function nativeInjection() {
       return Promise.resolve({ accepted: true, actionId: input.actionId ?? "", kind: input.kind });
     },
     getRemoteSessionStatus: status,
-    pauseForProtectedScreen: status,
+    pauseForProtectedScreen: ({ paused }) => {
+      pauses.push(paused);
+      return status();
+    },
   };
-  return { session, actions, screenCapture };
+  const picker: { changed?: (event: FilePickerEvent) => void } = {};
+  const privateView: PrivateViewPlugin = {
+    protect: () => Promise.resolve(),
+    addListener: (event, listener) => {
+      if (event === "filePickerChanged") picker.changed = listener as (event: FilePickerEvent) => void;
+      return Promise.resolve({ remove: () => Promise.resolve() });
+    },
+  };
+  return { session, actions, pauses, screenCapture, privateView, filePicker: (open: boolean) => picker.changed?.({ open }) };
 }
 
 function helperSends(companion: ReturnType<typeof connectCompanionSfuPeer>, currentEpoch: () => Promise<number>) {
@@ -630,14 +642,18 @@ describe("Real-SFU Calling & Remote Control", () => {
     expect(afterKill.remote.lastKillTeardownMs).toBeLessThan(150);
   });
 
-  // spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "A helper's tap on a button only Margaret may press shows as a point and is never dispatched"; spec/shared/calling.md, "Remote input into a password, card-number or security-code field on a website is always dropped"
-  it("Suite D: a helper in control points at Book ride and Place order and never presses them", async () => {
+  // spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "A helper's tap on a button only Margaret may press shows as a point and is never dispatched"; spec/shared/calling.md, "Remote input into a password, card-number or security-code field on a website is always dropped"; spec/app/handoffs.md, "Story: Keep my private screens to myself while I share my screen"
+  it("Suite D: a helper in control points at Book ride and Place order and never presses them, and neither sees nor taps the file picker", async () => {
     const pair = await startBrowserSfuPair("grace-browser-suite-d");
     const native = nativeInjection();
     const shop = "https://shop.example/checkout";
     const site: { focused: keyof typeof shopControls | undefined; readable: boolean } = { focused: undefined, readable: true };
     const pageRect = () => runtime.runSync(Effect.flatMap(Effect.service(PageLayers), (m) => m.get())).page;
     const website = androidPagePluginAtItsBoundary({
+      answerFileChooser: ({ open }) => {
+        if (open) native.filePicker(true);
+        return Promise.resolve();
+      },
       controlPage: () => {
         if (!site.readable) return Promise.reject(new Error("The page did not answer"));
         const { width, height } = pageRect();
@@ -656,6 +672,7 @@ describe("Real-SFU Calling & Remote Control", () => {
     });
     const runtime = ManagedRuntime.make(application(website.plugin, undefined, {
       native: false,
+      privateView: native.privateView,
       care: seededCareBoundary(undefined, {
         videoCallingEnabled: true,
         remoteControlEnabled: true,
@@ -722,6 +739,30 @@ describe("Real-SFU Calling & Remote Control", () => {
 
     site.readable = false;
     expect(await send("d-unread", { msg: { kind: "Tap" }, ...aboutPt })).toMatchObject({ status: "Rejected", error: "target_not_actionable" });
+    expect(native.actions).toHaveLength(2);
+
+    // spec/shared/calling.md, "A protected screen hides itself from viewers and refuses every remote tap and point"
+    site.readable = true;
+    const call = async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (c) => c.snapshot()))).remote;
+    website.ask("fileChooserRequested", { requestId: "d-file", acceptTypes: ["image/*"], acceptTypesComplete: true, multiple: false, capture: false });
+    const choose = page.getByRole("button", { name: "Choose a photo", exact: true });
+    await expect.element(choose).toBeVisible();
+    expect(await send("d-choose", { msg: { kind: "Tap" }, ...percentCenter(choose.element()) })).toMatchObject({ status: "Rejected", error: "target_not_actionable" });
+    expect(website.called("answerFileChooser")).toEqual([]);
+    expect(await call()).toMatchObject({ screen: "OrdinaryScreen", videoRedacted: false, controller: "anna" });
+    await press(choose);
+    await expect.poll(call).toMatchObject({ screen: "FilePickerScreen", videoRedacted: true, controller: "senior" });
+    expect(website.called("answerFileChooser")).toMatchObject([{ requestId: "d-file", open: true }]);
+    await expect.poll(() => native.pauses.at(-1)).toBe(true);
+    await expect.poll(() => companion.inbox.viewports.at(-1)?.protectedScreen).toBe(true);
+    for (const kind of ["Point", "Tap", "LongPress"]) {
+      expect(await send(`d-picker-${kind}`, { msg: { kind }, ...aboutPt })).toMatchObject({ status: "ProtectedPaused", error: "protected_screen" });
+    }
+    expect(native.actions).toHaveLength(2);
+    native.filePicker(false);
+    await expect.poll(call).toMatchObject({ screen: "OrdinaryScreen", videoRedacted: false, controller: "senior" });
+    await expect.poll(() => native.pauses.at(-1)).toBe(false);
+    expect(await send("d-after-picker", { msg: { kind: "Tap" }, ...aboutPt })).toMatchObject({ status: "Rejected" });
     expect(native.actions).toHaveLength(2);
   });
 });

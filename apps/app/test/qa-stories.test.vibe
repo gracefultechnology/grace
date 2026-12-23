@@ -2767,6 +2767,9 @@ describe("Grace story-driven QA coverage", () => {
         assert.equal(HandoffsModel.screenKindOf(homeShell), "OrdinaryScreen")
         assert.isTrue(HandoffsModel.lawPrivateAppsAreProtected(passwordsShell))
         assert.isTrue(HandoffsModel.lawPrivateAppsAreProtected(homeShell))
+        assert.equal(HandoffsModel.screenShownOf(homeShell, true), "FilePickerScreen")
+        assert.equal(HandoffsModel.screenShownOf(homeShell, false), "OrdinaryScreen")
+        assert.isTrue(HandoffsModel.lawAnOpenFilePickerIsProtected(homeShell, true))
       })
     }
   })

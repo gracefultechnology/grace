@@ -14113,6 +14113,8 @@ LAYER.dialog('website-ask', () => {
   return `<h2 class="a-h">Grace · Documents</h2><p class="a-s">This is the tablet’s own file picker.</p>${rows}<div class="a-btns"><button class="a-btn" data-ax="gx-web-cancel">Cancel</button></div>`;
 });
 
+LAYER.protect(() => clinic.asking === 'picker');
+
 LAYER.act('web-ask', (kind) => {
   clinic.asking = kind;
 });

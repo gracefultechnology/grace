@@ -813,8 +813,8 @@ it.live('Tablet ends a session whose kill switch breaches its SLA, audits it, an
   const slowPrivacy: PrivateViewPlugin = {
     protect: () => Promise.resolve(),
     terminateRemoteSession: () => Promise.resolve({ teardownMs: 280 }),
-    addListener: (_event, listener) => {
-      Deferred.doneUnsafe(listenerReady, Effect.succeed(listener))
+    addListener: (event, listener) => {
+      if (event === "remoteKillSwitch") Deferred.doneUnsafe(listenerReady, Effect.succeed(listener as (event: RemoteKillSwitchEvent) => void))
       return Promise.resolve({ remove: () => Promise.resolve() })
     },
   }

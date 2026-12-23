@@ -31,7 +31,7 @@ async function pressHardwareBack() {
 function fakePrivateView() {
   const protections: { view: PrivateViewKind; active: boolean }[] = [];
   const terminations: RemoteKillTrigger[] = [];
-  let killListener: ((event: RemoteKillSwitchEvent) => void) | undefined;
+  const listeners = new Map<string, (event: never) => void>();
   const plugin: PrivateViewPlugin = {
     protect: (input) => {
       protections.push(input);
@@ -41,11 +41,11 @@ function fakePrivateView() {
       terminations.push(trigger);
       return Promise.resolve({ teardownMs: 12 });
     },
-    addListener: (_event, listener) => {
-      killListener = listener;
+    addListener: (event, listener) => {
+      listeners.set(event, listener);
       return Promise.resolve({
         remove: () => {
-          killListener = undefined;
+          listeners.delete(event);
           return Promise.resolve();
         },
       });
@@ -56,6 +56,7 @@ function fakePrivateView() {
     protections,
     terminations,
     fireHardwareKill: () => act(() => {
+      const killListener = listeners.get("remoteKillSwitch") as ((event: RemoteKillSwitchEvent) => void) | undefined;
       killListener?.({ trigger: "HardwareVolumeChord1s", teardownMs: 18 });
       return Promise.resolve();
     }),

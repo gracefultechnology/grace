@@ -338,7 +338,7 @@ public final class GraceScreenCapturePlugin extends Plugin {
  }
 
  @PluginMethod public void pauseForProtectedScreen(PluginCall call) {
-  boolean paused = !Boolean.FALSE.equals(call.getBoolean("paused", true));
+  boolean paused = !Boolean.FALSE.equals(call.getBoolean("paused", true)) || isProtectedScreenActive();
   String reason = call.getString("reason", "ProtectedSurface");
   setProtectedScreenPaused(paused, reason);
   call.resolve(buildStatusSnapshot());
