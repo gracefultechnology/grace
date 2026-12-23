@@ -1813,7 +1813,7 @@ it.effect(
               entry.method === "GET" && entry.path.endsWith("/concierge/bill-pay")), true)
             assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.some((entry) =>
               entry.method === "GET" && entry.path.endsWith("/companion/notifications")), true)
-            assert.strictEqual(declaredRoutes.size, 62)
+            assert.strictEqual(declaredRoutes.size, 66)
             assert.deepStrictEqual(missingRoutes, [])
           })
         }
