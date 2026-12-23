@@ -585,6 +585,47 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         }, category)
       }
 
+      // spec/shared/calling.md, "Story: Call someone from the tablet"
+      const callStore = try Store
+      const calling = (account: string, body?: unknown, env = fullEnv) => effect {
+        const res = try invokeRoute({
+          method: body === undefined ? "GET" : "POST", path: "/api/product/enclave/calling", account, env,
+          ...(body === undefined ? {} : { body, headers: { "x-grace-system-secret": systemSecret } }),
+        })
+        const state = res.body.state as { readonly phase: string; readonly endReason: string; readonly missedFrom: string } | undefined
+        return [res.status, state?.phase, state?.endReason, state?.missedFrom]
+      }
+      const ringLonger = (seconds: number) => callStore.transaction(effect (tx) => {
+        try tx.query("UPDATE grace_calling_sessions SET updated_at = updated_at - make_interval(secs => $1)", [seconds])
+      })
+      const susanRings = { event: { type: "ringFromPhone", who: "primary", wantsScreen: false, privateContext: "" } }
+      const beforeMissed = egressServer.requests.length
+      const missedPushes = () => egressServer.requests.slice(beforeMissed).filter((r) => r.body.includes("missed_call")).map((r) => r.url)
+      try ringLonger(40)
+      try expectDeep(try calling("acc_p7_senior", { action: "sfuJoined", who: "senior" }), [200, "Ringing", "NotEnded", ""])
+      try expectDeep([(try calling("acc_p7_senior"))[1], (try calling("acc_p7_primary", susanRings))[0]], ["Ringing", 403], "40 seconds in, it still rings")
+      try ringLonger(21)
+      try expectDeep(try calling("acc_p7_senior"), [200, "Ended", "Missed", ""], "nobody answered for a minute")
+      try expectDeep((try calling("acc_p7_senior"))[1], "Ended")
+      try expectDeep(missedPushes(), ["/3/device/apns-tok-3"], "only the person she called hears it, once")
+      try expectDeep((try calling("acc_p7_primary", susanRings)).slice(0, 2), [200, "Ringing"], "the next call goes through")
+      try ringLonger(61)
+      try expectDeep((try calling("acc_p7_primary", susanRings)).slice(0, 2), [200, "Ringing"], "a new call ends the old one first")
+      const clockDb = createStoreEnclaveDbClient(callStore)
+      while (try checkDueReminder(clockDb, fullEnv)) {}
+      try expectDeep((try calling("acc_p7_senior"))[1], "Ringing", "the clock leaves a young ring alone")
+      try ringLonger(61)
+      try TestClock.adjust("1 minute")
+      try expectDeep(try checkDueReminder(clockDb, fullEnv), true)
+      const settled = try callStore.transaction(effect (tx) => {
+        return try tx.query("SELECT state_json->>'phase' AS phase, state_json->>'missedFrom' AS missed FROM grace_calling_sessions")
+      })
+      try expectDeep(settled, [{ phase: "Ended", missed: "primary" }], "it ends with no screen open")
+      try expectDeep(missedPushes().length, 1, "a call to her sends no missed alert to the family")
+      const placeAgain = { event: { type: "placeCall", callee: "primary", wantsScreen: false, privateContext: "" } }
+      try expectDeep((try calling("acc_p7_senior", placeAgain, { ...fullEnv, LIVEKIT_BAA_URL: "http://127.0.0.1:1" })).slice(0, 2), [503, "Ended"])
+      try expectDeep((try calling("acc_p7_senior"))[1], "Ended", "a call that could not start is not left ringing")
+
       // spec/shared/careCircle.md, "Role permissions exclude revoked members, restrict passwords strictly to senior and Admin, and bar the concierge from documents, passwords or spend control"
       const alertAfterRemoval = effect () => {
         const before = egressServer.requests.length

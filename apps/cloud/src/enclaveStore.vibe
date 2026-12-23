@@ -1938,9 +1938,19 @@ export effect function loadCallingState(db: EnclaveDbQueryable, householdId: str
 export effect function persistCallingState(db: EnclaveDbQueryable, householdId: string, state: Call) {
   try dbQuery(
     db,
-    "INSERT INTO grace_calling_sessions (household_id, state_json, updated_at) VALUES ($1, $2::jsonb, NOW()) ON CONFLICT (household_id) DO UPDATE SET state_json = EXCLUDED.state_json, updated_at = NOW()",
+    "INSERT INTO grace_calling_sessions (household_id, state_json, updated_at) VALUES ($1, $2::jsonb, NOW()) ON CONFLICT (household_id) DO UPDATE SET state_json = EXCLUDED.state_json, updated_at = CASE WHEN EXCLUDED.state_json->>'phase' = 'Ringing' AND grace_calling_sessions.state_json->>'phase' = 'Ringing' AND EXCLUDED.state_json->'callId' = grace_calling_sessions.state_json->'callId' AND EXCLUDED.state_json->'ringSec' = grace_calling_sessions.state_json->'ringSec' THEN grace_calling_sessions.updated_at ELSE NOW() END",
     [householdId, JSON.stringify(state)],
   )
+}
+
+// spec/shared/calling.md, "An unanswered ring ends as missed after 60 seconds, and Grace says she let them know only once the push is confirmed"
+export effect function loadRingSeconds(db: EnclaveDbQueryable, householdId: string) {
+  const row = (try dbQuery(
+    db,
+    "SELECT FLOOR(EXTRACT(EPOCH FROM clock_timestamp() - updated_at))::int AS seconds FROM grace_calling_sessions WHERE household_id = $1 LIMIT 1",
+    [householdId],
+  )).rows[0]
+  return row === undefined ? 0 : readInt(row, "seconds", 0)
 }
 
 export type ConciergeVerticalName = "rides" | "grocery" | "medications" | "bill-pay" | "home-services" | "human-desk"
@@ -2245,6 +2255,15 @@ export effect function scheduleReminderWake(tx: EnclaveDbQueryable, householdId:
       [householdId, wakeAtMs],
     )
   }
+}
+
+export effect function wakeNoLaterThan(tx: EnclaveDbQueryable, householdId: string, wakeAtMs: number) {
+  try dbQuery(tx, "INSERT INTO grace_reminders_state (household_id) VALUES ($1) ON CONFLICT (household_id) DO NOTHING", [householdId])
+  try dbQueryAsEnclaveSystem(
+    tx,
+    "INSERT INTO grace_reminder_wakes (household_id, wake_at_ms) VALUES ($1, $2) ON CONFLICT (household_id) DO UPDATE SET wake_at_ms = LEAST(grace_reminder_wakes.wake_at_ms, EXCLUDED.wake_at_ms)",
+    [householdId, wakeAtMs],
+  )
 }
 
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
