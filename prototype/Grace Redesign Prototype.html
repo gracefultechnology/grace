@@ -17211,6 +17211,7 @@ function draftForEvent(event) {
 function settleTimes(trip) {
   const soonest = nowMinutes() + 6;
   if (!trip.now && sameD(trip.day, D0) && trip.pickup < soonest) Object.assign(trip, { now: true, pickup: soonest });
+  trip.homeAt = Math.max(trip.homeAt, Math.ceil((arriveAt(trip) + 30) / 15) * 15);
   return trip;
 }
 
@@ -18212,6 +18213,7 @@ LAYER.act('rides-when', (key) => {
   draft.now = key === 'now';
   draft.day = key === 'tomorrow' ? addD(D0, 1) : D0;
   draft.pickup = key === 'now' ? nowMinutes() + 6 : key === 'later' ? roundTo(nowMinutes() + 60, 15) : 600;
+  settleTimes(draft);
   draft.quote = null;
   startQuote();
 });
@@ -18221,12 +18223,14 @@ LAYER.act('rides-shift', (step) => {
   const earliest = sameD(draft.day, D0) ? nowMinutes() + 15 : 6 * 60;
   const wasLate = draft.eventId && lateBy(draft) >= 0;
   draft.pickup = Math.max(earliest, Math.min(21 * 60, draft.pickup + Number(step)));
+  settleTimes(draft);
   if (draft.eventId && lateBy(draft) >= 0 !== wasLate) LAYER.grace(getThereWords(draft));
 });
 LAYER.act('rides-homeset', (key) => {
   const draft = rides.draft;
   if (!draft) return;
   draft.home = key;
+  settleTimes(draft);
   draft.quote = null;
   startQuote();
 });

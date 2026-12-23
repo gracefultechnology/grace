@@ -331,3 +331,22 @@ test("A ride never starts in the past, and says when she would get there late", 
     await app.getByText("Your car comes at 9:51 am.").waitFor();
   });
 }, 120_000);
+
+// spec/concierge/ridePlanning.md, "Story: The ride home"
+test("The ride home is always after she gets there", async () => {
+  await inPrototype({ ...morning, fixedTimeUtc: "2026-12-15T11:00:00Z" }, async (page) => {
+    const app = page.locator("#apg");
+    await openApp(page, "rides");
+    await tap(page, "Riverside Library");
+    await tap(page, "Pickup, Now. Change");
+    await tapInBox(page, "Tomorrow");
+    for (let quarter = 0; quarter < 20; quarter++) await tapInBox(page, "Pickup 15 minutes later");
+    await tapInBox(page, "Use this time");
+    await tap(page, "Ride home, No ride home. Change");
+    await tapInBox(page, "At 4 pm");
+    await tapInBox(page, "Use this time");
+    await tap(page, "Book ride");
+    await app.getByRole("heading", { name: "Your rides are booked" }).waitFor();
+    expect(await app.innerText()).toMatch(/Pickup\s+Wednesday 3 pm\s+Get there\s+3:16 pm\s+Ride home\s+4 pm/);
+  });
+}, 120_000);
