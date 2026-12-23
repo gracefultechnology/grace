@@ -5,7 +5,7 @@ import { expect, inject, it, onTestFinished } from "vitest";
 import { commands, page, userEvent } from "vitest/browser";
 import { loadWaitSeconds } from "../gen/app__browser.ts";
 import { Machine as PageLayers } from "../gen/app__surface.effect.vibe";
-import { Machine as Setup } from "../gen/app__setup.effect.vibe";
+import { Machine as Setup, planNotRead } from "../gen/app__setup.effect.vibe";
 import { Machine as WebsiteRequests } from "../gen/app__websiteRequests.effect.vibe";
 import type { FilesPort } from "../src/filesPlugin.ts";
 import { client, script, signIn } from "./cloud.vibe";
@@ -433,7 +433,7 @@ it("A paper her library kept is said to be in Documents even when the account ch
   await signInToGrace(runtime);
   await openPortal(device, workspace);
   kept.committed = () => runtime.runPromise(Effect.flatMap(Setup, (setup) => setup.send({ type: "reportGraceService",
-    report: { tag: "GraceSignedIn", accountId: "someone-else", email: "someone.else@example.com", plan: "PlanUnknown" }, link: { tag: "GoogleLinkUnknown" } })));
+    report: { tag: "GraceSignedIn", accountId: "someone-else", email: "someone.else@example.com", plan: planNotRead }, link: { tag: "GoogleLinkUnknown" } })));
   device.ask("downloadRequested", { requestId: "dl-1", fileName: statement.name });
   await userEvent.click(page.getByRole("alertdialog").getByRole("button", { name: "Save", exact: true }));
   await expect.poll(() => device.called("saveDownload").length).toBe(1);
