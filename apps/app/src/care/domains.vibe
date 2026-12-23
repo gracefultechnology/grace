@@ -1,6 +1,7 @@
 // spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/homeServices.md, "Story: Find and hire help"
 import {
   conciergeSentBy,
+  decodeHomeServicesState,
   decodeRidesState,
   homeLegNeeded,
   phoneOf,
@@ -22,6 +23,7 @@ import {
   type PlaceCandidate,
   decodeMedicationsState,
   type RidePlanningService,
+  type Services,
 } from "@repo/concierge"
 import {
   type ActorRole,
@@ -1034,6 +1036,12 @@ function medicineHandlers(
   }
 }
 
+export effect function adoptHomeServices(homeServices: HomeServicesService.Shape, enclaveServices: Services) {
+  const local = try homeServices.state()
+  const record = { ...enclaveServices, homeAddress: local.homeAddress, openProblems: local.openProblems }
+  if (!Equal.equals(record, local)) try homeServices.adoptRecord(record)
+}
+
 function medAndHomeServiceHandlers(
   circle: CareCircleService.Shape,
   medications: TabletMedications,
@@ -1043,6 +1051,12 @@ function medAndHomeServiceHandlers(
   dispatchContext: ConciergeDispatchContext,
   run: RunCareEffect,
 ) {
+  effect function changeServices(change: Record<string, unknown>, local: () => unknown!unknown) {
+    const reply = enclave.configured ? try enclave.postConcierge("home-services", change) : undefined
+    const kept = decodeHomeServicesState(reply?.state) catch () => undefined
+    if (kept === undefined) try local()
+    else try adoptHomeServices(homeServices, kept)
+  }
   return {
     ...medicineHandlers(medications, householdIdRef, enclave, run),
     setUpHomeServices: (homeAddress: string) => run(effect () => {
@@ -1151,19 +1165,11 @@ function medAndHomeServiceHandlers(
         by: conciergeSentBy("ConciergeAgent"),
       })
     }, "Couldn’t record service quote"),
-    hireHomeService: (jobId: string, proId: string, askCaregiver: boolean) => run(effect () => {
-      if (askCaregiver) {
-        try homeServices.requestHireCoSign(jobId, proId, conciergeSentBy("SeniorOwner"))
-        if (enclave.configured) {
-          try enclave.postConcierge("home-services", { action: "requestHireCoSign", jobId, proId })
-        }
-      } else {
-        try homeServices.releaseAddressAndDispatch(jobId, proId, conciergeSentBy("SeniorOwner"))
-        if (enclave.configured) {
-          try enclave.postConcierge("home-services", { action: "releaseAddressAndDispatch", jobId, proId })
-        }
-      }
-    }, "Couldn’t hire that service"),
+    // spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Story: Visit day"
+    hireHomeService: (jobId: string, proId: string, askCaregiver: boolean) => run(() => askCaregiver
+      ? changeServices({ action: "requestHireCoSign", jobId, proId }, () => homeServices.requestHireCoSign(jobId, proId, conciergeSentBy("SeniorOwner")))
+      : changeServices({ action: "releaseAddressAndDispatch", jobId, proId }, () => homeServices.releaseAddressAndDispatch(jobId, proId, conciergeSentBy("SeniorOwner"))),
+    "Couldn’t hire that service"),
     observeServiceBooked: (jobId: string, evidenceRef: string) => run(effect () => {
       try homeServices.recordBookingResult({
         jobId,
@@ -1173,31 +1179,19 @@ function medAndHomeServiceHandlers(
         newSlot: 0,
       })
     }, "Couldn’t record service booking"),
-    markHomeServiceArrived: (jobId: string) => run(effect () => {
-      try homeServices.markArrived(jobId, conciergeSentBy("SeniorOwner"))
-      if (enclave.configured) {
-        try enclave.postConcierge("home-services", { action: "markArrived", jobId })
-      }
-    }, "Couldn’t mark that visit as arrived"),
-    reportHomeServiceNoShow: (jobId: string) => run(effect () => {
-      try homeServices.reportNoShow(jobId, conciergeSentBy("SeniorOwner"))
-      if (enclave.configured) {
-        try enclave.postConcierge("home-services", { action: "reportNoShow", jobId })
-      }
-    }, "Couldn’t report a missed visit"),
-    completeHomeService: (jobId: string) => run(effect () => {
+    markHomeServiceArrived: (jobId: string) => run(
+      () => changeServices({ action: "markArrived", jobId }, () => homeServices.markArrived(jobId, conciergeSentBy("SeniorOwner"))),
+      "Couldn’t mark that visit as arrived"),
+    reportHomeServiceNoShow: (jobId: string) => run(
+      () => changeServices({ action: "reportNoShow", jobId }, () => homeServices.reportNoShow(jobId, conciergeSentBy("SeniorOwner"))),
+      "Couldn’t report a missed visit"),
+    completeHomeService: (jobId: string) => run(() => changeServices({ action: "completeService", jobId, invoiceRef: "" }, effect () => {
       homeServices.markArrived(jobId, conciergeSentBy("SeniorOwner")) catch () => undefined
       try homeServices.completeService(jobId, "", conciergeSentBy("SeniorOwner"))
-      if (enclave.configured) {
-        try enclave.postConcierge("home-services", { action: "completeService", jobId, invoiceRef: "" })
-      }
-    }, "Couldn’t mark that visit complete"),
-    cancelHomeService: (jobId: string) => run(effect () => {
-      try homeServices.cancelService(jobId, conciergeSentBy("SeniorOwner"))
-      if (enclave.configured) {
-        try enclave.postConcierge("home-services", { action: "cancelService", jobId })
-      }
-    }, "Couldn’t cancel that service"),
+    }), "Couldn’t mark that visit complete"),
+    cancelHomeService: (jobId: string) => run(
+      () => changeServices({ action: "cancelService", jobId }, () => homeServices.cancelService(jobId, conciergeSentBy("SeniorOwner"))),
+      "Couldn’t cancel that service"),
     primaryHelperLabel: () => effect { return primaryHelperNameOf(try circle.state()) },
   }
 }

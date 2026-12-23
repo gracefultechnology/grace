@@ -87,7 +87,7 @@ import type { ReminderPlugin } from "./accountPlugin.ts"
 import type { ReminderRecords } from "./preferencesPlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 import { companionSchedule, type CompanionCalendarEvent } from "./care/companionCalendar.ts"
-import { circleHandlers, conciergeHandlers, mediaHandlers, memoryHandlers, noSusanAlertPosts, parseCircleMemberEntry, syncSavedStations, type StationStore } from "./care/domains.vibe"
+import { adoptHomeServices, circleHandlers, conciergeHandlers, mediaHandlers, memoryHandlers, noSusanAlertPosts, parseCircleMemberEntry, syncSavedStations, type StationStore } from "./care/domains.vibe"
 import { createLiveCall, type LiveCall, type LiveCallControl } from "./care/liveCall.ts"
 import { builtInStationStreams } from "./care/stations.ts"
 import {
@@ -661,11 +661,7 @@ effect function hydrateConciergeVerticals(input: {
     const enclaveServices = homePayload === undefined || !isObject(homePayload.state)
       ? undefined
       : try hydrateRead("home-services", decodeHomeServicesState(homePayload.state))
-    if (enclaveServices !== undefined) try unlessActed(actionsBefore, effect () => {
-      const local = try homeServices.state()
-      const record = { ...enclaveServices, homeAddress: local.homeAddress, openProblems: local.openProblems }
-      if (!Equal.equals(record, local)) try homeServices.adoptRecord(record)
-    })
+    if (enclaveServices !== undefined) try unlessActed(actionsBefore, () => adoptHomeServices(homeServices, enclaveServices))
   }
 
   if (isCurrent() && requestAllowed("/api/product/enclave/concierge/medications")) {

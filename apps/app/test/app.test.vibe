@@ -1,5 +1,5 @@
 // spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/emailItem.md, "Story: Find and open the email I intend"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"; spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendar.md, "Story: Add and correct an appointment or bill reminder"; spec/app/email.md, "A scam warning needs current evidence and holds that message's links"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"; spec/kinds/nativeBridge.md, "Every native call targets one of Grace's 17 registered Capacitor plugins"
-import { homeServicesInitial, ridePlanningInitial, type Ride } from "@repo/concierge"
+import { homeServicesInitial, ridePlanningInitial, type Ride, type Services } from "@repo/concierge"
 import { alertLine, alertOf, initialCareCircle, managedCountdownSec, type AlertConcern, type AlertLine, type Call, type CareCircle, type Delivery, type LiveKitSessionState } from "@repo/shared"
 import { sentBy } from "../src/actors.auth.vibe"
 import { assert, it } from "@effect/vitest"
@@ -1367,6 +1367,58 @@ it.live('Spending limits change only once the household has them, a refused save
         deliveriesOnly: deliveriesSaved,
         both: { ...deliveriesSaved, services: 9000, asks: [wanted.askEveryTime, wanted.askEveryTime], notice: null },
         told: ["grocery", "grocery", "home-services", "grocery", "home-services"],
+      }))
+    }
+  }, Effect.promise(() => server.close()))
+})
+
+const electricianJob = {
+  id: "job-electrician-1", category: "Electrician", summary: "Hall light flickers", phase: "PricesReady", legwork: "GraceCalls", urgent: false,
+  trustedChecked: true, searchedPlaces: false, pickedPro: "", pickedSlot: 0, pickedRevision: 0, pickedPriceCents: 0, coSignNeeded: false,
+  coSignedBy: "NoTap", coSignedPro: "", coSignedRevision: 0, caregiverDeclined: false, tappedBy: "NoTap", hireTaps: 0, addressReleased: false,
+  bookedEvidence: "", completedBy: "NoTap", invoiceRef: "", cancelling: false,
+} satisfies Services["jobs"][number]
+const householdServices = {
+  ...homeServicesInitial, setUp: true, serviceCapCents: 20000, homeAddress: "",
+  trustedPros: ["Bright Electric", "Mike's Plumbing"],
+  proPhones: [{ proId: "Bright Electric", phone: "+15135550111" }, { proId: "Mike's Plumbing", phone: "+15135550112" }],
+} satisfies Omit<Services, "homeAddress"> & { readonly homeAddress: string }
+
+it.live('Hiring or cancelling a service counts only once the household has it: a try that fails leaves the visit where it was, says so, and can be made again (spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Story: Visit day")', () => effect {
+  let reachable = false
+  const told: string[] = []
+  const priced = {
+    ...householdServices, jobs: [electricianJob],
+    asks: [{
+      jobId: electricianJob.id, proId: "Bright Electric", businessName: "Bright Electric", source: "TrustedPro", status: "Priced",
+      priceKind: "FixedPrice", priceCents: 14500, priceHiCents: 14500, slot: 600, revision: 1, evidenceRef: "transcript-1",
+    }],
+  }
+  const server = try tryPromise(() => startLoopbackEnclave((entry) => {
+    if (entry.url !== "/api/product/enclave/concierge/home-services") return undefined
+    if (entry.method === "GET") return { payload: { householdId: 1, vertical: "home-services", state: priced } }
+    told.push(entry.body)
+    return reachable ? { payload: { ok: true, householdId: 1 } } : { status: 503, payload: { error: "enclave_unavailable" } }
+  }))
+  const enclave = createEnclaveClient(server.origin, "test-enclave-token")
+  try Effect.ensuring(effect {
+    provide Layer.provide(carePlatform(undefined, { enclave, pollIntervalMs: 0 }), workspacesMachine()) {
+      const care = try CarePlatform
+      try Stream.runHead(Stream.filter(care.changes, (s) => s.services.jobs.length > 0))
+      const visit = ({ services, lastNotice }: CarePlatformSnapshot) => ({ phase: services.jobs[0]?.phase, notice: lastNotice })
+      const hired = visit(try care.hireHomeService(electricianJob.id, "Bright Electric", false))
+      const kept = visit(try care.cancelHomeService(electricianJob.id))
+      reachable = true
+      const cancelled = visit(try care.cancelHomeService(electricianJob.id))
+      try Effect.try(() => assert.deepStrictEqual({ hired, kept, cancelled, told: told.map((body): unknown => JSON.parse(body)) }, {
+        hired: { phase: "PricesReady", notice: "Couldn’t hire that service" },
+        kept: { phase: "PricesReady", notice: "Couldn’t cancel that service" },
+        cancelled: { phase: "Cancelled", notice: null },
+        told: [
+          { action: "releaseAddressAndDispatch", jobId: electricianJob.id, proId: "Bright Electric" },
+          { action: "cancelService", jobId: electricianJob.id },
+          { action: "cancelService", jobId: electricianJob.id },
+        ],
       }))
     }
   }, Effect.promise(() => server.close()))
