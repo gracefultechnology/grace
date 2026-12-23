@@ -504,14 +504,19 @@
       "service": "microsoft",
       "kind": "http",
       "provider": "vibestack-custom",
-      "baseUrlEnv": "",
+      "baseUrlEnv": "MAIL_PROVIDERS_BASE_URL",
       "docsUrl": "https://learn.microsoft.com/en-us/graph/api/overview",
       "files": [
-        "apps/app/test/microsoftMailbox.ts"
+        "apps/app/test/microsoftMailbox.ts",
+        "emulators/calendar.ts",
+        "emulators/index.ts",
+        "emulators/mail-providers.ts",
+        "emulators/seed-data.ts",
+        "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "94fdd3530286dfbb51ec14375ed608f191827082eee85877a0de9ced5593e97c",
-      "notes": "Stateful Microsoft Graph mailbox and calendar that stands in for the tablet's native mail bridge in tests, so no base URL points at it: folders, search, drafts, sends, attachments, repeating events, lost answers and throttling."
+      "contractHash": "894a9141168978bee8f3e8873dd093a5ce26eb352ea62dfa57b497a734360709",
+      "notes": "Microsoft Graph alias: the mail providers emulator lists messages and events at /v1.0/me. The tablet's own Outlook connection makes its requests in native code, and its tests put the stateful mailbox and calendar of microsoftMailbox.ts in place of that bridge."
     },
     {
       "service": "nih",
