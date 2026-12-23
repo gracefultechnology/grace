@@ -10,7 +10,7 @@ import { Machine as Setup, machine as setup, orderOf, showsSetUp } from "../gen/
 import { machine as localPiiMachine } from "../gen/app__localPii.effect.vibe"
 import { machine as updatesMachine } from "../gen/app__updates.effect.vibe"
 import { applyDeviceChoices, persistPreferences, preferenceWorkspace } from "./preferences.vibe"
-import { guidedTaskRecords, preferenceDevice, preferenceRecords, type GuidedTaskRecords, type PreferenceDevice, type PreferenceRecords } from "./preferencesPlugin.ts"
+import { guidedTaskRecords, preferenceDevice, preferenceRecords, reminderRecords, type GuidedTaskRecords, type PreferenceDevice, type PreferenceRecords, type ReminderRecords } from "./preferencesPlugin.ts"
 import { graceAccount } from "./graceAccount.vibe"
 import { householdEnclave, resolveTabletEnclaveOrigin } from "./enclaveClient.vibe"
 import { fileLibrary } from "./fileLibrary.vibe"
@@ -161,7 +161,7 @@ const services = (cloud: CloudLink | undefined) => cloud === undefined
   ? Layer.mergeAll(signIns, calendars(false))
   : Layer.provide(Layer.mergeAll(reading(() => webView.hidden()), signIns, mailing, Layer.provideMerge(calendarFeeds, calendars(true))), linked(cloud))
 
-type TabletPlatform = { native: boolean; onboarding?: boolean; cloud?: CloudLink; enclaveOrigin?: string; wake?: WakePort; account?: AccountBridge; agent?: EmbeddedAgent; localPii?: LocalPiiPort; files?: FilesPort; preferences?: PreferenceRecords; display?: PreferenceDevice; reminders?: ReminderPlugin; vault?: PasswordVault; backup?: PasswordBackupPlugin; privateView?: PrivateViewPlugin; care?: CareBoundary; updater?: GraceUpdaterPlugin }
+type TabletPlatform = { native: boolean; onboarding?: boolean; cloud?: CloudLink; enclaveOrigin?: string; wake?: WakePort; account?: AccountBridge; agent?: EmbeddedAgent; localPii?: LocalPiiPort; files?: FilesPort; preferences?: PreferenceRecords; waitingReminders?: ReminderRecords; display?: PreferenceDevice; reminders?: ReminderPlugin; vault?: PasswordVault; backup?: PasswordBackupPlugin; privateView?: PrivateViewPlugin; care?: CareBoundary; updater?: GraceUpdaterPlugin }
 
 export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin, host: (TabletPlatform | CloudLink) & { guideDecision?: GuideDecision; guidedTasks?: GuidedTaskRecords } = { native: false }, vault?: PasswordVault, backup?: PasswordBackupPlugin) {
   const platform = "native" in host ? host : { native: false }
@@ -187,7 +187,7 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
     recoverable,
   )
   const walked = Layer.provideMerge(pageCues, Layer.provideMerge(Layer.provide(walkthrough, tabletStorage), enclaved))
-  const cared = Layer.provideMerge(Layer.provide(carePlatform(platform.privateView ?? privateViewPlugin, platform.care, activeReminders), tabletStorage), walked)
+  const cared = Layer.provideMerge(Layer.provide(carePlatform(platform.privateView ?? privateViewPlugin, platform.care, activeReminders, platform.native ? platform.waitingReminders ?? reminderRecords : undefined), tabletStorage), walked)
   const noticed = Layer.provideMerge(Layer.provide(notices(wifi, activeReminders), tabletStorage), cared)
   const deviceAccount = platform.native || platform.account !== undefined
   const shell = Layer.provideMerge(Layer.mergeAll(pageHost, started(platform.onboarding === true), persistPreferences(records), connectivity(wifi), keyboard(plugin), services(cloud), browserGuide(platform.native, host.guideDecision), graceAccount(deviceAccount, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup, platform.display ?? preferenceDevice, platform.native ? platform.privateView : undefined)), noticed)

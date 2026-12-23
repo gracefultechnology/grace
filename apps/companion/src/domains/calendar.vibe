@@ -1,6 +1,6 @@
 // spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment"; spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"
 import type { Accepted } from "../../gen/_machine.ts"
-import { laterFor, maxSnoozes, type GettingThere, type Recurrence } from "../../gen/app__calendar.effect.vibe"
+import { laterFor, maxSnoozes, mayChooseTellFamily, type GettingThere, type Recurrence } from "../../gen/app__calendar.effect.vibe"
 import {
   canCreateReminder,
   canCreateSharedEvent,
@@ -273,6 +273,7 @@ export function installReminders(
   store.update((meta) => ({
     ...meta,
     reminders,
+    familyAlerts: snapshot.familyAlerts ?? "AlertsUnknown",
     ...(snapshot.revision !== undefined ? { remindersRevision: snapshot.revision } : {}),
     ...(snapshot.tabletDay !== undefined
       ? { reminderDay: snapshot.tabletDay }
@@ -291,6 +292,11 @@ effect function persistReminder(
   const saved = try enclave.syncReminders({ ...payload, ...(expectedRevision !== undefined ? { expectedRevision } : {}) })
   if (saved !== undefined) try sync(() => installReminders(store, saved))
   return saved?.enclaveAck
+}
+
+// spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"
+function tellsFamily(store: ReactiveStore<CompanionCalendarMeta>, wanted: boolean | undefined, telling: boolean) {
+  return wanted === true && mayChooseTellFamily(store.get().familyAlerts, telling)
 }
 
 export function makeCalendarActions(
@@ -343,7 +349,7 @@ export function makeCalendarActions(
         const days = [...normalizeDays(repeats, input.days)]
         const notes = input.notes?.trim() ?? ""
         const photoRef = input.photoRef?.trim() ?? ""
-        const tellFamily = input.tellFamily === true
+        const tellFamily = try sync(() => tellsFamily(calendarMetaStore, input.tellFamily, false))
         const remId = `rem-${newId()}`
         const reminder: CompanionReminder = {
           id: remId,
@@ -429,7 +435,7 @@ export function makeCalendarActions(
     },
     effect createReminder(input: ReminderDraftInput) {
       const by = try actorFor(sessionSvc, "calendar", REMINDER_ROLES)
-      const fields = try parseReminderInput(input)
+      const fields = try parseReminderInput(input, try sync(() => tellsFamily(calendarMetaStore, input.tellFamily, false)))
       const graceTells = input.graceTells === true
       const whenMin = parseClockMinute(fields.time)
       const remId = `rem-${newId()}`
@@ -478,8 +484,7 @@ effect function parseReminderInput(input: {
   readonly days?: readonly number[]
   readonly notes?: string
   readonly photoRef?: string
-  readonly tellFamily?: boolean
-}) {
+}, tellFamily: boolean) {
   const title = input.title.trim()
   try ensureAllowed(title !== "", "Enter a title for the reminder.")
   const repeats = normalizeReminderRepeat(input.repeats)
@@ -491,7 +496,7 @@ effect function parseReminderInput(input: {
     days,
     notes: input.notes?.trim() ?? "",
     photoRef: input.photoRef?.trim() ?? "",
-    tellFamily: input.tellFamily === true,
+    tellFamily,
     time: input.time.trim() || "09:00",
   }
 }
@@ -534,8 +539,9 @@ function makeReminderLifecycleActions(
 
   return {
     effect editReminder(input: EditReminderInput) {
-      const fields = try parseReminderInput(input)
       const { by, current, isActive, original: existing, today } = try locateReminder(input.id, true)
+      const telling = existing ? existing.tellFamily : isActive && current.tellFamily
+      const fields = try parseReminderInput(input, try sync(() => tellsFamily(calendarMetaStore, input.tellFamily, telling)))
       const startDate = input.startDate?.trim() || existing?.startDate || today
       const sameSchedule = existing !== undefined && existing.time === fields.time && existing.repeats === fields.repeats &&
         existing.days.join() === fields.days.join() && (existing.startDate ?? today) === startDate

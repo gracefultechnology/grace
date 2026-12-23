@@ -1,4 +1,4 @@
-// spec/app/preferences.md, "Restart restores confirmed preferences and invalidates pending acknowledgements"; spec/app/workspace.md, "An authenticated restart restores the reviewed plan paused at its next outcome"; spec/app/network.md, "Wi-Fi sign-in opens in Grace's browser"; spec/app/network.md, "Only the current OS result can complete or challenge the join"
+// spec/app/preferences.md, "Restart restores confirmed preferences and invalidates pending acknowledgements"; spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"; spec/app/workspace.md, "An authenticated restart restores the reviewed plan paused at its next outcome"; spec/app/network.md, "Wi-Fi sign-in opens in Grace's browser"; spec/app/network.md, "Only the current OS result can complete or challenge the join"
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import type { JoinableWiFiSecurity } from "@elizaos/os-bridges";
 
@@ -8,9 +8,16 @@ export interface PreferenceRecords {
 }
 
 const records = Capacitor.isPluginAvailable("GraceRecords")
-  ? registerPlugin<PreferenceRecords & GuidedTaskRecords>("GraceRecords") : undefined;
+  ? registerPlugin<PreferenceRecords & ReminderRecords & GuidedTaskRecords>("GraceRecords") : undefined;
 
 export const preferenceRecords: PreferenceRecords | undefined = records;
+
+export interface ReminderRecords {
+  read(input: { name: "reminders" }): Promise<unknown>;
+  write(input: { name: "reminders"; revision: number; value: string }): Promise<unknown>;
+}
+
+export const reminderRecords: ReminderRecords | undefined = records;
 
 export type GuidedRecordName = `guided-task-${string}`;
 

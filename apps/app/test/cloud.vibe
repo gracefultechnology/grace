@@ -7,6 +7,7 @@ import type { Attached, MailConnection, NeedsSignIn, SendOutcome } from "../src/
 import policy from "../agent/policy.json" with { type: "json" }
 import { tabletShows } from "../src/agentTurn.ts"
 import type { CloudControlHooks, CloudControlPlane } from "./emulators/cloud.ts"
+import { relayQueueFrames, speechUplink } from "./speechRelay.ts"
 
 type Attachment = { partId: string; attachmentId: string | null; filename: string; mimeType: string; size: number; pages?: number; data?: string }
 
@@ -111,6 +112,7 @@ type Account = {
   changes: { receipt: Receipt; proposal: Proposal; grantId: string }[]
   googleRequests: string[]
   speech: { sessionId: string; token: string; expiresAt: string; opened: boolean }[]
+  listening: Listening
 }
 
 const Uuid = Schema.String.check(Schema.isUUID())
@@ -191,6 +193,7 @@ schema GoogleEventBody { summary: Filled; description?: string; location?: strin
 schema GoogleCalendarPath { calendar: Filled }
 schema GoogleMailPath { message: Filled }
 schema SpeechSession { consent: true }
+schema Listening { connectedAfterMs: number; silentFramesToEnd: number }
 schema Recorded { turns: Turn[] }
 schema Shown { turns: { context: string; messages: ChatMessage[]; prompt_cache_key?: string; stream_options?: StreamOptions }[] }
 schema Credential { credentialId: string; secret: string; code: string }
@@ -451,7 +454,7 @@ function seed(n: number, grantId: string | null, at: number, site: string, names
     namespace,
     key: `fake-key-${uuid(n)}`, credentialId: uuid(n), code: `code-${n}`, expiresAt: new Date(at + lifetimes.credential * 1000).toISOString(), acknowledged: false,
     boxes: grantId === null ? [] : [box("google", owner, grantId, at, site, uuid(n))], sessions: [], outage: false, script: [...scripted],
-    turns: [], changes: [], sendLookups: [], draftDeletes: [], googleRequests: [], speech: [], calendarCreateRequests: 0
+    turns: [], changes: [], sendLookups: [], draftDeletes: [], googleRequests: [], speech: [], listening: { connectedAfterMs: 0, silentFramesToEnd: 1 }, calendarCreateRequests: 0
   }
 }
 
@@ -1408,6 +1411,13 @@ effect function store(site: string, makeControl?: CloudControlFactory) {
     return try HttpServerResponse.json({ revoked: true })
   }
 
+  effect function listening() {
+    const { key } = try signedIn()
+    const listening = try HttpServerRequest.schemaBodyJson(Listening, exact)
+    try change(key, (a) => ({ ...a, listening }))
+    return try HttpServerResponse.json({ ok: true })
+  }
+
   effect function speechRelay() {
     const { sessionId } = try HttpServerRequest.schemaSearchParams(SessionQuery)
     const holder = Array.from((try SubscriptionRef.get(accounts)).values()).find((a) => a.speech.some((s) => s.sessionId === sessionId))
@@ -1415,26 +1425,47 @@ effect function store(site: string, makeControl?: CloudControlFactory) {
     if (!holder || !session) throw new Missing()
     if (session.opened || Date.parse(session.expiresAt) <= (try Clock.currentTimeMillis)) throw new SessionClosed()
     try change(holder.key, (a) => ({ ...a, speech: a.speech.map((s) => s.sessionId === sessionId ? { ...s, opened: true } : s) }))
+    const { connectedAfterMs, silentFramesToEnd } = holder.listening
     const socket = try (try HttpServerRequest.HttpServerRequest).upgrade
     scoped(effect {
       const { write } = try socket.writer
       const { pull } = try socket.reader
       const send = (event: object) => write(JSON.stringify(event))
-      const refuse = effect (code: "unavailable" | "unauthorized") => {
+      const refuse = effect (code: "unavailable" | "unauthorized" | "protocol") => {
         try send({ t: "error", code })
         try write(new Socket.CloseEvent(1008, "Speech refused"))
       }
+      const openedAt = try Clock.currentTimeMillis
+      const uplink = try Effect.orDie(Effect.try(() => speechUplink(openedAt)))
+      const connect = effect () => {
+        try Effect.sleep(connectedAfterMs)
+        try Effect.orDie(Effect.try(() => uplink.connect()))
+        try send({ t: "stt", event: { type: "connected" } })
+      }
       let ready = false
       let speaking = false
+      let silentFrames = 0
       const prepared = new Set<string>()
       while (true) {
-        for (const data of try pull) {
+        const arrived = try pull
+        if (arrived.length > relayQueueFrames) return try refuse("protocol")
+        for (const data of arrived) {
           if (typeof data !== "string") {
             if (!ready) return try refuse("unavailable")
+            const at = try Clock.currentTimeMillis
+            const verdict = try Effect.orDie(Effect.try(() => uplink.admit(data.byteLength, at)))
+            if (verdict === "refused") return try refuse("protocol")
+            if (verdict === "lost") continue
             const silent = data.every((b) => b === 0)
-            if (!silent && !speaking) try send({ t: "stt", event: { type: "start-of-turn", transcript: "" } })
-            if (silent && speaking) try send({ t: "stt", event: { type: "end-of-turn", transcript: heard } })
-            speaking = !silent
+            silentFrames = silent ? silentFrames + 1 : 0
+            if (!silent && !speaking) {
+              speaking = true
+              try send({ t: "stt", event: { type: "start-of-turn", transcript: "" } })
+            }
+            if (speaking && silentFrames >= silentFramesToEnd) {
+              speaking = false
+              try send({ t: "stt", event: { type: "end-of-turn", transcript: heard } })
+            }
             continue
           }
           const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(Frame), exact)(data)
@@ -1442,6 +1473,8 @@ effect function store(site: string, makeControl?: CloudControlFactory) {
             if (Option.isNone(decoded) || decoded.value.t !== "hello" || decoded.value.token !== session.token) return try refuse("unauthorized")
             ready = true
             try send({ t: "ready", version: 1, sampleRate: 16000, channels: 1, expiresAt: session.expiresAt })
+            if (connectedAfterMs === 0) try connect()
+            else try fork.scoped connect()
             continue
           }
           if (Option.isNone(decoded) || decoded.value.t === "hello") return try refuse("unavailable")
@@ -1531,6 +1564,7 @@ effect function store(site: string, makeControl?: CloudControlFactory) {
     HttpRouter.route("POST", "/fake/expire", tracked(expire())),
     HttpRouter.route("POST", "/fake/outage", tracked(outage())),
     HttpRouter.route("POST", "/fake/chat/script", tracked(script())),
+    HttpRouter.route("POST", "/fake/speech/listening", tracked(listening())),
     HttpRouter.route("GET", "/fake/account", tracked(inspect()))
   ] as const
 }
@@ -1592,6 +1626,10 @@ export effect function parts(cloud: string, key: string, said: string) {
 
 export effect function script(cloud: string, key: string, replies: readonly Scripted[], decision?: ScriptedDecision) {
   try post(cloud, "/fake/chat/script", { replies, decision }, key)
+}
+
+export effect function setListening(cloud: string, key: string, listening: typeof Listening.Type) {
+  try post(cloud, "/fake/speech/listening", listening, key)
 }
 
 export effect function expire(cloud: string, key: string, address: string) {

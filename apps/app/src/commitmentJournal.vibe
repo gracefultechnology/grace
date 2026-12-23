@@ -1,0 +1,173 @@
+// spec/app/workspace.md, "After a restart her saved attempts come back, and one that may have been sent is looked at before another"; spec/app/commitment.md, "A durable unresolved window is saved before Grace points at the website's button"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { initial, validCommitment, type Commitment } from "../gen/app__commitment.effect.vibe"
+import { Schemas as TaskSchemas, type Subject, type Terms } from "../gen/app__task.effect.vibe"
+import { mayHaveBeenSent } from "../gen/app__workspace.effect.vibe"
+import { withhold } from "./private.ts"
+
+const journalPrefix = "grace.commitments.v2:"
+const firstJournalKey = "grace.commitment.journal.v1"
+const settledKept = 20
+
+const StoredAttempt = Schema.Struct({
+  key: TaskSchemas.Subject,
+  proposal: TaskSchemas.Terms,
+  revision: Schema.Int,
+  attempt: Schema.Int,
+  dispatched: Schema.Boolean,
+  result: Schema.Literals(["Unknown", "Pending", "Scheduled", "Accepted", "Completed", "VerifiedFailure", "Returned"]),
+  evidence: Schema.String,
+  reference: Schema.String,
+  lookedAt: Schema.Boolean,
+})
+type SavedAttempt = typeof StoredAttempt.Type
+
+const FirstJournal = Schema.Struct({
+  key: TaskSchemas.Subject,
+  revision: Schema.Int,
+  attempt: Schema.Int,
+  stage: Schema.String,
+  result: Schema.Literals(["NotSubmitted", "Unknown", "Pending", "Scheduled", "Accepted", "Completed", "VerifiedFailure", "Returned"]),
+  evidence: Schema.String,
+  reference: Schema.String,
+})
+
+const Journal = Schema.fromJsonString(Schema.Array(Schema.Unknown))
+
+function storedWords(text: string, whenEmpty: string): string {
+  const sites = text.replace(/https?:\/\/\S+/giu, (address) => URL.parse(address)?.origin ?? "")
+  const kept = withhold({ text: sites, passwords: [] })
+    .replace(/\d{7,}|\d{3,}(?:[ -]\d{3,})+/gu, (digits) => `…${digits.replace(/\D/gu, "").slice(-4)}`)
+  return kept.trim() === "" ? whenEmpty : kept
+}
+
+export function savedSubject(key: Subject): Subject {
+  return { ...key, account: storedWords(key.account, "active-session"), ref: storedWords(key.ref, "saved") }
+}
+
+export function sameSubject(one: Subject, other: Subject): boolean {
+  return one.kind === other.kind && one.owner === other.owner && one.origin === other.origin &&
+    one.account === other.account && one.ref === other.ref
+}
+
+function savedTerms(terms: Terms): Terms {
+  switch (terms.tag) {
+    case "PayTerms":
+      return { ...terms, pay: { ...terms.pay, funding: storedWords(terms.pay.funding, "Saved payment account") } }
+    case "BookTerms":
+      return { ...terms, book: { ...terms.book, service: storedWords(terms.book.service, "Appointment"),
+        slot: { ...terms.book.slot, venue: storedWords(terms.book.slot.venue, "") } } }
+    case "WalkthroughTerms":
+      return { ...terms, walkthrough: { ...terms.walkthrough, summary: storedWords(terms.walkthrough.summary, "Website request"),
+        targetRef: storedWords(terms.walkthrough.targetRef, "button") } }
+    case "NoTerms":
+      return terms
+  }
+}
+
+function savedAttempt(p: Commitment, lookedAt: boolean): SavedAttempt | undefined {
+  if (p.result === "NotSubmitted") return undefined
+  return {
+    key: savedSubject(p.key), proposal: savedTerms(p.proposal), revision: p.revision, attempt: p.attempt, dispatched: p.dispatched,
+    result: p.result, evidence: storedWords(p.evidence, "Shown on the website"), reference: p.reference, lookedAt,
+  }
+}
+
+function heldAttempt(saved: SavedAttempt): Commitment {
+  const { key, proposal, revision, attempt, dispatched, result, evidence, reference } = saved
+  return {
+    ...initial, key, proposal, revision, attempt, dispatched, result, evidence, reference, ok: "OkNotChecked",
+    stage: result === "Unknown" && !dispatched ? "Guarded" : result === "Unknown" || result === "Pending" ? "Checking" : "Resolved",
+    durable: { result, evidence, reference },
+  }
+}
+
+function fromFirstJournal(raw: string): SavedAttempt | undefined {
+  const first = Option.getOrUndefined(Schema.decodeUnknownOption(Schema.fromJsonString(FirstJournal))(raw))
+  if (first === undefined || (first.result === "NotSubmitted" && first.stage !== "Reviewed")) return undefined
+  return {
+    key: savedSubject({ ...first.key, kind: "WebWalkthrough" }),
+    proposal: { tag: "WalkthroughTerms", walkthrough: { summary: "Earlier request", targetRef: "button", priced: false, cost: 0, currency: "", recurring: false, shares: [] } },
+    revision: first.revision, attempt: Math.max(1, first.attempt), dispatched: first.stage === "Checking" || first.stage === "Resolved",
+    result: first.result === "NotSubmitted" ? "Unknown" : first.result,
+    evidence: storedWords(first.evidence, "Shown on the website"), reference: first.reference, lookedAt: false,
+  }
+}
+
+function readAttempt(entry: unknown): SavedAttempt | undefined {
+  return Option.getOrUndefined(Schema.decodeUnknownOption(StoredAttempt)(entry))
+}
+
+function kept(entries: readonly unknown[]): readonly unknown[] {
+  const settled = entries.filter((entry) => {
+    const attempt = readAttempt(entry)
+    return attempt !== undefined && !mayHaveBeenSent(heldAttempt(attempt))
+  })
+  const dropped = new Set(settled.slice(0, Math.max(0, settled.length - settledKept)))
+  return entries.filter((entry) => !dropped.has(entry))
+}
+
+export type CommitmentJournal = {
+  readonly save: (p: Commitment) => Effect.Effect<boolean>
+  readonly looked: (keys: readonly Subject[]) => Effect.Effect<boolean>
+  readonly restore: (owner: string) => Effect.Effect<{ readonly records: readonly Commitment[]; readonly lookedAt: readonly Subject[] }>
+}
+
+export effect function commitmentJournal(): CommitmentJournal!! {
+  const store = try Effect.serviceOption(KeyValueStore.KeyValueStore)
+  const turn = try Semaphore.make(1)
+  if (Option.isNone(store)) {
+    return { save: () => Effect.succeed(false), looked: () => Effect.succeed(false), restore: () => Effect.succeed({ records: [], lookedAt: [] }) }
+  }
+  const kv = store.value
+
+  effect function read(owner: string): (readonly unknown[] | undefined)!! {
+    const raw = Effect.map(kv.get(journalPrefix + owner), (found) => found ?? "[]") catch () => undefined
+    if (raw === undefined) return undefined
+    return Option.getOrElse(Schema.decodeUnknownOption(Journal)(raw), (): readonly unknown[] => [])
+  }
+
+  effect function write(owner: string, entries: readonly unknown[]): boolean!! {
+    if (entries.length === 0) return Effect.as(kv.remove(journalPrefix + owner), true) catch () => false
+    const raw = Schema.encodeEffect(Journal)(kept(entries)) catch () => undefined
+    if (raw === undefined) return false
+    return Effect.as(kv.set(journalPrefix + owner, raw), true) catch () => false
+  }
+
+  effect function put(owner: string, key: Subject, next: (before: SavedAttempt | undefined) => SavedAttempt | undefined): boolean!! {
+    const entries = try read(owner)
+    if (entries === undefined) return false
+    const before = entries.map(readAttempt).find((attempt) => attempt !== undefined && sameSubject(attempt.key, key))
+    const saved = next(before)
+    const encoded = saved === undefined ? undefined : Schema.encodeEffect(StoredAttempt)(saved) catch () => undefined
+    if (saved !== undefined && encoded === undefined) return false
+    const others = entries.filter((entry) => {
+      const attempt = readAttempt(entry)
+      return attempt === undefined || !sameSubject(attempt.key, key)
+    })
+    return try write(owner, encoded === undefined ? others : [...others, encoded])
+  }
+
+  effect function carryOver(): void!! {
+    const raw = kv.get(firstJournalKey) catch () => undefined
+    if (raw === undefined) return
+    const first = fromFirstJournal(raw)
+    const moved = first === undefined || (try put(first.key.owner, first.key, (before) => before ?? first))
+    if (moved) kv.remove(firstJournalKey) catch () => undefined
+  }
+
+  return {
+    save: (p) => turn.withPermits(1)(put(p.key.owner, savedSubject(p.key), (before) => savedAttempt(p, before?.attempt === p.attempt && before.lookedAt))),
+    looked: (keys) => turn.withPermits(1)(Effect.map(
+      Effect.forEach(keys, (key) => put(key.owner, savedSubject(key), (before) => before && { ...before, lookedAt: true })),
+      (saved) => saved.every(Boolean))),
+    restore: (owner) => turn.withPermits(1)(effect {
+      try carryOver()
+      const saved = ((try read(owner)) ?? []).flatMap((entry) => {
+        const attempt = readAttempt(entry)
+        return attempt !== undefined && attempt.key.owner === owner && validCommitment(heldAttempt(attempt)) ? [attempt] : []
+      })
+      return { records: saved.map(heldAttempt), lookedAt: saved.filter((attempt) => attempt.lookedAt).map((attempt) => attempt.key) }
+    }),
+  }
+}

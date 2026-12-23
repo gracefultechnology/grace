@@ -646,6 +646,30 @@ in the script):
 "Your email and calendar are here. Nice to meet you, {name}." is not recorded (`notOffline`): it comes
 only after signing in to Google or Apple, which needs the internet.
 
+### Measuring spelled speech
+
+`scripts/speech-turns.ts` finds out how the speech vendor writes letters, numbers and symbols that are
+said one at a time, and how soon, before a box in Grace listens for them. It plays each recording to the
+vendor at real speed and reads what comes back with `src/spelling.ts`, the same reader a box would use.
+Use invented values only, and keep recordings outside the repository; the script refuses a folder inside it.
+
+1. Set the key as in [Recording the offline onboarding voice](#recording-the-offline-onboarding-voice), steps 1 and 2.
+2. `node scripts/speech-turns.ts --make ~/spelled` says every phrase of `test/fixtures/spokenEntry.json` in a
+   synthetic voice, once at an even pace and once with a pause of 1, 2, 4 or 8 seconds in the middle. For a
+   person's recordings, put a 16 kHz mono 16-bit `name.wav` beside a `name.json` holding `kind`, `length`,
+   `start`, `box`, `synthetic: false` and `words`, each with `said`, `startMs` and `endMs`.
+3. `node scripts/speech-turns.ts ~/spelled --out ~/spelled-report.json` compares six setups. `live` is what
+   the relay uses today, `patient` waits longer before ending a turn, `terms` adds the names of symbols, and
+   `quiet-160`, `quiet-240` and `quiet-480` ask for text after that many milliseconds of quiet. Pick with `--setup`.
+   Quiet is judged against each recording's own room noise. The report counts how often text was asked for,
+   and the script stops if a `quiet-` setup hears no pause in a recording whose words have one.
+
+The report says whether most characters appear before the next word is spoken, the delay after a word
+ends, wrong characters, turns that ended early, and whether letters came back joined, with hyphens or
+apart. It holds recording names and numbers, never what was said. `--events <folder>` also saves the
+vendor's timed events, for synthetic recordings only. The script uses the vendor's paid service and is not
+part of `pnpm check`.
+
 ### Why the host is as it is
 
 - The web UI is Capacitor's bridge WebView drawn over the website, which ElizaSurfaceManager keeps

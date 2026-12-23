@@ -1,6 +1,6 @@
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "A turn may start without her words, marked with where it came from"; spec/app/mailboxes.md, "Grace is told what Margaret did with her email, and being told authorizes nothing"; spec/app/calendars.md, "Grace is told what changed in a calendar, and being told authorizes nothing"; spec/app/accounts.md, "Grace is told what happened to the accounts, never what was typed"; spec/app/request.md, "Only a current request from the person's own turn may ask for an action on any surface"; spec/app/conversation.md, "Responses have a written equivalent and only current callbacks change the turn"; spec/app/conversation.md, "A current speech or response failure leaves a usable typed fallback"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/conversation.md, "Each turn sends a bounded window of the transcript"; spec/app/conversation.md, "Offline, every failure is told as no internet"
 import { WebsiteTask } from "./websiteTask.vibe"
-import { Schemas as ConversationSchemas, offlineFailure, speechFailureText, toldByTablet } from "../gen/app__conversation.effect.vibe"
+import { joinLimitMs, joinsNow, joinsRequest, mayBeginReply, Schemas as ConversationSchemas, offlineFailure, speechFailureText, toldByTablet } from "../gen/app__conversation.effect.vibe"
 import character from "../agent/character.json" with { type: "json" }
 import policy from "../agent/policy.json" with { type: "json" }
 import { GRACE_DOMAIN_GUIDE_TEXT } from "../agent/appGuide.ts"
@@ -22,7 +22,7 @@ import { vocabulary } from "./actionVocabulary.ts"
 import { BrowserGuide } from "./browserGuide.vibe"
 import { accountFetch, browserSessionScope, nativeBrowserGuideLease, resolveApiOrigin } from "./graceAccount.vibe"
 import { CalendarNews } from "./calendar.vibe"
-import { confidentialMail, emailAccessOf, type Help, helpWith, type Last, looker, privateMessageIndex, render, sendable, type Scene, toldOfAccounts, toldOfCalendar, toldOfMail } from "./context.vibe"
+import { confidentialMail, emailAccessOf, type Help, helpWith, type Last, looker, heardLastReply, privateMessageIndex, render, requestWords, sendable, type Scene, toldOfAccounts, toldOfCalendar, toldOfMail } from "./context.vibe"
 import { followAccounts, Instances, tablet } from "./instances.vibe"
 import { HealthGuard, carriesSecret, healthBoundary } from "./healthGuard.vibe"
 import { LocalPii } from "./localPii.vibe"
@@ -50,17 +50,23 @@ export type GuidedCheck = "Confirmed" | "NotFound" | "Several" | "Past" | "Chang
 export type PersonTurn = Extract<Interaction, { tag: "SendDraft" | "ChooseAnswer" }>
 export type SpokenTurn = Extract<Interaction, { tag: "Hear" }>
 
+type AskedTurn = { readonly generation: number; readonly source: TurnSource; readonly since: number }
 type TurnSource = { readonly origin: Exclude<Origin, "AskedForHelp" | "FromPage"> } | { readonly origin: "AskedForHelp" | "FromPage"; readonly context: string }
 
 export service Conversation {
   readonly streaming: SubscriptionRef.SubscriptionRef<StreamingReply>
   setStreaming(next: StreamingReply): void!!
+  beginReply(token: number): boolean!!
+  readonly adding: SubscriptionRef.SubscriptionRef<number>
+  addToRequest(token: number): boolean!!
+  addingEnded(): void!!
+  readonly settlingReply: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
   readonly agentStarting: SubscriptionRef.SubscriptionRef<boolean>
   contextNotes(): { readonly last: Last; readonly news: readonly string[]; readonly seen: number }!!
   acknowledgeContext(seen: number, nextLast: Last): void!!
   pointAfterReply(answered: Workspace, text: string, guides: readonly GuideAction[], restore: (value: string) => string): void!!
   say(input: PersonTurn): boolean!!
-  hear(input: SpokenTurn): boolean!!
+  hear(input: SpokenTurn, after?: number): boolean!!
   turnSource(generation: number): TurnSource!!
   checkGuidedRead(): GuidedCheck!!
   confirmSortName(correction: GuidedNameCorrection): boolean!!
@@ -694,7 +700,7 @@ effect function resumeReply(workspace: Workspaces.Shape, cut: boolean) {
   return repeated !== undefined
 }
 
-effect function followChatAccess(link: CloudLink | "browser" | undefined, setup: Setup.Shape, workspace: Workspaces.Shape, answer: (access: ChatAccess, token: number) => void!!HttpClient.HttpClient, forget: Effect.Effect<void>) {
+effect function followChatAccess(link: CloudLink | "browser" | undefined, setup: Setup.Shape, workspace: Workspaces.Shape, answer: (access: ChatAccess, token: number) => void!!HttpClient.HttpClient, forget: Effect.Effect<void>, adding: SubscriptionRef.SubscriptionRef<number>) {
   effect function availability(reasoning: boolean) {
     const { device } = try workspace.get()
     if (device.reasoningAvailable === reasoning) return
@@ -703,7 +709,7 @@ effect function followChatAccess(link: CloudLink | "browser" | undefined, setup:
   }
 
   function replies(access: ChatAccess) {
-    const thinking = Stream.changes(Stream.map(workspace.changes, ({ assistant: { conversation: c } }) => c.turn === "Thinking" ? c.generation : -1))
+    const thinking = Stream.changes(Stream.map(Stream.zipLatest(workspace.changes, SubscriptionRef.changes(adding)), ([state, held]) => answersNow(state, held)))
     return Stream.switchMap(thinking, (token) => token < 0 ? Stream.empty : Stream.fromEffect(answer(access, token)))
   }
 
@@ -774,7 +780,8 @@ export effect function makeOpeningOffers(workspace: Workspaces.Shape, agent: Age
   return {
     answer: effect (words: string | undefined, token: number, origin: Origin, authority: GuidedAuthority) => {
       const held = try Ref.getAndSet(heldOpening, undefined)
-      const offer = held !== undefined && words !== undefined && fromPerson(origin) ? answerOffer(held, words, try screen()) : undefined
+      const heardOffer = origin !== "Spoken" || heardLastReply((try workspace.get()).assistant.conversation)
+      const offer = held !== undefined && heardOffer && words !== undefined && fromPerson(origin) ? answerOffer(held, words, try screen()) : undefined
       if (offer === undefined) return false
       try Effect.uninterruptible(effect {
         const before = try workspace.get()
@@ -901,13 +908,18 @@ function withTurnContext(
 effect function privately(workspace: Workspaces.Shape, input: PersonTurn | SpokenTurn | typeof askedForHelp | typeof pageLoaded): ({ words: string; privateTurn: PrivateTurn } | undefined)!! {
   switch (input.tag) {
     case "SendDraft": return { words: (try workspace.get()).assistant.conversation.draft, privateTurn: { tag: "WithheldDraft", revision: input.revision } }
-    case "Hear": return { words: input.text, privateTurn: { tag: "WithheldSpeech", token: input.token } }
+    case "Hear": {
+      const { conversation } = (try workspace.get()).assistant
+      return { words: joinsRequest(conversation) ? `${requestWords(conversation)} ${input.text}` : input.text, privateTurn: { tag: "WithheldSpeech", token: input.token } }
+    }
     default: return undefined
   }
 }
 
 effect function makeStreamingState(workspace: Workspaces.Shape) {
   const streaming = try SubscriptionRef.make<StreamingReply>(undefined)
+  const settling = try Semaphore.make(1)
+  const settlingReply = <A, E, R>(work: Effect.Effect<A, E, R>) => settling.withPermit(work)
   effect function setStreaming(next: StreamingReply) {
     if (next === undefined) {
       try SubscriptionRef.set(streaming, undefined)
@@ -938,7 +950,54 @@ effect function makeStreamingState(workspace: Workspaces.Shape) {
       else try SubscriptionRef.set(streaming, undefined)
     }
   })
-  return { streaming, setStreaming, clearStreaming }
+  return { streaming, setStreaming, clearStreaming, settlingReply }
+}
+
+export function answersNow({ assistant: { conversation: c } }: Workspace, held: number) {
+  return mayBeginReply(c, c.generation, held === c.generation, 0) ? c.generation : -1
+}
+
+// spec/app/conversation.md, "Words she adds before Grace replies join the same request"
+effect function makeRequestGate(workspace: Workspaces.Shape, asked: Ref.Ref<AskedTurn | undefined>) {
+  const scope = try Scope.Scope
+  const adding = try SubscriptionRef.make(-1)
+  let begun = -1
+  let held = -1
+  effect function sinceFirst() {
+    const now = try Clock.currentTimeMillis
+    return now - ((try Ref.get(asked))?.since ?? now)
+  }
+  effect function beginReply(token: number) {
+    const { conversation: c } = (try workspace.get()).assistant
+    const since = try sinceFirst()
+    return try sync(() => {
+      if (!mayBeginReply(c, token, held === token, since)) return false
+      begun = token
+      return true
+    })
+  }
+  const stillJoins = ({ assistant: { conversation: c } }: Workspace, since: number) => joinsNow(c, begun === c.generation, since)
+  effect function release(token: number) {
+    if (held !== token) return
+    held = -1
+    try SubscriptionRef.set(adding, -1)
+  }
+  effect function addToRequest(token: number) {
+    const state = try workspace.get()
+    const since = try sinceFirst()
+    const holding = held === token
+    const holds = try sync(() => {
+      if (state.assistant.conversation.generation !== token || !stillJoins(state, since)) return false
+      held = token
+      return true
+    })
+    if (holds && !holding) {
+      try SubscriptionRef.set(adding, token)
+      try fork.in(scope) Effect.andThen(Effect.sleep(joinLimitMs - since), release(token))
+    }
+    return holds
+  }
+  return { adding, beginReply, addToRequest, addingEnded: () => release(held), sinceFirst, stillJoins }
 }
 
 effect function makeContextNotes(
@@ -1095,7 +1154,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
   const managed = try ManagedReads
   const accepting = try Semaphore.make(1)
   const helping = try Ref.make(false)
-  const asked = try Ref.make<{ generation: number; source: TurnSource } | undefined>(undefined)
+  const asked = try Ref.make<AskedTurn | undefined>(undefined)
   const look = try looker()
   const registry = try Accounts
   const shelf = try Instances
@@ -1108,7 +1167,8 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
   const cues = try Effect.serviceOption(PageCues)
   const localPii = try Effect.serviceOption(LocalPii)
   const openingOffers = try makeOpeningOffers(workspace, agent, setup)
-  const { streaming, setStreaming, clearStreaming } = try makeStreamingState(workspace)
+  const { streaming, setStreaming, clearStreaming, settlingReply } = try makeStreamingState(workspace)
+  const { adding, beginReply, addToRequest, addingEnded, sinceFirst, stillJoins } = try makeRequestGate(workspace, asked)
   const agentStarting = try SubscriptionRef.make(false)
   const { last, told, contextNotes, acknowledgeContext } = try makeContextNotes(link, scope, registry, shelf, news, look)
 
@@ -1141,14 +1201,15 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     const authority = guidedAuthority(try setup.get(), webView.window.location.hash)
     const source = try turnSource(token)
     const lastWords = w.assistant.conversation.origin === "HerRequest" ? w.assistant.conversation.messages.findLast((said) => !toldByTablet(said.text)) : undefined
-    if (try openingOffers.answer(lastWords?.author === "HumanMessage" ? lastWords.text : undefined, token, source.origin, authority)) return
+    const herWords = lastWords?.author === "HumanMessage" ? requestWords(w.assistant.conversation) : undefined
+    if (try settlingReply(openingOffers.answer(herWords, token, source.origin, authority))) return
     const snapshot = try Ref.get(told)
     const news = snapshot.items.map((item) => item.text)
     const help = source.origin === "AskedForHelp" || source.origin === "FromPage" ? "\n" + source.context : ""
     const rendered = render(scene, try Clock.currentTimeMillis, try Ref.get(last), news, try managed.guidedSelection()).text
     const { origin } = w.assistant.conversation
     const started = origin === "HerRequest" ? [] : [{ role: "user", content: origin === "AskedForHelp" ? helpAsked : hostStarted }]
-    const words = lastWords?.author === "HumanMessage" ? lastWords.text : ""
+    const words = herWords ?? ""
     const messagesToSend = withTurnContext([...outgoing, ...started], rendered, help)
     if (privateSurfaceActive(try workspace.get())) return
     if ("accountId" in access && webAccountId((try setup.get()).graceAccount) !== access.accountId) return
@@ -1168,6 +1229,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     const result = try Effect.ensuring(
       effect {
         return Effect.timeout(ask(access, [staticSystem, ...wireMessages], cacheKey, effect (raw) => {
+          if (!(try beginReply(token))) return
           const restoredRaw = piiSession === undefined ? raw : piiSession.restore(raw)
           const extracted = try Effect.orDie(Effect.try(() => extractStreamingReplyText(restoredRaw)))
           if (extracted === undefined) return
@@ -1183,11 +1245,12 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     }
     const said = result?.text === undefined ? undefined : (piiSession === undefined ? result.text : piiSession.restore(result.text))
     const reply = try decoded(said)
+    if (!(try beginReply(token))) return
     if (said === undefined || reply === undefined || result === undefined) return try fail(token, w.assistant.workVersion)
     try clearStreaming(token)
     if (try health.replacesReply(token, reply)) return
     const unread = try Effect.orDie(Effect.try(() => unreadable(said)))
-    try Effect.uninterruptible(respond(token, w.assistant.workVersion, origin === "AskedForHelp" ? undefined : words, reply, unread, snapshot.next, authority, result.telemetry))
+    try settlingReply(Effect.uninterruptible(respond(token, w.assistant.workVersion, origin === "AskedForHelp" ? undefined : words, reply, unread, snapshot.next, authority, result.telemetry)))
   }
 
   effect function respond(token: number, workVersion: number, words: string | undefined, reply: typeof Reply.Type, unread: readonly string[], seen: number, authority: GuidedAuthority, telemetry: ReplyTelemetry) {
@@ -1236,11 +1299,14 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
 
   function take(input: PersonTurn | SpokenTurn | typeof askedForHelp | typeof pageLoaded, source: TurnSource, by: "Person" | "Host" = "Person", current?: (state: Workspace) => boolean) {
     return accepting.withPermit(Effect.uninterruptible(effect {
+      const before = try workspace.get()
+      if (current !== undefined && !current(before)) return false
+      const passed = input.tag === "Hear" && joinsRequest(before.assistant.conversation) ? try sinceFirst() : 0
       const spoken = try privately(workspace, input)
       if (spoken !== undefined && (try carriesSecret(spoken.words))) return try health.submitsPrivately(spoken.privateTurn, spoken.words, by)
       const taken = workspace.send({ type: "interact", input }, sentBy(by), current) catch () => undefined
       if (taken === undefined) return false
-      try Ref.set(asked, { generation: taken.state.assistant.conversation.generation, source })
+      try Ref.set(asked, { generation: taken.state.assistant.conversation.generation, source, since: (try Clock.currentTimeMillis) - passed })
       return true
     }))
   }
@@ -1248,7 +1314,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
   try followChatAccess(link, setup, workspace, answer, effect {
     try Ref.set(asked, undefined)
     try Ref.set(last, { notDone: [], unread: [] })
-  })
+  }, adding)
 
   // spec/app/conversation.md, "A turn may start without her words, marked with where it came from"
   try followOpenedWebsites(walkthrough, workspace, (context) => take(pageLoaded, { origin: "FromPage", context }, "Host"))
@@ -1259,6 +1325,11 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
   return {
     streaming,
     setStreaming,
+    beginReply,
+    adding,
+    addToRequest,
+    addingEnded,
+    settlingReply,
     agentStarting,
     contextNotes,
     acknowledgeContext,
@@ -1294,7 +1365,13 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
       if (taken && fillBy !== undefined && Option.isSome(walkthrough)) try walkthrough.value.decidePrepFill(fillBy)
       return taken
     },
-    hear: (input) => take(input, { origin: "Spoken" }, "Host"),
+    hear: effect (input, after) => {
+      const since = try sinceFirst()
+      return try take(input, { origin: "Spoken" }, "Host", (state) => {
+        const { turn, messages } = state.assistant.conversation
+        return (after === undefined || messages.length === after) && (turn !== "Thinking" || stillJoins(state, since))
+      })
+    },
     help: (need, saving) => openForHelp(workspace, helping, need, registry, setup, saving === true,
       (context, current) => take(askedForHelp, { origin: "AskedForHelp", context }, "Person", current)),
     greet: (token) => greet(workspace, helping, token),

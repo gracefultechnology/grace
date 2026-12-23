@@ -67,6 +67,7 @@ import {
   type PushPlatform,
   type VaultMode,
 } from "./grace-enclave-schemas.ts";
+import { handleMediaRoutes } from "./grace-enclave-media.ts";
 
 export type EnclaveAuditEntry = ChainedAuditRecord;
 
@@ -92,6 +93,20 @@ export interface EnclaveDocumentRecord {
   stepUpLeaseUntil: string | null;
   stepUpLeaseRemainingMin: number;
   readonly ciphertextHex: string;
+}
+
+export interface EnclaveHouseholdFile {
+  readonly mediaId: string;
+  readonly sentBy: string;
+  readonly kind: "HouseholdPhoto" | "HouseholdPaper";
+  readonly name: string;
+  readonly contentType: string;
+  readonly bytes: number;
+  readonly sha256: string;
+  state: "MediaExpected" | "MediaAvailable" | "MediaQuarantined";
+  contentBase64: string;
+  availableAt: string;
+  readonly receivedBy: { readonly memberId: string; readonly receivedAt: string }[];
 }
 
 export interface EnclaveCompanionAreaRecord {
@@ -186,6 +201,7 @@ export interface EnclaveHouseholdState {
     executorShareCommitmentHex: string | null;
   };
   documents: Record<string, EnclaveDocumentRecord>;
+  householdFiles: EnclaveHouseholdFile[];
   conciergeTasks: Record<string, Record<string, unknown>>;
   conciergeVoice: Record<string, unknown>;
   conciergeVoiceHistory: Record<string, unknown>[];
@@ -277,6 +293,7 @@ export interface RouteContext {
   readonly session: EnclaveSessionInfo;
   readonly options: GraceEnclaveEmulatorOptions;
   readonly reply: ReplyFn;
+  readonly replyFile: (bytes: Buffer, contentType: string) => void;
   readonly namespace?: string;
 }
 
@@ -352,6 +369,14 @@ export function serverVideoCallingEnabled(options: GraceEnclaveEmulatorOptions):
   return raw === "true" || raw === "1";
 }
 
+// spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"
+function familyAlerts(hh: EnclaveHouseholdState) {
+  const caregivers = new Set(Object.values(hh.circleMembers).filter((m) =>
+    m.role === "PrimaryCaregiver" && m.status === "ActiveMember" && m.hasCompanion).map((m) => m.memberId));
+  if (!hh.pushTokens.some((t) => t.platform !== "apns_voip" && caregivers.has(t.memberId))) return "NoPhoneForAlerts";
+  return hh.companion["notifications"]?.data["missedRemindersOn"] === false ? "AlertsTurnedOff" : "AlertsOn";
+}
+
 export function appendAudit(
   hh: EnclaveHouseholdState,
   category: AuditCategory,
@@ -389,7 +414,7 @@ export function appendAudit(
   return { record, merkleBatch };
 }
 
-function auditedDeny(
+export function auditedDeny(
   ctx: RouteContext,
   category: AuditCategory,
   actionCode: string,
@@ -401,7 +426,7 @@ function auditedDeny(
   return true;
 }
 
-function parseBodyOrReject<A>(
+export function parseBodyOrReject<A>(
   ctx: RouteContext,
   decode: (input: unknown) => Option.Option<A>,
   detail = "schema_validation_failed",
@@ -792,6 +817,7 @@ export function initialCompanionSync(): EnclaveHouseholdState["companion"] {
 function purgeHouseholdPhi(hh: EnclaveHouseholdState): void {
   hh.hdekStatus = "HdekDestroyed";
   hh.documents = {};
+  hh.householdFiles = [];
   hh.vaultEnvelopes = {};
   hh.vaultRecovery = {
     escrowed: false,
@@ -1961,7 +1987,7 @@ export function handleDocumentsRoutes(ctx: RouteContext): boolean {
     }
   }
 
-  return false;
+  return handleMediaRoutes(ctx);
 }
 
 const SYSTEM_ONLY_VERTICAL_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
@@ -3580,7 +3606,7 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
 
   if (req.pathname === "/api/product/enclave/reminders") {
     if (req.method === "GET") {
-      reply(200, { householdId, revision: hh.remindersRevision, serverNowMs: Date.now(), reminders: Object.values(hh.reminders) });
+      reply(200, { householdId, revision: hh.remindersRevision, serverNowMs: Date.now(), familyAlerts: familyAlerts(hh), reminders: Object.values(hh.reminders) });
       return true;
     }
     if (req.method === "POST") {
@@ -3597,9 +3623,15 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
       const day = body.action === "upsert" ? body.reminder.outcomeDate : "outcomeDate" in body ? body.outcomeDate : undefined;
       const sameDay = day === undefined || day === previous?.outcomeDate;
       const snoozes = sameDay && typeof previous?.snoozes === "number" ? previous.snoozes : 0;
+      const priorHistory = previous?.history;
+      const known: Record<string, unknown> = typeof priorHistory === "object" && priorHistory !== null ? { ...priorHistory } : {};
+      // spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"
+      const pastDay = day !== undefined && typeof previous?.outcomeDate === "string" && day < previous.outcomeDate ? day : undefined;
+      const pastAnswer = pastDay !== undefined && (body.action === "complete" || body.action === "skip") &&
+        body.answeredAt !== undefined && known[pastDay] !== "Done" && known[pastDay] !== "Skipped";
       if (
         (body.expectedRevision !== undefined && body.expectedRevision !== hh.remindersRevision) ||
-        (day !== undefined && typeof previous?.outcomeDate === "string" && day < previous.outcomeDate) ||
+        (pastDay !== undefined && !pastAnswer) ||
         (sameDay && (body.action === "skip" || body.action === "snooze") &&
           (previous?.done === true || previous?.outcome === "Done" || previous?.outcome === "Skipped")) ||
         (body.action === "snooze" && snoozes >= 2)
@@ -3610,8 +3642,7 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
           currentRevision: hh.remindersRevision,
         });
       }
-      const priorHistory = previous?.history;
-      const history: Record<string, unknown> = { ...(body.action === "upsert" ? body.reminder.history : {}), ...(typeof priorHistory === "object" && priorHistory !== null ? priorHistory : {}) };
+      const history: Record<string, unknown> = { ...(body.action === "upsert" ? body.reminder.history : {}), ...known };
       if (body.action === "upsert") {
         const reminder = body.reminder;
         const result = reminder.outcome;
@@ -3636,7 +3667,7 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
       } else if (body.action === "complete" || body.action === "skip" || body.action === "snooze") {
         if (!previous) return auditedDeny(ctx, "Phi", `reminders.${body.action}.missing`, 404, { error: "reminder_not_found" });
         if (day && body.action !== "snooze") history[day] = body.action === "complete" ? "Done" : "Skipped";
-        hh.reminders[body.id] = {
+        hh.reminders[body.id] = pastAnswer ? { ...previous, history } : {
           ...previous, history, markedByCaregiver: body.action === "complete" && session.actorRole !== "SeniorOwner",
           outcomeDate: day ?? previous.outcomeDate, done: body.action === "complete",
           outcome: body.action === "snooze" ? undefined : body.action === "complete" ? "Done" : "Skipped",
@@ -3657,6 +3688,7 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
         householdId,
         action: body.action,
         revision: hh.remindersRevision,
+        familyAlerts: familyAlerts(hh),
         reminders: Object.values(hh.reminders),
         auditSeq: record.seq,
       });

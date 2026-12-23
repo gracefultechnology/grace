@@ -67,11 +67,12 @@
       "docsUrl": "https://docs.cartesia.ai/api-reference/endpoints",
       "files": [
         "emulators/cartesia.ts",
-        "emulators/index.ts"
+        "emulators/index.ts",
+        "emulators/speech-turns.ts"
       ],
       "status": "unverified",
-      "contractHash": "863cc592cabdef386eb05d0a300d25999b30aea210e57263699285bc3d04207f",
-      "notes": "Deterministic Cartesia HTTP + RFC 6455 WebSocket TTS/STT emulator using RIFF/WAVE and raw PCM16 fixtures with /__control/transcript."
+      "contractHash": "308696545a59a4581187c4d12502051a22fab5c37306e9e691636bcc4fd029dc",
+      "notes": "Deterministic Cartesia HTTP + RFC 6455 WebSocket TTS/STT emulator using RIFF/WAVE and raw PCM16 fixtures with /__control/transcript, and the turn detection socket with /__control/turns."
     },
     {
       "service": "cdnstream1",
@@ -299,6 +300,7 @@
       "baseUrlEnv": "GRACE_ENCLAVE_ORIGIN",
       "docsUrl": "https://github.com/gracefultechnology/grace/blob/develop-next/spec/platform/phiEnclave.md",
       "files": [
+        "emulators/grace-enclave-media.ts",
         "emulators/grace-enclave-routes.ts",
         "emulators/grace-enclave-schemas.ts",
         "emulators/grace-enclave.ts",
@@ -306,7 +308,7 @@
         "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "b943d8d52a960c9a26c6ac2adfb489efd99e4accd61456dedfe5185909620593",
+      "contractHash": "fde2ba15d0dd3640d435b60a6846505d9ee12d26fbc4c898d00b1455114957dd",
       "notes": "Stateful Grace Cloud Zone-1 HIPAA Enclave emulator covering all /api/product/enclave/* routes, Grace Cloud auth, Cloudflare edge rejection, WORM audit chain, Pass 6 circle, calling, LiveKit webhooks, concierge verticals, companion sync, and KMS/S3 crypto-shredding."
     },
     {
@@ -326,11 +328,12 @@
         "emulators/grace-cloud.ts",
         "emulators/index.ts",
         "emulators/seed-data.ts",
-        "emulators/shared.ts"
+        "emulators/shared.ts",
+        "emulators/speech-turns.ts"
       ],
       "status": "unverified",
-      "contractHash": "86e711555eb545816b593e99089e0f89e15850fd258ee81006a8ac88f69c959a",
-      "notes": "Stateful HTTP + binary WebSocket Grace Cloud Worker emulator (also exposes VITE_GRACE_CLOUD_WEB_ORIGIN) with email OTP, 2FA/SMS OTP, password backup, refresh cookies, Stripe webhooks, Gmail/Calendar/non-Google CRUD, and speech/LLM presets."
+      "contractHash": "f11e99aee51bd94628ff23eedeb89c4dd0689bfd855b0bd114b4a745dde9263a",
+      "notes": "Stateful HTTP + binary WebSocket Grace Cloud Worker emulator (also exposes VITE_GRACE_CLOUD_WEB_ORIGIN) with email OTP, 2FA/SMS OTP, password backup, refresh cookies, Stripe webhooks, Gmail/Calendar/non-Google CRUD, and speech/LLM presets. Speech relay limits follow Eliza's speechRelay contract; /__control/speech-turns scripts turns."
     },
     {
       "service": "grocery",

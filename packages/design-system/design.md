@@ -68,6 +68,7 @@ icon ("Wi-Fi", "Account"), never "Settings", and the page repeats no title of it
 Grace's window: header (her name, Pause, Voice), the conversation, and the answer row (field, Send, Attach,
 Mic). Her bubbles are `bubble` with a tail; Margaret's are `user-ink`. Answer chips are Margaret's words
 not yet said: white, outlined in her ink, with her tail. While she speaks, `lavender` bars move.
+The Mic switch answers a tap at once: it says "Starting…", busy and still off, until Grace can hear, then "Mic on".
 
 What the tablet says because she cannot, such as that she needs the internet, is in a grey `bubble-system` bubble and
 calls her Grace, never "I": lilac is only for her own words. Grey, not a warning colour: nothing is wrong or unsafe.
@@ -268,8 +269,8 @@ on Friday, November 13, 2026. Open the story and that line side by side. Unless 
 | `MailCompose` | `mailView()` 1940 with `M.compose` (1945) | Default: `hdr('New email')` with Discard (1949), a photo in `.a-thumbs` (1955); Blank: nothing filled in; Attach Open: `c.menu`, `.apop` (1957); With Copies: the Cc and Bcc rows (1952); Reply: `c.replyTo` (1949); From, From Menu Open: the From row with two accounts, `fromFor()` and `c.fromMenu` (2015, 2375); Sending, Send Failed, Not Sure It Sent, Record Not Saved, Draft Not Saved: app only |
 | `MailRecipientPicker` | `mailView()` 1940 with `c.picker` (1946–1948) | Default: "Who is it to?" over `PEOPLE`; Searching: `c.pickq` (1948); A Copy: `c.pickFor` `cc` (1947) |
 | `PhotoViewer` | `mailView()` 1940 with `M.viewer` (1941–1942) | Default: the second of Susan's three photos; First, Last: the hidden arrow at either end (1942); Loading, Status Loading, Couldn T Show, Saved, Save Status Saving, Save Failed: app only |
-| `PdfViewer` | `mailView()` 1940 with `M.pdf` (1943–1944); `filesView()` 1982 with `F.pdf` (1985) | Default: the clinic's visit form from its email; From Files: a document in Files, with nothing to save (1985); Loading, Status Loading, Can T Show, Saved, Save Failed: app only |
-| `FilePhotoViewer` | `filesView()` 1982 with `X.files.view` (1983–1984) | Default: `X.files.view = 1`, the second photo of six; First, Last: the hidden arrow at either end (1984); Delete Failed: app only |
+| `PdfViewer` | `mailView()` 1940 with `M.pdf` (1943–1944); `filesView()` 1982 with `F.pdf` (1985) | Default: the clinic's visit form from its email; From Files: a document in Files, with nothing to save (1985); Loading, Status Loading, Can T Show, Saved, Save Failed, Larger: app only |
+| `FilePhotoViewer` | `filesView()` 1982 with `X.files.view` (1983–1984) | Default: `X.files.view = 1`, the second photo of six; First, Last: the hidden arrow at either end (1984); Larger, Delete Failed: app only |
 
 The parts below the screens copy these rules and lines of the prototype.
 

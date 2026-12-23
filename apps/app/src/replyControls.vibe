@@ -3,6 +3,7 @@ import type { Accepted, Bound as BoundAction } from "../gen/_machine.ts"
 import { caregiverCallButtonLabel } from "@repo/platform"
 import { personOf } from "@repo/shared"
 import { sentBy } from "./actors.auth.vibe"
+import { requestPieces } from "../gen/app__conversation.effect.vibe"
 import { brightnessChoice, muteChoice, volumeChoice } from "../gen/app__preferences.effect.vibe"
 import type { SettingsPage, Surface } from "../gen/app__shell.effect.vibe"
 import {
@@ -637,14 +638,15 @@ export const replyControls = Layer.effect(ReplyControls, effect {
     get: () => Effect.map(SubscriptionRef.get(active), shown),
     capture: effect () => {
       const w = try desk.get()
-      const person = w.assistant.conversation.messages.at(-1)
-      const asks = w.assistant.conversation.origin === "HerRequest" && person?.author === "HumanMessage" &&
-        /\b(?:find|open|locate|look|show|see|where|photo|picture|video|file|document|paper|scan|bill|letter)/iu.test(person.text)
+      const { conversation } = w.assistant
+      const said = requestPieces(conversation).join(" ")
+      const asks = conversation.origin === "HerRequest" && conversation.messages.at(-1)?.author === "HumanMessage" &&
+        /\b(?:find|open|locate|look|show|see|where|photo|picture|video|file|document|paper|scan|bill|letter)/iu.test(said)
       const owner = asks ? try files.findOwner() : undefined
       const hasProposal = Option.isSome(proposals) && asking(try proposals.value.get())
       const reminders = Option.isSome(noticeState) ? (try noticeState.value.get()).reminders : []
       return { context: replyControlContext(w), managed: try managed.get(), care: try care.snapshot(),
-        fileSearch: person && owner ? { said: wordsOf(person.text), owner } : undefined, hasProposal, reminders }
+        fileSearch: owner ? { said: wordsOf(said), owner } : undefined, hasProposal, reminders }
     },
     offer: (scene, response, actions) => gate.withPermit(offer(scene, response, actions)),
     choose: effect (id, index) => gate.withPermit(choose(id, index)) catch () => false

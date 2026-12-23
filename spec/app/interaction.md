@@ -48,7 +48,7 @@ pure def canInteract(a: A::Assistant, input: Interaction, by: C::ConversationAct
   | DismissGuidance(data) => A::canDismissGuidance(a, data.revision, by)
   | ShowGuidance(data) => A::canShowGuidance(a, data.revision, by)
   | TypeIntoChat => A::canChooseType(a, by)
-  | StopVoice => by == C::ConversationUser and A::canQuiet(a, by)
+  | StopVoice => A::canStopVoice(a, by)
   | EditDraft(data) => A::canEditDraft(a, data.text, by)
   | SendDraft(data) => A::canSendDraft(a, data.revision, by)
   | ChooseAnswer(data) => A::canChooseAnswer(a, data.token, data.text, by)
@@ -80,7 +80,7 @@ pure def interact(a: A::Assistant, input: Interaction, by: C::ConversationActor)
   | DismissGuidance(data) => A::dismissGuidance(a, data.revision, by)
   | ShowGuidance(data) => A::showGuidance(a, data.revision, by)
   | TypeIntoChat => A::chooseType(a, by)
-  | StopVoice => A::quiet(a, by)
+  | StopVoice => A::stopVoice(a, by)
   | EditDraft(data) => A::editDraft(a, data.text, by)
   | SendDraft(data) => A::sendDraft(a, data.revision, by)
   | ChooseAnswer(data) => A::chooseAnswer(a, data.token, data.text, by)
@@ -118,7 +118,7 @@ Submitting human content supersedes prior conversational intent. Layout and
 keyboard ownership alter the observed browser geometry. Draft editing and
 reading alone do not submit a new request. A turn the host starts submits
 nothing but, like a request, needs Grace's reasoning. A voice ending stops or repeats Grace's
-speech, or ends listening, without a turn of hers. Type must preserve an already
+speech, or ends listening, without a turn of hers. Type and stopping voice must preserve an already
 submitted response while muting it; stopping voice is distinct from stopping
 the entire website task. Whether a reply is spoken follows the person's voice
 output setting, never the host's word: `withAudible` puts that setting into a
@@ -190,6 +190,7 @@ pure val inputValues = Set(DismissGuidance({ revision: 1 }), ShowGuidance({ revi
   ChooseAnswer({ token: 1, text: "Yes" }), ChooseAnswer({ token: 2, text: "Please explain" }),
   ReadEarlier({ position: 0 }), Resize({ expanded: true }), Resize({ expanded: false }),
   Hear({ token: 1, text: "Hello", owner: C::HumanAudio }), Hear({ token: 1, text: "Hello", owner: C::GraceAudio }),
+  Hear({ token: 2, text: "And ring Anne", owner: C::HumanAudio }), BargeIn({ token: 2, spoken: 0, owner: C::HumanAudio }),
   Respond({ token: 1, text: "How can I help?", isQuestion: true, answers: List(), audible: true }),
   Respond({ token: 1, text: "Shall I explain?", isQuestion: true, answers: List("Yes", "Please explain"), audible: false }),
   Respond({ token: 2, text: "Here is the explanation.", isQuestion: false, answers: List(), audible: true }),
@@ -198,7 +199,7 @@ pure val inputValues = Set(DismissGuidance({ revision: 1 }), ShowGuidance({ revi
   FinishSpeech({ token: 1, played: true }), FinishSpeech({ token: 2, played: false }),
   ServiceFailure({ token: 1, text: "Voice is unavailable." }), SpeechFailure({ token: 1, failure: C::ServiceBusy }),
   SpeechFailure({ token: 0, failure: C::MicrophoneProblem }), Silence({ token: 1 }),
-  UnusableSpeech({ token: 1, text: "", owner: C::HumanAudio }), UnusableSpeech({ token: 2, text: "Call Anne", owner: C::HumanAudio }),
+  UnusableSpeech({ token: 1, text: "Maybe", owner: C::HumanAudio }), UnusableSpeech({ token: 2, text: "Call Anne", owner: C::HumanAudio }),
   HostTurn({ turnOrigin: C::PageEvent }), HostTurn({ turnOrigin: C::HerRequest }),
   KeepHeard({ token: 0, text: "And remind me" }), AnswerAgain({ token: 0 }),
   WaitToSend({ revision: 1 }), RemoveWaiting({ position: 0, text: "Hello" }), ForgetOutage({ token: 0 }))

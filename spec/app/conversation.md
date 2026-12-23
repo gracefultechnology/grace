@@ -33,7 +33,8 @@ something new is unread. A message is hers, Grace's, or a line saying what
 Grace did. `streamed` counts the parts of the current reply that have arrived,
 and `outage` is the tablet's message about a lost connection that blocked
 something, or empty, and `waiting` holds her messages waiting to be sent;
-neither is part of the transcript. `origin` says who started the current turn: the person, with her words or
+neither is part of the transcript. `pieces` counts her last messages that are
+one spoken request, and is 0 when the current request was not spoken. `origin` says who started the current turn: the person, with her words or
 with an Ask Grace button, or the host for a page event, a report of what was
 done elsewhere or Grace's opening line.
 
@@ -63,7 +64,7 @@ type Conversation = {
   draft: str, draftRevision: int, messages: List[Message],
   question: bool, answers: List[str], interrupted: List[Interruption],
   atBottom: bool, unread: bool, readingPosition: int,
-  streamed: int, origin: TurnOrigin, exchange: int, subject: int,
+  streamed: int, pieces: int, origin: TurnOrigin, exchange: int, subject: int,
   outage: str, waiting: List[str]
 }
 pure val initial: Conversation = {
@@ -71,7 +72,7 @@ pure val initial: Conversation = {
   draft: "", draftRevision: 0, messages: List(),
   question: false, answers: List(), interrupted: List(),
   atBottom: true, unread: false, readingPosition: 0,
-  streamed: 0, origin: HerRequest, exchange: 0, subject: 0,
+  streamed: 0, pieces: 0, origin: HerRequest, exchange: 0, subject: 0,
   outage: "", waiting: List()
 }
 pure def appended(author: MessageAuthor, text: str, c: Conversation): Conversation =
@@ -102,8 +103,9 @@ pure def alwaysListeningHasAnActiveExchange(c: Conversation): bool =
 ### Type and Stop listening end capture and prevent automatic reopening
 
 Type preserves the complete unsent draft. If a submitted message is already
-being answered, it keeps that pending response and receives it as text with
-the mic off; changing input mode is not cancellation of the submitted message.
+being answered, Type and the Mic switch both keep that pending response and it
+arrives with the mic off; neither is cancellation of the submitted message.
+Turning the microphone off in the middle of a sentence keeps what she said.
 `quiet` is also the container's
 operation when closing, pausing or leaving the visible conversation; it is
 accepted from a user control or the trusted lifecycle runtime.
@@ -137,7 +139,7 @@ generation.
 ```quint
 pure def submitted(text: str, c: Conversation): Conversation =
   { ...appended(HumanMessage, text, c), turn: Thinking, generation: c.generation + 1,
-    unusable: 0, question: false, answers: List(), streamed: 0, origin: HerRequest, exchange: c.exchange + 1, outage: "" }
+    unusable: 0, question: false, answers: List(), streamed: 0, pieces: 0, origin: HerRequest, exchange: c.exchange + 1, outage: "" }
 pure def canSendDraft(c: Conversation, revision: int, by: ConversationActor): bool =
   by == ConversationUser and not(c.voice) and c.draft != "" and revision == c.draftRevision
 pure def sendDraft(c: Conversation, revision: int, by: ConversationActor): Conversation =
@@ -149,14 +151,77 @@ pure def sendDraft(c: Conversation, revision: int, by: ConversationActor): Conve
 Partial recognition and Grace or website audio cannot answer a question.
 Receiving the complete utterance interrupts speech and supersedes the older
 generation. The downstream domain must interpret every correction before
-authorizing any effect; an initial streamed yes has no event here.
+authorizing any effect; an initial streamed yes has no event here. An utterance
+is taken while Grace listens or speaks, and while she thinks about a request
+the person spoke and has not begun to answer.
 
 ```quint
 pure def canHear(c: Conversation, token: int, text: str, owner: AudioOwner, by: ConversationActor): bool =
   by == ConversationRuntime and c.voice and token == c.generation and
-  (c.turn == Listening or c.turn == Speaking) and owner == HumanAudio and text != ""
+  (c.turn == Listening or c.turn == Speaking or joinsRequest(c)) and owner == HumanAudio and text != ""
 pure def hear(c: Conversation, token: int, text: str, owner: AudioOwner, by: ConversationActor): Conversation =
-  submitted(text, c)
+  if (joinsRequest(c)) { ...submitted(text, c), pieces: c.pieces + 1, exchange: c.exchange }
+  else { ...submitted(text, c), pieces: 1 }
+```
+
+### Words she adds before Grace replies join the same request
+
+People pause inside a number, an address or a spelled word, and the cloud
+service takes a pause for the end of a statement. What she says next, before
+Grace begins to answer, belongs to the same request: it is added to the
+transcript as another message of hers, the unfinished answer is dropped, and
+Grace answers all of it once, with every piece in the order she said it. What
+Grace may do, the private-text check and the check for a call for help all read
+the whole request, never only its last piece. When the pieces together hold a
+secret, every one of them is removed.
+
+Grace never answers half of what she is saying. As soon as words that add to
+the request are heard, the answer under way is dropped, and no reply or step
+begins until that statement ends; then Grace answers the whole request.
+
+The request closes as soon as Grace's reply, a step of her work or an action
+begins, or `joinLimitMs` after its first piece, so a television or a statement
+that never ends cannot keep her from an answer. Words that arrive after that wait
+until Grace speaks or listens, and are then a new request: they never cancel,
+repeat or approve what Grace has begun, and they never answer a question they were
+said before.
+
+Only a request she spoke is added to. When she taps an answer or anything else
+starts a turn, words she began before it are dropped with it: the tap is her
+answer, so they are neither sent nor kept, and they do not interrupt Grace.
+
+A statement that plainly stops short, such as "My number is", waits
+`unfinishedWaitMs` for the rest before it is sent. An answer to Grace's question
+never waits.
+
+```quint
+pure def thinksAboutWhatSheSaid(c: Conversation): bool = c.voice and c.turn == Thinking and c.pieces > 0
+pure def joinsRequest(c: Conversation): bool =
+  thinksAboutWhatSheSaid(c) and c.messages.length() > 0 and
+  c.messages.nthOr(c.messages.length() - 1, emptyHumanMessage).author == HumanMessage
+pure val joinLimitMs = 30000
+pure def joinsNow(c: Conversation, replyBegan: bool, sinceFirstMs: int): bool =
+  joinsRequest(c) and not(replyBegan) and sinceFirstMs < joinLimitMs
+pure def overtaken(c: Conversation, saidIn: int): bool = c.exchange != saidIn and c.pieces == 0
+pure def lawATapEndsWhatSheWasSaying(c: Conversation, token: int, text: str, by: ConversationActor): bool =
+  canChooseAnswer(c, token, text, by) implies overtaken(chooseAnswer(c, token, text, by), c.exchange)
+pure def mayBeginReply(c: Conversation, token: int, adding: bool, sinceFirstMs: int): bool =
+  c.turn == Thinking and token == c.generation and not(adding and joinsNow(c, false, sinceFirstMs))
+pure def lawGraceNeverAnswersHalfOfWhatSheIsSaying(c: Conversation, token: int, sinceFirstMs: int): bool =
+  joinsNow(c, false, sinceFirstMs) implies not(mayBeginReply(c, token, true, sinceFirstMs))
+pure def lawAddingWordsCannotHoldTheAnswerForEver(c: Conversation, adding: bool, sinceFirstMs: int): bool =
+  (c.turn == Thinking and sinceFirstMs >= joinLimitMs) implies mayBeginReply(c, c.generation, adding, sinceFirstMs)
+pure val sinceFirstMsValues = Set(0, 29999, 30000)
+pure def requestPieces(c: Conversation): List[str] =
+  c.messages.foldl(List(), (kept, m) =>
+    if (m.author != HumanMessage) kept
+    else (if (kept.length() == 0 or kept.length() < c.pieces) kept else kept.tail()).append(m.text))
+pure val unfinishedWaitMs = 1500
+pure def stepAJoinedRequestIsStillOneRequest(before: Conversation, via: str, after: Conversation): bool =
+  (via == "hear" and before.turn == Thinking) implies
+    after.turn == Thinking and after.exchange == before.exchange and after.pieces == before.pieces + 1 and
+    after.generation == before.generation + 1 and after.messages.length() == before.messages.length() + 1
+pure def sometimesTwoPiecesAreOneRequest(c: Conversation): bool = c.pieces >= 2 and c.turn == Thinking
 ```
 
 ### Grace never hears herself
@@ -169,25 +234,49 @@ an utterance that starts while Grace speaks, or within `echoTailMs` after she
 finishes, and mostly repeats the words she is saying or just said, is her own
 echo: it is discarded and never shown, heard, answered or counted as unusable,
 and it does not interrupt her. She is interrupted once the words heard are not
-her own. With the switch off, nothing but the on-device wake phrase detector
-listens, and it ignores the microphone while anything plays.
+her own. Many answers use the words of the question, and people answer at once,
+so after Grace has finished a clear answer is hers, not an echo: "The morning"
+right after "Would you like the morning or the afternoon?" is her answer. Only
+the last words of the question can still sound in the room, so they are Grace's
+until `lastWordsEchoMs` after she finishes, and hers after that. With the switch
+off, nothing but the on-device wake phrase detector listens, and it ignores the
+microphone while anything plays.
 
 ```quint
 pure val echoTailMs = 1500
+pure val lastWordsEchoMs = 600
+type HeardAfterGrace = { sharesHerWords: bool, repeatsLastWords: bool, clearAnswer: bool, speaking: bool, sinceSpokenMs: int }
+pure val heardValues: Set[HeardAfterGrace] = tuples(Bool, Bool, Bool, Bool, Set(0, 599, 600, 1500, 1501)).map(((shares, last, clear, talking, since)) =>
+  { sharesHerWords: shares, repeatsLastWords: last, clearAnswer: clear, speaking: talking, sinceSpokenMs: since })
+pure def isEcho(heard: HeardAfterGrace): bool =
+  heard.sharesHerWords and
+  (heard.speaking or (heard.sinceSpokenMs <= echoTailMs and
+    (not(heard.clearAnswer) or (heard.repeatsLastWords and heard.sinceSpokenMs < lastWordsEchoMs))))
+pure def lawAPromptAnswerIsHers(heard: HeardAfterGrace): bool =
+  (not(heard.speaking) and heard.clearAnswer and
+    (not(heard.repeatsLastWords) or heard.sinceSpokenMs >= lastWordsEchoMs)) implies not(isEcho(heard))
+pure def lawHerOwnWordsNeverInterruptGrace(heard: HeardAfterGrace): bool =
+  (heard.speaking and heard.sharesHerWords) implies isEcho(heard)
 ```
 
 ### A spoken answer is a clear yes or no or the words of an offered answer
 
 While a question with answer chips waits, a spoken reply answers it only when
 it says the words of exactly one chip, or is a clear yes or a clear no and
-exactly one chip begins that way. A reply that only repeats words of the
+exactly one chip begins that way. "Right", "that's right", "correct" and
+"that's it" are a clear yes when she says nothing else but a thank you or a please;
+"that's not right" is not. A no with more in it, such as "No, five not nine" or "No, ring Bob", is a
+correction: it is a new request that carries every word of it, never only a no.
+A reply that only repeats words of the
 question or of a chip, such as "open Chase" to "Shall I open the internet and
 go to Chase?", or mixes yes and no, is unclear: Grace asks once more and keeps
 the chips (as for unusable speech), and never acts on it (PRD: a low-confidence
 yes asks again). Words that interrupt Grace while she is still saying her
-question are never an answer and never unclear, whatever they are: she may not
-have heard the question or its chips yet, so they are a new request, and Grace
-is told she was interrupted. Anything else is a new request in her own words.
+question, or that began before the question was there, are never an answer and
+never unclear, whatever they are: she may not have heard the question or its
+chips yet, so they are a new request, and Grace is told she was interrupted. That is
+only for words she says: a tap on a chip or a typed answer is to a question she can
+read, so it always counts. Anything else is a new request in her own words.
 Her heard words are what the transcript shows as her message, before Grace does
 anything.
 
@@ -351,15 +440,17 @@ pure def sometimesSpeechPaused(c: Conversation): bool = c.turn == Paused
 
 When the person starts talking over Grace in a voice exchange, and the words
 heard are not Grace's own echo, the runtime stops her speech and reports how many words of her latest reply were spoken
-(prototype 1341–1344; PRD VOICE 02 preserves delivered text). Grace keeps
+(prototype 1341–1344; PRD VOICE 02 preserves delivered text). Words she had begun
+before a reply appeared are reported the same way, as having heard none of it,
+also when that reply was only written. Grace keeps
 listening for the complete utterance under the same generation. The written
 reply stays whole; the transcript marks where she was cut off, and the
 reasoning context learns which part the person did not hear.
 
 ```quint
 pure def canBargeIn(c: Conversation, token: int, spoken: int, owner: AudioOwner, by: ConversationActor): bool =
-  by == ConversationRuntime and c.voice and c.turn == Speaking and token == c.generation and
-  owner == HumanAudio and spoken >= 0 and c.messages.length() > 0 and
+  by == ConversationRuntime and c.voice and token == c.generation and
+  (c.turn == Speaking or (c.turn == Listening and spoken == 0)) and owner == HumanAudio and spoken >= 0 and c.messages.length() > 0 and
   c.messages.nthOr(c.messages.length() - 1, emptyHumanMessage).author == GraceMessage
 pure def bargeIn(c: Conversation, token: int, spoken: int, owner: AudioOwner, by: ConversationActor): Conversation =
   { ...c, turn: Listening, interrupted: c.interrupted.append({ message: c.messages.length() - 1, spoken: spoken }) }
@@ -418,9 +509,11 @@ pure def wakeSilence(c: Conversation, token: int, by: ConversationActor): Conver
 
 ### Unusable speech gets one repeat request and then stops listening
 
-Silence, understandable ambiguity and recognition failure are distinct. The
-first unusable utterance asks once; the second turns capture off and offers
-the existing Talk and Type controls. No guessed request is emitted. The repeat
+Silence, understandable ambiguity and recognition failure are distinct. A
+sound with no words in it, such as a cough or a door, is silence: it writes
+nothing, asks nothing, counts as nothing and leaves the microphone as it was,
+so her next sentence is answered. The first unusable utterance asks once; the
+second turns capture off and offers the existing Talk and Type controls. No guessed request is emitted. The repeat
 request is a question, so Grace listens for its answer as for any question.
 An unclear answer to a question with answer chips is unusable too; Grace then
 asks for the answer again and keeps the same chips, so one tap or one clear
@@ -432,7 +525,7 @@ transcript as her message before Grace asks again, so she sees what Grace heard.
 ```quint
 pure def canUnusableSpeech(c: Conversation, token: int, text: str, owner: AudioOwner, by: ConversationActor): bool =
   by == ConversationRuntime and c.voice and c.turn == Listening and
-  token == c.generation and owner == HumanAudio and c.unusable < 2
+  token == c.generation and owner == HumanAudio and text != "" and c.unusable < 2
 pure def keepsAnswers(c: Conversation): bool = c.question and c.answers.length() > 0
 pure def unusablePrompt(text: str): bool =
   text == "I didn't catch your answer. Could you say it again, or tap it?" or
@@ -450,7 +543,7 @@ pure def unusableSpeech(c: Conversation, token: int, text: str, owner: AudioOwne
         (if (keepsAnswers(c)) "I didn't catch your answer. Could you say it again, or tap it?" else "I didn't catch that. Could you say it again?")
       else
         (if (keepsAnswers(c)) "Tap your answer, or tap Talk to try again." else "Use Type, or tap Talk to try again."),
-      if (text == "") c else appended(HumanMessage, text, c)),
+      appended(HumanMessage, text, c)),
     unusable: c.unusable + 1, generation: c.generation + 1,
     voice: c.unusable == 0, turn: if (c.unusable == 0) Speaking else Ready,
     question: c.unusable == 0 or keepsAnswers(c), answers: if (keepsAnswers(c)) c.answers else List() }
@@ -479,7 +572,7 @@ pure def alwaysReadingPositionExists(c: Conversation): bool =
   c.readingPosition >= 0 and c.readingPosition <= c.messages.length() and
   (c.atBottom implies c.readingPosition == c.messages.length() and not(c.unread))
 pure def alwaysGenerationsAreNonnegative(c: Conversation): bool =
-  c.generation >= 0 and c.draftRevision >= 0 and c.exchange >= 0 and c.subject >= 0
+  c.generation >= 0 and c.draftRevision >= 0 and c.exchange >= 0 and c.subject >= 0 and c.pieces >= 0
 pure def alwaysMessagesHaveContent(c: Conversation): bool =
   c.messages.every(m => m.text != "") and c.waiting.every(text => text != "")
 pure def stepTranscriptIsRetained(before: Conversation, via: str, after: Conversation): bool =
@@ -559,9 +652,9 @@ pure def sometimesPrivateContentRemoved(c: Conversation): bool = c.messages.some
 
 The containing assistant exposes this only when no unfinished task remains.
 Personal memory and provider evidence do not belong to this transcript reset.
-The agent keeps no conversation of its own: New conversation, a restart and
-private-content removal each retire the agent-side conversation, and the next
-turn starts one from this transcript.
+On the tablet the agent keeps its own copy of the current conversation. New
+conversation and private-content removal each retire that copy, and the next turn
+starts an empty one that is told nothing said before.
 
 ```quint
 pure def canNewConversation(c: Conversation, by: ConversationActor): bool = by == ConversationUser
@@ -632,25 +725,67 @@ Talk or an admitted wake phrase opens one cloud speech session for its
 exchange. The session closes when the exchange ends. The tablet starts
 recording the moment Talk or the wake phrase opens the exchange, so she can
 speak before the session is ready and her first words are not lost. Until the
-session is ready that audio stays on the tablet, at most its last eight
-seconds; it is then sent in the order she said it, and it is dropped if the
-session fails or the exchange ends first. Her audio is sent only while that exchange is open:
-while Grace listens, while Grace speaks with the microphone on so that she can
-be interrupted, and while Grace waits for the answer to a question she asked
-aloud in it. No reply, finished speech, failure or turn the
-host starts turns the microphone on. To shorten the wait when she opens Grace
-or taps Talk, the tablet may prepare one session for the signed-in person
-who agreed to the voice notice. Preparation requires Grace in the foreground,
-a touch in the last two minutes, an available microphone, and both the speech
-exchange and Passwords closed. If the account changes before preparation,
-the incoming person needs their own consent. A prepared session opens no
-audio connection. Only its owner can use it, for one exchange, while it has
-enough time left to connect.
+service says it is listening that audio stays in the tablet's memory, at most
+its last eight seconds; it is then sent once, in the order she said it, and it
+is erased if the session fails or the exchange ends first. A session that ends
+before the service is listening is a busy service, not a normal end, so she is
+told to try again. When the connection cannot keep up, her words wait on the
+tablet in the same order up to the same limit; past it the service is busy and
+she is told. Words still waiting on the tablet when Grace's reply begins are
+erased, so nothing she said before it can count as its answer. An
+exchange has at most one session. If its session is lost while Grace thinks about
+a request the person spoke, a new one opens at once and hears what the microphone
+recorded meanwhile, so the rest of a number still joins. If Grace is thinking about
+anything else, a new one opens when she next listens or speaks. A session
+that has ended is closed and revoked in the background, so a quick second Talk
+does not wait for it. Her audio is sent only while that exchange is open: while
+Grace listens, while Grace thinks about a request the person spoke so that she
+can finish it, while Grace speaks with the microphone on so that she can be
+interrupted, and while Grace waits for the answer to a question she asked aloud
+in it. While Grace thinks about anything else, nothing is sent. No reply, finished speech, failure or turn the host starts turns the
+microphone on. To shorten the wait when she opens Grace or taps Talk, the
+tablet may prepare one session for the signed-in person who agreed to the voice
+notice. Preparation requires Grace in the foreground, a touch in the last two
+minutes, an available microphone, and both the speech exchange and Passwords
+closed. If the account changes before preparation, the incoming person needs
+their own consent. A prepared session opens no audio connection. Only its owner
+can use it, for one exchange, while it has enough time left to connect.
 
 ```quint
-pure def sendsHerVoice(c: Conversation): bool = c.voice and (c.turn == Listening or c.turn == Speaking)
+pure def sendsHerVoice(c: Conversation): bool = c.voice and (c.turn == Listening or c.turn == Speaking or thinksAboutWhatSheSaid(c))
+pure def lawOnlyASpokenRequestIsHeardWhileGraceThinks(c: Conversation): bool =
+  (sendsHerVoice(c) and c.turn == Thinking) implies (c.voice and c.pieces > 0)
 pure def stepOnlyTalkOpensTheMicrophone(before: Conversation, via: str, after: Conversation): bool =
   (not(before.voice) and after.voice) implies via == "talk"
+pure def needsSession(c: Conversation, live: bool): bool =
+  not(live) and (c.turn == Speaking or sendsHerVoice(c))
+pure def lawASessionOpensOnlyToHearHerOrSpeak(c: Conversation, live: bool): bool =
+  needsSession(c, live) implies
+    (not(live) and (c.voice or c.turn == Speaking) and (c.turn != Thinking or thinksAboutWhatSheSaid(c)))
+pure def lawHearingHerOrSpeakingWithoutASessionNeedsOne(c: Conversation, live: bool): bool =
+  (not(live) and (c.turn == Speaking or sendsHerVoice(c))) implies needsSession(c, live)
+```
+
+### A tap on Talk is answered at once, and Mic on shows only once she is being recorded
+
+The Mic switch says it is starting as soon as she taps Talk or says the wake
+phrase, before the microphone or the cloud has answered. It says Mic on only
+once the tablet is recording her, so words she says after that are kept. A tap
+while it is starting does nothing more. A tap on Talk records nothing before
+she has been told where her voice goes, and a check of that which does not
+answer counts as not told. The wake phrase does not make that check: it records
+as soon as it opens the exchange. A microphone that does not open within four
+seconds, or within a minute when the tablet must first ask her for permission,
+is a microphone problem: she is told, and her next tap tries again.
+
+```quint
+type MicSwitch = MicOff | MicStarting | MicOn
+pure def micSwitch(opening: bool, voice: bool): MicSwitch =
+  if (opening) MicStarting else if (voice) MicOn else MicOff
+pure def lawMicOnShowsOnlyOnceSheIsRecorded(opening: bool, voice: bool): bool =
+  (micSwitch(opening, voice) == MicOn implies (voice and not(opening))) and
+  (opening implies micSwitch(opening, voice) == MicStarting)
+pure def microphoneLimitMs(allowed: bool): int = if (allowed) 4000 else 60000
 ```
 
 ### Listening waits for her first word for as long as Grace is open
@@ -672,23 +807,46 @@ pure val firstWordLimitMs = 8000
 The words heard so far are shown in the dock while she talks, for the current
 exchange only. They live in the host beside the microphone level, never in the
 draft or the transcript while she talks, and only the complete utterance
-becomes a request. The one exception is a connection lost while she talks,
-which keeps them in the draft.
+becomes a request. Words that add to a request Grace is still thinking about show
+the same way. When the microphone goes off while she talks, they are kept in the
+draft.
 
 ```quint
 pure def showsHeardWords(c: Conversation, token: int, owner: AudioOwner): bool =
-  c.voice and c.turn == Listening and token == c.generation and owner == HumanAudio
+  c.voice and (c.turn == Listening or joinsRequest(c)) and token == c.generation and owner == HumanAudio
+```
+
+### Words she was saying when the microphone goes off are kept in her draft
+
+She turns the microphone off, starts to type, a website takes the microphone, the
+voice service fails or ends, or the connection drops: the words
+shown so far and not yet part of a request join the draft, after any words
+already there. She can change them and send them; nothing sends them for her. An
+answer Grace is already working on goes on, unless the connection dropped. Nothing
+is kept when she closes Grace in the middle of a sentence, from the Passwords
+card, beside a private field, of words that hold a secret, or from a
+conversation she has cleared.
+
+```quint
+pure def canKeepHeard(c: Conversation, token: int, text: str, by: ConversationActor): bool =
+  by == ConversationRuntime and token == c.generation and (c.turn == Ready or c.turn == Thinking) and
+  not(c.voice) and text != ""
+pure def keepHeard(c: Conversation, token: int, text: str, by: ConversationActor): Conversation =
+  { ...c, draft: text, draftRevision: c.draftRevision + 1 }
+pure def stepKeptWordsAreNeverSent(before: Conversation, via: str, after: Conversation): bool =
+  via == "keepHeard" implies
+    after.messages == before.messages and after.turn == before.turn and after.generation == before.generation and not(after.voice)
 ```
 
 ### Each speech failure has its own written explanation
 
 No internet, signed out, the daily allowance reached, the service busy, a
 microphone problem, a website using the microphone and sound that cannot play
-each have their own sentence. Only no internet speaks of the connection; a
-busy service never blames hers. A session that expires or is cancelled is a
-normal end, not a failure, and tells her nothing. A website using the
-microphone, such as a video visit, ends Grace's listening, so the two never
-share it and words meant for the call never reach Grace.
+each have their own sentence. Only no internet speaks of the connection; a busy
+service never blames hers. Once the service is listening, a session that
+expires or is cancelled is a normal end, not a failure, and tells her nothing.
+A website using the microphone, such as a video visit, ends Grace's listening,
+so the two never share it and words meant for the call never reach Grace.
 
 ```quint
 type SpeechFailure = NoInternet | WifiWithoutInternet | WordsKept | WordsKeptOnWifi | SignedOut | NoAllowance | ServiceBusy | MicrophoneProblem | WebsiteMicrophone | CannotPlay
@@ -763,12 +921,6 @@ pure def stepWaitingMessagesStayUntilSentOrRemoved(before: Conversation, via: st
   (via != "removeWaiting" and via != "answerAgain" and via != "newConversation") implies
     (after.waiting == before.waiting or (via == "waitToSend" and after.waiting == before.waiting.append(before.draft)))
 pure def sometimesMessageWaits(c: Conversation): bool = c.waiting.length() > 0
-pure def canKeepHeard(c: Conversation, token: int, text: str, by: ConversationActor): bool =
-  by == ConversationRuntime and token == c.generation and c.turn == Ready and not(c.voice) and text != ""
-pure def keepHeard(c: Conversation, token: int, text: str, by: ConversationActor): Conversation =
-  { ...c, draft: text, draftRevision: c.draftRevision + 1 }
-pure def stepKeptWordsAreNeverSent(before: Conversation, via: str, after: Conversation): bool =
-  via == "keepHeard" implies after.messages == before.messages and after.turn == Ready and not(after.voice)
 pure def lawNoInternetKeepsTheDraft(c: Conversation): bool =
   val told = speechFailure(c, c.generation, NoInternet, ConversationRuntime)
   told.draft == c.draft and told.draftRevision == c.draftRevision
@@ -799,7 +951,7 @@ pure def answerAgain(c: Conversation, token: int, by: ConversationActor): Conver
   { ...c, messages: c.messages.concat(c.waiting.listMap(text => { author: HumanMessage, text: text })),
     waiting: List(), outage: "", readingPosition: if (c.atBottom) count else c.readingPosition,
     unread: not(c.atBottom),
-    turn: Thinking, generation: c.generation + 1, unusable: 0, question: false, answers: List(), streamed: 0, origin: HerRequest }
+    turn: Thinking, generation: c.generation + 1, unusable: 0, question: false, answers: List(), streamed: 0, pieces: 0, origin: HerRequest }
 pure def stepAnsweringAgainSendsWhatWaited(before: Conversation, via: str, after: Conversation): bool =
   via == "answerAgain" implies
     after.messages.length() == before.messages.length() + before.waiting.length() and
@@ -828,9 +980,14 @@ pure def lawOfflineFailuresSpeakOfTheConnection(online: bool, onWifi: bool, fail
 ### A speech failure while she talks, Grace speaks, speech is paused or Grace is idle tells her and leaves Type usable
 
 The failure ends capture and any spoken reply, and writes its explanation in
-the transcript. The written reply, the draft and the current question stay.
+the transcript. The written reply, the draft and the current question stay, and
+words she was saying join the draft.
 Nothing reopens the microphone by itself. A failure while Grace is thinking is
-a response failure, not a speech failure. A website using the microphone is
+a response failure, not a speech failure. If the voice service fails then with
+words of hers on screen, nothing is written about it: the Mic switch shows off, her
+words are in the draft and Grace's answer still comes. With none, a new session
+opens; if that fails too, Grace tries again when she answers, and a failure then is
+told like any other. A website using the microphone is
 reported only while Grace's microphone is on; with it off there is nothing to
 stop.
 
@@ -890,7 +1047,7 @@ pure def canHostTurn(c: Conversation, origin: TurnOrigin, by: ConversationActor)
   origin != HerRequest and origin != OpeningLine and
   ((c.turn == Ready and not(c.voice)) or (origin == PageEvent and c.turn == Listening))
 pure def hostTurn(c: Conversation, origin: TurnOrigin, by: ConversationActor): Conversation =
-  { ...c, turn: Thinking, voice: false, generation: c.generation + 1, streamed: 0, origin: origin,
+  { ...c, turn: Thinking, voice: false, generation: c.generation + 1, streamed: 0, pieces: 0, origin: origin,
     question: false, answers: List(), exchange: if (origin == AskedForHelp) c.exchange + 1 else c.exchange, outage: "" }
 pure def stepHostTurnsNeverSpeakForHer(before: Conversation, via: str, after: Conversation): bool =
   via == "hostTurn" implies after.messages == before.messages and after.origin != HerRequest and
@@ -904,7 +1061,7 @@ pure def canGreet(c: Conversation, token: int, hour: int, audible: bool, by: Con
   by == ConversationRuntime and token == c.generation and hour >= 0 and hour < 24 and c.turn == Ready and not(c.voice)
 pure def greet(c: Conversation, token: int, hour: int, audible: bool, by: ConversationActor): Conversation =
   { ...appended(GraceMessage, openingLine(c.messages.length() > 0, hour), c), turn: if (audible) Speaking else Ready,
-    generation: c.generation + 1, streamed: 0, origin: OpeningLine }
+    generation: c.generation + 1, streamed: 0, pieces: 0, origin: OpeningLine }
 pure def sometimesOpeningLine(c: Conversation): bool =
   c.origin == OpeningLine and c.messages.length() == 1 and c.turn != Thinking
 pure def sometimesAskedForHelp(c: Conversation): bool = c.origin == AskedForHelp and c.turn == Thinking
@@ -927,9 +1084,18 @@ pure def sometimesActionRecorded(c: Conversation): bool = c.messages.some(m => m
 
 ### Each turn sends a bounded window of the transcript
 
-The workspace transcript is the only conversation history. Each turn sends
-its last 24 messages to the agent, which keeps no copy of its own: never more
-than 24, all of them while the transcript is shorter, and always the newest.
+The workspace transcript is the conversation she sees and the only record Grace
+starts from. On the web each turn sends its last 24 messages: never more than
+24, all of them while the transcript is shorter, and always the newest. On the
+tablet the agent keeps the current conversation, so each turn sends only the new
+words. An answer that fails, times out or cannot be read does not end that
+conversation: her next words go to the same one. If the agent has lost it, the
+conversation that takes its place is told the same window of screened messages
+once, as something already dealt with, and Grace answers her words in it. It counts
+as told only once the agent has taken the message that tells it; if the agent
+refuses that message, the next one tells it again. When not all of it fits, the
+oldest of those messages are left out, never the screen or the health rules. If the
+agent is still busy with the answer that failed, Grace ends it and asks once more.
 Grace sends the request without an output token limit, so the selected
 provider determines the available completion length.
 

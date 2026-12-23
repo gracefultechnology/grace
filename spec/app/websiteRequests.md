@@ -79,12 +79,13 @@ type WebsiteActor = WebsitePerson | WebsiteHost
 type MessageKind = AlertMessage | ConfirmMessage | PromptMessage | LeavePageMessage
 type Kinds = { camera: bool, microphone: bool, location: bool }
 type AppHandoff = SendToApp | DialApp | ViewInApp | ComposeEmail | RefusedLink
+type FileWanted = AnyFile | OnlyPhotos | OnlyPapers
 type Ask = WebsiteMessage({ dialog: MessageKind }) | DownloadOffer({ fileName: str })
-  | FileChoice | SitePermission({ origin: str, kinds: Kinds })
+  | FileChoice({ website: str, wanted: FileWanted, several: bool }) | SitePermission({ origin: str, kinds: Kinds })
   | OtherApp({ handoff: AppHandoff, fallback: str }) | BlockedSignIn({ provider: str })
 type WebsiteRequest = { id: int, tab: int, ask: Ask }
 type HostReport = { tab: int, ask: Ask, fromTap: bool, topFrame: bool }
-type DownloadStatus = Saving | Saved | SaveFailed | NotSaved
+type DownloadStatus = Saving | SavedInDocuments | SavedInPhotos | SavedInDownloads | SaveFailed | NotSaved
 type DownloadRecord = { id: int, fileName: str, status: DownloadStatus }
 type Opening = { id: int, ask: Ask, failed: bool }
 type SiteDecision = { origin: str, kinds: Kinds, allowed: bool }
@@ -187,7 +188,8 @@ pure val clinicCamera: Kinds = { camera: true, microphone: false, location: fals
 pure val clinicCall: Kinds = { camera: true, microphone: true, location: false }
 pure val whereIAm: Kinds = { camera: false, microphone: false, location: true }
 pure val noKinds: Kinds = { camera: false, microphone: false, location: false }
-pure val reportedOnFirstPage: HostReport = { tab: 1, ask: FileChoice, fromTap: true, topFrame: true }
+pure val clinicForm: Ask = FileChoice({ website: "https://clinic.example", wanted: AnyFile, several: false })
+pure val reportedOnFirstPage: HostReport = { tab: 1, ask: clinicForm, fromTap: true, topFrame: true }
 pure val clinicAsks: HostReport = { ...reportedOnFirstPage, ask: SitePermission({ origin: "https://clinic.example", kinds: clinicCamera }) }
 pure val allow: Choice = { accept: true, text: "" }
 pure val exampleShown: WebsiteRequests =
@@ -246,7 +248,7 @@ once Android allowed what the person allowed.
 
 ```quint
 type Choice = { accept: bool, text: str }
-pure val noRequest: WebsiteRequest = { id: 0, tab: 0, ask: FileChoice }
+pure val noRequest: WebsiteRequest = { id: 0, tab: 0, ask: clinicForm }
 pure def presented(s: WebsiteRequests): WebsiteRequest =
   if (s.shown) s.requests.select(r => r.tab == s.selected).nthOr(0, noRequest) else noRequest
 pure def fits(ask: Ask, choice: Choice): bool = match ask {
@@ -257,7 +259,7 @@ pure def fits(ask: Ask, choice: Choice): bool = match ask {
 pure def answerFor(ask: Ask, choice: Choice): Answer = match ask {
   | WebsiteMessage(m) => if (choice.accept) Ok else Declined
   | DownloadOffer(d) => if (choice.accept) SaveDownload else Declined
-  | FileChoice => if (choice.accept) OpenFilePicker else Cancelled
+  | FileChoice(f) => if (choice.accept) OpenFilePicker else Cancelled
   | SitePermission(p) => if (choice.accept) AskAndroid else Denied
   | OtherApp(o) => if (choice.accept and opensApp(o.handoff)) OpenOtherApp else Declined
   | BlockedSignIn(b) => if (choice.accept) OpenSystemBrowser else Declined
@@ -451,24 +453,36 @@ pure def sometimesAWebsiteQuestionHoldsThePerson(s: WebsiteRequests): bool = hol
 ## Story: Save a file a website offers
 
 > As an older adult, when a website offers me a statement or a form, I can
-> save it to my tablet and see whether it was saved, or decline it.
+> save it to my Documents or Photos, see where it went and open it there, or
+> decline it.
 
 ### A download is saved with a visible status or visibly not saved
 
 Nothing is downloaded until the person chooses to save. A tab offers one
 file at a time: a later offer replaces an earlier one still waiting, which is
 recorded as not saved, as the surface keeps only the last. Every offer ends
-in the downloads list as saving, saved, failed or not saved, including an
+in the downloads list as saving, saved with where it is, failed or not saved, including an
 offer cancelled by leaving the page; it is never dropped silently. A save the
-surface refuses or that fails is reported as failed. The person can dismiss a
+surface refuses or that fails is reported as failed. While she is signed in on
+the tablet, a paper or photo Grace can keep goes to her Documents or Photos under
+its own name, with the website as [its
+source](./files.md#a-file-a-website-gave-keeps-that-website-as-its-source), and
+is reported as saved there only once her library has kept it; Open then shows it
+there. Any other file, and one Grace cannot tell apart from another download,
+stays in the tablet's Downloads, and the list says so. The person can dismiss a
 finished entry. The download address can carry access tokens: it stays with
 the browser adapter under the request's number and is never stored here, so
-neither the assistant nor the conversation ever receives it.
+neither the assistant nor the conversation ever receives it. A file that exists
+only inside the page, with no address of its own (`blob:`), cannot be saved
+yet: the surface refuses it, and the list says it was not saved. Once her
+library has acknowledged a file, the list says it is saved there even if the
+account on the tablet changes at that moment, because the copy in Downloads is
+already gone.
 
 ```quint
 pure def slotOf(ask: Ask): int = match ask {
   | DownloadOffer(d) => 1
-  | FileChoice => 2
+  | FileChoice(f) => 2
   | OtherApp(o) => 3
   | BlockedSignIn(b) => 4
   | _ => 0
@@ -476,11 +490,13 @@ pure def slotOf(ask: Ask): int = match ask {
 pure def sameSlot(a: Ask, b: Ask): bool = slotOf(a) > 0 and slotOf(a) == slotOf(b)
 pure def alwaysATabHoldsOneOfEach(s: WebsiteRequests): bool =
   s.requests.every(r => s.requests.every(q => q.id == r.id or q.tab != r.tab or not(sameSlot(q.ask, r.ask))))
-pure def canFinishDownload(s: WebsiteRequests, id: int, saved: bool, by: WebsiteActor): bool =
-  by == WebsiteHost and s.downloads.some(d => d.id == id and d.status == Saving)
-pure def finishDownload(s: WebsiteRequests, id: int, saved: bool, by: WebsiteActor): WebsiteRequests = {
+pure def isSaved(status: DownloadStatus): bool =
+  status == SavedInDocuments or status == SavedInPhotos or status == SavedInDownloads
+pure def canFinishDownload(s: WebsiteRequests, id: int, ended: DownloadStatus, by: WebsiteActor): bool =
+  by == WebsiteHost and (isSaved(ended) or ended == SaveFailed) and s.downloads.some(d => d.id == id and d.status == Saving)
+pure def finishDownload(s: WebsiteRequests, id: int, ended: DownloadStatus, by: WebsiteActor): WebsiteRequests = {
   ...s, downloads: s.downloads.listMap(d =>
-    if (d.id == id and d.status == Saving) { ...d, status: if (saved) Saved else SaveFailed } else d)
+    if (d.id == id and d.status == Saving) { ...d, status: ended } else d)
 }
 pure def canDismissDownload(s: WebsiteRequests, id: int, by: WebsiteActor): bool =
   by == WebsitePerson and s.downloads.some(d => d.id == id and d.status != Saving)
@@ -493,16 +509,22 @@ pure def lawADownloadIsNeverDropped(s: WebsiteRequests, report: HostReport, by: 
   canRaise(s, report, by) and isDownload(report.ask) implies
     (raise(s, report, by).state.requests.some(r => r.id == s.nextId) or
      raise(s, report, by).state.downloads.some(d => d.id == s.nextId and d.status == NotSaved))
+pure def lawAFinishedDownloadSaysWhereItIsOrThatItFailed(s: WebsiteRequests, id: int, ended: DownloadStatus, by: WebsiteActor): bool =
+  canFinishDownload(s, id, ended, by) implies
+    (finishDownload(s, id, ended, by).downloads.every(d => d.id != id or d.status != Saving) and
+     finishDownload(s, id, ended, by).downloads.some(d => d.id == id and d.status == ended))
 pure def sometimesADownloadIsOffered(s: WebsiteRequests): bool = isDownload(presented(s).ask)
-pure def sometimesADownloadIsSaved(s: WebsiteRequests): bool = s.downloads.some(d => d.status == Saved)
+pure def sometimesADownloadIsSaved(s: WebsiteRequests): bool = s.downloads.some(d => isSaved(d.status))
+pure def sometimesADownloadIsInDocuments(s: WebsiteRequests): bool = s.downloads.some(d => d.status == SavedInDocuments)
 pure def sometimesADownloadFails(s: WebsiteRequests): bool = s.downloads.some(d => d.status == SaveFailed)
 pure def sometimesADownloadIsDeclined(s: WebsiteRequests): bool = s.downloads.some(d => d.status == NotSaved)
 ```
 
 ## Story: Choose a file to send to a website
 
-> As an older adult, when I tap a website's upload button, I can pick a photo
-> or document from my tablet, or change my mind.
+> As an older adult, when I tap a website's upload button, I see which website
+> is asking and for what, and I can pick one of my photos or papers, or another
+> file on my tablet, or change my mind.
 
 ### The file picker opens only after my tap and my choice to choose a file
 
@@ -511,23 +533,60 @@ surface reports a file request only from WebView's file chooser, which a
 page reaches only from the person's activation, so the shell reports it as
 from a tap. A later file request of the tab replaces an earlier one still
 waiting, which gets no file. Choose opens the system picker, where the person
-picks files or backs out; the files go to the page and never through Grace.
+picks files or backs out; only the files she picks go to the page.
 Opening the picker is Grace's own call, which can fail; the person is then
 told, as when another app does not open, and the page gets no file. Cancel
 gives the page no file.
 
 ```quint
 pure def needsTap(ask: Ask): bool = match ask {
-  | FileChoice => true
+  | FileChoice(f) => true
   | OtherApp(o) => true
   | _ => false
 }
-pure def isFileChoice(ask: Ask): bool = match ask { | FileChoice => true | _ => false }
+pure def isFileChoice(ask: Ask): bool = match ask { | FileChoice(f) => true | _ => false }
 pure def lawScriptCannotOpenAPickerOrApp(s: WebsiteRequests, report: HostReport, by: WebsiteActor): bool =
   canRaise(s, report, by) and needsTap(report.ask) and not(report.fromTap) implies
     (raise(s, report, by).state.requests == s.requests and
      raise(s, report, by).out == List(replyOf(newRequest(s, report), if (heldBack(s, report)) Cancelled else Refused)))
 pure def sometimesAFileChoiceIsAsked(s: WebsiteRequests): bool = presented(s).id > 0 and isFileChoice(presented(s).ask)
+```
+
+### A website gets only the file she chose, once
+
+The question names the website she is on, as the address shows it, and says
+whether it wants a photo, a paper or any file, from the kinds of file the
+page's upload button accepts. It says a photo or a paper only when the surface
+reports that it passed on everything the page accepts. A page may also name
+endings such as `.pdf`, which the surface leaves out of its report today
+without saying so, so until it does the question says a photo or document. Choose opens the tablet's picker, which offers
+her own Photos and Documents from Grace beside the other files on the tablet,
+and only files of an accepted kind; it lets her pick more than one only when
+the page takes several. Android gives the page read access to the files she
+picked and to nothing else. Her library is offered to the picker for reading
+only, to the tablet's own picker and to no other app, and only while she is
+signed in; a file she deleted is not in it, and the picker is told when her
+library or the account changes. Each request is answered once: a
+website that wants another file asks again. Cancel, leaving the page and closing
+it give the website nothing. A new photo is taken in Photos first and then
+chosen.
+
+```quint
+pure val photoTypes: List[str] = List("image/*", "image/jpeg", "image/jpg", "image/png", "image/webp", "image/heic", "image/heif", "image/gif")
+pure val paperTypes: List[str] = List("application/pdf")
+pure def allWithin(accepted: List[str], kinds: List[str]): bool = accepted.every(a => kinds.some(k => k == a))
+pure def fileWanted(accepted: List[str], complete: bool): FileWanted =
+  if (not(complete) or accepted.length() == 0) AnyFile else if (allWithin(accepted, photoTypes)) OnlyPhotos
+  else if (allWithin(accepted, paperTypes)) OnlyPapers else AnyFile
+pure def lawAWebsiteThatTakesOnlyPapersIsNotOfferedPhotos(accepted: List[str], complete: bool): bool =
+  (fileWanted(accepted, complete) == OnlyPapers implies (complete and accepted.length() > 0 and allWithin(accepted, paperTypes))) and
+  (fileWanted(accepted, complete) == OnlyPhotos implies (complete and accepted.length() > 0 and allWithin(accepted, photoTypes)))
+pure def lawAFileRequestIsAnsweredOnce(s: WebsiteRequests, id: int, choice: Choice, by: WebsiteActor): bool =
+  canAnswer(s, id, choice, by) and isFileChoice(presented(s).ask) implies
+    (not(answer(s, id, choice, by).state.requests.some(r => r.id == id)) and
+     answer(s, id, choice, by).out.some(r => r.request == id and r.answer == (if (choice.accept) OpenFilePicker else Cancelled)))
+pure val acceptedValues = Set(List(), List("image/*"), List("image/jpeg", "image/png"), List("application/pdf"),
+  List("application/pdf", "image/*"), List("text/csv"))
 ```
 
 ## Story: Decide what a website may use
@@ -772,7 +831,7 @@ pure def appOpens(ask: Ask): bool = match ask { | OtherApp(o) => opensApp(o.hand
 pure def lawALinkThatCannotOpenOffersNoContinue(ask: Ask, choice: Choice): bool =
   isOtherApp(ask) and not(appOpens(ask)) and fits(ask, choice) implies
     (not(choice.accept) and answerFor(ask, choice) == Declined)
-pure val askValues = Set(OtherApp({ handoff: DialApp, fallback: "" }), OtherApp({ handoff: RefusedLink, fallback: "" }), FileChoice)
+pure val askValues = Set(OtherApp({ handoff: DialApp, fallback: "" }), OtherApp({ handoff: RefusedLink, fallback: "" }), clinicForm)
 pure def sometimesAnotherAppIsConfirmed(s: WebsiteRequests): bool = appOpens(presented(s).ask)
 pure def sometimesAnEmailLinkIsConfirmed(s: WebsiteRequests): bool = presented(s).ask == OtherApp({ handoff: ComposeEmail, fallback: "" })
 pure def sometimesALinkThatCannotOpenIsExplained(s: WebsiteRequests): bool =

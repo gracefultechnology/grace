@@ -638,7 +638,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
       const store = try Store
       const applied = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(applied.length, 14)
+      try expectDeep(applied.length, 15)
 
       const hhId = "hh_rds_consolidated"
       try store.transaction(effect (tx) => {
@@ -729,7 +729,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         `)
       })
       const upgraded = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(upgraded.length, 14)
+      try expectDeep(upgraded.length, 15)
       try verifyCareCircleInviteTokenRls("hh_legacy_upgrade")
     }
 
@@ -1363,6 +1363,11 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
             try expectDeep(liveHealthRes.status, 200)
             const liveHealthBody = (try liveHealthRes.json) as Record<string, unknown>
             try expectDeep(liveHealthBody.zone, "zone-1-hipaa-phi-enclave")
+            const unsignedFile = try HttpClient.execute(HttpClientRequest.bodyUint8Array(
+              HttpClientRequest.put(`${running.url}/api/product/enclave/media/content?mediaId=photo-large1`),
+              new Uint8Array(MAX_ENCLAVE_BODY_BYTES * 2),
+            ))
+            try expectDeep(unsignedFile.status, 401)
           }
           const oversizedContentLength = try promise(() => postOversizedBody(running.url, "content-length", MAX_ENCLAVE_BODY_BYTES + 1024))
           try expectDeep(oversizedContentLength, { status: 413, error: "payload_too_large" })

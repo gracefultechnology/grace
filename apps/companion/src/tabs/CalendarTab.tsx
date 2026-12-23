@@ -76,7 +76,7 @@ import {
   useSession,
   useUiMetaState,
 } from "../useCompanion.ts";
-import { RemindersSection, WeekdayPicker } from "./RemindersSection.tsx";
+import { RemindersSection, TellFamilyChoice, WeekdayPicker } from "./RemindersSection.tsx";
 
 const EVENT_KIND_OPTIONS: SegmentedOption[] = [
   { value: "Appointment", label: "Appointment" },
@@ -435,14 +435,7 @@ function SharedEventComposer({
           {repeats === "OnDays" ? (
             <WeekdayPicker days={days} ariaLabel="Days of week" onChange={setDays} />
           ) : null}
-          <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-tile bg-card px-3.5 py-2 text-detail font-semibold text-foreground">
-            <Checkbox
-              aria-label="Tell family if missed"
-              checked={tellFamily}
-              onCheckedChange={(checked) => setTellFamily(checked === true)}
-            />
-            <span>Tell family if not done</span>
-          </label>
+          <TellFamilyChoice checked={tellFamily} onChange={setTellFamily} />
         </>
       ) : (
         <>

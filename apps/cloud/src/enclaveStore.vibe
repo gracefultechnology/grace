@@ -69,6 +69,7 @@ import {
   verifyAuditChain,
   visibleToSeniorPrompt,
 } from "@repo/shared"
+import type { HouseholdFile, MediaKind, MediaState } from "../gen/cloud__enclave.effect.vibe"
 import {
   type CompanionSyncArea,
   type EnclaveDbClient,
@@ -1775,6 +1776,129 @@ export effect function deleteDocument(db: EnclaveDbQueryable, householdId: strin
   return deleted.rows.length > 0
 }
 
+const HOUSEHOLD_FILE_COLUMNS = "media_id, sender_member_id, kind, name, content_type, byte_count, sha256_hex, state"
+const MEDIA_KINDS: ReadonlySet<MediaKind> = new Set<MediaKind>(["HouseholdPhoto", "HouseholdPaper"])
+const MEDIA_STATES: ReadonlySet<MediaState> = new Set<MediaState>(["MediaExpected", "MediaAvailable", "MediaQuarantined"])
+
+effect function decodeHouseholdFile(row: Readonly<Record<string, unknown>>): HouseholdFile!EnclaveDbError {
+  return {
+    id: try decodeText(row, "media_id"),
+    sender: try decodeText(row, "sender_member_id"),
+    kind: try decodeLiteral(row, "kind", MEDIA_KINDS),
+    name: try decodeText(row, "name"),
+    contentType: try decodeText(row, "content_type"),
+    bytes: try decodeInt(row, "byte_count"),
+    hash: try decodeText(row, "sha256_hex"),
+    state: try decodeLiteral(row, "state", MEDIA_STATES),
+  }
+}
+
+export effect function loadFilesForAdmission(db: EnclaveDbQueryable, householdId: string, mediaId: string) {
+  const sameId: HouseholdFile[] = []
+  for (const row of (try dbQueryAsEnclaveSystem(db, `SELECT ${HOUSEHOLD_FILE_COLUMNS} FROM grace_household_media WHERE household_id = $1 AND media_id = $2`, [householdId, mediaId])).rows) {
+    sameId.push(try decodeHouseholdFile(row))
+  }
+  const counted = (try dbQueryAsEnclaveSystem(db, "SELECT COUNT(*)::int AS total FROM grace_household_media WHERE household_id = $1", [householdId])).rows[0]
+  return { sameId, count: counted === undefined ? 0 : readInt(counted, "total") }
+}
+
+export effect function insertHouseholdFile(db: EnclaveDbQueryable, householdId: string, file: HouseholdFile) {
+  try dbQuery(
+    db,
+    `INSERT INTO grace_household_media (household_id, ${HOUSEHOLD_FILE_COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+    [householdId, file.id, file.sender, file.kind, file.name, file.contentType, file.bytes, file.hash, file.state],
+  )
+}
+
+type StoredHouseholdFile = HouseholdFile & { readonly objectId: string }
+
+export effect function loadHouseholdFile(db: EnclaveDbQueryable, householdId: string, mediaId: string) {
+  const row = (try dbQuery(
+    db,
+    `SELECT ${HOUSEHOLD_FILE_COLUMNS}, object_id::text AS object_id FROM grace_household_media WHERE household_id = $1 AND media_id = $2`,
+    [householdId, mediaId],
+  )).rows[0]
+  if (row === undefined) return undefined
+  const stored: StoredHouseholdFile = { ...(try decodeHouseholdFile(row)), objectId: try decodeText(row, "object_id") }
+  return stored
+}
+
+export effect function loadAvailableHouseholdFiles(db: EnclaveDbQueryable, householdId: string) {
+  const rows = (try dbQuery(
+    db,
+    `SELECT ${HOUSEHOLD_FILE_COLUMNS}, to_char(available_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS available_at_iso FROM grace_household_media WHERE household_id = $1 AND state = 'MediaAvailable' ORDER BY available_at DESC, media_id ASC`,
+    [householdId],
+  )).rows
+  const receiptRows = (try dbQuery(
+    db,
+    `SELECT media_id, member_id, to_char(MIN(received_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS received_at_iso FROM grace_household_media_receipts WHERE household_id = $1 GROUP BY media_id, member_id ORDER BY MIN(received_at) ASC, member_id ASC`,
+    [householdId],
+  )).rows
+  const receipts = new Map<string, Array<{ readonly memberId: string; readonly receivedAt: string }>>()
+  for (const row of receiptRows) {
+    const mediaId = try decodeText(row, "media_id")
+    const receipt = { memberId: try decodeText(row, "member_id"), receivedAt: try decodeText(row, "received_at_iso") }
+    receipts.set(mediaId, [...(receipts.get(mediaId) ?? []), receipt])
+  }
+  const files: Array<{ readonly file: HouseholdFile; readonly availableAt: string; readonly receivedBy: ReadonlyArray<{ readonly memberId: string; readonly receivedAt: string }> }> = []
+  for (const row of rows) {
+    const file = try decodeHouseholdFile(row)
+    files.push({ file, availableAt: try decodeText(row, "available_at_iso"), receivedBy: receipts.get(file.id) ?? [] })
+  }
+  return files as readonly (typeof files)[number][]
+}
+
+export effect function markHouseholdFileAvailable(db: EnclaveDbQueryable, householdId: string, mediaId: string) {
+  try dbQuery(
+    db,
+    "UPDATE grace_household_media SET state = 'MediaAvailable', available_at = COALESCE(available_at, NOW()) WHERE household_id = $1 AND media_id = $2",
+    [householdId, mediaId],
+  )
+}
+
+export effect function recordHouseholdFileReceipt(db: EnclaveDbQueryable, householdId: string, mediaId: string, memberId: string, deviceId: string) {
+  try dbQuery(
+    db,
+    "INSERT INTO grace_household_media_receipts (household_id, media_id, member_id, device_id) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+    [householdId, mediaId, memberId, deviceId],
+  )
+}
+
+export effect function deleteHouseholdFile(db: EnclaveDbQueryable, householdId: string, mediaId: string) {
+  const removed = try dbQuery(db, "DELETE FROM grace_household_media WHERE household_id = $1 AND media_id = $2 RETURNING media_id", [householdId, mediaId])
+  if (removed.rows.length !== 1) {
+    throw new EnclaveDbError({ operation: "delete_household_file", detail: `expected one row, removed ${String(removed.rows.length)}` })
+  }
+}
+
+export interface HouseholdFilePurge {
+  readonly mediaId: string
+  readonly objectId: string
+}
+
+export effect function recordHouseholdFilePurge(db: EnclaveDbQueryable, householdId: string, { mediaId, objectId }: HouseholdFilePurge) {
+  try dbQueryAsEnclaveSystem(
+    db,
+    "INSERT INTO grace_household_media_purges (household_id, object_id, media_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+    [householdId, objectId, mediaId],
+  )
+}
+
+export effect function loadHouseholdFilePurges(db: EnclaveDbQueryable, householdId: string, mediaId: string) {
+  const { rows } = try dbQueryAsEnclaveSystem(
+    db,
+    "SELECT media_id, object_id::text AS object_id FROM grace_household_media_purges WHERE household_id = $1 ORDER BY (media_id = $2) DESC, removed_at ASC LIMIT 20",
+    [householdId, mediaId],
+  )
+  const purges: HouseholdFilePurge[] = []
+  for (const row of rows) purges.push({ mediaId: try decodeText(row, "media_id"), objectId: try decodeText(row, "object_id") })
+  return purges as readonly HouseholdFilePurge[]
+}
+
+export effect function forgetHouseholdFilePurge(db: EnclaveDbQueryable, householdId: string, objectId: string) {
+  try dbQueryAsEnclaveSystem(db, "DELETE FROM grace_household_media_purges WHERE household_id = $1 AND object_id = $2", [householdId, objectId])
+}
+
 export effect function loadCallingState(db: EnclaveDbQueryable, householdId: string): Call!EnclaveDbError {
   const row = (try dbQuery(
     db,
@@ -1974,6 +2098,15 @@ export effect function removePhonePushTokens(db: EnclaveDbQueryable, caller: Res
     db,
     "DELETE FROM grace_push_tokens WHERE household_id = $1 AND member_id = $2 AND device_id = $3",
     [caller.householdId, caller.memberId, deviceId],
+  )
+}
+
+// spec/companion/notifications.md, "A watched reminder pushes only an hour and two minutes after its time, only if unanswered, and an unreachable tablet is never called a missed reminder"
+export effect function removeUnregisteredPushToken(db: EnclaveDbQueryable, householdId: string, gone: StoredPushToken) {
+  try dbQueryAsEnclaveSystem(
+    db,
+    "DELETE FROM grace_push_tokens WHERE household_id = $1 AND member_id = $2 AND device_id = $3 AND platform = $4 AND token = $5",
+    [householdId, gone.memberId, gone.deviceId, gone.platform, gone.token],
   )
 }
 
