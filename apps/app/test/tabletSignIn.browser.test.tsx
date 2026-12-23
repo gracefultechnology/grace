@@ -635,7 +635,7 @@ it('One account state shows at a time, with one sentence and one step (spec/app/
   // spec/app/setup.md, "An account problem never blocks what works on the tablet"
   const worksWithoutTheAccount = async () => {
     for (const surface of ["Photos", "Documents", "Passwords", "Reminders"] as const) {
-      await send({ type: "openSurface", surface });
+      await send({ type: "visit", destination: surface });
       await expect.poll(() => runtime.runSync(Effect.flatMap(Workspaces, (workspace) => workspace.get())).device.surface).toBe(surface);
       await expect.element(button(`Close ${surface}`)).toBeVisible();
     }
@@ -649,7 +649,7 @@ it('One account state shows at a time, with one sentence and one step (spec/app/
 
   // spec/app/setup.md, "One account state shows at a time, and no internet hides the rest"
   for (const surface of ["Email", "Calendar"] as const) {
-    await send({ type: "openSurface", surface });
+    await send({ type: "visit", destination: surface });
     const app = page.getByRole("region", { name: surface, exact: true });
     await expect.element(app.getByText(states[3].words)).toBeVisible();
     await act(() => userEvent.click(app.getByRole("button", { name: "Sign in again", exact: true })));
