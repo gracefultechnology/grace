@@ -86,6 +86,7 @@ import { CAMILLA_CHANGED, buildPrototype, checkBytes, firstDifference, protoPath
 import { resolveGraceCloudLlmUpstream } from "../src/lib/app-sim-emulators.ts";
 import { readGraceUiSnapshot, respondToVisibleGracePrompt, runAppSimWalkthrough } from "../src/lib/app-sim-runner.ts";
 import { loadPlaywright } from "../src/lib/walkthrough-runner.ts";
+import { showCapacitor } from "../src/commands/device.ts";
 import { executeLiveEnclaveShred } from "../src/commands/privacy.ts";
 import { readSource, serve } from "../src/tour/apps.ts";
 import { playVideo, stillProblem } from "../src/tour/footage.ts";
@@ -3854,6 +3855,27 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       }
       rmSync(scratch, { recursive: true, force: true });
     }
+  });
+
+  test("device --capacitor runs the Capacitor installed in the app itself", async () => {
+    await withTempDir(async (dir) => {
+      const appDir = path.join(dir, "apps/app");
+      const calls = path.join(dir, "calls.txt");
+      const bin = path.join(appDir, "node_modules/.bin");
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(path.join(appDir, "package.json"), "{}");
+      writeFileSync(path.join(appDir, "capacitor.config.ts"), "export default {};\n");
+      writeFileSync(path.join(bin, "cap"), `#!/bin/sh\necho "cap $@" >> "${calls}"\n`, { mode: 0o755 });
+      const adb = path.join(dir, "adb");
+      writeFileSync(adb, `#!/bin/sh\necho "adb $@" >> "${calls}"\n`, { mode: 0o755 });
+      const opened = await showCapacitor({ platform: "android", sdk: { adb, emulator: adb }, device: "emulator-5554", name: "Pixel", booted: false }, [5173], "http://localhost:5173/", appDir, undefined);
+      expect(opened).toMatchObject({ platform: "android", device: "emulator-5554" });
+      expect(readFileSync(calls, "utf8").trim().split("\n")).toEqual([
+        "adb -s emulator-5554 reverse tcp:5173 tcp:5173",
+        "cap sync android",
+        "cap run android --no-sync --target emulator-5554",
+      ]);
+    });
   });
 
   test("benchmark --suite webarena-senior flags, filtering, credentials, audit grading, and contact submission counter", async () => {
