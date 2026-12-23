@@ -211,18 +211,25 @@ function optionTokens(normalized: string): readonly string[] {
   return normalized.match(/\$?\d+(?:\.\d+)?|[a-z0-9]{2,}/gu) ?? []
 }
 
+function holdsOption(text: string, part: string): boolean {
+  const words = part.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
+  return new RegExp(`${/^\d/u.test(part) ? "(?<!\\d[.:]?)" : ""}${words}${/\d$/u.test(part) ? "(?!\\d)" : ""}`, "u").test(text)
+}
+
+// spec/app/execution.md, "Story: Get help on the website I chose"
 /** @throws {never} */
 export function resolveSelectOption(
   requested: string,
   element: PageElement | undefined,
-): { readonly kind: "matched"; readonly label: string } | { readonly kind: "none"; readonly available: readonly string[] } | undefined {
+): { readonly kind: "matched"; readonly label: string } | { readonly kind: "taken"; readonly label: string; readonly available: readonly string[] } | { readonly kind: "none"; readonly available: readonly string[] } | undefined {
   if (element === undefined || element.options === undefined || element.options.length === 0) return undefined
-  const enabled = element.options.filter((option) => !option.disabled)
-  const candidates = enabled.map((option) => ({
+  const entries = element.options.map((option) => ({
     label: (option.label ?? option.value ?? "").trim(),
     value: (option.value ?? "").trim(),
+    disabled: option.disabled === true,
   })).filter((entry) => entry.label !== "" || entry.value !== "")
-  if (candidates.length === 0) return undefined
+  const candidates = entries.filter((entry) => !entry.disabled)
+  const available = candidates.map((entry) => cleanText(entry.label || entry.value, 64)).filter(Boolean).slice(0, 10)
   const trimmed = requested.trim()
   const lowerReq = trimmed.toLowerCase()
   const exact = candidates.filter((entry) =>
@@ -230,12 +237,14 @@ export function resolveSelectOption(
   if (exact.length === 1) return { kind: "matched", label: exact[0].label || exact[0].value }
   const normReq = normalizeOptionText(trimmed)
   if (normReq !== "") {
-    const normExact = candidates.filter((entry) =>
+    const same = entries.filter((entry) =>
       normalizeOptionText(entry.label) === normReq || (entry.value !== "" && normalizeOptionText(entry.value) === normReq))
+    const normExact = same.filter((entry) => !entry.disabled)
     if (normExact.length === 1) return { kind: "matched", label: normExact[0].label || normExact[0].value }
+    if (normExact.length === 0 && same.length > 0) return { kind: "taken", label: cleanText(same[0].label || same[0].value, 64), available }
     const substring = candidates.filter((entry) => {
       const normLabel = normalizeOptionText(entry.label)
-      return normLabel !== "" && (normLabel.startsWith(normReq) || normReq.startsWith(normLabel) || normLabel.includes(normReq) || normReq.includes(normLabel))
+      return normLabel !== "" && (holdsOption(normLabel, normReq) || holdsOption(normReq, normLabel))
     })
     if (substring.length === 1) return { kind: "matched", label: substring[0].label || substring[0].value }
     const reqTokens = optionTokens(normReq)
@@ -250,7 +259,7 @@ export function resolveSelectOption(
       if (tokenMatches.length === 1) return { kind: "matched", label: tokenMatches[0].label || tokenMatches[0].value }
     }
   }
-  return { kind: "none", available: candidates.map((entry) => cleanText(entry.label || entry.value, 64)).filter(Boolean).slice(0, 10) }
+  return candidates.length === 0 ? undefined : { kind: "none", available }
 }
 
 function isAncestorCategoryLink(element: PageElement, currentUrl: string | undefined): boolean {

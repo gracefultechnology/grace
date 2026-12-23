@@ -1360,6 +1360,9 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
   if (normalizedRequest.operation === "select") {
     const requestedChoice = request.option ?? request.value ?? ""
     const optionMatch = resolveSelectOption(requestedChoice, element)
+    if (optionMatch?.kind === "taken") {
+      return try refuseStep(deps, baseTrace, startedAt, `“${optionMatch.label}” is not available on the website. Choose nothing in its place: tell the person, and ask which of these they want: ${optionMatch.available.join(", ")}.`)
+    }
     if (optionMatch?.kind === "none") {
       const optionReason = `Option "${requestedChoice}" did not uniquely match [${resolvedId}]; choose one exact option from: ${optionMatch.available.join(", ")}.`
       return try refuseStep(deps, baseTrace, startedAt, optionReason)
