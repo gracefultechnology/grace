@@ -16,7 +16,7 @@ async function press(surface: Locator, name: string, action: string, source = st
 }
 
 type PrototypeWindow = {
-  GraceCore: { X: { vol: number; muted: boolean; cal: { events: { id: number | string; title: string; day: Date }[] }; files: { docs: { name: string }[] } }; D0: Date; S: { view: string; g: { text?: string; state: string } | null } };
+  GraceCore: { X: { vol: number; muted: boolean; cal: { events: { id: number | string; title: string; day: Date; where?: string; who?: string; getThere?: string }[] }; files: { docs: { name: string }[] } }; D0: Date; S: { view: string; g: { text?: string; state: string } | null } };
   LAYER: { problems: string[]; open: (id: string) => void; run: (name: string, value: string) => void; need: { (name: "hazard"): { kindOf: (words: string) => string | null }; (name: "rides"): { list: () => { id: number }[]; approve: (id: number) => boolean }; (name: "reminders"): { plans: () => { title: string; schedule: string }[] } } };
 };
 
@@ -43,6 +43,8 @@ const openApp = (page: Page, id: string) => page.evaluate((view) => (window as u
 const onSusansPhone = (page: Page, action: string, value = "") =>
   page.evaluate(([name, given]) => (window as unknown as PrototypeWindow).LAYER.run(name, given), [action, value] as const);
 
+const goHome = (page: Page) => onSusansPhone(page, "rides-go-home");
+
 const susansPhone = (page: Page) => page.locator("#gxPhoneScreen");
 
 const shownView = (page: Page) => page.evaluate(() => (window as unknown as PrototypeWindow).GraceCore.S.view);
@@ -58,6 +60,13 @@ const appointmentIsToday = (page: Page) => page.evaluate(() => {
   const [appointment] = X.cal.events;
   if (appointment) appointment.day = D0;
 });
+
+const lunchIsNext = (page: Page, where: string) => page.evaluate((place) => {
+  const { X } = (window as unknown as PrototypeWindow).GraceCore;
+  X.cal.events = X.cal.events.filter((event) => event.title === "Lunch with Susan");
+  const [lunch] = X.cal.events;
+  if (lunch) Object.assign(lunch, { where: place, getThere: "car" });
+}, where);
 
 const susanApprovesRide = (page: Page) => page.evaluate(() => {
   const rides = (window as unknown as PrototypeWindow).LAYER.need("rides");
@@ -693,5 +702,24 @@ test("Rides offers no ride to a visit or a delivery that comes to her home", asy
     await app.getByRole("heading", { name: "Where to?" }).waitFor();
     await app.getByRole("button", { name: "Riverside Library", exact: true }).waitFor();
     expect(await app.getByText("Kitchen sink is leaking").count()).toBe(0);
+  });
+}, 120_000);
+
+// spec/concierge/ridePlanning.md, "Story: Book a ride"
+test("A ride to an appointment goes to the place written on it", async () => {
+  await inPrototype(morning, async (page) => {
+    const app = page.locator("#apg");
+    for (const [where, place] of [["Olive Garden", "Olive Garden"], ["Market Street Cafe", "Market Street Cafe"], ["Susan's house", "Susan’s house"], ["Riverside Library · 9 River Road", "Riverside Library"]] as const) {
+      await goHome(page);
+      await lunchIsNext(page, where);
+      await openApp(page, "rides");
+      await tap(page, new RegExp(`^${place}\\s*Appointment Friday 12 pm`));
+      await page.locator("#awin").getByText(`Book a ride to ${place}`, { exact: true }).waitFor();
+      await app.getByRole("button", { name: /^Pickup, / }).waitFor();
+    }
+    await goHome(page);
+    await lunchIsNext(page, "Olive Garden");
+    await say(page, "Get me a ride to Olive Garden");
+    await answer(page).toMatch(/^Here’s a ride to Olive Garden on Friday, pickup /);
   });
 }, 120_000);

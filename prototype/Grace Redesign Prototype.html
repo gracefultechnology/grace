@@ -17194,12 +17194,19 @@ function eventById(id) {
   return X.cal.events.find((event) => event.id === id) || null;
 }
 
+const comesForHer = (event) => /pick (you|her) up/i.test(event.where || '');
+
+function unsavedPlace(label, spot) {
+  return { label, spot, glyph: 'pin', at: [840, 260], trip: 20, low: 18, high: 22, back: [18, 22], match: /$^/ };
+}
+
 function placeForEvent(event) {
-  const text = `${event.who || ''} ${event.where || ''} ${event.title || ''}`;
-  const known = Object.values(PLACES).find((place) => place.match.test(text));
+  const spot = comesForHer(event) ? '' : (event.where || '').split(' · ')[0].trim();
+  const named = spot.toLowerCase().replace(/'/g, '’');
+  const known = Object.values(PLACES).find((place) => (named ? place.spot.toLowerCase().includes(named) || named.includes(place.spot.toLowerCase()) : place.match.test(`${event.who || ''} ${event.title || ''}`)));
   if (known) return known;
-  const label = event.who || (event.where || '').split(' · ')[0] || event.title;
-  return { label, spot: (event.where || '').split(' · ')[0] || label, glyph: 'pin', at: [840, 260], trip: 20, low: 18, high: 22, back: [18, 22], match: /$^/ };
+  const label = event.who || spot || event.title;
+  return unsavedPlace(label, spot || label);
 }
 
 function placeOf(trip) {
@@ -17236,6 +17243,11 @@ function draftForEvent(event) {
   const place = placeForEvent(event);
   const pickup = Math.floor((event.start - 12 - place.trip) / 5) * 5;
   return settleTimes({ eventId: event.id, place, placeKey: null, now: false, day: event.day, pickup, home: 'at', homeAt: event.end + 30, quote: null, vendor: 'Uber' });
+}
+
+function draftOf(event) {
+  const { draft } = rides;
+  return draft && draft.eventId === event.id && placeOf(draft).spot === placeForEvent(event).spot ? draft : draftForEvent(event);
 }
 
 function settleTimes(trip) {
@@ -17530,7 +17542,7 @@ function enterScreen() {
   if (kind === 'ride' && rideById(id)) return { name: 'ride', id: Number(id) };
   const event = kind === 'event' && eventById(Number(id));
   if (event && !rideForEvent(event.id)) {
-    openReview(rides.draft && rides.draft.eventId === event.id ? rides.draft : draftForEvent(event));
+    openReview(draftOf(event));
     return rides.screen;
   }
   return { name: 'home' };
@@ -18101,7 +18113,7 @@ function bookDraft(by) {
 function findPlace(words) {
   const text = String(words || '');
   const lower = text.toLowerCase();
-  const event = appointmentsAhead().find((candidate) => placeForEvent(candidate).match.test(text) || lower.includes(candidate.title.toLowerCase()));
+  const event = appointmentsAhead().find((candidate) => placeForEvent(candidate).match.test(text) || [candidate.title, placeForEvent(candidate).label].some((name) => lower.includes(name.toLowerCase())));
   if (event) return { event };
   const key = Object.keys(PLACES).find((candidate) => PLACES[candidate].match.test(text) || lower.includes(PLACES[candidate].label.toLowerCase()));
   return key ? { key } : null;
@@ -18163,7 +18175,7 @@ LAYER.act('rides-pick', (key) => {
 });
 LAYER.act('rides-event', (id) => {
   const event = eventById(Number(id));
-  if (event) openReview(rides.draft && rides.draft.eventId === event.id ? rides.draft : draftForEvent(event));
+  if (event) openReview(draftOf(event));
 });
 LAYER.act('rides-else', () => {
   LAYER.grace('Where would you like to go?');
@@ -18730,7 +18742,7 @@ LAYER.provide('rides', {
     if (ride) {
       rides.screen = { name: 'ride', id: ride.id };
       rides.from = { eventId: event.id };
-    } else openReview(rides.draft && rides.draft.eventId === event.id ? rides.draft : draftForEvent(event), { eventId: event.id });
+    } else openReview(draftOf(event), { eventId: event.id });
   },
   draftTo: (placeKey, back) => {
     if (!PLACES[placeKey]) return;
