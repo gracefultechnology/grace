@@ -2407,6 +2407,11 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge ver
       try expectDeep([editorAfterControl?.canViewScreen, editorAfterControl?.canControlScreen], [true, true])
       const paritySaved = try callEnclave("POST", "/api/product/enclave/circle", { action: "editHouseholdParity", section: "ManageTabletAccessibility", data: { textScale: "large" } }, { account: "acc_alpha_editor" })
       try expectDeep(paritySaved.status, 200)
+      try expectDeep((try callEnclave("GET", "/api/product/enclave/circle", undefined, { account: "acc_alpha_senior" })).body.householdParity, { ManageTabletAccessibility: { textScale: "large" } })
+      const b2bPath = "/api/product/enclave/compliance/b2b-questionnaire"
+      const enrolledByEditor = try callEnclave("POST", b2bPath, { action: "setChannel", channel: "B2bClinicianProgram" }, { account: "acc_alpha_editor", headers: { "x-grace-system-secret": systemSecret }, env: callingEnv })
+      try expectDeep([enrolledByEditor.status, enrolledByEditor.body.b2bEnrolled], [200, true])
+      try expectDeep((try callEnclave("GET", b2bPath + "?questionnaireId=phq2_raw_01")).status, 200)
       const parityDenied = try callEnclave("POST", "/api/product/enclave/circle", { action: "editHouseholdParity", section: "ManageSavedDetails", data: { note: "blocked" } }, { account: "acc_alpha_concierge" })
       try expectDeep(parityDenied.status, 403)
       try expectDeep((try callEnclave("POST", "/api/product/enclave/circle", { action: "setPhoto", memberId: "primary", hash: "a1b2" })).status, 200)

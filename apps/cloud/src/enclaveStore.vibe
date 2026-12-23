@@ -667,6 +667,12 @@ effect function dbQueryAsEnclaveSystem(db: EnclaveDbQueryable, sql: string, para
   )
 }
 
+effect function updateHousehold(db: EnclaveDbQueryable, sql: string, params: readonly unknown[]) {
+  if ((try dbQueryAsEnclaveSystem(db, sql, params)).rows.length === 0) {
+    throw new EnclaveDbError({ operation: "update_household", detail: "household_not_updated" })
+  }
+}
+
 effect function lockAuditAppendAndReadHead(db: EnclaveDbQueryable, householdId: string) {
   try dbQuery(db, "SELECT pg_advisory_xact_lock(hashtextextended($1, 1))", [householdId])
   const headRow = (try dbQuery(
@@ -1180,12 +1186,12 @@ export effect function persistCircleRevokeAndRotateVault(
     "UPDATE grace_care_circle_members SET member_status = 'RevokedMember', invite_token_hash = NULL, is_vault_executor = FALSE, pending_proposal = FALSE, revision = $1, updated_at = NOW() WHERE household_id = $2 AND member_id = $3",
     [revision, householdId, memberId],
   )
+  try dbQuery(db, "DELETE FROM grace_push_tokens WHERE household_id = $1 AND member_id = $2", [householdId, memberId])
   try dbQuery(
     db,
     "DELETE FROM grace_vault_envelopes WHERE household_id = $1 AND envelope_kind = 'wrappedKek' AND item_id = $2",
     [householdId, `kek:${memberId}`],
   )
-  try dbQuery(db, "DELETE FROM grace_push_tokens WHERE household_id = $1 AND member_id = $2", [householdId, memberId])
   try dbQuery(
     db,
     "UPDATE grace_households SET circle_revision = $1, vault_epoch = vault_epoch + 1, updated_at = NOW() WHERE household_id = $2",
@@ -1280,9 +1286,9 @@ export effect function persistHouseholdParity(
 ) {
   const existing = try loadHouseholdParity(db, householdId)
   const next = { ...existing, [section]: data }
-  try dbQuery(
+  try updateHousehold(
     db,
-    "UPDATE grace_households SET circle_pass6_json = COALESCE(circle_pass6_json, '{}'::jsonb) || jsonb_build_object('householdParity', $1::jsonb), updated_at = NOW() WHERE household_id = $2",
+    "UPDATE grace_households SET circle_pass6_json = COALESCE(circle_pass6_json, '{}'::jsonb) || jsonb_build_object('householdParity', $1::jsonb), updated_at = NOW() WHERE household_id = $2 RETURNING household_id",
     [JSON.stringify(next), householdId],
   )
   return next
@@ -2320,9 +2326,9 @@ export effect function loadHouseholdB2bEnrolled(db: EnclaveDbQueryable, househol
 }
 
 export effect function setHouseholdB2bEnrolled(db: EnclaveDbQueryable, householdId: string, enrolled: boolean) {
-  try dbQuery(
+  try updateHousehold(
     db,
-    "UPDATE grace_households SET b2b_program_enrolled = $2, updated_at = NOW() WHERE household_id = $1",
+    "UPDATE grace_households SET b2b_program_enrolled = $2, updated_at = NOW() WHERE household_id = $1 RETURNING household_id",
     [householdId, enrolled],
   )
 }
