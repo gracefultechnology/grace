@@ -1,4 +1,5 @@
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"; spec/app/conversation.md, "Grace never hears herself"; spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"; spec/app/conversation.md, "Listening waits for her first word for as long as Grace is open"; spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"
+import { FiberHandle } from "effect"
 import { classifyHealthQuery } from "@repo/platform"
 import { homePaused } from "@repo/shared"
 import { Machine as Notices, sheetShows } from "../gen/app__notices.effect.vibe"
@@ -7,10 +8,11 @@ import { Machine as PasswordViews, type GuideMic } from "../gen/app.effect.vibe"
 import { Schemas as ConversationSchemas, apply as applyConversation, currentQuestionText, echoTailMs, failureWhile, firstWordLimitMs, fitsFirstMinute, initial as initialConversation, interruptedLatest, isEcho, microphoneLimitMs, needsSession, overtaken, sendsHerVoice, showsHeardWords, speechFailureText, type SecretSpeechToken, thinksAboutWhatSheSaid, unclearSpokenAnswer, unfinishedWaitMs, voiceDisclosure } from "../gen/app__conversation.effect.vibe"
 import type { SpeechFailure } from "../gen/app__conversation.ts"
 import { graceAccountStartSpeechCall, graceAccountStopSpeechCall, Machine as Setup, type Setup as SetupState } from "../gen/app__setup.effect.vibe"
-import { audible } from "../gen/app__preferences.effect.vibe"
+import { audible, speechRatePercent } from "../gen/app__preferences.effect.vibe"
 import { graceWakeChimeCall, graceWakeConfigureCall, graceWakeRequestPermissionCall, graceWakeStatusCall, mayArmWake } from "../gen/app__wake.effect.vibe"
 import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
 import { Machine as Workspaces, canDetectWake, listeningAfterWake, localPasswordCommands, priorWindow, privateSurfaceActive, waitsToListen, type Workspace } from "../gen/app__workspace.effect.vibe"
+import { NoticeHost } from "./notices.vibe"
 import { Conversation, noInternetText, tellNoInternet } from "./conversation.vibe"
 import { resolveApiOrigin } from "./graceAccount.vibe"
 import { echoes, repeatsLastWords, spokenAnswer, stopsShort } from "./heard.ts"
@@ -107,6 +109,7 @@ export service SpeechActions {
   allowWakeMicrophone(): void!!
   readAloud(text: string): boolean!!
   stopReadAloud(): void!!
+  sample(name?: string): void!!
 }
 
 // spec/app/conversation.md, "Without the internet, only something blocked shows the no-internet message, and typed messages wait"
@@ -736,6 +739,45 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
       try turns.addingEnded()
     }
   })
+}
+
+// spec/app/preferences.md, "Night dimming and sound samples use the current preference without rewriting it"
+effect function speakSample(native: boolean, text: string, volume: number, rate: number) {
+  const token = 0
+  const silent = () => new SpeechUnavailable({ failure: "CannotPlay" })
+  const { lease, socket } = try speechConnection(native)
+  const speaker = try acquireRelease(Effect.mapError(Effect.try(gracePlayback), silent), (player) => Effect.ignore(tryPromise(() => player.close())))
+  const finished = try Deferred.make<void>()
+  let played = false
+  let complete = false
+  const frames = Stream.runForEach(speechEvents(socket), effect (frame) => {
+    if (frame.kind === "open") return try Effect.try(() => sendSpeechHello(socket, lease.token))
+    if (frame.kind === "closed" && !complete) throw busy()
+    if (frame.kind !== "received") return
+    const received = frame.payload
+    if (received instanceof ArrayBuffer) {
+      const sound = try Effect.try(() => speechFrame(received))
+      if (sound?.context !== String(token)) return
+      try Effect.mapError(Effect.try(() => speaker.play(sound.pcm, volume, rate)), silent)
+      played = true
+      return
+    }
+    if (typeof received !== "string" || received.length > 64_000) throw busy()
+    const payload: unknown = try Effect.try(() => JSON.parse(received))
+    const refused = Schema.decodeUnknownOption(UnavailableEvent)(payload)
+    if (Option.isSome(refused)) throw relayFailure(refused.value)
+    if (Option.isSome(Schema.decodeUnknownOption(Ready)(payload))) {
+      try Effect.mapError(timeout(tryPromise(() => speaker.paused(false)), "2 seconds"), silent)
+      try sendTtsPhrases(socket, token, text)
+      return
+    }
+    const completed = Schema.decodeUnknownOption(Complete)(payload)
+    if (Option.isNone(completed) || completed.value.id !== String(token)) return
+    if (!played) throw silent()
+    complete = true
+    try Effect.try(() => speaker.whenDrained(() => { Deferred.doneUnsafe(finished, Effect.void) }))
+  })
+  try timeout(Effect.raceFirst(Deferred.await(finished), frames), speechStartupLimit)
 }
 
 effect function deviceVoiceNoticeScope() {
@@ -1371,6 +1413,28 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
   const notices = try Effect.serviceOption(Notices)
   if (Option.isSome(notices)) try fork.scoped watchReminderSpeech(notices.value, workspace, care, speech)
   try addFinalizer(() => stopReadAloud())
+  const host = try NoticeHost
+  const sampling = try FiberHandle.make<void>()
+  effect function sample(name?: string) {
+    const requested = workspace.send({ type: "samplePreferences" }, sentBy("Person")) catch () => undefined
+    const { preferences: { revision, session }, device } = try workspace.get()
+    const chosen = requested?.out.find((item) => item.tag === "PreferenceFeedback" && item.revision === revision)
+    if (chosen?.tag !== "PreferenceFeedback" || chosen.effect.tag !== "PlaySample") return
+    const { muted, volume, pace } = chosen.effect
+    if (muted || session.muted || volume <= 0) return
+    const words = name ? `Hi ${name}, this is how I sound.` : "Hi, this is how I sound."
+    const speaking = effect {
+      if (device.connectivity !== "Online") throw busy()
+      try speakSample(native, words, volume / 100, speechRatePercent({ ...session, pace }) / 100)
+    }
+    try FiberHandle.run(sampling, effect {
+      scoped(speaking) catch effect (cause) => {
+        const { connectivity } = (try workspace.get()).device
+        const failure = failureWhile(connectivity === "Online", connectivity === "WifiOnly", cause instanceof SpeechUnavailable ? cause.failure : "ServiceBusy")
+        host.raise({ source: "Settings", offer: "NoOffer", subject: speechFailureText(failure), told: "WentWrong" }, false) catch () => undefined
+      }
+    })
+  }
   return {
     wakeStatus, starting, heard, spoken,
     talk,
@@ -1384,5 +1448,6 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     },
     readAloud,
     stopReadAloud,
+    sample,
   }
 })

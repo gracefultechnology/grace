@@ -300,6 +300,20 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
       await press(page.getByRole("button", { name: "Settings", exact: true }));
       await press(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Grace’s voice" }));
       await expect.element(page.getByText(voiceDisclosure, { exact: true })).toBeVisible();
+      // spec/app/preferences.md, "Night dimming and sound samples use the current preference without rewriting it"
+      vi.stubGlobal("speechSynthesis", undefined);
+      const played = vi.spyOn(AudioBufferSourceNode.prototype, "start");
+      const sample = page.getByRole("button", { name: "Play a sample" });
+      await press(sample);
+      await expect.poll(() => [calls, relay.phrases, played.mock.calls.length]).toEqual([speechSession, ["Hi, this is how I sound."], 1]);
+      speechLeaseUnavailable = true;
+      await press(sample);
+      await expect.element(page.getByText(speechFailureText("ServiceBusy"))).toBeVisible();
+      expect([calls, relay.phrases.length, played.mock.calls.length, audio.mock.calls.length]).toEqual([[...speechSession, mint], 1, 1, 0]);
+      speechLeaseUnavailable = false;
+      calls.splice(0);
+      relay.phrases.splice(0);
+      played.mockRestore();
       await press(page.getByRole("button", { name: "Close Settings", exact: true }));
       await press(ask);
       await greeted();
