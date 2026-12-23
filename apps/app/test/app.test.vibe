@@ -1,5 +1,5 @@
 // spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/emailItem.md, "Story: Find and open the email I intend"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"; spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendar.md, "Story: Add and correct an appointment or bill reminder"; spec/app/email.md, "A scam warning needs current evidence and holds that message's links"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"; spec/kinds/nativeBridge.md, "Every native call targets one of Grace's 17 registered Capacitor plugins"
-import { alertLine, alertOf, initialCareCircle, managedCountdownSec, type AlertConcern, type AlertLine, type Call, type CareCircle, type Delivery } from "@repo/shared"
+import { alertLine, alertOf, initialCareCircle, managedCountdownSec, type AlertConcern, type AlertLine, type Call, type CareCircle, type Delivery, type LiveKitSessionState } from "@repo/shared"
 import { sentBy } from "../src/actors.auth.vibe"
 import { assert, it } from "@effect/vitest"
 import { Digest } from "effect/crypto"
@@ -1087,10 +1087,28 @@ it.live('LiveKit calling uses single capture, setMediaEnabled without reconnect,
   }, Effect.promise(() => server.close()))
 })
 
-it.live('A call that connects and ends from the other side reaches the tablet by itself: Music and Videos wait while it is on and play again after it (spec/shared/calling.md, "Story: Call someone from the tablet"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent")', () => effect {
+it.live('A call that connects and ends from the other side reaches the tablet by itself: Music and Videos wait while it is on and play again after it, and an answered call joins its room once and stays in it (spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent")', () => effect {
   let calling: Record<string, unknown> = { phase: "Ringing", caller: "senior" }
-  const server = try tryPromise(() => startLoopbackEnclave((entry) =>
-    entry.url === "/api/product/enclave/calling" ? { payload: { ok: true, state: calling } } : undefined))
+  let grants = 0
+  const server = try tryPromise(() => startLoopbackEnclave((entry) => {
+    if (entry.url !== "/api/product/enclave/calling") return undefined
+    grants += 1
+    return { payload: { ok: true, state: calling, livekit: { url: "wss://lk.grace.test", roomName: "grace-call-1", token: `tok-${grants}` } } }
+  }))
+  const room = { joined: 0, left: 0, drop: () => {} }
+  const roomCall = createLiveCall((options) => {
+    let state: LiveKitSessionState = "connected"
+    room.joined += 1
+    room.drop = () => {
+      state = "disconnected"
+      options.onStateChange?.(state)
+    }
+    return {
+      url: options.connection.url, wsUrl: options.connection.url, roomName: options.connection.roomName, state: () => state, attachElements: () => undefined,
+      setScreenShareEnabled: () => Promise.resolve(), publishControlData: () => Promise.resolve(true), getRemoteTracks: () => [],
+      disconnect: () => { room.left += 1 },
+    }
+  })
   const enclave = createEnclaveClient(server.origin, "test-enclave-token")
   const outgoing: Call = { ...liveCallWithAnna, phase: "Ringing", joined: ["senior"] }
   const music: Music = { ...musicInitial, radioList: "Reached", playback: "Playing", station: musicInitial.stations[0].id }
@@ -1109,6 +1127,28 @@ it.live('A call that connects and ends from the other side reaches the tablet by
       try Effect.try(() => assert.deepStrictEqual({ connected, over }, {
         connected: { radio: "PausedForCall", ringing: false, radioInCall: true, videosInCall: true },
         over: { radio: "Loading", ringing: false, radioInCall: false, videosInCall: false },
+      }))
+    }
+    const incoming: Call = { ...liveCallWithAnna, phase: "Ringing", caller: "anna", joined: ["anna"], seniorAnswered: false }
+    const polls = effect (count: number) => {
+      const until = grants + count
+      while (grants < until) try sleep("20 millis")
+    }
+    calling = { phase: "Ringing", caller: "anna", joined: ["anna"] }
+    provide Layer.provide(carePlatform(undefined, { videoCallingEnabled: true, enclave, call: incoming, liveCall: roomCall, pollIntervalMs: 50 }), workspacesMachine()) {
+      const care = try CarePlatform
+      try polls(4)
+      const unanswered = room.joined
+      const answered = try care.answerCall()
+      const joinedOnAnswer = room.joined
+      calling = { phase: "Live", caller: "anna", joined: ["anna", "senior"] }
+      try Stream.runHead(Stream.filter(care.changes, (s) => s.remote.phase === "Live"))
+      try polls(4)
+      const steady = { joined: room.joined, left: room.left }
+      room.drop()
+      try polls(4)
+      try Effect.try(() => assert.deepStrictEqual({ unanswered, phase: answered.remote.phase, joinedOnAnswer, steady, afterDrop: room.joined }, {
+        unanswered: 0, phase: "Ringing", joinedOnAnswer: 1, steady: { joined: 1, left: 0 }, afterDrop: 2,
       }))
     }
   }, Effect.promise(() => server.close()))

@@ -58,8 +58,9 @@ function stringsOf(value: unknown): readonly string[] {
 }
 
 export function liveCallWanted(call: Call, livekit: LiveKitConnection | null): LiveCallWanted {
+  const inRoom = call.phase === "Live" || (call.phase === "Ringing" && call.seniorAnswered)
   return {
-    connection: call.videoCallingEnabled && call.phase === "Live" ? livekit : null,
+    connection: call.videoCallingEnabled && inRoom ? livekit : null,
     microphone: !call.micOff.includes("senior"),
     camera: !call.camOff.includes("senior"),
     screen: call.sharePhase === "Sharing" && !call.videoRedacted,

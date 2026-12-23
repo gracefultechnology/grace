@@ -45,6 +45,7 @@ export interface ScreenControlMessage {
 
 interface ActiveRoom {
   readonly key: string;
+  readonly token: string;
   session: LiveKitRoomSession | null;
   microphone: boolean;
   camera: boolean;
@@ -101,7 +102,7 @@ function closeRoom(): void {
 }
 
 function openRoom(grant: CallMediaGrant, key: string, microphone: boolean, camera: boolean): void {
-  const room: ActiveRoom = { key, session: null, microphone, camera, localStream: null, tracks: new Map() };
+  const room: ActiveRoom = { key, token: grant.token, session: null, microphone, camera, localStream: null, tracks: new Map() };
   active = room;
   emit({ ...IDLE, state: "connecting" });
   const live = () => active === room;
@@ -138,8 +139,10 @@ function openRoom(grant: CallMediaGrant, key: string, microphone: boolean, camer
 
 /** @throws {never} */
 export function syncCallMedia(grant: CallMediaGrant | null, microphone: boolean, camera: boolean): void {
-  const key = grant === null ? "" : `${grant.url}|${grant.roomName}|${grant.token}|${grant.transport ?? ""}`;
-  if (active !== null && active.key !== key) closeRoom();
+  const key = grant === null ? "" : `${grant.url}|${grant.roomName}|${grant.transport ?? ""}`;
+  const state = active?.session?.state();
+  const dropped = (state === "disconnected" || state === "failed") && active?.token !== grant?.token;
+  if (active !== null && (dropped || active.key !== key)) closeRoom();
   if (grant === null) return;
   if (active === null) {
     openRoom(grant, key, microphone, camera);
