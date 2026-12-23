@@ -1489,6 +1489,16 @@ describe("Browser guidance through the eight local website emulators", () => {
       expect(await s.page.locator("#wiki-search-query").textContent()).toBe(literalSearch);
       expect(await s.page.inputValue("#searchInput")).toBe(literalSearch);
 
+      const openedFrom = async () => {
+        const { state } = await fetchTwinState(twin);
+        return { article: state.currentArticle, search: state.articleSearch };
+      };
+      await s.page.focus("#searchInput");
+      await s.page.fill("#searchInput", "Solar System");
+      await s.page.getByRole("option", { name: /^Solar System/u }).click();
+      await s.waitForUrlMatch(/\/wiki\/Solar_System$/u);
+      await expect.poll(openedFrom).toEqual({ article: "Solar_System", search: "Solar System" });
+
       await s.page.focus("#searchInput");
       await s.graceRoutineFill(
         (el) => el.targetSelector?.includes("searchInput") === true || /^search wikipedia$/iu.test(elementLabel(el)),
@@ -1510,6 +1520,14 @@ describe("Browser guidance through the eight local website emulators", () => {
       );
       await s.waitForUrlMatch(/\/wiki\/Solar_System$/u);
       await expect.poll(async () => (await fetchTwinState(twin)).state.currentArticle).toBe("Solar_System");
+      await s.page.goBack();
+      await expect.poll(openedFrom).toEqual({ article: null, search: "" });
+      await s.page.goForward();
+      await expect.poll(openedFrom).toEqual({ article: "Solar_System", search: "Solar System" });
+      await s.page.goBack();
+      await expect.poll(openedFrom).toEqual({ article: null, search: "" });
+      await s.page.locator('main a[href="/wiki/Solar_System"]').first().click();
+      await expect.poll(openedFrom).toEqual({ article: "Solar_System", search: "Solar System" });
 
       await s.takeStep(
         "Grace",

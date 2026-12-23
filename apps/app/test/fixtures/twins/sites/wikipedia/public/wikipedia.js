@@ -545,9 +545,11 @@ function wireEvents(route) {
   }
 
   root.querySelectorAll("[data-open-article]").forEach((li) => {
-    li.addEventListener("click", () => {
+    li.addEventListener("click", async () => {
       const slug = li.getAttribute("data-open-article");
-      if (slug) navigate(`/wiki/${slug}`);
+      const res = await apiGet(`/api/wikipedia/search?q=${encodeURIComponent(ui.searchInput)}`);
+      ui.state = res.state;
+      await navigate(`/wiki/${slug}`);
     });
   });
 
@@ -639,7 +641,17 @@ function wireEvents(route) {
   }
 }
 
-window.addEventListener("popstate", render);
+window.addEventListener("popstate", async () => {
+  const r = currentRoute();
+  if (r.kind === "search") {
+    const res = await apiGet(`/api/wikipedia/search?q=${encodeURIComponent(r.q)}`);
+    ui.state = res.state;
+  } else if (r.kind === "article" && r.article.slug !== ui.state.currentArticle) {
+    const res = await apiPost("/api/wikipedia/visit", { slug: r.article.slug });
+    ui.state = res.state;
+  }
+  render();
+});
 
 (async () => {
   const boot = await apiGet("/api/wikipedia/bootstrap");
