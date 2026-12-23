@@ -559,6 +559,32 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep(zone2Apns.status, 200)
       try expectDeep(zone2Apns.body.dispatched, true)
 
+      // spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
+      const regIphone = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/companion/push-token",
+        body: { deviceId: "iphone-susan-alerts", platform: "apns", token: "apns-tok-3" },
+        account: "acc_p7_primary",
+      })
+      try expectDeep(regIphone.status, 200)
+      const familyAlerts = [
+        [{ action: "reportHomeHazard", kind: "GasSmell" }, "home_problem", "Something at home needs you.", "1"],
+        [{ action: "askSusanForHelp" }, "she_asked", "She asked for your help.", "2"],
+      ] as const
+      for (const [ask, category, text, alertNumber] of familyAlerts) {
+        const before = egressServer.requests.length
+        const alerted = try invokeRoute({ method: "POST", path: "/api/product/enclave/circle", body: ask, account: "acc_p7_senior", env: fullEnv })
+        try expectDeep([alerted.status, alerted.body.pushDispatched], [200, 3], category)
+        const sent = egressServer.requests.slice(before)
+        const phone = parseJsonObject(sent.find((r) => r.url === "/3/device/apns-tok-3")?.body ?? "")
+        const eventId = phone.eventId
+        const alert = { title: "Grace", body: text }
+        try expectDeep(phone, { aps: { alert, category, "content-available": 1 }, eventId, category, alertNumber }, category)
+        try expectDeep(parseJsonObject(sent.find((r) => r.url === "/v1/projects/grace-companion/messages:send")?.body ?? ""), {
+          message: { token: "fcm-tok-2", notification: alert, android: { priority: "HIGH" }, data: { eventId, category, alertNumber } },
+        }, category)
+      }
+
       const zone2Places = try invokeRoute({
         method: "POST",
         path: "/api/product/enclave/zone2/dispatch",

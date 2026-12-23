@@ -876,6 +876,7 @@ export effect function handleCirclePost(
             auditSeq: audit.record.seq,
           },
           alertCategory: undefined,
+          alertNumber: 0,
           alertEventId: "",
           alertPushTokens: [] as readonly { readonly memberId: string; readonly deviceId: string; readonly platform: "apns" | "fcm" | "apns_voip"; readonly token: string }[],
         }
@@ -986,10 +987,11 @@ export effect function handleCirclePost(
             },
             alertCategory:
               body.action === "reportHomeHazard"
-                ? "home_hazard_alert"
+                ? "home_problem"
                 : body.action === "askSusanForHelp"
-                  ? "help_requested_alert"
+                  ? "she_asked"
                   : undefined,
+            alertNumber: next.alertsSent,
             alertEventId: `circle-${caller.householdId}-${String(audit.record.seq)}`,
             alertPushTokens,
           }
@@ -1018,6 +1020,7 @@ export effect function handleCirclePost(
         tokens: committed.alertPushTokens,
         eventId: committed.alertEventId,
         category: alertCategory,
+        alertNumber: committed.alertNumber,
       }),
     )
     return enclaveJson(committed.status, {
