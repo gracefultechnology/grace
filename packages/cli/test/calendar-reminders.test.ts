@@ -258,3 +258,17 @@ test("A visit that isn't fixed yet can be finished, or left so someone else can 
     await app.getByText(/^I’m calling \d electricians/).waitFor();
   });
 }, 120_000);
+
+// spec/concierge/homeServices.md, "Story: Visit day"
+// spec/concierge/homeServices.md, "Cancelling a hired visit waits for the business to hear it"
+test("A visit can be cancelled on the day it is due, where Grace says to tap", async () => {
+  await inPrototype(morning, async (page) => {
+    await bookPlumber(page, "lake", "Lakeside Drain Co.");
+    await say(page, "Cancel the plumber");
+    await answer(page).toMatch(/^Tap Cancel visit if you want to cancel Lakeside Drain Co\./);
+    await page.locator('#apg [data-t="sv-cancel"]').click();
+    await page.locator('#axScrim [data-t="sv-cancel-yes"]').click();
+    await page.locator("#apg").getByText("Lakeside knows").waitFor();
+    expect(await visitOnCalendar(page)).toBe(false);
+  });
+}, 120_000);

@@ -19285,11 +19285,12 @@ function visitView(job, pro) {
   }
 
   const today = isVisitDay(job) && job.stage === 'booked';
+  const cancel = `<button class="a-btn warn" data-ax="gx-sv-cancel" data-t="sv-cancel">${axi('x', 22, 2.2)}Cancel visit</button>`;
   const actions = job.stage === 'cancelling'
     ? (isOpen() ? C.pendingLine(`Calling ${business(pro.id).short} to cancel…`) : C.graceLine(`I’ll call ${business(pro.id).short} at ${opensAt()} to cancel.`))
     : today
-      ? `<div class="gx-c-btns"><button class="a-btn prom" data-ax="gx-sv-here" data-t="sv-here">${axi('door', 22, 2.2)}They’re here</button><button class="a-btn" data-ax="gx-sv-no-show">They didn’t come</button></div>`
-      : `<div class="gx-c-btns"><button class="a-btn warn" data-ax="gx-sv-cancel" data-t="sv-cancel">${axi('x', 22, 2.2)}Cancel visit</button></div>`;
+      ? `<div class="gx-c-btns"><button class="a-btn prom" data-ax="gx-sv-here" data-t="sv-here">${axi('door', 22, 2.2)}They’re here</button><button class="a-btn" data-ax="gx-sv-no-show">They didn’t come</button>${cancel}</div>`
+      : `<div class="gx-c-btns">${cancel}</div>`;
   return `<div class="gx-c-center">${avatar(pro.id, 120)}<div class="gx-c-big gx-sv-result">${esc(`${name} comes ${slotWhen(pro.slot)}`)}</div><div class="a-s">${esc(`${priceText(pro.price)} · You pay after the work · On your calendar`)}</div><div class="gx-sv-after">${actions}</div></div>`;
 }
 
