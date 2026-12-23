@@ -461,8 +461,9 @@ effect function keepReadingTabletAccount({ setup, workspace, plugin, lastRead, a
     if (readsAccountOnceOnline((try setup.get()).graceAccount)) try read(true)
   })
   // spec/app/setup.md, "A tablet that stays on keeps reading its account"
+  const hidden = sync(() => webView.hidden())
   const readQuietly = effect () => {
-    if ((try workspace.get()).device.connectivity === "Online" && !webView.hidden()) try read(true)
+    if ((try workspace.get()).device.connectivity === "Online" && !(try hidden)) try read(true)
   }
   const accountOpens = Stream.filter(Stream.changes(Stream.map(workspace.changes, (w) => accountDetailsShown(w.device))), Boolean)
   const graceOpens = Stream.filter(Stream.changes(Stream.map(workspace.changes, (w) => w.assistant.presentation !== "Closed")), Boolean)

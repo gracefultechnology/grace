@@ -120,6 +120,7 @@ const companyOf = (action: OpeningAction) =>
 
 const shownHost = (address: string) => (URL.parse(address)?.hostname ?? "").replace(/^www\./u, "");
 const hostOf = (action: WebsiteAction) => shownHost(addressOf(action) ?? "");
+/** @throws {never} */
 export const originOf = (action: WebsiteAction): string | undefined => URL.parse(addressOf(action) ?? "")?.origin;
 const openQuestion = /^Shall I open (\S+)\?$/u;
 
@@ -129,7 +130,8 @@ export const herWords = (messages: readonly { readonly author: string; readonly 
   messages.flatMap(({ author, text }, index) => {
     if (author !== "HumanMessage") return [];
     const offered = openQuestion.exec(messages.slice(0, index).findLast((before) => before.author !== "HumanMessage")?.text ?? "")?.[1];
-    return offered !== undefined && addressesIn(text).every((address) => shownHost(address) === offered) ? [] : [text];
+    const named = addressesIn(text);
+    return offered !== undefined && named.length > 0 && named.every((address) => shownHost(address) === offered) ? [] : [text];
   });
 
 const openAnswers = (action: WebsiteAction) => [`Yes, open ${hostOf(action)}`, "Not now"] as const;
