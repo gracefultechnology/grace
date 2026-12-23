@@ -1620,6 +1620,22 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
     await expect.element(page.getByRole("button", { name: "Manage connections in Grace account" })).not.toBeInTheDocument();
     await expect.element(page.getByText("previous@example.test", { exact: true })).not.toBeInTheDocument();
 
+    // spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"
+    await tap("Grace’s voice");
+    await tap("Show sleep screen");
+    const sleepScreen = page.getByRole("button", { name: "Wake Grace", exact: true });
+    await expect.element(sleepScreen).toMatchTextContent(/Lunch/);
+    const checkAccount = () => act(async () => {
+      await runtime.runPromise(Effect.flatMap(AccountActions, (account) => account.run({ kind: "refresh" })));
+    });
+    signedIn = false;
+    await checkAccount();
+    await expect.element(sleepScreen).not.toMatchTextContent(/Lunch/);
+    expect(await runtime.runPromise(managed.homeCards())).toBeUndefined();
+    signedIn = true;
+    await checkAccount();
+    await tap("Wake Grace");
+
     // spec/app/calendars.md, "Story: See every calendar together and know where each appointment lives"
     // spec/app/calendars.md, "A signed-in tablet’s Home calendar card says what is planned from its Google calendar"
     const tablet = await runtime.runPromise(builtInCalendar);

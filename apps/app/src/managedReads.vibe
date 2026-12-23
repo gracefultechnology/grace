@@ -222,7 +222,7 @@ export function guidedOwner(authority: GuidedAuthority, steps: readonly GuidedSt
   }) ? authority.connected : authority.device
 }
 
-export type HomeCards = { accountId: string; grant: string; mail: readonly MailRow[] | undefined; unread: number; events: readonly EventRow[] | undefined }
+export type HomeCards = { accountId: string; grant: string; leaseVersion?: string; mail: readonly MailRow[] | undefined; unread: number; events: readonly EventRow[] | undefined }
 
 // spec/app/browserControls.md, "Story: Find a sign-in code"
 effect function refreshInbox(box: MailMachine.Shape) {
@@ -478,36 +478,49 @@ function sameScope(left: Scope, right: Scope): boolean {
   return false
 }
 
-function sameReadyScopes(a: readonly ReadyScope[] | undefined, b: readonly ReadyScope[] | undefined): boolean {
-  if (a === b) return true
-  if (a === undefined || b === undefined || a.length !== b.length) return false
-  return a.every((scope, index) => sameScope(scope, b[index]))
+function sameReadyScopes(a: readonly ReadyScope[], b: readonly ReadyScope[]): boolean {
+  return a.length === b.length && a.every((scope, index) => sameScope(scope, b[index]))
 }
 
+type HomeRead = { readonly showing: boolean; readonly keeps: boolean; readonly ready: readonly ReadyScope[] }
+
+const sameHomeRead = (a: HomeRead, b: HomeRead) => a.showing === b.showing && a.keeps === b.keeps && sameReadyScopes(a.ready, b.ready)
+
+function keepsHomeCards(held: HomeCards, { graceAccount, googleLink }: SetupState, ready: readonly ReadyScope[]): boolean {
+  if (graceAccount.tag === "CheckingAccount" || graceAccount.tag === "AccountUnavailable") return true
+  if (managedReadAccountId(graceAccount) !== held.accountId) return false
+  return googleLink.tag === "GoogleLinkUnknown" || googleLink.tag === "GoogleLinkUnavailable" || (ready.length > 0 && sameReadIdentity(held, ready[0]))
+}
+
+// spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"
 effect function watchHomeCards(native: boolean, pending: Ref.Ref<ReadIntent | undefined>,
   deskView: Stream.Stream<{ readonly surface: string; readonly readiness: string }>) {
   const cards = try SubscriptionRef.make<HomeCards | undefined>(undefined)
   const authorization = try AccountActions
   const setup = try Setup
   const desk = try Workspaces
-  const homeScopes = Stream.changesWith(Stream.mapEffect(Stream.zipLatest(deskView, setup.changes),
-    effect ([view, account]) => {
-      if (view.surface !== "Home" || view.readiness !== "Ready") return undefined
+  const homeReads = Stream.changesWith(Stream.mapEffect(Stream.zipLatest(deskView, setup.changes),
+    effect ([view, account]): HomeRead!! => {
       const intent = try Ref.get(pending)
-      return [try scopeOf(native, "Email", account, intent), try scopeOf(native, "Calendar", account, intent)]
+      const ready = [try scopeOf(native, "Email", account, intent), try scopeOf(native, "Calendar", account, intent)]
         .filter((scope): scope is ReadyScope => scope.kind === "ready")
-    }), sameReadyScopes)
-  try fork.scoped Stream.runDrain(Stream.switchMap(homeScopes, (selected) => Stream.fromEffect(effect {
-    try SubscriptionRef.set(cards, undefined)
-    const one = selected?.[0]
-    if (!one || !selected) return
-    const loaded = try Effect.forEach(selected, effect (scope) => {
+      const showing = view.surface === "Home" && view.readiness === "Ready"
+      const held = try SubscriptionRef.get(cards)
+      return { showing, keeps: !showing && held !== undefined && keepsHomeCards(held, account, ready), ready }
+    }), sameHomeRead)
+  try fork.scoped Stream.runDrain(Stream.switchMap(homeReads, ({ showing, keeps, ready }) => Stream.fromEffect(effect {
+    const one = ready[0]
+    const reads = (view: ReadView) => !one || ready.some((scope) => scope.view === view)
+    try SubscriptionRef.update(cards, (held) => keeps && held
+      ? { ...held, mail: reads("Email") ? held.mail : undefined, events: reads("Calendar") ? held.events : undefined } : undefined)
+    if (!showing || !one) return
+    const loaded = try Effect.forEach(ready, effect (scope) => {
       return fetchPage(authorization, scope, undefined, undefined, range(try Clock.currentTimeMillis)) catch () => undefined
     }, { concurrency: 2 })
     const current = try scopeOf(native, one.view, try setup.get(), try Ref.get(pending))
     if (!sameScope(current, one) || (try desk.get()).device.surface !== "Home") return
     const mail = loaded.find((page) => page?.kind === "mail")
-    try SubscriptionRef.set(cards, { accountId: one.accountId, grant: one.grant, mail: mail?.rows,
+    try SubscriptionRef.set(cards, { accountId: one.accountId, grant: one.grant, leaseVersion: one.leaseVersion, mail: mail?.rows,
       unread: mail?.counts?.inboxUnread ?? mail?.rows.filter((row) => row.isUnread).length ?? 0,
       events: loaded.find((page) => page?.kind === "calendar")?.rows })
   })))
