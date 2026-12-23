@@ -1206,6 +1206,8 @@ describe("Browser guidance through the eight local website emulators", () => {
       });
       await s.waitForUrlMatch(/\/go\/dispatching/u);
       await expect.poll(async () => (await fetchTwinState(twin)).state.activeRide).not.toBeNull();
+      expect(await s.page.locator('[data-testid="trip-request-confirming-card"] h1').innerText()).toBe("Pickup Tomorrow · 9:00 AM");
+      expect(await s.page.locator("#ub-activity-btn").innerText()).toBe("Pickup Tomorrow · 9:00 AM");
       expect(await verifyTwinTask(twin, "uber-request-ride")).toBe(false);
       expect(await verifyTwinTask(twin, "uber-request-comfort")).toBe(true);
 
