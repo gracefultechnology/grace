@@ -166,6 +166,7 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
   };
   const runtime = useRuntime();
   const [unopenedLink, setUnopenedLink] = useState<string>();
+  const [putAwayBill, setPutAwayBill] = useState<string>();
   const [searchDraft, setSearchDraft] = useState<{ readonly value: string; readonly folder: Folder; readonly generation: number; readonly inflight: number }>();
   const read = useMailContent();
   const kept = useMailHeld();
@@ -293,7 +294,8 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
     const own = m.folder === "SentFolder" || header?.address === m.account;
     const scam = showsScamWarning(m);
     const reviewed = kept(opening.id, ref)?.read;
-    const linkSource = `${opening.id}|${ref}|${m.generation}|${reviewed?.version ?? ""}`;
+    const openedSource = `${opening.id}|${ref}|${m.generation}`;
+    const linkSource = `${openedSource}|${reviewed?.version ?? ""}`;
     const follow = (link: string, choice: LinkChoice) => {
       if (!ready) return;
       setUnopenedLink(undefined);
@@ -340,9 +342,9 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
           }} />
       } guide={pointing.message}
         scam={scam} inTrash={inTrash} sent={own}
-        bill={billDetails}
+        bill={canDecideBill && putAwayBill === openedSource ? undefined : billDetails}
         onConfirmBill={canDecideBill ? offer(opening, { type: "confirmBill", selection, confirmed: true }) : undefined}
-        onDismissBill={canDecideBill ? offer(opening, { type: "confirmBill", selection, confirmed: false }) : undefined}
+        onDismissBill={canDecideBill ? () => setPutAwayBill(openedSource) : undefined}
         photos={ready ? photos.map((p) => picture(p, held(opening.id, p))) : undefined} onOpenPhoto={opener(photos)}
         onSaveAll={saveAll} saveAllStatus={saver.status(photos)} onRetrySaveAll={saver.offer(allPhotos)} labels={{ saveAll: "Save all to Photos" }}
         files={ready ? pdfs.map((a) => ({ name: a.name, detail: pages(a.pages) })) : undefined} onOpenFile={opener(pdfs)}

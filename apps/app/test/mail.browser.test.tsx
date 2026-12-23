@@ -1195,7 +1195,7 @@ it('Review an unsent reply (spec/app/email.md, "Only the current approved draft 
 
 it('Open a link from the email I chose (spec/app/handoffs.md, "A link Email released opens in a new Browser tab, and no other link does")', async () => {
   // spec/app/email.md, "A scam warning needs current evidence and holds that message's links"
-  const { person, company, browserTabs, pendingLink, workspaceEvent } = await start();
+  const { secret, network, person, company, browserTabs, pendingLink, workspaceEvent } = await start();
   const before = await browserTabs();
   const sent = async () => (await company()).boxes.flatMap((box) => box.mail.filter((message) => message.labels.includes("SENT")).map((message) => message.externalId));
   const priorMail = await sent();
@@ -1249,6 +1249,23 @@ it('Open a link from the email I chose (spec/app/handoffs.md, "A link Email rele
   expect(after.slice(0, -1)).toEqual(first);
   expect(after.at(-1)).toEqual([expect.any(Number), destination, false]);
   expect(await sent()).toEqual(priorMail);
+
+  // spec/app/email.md, "A bill handoff retains verified source identity and never starts a payment"
+  const billOffer = page.getByRole("group", { name: "This looks like a bill from Riverside Power" });
+  network((url, method) => method === "GET" && url.pathname.endsWith("/read")
+    ? fetch(url, { headers: { authorization: `Bearer ${secret}` } }).then(async (answer) => new Response((await answer.text()).replaceAll(/https?:\/\/[\w.]+:\d+/g, "https://riverside-power.test"), { headers: { "content-type": "application/json" } }))
+    : undefined);
+  await workspaceEvent({ type: "visit", destination: "Home" });
+  await openEmail();
+  await click(page.getByRole("button", { name: "Back to Inbox" }));
+  await opened(/Riverside Power/, "Your Riverside Power bill is ready");
+  await expect.element(billOffer).toBeVisible();
+  await click(billOffer.getByRole("button", { name: "Not now" }));
+  await expect.element(billOffer).not.toBeInTheDocument();
+  await expect.element(page.getByText(/Your bill of \$84\.12 is due in two weeks/)).toBeVisible();
+  await click(page.getByRole("button", { name: "Back to Inbox" }));
+  await opened(/Riverside Power/, "Your Riverside Power bill is ready");
+  await expect.element(billOffer).toBeVisible();
 });
 
 it("Delete a message and recover it safely", async () => {
