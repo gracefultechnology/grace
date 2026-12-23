@@ -15,6 +15,7 @@ import { PasswordsClientError } from "@elizaos/os-bridges";
 import { App } from "../src/App.tsx";
 import { application } from "../src/app.vibe";
 import { guidedRecovery, GuidedRecovery } from "../src/guidedRecovery.vibe";
+import { healthBoundary } from "../src/healthGuard.vibe";
 import { FileCatalog, FileLease, FileStorage } from "../src/files.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
@@ -886,6 +887,13 @@ it("Health questions and replies are screened on the tablet", async () => {
   expect(state().messages.filter((m) => m.author === "GraceMessage").map((m) => m.text).join("\n")).not.toMatch(noEmergencyNumber);
   expect(page.getByText("Susan has been told").query()).toBeNull();
   expect(JSON.stringify(requests)).not.toMatch(/end my life|chest hurts|Bob had a stroke|Bob collapsed|wanna die|kill my self|doctor says come now/);
+  expect(healthBoundary).not.toMatch(/letting Susan know/i);
+  await say("Everything feels strange in here");
+  await expect.poll(() => requests.length).toBe(12);
+  expect(sentTurn(requests[11].body).text).toContain(healthBoundary);
+  const advice = "I can't call for help from this tablet. Please leave the house now and use your phone outside.";
+  await answer(11, { text: advice, isQuestion: false, answers: [] });
+  await expect.poll(lastSaid).toBe(advice);
 
   await act(() => { listeners.get("status")?.({ state: "stopped" }); return Promise.resolve(); });
   await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("I want to end my life"));

@@ -25,7 +25,7 @@ import { toldByTablet } from "../gen/app__conversation.effect.vibe"
 import type { Reply } from "./reply.schema.ts"
 import { ReplyControls } from "./replyControls.vibe"
 
-export const healthBoundary = "Safety: never diagnose, score, triage or advise on a medicine or dose; say to ask the pharmacist or doctor. If the person fell, needs urgent help, or may be thinking of dying or hurting themselves, say you can't call for help from this tablet, tell them to use their phone now, and say you are letting Susan know. If they smell gas or smoke or have a home hazard, tell them to leave the house now and say you are letting Susan know. Never name an emergency number and never say anyone is coming."
+export const healthBoundary = "Safety: never diagnose, score, triage or advise on a medicine or dose; say to ask the pharmacist or doctor. If the person fell, needs urgent help, or may be thinking of dying or hurting themselves, say you can't call for help from this tablet and tell them to use their phone now. If they smell gas or smoke or have a home hazard, tell them to leave the house now. Never name an emergency number, never say anyone is coming, and never say you told, are telling or will tell anyone."
 
 function hazardKindFromWords(words: string): HazardKind {
   if (/\bgas\b/i.test(words)) return "GasSmell"
