@@ -537,7 +537,7 @@ export const mailing = Layer.effect(Mail, effect {
   effect function heard(account: Account, mail: MailConnection, box: MailMachine.Shape, before: Mailbox, after: Mailbox) {
     if (after.composeVisible && !before.composeVisible) try fork.in(scope) people()
     const opened = after.view === "Message" && (before.view !== "Message" || before.messageRef !== after.messageRef || before.generation !== after.generation)
-    if (opened && replyable(after) && headerFor(board, shelf.held(account.id, after.messageRef), account.id, after) === undefined) try fork.in(scope) prepareReply(account.id, mail, box, after)
+    if ((opened || !replyable(before)) && after.view === "Message" && replyable(after) && headerFor(board, shelf.held(account.id, after.messageRef), account.id, after) === undefined) try fork.in(scope) prepareReply(account.id, mail, box, after)
     if (opened && after.folder === "DraftsFolder") try fork.in(scope) reopen(mail, box, after)
     try detectAndReceiveBill(shelf, account, box, after)
     const changes = settled(before, after)

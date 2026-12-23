@@ -959,12 +959,13 @@ it(`Keep the latest draft count (spec/app/email.md, "Drafts shows the provider's
   const latches = () => ({ captured: Latch.makeUnsafe(), release: Latch.makeUnsafe(), settled: Latch.makeUnsafe() });
   let { captured, release, settled } = latches();
   const fetch = window.fetch.bind(window);
-  let hold = false;
+  let hold: "count" | "save" | undefined;
   const delayed: typeof fetch = async (input, init) => {
     const path = new URL(input instanceof Request ? input.url : input, location.href).pathname;
     const method = init?.method ?? (input instanceof Request ? input.method : "GET");
-    if (!hold || method !== "GET" || !path.endsWith("/inbox-v1/drafts")) return fetch(input, init);
-    hold = false;
+    const asked = method === "GET" && path.endsWith("/inbox-v1/drafts") ? "count" : method === "POST" && path.endsWith("/drafts") ? "save" : undefined;
+    if (hold === undefined || asked !== hold) return fetch(input, init);
+    hold = undefined;
     const held = { captured, release, settled };
     const reader = Fiber.getCurrent();
     if (!reader) throw new Error("The draft count has no active reader");
@@ -978,33 +979,42 @@ it(`Keep the latest draft count (spec/app/email.md, "Drafts shows the provider's
   localStorage.setItem("accounts", JSON.stringify(connected(initial, "Gmail", gmail, "Gmail")));
   const app = application(undefined, undefined, { url: cloud, key: secret });
   const view = tabletView(ManagedRuntime.make(Layer.provide(app, Layer.succeed(FetchHttpClient.Fetch, delayed))));
-  const save = async (title: string, delayCount: boolean) => {
+  const save = async (title: string, delay?: "count" | "save") => {
     await click(page.getByRole("button", { name: "Write" }));
     const susan = page.getByRole("button", { name: "Susan", exact: true });
     await expect.element(susan).toBeVisible();
     await click(susan);
     await act(() => userEvent.fill(subject(), title));
-    hold = delayCount;
+    hold = delay;
     await click(page.getByRole("button", { name: "Back to Inbox" }));
   };
   try {
     await view.render();
     await click(page.getByRole("button", { name: /^Email/ }));
     await expect.element(email(/Main St Clinic/)).toBeVisible();
-    await save("Lunch tomorrow", true);
+    await save("Lunch tomorrow", "count");
     await Effect.runPromise(captured.await);
-    await save("Tea next week", false);
+    await save("Tea next week");
     await expect.element(row("Drafts 2")).toBeVisible();
     await act(async () => { release.openUnsafe(); await Effect.runPromise(settled.await); });
     await expect.element(row("Drafts 2")).toBeVisible();
 
     ({ captured, release, settled } = latches());
-    await save("Coffee on Monday", true);
+    await save("Coffee on Monday", "count");
     await Effect.runPromise(captured.await);
     await opened(/Main St Clinic/, "Reminder: your appointment tomorrow at 10 am");
     await act(async () => { release.openUnsafe(); await Effect.runPromise(settled.await); });
     await click(page.getByRole("button", { name: "Back to Inbox" }));
     await expect.element(row("Drafts 3")).toBeVisible();
+
+    // spec/app/email.md, "A reply is addressed to the selected message's verified reply-to"
+    ({ captured, release, settled } = latches());
+    await save("Cards on Friday", "save");
+    await Effect.runPromise(captured.await);
+    await opened(/Ruth/, "Lunch on Sunday?");
+    await expect.element(page.getByRole("button", { name: "Reply" })).not.toBeInTheDocument();
+    await act(() => { release.openUnsafe(); });
+    await expect.element(page.getByRole("button", { name: "Reply" })).toBeVisible();
   } finally {
     release.openUnsafe();
     await view.dispose();
