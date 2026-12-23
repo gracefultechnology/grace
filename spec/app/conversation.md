@@ -518,6 +518,7 @@ nothing, asks nothing, counts as nothing and leaves the microphone as it was,
 so her next sentence is answered. The first unusable utterance asks once; the
 second turns capture off and offers the existing Talk and Type controls. No guessed request is emitted. The repeat
 request is a question, so Grace listens for its answer as for any question.
+With her voice output off it is only written, and Grace goes on listening at once.
 An unclear answer to a question with answer chips is unusable too; Grace then
 asks for the answer again and keeps the same chips, so one tap or one clear
 word still answers it, and after a second unclear answer the chips stay on
@@ -540,7 +541,7 @@ pure def currentQuestionText(c: Conversation): str =
     c.messages.foldl("", (latest, message) =>
       if (message.author == GraceMessage and not(toldByTablet(message.text)) and not(unusablePrompt(message.text))) message.text else latest)
   else ""
-pure def unusableSpeech(c: Conversation, token: int, text: str, owner: AudioOwner, by: ConversationActor): Conversation =
+pure def unusableSpeech(c: Conversation, token: int, text: str, owner: AudioOwner, audible: bool, by: ConversationActor): Conversation =
   { ...appended(GraceMessage,
       if (c.unusable == 0)
         (if (keepsAnswers(c)) "I didn't catch your answer. Could you say it again, or tap it?" else "I didn't catch that. Could you say it again?")
@@ -548,7 +549,7 @@ pure def unusableSpeech(c: Conversation, token: int, text: str, owner: AudioOwne
         (if (keepsAnswers(c)) "Tap your answer, or tap Talk to try again." else "Use Type, or tap Talk to try again."),
       appended(HumanMessage, text, c)),
     unusable: c.unusable + 1, generation: c.generation + 1,
-    voice: c.unusable == 0, turn: if (c.unusable == 0) Speaking else Ready,
+    voice: c.unusable == 0, turn: if (c.unusable > 0) Ready else if (audible) Speaking else Listening,
     question: c.unusable == 0 or keepsAnswers(c), answers: if (keepsAnswers(c)) c.answers else List() }
 
 pure def alwaysRecognitionRetriesAreBounded(c: Conversation): bool =

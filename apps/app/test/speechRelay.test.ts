@@ -291,6 +291,23 @@ it.each([
   expect([alertOf(circle, "HelpAsked").tag, asks.length]).toEqual(["AlertSent", 1]);
 });
 
+// spec/app/conversation.md, "Unusable speech gets one repeat request and then stops listening"
+it("With Grace's voice off, an unclear answer is asked for again in writing while she still listens, and only the second turns the microphone off", async () => {
+  const { relay, asks, talk, speak, said, send, state, conversation } = await talking();
+  const chips = ["Yes, call Anna", "Not now"];
+  await send({ type: "changePreferences", settings: { ...state().preferences.session, voiceOutput: false } }, "Person");
+  relay.turns = spokenTurn("Ring someone");
+  await talk();
+  await soon(() => { speak(1); return asks.length; }).toBe(1);
+  await send({ type: "interact", input: { tag: "Respond", token: conversation().generation, text: "Shall I call Anna?", isQuestion: true, answers: chips, audible: false } }, "Host");
+  relay.turns = spokenTurn("Call Anna");
+  await soon(() => { speak(1); return said().slice(2); }).toEqual(["Call Anna", "I didn't catch your answer. Could you say it again, or tap it?"]);
+  expect([conversation().turn, conversation().voice, conversation().answers]).toEqual(["Listening", true, chips]);
+  relay.turns = spokenTurn("Call Anna");
+  await soon(() => { speak(1); return said().slice(4); }).toEqual(["Call Anna", "Tap your answer, or tap Talk to try again."]);
+  expect([conversation().turn, conversation().voice, conversation().answers, relay.sockets.length, asks.length]).toEqual(["Ready", false, chips, 1, 1]);
+});
+
 // spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"
 it("A tap on Grace's offer counts even after her voice was interrupted, and opens the website", async () => {
   const { relay, asks, answering, heard, say, talk, speak, said, send, state, conversation } = await talking();
