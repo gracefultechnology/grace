@@ -269,6 +269,7 @@ type PendingCommitTarget = {
   readonly origin: string
   readonly priorText: string
   readonly label: string
+  readonly shownLabel: string
   readonly heading: string
   readonly url: string
   readonly saidYes: boolean
@@ -1616,7 +1617,7 @@ function classifyObservedOutcome(
   const said = pageOutcome(commitment.key.kind, proof)
   if (said === "VerifiedFailure") return read(said)
   if (isPreSubmitQuestion(after, pending.heading) && reference === "") return unknown
-  if (!saysDone && (commitment.dispatched || after.documentId === pending.documentId) && after.controls.some((control) => control.inReach && control.label === pending.label)) return unknown
+  if (!saysDone && (commitment.dispatched || after.documentId === pending.documentId) && after.controls.some((control) => control.inReach && control.label === pending.shownLabel)) return unknown
   if (proof.sameSite && isUnsubmittedIntermediatePage(after, visible, reference !== "", saysDone || words.saysPending)) {
     const navigated = after.url !== pending.url ||
       after.documentId !== pending.documentId ||
@@ -1647,7 +1648,7 @@ effect function nothingWasSent(deps: WalkthroughDeps, sheAsked: boolean): boolea
   if (outcome?.result === "NotSubmitted") return sheAsked
   return outcome === undefined && !pending.saidYes && !proof.saysDone && !proof.saysThanks && !proof.saysFailed &&
     after.documentId === pending.documentId && after.url === pending.url &&
-    after.controls.some((control) => control.inReach && control.label === pending.label)
+    after.controls.some((control) => control.inReach && control.label === pending.shownLabel)
 }
 
 // spec/app/workspace.md, "Her tap is seen when the reviewed page gives way after Grace pointed"
@@ -1751,7 +1752,7 @@ effect function lookForResultInPlace(deps: WalkthroughDeps, pointed: string): vo
     const after = try observeCurrent(deps)
     const w = try deps.workspace.get()
     if (pending === undefined || after === undefined || pointedReview(w) !== pointed || after.documentId !== pending.documentId ||
-        after.controls.some((control) => control.inReach && control.label === pending.label)) continue
+        after.controls.some((control) => control.inReach && control.label === pending.shownLabel)) continue
     if (!showsHowItEnded(classifyObservedOutcome(after, try safeOutcomeText(try SubscriptionRef.get(deps.lastObservation)), w.commitment, pending))) continue
     try observeTap(deps)
     return
@@ -2006,6 +2007,7 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
       origin: summary.origin,
       priorText: outcomeVisibleText(summary, try safeOutcomeText(raw)),
       label: matched.label ?? matched.id,
+      shownLabel: summary.controls.find((control) => control.id === matched.id)?.label ?? matched.label ?? matched.id,
       heading: summary.primaryHeading || summary.title || "",
       url: summary.url,
       saidYes: false,

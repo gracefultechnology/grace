@@ -400,8 +400,8 @@ describe("Grace story-driven QA coverage", () => {
       walkthrough,
       Layer.mergeAll(Workspace.machine(), makeStubPage(url, heading, targetId, label, outcomeText, isSubmitted, outcomeUrl), storage),
     )
-  const tabletKeeping = (storage: KeyValueStore.KeyValueStore, url = "https://shop.example/checkout") =>
-    Layer.fresh(walkthroughLayer(url, "Your order", "e-pay", "Place order", undefined, undefined, undefined, Layer.succeed(KeyValueStore.KeyValueStore, storage)))
+  const tabletKeeping = (storage: KeyValueStore.KeyValueStore, url = "https://shop.example/checkout", button = "Place order") =>
+    Layer.fresh(walkthroughLayer(url, "Your order", "e-pay", button, undefined, undefined, undefined, Layer.succeed(KeyValueStore.KeyValueStore, storage)))
 
   const householdWalkthrough = (origin: string, url: string) => {
     const client = createEnclaveClient(origin)
@@ -1475,18 +1475,20 @@ describe("Grace story-driven QA coverage", () => {
   // spec/app/commitment.md, "Leaving the review through Edit before any submit tap returns the commitment to a draft"
   it.live("Cancel before her yes on an unchanged review leaves nothing to look at after a restart, and Cancel after it does", () => effect {
     const url = "https://shop.example/checkout"
-    for (const saidYes of [false, true]) {
+    for (const { saidYes, button } of [{ saidYes: false, button: "Place order" }, { saidYes: false, button: "Pay \n$84.20" }, { saidYes: true, button: "Place order" }]) {
       provide Layer.fresh(KeyValueStore.layerMemory) {
         const storage = try KeyValueStore.KeyValueStore
-        provide tabletKeeping(storage) {
+        provide tabletKeeping(storage, url, button) {
           const { guide } = try stageShopOrder(url, "person")
+          const held = try guide.stagingRefusal()
           if (saidYes) try guide.approveCommitment()
           const declined = try guide.declineCommitment()
           const journal = try commitmentJournal()
           const { records } = try journal.restore("person")
           try Effect.try(() => {
+            assert.isUndefined(held, button)
             assert.isTrue(declined)
-            assert.deepStrictEqual(records.map((p) => p.result), saidYes ? ["Unknown"] : [])
+            assert.deepStrictEqual(records.map((p) => p.result), saidYes ? ["Unknown"] : [], button)
           })
         }
       }
