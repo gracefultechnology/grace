@@ -788,6 +788,8 @@ describe("Browser guidance through the eight local website emulators", () => {
         await expect.poll(async () => ((await fetchTwinState(twin)).state.player as { playing: boolean }).playing).toBe(playing);
         await s.page.locator(playing ? '#ytp-play-btn[aria-label="Pause (k)"]' : '#ytp-play-btn[aria-label="Play (k)"]').waitFor();
       };
+      const shownTime = async () => Number(await s.page.locator("#seek-bar").getAttribute("aria-valuenow"));
+      await expect.poll(shownTime, { timeout: 10_000 }).toBeGreaterThan(1);
       await setPlayback(false);
       const subscribe = s.page.locator("#subscribe-btn");
       for (const [pressed, message] of [["false", "Unsubscribed from Quiet Hearth Music"], ["true", "Subscribed to Quiet Hearth Music"]] as const) {
@@ -797,6 +799,8 @@ describe("Browser guidance through the eight local website emulators", () => {
         expect(await subscribe.textContent()).toBe(pressed === "true" ? "Subscribed" : "Subscribe");
       }
       await checkPlayerVolume(s, "#ytp-volume-panel", "aria-valuenow");
+      const pausedAt = await shownTime();
+      expect(pausedAt).toBeGreaterThan(1);
 
       await s.takeStep("Grace", (el) => /^mute \(m\)$/iu.test(elementLabel(el)), "Mute");
       await expect.poll(async () => ((await fetchTwinState(twin)).state.player as { muted: boolean }).muted).toBe(true);
@@ -817,6 +821,7 @@ describe("Browser guidance through the eight local website emulators", () => {
 
       await s.takeStep("Grace", (el) => /^like this video/iu.test(elementLabel(el)), "Like video");
       await s.page.locator('#like-btn[aria-pressed="true"]').waitFor();
+      expect(await shownTime()).toBeGreaterThanOrEqual(pausedAt);
       const saveVideo = async (id: "PL_FAV" | "WL", name: string, action: string) => {
         await s.page.locator("#yt-toast").waitFor({ state: "hidden" });
         await s.takeStep("Grace", (el) => /^save to playlist$/iu.test(elementLabel(el)) || /^save$/iu.test(elementLabel(el)), "Save to playlist");

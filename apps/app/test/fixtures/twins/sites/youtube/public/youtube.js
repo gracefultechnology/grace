@@ -87,7 +87,9 @@ function openSignInPrompt(title, subtitle, anchorEl) {
 
 async function refreshBootstrap() {
   const { data } = await api('/api/youtube/bootstrap');
+  const shown = app.state?.player;
   app.state = data.state;
+  if (shown && shown.videoId === app.state.player.videoId) app.state.player.currentTime = shown.currentTime;
   app.videos = data.videos;
   document.documentElement.toggleAttribute('dark', Boolean(app.state.darkMode));
   renderMastheadEnd();
@@ -427,8 +429,8 @@ function stopPlayerTimer() {
 }
 
 async function syncPlayerState(patch) {
-  const res = await api('/api/youtube/player', { method: 'POST', body: JSON.stringify(patch) });
-  if (res.ok) app.state.player = res.data.player;
+  const res = await api('/api/youtube/player', { method: 'POST', body: JSON.stringify({ currentTime: app.state.player.currentTime, ...patch }) });
+  if (res.ok) app.state.player = { ...res.data.player, currentTime: app.state.player.currentTime };
   return app.state.player;
 }
 
@@ -448,7 +450,7 @@ function renderWatch(opened) {
     app.state.player.videoId = video.id;
     app.state.player.playing = true;
     if (!sameVideo) app.state.player.currentTime = 0;
-    syncPlayerState({ videoId: video.id, playing: true, opened: true, currentTime: app.state.player.currentTime });
+    syncPlayerState({ videoId: video.id, playing: true, opened: true });
   }
 
   const p = app.state.player;
