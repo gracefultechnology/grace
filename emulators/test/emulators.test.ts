@@ -4753,12 +4753,37 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     };
     expect(circleBefore.members.map((m) => m.memberId)).toEqual(expect.arrayContaining(["senior", "susan", "david", "elena"]));
 
+    const elena = async () =>
+      ((await (await fetch(`${enc}/api/product/enclave/circle`, { headers: defaultHeaders })).json()) as {
+        readonly members: readonly { readonly memberId: string; readonly status: string }[];
+      }).members.find((m) => m.memberId === "elena")?.status;
+    const acceptWrongCode = await fetch(`${enc}/api/product/enclave/circle`, {
+      method: "POST",
+      headers: defaultHeaders,
+      body: JSON.stringify({ action: "accept", memberId: "elena", inviteToken: "NO-SUCH-CODE" }),
+    });
+    expect(acceptWrongCode.status).toBe(403);
+    expect(await acceptWrongCode.json()).toMatchObject({ error: "care_circle_rejected", action: "accept" });
+    expect(await elena()).toBe("InvitedMember");
+
     const acceptSeedInvite = await fetch(`${enc}/api/product/enclave/circle`, {
       method: "POST",
       headers: defaultHeaders,
       body: JSON.stringify({ action: "accept", memberId: "elena", inviteToken: SEED_PHASE2.careCircle.pendingInvite.code }),
     });
     expect(acceptSeedInvite.status).toBe(200);
+    expect(await elena()).toBe("ActiveMember");
+    for (const [body, status] of [
+      [{ action: "accept", memberId: "elena", inviteToken: SEED_PHASE2.careCircle.pendingInvite.code }, 403],
+      [{ action: "invite", memberId: "nora", name: "Nora", role: "FamilyMember" }, 201],
+      [{ action: "accept", memberId: "nora", inviteToken: SEED_PHASE2.careCircle.pendingInvite.code }, 403],
+      [{ action: "revoke", memberId: "elena" }, 200],
+      [{ action: "accept", memberId: "elena", inviteToken: SEED_PHASE2.careCircle.pendingInvite.code }, 403],
+    ] as const) {
+      const answered = await fetch(`${enc}/api/product/enclave/circle`, { method: "POST", headers: defaultHeaders, body: JSON.stringify(body) });
+      expect(answered.status, JSON.stringify(body)).toBe(status);
+    }
+    expect(await elena()).toBe("RevokedMember");
 
     const seededDigest = (await (await fetch(`${enc}/api/product/enclave/companion/digest`, { headers: defaultHeaders })).json()) as {
       readonly seniorName: string;

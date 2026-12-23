@@ -1183,6 +1183,11 @@ function applyCircleMutation(ctx: RouteContext, body: ReturnType<typeof decodeCa
     if (body.on && !serverVideoCallingEnabled(options)) return { ok: false, error: "feature_disabled" };
     if (body.on === hh.videoCallingEnabled) return { ok: false };
   }
+  if (body.action === "accept") {
+    const inv = Object.hasOwn(state.invites, body.inviteToken) ? state.invites[body.inviteToken] : undefined;
+    if (hh.circleMembers[body.memberId]?.status !== "InvitedMember" || !inv || inv.used ||
+        inv.householdId !== hh.householdId || inv.memberId !== body.memberId) return { ok: false };
+  }
 
   hh.circleRevision += 1;
   switch (body.action) {
@@ -1225,6 +1230,9 @@ function applyCircleMutation(ctx: RouteContext, body: ReturnType<typeof decodeCa
     case "revokeMember": {
       const member = hh.circleMembers[body.memberId];
       if (member) member.status = "RevokedMember";
+      for (const inv of Object.values(state.invites)) {
+        if (inv.householdId === hh.householdId && inv.memberId === body.memberId) inv.used = true;
+      }
       hh.vaultEpoch += 1;
       return { ok: true };
     }
