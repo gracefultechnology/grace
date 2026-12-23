@@ -737,7 +737,7 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
     return (try gate.withPermit(refresh())).tag === "GraceDeviceSignedIn"
   }
 
-  const payerPage = () => gate.withPermit(effect {
+  const payerPage = effect () => gate.withPermit(effect {
     if (!native || plugin === undefined) return undefined
     const { destination, expiresAt } = try tabletCheckout(plugin, try refresh(), "SomeoneElsePays", unansweredCheckout)
     try SubscriptionRef.update(awaited, (count) => count + 1)
