@@ -452,7 +452,7 @@ function visitView(job, pro) {
     if (!job.notFixed) return C.decision({ art: avatar(pro.id, 96), title: `${short} left`, lines: [`${job.problem}. Is it fixed now?`], primary: { label: 'Yes, it’s fixed', key: 'gx-sv-fixed:yes', target: 'sv-fixed', icon: 'check' }, secondary: { label: 'Not yet', key: 'gx-sv-fixed:no' } });
     const back = job.comeBack === 'calling' ? C.pendingLine(`I’m calling ${short}…`) : job.comeBack === 'yes' ? C.graceLine(`${short} said they’ll come back. They’ll call you to pick a time.`) : `<button class="a-btn" data-ax="gx-sv-come-back" data-t="sv-come-back">${axi('phone', 22, 2.2)}Ask ${esc(short)} to come back</button>`;
     const callSusan = C.canCallSusan() ? `<button class="a-btn prom" data-ax="gx-ds-call-susan">${axi('video', 22, 2.2)}Video call Susan</button>` : '';
-    return `<div class="gx-c-center">${avatar(pro.id, 120)}<div class="gx-c-big">Not fixed yet</div><div class="a-s">${esc(`${job.problem} · Susan can see it on her phone`)}</div><div class="gx-c-btns">${callSusan}${job.comeBack ? '' : back}</div>${job.comeBack ? back : ''}</div>`;
+    return `<div class="gx-c-center">${avatar(pro.id, 120)}<div class="gx-c-big">Not fixed yet</div><div class="a-s">${esc(`${job.problem} · Susan can see it on her phone`)}</div><div class="gx-c-btns">${callSusan}${job.comeBack ? '' : back}<button class="a-btn" data-ax="gx-sv-fixed:yes" data-t="sv-fixed">${axi('check', 22, 2.4)}It’s fixed</button><button class="a-btn" data-ax="gx-sv-new" data-t="sv-find-else">Find someone else</button></div>${job.comeBack ? back : ''}</div>`;
   }
 
   const today = isVisitDay(job) && job.stage === 'booked';
@@ -750,6 +750,7 @@ LAYER.act('sv-come-back', () => {
 });
 
 LAYER.act('sv-new', () => {
+  removeVisitEvent();
   services.job = null;
   services.view = 'start';
   X._key = null;

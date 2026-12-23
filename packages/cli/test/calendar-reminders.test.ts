@@ -15,7 +15,7 @@ async function press(surface: Locator, name: string, action: string, source = st
 }
 
 type PrototypeWindow = {
-  GraceCore: { S: { view: string; g: { text?: string; state: string } | null } };
+  GraceCore: { X: { cal: { events: { id: number | string }[] } }; S: { view: string; g: { text?: string; state: string } | null } };
   LAYER: { problems: string[]; open: (id: string) => void; run: (name: string, value: string) => void; need: (name: "hazard") => { kindOf: (words: string) => string | null } };
 };
 
@@ -37,6 +37,8 @@ const onSusansPhone = (page: Page, action: string, value = "") =>
   page.evaluate(([name, given]) => (window as unknown as PrototypeWindow).LAYER.run(name, given), [action, value] as const);
 
 const shownView = (page: Page) => page.evaluate(() => (window as unknown as PrototypeWindow).GraceCore.S.view);
+
+const visitOnCalendar = (page: Page) => page.evaluate(() => (window as unknown as PrototypeWindow).GraceCore.X.cal.events.some((event) => event.id === "gx-sv-visit"));
 
 const tap = (page: Page, name: string | RegExp) => page.locator("#apg").getByRole("button", { name, exact: true }).click();
 
@@ -230,5 +232,29 @@ test("After a gas report Grace still answers follow-ups about it, and ordinary q
     expect(await emergencyReply("Can I go in now?")).toBe(false);
     await say(page, "When is lunch with Susan?");
     await answer(page).toMatch(/^(?!.*saw your message).+/);
+  });
+}, 120_000);
+
+// spec/concierge/homeServices.md, "Story: Visit day"
+test("A visit that isn't fixed yet can be finished, or left so someone else can be found", async () => {
+  await inPrototype(morning, async (page) => {
+    const app = page.locator("#apg");
+    const plumberLeavesUnfixed = async () => {
+      await page.locator("#gxStates").getByRole("button", { name: "Plumber is here" }).click();
+      await tap(page, "Dan is finished");
+      await tap(page, "Not yet");
+    };
+    await plumberLeavesUnfixed();
+    await tap(page, "It’s fixed");
+    await app.getByText("Fixed", { exact: true }).waitFor();
+    await plumberLeavesUnfixed();
+    await tap(page, "Ask Lakeside to come back");
+    await app.getByText(/^Lakeside said they’ll come back/).waitFor();
+    await tap(page, "Find someone else");
+    expect(await visitOnCalendar(page)).toBe(false);
+    await tap(page, "Electrician");
+    await app.locator('[data-t="sv-problem"]').first().click();
+    await tap(page, "Get prices");
+    await app.getByText(/^I’m calling \d electricians/).waitFor();
   });
 }, 120_000);
