@@ -526,7 +526,6 @@ export effect function handleZoneTwoDispatch(
       dispatchZoneTwoProjectedPayload({
         env,
         projected: prepared.projected,
-        ...(body.targetPath === undefined ? {} : { targetPath: body.targetPath }),
         ...(body.pushToken === undefined ? {} : { pushToken: body.pushToken }),
         ...(body.pushPlatform === undefined ? {} : { pushPlatform: body.pushPlatform }),
       }),

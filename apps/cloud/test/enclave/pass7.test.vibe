@@ -75,7 +75,7 @@ module node {
             reply({ name: "projects/grace-companion/messages/1" })
             return
           }
-          if (url.includes("/fail-upstream")) {
+          if (url === "/v1/customers") {
             reply({ error: "upstream_down" }, 500)
             return
           }
@@ -597,13 +597,28 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep(placesReq?.headers["x-goog-api-key"], "places-test")
       try expectDeep((placesReq?.headers["x-goog-fieldmask"] ?? "").includes("places.id"), true)
 
+      const elsewhere = try Effect.promise(() => startLoopbackProviderServer(() => undefined))
+      try (effect {
+        const steered = try invokeRoute({
+          method: "POST",
+          path: "/api/product/enclave/zone2/dispatch",
+          body: {
+            vendor: "GooglePlacesVendor",
+            payload: { placeCategoryQuery: "licensed plumber" },
+            targetPath: elsewhere.origin.replace("http://", "/\\"),
+          },
+          env: fullEnv,
+        })
+        try expectDeep(elsewhere.requests, [])
+        try expectDeep([steered.status, steered.body.target], [200, `${egressServer.origin}/v1/places:searchText`])
+      }).pipe(Effect.ensuring(Effect.promise(() => elsewhere.close())))
+
       const zone2Fail = try invokeRoute({
         method: "POST",
         path: "/api/product/enclave/zone2/dispatch",
         body: {
           vendor: "StripeVendor",
           payload: { householdId: "hh_opaque", planCode: "plus" },
-          targetPath: "/fail-upstream",
         },
         env: fullEnv,
       })
