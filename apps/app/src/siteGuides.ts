@@ -1,6 +1,6 @@
 // spec/app/siteGuides.md, "Story: Get the right steps for the website I am on"
 import type { SiteElement } from "../gen/app__billCues.ts";
-import { guideWithdrawn, nextVisit, stepPlace, type GuidePage, type GuideVisit, type SiteGuide } from "../gen/app__siteGuides.ts";
+import { guideWithdrawn, nextVisit, placeOfStep, type GuidePage, type GuideVisit, type SiteGuide } from "../gen/app__siteGuides.ts";
 import { siteElementsOf } from "./billPage.ts";
 import { termsBarAutomation } from "./knownSites.ts";
 import { reviewedGuides, type ReviewedGuide } from "./knownSites/guides.ts";
@@ -60,7 +60,7 @@ export function guidedPage(url: string, elements: readonly SiteElement[], isPriv
   }
   const { guide, reviewed } = found;
   const page: GuidePage = { domain, isPrivate, pointOnly, elements: elements.map((element) => ({ ...element, label: comparable(element.label) })) };
-  const placed = guide.steps.map((step) => ({ step, place: stepPlace(guide, step, page) }));
+  const placed = guide.steps.map((step) => ({ step, place: placeOfStep(guide, step, page) }));
   const here = placed.some(({ place }) => place.tag === "StepHere");
   const visit = nextVisit(before, domain, `${address.origin}${address.pathname}`, here);
   const missedBefore = before.domain === domain ? before.misses : 0;

@@ -40,24 +40,24 @@ pure def controlsLabelled(guideStep: GuideStep, guidePage: GuidePage): List[BC::
     (guideStep.typed implies BC::siteGraceMayFill(el.kind)))
 pure def graceMayTakeControl(siteElement: BC::SiteElement): bool =
   BC::siteGraceMayTap(siteElement.kind) or BC::siteGraceMayFill(siteElement.kind)
-pure def stepIsHers(guideStep: GuideStep, guidePage: GuidePage, siteElement: BC::SiteElement): bool =
+pure def leftToHer(guideStep: GuideStep, guidePage: GuidePage, siteElement: BC::SiteElement): bool =
   guideStep.hers or guidePage.pointOnly or not(graceMayTakeControl(siteElement))
-pure def stepPlace(siteGuide: SiteGuide, guideStep: GuideStep, guidePage: GuidePage): StepPlace = {
+pure def placeOfStep(siteGuide: SiteGuide, guideStep: GuideStep, guidePage: GuidePage): StepPlace = {
   val labelled = controlsLabelled(guideStep, guidePage)
   val control = labelled.nthOr(0, BC::emptySiteElement)
   if (guideFits(siteGuide, guidePage) and labelled.length() == 1)
-    StepHere({ nodeId: control.nodeId, hers: stepIsHers(guideStep, guidePage, control) })
+    StepHere({ nodeId: control.nodeId, hers: leftToHer(guideStep, guidePage, control) })
   else StepNotHere
 }
 pure def lawAGuideStaysOnItsOwnWebsite(siteGuide: SiteGuide, guideStep: GuideStep, guidePage: GuidePage): bool = {
-  val place = stepPlace(siteGuide, guideStep, guidePage)
+  val place = placeOfStep(siteGuide, guideStep, guidePage)
   match place {
     | StepHere(_) => siteGuide.domain == guidePage.domain and not(guidePage.isPrivate)
     | StepNotHere => true
   }
 }
 pure def lawAStepNamesTheOnlyControlWithItsWords(siteGuide: SiteGuide, guideStep: GuideStep, guidePage: GuidePage): bool = {
-  val place = stepPlace(siteGuide, guideStep, guidePage)
+  val place = placeOfStep(siteGuide, guideStep, guidePage)
   val labelled = controlsLabelled(guideStep, guidePage)
   match place {
     | StepHere(s) => labelled.length() == 1 and s.nodeId == labelled.nthOr(0, BC::emptySiteElement).nodeId
@@ -65,7 +65,7 @@ pure def lawAStepNamesTheOnlyControlWithItsWords(siteGuide: SiteGuide, guideStep
   }
 }
 pure def lawATypedStepNamesABox(siteGuide: SiteGuide, guideStep: GuideStep, guidePage: GuidePage): bool = {
-  val place = stepPlace(siteGuide, guideStep, guidePage)
+  val place = placeOfStep(siteGuide, guideStep, guidePage)
   match place {
     | StepHere(s) => guideStep.typed implies guidePage.elements.some(el => el.nodeId == s.nodeId and BC::siteGraceMayFill(el.kind))
     | StepNotHere => true
@@ -101,7 +101,7 @@ website whose [terms bar automation](./execution.md), every step is hers.
 
 ```quint
 pure def lawAGuideNeverMakesHerControlGraces(siteGuide: SiteGuide, guideStep: GuideStep, guidePage: GuidePage): bool = {
-  val place = stepPlace(siteGuide, guideStep, guidePage)
+  val place = placeOfStep(siteGuide, guideStep, guidePage)
   val control = controlsLabelled(guideStep, guidePage).nthOr(0, BC::emptySiteElement)
   match place {
     | StepHere(s) => s.hers or (graceMayTakeControl(control) and not(guidePage.pointOnly) and not(guideStep.hers))
