@@ -1513,6 +1513,26 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
     await expect.element(page.getByRole("button", { name: "New email", exact: true })).toBeVisible();
     await tap("New email");
     await expect.element(recipient).toHaveValue("");
+    // spec/app/email.md, "Back preserves the exact draft and storage failure leaves it recoverable"
+    const keepLocal = localStorage.setItem.bind(localStorage);
+    const fullStorage = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (this === sessionStorage) throw new DOMException("No space left", "QuotaExceededError");
+      keepLocal(key, value);
+    });
+    onTestFinished(() => { fullStorage.mockRestore(); });
+    const draftSubject = page.getByRole("textbox", { name: "Subject", exact: true });
+    const draftWords = page.getByRole("textbox", { name: "Message", exact: true });
+    await act(() => userEvent.fill(recipient, "ruth@example.test"));
+    await act(() => userEvent.fill(draftSubject, "Garden"));
+    await act(() => userEvent.fill(draftWords, "The roses are out."));
+    await expect.element(page.getByText("This browser couldn’t keep the draft.")).toBeVisible();
+    await tap("Close draft");
+    await tap("Continue draft");
+    await expect.element(recipient).toHaveValue("ruth@example.test");
+    await expect.element(draftSubject).toHaveValue("Garden");
+    await expect.element(draftWords).toHaveValue("The roses are out.");
+    fullStorage.mockRestore();
+    for (const field of [recipient, draftSubject, draftWords]) await act(() => userEvent.fill(field, ""));
     await tap("Close draft");
     expect(sent).toEqual(["reply", "new", "new"]);
     await tap("Close Email");

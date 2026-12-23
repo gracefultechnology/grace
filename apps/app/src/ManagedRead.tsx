@@ -123,6 +123,7 @@ function MailDraft({ accountId, email, grant, reply, open, onEditing }: {
     const answer = Exit.isSuccess(result) ? result.value : "unknown";
     if (answer === "sent") {
       await onEditing?.(false);
+      setSaveFailed(false);
       setApprovedGrant(undefined);
       setMailbox((box) => stepMailbox(box, { type: "sendResult", operationId: opId, resultStatus: "Sent", evidence: opId, persisted: true }, "MailConnector"));
     } else if (answer === "notSent") {
@@ -139,16 +140,17 @@ function MailDraft({ accountId, email, grant, reply, open, onEditing }: {
     const nothing: LocalMailDraft = { recipient: "", subject: "", text: "" };
     await runtime.runPromiseExit(keepMailDraft(accountId, email, null, reply?.source));
     await onEditing?.(false);
+    setSaveFailed(false);
     setApprovedGrant(undefined);
     setMailbox(initManagedMailbox(accountId, email, nothing, false));
   });
   const edit = (opened: boolean) => startTransition(async () => {
     await onEditing?.(opened);
     if (opened) {
-      const saved = readSaved();
+      const content = saveFailed ? mailbox.draft : draftContentOf(readSaved());
       setMailbox((box) => {
         const started = stepMailbox(box, { type: "startDraft", reply: false }, "MailUser");
-        return stepMailbox(started, { type: "editDraft", content: draftContentOf(saved) }, "MailUser");
+        return stepMailbox(started, { type: "editDraft", content }, "MailUser");
       });
     } else {
       setMailbox((box) => {
