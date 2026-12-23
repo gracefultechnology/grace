@@ -82,6 +82,14 @@ export function GoogleConnection({ onSetUp, onAskGrace }: { onSetUp: () => void;
   );
 }
 
+function forgetReturnFailure() {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has("authError") && !url.searchParams.has("googleConnectionError")) return;
+  url.searchParams.delete("authError");
+  url.searchParams.delete("googleConnectionError");
+  window.history.replaceState(undefined, "", url);
+}
+
 /** @model spec/app/setup.md */
 export function GraceAccountSettings() {
   const { setup, pending, failed, run: operate } = useAccountOperations();
@@ -97,6 +105,7 @@ export function GraceAccountSettings() {
   const membershipCodeId = useId();
   const run = (operation: Operation, onSuccess?: () => void) => {
     setReturnFailed("");
+    forgetReturnFailure();
     operate(operation, () => {
       setConfirmation(undefined);
       onSuccess?.();

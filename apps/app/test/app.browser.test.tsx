@@ -1133,6 +1133,7 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
   const ownerHint = Array.from(new Uint8Array(hint), (byte) => byte.toString(16).padStart(2, "0")).join("");
   const url = new URL(oldURL);
   url.hash = "email";
+  url.searchParams.set("authError", "google_failed");
   url.searchParams.set("owner_hint", ownerHint);
   window.history.replaceState(undefined, "", url);
   onTestFinished(() => window.history.replaceState(undefined, "", oldURL));
@@ -1343,6 +1344,9 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
   try {
     await view.render();
     await tap("Go to Account");
+    // spec/app/setup.md, "Google sign-in stays with the surface that started it"
+    const googleFailed = page.getByText("Google sign-in didn’t finish.", { exact: true });
+    await expect.element(googleFailed).toBeVisible();
     await act(() => page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Email & calendar" }).click());
     await expect.element(page.getByText("First, set up Grace. Then your email and calendar can come here.", { exact: true })).toBeVisible();
     // spec/app/accounts.md, "Only a provider this tablet can finish is offered"
@@ -1675,6 +1679,9 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
     await expect.element(page.getByText(person.email, { exact: true })).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Manage connections in Grace account" })).not.toBeInTheDocument();
     await expect.element(page.getByText("previous@example.test", { exact: true })).not.toBeInTheDocument();
+    await act(() => page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Account", exact: true }).click());
+    await expect.element(page.getByText("Signed in", { exact: true })).toBeVisible();
+    await expect.element(googleFailed).not.toBeInTheDocument();
 
     // spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"
     await tap("Grace’s voice");
