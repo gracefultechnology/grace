@@ -581,3 +581,20 @@ test("Month view shows every day of a long, a usual and a short month", async ()
     await app.getByRole("heading", { name: "Monday, May 31" }).waitFor();
   });
 }, 120_000);
+
+// spec/app/agentActions.md, "Story: Ask Grace about my calendar"
+test("Grace names the days her calendar shows", async () => {
+  await inPlainPrototype({ ...morning, fixedTimeUtc: "2026-12-22T09:45:00Z" }, async (page) => {
+    const said = page.locator("#msgs");
+    await page.locator("#askB").click();
+    await said.getByText("You have Dr. Patel Wednesday at 10 am, at the Main Street clinic. Nothing else until Friday, when Susan picks you up for lunch at noon.").waitFor();
+    await say(page, "Remind me to bring my glasses");
+    await said.getByText("Remind me to bring my glasses").waitFor();
+    await page.clock.setFixedTime(new Date("2026-12-22T09:46:00Z"));
+    await said.getByText("I’ll remind you Wednesday at 9 AM to bring your glasses to Dr. Patel.").waitFor({ timeout: 20_000 });
+  });
+  await inPrototype({ ...morning, fixedTimeUtc: "2026-12-22T09:45:00Z" }, async (page) => {
+    await say(page, "What’s on my calendar?");
+    await answer(page).toMatch(/Wednesday.* at 10 am: Dr\. Patel.*Friday at 12 pm: lunch with Susan/);
+  });
+}, 120_000);
