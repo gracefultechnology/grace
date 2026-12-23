@@ -932,7 +932,7 @@ function eligibleWake(state: Workspace, status: WakeStatus) {
   const { device, assistant } = state
   return mayArmWake(state.preferences.session.wakeEnabled, status.available, status.permitted, status.saving === true) &&
     device.microphoneAllowed &&
-    (device.readiness === "Ready" || device.readiness === "Sleeping") && state.wake.phase === "Dormant" &&
+    (device.readiness === "Ready" || device.readiness === "Sleeping") && state.wake.phase !== "AwaitingSpeech" &&
     !privateSurfaceActive(state) && !localPasswordCommands(device) && !assistant.conversation.voice &&
     assistant.conversation.turn !== "Speaking" && assistant.conversation.turn !== "Paused"
 }

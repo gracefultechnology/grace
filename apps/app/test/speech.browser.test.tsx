@@ -222,11 +222,24 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
       await expect.poll(() => workspace().wake.phase).toBe("SilenceNotice");
       await expect.poll(() => captures.map((track) => track.readyState)).toEqual(["ended", "ended"]);
       await expect.element(button("Close Grace")).toBeVisible();
+      await expect.poll(wake.armed).not.toBeNull();
+      const duringNotice = wake.armed();
       await act(() => runtime.runPromise(TestClock.adjust("8 seconds")));
       await expect.element(button("Close Grace")).not.toBeInTheDocument();
+      await expect.poll(() => [null, duringNotice].includes(wake.armed())).toBe(false);
+      const beforeSecondWake = relay.heardFrames;
+      await hearWake();
+      await expect.poll(() => relay.heardFrames).toBeGreaterThan(beforeSecondWake);
+      await hear(...spokenTurn(""));
+      await act(() => runtime.runPromise(TestClock.adjust("8 seconds")));
+      await expect.poll(() => workspace().wake.phase).toBe("SilenceNotice");
       await expect.poll(wake.armed).not.toBeNull();
+      await wake.detect();
+      await expect.poll(() => [workspace().wake.phase, workspace().assistant.conversation.voice, captures.map((track) => track.readyState)])
+        .toEqual(["AwaitingSpeech", true, ["ended", "ended", "ended", "live"]]);
+      await press(button("Close Grace"));
       expect(requests.map(({ body }) => sentTurn(body).said)).toEqual([voiceInput]);
-      const settledCalls = [...bootstrapCalls, revoke];
+      const settledCalls = [...bootstrapCalls, revoke, ...speechSession, ...speechSession];
       await expect.poll(() => calls).toEqual(settledCalls);
       speechLeaseUnavailable = true;
       await hearWake();
@@ -245,7 +258,7 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
       await hearWake();
       await Effect.runPromise(pendingWorklet.requested.await);
       await act(() => runtime.runPromise(TestClock.adjust("4 seconds")));
-      await expect.poll(() => captures.map((track) => track.readyState)).toEqual(["ended", "ended", "ended", "ended"]);
+      await expect.poll(() => captures.map((track) => track.readyState)).toEqual(Array(6).fill("ended"));
       expect(calls).toEqual(unavailableCalls);
       heldWorklet = undefined;
       pendingWorklet.release.openUnsafe();
