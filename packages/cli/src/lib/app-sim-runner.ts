@@ -55,6 +55,7 @@ import {
   sanitizeVideoBasename,
   toWalkthroughVideoResult,
   type BrowserStorageState,
+  type PlaywrightBrowser,
   type PlaywrightBrowserContext,
   type WalkthroughResult,
   type WalkthroughStatus,
@@ -1733,27 +1734,26 @@ async function setupLoopbackProxies(args: {
   readonly skipLoopbackProxy?: boolean;
   readonly frameAncestorOrigin: string;
   readonly registerOriginProxy: (upstreamOrigin: string, proxyOrigin: string) => void;
+  readonly proxies: LoopbackTlsProxy[];
 }): Promise<{
   readonly launchUrl: string;
-  readonly proxies: readonly LoopbackTlsProxy[];
   readonly reverseOriginMap: ReadonlyMap<string, string>;
 }> {
   const reverseOriginMap = new Map<string, string>();
   if (args.skipLoopbackProxy) {
-    return { launchUrl: args.targetUrl, proxies: [], reverseOriginMap };
+    return { launchUrl: args.targetUrl, reverseOriginMap };
   }
   const parsedTarget = URL.parse(args.targetUrl);
-  const proxies: LoopbackTlsProxy[] = [];
   const originRewrites = new Map<string, string>();
   const isLoopbackHost = (hostname: string) => hostname === "127.0.0.1" || hostname === "localhost";
   if (!parsedTarget || !isLoopbackHost(parsedTarget.hostname)) {
-    return { launchUrl: args.targetUrl, proxies, reverseOriginMap };
+    return { launchUrl: args.targetUrl, reverseOriginMap };
   }
   const primaryProxy = await startLoopbackTlsProxy(parsedTarget.origin, {
     frameAncestorOrigin: args.frameAncestorOrigin,
     originRewrites,
   });
-  proxies.push(primaryProxy);
+  args.proxies.push(primaryProxy);
   originRewrites.set(parsedTarget.origin, primaryProxy.proxyUrl);
   reverseOriginMap.set(primaryProxy.proxyUrl, parsedTarget.origin);
   args.registerOriginProxy(parsedTarget.origin, primaryProxy.proxyUrl);
@@ -1765,12 +1765,12 @@ async function setupLoopbackProxies(args: {
       frameAncestorOrigin: args.frameAncestorOrigin,
       originRewrites,
     });
-    proxies.push(extraProxy);
+    args.proxies.push(extraProxy);
     originRewrites.set(parsedExtra.origin, extraProxy.proxyUrl);
     reverseOriginMap.set(extraProxy.proxyUrl, parsedExtra.origin);
     args.registerOriginProxy(parsedExtra.origin, extraProxy.proxyUrl);
   }
-  return { launchUrl, proxies, reverseOriginMap };
+  return { launchUrl, reverseOriginMap };
 }
 
 async function encodeWallClockVideo(args: {
@@ -2469,47 +2469,8 @@ export async function runAppSimWalkthrough(options: AppSimWalkthroughOptions): P
       ...(options.fixtureFilePath ? { fixtureFilePath: options.fixtureFilePath } : {}),
     }));
 
-  for (const origin of allowedOrigins) host.allowOrigin(origin);
-  host.addSecrets(secrets);
-  host.setActionHooks({
-    onBeforeAction: async () => {
-      if (activePage && dwellMs > 0) {
-        await humanDwell(activePage, recorder, scaledDwellMs(450, dwellMs));
-      }
-    },
-    onAfterAction: async () => {
-      if (activePage && dwellMs > 0) {
-        await humanDwell(activePage, recorder, scaledDwellMs(350, dwellMs));
-      }
-    },
-  });
-
-  const { launchUrl, proxies, reverseOriginMap } = await setupLoopbackProxies({
-    targetUrl: options.url,
-    ...(options.allowExtraOrigins ? { allowExtraOrigins: options.allowExtraOrigins } : {}),
-    ...(options.skipLoopbackProxy ? { skipLoopbackProxy: true } : {}),
-    frameAncestorOrigin: host.appOrigin,
-    registerOriginProxy: host.registerOriginProxy,
-  });
-
-  if (options.agentInputs) {
-    const bundle = extractCredentialBundle(options.agentInputs, options.url);
-    if (bundle.pwSecret && (bundle.pwUsername || bundle.pwEmail)) {
-      const targetOrigin = URL.parse(launchUrl)?.origin ?? URL.parse(options.url)?.origin;
-      if (targetOrigin) {
-        host.seedVaultCredential({
-          label: options.siteName || URL.parse(options.url)?.hostname || "Portal",
-          origin: targetOrigin,
-          username: bundle.pwUsername || bundle.pwEmail,
-          password: bundle.pwSecret,
-        });
-      }
-    }
-  }
-
-  const avoidsLogin = /\b(?:without\s+(?:logging|signing)\s+in|do\s+not\s+(?:log|sign)\s+in|no\s+login\s+required)\b/iu.test(options.goal);
-  const playwright = loadPlaywright<PlaywrightFullPage>(options.rootDir);
-  const browser = await playwright.chromium.launch({ headless: true });
+  let browser: PlaywrightBrowser<PlaywrightFullPage> | undefined;
+  const proxies: LoopbackTlsProxy[] = [];
   let context: PlaywrightBrowserContext<PlaywrightFullPage> | undefined;
   let loopResult: TurnLoopResult = {
     turns: 0,
@@ -2522,6 +2483,48 @@ export async function runAppSimWalkthrough(options: AppSimWalkthroughOptions): P
   };
 
   try {
+    for (const origin of allowedOrigins) host.allowOrigin(origin);
+    host.addSecrets(secrets);
+    host.setActionHooks({
+      onBeforeAction: async () => {
+        if (activePage && dwellMs > 0) {
+          await humanDwell(activePage, recorder, scaledDwellMs(450, dwellMs));
+        }
+      },
+      onAfterAction: async () => {
+        if (activePage && dwellMs > 0) {
+          await humanDwell(activePage, recorder, scaledDwellMs(350, dwellMs));
+        }
+      },
+    });
+
+    const { launchUrl, reverseOriginMap } = await setupLoopbackProxies({
+      targetUrl: options.url,
+      ...(options.allowExtraOrigins ? { allowExtraOrigins: options.allowExtraOrigins } : {}),
+      ...(options.skipLoopbackProxy ? { skipLoopbackProxy: true } : {}),
+      frameAncestorOrigin: host.appOrigin,
+      registerOriginProxy: host.registerOriginProxy,
+      proxies,
+    });
+
+    if (options.agentInputs) {
+      const bundle = extractCredentialBundle(options.agentInputs, options.url);
+      if (bundle.pwSecret && (bundle.pwUsername || bundle.pwEmail)) {
+        const targetOrigin = URL.parse(launchUrl)?.origin ?? URL.parse(options.url)?.origin;
+        if (targetOrigin) {
+          host.seedVaultCredential({
+            label: options.siteName || URL.parse(options.url)?.hostname || "Portal",
+            origin: targetOrigin,
+            username: bundle.pwUsername || bundle.pwEmail,
+            password: bundle.pwSecret,
+          });
+        }
+      }
+    }
+
+    const avoidsLogin = /\b(?:without\s+(?:logging|signing)\s+in|do\s+not\s+(?:log|sign)\s+in|no\s+login\s+required)\b/iu.test(options.goal);
+    const playwright = loadPlaywright<PlaywrightFullPage>(options.rootDir);
+    browser = await playwright.chromium.launch({ headless: true });
     context = await browser.newContext({
       ignoreHTTPSErrors: true,
       acceptDownloads: true,
@@ -2650,8 +2653,8 @@ export async function runAppSimWalkthrough(options: AppSimWalkthroughOptions): P
     recorder?.dispose();
     if (recorderSession) await recorderSession.detach().catch(() => undefined);
     if (context) await context.close().catch(() => undefined);
-    await browser.close();
-    if (ownsHost) await host.close().catch(() => undefined);
+    await browser?.close().catch(() => undefined);
     for (const proxy of proxies) await proxy.close().catch(() => undefined);
+    if (ownsHost) await host.close().catch(() => undefined);
   }
 }

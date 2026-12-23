@@ -84,7 +84,7 @@ import {
 } from "../src/index.ts";
 import { CAMILLA_CHANGED, buildPrototype, checkBytes, firstDifference, protoPaths, readCamilla, readLayerSources } from "../src/commands/proto.ts";
 import { resolveGraceCloudLlmUpstream } from "../src/lib/app-sim-emulators.ts";
-import { readGraceUiSnapshot, respondToVisibleGracePrompt } from "../src/lib/app-sim-runner.ts";
+import { readGraceUiSnapshot, respondToVisibleGracePrompt, runAppSimWalkthrough } from "../src/lib/app-sim-runner.ts";
 import { loadPlaywright } from "../src/lib/walkthrough-runner.ts";
 import { executeLiveEnclaveShred } from "../src/commands/privacy.ts";
 import { readSource, serve } from "../src/tour/apps.ts";
@@ -2523,6 +2523,33 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       expect(await answer()).toBe("completed");
     } finally {
       await browser.close();
+    }
+  }, 60_000);
+
+  test("a benchmark whose browser cannot start ends with an error and leaves no proxy open", async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), "grace-broken-browser-"));
+    mkdirSync(path.join(rootDir, "node_modules/playwright"), { recursive: true });
+    writeFileSync(path.join(rootDir, "node_modules/playwright/index.js"), 'module.exports = { chromium: { launch: () => Promise.reject(new Error("no browser here")) } };\n');
+    const scratch = mkdtempSync(path.join(tmpdir(), "grace-broken-browser-app-"));
+    writeFileSync(path.join(scratch, "index.html"), "<!doctype html><title>Grace Sim</title>", "utf8");
+    const llm = resolveLlmConfig({ provider: "ollama" });
+    const started = await startAppSimHost({ rootDir: templateRoot, appDistDir: scratch, llm, allowedOrigins: ["https://127.0.0.1:1"] });
+    const proxies: string[] = [];
+    try {
+      const result = await runAppSimWalkthrough({
+        rootDir,
+        appDistDir: scratch,
+        url: "https://127.0.0.1:1/",
+        goal: "Look at the bill.",
+        llm,
+        maxTurns: 1,
+        existingHost: { ...started, registerOriginProxy: (upstream, proxy) => { proxies.push(proxy); started.registerOriginProxy(upstream, proxy); } },
+      });
+      expect(result).toMatchObject({ ok: false, status: "error", error: "no browser here" });
+      expect(proxies).toHaveLength(1);
+      await expect(fetch(proxies[0]!)).rejects.toMatchObject({ cause: { code: "ECONNREFUSED" } });
+    } finally {
+      await started.close();
     }
   }, 60_000);
 
