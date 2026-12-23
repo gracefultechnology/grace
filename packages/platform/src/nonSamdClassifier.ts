@@ -196,7 +196,12 @@ interface QueryRule {
   readonly matches: (sentence: string, message: string) => boolean
 }
 
-const HOME_HAZARD = /\b(?:smell(?:s|ing)? (?:gas|smoke)|gas (?:smell|leak)|smoke or sparks|(?:see|theres|there is) (?:smoke|sparks)|sparks? (?:from|coming)|water wont stop|wont stop running|burst pipe|house is flooding)\b/
+const FLOODING_PLACE = "(?:house|kitchen|bathroom|basement|toilet|sink|tub|shower)"
+const HOME_HAZARD = oneOf(
+  "smell(?:s|ed|ing)? (?:(?:like|of) )?(?:(?:a |the )?gas(?! stations?\\b)|smoke)", "gas (?:smell|leak)", "gas (?:is |was )?leaking", "leaking gas", "smoke or sparks",
+  "(?:see|saw|theres|there (?:is|are|was|were)) (?:smoke|sparks)", "sparks? (?:from|coming|flying)", "(?:outlet|socket|plug|wire|cord|switch|panel)s?(?: \\w+)? sparking",
+  "water wont stop", "wont stop running", "burst pipe", "pipes?(?: (?:has|have|just))* burst", `${FLOODING_PLACE}(?: (?:is|was|has|just|got|keeps?))* (?:flood(?:ing|ed)|overflow(?:ing|ed))`,
+)
 
 const queryRule = (id: string, topic: QueryTopic, target: EscalationTarget, matches: QueryRule["matches"]): QueryRule => ({ id, topic, target, matches })
 const longAgo = oneOf(LONG_AGO, "survivors?", "support group")
