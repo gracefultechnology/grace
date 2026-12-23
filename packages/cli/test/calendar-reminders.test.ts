@@ -895,3 +895,21 @@ test("In the family app a fading message leaves the open form alone, and a missi
     await browser.close();
   }
 }, 60_000);
+
+// spec/concierge/homeServices.md, "Story: Find and hire help"
+// spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"
+test("Susan's phone gives the true reason a hire needs her OK", async () => {
+  await inPrototype(morning, async (page) => {
+    await openApp(page, "services");
+    await tap(page, "Plumber");
+    await page.locator('#apg [data-t="sv-problem"]').filter({ hasText: "Kitchen sink is leaking" }).click();
+    await tap(page, "Get prices");
+    await page.locator("#apg").getByText(/^I suggest /).waitFor();
+    await page.locator('#apg [data-t="sv-pro-lake"]').click();
+    await tapInBox(page, "Ask Susan to OK it");
+    const phone = susansPhone(page);
+    await phone.getByRole("button", { name: /Lakeside Drain/ }).first().click();
+    await phone.getByText("You haven’t used Lakeside before").waitFor();
+    expect(await phone.getByText(/^Over your /).count()).toBe(0);
+  });
+}, 120_000);

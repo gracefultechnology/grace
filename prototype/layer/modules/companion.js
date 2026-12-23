@@ -760,6 +760,7 @@ function needFromRow(source, entry) {
     pending: source === 'needs:services' ? `Booking ${vendorName}…` : null,
     observe: !approve ? null : source === 'needs:services' && LAYER.need('services') && LAYER.need('services').job ? servicesObserver(LAYER.need('services'), vendorName) : source === 'needs:delivery' ? deliveryObserver(id) : null,
     limitKind: entry.limitKind || { 'needs:services': 'services', 'needs:rides': 'rides', 'needs:delivery': 'delivery' }[source] || null,
+    reason: entry.reason || null,
     area: entry.area || null,
   };
 }
@@ -1350,6 +1351,7 @@ function cosignSheet(need) {
   const reference = status.ref ? `<p class="gx-cp-note">${esc(status.ref)}</p>` : '';
   const mine = phone.ownRequests.has(need.id);
   const buttons = asking
+  if (need.reason) return need.reason;
     ? button(mine ? 'Book ride' : 'Approve', `cp-approve:${need.id}`, { kind: 'prom', wide: true, final: 'cp-approve', icon: 'faceId' }) + (mine || !CALLING_ON ? '' : button(`Video call ${her()}`, 'cp-call', { wide: true, icon: 'video' })) + button(mine ? 'Cancel' : 'Not now', `cp-not-now:${need.id}`, { kind: 'plain', wide: true })
     : failed
       ? button('Try again', `cp-approve:${need.id}`, { kind: 'prom', wide: true, final: 'cp-approve' }) + (CALLING_ON ? button(`Video call ${her()}`, 'cp-call', { wide: true, icon: 'video' }) : '')

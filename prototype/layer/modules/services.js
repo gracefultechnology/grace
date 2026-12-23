@@ -802,7 +802,7 @@ LAYER.provide('needs:services', () => {
   const pro = pickedPro(job);
   if (job.stage === 'asking' && !job.wait.answer) {
     const clash = clashOf(pro);
-    return [{ id: `sv-cosign-${job.wait.id}`, kind: 'cosign', icon: 'wrench', action: ['Approve', `cmp-sv-approve:${pro.id}`], title: `${business(pro.id).name} for ${LAYER.her()}`, detail: `Needs your OK · ${slotTitle(pro.slot)}`, amount: priceText(pro.price), lines: `${clash ? `${LAYER.her()} has ${clash.title} at ${tLab(clash.start)}. ` : ''}${job.problem}. They’ll get ${LAYER.herPossessive()} address and phone number. ${payLine(LAYER.her())}`, art: avatar(pro.id, 40), buttons: [['Approve', `gx-cmp-sv-approve:${pro.id}`, 1], ['Not now', 'gx-cmp-sv-not-now']] }];
+    return [{ id: `sv-cosign-${job.wait.id}`, kind: 'cosign', icon: 'wrench', action: ['Approve', `cmp-sv-approve:${pro.id}`], title: `${business(pro.id).name} for ${LAYER.her()}`, detail: `Needs your OK · ${slotTitle(pro.slot)}`, ...(business(pro.id).trusted ? {} : { reason: `You haven’t used ${business(pro.id).short} before` }), amount: priceText(pro.price), lines: `${clash ? `${LAYER.her()} has ${clash.title} at ${tLab(clash.start)}. ` : ''}${job.problem}. They’ll get ${LAYER.herPossessive()} address and phone number. ${payLine(LAYER.her())}`, art: avatar(pro.id, 40), buttons: [['Approve', `gx-cmp-sv-approve:${pro.id}`, 1], ['Not now', 'gx-cmp-sv-not-now']] }];
   }
   return [];
 });
