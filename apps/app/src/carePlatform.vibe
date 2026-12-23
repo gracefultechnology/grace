@@ -1410,7 +1410,7 @@ effect function watchCareSchedules(
         const prior = existing.find((p) => p.id === r.id)
         if (!prior) return r
         return { ...r, history: { ...prior.history, ...r.history }, ...prior.outcomeDate && prior.outcomeDate === r.outcomeDate && prior.outcome === r.outcome
-          ? { quiet: prior.quiet, asked: prior.asked } : {} }
+          ? { quiet: prior.quiet, asked: prior.asked, doneAtLabel: r.doneAtLabel || prior.doneAtLabel } : {} }
       })
       const answered = try waiting.receive(listed, received)
       const current = try sync(() => reminderClock(answered, now))

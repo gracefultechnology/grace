@@ -74,7 +74,7 @@ export function reminderTabletStatus(reminder: TabletReminder, helperName = "you
     case "Snoozed":
       return reminder.snoozedUntilLabel ? `Asks again at ${reminder.snoozedUntilLabel}` : "Asks again in 15 min";
     case "Done":
-      return reminder.markedByCaregiver ? `Done · ${helperName} marked it` : `Done ${reminder.doneAtLabel || "just now"}`;
+      return reminder.markedByCaregiver ? `Done · ${helperName} marked it` : ["Done", reminder.doneAtLabel].filter(Boolean).join(" ");
     case "Skipped":
       return "Skipped today";
     case "Missed":
@@ -199,7 +199,7 @@ function withAnswer(r: TabletReminder, entry: Calendar, n: number): TabletRemind
     ...r, ...clearedAnswer, outcome: state, outcomeDate: date, asked, snoozes,
     ...(state === "Snoozed" ? { snoozedUntilIso: new Date(entry.remindAt).toISOString(), snoozedUntilLabel: clockLabel(entry.remindAt) } : {}),
     ...(state === "Done" || state === "Skipped" || state === "Missed" ? { history: { ...r.history, [date]: state } } : {}),
-    ...(state === "Done" ? { doneAtLabel: "just now" } : {}),
+    ...(state === "Done" ? { doneAtLabel: clockLabel(entry.outcome.at) } : {}),
   };
 }
 
@@ -265,6 +265,7 @@ function answeredLater(held: TabletReminder, waiting: Extract<WaitingReminder, {
   return {
     changed: {
       ...held, ...clearedAnswer, asked: undefined, outcome: next.state, outcomeDate: waiting.day, snoozes: next.snoozes, history,
+      ...(next.state === "Done" ? { doneAtLabel: clockLabel(waiting.at) } : {}),
       ...(waiting.action === "snooze" && waiting.until !== undefined ? { snoozedUntilIso: waiting.until, snoozedUntilLabel: clockLabel(next.snoozedUntil) } : {}),
     },
   };

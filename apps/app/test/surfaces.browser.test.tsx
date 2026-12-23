@@ -10,11 +10,12 @@ import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
 import { Agent } from "../src/agent.vibe";
 import { application } from "../src/app.vibe";
+import type { TabletReminder } from "../src/care/reminders.ts";
 import { CarePlatform } from "../src/carePlatform.vibe";
 import { NoticeHost } from "../src/notices.vibe";
 import { careStep } from "../src/replyControls.vibe";
 import { homeTrack, type Shortcut } from "../src/shortcuts.vibe";
-import { seededCareBoundary, setTabletOnline, testClipsMetaFixture, testMedicinesFixture } from "./careFixtures.ts";
+import { seededCareBoundary, setTabletOnline, testClipsMetaFixture, testMedicinesFixture, testRemindersFixture } from "./careFixtures.ts";
 import { fakeEnclave } from "./fakeEnclave.ts";
 import { actOnScreen, mount, signInToGrace } from "./screen.tsx";
 import "../src/main.css";
@@ -133,13 +134,15 @@ it("Video calling uses real media elements without Answer preview, sends Bearer 
 // spec/app/calendar.md, "Story: Be reminded at the time and say I did it"
 it("Generic reminders support due actions, adding with weekday picker, editing, and delete-confirm/Undo without hardcoded medicines", async () => {
   const enclave = fakeEnclave();
-  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
+  const plants: TabletReminder = { ...testRemindersFixture[0], id: "rem-plants", planId: "plan-plants", title: "Water the plants", outcome: "Done" };
+  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { reminders: [...testRemindersFixture, plants] }) });
 
   await openHomeApp(2, /^Reminders\b/, "Reminders");
   expect(document.querySelector('section[aria-label="Medicines"]')).toBeNull();
+  await expect.element(page.getByRole("region", { name: "Reminders", exact: true }).getByText("Done", { exact: true })).toBeVisible();
 
   await act(() => userEvent.click(page.getByRole("button", { name: "I did it" })));
-  await expect.element(page.getByText(/Done just now/).first()).toBeVisible();
+  await expect.element(page.getByText(/Done \d{1,2}:\d{2} [ap]m/).first()).toBeVisible();
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Add" })));
   expect(page.getByRole("radiogroup", { name: "Kind of reminder" }).query()).toBeNull();
