@@ -1720,7 +1720,7 @@ export effect function updateIngestedDocument(
   state: DocumentVault,
   ciphertextHex: string,
 ) {
-  const updated = try dbQuery(
+  const updated = try dbQueryAsEnclaveSystem(
     db,
     "UPDATE grace_documents SET doc_category = $3, version_number = $4, visibility_scope = $5, agent_context_allowed = $6, external_call_shareable = $7, high_sensitivity = $8, indexed_for_rag = $9, quarantine_status = $10, quarantine_count = $11, step_up_lease_until = NULL, ciphertext_blob = decode($12, 'hex'), updated_at = NOW() WHERE household_id = $1 AND document_id = $2 RETURNING document_id",
     [
@@ -1778,7 +1778,8 @@ export effect function persistDocumentState(
           state.indexedForRag,
           state.docStatus,
         ]
-  const row = (try dbQuery(
+  const save = state.docStatus === "ArchivedDoc" ? dbQueryAsEnclaveSystem : dbQuery
+  const row = (try save(
     db,
     `UPDATE grace_documents SET visibility_scope = $3, agent_context_allowed = $4, external_call_shareable = $5, high_sensitivity = $6, indexed_for_rag = $7, quarantine_status = $8, step_up_lease_until = ${leaseSql}, updated_at = NOW() WHERE household_id = $1 AND document_id = $2 RETURNING CASE WHEN step_up_lease_until IS NOT NULL AND step_up_lease_until > NOW() THEN to_char(step_up_lease_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') ELSE NULL END AS step_up_lease_until_iso`,
     params,
@@ -1788,11 +1789,11 @@ export effect function persistDocumentState(
   return { updated: true as const, stepUpLeaseUntil: typeof iso === "string" && iso.length > 0 ? iso : null }
 }
 
-export effect function deleteDocument(db: EnclaveDbQueryable, householdId: string, documentId: string) {
-  const deleted = try dbQuery(
+export effect function deleteDocument(db: EnclaveDbQueryable, householdId: string, documentId: string, by: ActorRole) {
+  const deleted = try dbQueryAsEnclaveSystem(
     db,
-    "DELETE FROM grace_documents WHERE household_id = $1 AND document_id = $2 RETURNING document_id",
-    [householdId, documentId],
+    "DELETE FROM grace_documents WHERE household_id = $1 AND document_id = $2 AND ($3 <> 'SeniorOwner' OR visibility_scope = 'SeniorAndCaregiver') RETURNING document_id",
+    [householdId, documentId, by],
   )
   return deleted.rows.length > 0
 }
