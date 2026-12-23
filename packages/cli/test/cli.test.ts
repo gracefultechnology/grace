@@ -1733,6 +1733,21 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     expect(await runCli({ argv: ["deploy", "--url", "", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: emptyUrl.io })).toBe(2);
     expect(parseJson(emptyUrl.out())).toMatchObject({ ok: false, command: "deploy", error: "Flag --url requires a non-empty URL." });
 
+    const project = mkdtempSync(path.join(tmpdir(), "cli-deploy-"));
+    try {
+      const cloud = path.join(project, "apps/cloud");
+      const calls = path.join(project, "calls.txt");
+      mkdirSync(path.join(cloud, "node_modules/.bin"), { recursive: true });
+      writeFileSync(path.join(cloud, "alchemy.run.ts"), "export default {};\n", "utf8");
+      writeFileSync(path.join(cloud, "node_modules/.bin/alchemy"), `#!/bin/sh\necho "$@" > "${calls}"\n`, { mode: 0o755 });
+      const planned = createRecorder();
+      expect(await runCli({ argv: ["deploy", "--dry-run", "--stage", "staging", "--json"], commands, rootDir: project, cwd: project, io: planned.io }), planned.out()).toBe(0);
+      expect(parseJson(planned.out())).toMatchObject({ ok: true, command: "deploy", data: { action: "plan", stage: "staging" } });
+      expect(readFileSync(calls, "utf8")).toContain("plan --stage staging");
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+    }
+
     let includeApproveHeaders = true;
     const server = http.createServer((req, res) => {
       if (req.url === "/api/health") {
