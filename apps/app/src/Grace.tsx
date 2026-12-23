@@ -739,6 +739,15 @@ function useAnswerInHerWords() {
   return { unsentAnswer, forgetUnsentAnswer: () => setUnsentAnswer(undefined), sayHerAnswer };
 }
 
+function useConnectWifi() {
+  const { current, send } = useWorkspace();
+  return useCallback(() => {
+    if (enabled(current(), closeGrace, "Person")) void send(closeGrace);
+    const step = networkStepEvent(current().device.connectivity);
+    if (enabled(current(), step, "Person")) void send(step);
+  }, [current, send]);
+}
+
 function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open: boolean; onClosed: () => void; onHeightChange: (height: number) => void }) {
   const {
     workspace, can, send, say, current, checkGuidedRead, pointAtReadLink, confirmGuidedName, startReadReview, resumeReadPlan,
@@ -762,11 +771,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
   const spoken = useSpoken();
   const streaming = useStreaming();
   const agentStarting = useAgentStarting();
-  const connectWifi = useCallback(() => {
-    if (enabled(current(), closeGrace, "Person")) void send(closeGrace);
-    const step = networkStepEvent(current().device.connectivity);
-    if (enabled(current(), step, "Person")) void send(step);
-  }, [current, send]);
+  const connectWifi = useConnectWifi();
   const cancelVoiceNotice = useCallback(() => setVoiceNotice(undefined), []);
 
   const reviewSteps = workspace?.review.request.steps;

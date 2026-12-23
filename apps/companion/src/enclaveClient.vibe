@@ -902,6 +902,17 @@ function parseCallingFeatures(
   }
 }
 
+function callingSnapshot(parsed: typeof CallingResponseSchema.Type, enclaveAck: ReturnType<typeof mintEnclaveAck>) {
+  const features = parseCallingFeatures(parsed.features)
+  return {
+    householdId: parsed.householdId ?? "",
+    state: parsed.state,
+    ...(features !== undefined ? { features } : {}),
+    ...(parsed.livekit !== undefined ? { livekit: parsed.livekit } : {}),
+    enclaveAck,
+  }
+}
+
 function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
   const { execute, postJson, readJson } = transport
   effect function fetchAuditChainDecoded() {
@@ -1124,14 +1135,7 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
           const parsed = Schema.decodeUnknownEffect(CallingResponseSchema)(raw) catch effect () => {
             throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected calling payload" })
           }
-          const features = parseCallingFeatures(parsed.features)
-          return {
-            householdId: parsed.householdId ?? "",
-            state: parsed.state,
-            ...(features !== undefined ? { features } : {}),
-            ...(parsed.livekit !== undefined ? { livekit: parsed.livekit } : {}),
-            enclaveAck: mintEnclaveAck(endpoint),
-          }
+          return callingSnapshot(parsed, mintEnclaveAck(endpoint))
         },
         effect syncCalling(payload: EnclaveCallingActionPayload) {
           const endpoint = ROUTE_PATHS.calling
@@ -1139,17 +1143,9 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
           const raw = response.json catch effect () => ({})
           const parsed = Schema.decodeUnknownOption(CallingResponseSchema)(raw)
           const enclaveAck = mintEnclaveAck(endpoint)
-          if (Option.isNone(parsed)) {
-            return { householdId: "", state: undefined, enclaveAck }
-          }
-          const features = parseCallingFeatures(parsed.value.features)
-          return {
-            householdId: parsed.value.householdId ?? "",
-            state: parsed.value.state,
-            ...(features !== undefined ? { features } : {}),
-            ...(parsed.value.livekit !== undefined ? { livekit: parsed.value.livekit } : {}),
-            enclaveAck,
-          }
+          return Option.isNone(parsed)
+            ? { householdId: "", state: undefined, enclaveAck }
+            : callingSnapshot(parsed.value, enclaveAck)
         },
   }
 }
