@@ -670,7 +670,8 @@ says only the reminder whose sheet is showing, and only while the person has
 not turned her reminders' voice off; no call is on then, since no sheet shows
 during a call. The calendar says how often: at its time and once more half an
 hour later. "Stop saying my reminders" turns the voice off and "Say my
-reminders again" turns it back on; the sheet and its chime stay either way.
+reminders again" turns it back on, and so does the switch "Say my reminders
+out loud" in Reminders; the sheet and its chime stay either way.
 
 ```quint
 pure def canReadAloud(n: Notices, by: NoticeActor): bool =

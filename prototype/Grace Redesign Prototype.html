@@ -15794,6 +15794,7 @@ const CAREGIVER = 'Susan';
 
 const R = {
   chime: true,
+  aloud: true,
   unanswered: {},
   plans: [
     { id: 'plants', title: 'Water the plants', times: [480], repeat: { kind: 'Daily' }, tellCaregiver: false },
@@ -16108,11 +16109,15 @@ function listView() {
   const todayRows = [...list.map((occurrence) => ({ at: occurrence.at, html: row(occurrence, dueNowRow && dueNowRow.id) })), ...(draftToday ? [{ at: R.draft.times[0], html: draftRows() }] : [])]
     .sort((a, b) => a.at - b.at).map((entry) => entry.html).join('');
   const allRows = plans.map((plan) => `<div class="a-row" data-ax="gx-rem-open:${esc(plan.id)}" data-t="rem-plan-${esc(plan.id)}">${tile(56)}<div style="min-width:0"><div class="a-ttl">${esc(plan.title)}</div><div class="a-sub">${esc(planLine(plan))}</div></div><span class="chev">${axi('chevR', 26, 2.4)}</span></div>`).join('') + (R.draft && !draftToday ? draftRows() : '');
-  return `<div><div style="display:flex;align-items:baseline;gap:14px;margin:8px 0 14px"><h3 class="a-h">Today</h3><span class="a-s">${list.length ? '' : 'Nothing today'}</span></div>${todayRows}<h3 class="a-h" style="margin:30px 0 14px">All reminders</h3>${allRows}${chimeRow()}</div>`;
+  return `<div><div style="display:flex;align-items:baseline;gap:14px;margin:8px 0 14px"><h3 class="a-h">Today</h3><span class="a-s">${list.length ? '' : 'Nothing today'}</span></div>${todayRows}<h3 class="a-h" style="margin:30px 0 14px">All reminders</h3>${allRows}${chimeRow()}${aloudRow()}</div>`;
 }
 
 function chimeRow() {
   return `<div class="a-row" style="margin-top:30px" role="switch" aria-checked="${R.chime}" aria-label="Play a chime for my reminders" tabindex="0" data-ax="gx-rem-chime" data-t="rem-chime" data-story='spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"' data-quint="setChimeReminders"><div><div class="a-ttl">Play a chime for my reminders</div></div><span class="a-sw${R.chime ? '' : ' off'}"></span></div>`;
+}
+
+function aloudRow() {
+  return `<div class="a-row" role="switch" aria-checked="${R.aloud}" aria-label="Say my reminders out loud" tabindex="0" data-ax="gx-rem-aloud" data-t="rem-aloud" data-story='spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"' data-quint="setSpeakReminders"><div><div class="a-ttl">Say my reminders out loud</div></div><span class="a-sw${R.aloud ? '' : ' off'}"></span></div>`;
 }
 
 function firstTime(plan) {
@@ -16491,6 +16496,11 @@ const act = (name, handler) => LAYER.act(`rem-${name}`, handler);
 
 act('chime', () => {
   R.chime = !R.chime;
+  X._key = null;
+});
+
+act('aloud', () => {
+  R.aloud = !R.aloud;
   X._key = null;
 });
 
