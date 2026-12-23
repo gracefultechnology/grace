@@ -441,19 +441,27 @@ export effect function handleCallingPost(
         const needsLiveKit = isCallInProgress(stepped.state) && stepped.state.people.includes(who)
         const becameRinging = current.phase !== "Ringing" && stepped.state.phase === "Ringing"
         if (becameRinging) try wakeNoLaterThan(tx, caller.householdId, now + 60_000)
+        // spec/shared/calling.md, "At most four people are ever in or ringing on one call"
+        const rings = stepped.out.some((item) => item.tag === "RingPushSent")
         const becameMissed =
           stepped.out.some((item) => item.tag === "MissedCallPushSent") ||
           ("action" in body && body.action === "confirmMissedPush")
-        const pushTokens =
-          becameRinging || becameMissed
-            ? (try loadPushTokens(tx, caller.householdId)).filter((t) => t.memberId !== caller.memberId)
-            : []
+        const reached = rings
+          ? stepped.state.people.filter((person) => person !== who && !current.people.includes(person))
+          : becameMissed ? [stepped.state.withWhom] : []
+        const pushTokens = reached.length === 0
+          ? []
+          : (try loadPushTokens(tx, caller.householdId)).filter((t) => {
+              const actorRole = circle.roles[t.memberId]
+              return actorRole !== undefined && reached.includes(callingParticipantFor({ actorRole, memberId: t.memberId })) &&
+                (rings || t.platform !== "apns_voip")
+            })
         return {
           kind: "ok" as const,
           householdId: caller.householdId,
           who,
           needsLiveKit,
-          pushCategory: becameRinging ? "incoming_call" : becameMissed ? "missed_call" : undefined,
+          pushCategory: rings ? "incoming_call" : becameMissed ? "missed_call" : undefined,
           pushEventId: `call-${caller.householdId}-${String(audit.record.seq)}`,
           pushTokens,
           payload: {

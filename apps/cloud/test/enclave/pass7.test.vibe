@@ -548,7 +548,7 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep([primaryLk.identity, primaryLk.transport, decodeJwtPayload(primaryLk.token).sub], ["primary", "emulator", "primary"])
       try expectDeep(egressServer.requests.some((r) => r.url === "/twirp/livekit.RoomService/CreateRoom"), true)
       try expectDeep(egressServer.requests.some((r) => r.url === "/3/device/apns-voip-tok-1"), true)
-      try expectDeep(egressServer.requests.some((r) => r.url === "/v1/projects/grace-companion/messages:send"), true)
+      try expectDeep(egressServer.requests.some((r) => r.url === "/v1/projects/grace-companion/messages:send"), false, "a phone nobody called stays quiet")
 
       const zone2Apns = try invokeRoute({
         method: "POST",
@@ -625,6 +625,29 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       const placeAgain = { event: { type: "placeCall", callee: "primary", wantsScreen: false, privateContext: "" } }
       try expectDeep((try calling("acc_p7_senior", placeAgain, { ...fullEnv, LIVEKIT_BAA_URL: "http://127.0.0.1:1" })).slice(0, 2), [503, "Ended"])
       try expectDeep((try calling("acc_p7_senior"))[1], "Ended", "a call that could not start is not left ringing")
+
+      // spec/shared/calling.md, "At most four people are ever in or ringing on one call"
+      const herTablet = { deviceId: "tablet-1", platform: "fcm", token: "fcm-tablet" }
+      try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/companion/push-token", body: herTablet, account: "acc_p7_senior" })).status, 200)
+      const heard = effect (category: string, account: string, body: unknown) => {
+        const before = egressServer.requests.length
+        const [status, phase] = try calling(account, body)
+        const devices = egressServer.requests.slice(before).filter((r) => r.body.includes(category))
+          .map((r) => r.url.startsWith("/3/device/") ? r.url.slice("/3/device/".length) : /"token":"([^"]+)"/.exec(r.body)?.[1])
+        return [status, phase, devices.toSorted()]
+      }
+      const call = (callee: string) => ({ event: { type: "placeCall", callee, wantsScreen: false, privateContext: "" } })
+      const addEd = { event: { type: "invitePerson", who: "senior", person: "editor" } }
+      try expectDeep(try heard("incoming_call", "acc_p7_senior", call("primary")), [200, "Ringing", ["apns-tok-3", "apns-voip-tok-1"]])
+      try expectDeep(try heard("incoming_call", "acc_p7_senior", { action: "sfuJoined", who: "senior" }), [200, "Ringing", []])
+      try expectDeep(try heard("incoming_call", "acc_p7_primary", { action: "sfuJoined", who: "primary" }), [200, "Live", []])
+      try expectDeep(try heard("incoming_call", "acc_p7_senior", addEd), [200, "Live", ["fcm-tok-2"]], "the person added to a call hears it ring")
+      try expectDeep(try heard("incoming_call", "acc_p7_senior", { event: { type: "leaveCall", who: "senior" } }), [200, "Ended", []])
+      try expectDeep(try heard("incoming_call", "acc_p7_primary", susanRings), [200, "Ringing", ["fcm-tablet"]], "her tablet rings, and no other phone")
+      try ringLonger(61)
+      try expectDeep((try calling("acc_p7_senior"))[1], "Ended")
+      try expectDeep((try heard("incoming_call", "acc_p7_senior", call("primary")))[1], "Ringing")
+      try expectDeep(try heard("missed_call", "acc_p7_concierge", { action: "tickRing", elapsedSec: 60 }), [200, "Ended", ["apns-tok-3"]], "only the person she called hears she missed it")
 
       // spec/shared/careCircle.md, "Role permissions exclude revoked members, restrict passwords strictly to senior and Admin, and bar the concierge from documents, passwords or spend control"
       const alertAfterRemoval = effect () => {
