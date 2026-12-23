@@ -819,6 +819,13 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.takeStep("Grace", (el) => /^exit full screen \(f\)$/iu.test(elementLabel(el)), "Exit fullscreen");
       await expect.poll(async () => (await fetchTwinState(twin)).state.player).toMatchObject({ fullscreen: false });
 
+      await s.page.locator("#share-btn").press("Space");
+      await s.page.getByRole("heading", { name: "Share", exact: true }).waitFor({ timeout: 5_000 });
+      await s.page.getByRole("button", { name: "Close", exact: true }).click();
+      await s.page.locator("#share-btn").press("Control+c");
+      expect(await s.page.locator("#ytp-cc-btn").getAttribute("aria-pressed")).toBe("true");
+      expect((await fetchTwinState(twin)).state.player).toMatchObject({ playing: false, captionsOn: true });
+
       await s.takeStep("Grace", (el) => /^like this video/iu.test(elementLabel(el)), "Like video");
       await s.page.locator('#like-btn[aria-pressed="true"]').waitFor();
       expect(await shownTime()).toBeGreaterThanOrEqual(pausedAt);

@@ -1152,7 +1152,8 @@ function wireGlobalEvents() {
       if (app.watchHandlers && app.state.player.fullscreen) app.watchHandlers.toggleFullscreen();
       return;
     }
-    if (editing || !app.watchHandlers) return;
+    if (editing || !app.watchHandlers || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === ' ' && e.target.closest('button, a, [role="button"], [role="tab"]')) return;
     if (e.key === 'k' || e.key === 'K' || e.key === ' ') {
       e.preventDefault();
       app.watchHandlers.togglePlay();
