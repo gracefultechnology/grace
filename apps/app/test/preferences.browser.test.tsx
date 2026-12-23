@@ -502,3 +502,20 @@ it('Enable or disable local PII redaction and load or unload its model', async (
   await expect.poll(() => device.piiToggles).toEqual([true, false, true]);
   await expect.element(page.getByText("Model loaded")).toBeVisible();
 });
+
+// spec/app/localPii.md, "Toggling local PII redaction loads the model when enabled and unloads it when disabled"
+it("Say plainly when this tablet has no recognizer to hide names and addresses", async () => {
+  const device = deviceAgent(undefined, false);
+  await mount(ManagedRuntime.make(application(undefined, undefined, { native: true, agent: device.agent })));
+  const click = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
+  await click("Settings");
+  await click("What Grace remembers");
+  await expect.poll(() => device.piiToggles).toEqual([true]);
+  await expect.element(page.getByText("Unavailable on this device")).toBeVisible();
+  const toggle = page.getByRole("switch", { name: "Local PII redaction" });
+  await expect.element(toggle).toBeDisabled();
+  await expect.element(toggle).toHaveAttribute("aria-checked", "false");
+  await expect.element(page.getByText("This tablet can’t hide names, emails, and addresses, so Grace Cloud receives them as you say them.")).toBeVisible();
+  expect(page.getByText(/Runs a small model on this tablet to hide names/).query()).toBeNull();
+  await expect.element(page.getByText(/Passwords, payment cards, and verification codes are always kept off Grace Cloud/)).toBeVisible();
+});

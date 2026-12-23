@@ -610,7 +610,9 @@ function RememberedSettingsPage({ preferences, preview }: { preferences: Display
   const { run } = useCarePlatformActions();
   const website = useWebsiteRequests();
   const { workspace, send } = useWorkspace();
-  const piiStatus = localPiiBadge[piiRow(localPiiState)];
+  const piiShown = piiRow(localPiiState);
+  const piiStatus = localPiiBadge[piiShown];
+  const canHideDetails = piiShown !== "PiiRowUnavailable";
   const [nameInput, setNameInput] = useState("");
   const [confirmForgetAll, setConfirmForgetAll] = useState(false);
   const [confirmForgetFact, setConfirmForgetFact] = useState<PersonalFact | null>(null);
@@ -773,8 +775,11 @@ function RememberedSettingsPage({ preferences, preview }: { preferences: Display
         </div>
         <SettingsSwitchRow
           title="Local PII redaction"
-          subtitle="Runs a small model on this tablet to hide names, emails, and addresses before asking Grace Cloud, then restores them in replies. Turn off to unload the model and free memory."
-          checked={preferences.localPiiRedaction}
+          subtitle={canHideDetails
+            ? "Runs a small model on this tablet to hide names, emails, and addresses before asking Grace Cloud, then restores them in replies. Turn off to unload the model and free memory."
+            : "This tablet can’t hide names, emails, and addresses, so Grace Cloud receives them as you say them."}
+          checked={canHideDetails && preferences.localPiiRedaction}
+          disabled={!canHideDetails}
           onCheckedChange={(localPiiRedaction) => preview({ ...preferences, localPiiRedaction })}
         />
         <PageText tone="secondary">
