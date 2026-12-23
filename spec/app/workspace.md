@@ -1754,12 +1754,12 @@ pure def dispatch(w: Workspace, tokens: OperationTokens, by: WorkspaceActor): Wo
   { state: { ...w, execution: result.state },
     out: result.out.listMap(effect => Execute({ deviceVersion: w.device.contextVersion,
       browserRevision: w.browser.revision, effect: effect })) }
-pure def canVerify(w: Workspace, currentVerification: CurrentVerification, by: WorkspaceActor): bool =
+pure def canVerifyStep(w: Workspace, currentVerification: CurrentVerification, by: WorkspaceActor): bool =
   by == Host and mayAssist(w) and observationIsCurrent(w) and currentVerification.deviceVersion == w.device.contextVersion and
   currentVerification.browserRevision == w.browser.revision and currentVerification.taskVersion == w.assistant.workVersion and
   A::canReceiveStep(w.assistant, w.assistant.taskId, currentVerification.taskVersion, w.assistant.operation, currentVerification.checkpoint, C::ConversationRuntime) and
   X::canVerify(w.execution, currentVerification.website, X::BrowserBridge) and not(heldByWebsite(w))
-pure def verify(w: Workspace, currentVerification: CurrentVerification, by: WorkspaceActor): Workspace =
+pure def verifyStep(w: Workspace, currentVerification: CurrentVerification, by: WorkspaceActor): Workspace =
   val execution = X::verify(w.execution, currentVerification.website, X::BrowserBridge)
   if (currentVerification.website.matches) {
     ...w, execution: execution,
@@ -1772,8 +1772,8 @@ pure def verify(w: Workspace, currentVerification: CurrentVerification, by: Work
       w.assistant.operation, currentVerification.checkpoint, false, C::ConversationRuntime)
   } else { ...w, execution: quietExecution(execution), assistant: quietAssistant(w.assistant), commitment: quietCommitment(w.commitment) }
 pure def lawAnUnclearStepKeepsTheTaskOpenAndLooksAgain(w: Workspace, currentVerification: CurrentVerification, by: WorkspaceActor): bool =
-  val after = verify(w, currentVerification, by)
-  (canVerify(w, currentVerification, by) and X::unclear(currentVerification.website)) implies
+  val after = verifyStep(w, currentVerification, by)
+  (canVerifyStep(w, currentVerification, by) and X::unclear(currentVerification.website)) implies
     (after.execution.phase == X::NeedObservation and after.assistant.activity == A::ReadyForStep and
       after.assistant.taskId == w.assistant.taskId)
 pure def sampleMatchesPreferences(preferenceEffect: R::PreferenceEffect, settings: R::DisplayPreferences): bool =
@@ -3585,7 +3585,7 @@ pure val eval_witness_sometimesOperationVerified = (
   ("observe", observed, Host),
   ("prepare", operation, Host),
   ("dispatch", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, generation: 1, observation: 1 }, Actuator),
-  ("verify", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, website: X::goodVerification, checkpoint: "Current account read", needsUser: false }, Host)
+  ("verifyStep", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, website: X::goodVerification, checkpoint: "Current account read", needsUser: false }, Host)
 )
 pure val eval_witness_sometimesGuidedGoalIsObserved = (
   ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
@@ -4127,7 +4127,7 @@ pure def followWebsite(w: Workspace, website: WR::WebsiteRequests, by: Workspace
 pure val aPermissionWaits: WR::WebsiteRequests = { ...WR::initial, tabs: Set(1), shown: true, nextId: 2,
   asking: List({ id: 1, tab: 1, ask: WR::SitePermission({ origin: "https://clinic.example", kinds: WR::clinicCamera }) }) }
 pure val websiteValues = Set(WR::initial, WR::exampleShown, WR::exampleTwoAsk, WR::exampleAsking, aPermissionWaits)
-pure val heldTaskSteps = Set("observe", "prepare", "dispatch", "verify", "receiveProgress", "followHerPage", "completeOrdinary",
+pure val heldTaskSteps = Set("observe", "prepare", "dispatch", "verifyStep", "receiveProgress", "followHerPage", "completeOrdinary",
   "publishGuidance", "setGuidedLink", "offerReadReview", "offerGuidedNameCorrection",
   "confirmGuidedNameCorrection", "resumePublicTab",
   "confirmGuided", "confirmGuidedNamedPage", "confirmGuidedSearch", "confirmGuidedPublicSort",

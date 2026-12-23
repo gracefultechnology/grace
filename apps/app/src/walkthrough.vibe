@@ -1543,7 +1543,7 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
   if (endedTab.id === tab.id && (endedTab.load === "LoadFailed" || endedTab.load === "SecurityBlocked")) try countOwnPause(deps, endedTab)
   if (w2.execution.phase === "InFlight") {
     const verified = deps.workspace.send({
-      type: "verify",
+      type: "verifyStep",
       currentVerification: {
         deviceVersion: w2.device.contextVersion,
         browserRevision: w2.browser.revision,
