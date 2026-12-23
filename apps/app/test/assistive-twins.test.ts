@@ -1259,6 +1259,11 @@ describe("Browser guidance through the eight local website emulators", () => {
         title: "Tap Log in",
       });
 
+      await s.page.goto(`${twin.url}/book/2055/confirm`);
+      await s.waitForUrlMatch(/\/book\/2055\/details$/u);
+      expect(await s.page.locator("main").innerText()).not.toMatch(/Dmitrii|350 5th Ave/u);
+      await s.page.goto(`${twin.url}/`);
+
       await s.page.focus("#home-search-bar");
       await s.page.fill("#home-search-bar", literalSearch);
       expect(await s.page.inputValue("#home-search-bar")).toBe(literalSearch);
@@ -1277,6 +1282,10 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.graceRoutineFill((el) => el.targetSelector?.includes("tr-description") === true, "Fix slow bathroom sink drain.", "Task description");
       await s.takeStep("Grace", (el) => /see taskers/iu.test(elementLabel(el)) || /^continue$/iu.test(elementLabel(el)), "See Taskers & Prices");
       await s.waitForUrlMatch(/\/book\/2055\/recommendations/u);
+      for (const [step, sentTo] of [["2055/schedule", "2055/recommendations"], ["2030/confirm", "2030/details"], ["2055/confirm", "2055/recommendations"]]) {
+        await s.page.goto(`${twin.url}/book/${step}`);
+        await expect.poll(() => new URL(s.page.url()).pathname, { message: step }).toBe(`/book/${sentTo}`);
+      }
 
       expect(await s.page.locator('[data-tasker-card="tr-dmitrii"]').innerText()).toContain("$98.07/hr");
       expect(await s.page.locator('[data-tasker-card="tr-elena"]').innerText()).toContain("$74.50/hr");

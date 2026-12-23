@@ -93,7 +93,7 @@ function findCategory(skillId) {
 }
 
 function findTasker(id) {
-  return ui.taskers.find((t) => t.id === id) || ui.taskers[0];
+  return ui.taskers.find((t) => t.id === id);
 }
 
 function renderTopHeader() {
@@ -460,7 +460,7 @@ function renderStep4Confirm(skillId) {
           <h2>${esc(cat.fullTitle)}</h2>
           <div style="font-weight:700;margin-bottom:8px;">Tasker: ${esc(tasker.name)}</div>
           <div style="font-size:14px;color:#5C6662;margin-bottom:6px;">📅 ${esc(d.dateLabel)} at ${esc(d.timeLabel)}</div>
-          <div style="font-size:14px;color:#5C6662;margin-bottom:6px;">📍 ${esc(d.streetAddress || "350 5th Ave, New York, NY 10118")}</div>
+          <div style="font-size:14px;color:#5C6662;margin-bottom:6px;">📍 ${esc(d.streetAddress)}</div>
           <div style="font-size:14px;color:#5C6662;margin-bottom:14px;">📏 ${esc(d.taskSize)}</div>
           <a class="tr-btn-outline" href="/book/${esc(cat.id)}/details" data-nav="/book/${esc(cat.id)}/details" style="height:36px;font-size:13px;margin-bottom:18px;">Edit Task</a>
           <h3 style="margin-top:0;">Price Details</h3>
@@ -572,8 +572,20 @@ function renderLoginPage() {
   `;
 }
 
+function missingBookingStep(route) {
+  if (route.kind !== "book-schedule" && route.kind !== "book-confirm") return "";
+  const { skillId, streetAddress, taskerId } = ui.state.draft;
+  if (skillId !== findCategory(route.skillId).id || !streetAddress) return "details";
+  return taskerId ? "" : "recommendations";
+}
+
 function render() {
   if (!ui.state) return;
+  const missing = missingBookingStep(currentRoute());
+  if (missing) {
+    ui.detailsSubStep = 1;
+    window.history.replaceState({}, "", `/book/${currentRoute().skillId}/${missing}`);
+  }
   const route = currentRoute();
   if (route.kind === "login") root.innerHTML = renderLoginPage();
   else if (route.kind === "tasks") root.innerHTML = renderTasksPage();
