@@ -25,8 +25,7 @@ import { advertiseReminderOverrides, client, expire, modelTurns, offsetAt, outag
 import { actOnScreen, homeCalendarLauncher, isolateTabletStorage, mockNetworkReach, mount, mountGmail, tabletView, tapHomeCalendar } from "./screen.tsx";
 import { builtInCalendar, seededCareBoundary, setTabletOnline } from "./careFixtures.ts";
 import { fakeEnclave } from "./fakeEnclave.ts";
-import { googleTabletAccount } from "./tabletAccount.ts";
-import type { ReminderPlugin } from "../src/accountPlugin.ts";
+import { alarmReceiver, type AlarmSchedule, googleTabletAccount } from "./tabletAccount.ts";
 import "../src/main.css";
 
 actOnScreen();
@@ -1228,19 +1227,6 @@ it("A due reminder chimes once each time it asks, on a tablet Android says Grace
   expect(chimes).toBe(2);
 }, 30_000);
 
-type AlarmSchedule = Parameters<NonNullable<ReminderPlugin["syncTabletReminders"]>>[0];
-
-function alarmReceiver(schedules: AlarmSchedule[]): ReminderPlugin {
-  return {
-    syncTabletReminders: (input) => { schedules.push(input); return Promise.resolve(); },
-    enableManagedReminders: () => Promise.reject(new Error("No Google account")),
-    managedDue: () => Promise.resolve({ reminders: [] }),
-    openManagedDue: () => Promise.reject(new Error("No appointment")),
-    dismissManagedDue: () => Promise.reject(new Error("No appointment")),
-    addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
-  };
-}
-
 // spec/app/calendar.md, "Grace asks at the time, and once more half an hour later"
 // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
 it("Android's alarm opens the due sheet, its notice stays until the sheet shows, and an answered reminder stays closed", async () => {
@@ -1253,7 +1239,7 @@ it("Android's alarm opens the due sheet, its notice stays until the sheet shows,
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
     reminders: {
-      ...alarmReceiver([]),
+      ...alarmReceiver([], rings),
       clearTabletDue: () => {
         if (unanswered) {
           unanswered = false;
@@ -1261,10 +1247,6 @@ it("Android's alarm opens the due sheet, its notice stays until the sheet shows,
         }
         cleared += 1;
         return Promise.resolve();
-      },
-      addListener: (event, listener) => {
-        if (event === "tabletDue") rings.add(listener);
-        return Promise.resolve({ remove: () => { rings.delete(listener); return Promise.resolve(); } });
       },
     },
   }));
@@ -1352,12 +1334,8 @@ it("An offline household keeps private alarm times during startup and refreshes 
       },
     },
     reminders: {
-      ...alarmReceiver(schedules),
+      ...alarmReceiver(schedules, rings),
       clearTabletDue: () => { cleared += 1; return Promise.resolve(); },
-      addListener: (event, listener) => {
-        if (event === "tabletDue") rings.add(listener);
-        return Promise.resolve({ remove: () => { rings.delete(listener); return Promise.resolve(); } });
-      },
     },
   }).pipe(Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer())))));
   await mount(runtime);

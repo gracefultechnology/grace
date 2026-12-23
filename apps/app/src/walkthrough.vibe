@@ -678,6 +678,15 @@ effect function countOwnPause(deps: WalkthroughDeps, accepted: unknown) {
   if (accepted !== undefined) try Ref.update(deps.ownPauses, (count) => count + 1)
 }
 
+effect function declined(deps: WalkthroughDeps) {
+  return dispatchAgentAction(
+    declineCommitmentAction,
+    { type: declineCommitmentAction.instance.does },
+    sentBy(declineCommitmentAction.instance.as),
+    (event, by) => deps.workspace.send(event, by),
+  ) catch () => undefined
+}
+
 effect function ensureCompact(deps: WalkthroughDeps): Workspace!! {
   const w = try deps.workspace.get()
   const collapse = { type: "interact", input: { tag: "Resize", expanded: false } } as const
@@ -988,12 +997,7 @@ effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
   if (w.execution.phase !== "Idle" && (!reviewIsOpen(w) || (another && mayLeaveForAnotherTask(w))) &&
       (!samePage || another || w.execution.phase === "Paused") &&
       enabled(w, { type: "abandonTask" }, "Person")) {
-    const abandoned = dispatchAgentAction(
-      declineCommitmentAction,
-      { type: declineCommitmentAction.instance.does },
-      sentBy(declineCommitmentAction.instance.as),
-      (event, by) => deps.workspace.send(event, by),
-    ) catch () => undefined
+    const abandoned = try declined(deps)
     try countOwnPause(deps, abandoned)
     w = try deps.workspace.get()
   }
@@ -2472,12 +2476,7 @@ export const walkthrough = Layer.provide(
         try Ref.set(deps.lastReview, undefined)
         try SubscriptionRef.set(deps.noNumber, undefined)
         const w0 = try deps.workspace.get()
-        const abandoned = dispatchAgentAction(
-          declineCommitmentAction,
-          { type: declineCommitmentAction.instance.does },
-          sentBy(declineCommitmentAction.instance.as),
-          (event, by) => deps.workspace.send(event, by),
-        ) catch () => undefined
+        const abandoned = try declined(deps)
         if (abandoned !== undefined) {
           try retirePrep(deps)
           return true

@@ -1750,25 +1750,32 @@ it("On the tablet a step that is hers to do is rung when she taps Continue walkt
   expect(next.text).toContain("waits for the person: that step is private or out of reach");
 });
 
+const shopOnTablet = () => payBillOnTablet("https://kettles.example/", signedInTablet("shop-owner", "shop-lease"), "WebWalkthrough", "shop");
+
+async function tapStep({ ui, requests, say, reply }: TabletBill, words: string, action: GraceAction, button = "Continue walkthrough") {
+  const index = requests.length;
+  await say(words);
+  await expect.poll(() => requests.length).toBe(index + 1);
+  await reply(index, `Tap the button and I will do this: ${words}`, [action]);
+  await tap(ui.getByRole("button", { name: button, exact: true }));
+  return index + 1;
+}
+
 // spec/app/conversation.md, "A website step she tapped starts one turn when it ends, unless she has moved on"
 // spec/app/execution.md, "Actual readback establishes completion and a mismatch establishes a visible block"
 // spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
 it("On the tablet her taps take an order as far as its review, Grace says how each step ended, and only her own tap places it", async () => {
-  const shop = await payBillOnTablet("https://kettles.example/", signedInTablet("shop-owner", "shop-lease"), "WebWalkthrough", "shop");
-  const { ui, requests, say, reply, pressed, workspace, website } = shop;
+  const shop = await shopOnTablet();
+  const { requests, reply, pressed, workspace, website } = shop;
   const step = async (words: string, action: GraceAction, heard: string) => {
-    const index = requests.length;
-    await say(words);
-    await expect.poll(() => requests.length).toBe(index + 1);
-    await reply(index, `Tap the button and I will do this: ${words}`, [action]);
-    await tap(ui.getByRole("button", { name: "Continue walkthrough", exact: true }));
-    await expect.poll(() => requests.length, { timeout: 15_000 }).toBe(index + 2);
-    const { text, said } = sentTurn(requests[index + 1].body);
+    const next = await tapStep(shop, words, action);
+    await expect.poll(() => requests.length, { timeout: 15_000 }).toBe(next + 1);
+    const { text, said } = sentTurn(requests[next].body);
     expect(said).toBeUndefined();
     expect(text).toContain(`${heard}\n${hostStarted}`);
     expect(workspace().assistant.conversation.origin).toBe("PageEvent");
-    await reply(index + 1, `That was: ${words}`);
-    expect(requests).toHaveLength(index + 2);
+    await reply(next, `That was: ${words}`);
+    expect(requests).toHaveLength(next + 1);
     return text;
   };
   const click = (target: string): GraceAction => ({ kind: "walkthroughStep", operation: "click", target });
@@ -1793,7 +1800,7 @@ it("On the tablet her taps take an order as far as its review, Grace says how ea
 
 // spec/app/conversation.md, "A website step she tapped starts one turn when it ends, unless she has moved on"
 it("On the tablet a step that ends after she has spoken again starts no turn of its own", async () => {
-  const shop = await payBillOnTablet("https://kettles.example/", signedInTablet("shop-owner", "shop-lease"), "WebWalkthrough", "shop");
+  const shop = await shopOnTablet();
   const index = shop.requests.length;
   await shop.say("Show me more photos.");
   await expect.poll(() => shop.requests.length).toBe(index + 1);
@@ -1809,17 +1816,6 @@ it("On the tablet a step that ends after she has spoken again starts no turn of 
   expect(shop.requests.slice(index).map(({ body }) => sentTurn(body).said)).toEqual(["Show me more photos.", "Never mind. Is it in stock?", "Thank you."]);
   expect(sentTurn(shop.requests[index + 2].body).text).toContain("the page does not show whether it worked");
 });
-
-const shopOnTablet = () => payBillOnTablet("https://kettles.example/", signedInTablet("shop-owner", "shop-lease"), "WebWalkthrough", "shop");
-
-async function tapStep({ ui, requests, say, reply }: TabletBill, words: string, action: GraceAction, button = "Continue walkthrough") {
-  const index = requests.length;
-  await say(words);
-  await expect.poll(() => requests.length).toBe(index + 1);
-  await reply(index, `Tap the button and I will do this: ${words}`, [action]);
-  await tap(ui.getByRole("button", { name: button, exact: true }));
-  return index + 1;
-}
 
 const outcomesTold = async (shop: TabletBill) => (await couldNotPoint(shop)).map(({ outcome }) => outcome);
 

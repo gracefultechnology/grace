@@ -107,6 +107,11 @@ effect function sendHost(machine: UpdatesMachine.Shape, event: Parameters<Update
   machine.send(event, sentBy("UpdateHost")) catch () => undefined
 }
 
+effect function afterHost(machine: UpdatesMachine.Shape, event: Parameters<UpdatesMachine.Shape["send"]>[0]) {
+  try sendHost(machine, event)
+  return try machine.get()
+}
+
 effect function sendPerson(machine: UpdatesMachine.Shape, event: Parameters<UpdatesMachine.Shape["send"]>[0]) {
   machine.send(event, sentBy("UpdatePerson")) catch () => undefined
 }
@@ -147,8 +152,7 @@ effect function applySnapshot(
   } else if (parsed.status === "up-to-date") {
     let cur = try machine.get()
     if (parsed.lastCheckedAt !== undefined && (cur.status === "NotChecked" || cur.status === "Failed")) {
-      try sendHost(machine, { type: "checkForUpdate" })
-      cur = try machine.get()
+      cur = try afterHost(machine, { type: "checkForUpdate" })
     }
     if (cur.status === "Checking") {
       try sendHost(machine, { type: "reportCheckResult", generation: cur.generation, hasCandidate: false, candidate })
@@ -156,16 +160,13 @@ effect function applySnapshot(
   } else if (parsed.status === "available" || parsed.status === "downloading" || parsed.status === "ready-to-install" || parsed.status === "installing" || parsed.status === "permission-needed") {
     let cur = try machine.get()
     if (cur.status !== "Checking" && cur.candidateVersion !== candidate.versionCode) {
-      try sendHost(machine, { type: "checkForUpdate" })
-      cur = try machine.get()
+      cur = try afterHost(machine, { type: "checkForUpdate" })
     }
     if (cur.status === "Checking") {
-      try sendHost(machine, { type: "reportCheckResult", generation: cur.generation, hasCandidate: true, candidate })
-      cur = try machine.get()
+      cur = try afterHost(machine, { type: "reportCheckResult", generation: cur.generation, hasCandidate: true, candidate })
     }
     if ((parsed.status === "downloading" || parsed.status === "ready-to-install" || parsed.status === "installing" || parsed.status === "permission-needed") && (cur.status === "Available" || cur.status === "Downloading")) {
-      try sendHost(machine, { type: "reportDownload", generation: cur.generation, ready: parsed.status !== "downloading" })
-      cur = try machine.get()
+      cur = try afterHost(machine, { type: "reportDownload", generation: cur.generation, ready: parsed.status !== "downloading" })
     }
     if ((parsed.status === "installing" || parsed.status === "permission-needed") && cur.status === "ReadyToInstall") {
       try sendHost(machine, { type: "requestInstall" })

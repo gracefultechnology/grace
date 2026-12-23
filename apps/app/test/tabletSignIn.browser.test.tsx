@@ -5,15 +5,15 @@ import { act } from "react";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { encode } from "uqr";
 import { cdp, page, userEvent } from "vitest/browser";
-import type { AccountStatus, ReminderPlugin, TabletEnclaveRequest } from "../src/accountPlugin.ts";
+import type { AccountStatus, TabletEnclaveRequest } from "../src/accountPlugin.ts";
 import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
 import { testRidesFixture } from "./careFixtures.ts";
 import { AccountActions, webOrigin } from "../src/graceAccount.vibe";
 import type { PasswordVault } from "../src/passwords.vibe";
 import type { PasswordBackupPlugin } from "../src/surfacePlugin.ts";
-import { actOnScreen, browserBillingSnapshot, mockNetworkReach, startQaProbes, tabletView } from "./screen.tsx";
-import { googleTabletAccount, signedInTablet } from "./tabletAccount.ts";
+import { actOnScreen, browserBillingSnapshot, mockNetworkReach, mount, startQaProbes, tabletView } from "./screen.tsx";
+import { accountAnswer, alarmReceiver, type AlarmSchedule, googleTabletAccount, signedInTablet } from "./tabletAccount.ts";
 import { Machine as Setup } from "../gen/app__setup.effect.vibe";
 import { type Event as WorkspaceEvent, Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { Walkthrough } from "../src/walkthrough.vibe";
@@ -24,6 +24,9 @@ import "../src/main.css";
 actOnScreen();
 
 const day = 86_400_000;
+const button = (name: string) => page.getByRole("button", { name, exact: true });
+const refreshAccount = (runtime: Parameters<typeof tabletView>[0]) =>
+  act(() => runtime.runPromise(Effect.flatMap(AccountActions, (actions) => actions.run({ kind: "refresh" }))));
 const subscribedSnapshot = (now: number, status: string, change: Record<string, unknown> = {}) => ({
   ...browserBillingSnapshot().data, plan: { key: "plus_monthly", source: "subscription", effectiveUntil: now + 9 * day },
   subscription: { id: "sub", planKey: "plus_monthly", status, periodStart: now - 20 * day, periodEnd: now + 9 * day, cancelAtPeriodEnd: false,
@@ -407,11 +410,8 @@ it('Retry tablet sign-in inside Grace (spec/app/setup.md, "Google sign-in stays 
       addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
     },
   }));
-  const view = tabletView(runtime);
-  onTestFinished(view.dispose);
-  await view.render();
+  await mount(runtime);
 
-  const button = (name: string) => page.getByRole("button", { name, exact: true });
   const startingLocation = window.location.href;
   await act(() => userEvent.click(button("Settings")));
   await act(() => userEvent.click(button("Set up Grace")));
@@ -485,7 +485,6 @@ it('Read my plan and its date, and tell a refused sign-in from no network (spec/
   let profile = 200;
   let online = true;
   let signedIn = true;
-  const reply = (value: unknown) => Promise.resolve({ status: 200, body: JSON.stringify(value) });
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
     account: {
@@ -494,17 +493,12 @@ it('Read my plan and its date, and tell a refused sign-in from no network (spec/
       signOut: () => { signedIn = false; return Promise.resolve(); },
       accountRequest: (request) => {
         if (!online) return Promise.reject(new Error("The network is unreachable"));
-        if (profile === 401) return Promise.resolve({ status: 401, body: "{}" });
-        if (request.action === "profile") return reply({ success: true, data: reader });
-        return reply(request.action === "plans" ? { plans: [{ key: "plus_monthly" }] } : { data: snapshot });
+        return accountAnswer(request.action, reader, snapshot, profile === 401);
       },
     },
   }));
-  const view = tabletView(runtime);
-  onTestFinished(view.dispose);
-  await view.render();
-  const button = (name: string) => page.getByRole("button", { name, exact: true });
-  const refresh = () => act(() => runtime.runPromise(Effect.flatMap(AccountActions, (actions) => actions.run({ kind: "refresh" }))));
+  await mount(runtime);
+  const refresh = () => refreshAccount(runtime);
   await act(() => userEvent.click(button("Settings")));
   await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (workspace) => workspace.send({ type: "chooseSettingsPage", page: "AccountSettings" }, sentBy("Person")))));
   for (const state of states) {
@@ -545,7 +539,6 @@ it('One account state shows at a time, with one sentence and one step (spec/app/
   let signedIn = true;
   let profileReads = 0;
   const { agent, requests, listeners } = deviceAgent();
-  const reply = (value: unknown) => Promise.resolve({ status: 200, body: JSON.stringify(value) });
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true, agent,
     account: {
@@ -555,17 +548,12 @@ it('One account state shows at a time, with one sentence and one step (spec/app/
       accountRequest: (request) => {
         if (request.action === "profile") profileReads += 1;
         if (!navigator.onLine) return Promise.reject(new Error("The network is unreachable"));
-        if (profile === 401) return Promise.resolve({ status: 401, body: "{}" });
-        if (request.action === "profile") return reply({ success: true, data: reader });
-        return reply(request.action === "plans" ? { plans: [{ key: "plus_monthly" }] } : { data: snapshot });
+        return accountAnswer(request.action, reader, snapshot, profile === 401);
       },
     },
   }));
-  const view = tabletView(runtime);
-  onTestFinished(view.dispose);
-  await view.render();
-  const button = (name: string) => page.getByRole("button", { name, exact: true });
-  const refresh = () => act(() => runtime.runPromise(Effect.flatMap(AccountActions, (actions) => actions.run({ kind: "refresh" }))));
+  await mount(runtime);
+  const refresh = () => refreshAccount(runtime);
   const account = async () => (await runtime.runPromise(Effect.flatMap(Setup, (setup) => setup.get()))).graceAccount;
   await expect.poll(() => runtime.runSync(Effect.flatMap(Workspaces, (workspace) => workspace.get())).device).toMatchObject({ connectivity: "Online", reasoningAvailable: true });
 
@@ -678,7 +666,6 @@ it('A tablet that stays on tells what changed and keeps its last report (spec/ap
   let snapshot: unknown = active;
   let answers = true;
   let profileReads = 0;
-  const reply = (value: unknown) => Promise.resolve({ status: 200, body: JSON.stringify(value) });
   const clock = Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer()));
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
@@ -687,14 +674,11 @@ it('A tablet that stays on tells what changed and keeps its last report (spec/ap
       accountRequest: (request) => {
         if (request.action === "profile") profileReads += 1;
         if (!answers) return Promise.reject(new Error("The service did not answer"));
-        if (request.action === "profile") return reply({ success: true, data: reader });
-        return reply(request.action === "plans" ? { plans: [{ key: "plus_monthly" }] } : { data: snapshot });
+        return accountAnswer(request.action, reader, snapshot);
       },
     },
   }).pipe(Layer.provideMerge(clock)));
-  const view = tabletView(runtime);
-  onTestFinished(view.dispose);
-  await view.render();
+  await mount(runtime);
   const standing = async () => (await runtime.runPromise(Effect.flatMap(Setup, (setup) => setup.get()))).graceAccount;
   const wait = (minutes: number) => act(() => runtime.runPromise(TestClock.adjust(`${minutes} minutes`)));
   const settings = page.getByRole("button", { name: "Settings", exact: true });
@@ -743,10 +727,7 @@ it('Pay on Stripe’s own page, or let someone else pay (spec/app/setup.md, "Sto
       ...signedInTablet(reader.id, "pay-lease"),
       openPaymentPage: ({ url }) => { opened.push(url); return Promise.resolve(); },
       accountRequest: (request) => {
-        if (request.action === "profile") {
-          profileReads += 1;
-          return reply({ success: true, data: reader });
-        }
+        if (request.action === "profile") profileReads += 1;
         if (request.action === "checkout") {
           checkouts.push(request);
           const trouble = checkoutReplies.shift();
@@ -754,14 +735,11 @@ it('Pay on Stripe’s own page, or let someone else pay (spec/app/setup.md, "Sto
           if (trouble === "busy") return Promise.resolve({ status: 503, body: "{}" });
           return reply({ status: "open", commandId: "command", checkoutUrl, sessionId: "session", expiresAt: now + day });
         }
-        return reply(request.action === "plans" ? { plans: [{ key: "plus_monthly" }] } : { data: snapshot });
+        return accountAnswer(request.action, reader, snapshot);
       },
     },
   }));
-  const view = tabletView(runtime);
-  onTestFinished(view.dispose);
-  await view.render();
-  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await mount(runtime);
   const awaited = page.getByText("No payment has reached Grace yet. If you just paid, it can take a minute.", { exact: true });
   const comeBack = async () => {
     const before = profileReads;
@@ -897,7 +875,6 @@ it('Keep the old account while upgrading mail access (spec/app/setup.md, "An enr
   });
   await view.render();
 
-  const button = (name: string) => page.getByRole("button", { name, exact: true });
   const click = (name: string) => act(() => userEvent.click(button(name)));
   const open = (title: "Email" | "Calendar") => act(() => userEvent.click(
     page.getByRole("button", { name: new RegExp(`^${title}(?:$| )`) })));
@@ -1014,9 +991,7 @@ it("A signed-in tablet asks to add email on Home until Google mail may be read",
       connectionId: "banner-google", connected: () => connected,
     }),
   }));
-  const view = tabletView(runtime);
-  onTestFinished(() => view.dispose());
-  await view.render();
+  await mount(runtime);
   await expect.element(page.getByRole("button", { name: /^Email No email added yet/ })).toBeVisible();
   // spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"
   const send = (event: WorkspaceEvent) => act(() => runtime.runPromise(Effect.flatMap(Workspaces, (workspace) => workspace.send(event, sentBy("Person")))));
@@ -1169,10 +1144,7 @@ it("offers the saved login only on the exact origin and leaves account choice an
       },
     },
   }));
-  const view = tabletView(runtime);
-  onTestFinished(() => view.dispose());
-  await view.render();
-  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await mount(runtime);
   const tap = (name: string) => act(() => userEvent.click(button(name)));
   await tap("Internet");
   await visitExampleSite(surface);
@@ -1247,9 +1219,7 @@ it("Password backup recovery and account-switch custody", async () => {
     vault,
     backup,
   }));
-  const view = tabletView(runtime);
-  onTestFinished(() => view.dispose());
-  await view.render();
+  await mount(runtime);
   const openPasswords = async () => {
     await act(() => userEvent.click(page.getByRole("button", { name: "Page 7", exact: true })));
     await act(() => userEvent.click(page.getByRole("button", { name: /^Passwords\b/ })));
@@ -1295,9 +1265,7 @@ it("Open a calendar event from Home and close Calendar", async () => {
       connectionId: "home-google", connected: () => true, events: [appointment],
     }),
   }));
-  const view = tabletView(runtime);
-  onTestFinished(() => view.dispose());
-  await view.render();
+  await mount(runtime);
   await expect.element(page.getByRole("button", { name: /Clinic checkup/ })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: /Clinic checkup/ })));
   await expect.element(page.getByText("Bring prescription list.", { exact: true })).toBeVisible();
@@ -1310,9 +1278,7 @@ it("Open a calendar event from Home and close Calendar", async () => {
 
 async function renderConnectedTablet(options: Parameters<typeof application>[2]) {
   const runtime = ManagedRuntime.make(application(undefined, undefined, options));
-  const view = tabletView(runtime);
-  onTestFinished(() => view.dispose());
-  await view.render();
+  await mount(runtime);
   await expect.poll(async () => {
     const snap = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
     return { status: snap.householdReach.status, hasSusan: snap.circle.knownIds.includes("susan") };
@@ -1327,9 +1293,7 @@ const tabletAt = (now: number, options: TabletOptions) =>
 
 async function renderTabletAt(now: number, options: TabletOptions) {
   const runtime = tabletAt(now, options);
-  const view = tabletView(runtime);
-  onTestFinished(() => view.dispose());
-  await view.render();
+  await mount(runtime);
   return runtime;
 }
 
@@ -1445,9 +1409,7 @@ it("Answers given offline survive a restart, reach the household once and in ord
   online = true;
   loseReply = true;
   const restarted = open();
-  const view = tabletView(restarted);
-  onTestFinished(view.dispose);
-  await view.render();
+  await mount(restarted);
   await expect.poll(() => answers).toEqual([["complete", "walk", date]]);
   await act(() => restarted.runPromise(TestClock.adjust("16 seconds")));
   await expect.poll(() => answers).toEqual([["complete", "walk", date], ["skip", "book", date]]);
@@ -1461,8 +1423,6 @@ it("Answers given offline survive a restart, reach the household once and in ord
   expect(shown.map(({ title, outcome }) => [title, outcome])).toEqual([["Walk to the park", "Done"], ["Read the new book", "Skipped"]]);
   expect(Object.keys(localStorage).some((key) => key.includes("waiting-reminders"))).toBe(false);
 });
-
-type AlarmSchedule = Parameters<NonNullable<ReminderPlugin["syncTabletReminders"]>>[0];
 
 function awayFromHousehold(owner: string, reminders: readonly Record<string, unknown>[]) {
   const householdId = `household-${owner}`;
@@ -1493,13 +1453,8 @@ function awayFromHousehold(owner: string, reminders: readonly Record<string, unk
     vi.setSystemTime(now);
     return tabletAt(now, {
       reminders: {
-        syncTabletReminders: (input) => { home.alarms.push(input); return Promise.resolve(); },
+        ...alarmReceiver(home.alarms),
         clearTabletDue: () => { home.cleared += 1; return Promise.resolve(); },
-        enableManagedReminders: () => Promise.reject(new Error("No Google account")),
-        managedDue: () => Promise.resolve({ reminders: [] }),
-        openManagedDue: () => Promise.reject(new Error("No appointment")),
-        dismissManagedDue: () => Promise.reject(new Error("No appointment")),
-        addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
       },
       waitingReminders: {
         read: async () => {
@@ -1702,9 +1657,7 @@ it("A tablet started without internet asks from the last list it was given, and 
   home.reminders = [{ ...morningWalk, title: "Walk to the lake" }];
   home.revision += 1;
   const runtime = open(now);
-  const view = tabletView(runtime);
-  onTestFinished(view.dispose);
-  await view.render();
+  await mount(runtime);
   await expect.element(dueWalk).toBeVisible();
   await answerWalk("I did it");
   await expect.element(dueWalk).not.toBeInTheDocument();
@@ -1738,9 +1691,7 @@ it("An older kept list moves no alarm and clears no notice until the household a
   home.alarms.length = 0;
   home.cleared = 0;
   const runtime = open(now);
-  const view = tabletView(runtime);
-  onTestFinished(view.dispose);
-  await view.render();
+  await mount(runtime);
   const titles = async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).reminders.map((r) => r.title);
   await expect.poll(titles).toEqual(["Walk to the park"]);
   await expect.poll(() => home.alarms.length).toBeGreaterThan(0);
@@ -1792,9 +1743,7 @@ it("A list that arrives while she changes account is never kept under the new ac
     home.held = reading.promise;
   };
   const runtime = open(fiveMinutesLate("2026-12-07"));
-  const view = tabletView(runtime);
-  onTestFinished(view.dispose);
-  await view.render();
+  await mount(runtime);
   await expect.poll(() => home.holding).toBe(true);
   home.online = false;
   await tell(status("another-owner"));
@@ -1812,9 +1761,7 @@ it("A kept list is never shown to another account, and a household that refuses 
   home.plans = { revision: 4, value: JSON.stringify(other) };
   home.online = false;
   const runtime = open(now);
-  const view = tabletView(runtime);
-  onTestFinished(view.dispose);
-  await view.render();
+  await mount(runtime);
   await expect.poll(() => home.plans.value).toBe("");
   const reminders = async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).reminders;
   expect(await reminders()).toEqual([]);
@@ -1857,9 +1804,7 @@ it("An answer kept through a restart is not reported as missed while the tablet'
   }) };
   home.readable = false;
   const runtime = open(answeredAt + 90 * 60_000);
-  const view = tabletView(runtime);
-  onTestFinished(view.dispose);
-  await view.render();
+  await mount(runtime);
   const outcome = async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).reminders[0]?.outcome;
   await expect.poll(outcome).toBe("Missed");
   const reads = home.reads;
@@ -2217,9 +2162,7 @@ it.each([true, false] as const)("Tablet confirms a pending Companion join with Y
       },
     },
   }));
-  const view = tabletView(runtime);
-  onTestFinished(() => view.dispose());
-  await view.render();
+  await mount(runtime);
 
   await expect.element(page.getByRole("heading", { name: "Susan wants to join", exact: true })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: yes ? "Yes" : "Not now", exact: true })));
