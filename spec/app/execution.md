@@ -161,6 +161,8 @@ An address in Grace's own reply only says which website is meant. It picks
 one of those sources when both are the same website, meaning the same
 registered domain, and the source's address opens, never the reply's. When it
 fits none, the company's name may still find a shortcut or a listed website.
+An address she gives whose ending is on no list of real endings ("chase.con")
+does not count when the company's name finds one other website that way.
 Words on an answer button came from Grace, not from her, so a reply whose
 buttons carry a web address shows none of its buttons. Her yes to "Shall I open
 chase.com?", tapped or spoken, adds no address of hers either, so her shortcut's
