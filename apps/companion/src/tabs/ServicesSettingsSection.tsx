@@ -302,13 +302,11 @@ interface LimitsDraft {
   readonly services?: string;
   readonly bills?: string;
   readonly askEveryTime?: boolean;
-  readonly askNewPayee?: boolean;
 }
 
 function SpendingLimitsCard({
   limits,
   billLimitCents,
-  askNewPayee,
   nameForHer,
   canEdit,
   busy,
@@ -316,7 +314,6 @@ function SpendingLimitsCard({
 }: {
   readonly limits: SpendingLimits;
   readonly billLimitCents: number;
-  readonly askNewPayee: boolean;
   readonly nameForHer: string;
   readonly canEdit: boolean;
   readonly busy: boolean;
@@ -330,7 +327,6 @@ function SpendingLimitsCard({
   const servicesDollars = draft.services ?? String(Math.round(limits.servicesCents / 100));
   const billsDollars = draft.bills ?? String(Math.round(billLimitCents / 100));
   const askEveryTimeDraft = draft.askEveryTime ?? limits.askEveryTime;
-  const askNewPayeeDraft = draft.askNewPayee ?? askNewPayee;
 
   const parsedRidesCents = parseNonNegativeCents(ridesDollars);
   const parsedDeliveryCents = parseNonNegativeCents(deliveryDollars);
@@ -412,12 +408,7 @@ function SpendingLimitsCard({
             onCheckedChange={(checked) => setDraft((prev) => ({ ...prev, askEveryTime: checked }))}
           />
 
-          <SettingsSwitchRow
-            title="Ask before paying a new payee"
-            subtitle="Require your OK before paying any biller for the first time"
-            checked={askNewPayeeDraft}
-            onCheckedChange={(checked) => setDraft((prev) => ({ ...prev, askNewPayee: checked }))}
-          />
+          <p className="m-0 text-detail text-muted-foreground">Grace always asks you before paying someone new.</p>
 
           {ridesNotSaved ? (
             <Alert variant="info">Rides aren&rsquo;t set up yet, so your choices for rides weren&rsquo;t saved.</Alert>
@@ -438,7 +429,6 @@ function SpendingLimitsCard({
                   servicesCents: draft.services === undefined ? undefined : parsedServicesCents,
                   askEveryTime: draft.askEveryTime,
                   billLimitCents: draft.bills === undefined ? undefined : parsedBillsCents,
-                  askNewPayee: draft.askNewPayee,
                 }),
               ).then((exit) => {
                 setRidesNotSaved(Exit.isSuccess(exit) && !exit.value.ridesSaved);
@@ -534,7 +524,6 @@ export function ServicesSettingsSection({ seniorLabel }: { readonly seniorLabel:
       <SpendingLimitsCard
         limits={limits}
         billLimitCents={billState.billLimitCents}
-        askNewPayee={billState.askNewPayee}
         nameForHer={nameForHer}
         canEdit={editor !== undefined}
         busy={busy}

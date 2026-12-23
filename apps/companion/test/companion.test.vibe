@@ -1321,7 +1321,6 @@ it.effect(
           servicesCents: 12000,
           askEveryTime: false,
           billLimitCents: 20000,
-          askNewPayee: true,
         })
 
         try shell.createCalendarEvent({
@@ -1507,7 +1506,7 @@ it.effect(
         rides: { ...rideWaiting, rides: [], askEveryTime: true },
         grocery: { ...deliveriesInitial, spendCapCents: 4000, substitution: "AskCaregiver" },
         "home-services": servicesInitial,
-        "bill-pay": { ...billPayInitial, householdAutoLimitCents: 7500 },
+        "bill-pay": { ...billPayInitial, householdAutoLimitCents: 7500, askEveryTime: true },
       }
       provide connected(limited) {
         const shell = try CompanionShell
@@ -1520,6 +1519,9 @@ it.effect(
         ]
         try sync(() => { limited.unreadable = [] })
         try shell.hydrateFromEnclave()
+        try shell.updateSpendingLimits({ billLimitCents: 15000 })
+        const billPolicy = try sync(() => limited.bodies.at(-1))
+        const billsAsk = (try (try BillPayMachine).get()).askEveryTime
         const sentBefore = try sync(() => limited.bodies.length)
         const saved = try shell.updateSpendingLimits({ deliveryCents: 4000, servicesCents: 20000 })
         const sent = try sync(() => limited.bodies.slice(sentBefore))
@@ -1530,7 +1532,11 @@ it.effect(
           assert.deepStrictEqual(saved, { ridesSaved: true })
           assert.deepStrictEqual(sent, [{ action: "setServiceCap", serviceCapCents: 20000, askEveryTime: false }])
           assert.deepStrictEqual(shown, { ridesCents: 3000, deliveryCents: 4000, servicesCents: 20000, askEveryTime: false })
-          assert.strictEqual(bills.get().billLimitCents, 7500)
+          assert.deepStrictEqual(billPolicy, {
+            action: "configureBillPolicy", autoLimitCents: 15000, askEveryTime: false, carePlan: "Collaborative",
+          })
+          assert.strictEqual(billsAsk, false)
+          assert.strictEqual(bills.get().billLimitCents, 15000)
         })
       }
 
@@ -2222,7 +2228,6 @@ it.effect(
           servicesCents: 13000,
           askEveryTime: false,
           billLimitCents: 18000,
-          askNewPayee: true,
         })
 
         const rideId = try shell.bookAppointmentRide({

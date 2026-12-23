@@ -140,7 +140,6 @@ export interface CompanionBillState {
   readonly websiteReview?: WebsiteBillReview | undefined;
   readonly bills: readonly BillCoSignItem[];
   readonly billLimitCents: number;
-  readonly askNewPayee: boolean;
 }
 
 export interface CompanionAboutHerState {

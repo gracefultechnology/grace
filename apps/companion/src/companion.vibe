@@ -506,7 +506,6 @@ export function companionApplication(options: CompanionOptions = {}) {
   const initialBillState: CompanionBillState = {
     bills: [],
     billLimitCents: 15000,
-    askNewPayee: true,
   }
   const initialAboutHerState: CompanionAboutHerState = {
     homeAddress: "",

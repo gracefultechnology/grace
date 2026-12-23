@@ -103,7 +103,6 @@ interface UpdateSpendingLimitsInput {
   readonly servicesCents?: number | undefined
   readonly askEveryTime?: boolean | undefined
   readonly billLimitCents?: number | undefined
-  readonly askNewPayee?: boolean
 }
 
 interface BookAppointmentRideInput {
@@ -591,12 +590,17 @@ function makeServiceSetupActions(
       const ride = { capCents: input.ridesCents ?? rs.fareCapCents, ask: input.askEveryTime ?? rs.askEveryTime }
       const delivery = { capCents: input.deliveryCents ?? ds.spendCapCents, ask: input.askEveryTime ?? ds.askEveryTime }
       const service = { capCents: input.servicesCents ?? ss.serviceCapCents, ask: input.askEveryTime ?? ss.askEveryTime }
-      const askNewPayee = input.askNewPayee ?? (try sync(() => billStore.get().askNewPayee))
+      const { carePlan } = try circle.get()
+      const primary = try exit(actorFor(sessionSvc, "services", PRIMARY_ROLES))
+      const billCapCents = input.billLimitCents ?? bp.householdAutoLimitCents
+      const askAsShown = input.askEveryTime ?? (ds.askEveryTime && ss.askEveryTime)
+      const billSettable = Exit.isSuccess(primary) &&
+        canConfigureBillPolicy(bp, billCapCents, askAsShown, carePlan, primary.value)
       const bill = {
-        capCents: input.billLimitCents ?? bp.householdAutoLimitCents,
-        ask: input.askEveryTime === undefined && input.askNewPayee === undefined
-          ? bp.askEveryTime
-          : (input.askEveryTime ?? bp.askEveryTime) || askNewPayee,
+        capCents: billCapCents,
+        ask: billSettable || input.askEveryTime !== undefined || input.billLimitCents !== undefined
+          ? askAsShown
+          : bp.askEveryTime,
       }
       const ridesConfigured = rs.riderPhone !== "NoRiderPhone"
       const ridesChanged = ride.capCents !== rs.fareCapCents || ride.ask !== rs.askEveryTime
@@ -627,15 +631,14 @@ function makeServiceSetupActions(
         try services.send({ type: "setServiceCap", ...configured }, by)
       }
       if (bill.capCents !== bp.householdAutoLimitCents || bill.ask !== bp.askEveryTime) {
-        const configured = { autoLimitCents: bill.capCents, askEveryTime: bill.ask, carePlan: (try circle.get()).carePlan }
+        const configured = { autoLimitCents: bill.capCents, askEveryTime: bill.ask, carePlan }
         try enclave.syncBillDecision({ action: "configureBillPolicy", ...configured })
-        const primary = try exit(actorFor(sessionSvc, "services", PRIMARY_ROLES))
         if (Exit.isSuccess(primary) &&
-            canConfigureBillPolicy(try billPay.get(), bill.capCents, bill.ask, configured.carePlan, primary.value)) {
+            canConfigureBillPolicy(try billPay.get(), bill.capCents, bill.ask, carePlan, primary.value)) {
           try billPay.send({ type: "configureBillPolicy", ...configured }, primary.value)
         }
       }
-      try sync(() => billStore.update((prev) => ({ ...prev, billLimitCents: bill.capCents, askNewPayee })))
+      try sync(() => billStore.update((prev) => ({ ...prev, billLimitCents: bill.capCents })))
       return { ridesSaved: ridesConfigured || !ridesChanged }
     },
   }

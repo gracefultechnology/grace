@@ -619,7 +619,8 @@ it("My page manages Care Circle, Services, Bills limits, Quiet Hours and Media",
   await expect.element(page.getByText("Rides aren’t set up yet, so your choices for rides weren’t saved.")).toBeVisible();
   await page.getByRole("button", { name: "Connect ride service" }).click();
   await expect.element(page.getByLabelText("Bills ($)")).toBeVisible();
-  await expect.element(page.getByRole("switch", { name: "Ask before paying a new payee" })).toBeVisible();
+  await expect.element(page.getByText("Grace always asks you before paying someone new.")).toBeVisible();
+  await expect.element(page.getByRole("switch", { name: "Ask before paying a new payee" })).not.toBeInTheDocument();
   await page.getByRole("button", { name: "Save spending limits" }).click();
   await page.getByRole("switch", { name: "Quiet hours" }).click();
   await page.getByRole("button", { name: "Save quiet hours" }).click();
