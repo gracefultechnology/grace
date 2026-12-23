@@ -17,8 +17,8 @@ async function press(surface: Locator, name: string, action: string, source = st
 }
 
 type PrototypeWindow = {
-  GraceCore: { X: { vol: number; muted: boolean; cal: { events: { id: number | string; title: string; day: Date; where?: string; who?: string; getThere?: string }[] }; files: { docs: { name: string }[] } }; D0: Date; render: () => void; S: { view: string; site: object; g: { text?: string; state: string } | null } };
-  LAYER: { problems: string[]; open: (id: string) => void; run: (name: string, value: string) => void; need: { (name: "chaseCoSign"): { state: () => string; summary: () => string; approve: () => void }; (name: "hazard"): { kindOf: (words: string) => string | null }; (name: "rides"): { list: () => { id: number }[]; approve: (id: number) => boolean }; (name: "reminders"): { plans: () => { title: string; schedule: string }[] } } };
+  GraceCore: { X: { online: boolean; vol: number; muted: boolean; cal: { events: { id: number | string; title: string; day: Date; where?: string; who?: string; getThere?: string }[] }; files: { docs: { name: string }[] } }; D0: Date; render: () => void; S: { view: string; site: object; g: { text?: string; state: string } | null } };
+  LAYER: { problems: string[]; open: (id: string) => void; run: (name: string, value: string) => void; need: { (name: "chaseCoSign"): { state: () => string; summary: () => string; approve: () => void }; (name: "hazard"): { kindOf: (words: string) => string | null }; (name: "rides"): { list: () => { id: number }[]; approve: (id: number) => boolean }; (name: "reminders"): { plans: () => { title: string; schedule: string }[] }; (name: "calling"): { state: () => { call: { who: string; phase: string } | null; share: { control: boolean } | null }; helper: { calls: (name: string, wantsScreen: string) => void; takesControl: () => void } } } };
 };
 
 async function inBrowser(options: Parameters<typeof prototypePage>[1], walk: (page: Page) => Promise<void>) {
@@ -979,5 +979,24 @@ test("Grace shows the newest video from the person she names", async () => {
     await answer(page).toBe("Here’s the video Susan sent: Sunset at the lake. Tap it to play.");
     await say(page, "Play a video");
     await answer(page).toBe("Here’s the video Susan sent: Lily plays at her recital. Tap it to play.");
+  });
+}, 120_000);
+
+const withCalling = { ...morning, search: "?calling=1" };
+const callNow = (page: Page) => page.evaluate(() => (window as unknown as PrototypeWindow).LAYER.need("calling").state().call);
+
+// spec/shared/calling.md, "Story: Start a video call"
+test("Grace places a call only when she asks for one, not for a question or a refusal", async () => {
+  await inPrototype(withCalling, async (page) => {
+    for (const words of ["Did Susan call?", "Why did Susan call?", "Don't call David", "Please do not ring Susan"]) {
+      await say(page, words);
+      const thinking = () => page.evaluate(() => (window as unknown as PrototypeWindow).GraceCore.S.g?.state === "thinking");
+      await expect.poll(thinking, { timeout: 20_000 }).toBe(true);
+      await expect.poll(thinking, { timeout: 20_000 }).toBe(false);
+      await page.waitForTimeout(1000);
+      expect(await callNow(page), words).toBeNull();
+    }
+    await say(page, "Will you call Susan?");
+    await expect.poll(async () => (await callNow(page))?.who, { timeout: 20_000 }).toBe("Susan");
   });
 }, 120_000);
