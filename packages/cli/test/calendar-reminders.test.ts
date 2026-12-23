@@ -62,6 +62,12 @@ const appointmentIsToday = (page: Page) => page.evaluate(() => {
   if (appointment) appointment.day = D0;
 });
 
+const tabletOnline = (page: Page, online: boolean) => page.evaluate((value) => {
+  const { X, render } = (window as unknown as PrototypeWindow).GraceCore;
+  X.online = value;
+  render();
+}, online);
+
 const lunchIsNext = (page: Page, where: string) => page.evaluate((place) => {
   const { X } = (window as unknown as PrototypeWindow).GraceCore;
   X.cal.events = X.cal.events.filter((event) => event.title === "Lunch with Susan");
@@ -911,5 +917,55 @@ test("Susan's phone gives the true reason a hire needs her OK", async () => {
     await phone.getByRole("button", { name: /Lakeside Drain/ }).first().click();
     await phone.getByText("You haven’t used Lakeside before").waitFor();
     expect(await phone.getByText(/^Over your /).count()).toBe(0);
+  });
+}, 120_000);
+
+// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"
+test("Susan's changes wait while the tablet is offline, and she can still change or remove one that is waiting", async () => {
+  await inPrototype(morning, async (page) => {
+    const phone = susansPhone(page);
+    const waiting = phone.getByText("Mom’s tablet is offline. She’ll see this when it’s back.");
+    const save = async (title: string) => {
+      await phone.getByRole("textbox", { name: "What is it?" }).fill(title);
+      await phone.getByRole("button", { name: "Save", exact: true }).click();
+      await phone.getByRole("dialog").waitFor({ state: "detached" });
+    };
+    const add = async (title: string) => {
+      await onSusansPhone(page, "cp-add");
+      await save(title);
+    };
+    await onSusansPhone(page, "cp-tab", "calendar");
+    await tabletOnline(page, false);
+    await phone.getByRole("button", { name: /Lunch/ }).click();
+    await phone.getByRole("button", { name: "Edit appointment", exact: true }).click();
+    await save("Lunch out");
+    await waiting.waitFor();
+    expect(await calendarTitles(page)).toContain("Lunch with Susan");
+    await phone.getByRole("button", { name: /Lunch out/ }).click();
+    await phone.getByText("12 pm to 1:30 pm").waitFor();
+    await onSusansPhone(page, "cp-close");
+    await add("Foot doctor");
+    await phone.getByRole("button", { name: /Foot doctor/ }).click();
+    await phone.getByRole("button", { name: "Edit appointment", exact: true }).click();
+    await save("Foot clinic");
+    await phone.getByRole("button", { name: /Foot clinic/ }).click();
+    await phone.getByRole("button", { name: /Getting there/ }).click();
+    await phone.getByRole("radio", { name: "I’ll drive her", exact: true }).click();
+    await add("Eye test");
+    await phone.getByRole("button", { name: /Eye test/ }).click();
+    await phone.getByRole("button", { name: "Take it off Mom’s calendar", exact: true }).click();
+    await phone.getByRole("button", { name: "Undo", exact: true }).waitFor();
+    await phone.getByRole("button", { name: "Undo", exact: true }).waitFor({ state: "detached" });
+    expect(await phone.getByRole("button", { name: /Eye test/ }).count()).toBe(0);
+    const before = await calendarTitles(page);
+    expect(before).not.toContain("Foot clinic");
+    await tabletOnline(page, true);
+    await waiting.waitFor({ state: "detached" });
+    const after = await calendarTitles(page);
+    expect(after).toEqual([...before.map((title) => title === "Lunch with Susan" ? "Lunch out" : title), "Foot clinic"]);
+    await page.locator("#axBan").getByText(/^Susan (updated Lunch out|added Foot clinic)$/).waitFor();
+    await onSusansPhone(page, "cp-event-edit", "2");
+    await save("Late lunch");
+    expect(await calendarTitles(page)).toContain("Late lunch");
   });
 }, 120_000);

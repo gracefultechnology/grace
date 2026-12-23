@@ -8088,14 +8088,38 @@ function nowLines() {
   return lines;
 }
 
-function calendarEvents() {
+const waitingAdd = (event) => tabletChanges.find((change) => change.queued && change.kind === 'added' && change.event === event);
+
+const asEdited = (event) => tabletChanges.filter((change) => change.queued && change.kind === 'edited' && change.event === event).reduce((shown, change) => ({ ...shown, ...change.fields }), event);
+
+function sharedEvents() {
   const waiting = tabletChanges.filter((change) => change.queued && change.kind === 'added').map((change) => change.event);
-  return [...X.cal.events, ...waiting].filter((event) => !event.draft && event.kind !== 'Reminder' && !phone.hidden.has(event.id));
+  return [...X.cal.events, ...waiting];
+}
+
+const findEvent = (id) => sharedEvents().find((event) => String(event.id) === String(id));
+
+function calendarEvents() {
+  return sharedEvents().filter((event) => !event.draft && event.kind !== 'Reminder' && !phone.hidden.has(event.id)).map(asEdited);
+}
+
+function editEvent(event, fields, tell) {
+  const adding = waitingAdd(event);
+  if (!adding) {
+    sendChange({ id: `edited-${event.id}`, kind: 'edited', event, fields, tell, silent: true, at: minutesNow() });
+    return;
+  }
+  Object.assign(event, fields);
+  adding.title = event.title;
 }
 
 function applyChange(change) {
   change.queued = false;
   if (change.kind === 'added') X.cal.events.push(change.event);
+  if (change.kind === 'edited') {
+    Object.assign(change.event, change.fields);
+    if (change.tell) change.tell();
+  }
   if (change.kind !== 'removed') return;
   X.cal.events = X.cal.events.filter((entry) => entry !== change.event);
   if (X.cal.detail === change.event.id) X.cal.detail = null;
@@ -8521,6 +8545,7 @@ function peopleTab() {
 
 function cosignReason(need) {
   if (!need.limitKind || phone.ownRequests.has(need.id)) return '';
+  if (need.reason) return need.reason;
   if (phone.limits.everyTime) return 'You asked to OK every purchase';
   const label = (LIMIT_KINDS.find(([kind]) => kind === need.limitKind) || [, ''])[1].toLowerCase();
   return `Over your ${money(phone.limits[need.limitKind])} ${label} limit`;
@@ -8545,7 +8570,6 @@ function cosignSheet(need) {
   const reference = status.ref ? `<p class="gx-cp-note">${esc(status.ref)}</p>` : '';
   const mine = phone.ownRequests.has(need.id);
   const buttons = asking
-  if (need.reason) return need.reason;
     ? button(mine ? 'Book ride' : 'Approve', `cp-approve:${need.id}`, { kind: 'prom', wide: true, final: 'cp-approve', icon: 'faceId' }) + (mine || !CALLING_ON ? '' : button(`Video call ${her()}`, 'cp-call', { wide: true, icon: 'video' })) + button(mine ? 'Cancel' : 'Not now', `cp-not-now:${need.id}`, { kind: 'plain', wide: true })
     : failed
       ? button('Try again', `cp-approve:${need.id}`, { kind: 'prom', wide: true, final: 'cp-approve' }) + (CALLING_ON ? button(`Video call ${her()}`, 'cp-call', { wide: true, icon: 'video' }) : '')
@@ -8607,13 +8631,14 @@ function gettingSheet(event) {
   const askable = event.driveAsk !== 'asking' && (!event.getThere || wantsRide);
   const askLabel = wantsRide ? `Ask ${her()} to book a ride` : `Ask ${her()} how she’s getting there`;
   const ask = !askable ? '' : event.rideAsked !== undefined && (event.getThere || null) === event.rideAskedFrom ? `<p class="gx-cp-note">${esc(`Asked ${her()} · ${tLab(event.rideAsked)}`)}</p>` : button(askLabel, `cp-ask-ride:${event.id}`, { wide: true, icon: 'hand' });
-  const book = wantsRide && ridesReady && rides.requestFor ? button(`Book it for ${her()}`, `cp-book-ride:${event.id}`, { kind: 'prom', wide: true, icon: 'car' }) : '';
+  const book = wantsRide && ridesReady && rides.requestFor && !waitingAdd(findEvent(event.id)) ? button(`Book it for ${her()}`, `cp-book-ride:${event.id}`, { kind: 'prom', wide: true, icon: 'car' }) : '';
   return sheetFrame('Getting there', `${cancelled}<div class="gx-cp-section" role="radiogroup" aria-label="Getting there">${choices}</div>${book}${ask}${ridesReady ? '' : button('Set up Rides', 'cp-setup:rides', { wide: true, icon: 'car' })}${button('Done', 'cp-event-back', { kind: 'plain', wide: true })}`);
 }
 
 function eventSheet(id) {
-  const event = X.cal.events.find((entry) => String(entry.id) === String(id));
-  if (!event || !seesCalendar()) return '';
+  const found = findEvent(id);
+  if (!found || !seesCalendar()) return '';
+  const event = asEdited(found);
   const sheet = phone.sheet;
   const author = addedBy(event);
   if (sheet.step === 'remove') {
@@ -8641,7 +8666,7 @@ function eventSheet(id) {
     receipt ? row({ lead: tile('bell', /took it off/.test(receipt) ? 'alert' : /kept it/.test(receipt) ? 'good' : ''), title: receipt }) : '',
   ].join('');
   const rides = ridesApi();
-  const canBook = !!rides && rides.isSetUp() && !!rides.requestFor && !rideFor(event);
+  const canBook = !!rides && rides.isSetUp() && !!rides.requestFor && !rideFor(event) && !waitingAdd(found);
   const wantsRide = event.getThere === 'car' && canBook;
   const drive = button('Yes, I’ll drive', `gx-cal-drive-answer:${event.id}:yes`, { kind: 'prom', wide: true, icon: 'car' }) + button('Not now', `gx-cal-drive-answer:${event.id}:no`, { kind: 'plain', wide: true });
   const deciding = event.driveAsk === 'asking'
@@ -9353,8 +9378,9 @@ LAYER.act('cp-add-reminder', () => {
   openSheet('add');
 });
 LAYER.act('cp-event-edit', (id) => {
-  const event = X.cal.events.find((entry) => String(entry.id) === String(id));
-  if (!event || !seesCalendar()) return;
+  const found = findEvent(id);
+  if (!found || !seesCalendar()) return;
+  const event = asEdited(found);
   phone.draft = { kind: 'appointment', editId: event.id, title: event.title, where: event.where || '', day: Math.max(0, offsetOf(event.day)), start: event.start, who: 'David', tell: true, repeat: 'Once', getThere: event.getThere || null, picking: null, pickMonth: null };
   openSheet('add');
 });
@@ -9589,14 +9615,14 @@ LAYER.act('cp-event-back', () => {
 });
 LAYER.act('cp-getting', (rest) => {
   const [id, kind] = rest.split(':');
-  const event = X.cal.events.find((entry) => String(entry.id) === id);
+  const event = findEvent(id);
   if (!event || rideArranged(event)) return;
-  const changed = event.getThere !== kind;
-  event.getThere = kind;
-  if (kind === 'caregiver') event.driveAsk = null;
+  const changed = asEdited(event).getThere !== kind;
+  editEvent(event, { getThere: kind, ...(kind === 'caregiver' ? { driveAsk: null } : {}) }, () => {
+    if (changed && kind === 'caregiver' && LAYER.need('tellDrive')) LAYER.need('tellDrive')(event, true);
+  });
   if (phone.rideCancelled && phone.rideCancelled.eventId === event.id) phone.rideCancelled = null;
   logActivity('car', `${event.title}: ${GETTING_THERE_LOGGED[kind]}`);
-  if (changed && kind === 'caregiver' && LAYER.need('tellDrive')) LAYER.need('tellDrive')(event, true);
   phone.sheet.step = kind === 'car' ? 'getting' : null;
 });
 LAYER.act('cp-ride-cancel-ask', () => {
@@ -9631,12 +9657,13 @@ LAYER.act('cp-ride-home', (id) => {
   openSheet('need', { id: `ride:${rideId}` });
 });
 LAYER.act('cp-ask-ride', (id) => {
-  const event = X.cal.events.find((entry) => String(entry.id) === id);
+  const event = findEvent(id);
   if (!event) return;
+  const { getThere } = asEdited(event);
   event.rideAsked = minutesNow();
-  event.rideAskedFrom = event.getThere || null;
+  event.rideAskedFrom = getThere || null;
   phone.sheet.step = null;
-  logActivity('car', event.getThere === 'car' ? `You asked ${her()} to book a ride to ${event.who || event.title}` : `You asked ${her()} how she’ll get to ${event.who || event.title}`);
+  logActivity('car', getThere === 'car' ? `You asked ${her()} to book a ride to ${event.who || event.title}` : `You asked ${her()} how she’ll get to ${event.who || event.title}`);
 });
 LAYER.act('cp-ride-choose', (id) => {
   const event = X.cal.events.find((entry) => String(entry.id) === id);
@@ -9663,7 +9690,7 @@ LAYER.notice('cp-ride-question', {
   },
 });
 LAYER.act('cp-remove-ask', (id) => {
-  const event = X.cal.events.find((entry) => String(entry.id) === id);
+  const event = findEvent(id);
   if (!event || !seesCalendar()) return;
   if (addedBy(event) === ME && !rideFor(event)) {
     removeEvent(event, null);
@@ -9680,7 +9707,7 @@ LAYER.act('cp-keep', () => {
 });
 LAYER.act('cp-remove', (value) => {
   const [id, rideChoice] = value.split(':');
-  const event = X.cal.events.find((entry) => String(entry.id) === id);
+  const event = findEvent(id);
   if (!event || !seesCalendar() || !phone.sheet.reason) return;
   removeEvent(event, phone.sheet.reason, rideChoice);
 });
@@ -9691,7 +9718,8 @@ function removeEvent(event, reason, rideChoice) {
   const ride = rideFor(event);
   const cancelRide = !!ride && rideChoice === 'cancel';
   const keptRideTo = ride && !cancelRide ? ride.place : null;
-  const change = { id: `removed-${event.id}`, kind: 'removed', event, title: event.title, reason, keptRideTo, rideId: cancelRide ? ride.id : null, ridePlace: ride ? ride.place : null, rideVendor: ride ? ride.vendor : null, at: minutesNow() };
+  const { title } = asEdited(event);
+  const change = { id: `removed-${event.id}`, kind: 'removed', event, title, reason, keptRideTo, rideId: cancelRide ? ride.id : null, ridePlace: ride ? ride.place : null, rideVendor: ride ? ride.vendor : null, at: minutesNow() };
   const told = phone.told.get(event.id);
   phone.hidden.add(event.id);
   phone.told.delete(event.id);
@@ -9699,8 +9727,12 @@ function removeEvent(event, reason, rideChoice) {
   if (tabletOffline()) phone.offlineNote = `${herPossessive()} tablet is offline. She’ll see this when it’s back.`;
   const finish = () => {
     phone.undoRemove = null;
-    sendChange(change);
-    logActivity('trash', `You took ${event.title} off her calendar${reason ? ` · ${reason.toLowerCase()}` : ''}${cancelRide ? ` · cancelling her ride to ${ride.place}` : ''}${keptRideTo ? ` · her ride to ${keptRideTo} is still booked` : ''}`);
+    const adding = waitingAdd(event);
+    if (adding) {
+      tabletChanges.splice(tabletChanges.indexOf(adding), 1);
+      if (!tabletChanges.some((entry) => entry.queued)) phone.offlineNote = null;
+    } else sendChange(change);
+    logActivity('trash', `You took ${title} off her calendar${reason ? ` · ${reason.toLowerCase()}` : ''}${cancelRide ? ` · cancelling her ride to ${ride.place}` : ''}${keptRideTo ? ` · her ride to ${keptRideTo} is still booked` : ''}`);
     G.render();
   };
   if (phone.undoRemove) {
@@ -9804,16 +9836,12 @@ LAYER.act('cp-draft-save', () => {
   if (visit ? !draft.who : !draft.title.trim()) return;
   const title = visit ? `Video visit with ${draft.who}` : draft.title.trim();
   if (draft.editId) {
-    const existing = X.cal.events.find((entry) => entry.id === draft.editId);
+    const existing = findEvent(draft.editId);
     if (existing) {
-      existing.title = title;
-      existing.day = dayOf(draft.day);
-      existing.end = draft.start + (existing.end || existing.start + 60) - existing.start;
-      existing.start = draft.start;
-      existing.where = draft.where.trim();
-      existing.getThere = draft.getThere || null;
+      const { start, end } = asEdited(existing);
+      const day = dayOf(draft.day);
+      editEvent(existing, { title, day, start: draft.start, end: draft.start + (end || start + 60) - start, where: draft.where.trim(), getThere: draft.getThere || null }, () => LAYER.tell({ t: `${ME} updated ${title}`, l: whenText(day, draft.start), i: G.av('susan', 56), c: '' }));
       logActivity('cal', `You updated ${title}`);
-      LAYER.tell({ t: `${ME} updated ${title}`, l: whenText(existing.day, existing.start), i: G.av('susan', 56), c: '' });
     }
     phone.calendarDay = draft.day;
     phone.draft = null;
