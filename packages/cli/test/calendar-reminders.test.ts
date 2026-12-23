@@ -272,3 +272,21 @@ test("A visit can be cancelled on the day it is due, where Grace says to tap", a
     expect(await visitOnCalendar(page)).toBe(false);
   });
 }, 120_000);
+
+// spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"
+test("Looking for a plumber during a leak keeps the booked visit until it is cancelled", async () => {
+  await inPrototype(morning, async (page) => {
+    const app = page.locator("#apg");
+    await bookPlumber(page, "mike", "Mike’s Plumbing");
+    await say(page, "Water won’t stop running");
+    await page.locator("#gxSheet").getByRole("button", { name: "Find a plumber now" }).click();
+    await app.getByText(/^Mike’s Plumbing comes /).waitFor();
+    await app.getByText("To find someone sooner, tap Cancel visit. Then I can find a plumber who can come now.").waitFor();
+    expect(await visitOnCalendar(page)).toBe(true);
+    await page.locator('#apg [data-t="sv-cancel"]').click();
+    await page.locator('#axScrim [data-t="sv-cancel-yes"]').click();
+    await app.locator('[data-t="sv-find-now"]').click();
+    await app.getByText(/^I’m calling 3 plumbers/).waitFor();
+    expect(await visitOnCalendar(page)).toBe(false);
+  });
+}, 120_000);
