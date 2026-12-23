@@ -1,7 +1,8 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/calling.md, "Story: Call someone from the tablet"
-import type { Medicines } from "@repo/concierge";
+import type { Medicines, Services } from "@repo/concierge";
 import { onTestFinished } from "vitest";
 import { createEnclaveClient } from "../src/enclaveClient.vibe";
+import { testServicesFixture } from "./careFixtures.ts";
 
 export type FakeEnclaveRequest = {
   readonly path: string;
@@ -9,6 +10,8 @@ export type FakeEnclaveRequest = {
   readonly body: string;
   readonly authorization: string | null;
 };
+
+type HouseholdServices = Omit<Services, "homeAddress"> & { readonly homeAddress: unknown };
 
 type FetchHandler = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
@@ -31,12 +34,13 @@ export function fakeEnclave(
     readonly medicines?: Medicines;
     readonly stations?: readonly Record<string, unknown>[];
     readonly grocery?: unknown;
-    readonly homeServices?: unknown;
+    readonly homeServices?: HouseholdServices;
   } = {},
 ) {
   const str = (value: unknown, fallback: string) => (typeof value === "string" && value !== "" ? value : fallback);
   const requests: FakeEnclaveRequest[] = [];
   let auditSeq = 0;
+  let homeServices: HouseholdServices = options.homeServices ?? testServicesFixture();
   const savedStations: { revision: number; data: Record<string, unknown> } = options.stations === undefined
     ? { revision: 0, data: {} }
     : { revision: 1, data: { stations: options.stations, onTablet: [] } };
@@ -169,27 +173,26 @@ export function fakeEnclave(
     if (path === "/api/product/enclave/concierge/home-services") {
       auditSeq += 1;
       const parsedBody = body !== "" ? JSON.parse(body) as Record<string, unknown> : {};
-      if (parsedBody.action === "requestQuotes" && parsedBody.category === "Plumber") {
+      if (parsedBody.action === "requestQuotes") {
         const jobId = str(parsedBody.jobId, "job");
-        return Response.json(
-          {
-            ok: true,
-            householdId: 1,
-            auditSeq,
-            candidates: [],
-            searchedPlaces: false,
-            call: {
-              receipt: { callRef: `voice-${jobId}`, poolDid: "+15135550100" },
-              proId: "Mike's Plumbing",
-              businessName: "Mike's Plumbing",
-              source: "TrustedPro",
-            },
-          },
-          { status },
-        );
+        const plumber = parsedBody.category === "Plumber";
+        homeServices = {
+          ...homeServices,
+          jobs: [...homeServices.jobs, {
+            id: jobId, category: plumber ? "Plumber" : "Electrician", summary: str(parsedBody.summary, "Help"), phase: "Asking", legwork: "GraceCalls", urgent: false,
+            trustedChecked: true, searchedPlaces: false, pickedPro: "", pickedSlot: 0, pickedRevision: 0, pickedPriceCents: 0, coSignNeeded: false,
+            coSignedBy: "NoTap", coSignedPro: "", coSignedRevision: 0, caregiverDeclined: false, tappedBy: "NoTap", hireTaps: 0, addressReleased: false,
+            bookedEvidence: "", completedBy: "NoTap", invoiceRef: "", cancelling: false,
+          }],
+          asks: plumber ? [...homeServices.asks, {
+            jobId, proId: "Mike's Plumbing", businessName: "Mike's Plumbing", source: "TrustedPro", status: "Calling",
+            priceKind: "FixedPrice", priceCents: 0, priceHiCents: 0, slot: 0, revision: 0, evidenceRef: "",
+          }] : homeServices.asks,
+        };
+        return Response.json({ ok: true, householdId: 1, auditSeq, candidates: [], searchedPlaces: false, state: homeServices }, { status });
       }
       return Response.json(
-        { ok: true, householdId: 1, auditSeq, candidates: [], ...(method === "GET" && options.homeServices !== undefined ? { state: options.homeServices } : {}) },
+        { ok: true, householdId: 1, auditSeq, candidates: [], ...(method === "GET" && options.homeServices !== undefined ? { state: homeServices } : {}) },
         { status },
       );
     }

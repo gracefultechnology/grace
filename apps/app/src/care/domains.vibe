@@ -4,7 +4,6 @@ import {
   decodeHomeServicesState,
   decodeRidesState,
   homeLegNeeded,
-  phoneOf,
   type RideProvider,
   type TripPurpose,
   type WhenMode,
@@ -20,7 +19,6 @@ import {
   type HomeServicesService,
   type MedicationsService,
   type Medicines,
-  type PlaceCandidate,
   decodeMedicationsState,
   type RidePlanningService,
   type Services,
@@ -67,11 +65,6 @@ function hasConfirmedAlert(payload: EnclavePayload | undefined): boolean {
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
-function readBoolean(record: Record<string, unknown> | undefined, key: string): boolean | undefined {
-  const value = record?.[key]
-  return typeof value === "boolean" ? value : undefined
 }
 
 export function parseCircleMemberEntry(entry: unknown): {
@@ -626,7 +619,7 @@ export function conciergeHandlers(
     }, "Couldn’t update spending limits"),
     ...rideHandlers({ rides, rideDraftRef, householdIdRef, enclave, dispatchContext, run, recordSyncDegraded }),
     ...groceryHandlers(grocery, enclave, run),
-    ...medAndHomeServiceHandlers(circle, medications, homeServices, householdIdRef, enclave, dispatchContext, run),
+    ...medAndHomeServiceHandlers(circle, medications, homeServices, householdIdRef, enclave, run),
   }
 }
 
@@ -1048,14 +1041,16 @@ function medAndHomeServiceHandlers(
   homeServices: HomeServicesService.Shape,
   householdIdRef: Ref.Ref<string>,
   enclave: EnclaveSyncClient,
-  dispatchContext: ConciergeDispatchContext,
   run: RunCareEffect,
 ) {
+  effect function adoptReply(reply: EnclavePayload | undefined): boolean!! {
+    const kept = decodeHomeServicesState(reply?.state) catch () => undefined
+    if (kept !== undefined) try adoptHomeServices(homeServices, kept)
+    return kept !== undefined
+  }
   effect function changeServices(change: Record<string, unknown>, local: () => unknown!unknown) {
     const reply = enclave.configured ? try enclave.postConcierge("home-services", change) : undefined
-    const kept = decodeHomeServicesState(reply?.state) catch () => undefined
-    if (kept === undefined) try local()
-    else try adoptHomeServices(homeServices, kept)
+    if (!(try adoptReply(reply))) try local()
   }
   return {
     ...medicineHandlers(medications, householdIdRef, enclave, run),
@@ -1083,70 +1078,14 @@ function medAndHomeServiceHandlers(
       readonly category: Category
       readonly summary: string
     }) => run(effect () => {
-      dispatchContext.nextJobId = req.jobId
-      let quoteResponse: EnclavePayload | undefined
       if (enclave.configured) {
-        quoteResponse = try enclave.postConcierge("home-services", {
-          action: "requestQuotes",
-          jobId: req.jobId,
-          category: req.category,
-          summary: req.summary,
-        })
-        const rawCandidates = Array.isArray(quoteResponse?.candidates) ? quoteResponse.candidates : []
-        const parsedCandidates: PlaceCandidate[] = []
-        for (const item of rawCandidates) {
-          if (!isObject(item)) continue
-          const vendorId = readString(item, "vendorId")
-          const displayName = readString(item, "displayName")
-          const category = readString(item, "category") ?? req.category
-          const ratingTenths = readNumber(item, "ratingTenths") ?? 0
-          if (vendorId !== undefined && displayName !== undefined) {
-            parsedCandidates.push({ vendorId, displayName, category, ratingTenths })
-          }
-        }
-        const callObj = isObject(quoteResponse?.call) ? quoteResponse.call : undefined
-        const receipt = isObject(callObj?.receipt) ? callObj.receipt : undefined
-        const callRef = readString(receipt, "callRef")
-        const poolDid = readString(receipt, "poolDid")
-        dispatchContext.serverHomeQuote = {
-          jobId: req.jobId,
-          candidates: parsedCandidates,
-          ...(callRef !== undefined && poolDid !== undefined ? { callRef, poolDid } : {}),
-        }
+        const reply = try enclave.postConcierge("home-services", { action: "requestQuotes", jobId: req.jobId, category: req.category, summary: req.summary })
+        if (try adoptReply(reply)) return
+        try adoptReply(enclave.getConcierge("home-services") catch () => undefined)
+        return
       }
-      const applied = effect {
-        try homeServices.askForHelp({
-          jobId: req.jobId,
-          category: req.category,
-          summary: req.summary,
-          by: conciergeSentBy("SeniorOwner"),
-        })
-        try homeServices.checkTrustedPros(req.jobId)
-        if (readBoolean(quoteResponse, "searchedPlaces") === true) {
-          try homeServices.searchGooglePlaces({ jobId: req.jobId, categoryQuery: req.category })
-        }
-        const callObj = isVerifiedEnclavePayload(quoteResponse) && isObject(quoteResponse.call) ? quoteResponse.call : undefined
-        const calledPro = readString(callObj, "proId")
-        const businessName = readString(callObj, "businessName")
-        const poolDid = dispatchContext.serverHomeQuote?.poolDid
-        const destinationRef = calledPro === undefined ? undefined : phoneOf(try homeServices.state(), calledPro)
-        if (calledPro !== undefined && businessName !== undefined && poolDid !== undefined && destinationRef !== undefined && destinationRef !== "") {
-          try homeServices.placeVendorQuoteCall({
-            jobId: req.jobId,
-            proId: calledPro,
-            businessName,
-            source: "TrustedPro",
-            householdId: try Ref.get(householdIdRef),
-            enclaveHouseholdId: 1,
-            kmsHouseholdId: 1,
-            baaExecuted: true,
-            poolDid,
-            destinationRef,
-            by: conciergeSentBy("ConciergeAgent"),
-          })
-        }
-      }
-      try Effect.ensuring(applied, sync(() => { dispatchContext.serverHomeQuote = undefined }))
+      try homeServices.askForHelp({ ...req, by: conciergeSentBy("SeniorOwner") })
+      try homeServices.checkTrustedPros(req.jobId)
     }, "Couldn’t ask for help with that"),
     observeVendorQuote: (req: {
       readonly jobId: string

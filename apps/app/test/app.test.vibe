@@ -1424,6 +1424,47 @@ it.live('Hiring or cancelling a service counts only once the household has it: a
   }, Effect.promise(() => server.close()))
 })
 
+it.live('Two service requests in a row are both shown as Grace asking around, because the tablet shows the household’s own record of a request it accepted (spec/concierge/homeServices.md, "Story: Find and hire help")', () => effect {
+  let state: { readonly jobs: readonly unknown[]; readonly asks: readonly unknown[] } = householdServices
+  let looks = 0
+  const server = try tryPromise(() => startLoopbackEnclave((entry) => {
+    if (entry.url !== "/api/product/enclave/concierge/home-services") return undefined
+    if (entry.method === "GET") {
+      looks += 1
+      return { payload: { householdId: 1, vertical: "home-services", state } }
+    }
+    const plumber = entry.body.includes("Plumber")
+    const jobId = plumber ? "job-plumber-1" : "job-electrician-1"
+    const proId = plumber ? "Mike's Plumbing" : "Bright Electric"
+    state = {
+      ...state,
+      jobs: [...state.jobs, { ...electricianJob, id: jobId, category: plumber ? "Plumber" : "Electrician", phase: "Asking" }],
+      asks: [...state.asks, {
+        jobId, proId, businessName: proId, source: "TrustedPro", status: "Calling", priceKind: "FixedPrice", priceCents: 0, priceHiCents: 0, slot: 0, revision: 0, evidenceRef: "",
+      }],
+    }
+    const call = { receipt: { callRef: `voice-${jobId}`, poolDid: "+15135550100" }, proId, businessName: proId, source: "TrustedPro" }
+    return { payload: { ok: true, householdId: 1, candidates: [], searchedPlaces: false, call, ...(plumber ? {} : { state }) } }
+  }))
+  const enclave = createEnclaveClient(server.origin, "test-enclave-token")
+  try Effect.ensuring(effect {
+    provide Layer.provide(carePlatform(undefined, { enclave, householdId: "test-household-1", pollIntervalMs: 0 }), workspacesMachine()) {
+      const care = try CarePlatform
+      try Stream.runHead(Stream.filter(care.changes, (s) => s.services.setUp))
+      const looksBefore = looks
+      const shown = ({ services, lastNotice }: CarePlatformSnapshot) => ({ jobs: services.jobs.map((j) => [j.id, j.phase]), calling: services.asks.map((a) => a.proId), notice: lastNotice })
+      const first = shown(try care.askForHomeService({ jobId: "job-electrician-1", category: "Electrician", summary: "Hall light flickers" }))
+      const second = shown(try care.askForHomeService({ jobId: "job-plumber-1", category: "Plumber", summary: "Kitchen tap drips" }))
+      try Effect.try(() => assert.deepStrictEqual({ first, second, looked: looks - looksBefore, dialled: server.requests.filter((r) => r.url === "/api/product/enclave/concierge/voice").length }, {
+        first: { jobs: [["job-electrician-1", "Asking"]], calling: ["Bright Electric"], notice: null },
+        second: { jobs: [["job-electrician-1", "Asking"], ["job-plumber-1", "Asking"]], calling: ["Bright Electric", "Mike's Plumbing"], notice: null },
+        looked: 1,
+        dialled: 0,
+      }))
+    }
+  }, Effect.promise(() => server.close()))
+})
+
 // spec/concierge/ridePlanning.md, "Story: Ride day"; spec/concierge/ridePlanning.md, "The tablet follows the household's record of her rides, and never takes back a request still waiting for its answer"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"
 it.effect('Ride day: the car outside, her medicines and her Services limit reach the tablet by themselves, a list that failed to load says so until it loads, and an older look never undoes what she just did', () => effect {
   const booked = {
