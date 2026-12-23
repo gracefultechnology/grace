@@ -294,14 +294,14 @@ async function handleGoogleConnectionRoutes(
     return true;
   }
 
-  const endedGrant = req.method === "DELETE" ? /^\/api\/v1\/eliza\/google\/accounts\/([^/]+)$/.exec(req.pathname)?.[1] : undefined;
-  if (endedGrant !== undefined || (req.method === "POST" && req.pathname === "/api/v1/eliza/google/disconnect")) {
+  if (req.method === "POST" && req.pathname === "/api/v1/eliza/google/disconnect") {
     const session = resolveSession(req, state);
     if (!session) {
       jsonReply(req, res, 401, { error: "unauthorized" });
       return true;
     }
-    if (endedGrant !== undefined && (!state.googleConnected || state.googleGrantId !== decodeURIComponent(endedGrant))) {
+    const endedGrant = asString(body?.grantId);
+    if (endedGrant !== undefined && state.googleGrantId !== endedGrant) {
       jsonReply(req, res, 404, { error: "Connection not found" });
       return true;
     }

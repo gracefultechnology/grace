@@ -847,9 +847,9 @@ async function handleProviderMailRoutes(
     return true;
   }
 
-  if (req.method === "DELETE" && sub.startsWith("accounts/")) {
+  if (req.method === "POST" && sub === "disconnect") {
     const acct = state.connectedProviders[slug];
-    if (acct?.accountId !== session.accountId || acct.grantId !== decodeURIComponent(sub.slice("accounts/".length))) {
+    if (acct?.accountId !== session.accountId || acct.grantId !== asString(body?.grantId)) {
       jsonReply(req, res, 404, { error: "Connection not found" });
       return true;
     }

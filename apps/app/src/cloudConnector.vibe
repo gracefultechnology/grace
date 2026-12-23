@@ -148,16 +148,15 @@ export const connector = (link: CloudLink, locks: Parameters<typeof calendarCrea
   effect function disconnect(account: AccountRef): boolean!! {
     clearGrants()
     const address = account.address.toLowerCase()
+    const { accounts, disconnect: ending } = routes[account.provider]
+    const held = effect () => (try fetched(get(accounts, { side: "owner" }), Grants)).flatMap((g) => g.identity?.email?.toLowerCase() === address && g.connectionId !== null ? [g.connectionId] : [])
     return (effect {
-      const { accounts } = routes[account.provider]
-      const held = (try fetched(get(accounts, { side: "owner" }), Grants)).flatMap((g) => g.identity?.email?.toLowerCase() === address && g.connectionId !== null ? [g.connectionId] : [])
-      for (const grantId of held) try call(Effect.succeed(HttpClientRequest.make("DELETE")(`${link.url}${accounts}/${encodeURIComponent(grantId)}`)))
+      for (const grantId of try held()) call(post(ending, { grantId })) catch effect (e) => {
+        if (!(e instanceof ProviderRefused) || (try held()).includes(grantId)) throw e
+      }
       clearGrants()
       return true
-    }) catch (e) => match (e) {
-      when ProviderRefused: e.status === 404;
-      default: false;
-    }
+    }) catch () => false
   }
 
   effect function visit({ provider, attempt, renewing }: SignInRequest) {

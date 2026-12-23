@@ -133,12 +133,15 @@ test("a cancelled Google sign-in cannot be reconnected by its delayed callback",
 test.each(["google", "outlook", "yahoo", "other"])("ending a %s connection by its id leaves none, and only that id ends it", async (provider) => {
   // spec/app/accounts.md, "Removing an email also ends Grace’s access to it at its company"
   const { request, connect } = client(provider, `end-${provider}`);
-  const root = provider === "google" ? "/google/accounts" : `/mail/${provider}/accounts`;
-  const grantId = provider === "google" ? grants(await (await request(`${root}?side=owner`)).json())[0].connectionId : await connect(`member@${provider}.example`);
-  expect((await request(`${root}/another`, "DELETE")).status).toBe(404);
-  expect((await request(`${root}/${grantId}`, "DELETE")).status).toBe(200);
-  expect((await request(`${root}/${grantId}`, "DELETE")).status).toBe(404);
-  const left: unknown = await (await request(`${root}?side=owner`)).json();
+  const root = provider === "google" ? "/google" : `/mail/${provider}`;
+  const held = async () => grants(await (await request(`${root}/accounts?side=owner`)).json());
+  const grantId = provider === "google" ? (await held())[0].connectionId : await connect(`member@${provider}.example`);
+  const end = async (grant: string) => (await request(`${root}/disconnect`, "POST", { grantId: grant })).status;
+  expect(await end("another")).toBe(404);
+  expect((await held()).map((grant) => grant.connectionId)).toEqual([grantId]);
+  expect(await end(grantId)).toBe(200);
+  expect(await end(grantId)).toBe(provider === "google" ? 200 : 404);
+  const left: unknown = await (await request(`${root}/accounts?side=owner`)).json();
   expect(Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ connected: Schema.Boolean })))(left).some((grant) => grant.connected)).toBe(false);
 });
 

@@ -181,12 +181,18 @@ it.live("Choose what each email brings and take it off the tablet: ending access
       const ended = try connector.disconnect({ ...outlook, address: "Margaret@Outlook.com" })
       const again = try connector.disconnect(outlook)
       const after = { listed: try listed(outlook, "InboxFolder"), held: try connectedAddresses(cloud, secret) }
-      try Effect.try(() => assert.deepStrictEqual({ unreachable, before, ended, again, after }, {
+      try outage(cloud, secret, false, "keepAccess")
+      const notFound = { ended: try connector.disconnect(gmail), held: try connectedAddresses(cloud, secret) }
+      try outage(cloud, secret, false)
+      const google = { ended: try connector.disconnect(gmail), held: try connectedAddresses(cloud, secret) }
+      try Effect.try(() => assert.deepStrictEqual({ unreachable, before, ended, again, after, notFound, google }, {
         unreachable: false,
         before: { listed: ["Thanksgiving dinner sign-up"], held: [gmail.address, outlook.address] },
         ended: true,
         again: true,
-        after: { listed: "NeedsSignIn", held: [gmail.address] }
+        after: { listed: "NeedsSignIn", held: [gmail.address] },
+        notFound: { ended: false, held: [gmail.address] },
+        google: { ended: true, held: [] }
       }))
     }
   }
