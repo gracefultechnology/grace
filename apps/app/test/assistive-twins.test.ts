@@ -1667,6 +1667,15 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.page.locator('a.ig-search-row[href="/p/ig-nasa-nebula/"]').waitFor();
       expect(await s.page.locator('a.ig-search-row[href="/nasa/"]').innerText()).toContain("NASA");
       await s.takeStep("Grace", (el) => /^clear the search box$/iu.test(elementLabel(el)), "Clear Instagram search");
+      const recent = s.page.locator('.ig-search-drawer a.ig-search-row');
+      expect(await recent.evaluateAll((rows) => rows.map((row) => row.getAttribute("href")))).toEqual(["/sarah.holloway/", "/nasa/", "/portland.gardens/"]);
+      await s.page.fill("#ig-search-input", "david");
+      await s.page.locator('.ig-search-drawer a[href="/david.holloway/"]').click();
+      await s.page.getByRole("heading", { name: "david.holloway" }).waitFor();
+      await s.page.getByRole("button", { name: "Search", exact: true }).click();
+      await s.page.fill("#ig-search-input", "");
+      await expect.poll(() => recent.evaluateAll((rows) => rows.map((row) => row.getAttribute("href")))).toEqual(["/sarah.holloway/", "/nasa/", "/portland.gardens/", "/david.holloway/"]);
+      expect((await fetchTwinState(twin)).state.recentSearches).toEqual(["david.holloway", "sarah.holloway", "nasa", "portland.gardens"]);
       await s.takeStep("Grace", (el) => /^home$/iu.test(elementLabel(el)), "Close Search drawer to Home");
 
       await s.takeStep("Grace", (el) => /^like$/iu.test(elementLabel(el)), "Like Instagram post");

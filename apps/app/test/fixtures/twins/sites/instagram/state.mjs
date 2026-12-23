@@ -337,15 +337,19 @@ export function createState(seed = 1) {
 
     search(query) {
       const q = String(query || '').trim().toLowerCase();
-      if (q && !state.recentSearches.some((s) => s.toLowerCase() === q)) {
-        state.recentSearches.unshift(String(query || '').trim());
-        state.recentSearches = state.recentSearches.slice(0, 6);
-      }
       const match = (s) => !q || String(s || '').toLowerCase().includes(q);
       const accounts = state.profiles.filter((p) => match(p.handle) || match(p.fullName) || match(p.bio));
       const posts = state.posts.filter((p) => match(p.authorHandle) || match(p.caption) || match(p.location));
       state.auditLog.push({ type: 'search', query: q });
       return { query: String(query || '').trim(), accounts, posts };
+    },
+
+    openFromSearch(handle) {
+      if (!state.profiles.some((p) => p.handle === handle)) return { ok: false, error: 'Profile not found' };
+      if (!state.recentSearches.includes(handle)) {
+        state.recentSearches = [handle, ...state.recentSearches].slice(0, 6);
+      }
+      return { ok: true, recentSearches: [...state.recentSearches] };
     },
 
     recordWrongTurn(slug, pathname = '') {
