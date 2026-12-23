@@ -140,7 +140,7 @@ final class GraceMicrosoftMail {
  }
 
  static void keepOnly(PluginCall call, Context context) {
-  REQUESTS.execute(() -> {
+  SIGN_IN.execute(() -> {
    try {
     var kept = new HashSet<String>();
     var listed = call.getData().getJSONArray("addresses");

@@ -21,7 +21,8 @@ export function microsoftMailbox(address: string) {
   const faults: Fault[] = [];
   const forgotten: string[] = [];
   const kept: string[][] = [];
-  const held = { sequence: 0, sent: 0, signedOut: false, answer: { kind: "allowed", address, granted: { mail: true, calendar: true, contacts: true } } as unknown };
+  const access = new Set<string>();
+  const held = { sequence: 0, sent: 0, signedOut: false, heard: Promise.resolve(), answer: { kind: "allowed", address, granted: { mail: true, calendar: true, contacts: true } } as unknown };
   const next = (kind: string) => `${kind}${String(++held.sequence).padStart(48, "0")}==`;
   const version = () => `key${String(++held.sequence)}`;
 
@@ -116,10 +117,15 @@ export function microsoftMailbox(address: string) {
   }
 
   const plugin: MicrosoftPlugin = {
-    beginMailSignIn: () => Promise.resolve(held.answer),
+    beginMailSignIn: async () => {
+      const answer = held.answer;
+      if (record(answer).kind === "allowed") access.add(text(record(answer).address));
+      await held.heard;
+      return answer;
+    },
     cancelMailSignIn: () => Promise.resolve(),
-    forgetMail: (input) => { forgotten.push(input.address); return Promise.resolve(); },
-    keepOnlyMail: ({ addresses }) => { kept.push([...addresses]); return Promise.resolve(); },
+    forgetMail: (input) => { forgotten.push(input.address); access.delete(input.address.toLowerCase()); return Promise.resolve(); },
+    keepOnlyMail: ({ addresses }) => { kept.push([...addresses]); for (const one of access) if (!addresses.some((a) => a.toLowerCase() === one)) access.delete(one); return Promise.resolve(); },
     mailRequest: ({ address: _account, ...request }) => {
       if (!allowedPath.test(request.path)) return Promise.reject(new Error("This email request is not allowed"));
       requests.push(request);
@@ -132,5 +138,5 @@ export function microsoftMailbox(address: string) {
       return Promise.resolve({ status: fault.status, body: "", retryAfter: fault.retryAfter ?? 0 });
     },
   };
-  return { plugin, receive, messages, attachments, events, requests, faults, forgotten, kept, held };
+  return { plugin, receive, messages, attachments, events, requests, faults, forgotten, kept, access, held };
 }

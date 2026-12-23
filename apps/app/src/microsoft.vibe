@@ -508,13 +508,18 @@ export const microsoftConnector = (plugin: MicrosoftPlugin, locks: Parameters<ty
   const creates = try calendarCreates("https://graph.microsoft.com", locks)
   const zoneNames = try knownZones()
   const shown = try SubscriptionRef.make<ShownPage | undefined>(undefined)
-  const { accounts, leaving } = try (try Accounts).get()
-  const known = [...accounts, ...leaving].filter((a) => a.provider === "Outlook").map((a) => a.address)
+  const registry = try Accounts
   const begins = graceAccountBeginMailSignInCall.instance
   const cancels = graceAccountCancelMailSignInCall.instance
   const forgets = graceAccountForgetMailCall.instance
   const keeps = graceAccountKeepOnlyMailCall.instance
-  runNativeCall(keeps, nativePlatformFor(keeps), () => tryPromise(() => plugin.keepOnlyMail({ addresses: known }))) catch () => undefined
+
+  effect function keepOnlyKnown() {
+    const { accounts, leaving } = try registry.get()
+    const addresses = [...accounts, ...leaving].filter((a) => a.provider === "Outlook").map((a) => a.address)
+    runNativeCall(keeps, nativePlatformFor(keeps), () => tryPromise(() => plugin.keepOnlyMail({ addresses }))) catch () => undefined
+  }
+  try keepOnlyKnown()
 
   effect function disconnect(account: AccountRef): boolean!! {
     if (account.provider !== "Outlook") return true
@@ -525,7 +530,10 @@ export const microsoftConnector = (plugin: MicrosoftPlugin, locks: Parameters<ty
   }
 
   effect function visit({ attempt, renewing }: SignInRequest) {
-    const cancel = () => Effect.ignore(runNativeCall(cancels, nativePlatformFor(cancels), () => tryPromise(() => plugin.cancelMailSignIn())))
+    const cancel = effect () => {
+      runNativeCall(cancels, nativePlatformFor(cancels), () => tryPromise(() => plugin.cancelMailSignIn())) catch () => undefined
+      try keepOnlyKnown()
+    }
     const waited = ensuring(effect {
       try SubscriptionRef.set(shown, { url: `https://${signInHost}/`, host: signInHost, inSheet: false })
       const raw = try runNativeCall(begins, nativePlatformFor(begins), () => tryPromise(() => plugin.beginMailSignIn({ address: renewing })))

@@ -759,7 +759,8 @@ own code. That code keeps the access it is given encrypted on this tablet,
 adds it to each request it lets through, and renews it. The page that shows
 Grace learns the address, what she allowed and the answers to its requests,
 never the access itself. The tablet forgets any access whose address is not
-on it when Grace starts.
+on it when Grace starts, and again when she cancels a sign-in, because that
+code may have kept the access just before it heard her Cancel.
 
 ```quint
 import nativeBridge as NB from "../kinds/nativeBridge"

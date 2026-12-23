@@ -258,15 +258,15 @@ export const signIns = (hidden: () => boolean) => Layer.effect(SignIns, effect {
   })
   try fork.scoped Stream.runDrain(Stream.switchMap(notices, (text) => Stream.fromEffect(show(text))))
 
-  effect function visit(attempt: number) {
+  const visit = (attempt: number) => Effect.uninterruptibleMask((restore) => effect {
     const a = try registry.get()
     const { provider, renewing } = a.signIn
-    const sheet = connector === undefined ? unfinished(attempt) : try connector.signIn({ provider, attempt, renewing: accountAt(a, renewing).address })
+    const sheet = connector === undefined ? unfinished(attempt) : try restore(connector.signIn({ provider, attempt, renewing: accountAt(a, renewing).address }))
     const now = try registry.get()
     const address = spelledAs(now, sheet.address)
     const untaken = sheet.outcome === "Allowed" && address !== "" ? { provider, address } : undefined
     try answer({ type: "sheetResult", sheet: { ...sheet, address }, name: nameFor(now, provider, address) }, { type: "sheetResult", sheet: unfinished(attempt), name: "" }, untaken)
-  }
+  })
 
   effect function report(event: "otherResult" | "serversResult", check: OtherReport, fromName: string) {
     const now = try registry.get()
