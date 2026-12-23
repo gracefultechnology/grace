@@ -1332,6 +1332,15 @@ const stepOnPage = (request: StepWalkthroughRequest, raw: ObservedPage, element:
   asked: w.assistant.conversation.exchange,
 })
 
+function withChosenOption(request: StepWalkthroughRequest, element: ObservedElement | undefined, resolvedId: string): { readonly request: StepWalkthroughRequest } | { readonly refusal: string } {
+  if (request.operation !== "select") return { request }
+  if (isRadioControl(element)) return { request: { ...request, operation: "click" } }
+  const asked = request.option ?? request.value ?? ""
+  const match = resolveSelectOption(asked, element)
+  if (match?.kind === "none") return { refusal: `Option "${asked}" did not uniquely match [${resolvedId}]; choose one exact option from: ${match.available.join(", ")}.` }
+  return { request: match?.kind === "matched" ? { ...request, option: match.label } : request }
+}
+
 effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughRequest): WalkthroughStepOutcome!! {
   const startedAt = try Clock.currentTimeMillis
   let w0 = try ensureCompactAndReady(deps)
@@ -1424,20 +1433,9 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
   if (mismatch !== undefined) {
     return try refuseStep(deps, baseTrace, startedAt, mismatch)
   }
-  let normalizedRequest: StepWalkthroughRequest = request.operation === "select" && isRadioControl(element)
-    ? { ...request, operation: "click" }
-    : request
-  if (normalizedRequest.operation === "select") {
-    const requestedChoice = request.option ?? request.value ?? ""
-    const optionMatch = resolveSelectOption(requestedChoice, element)
-    if (optionMatch?.kind === "none") {
-      const optionReason = `Option "${requestedChoice}" did not uniquely match [${resolvedId}]; choose one exact option from: ${optionMatch.available.join(", ")}.`
-      return try refuseStep(deps, baseTrace, startedAt, optionReason)
-    }
-    if (optionMatch?.kind === "matched") {
-      normalizedRequest = { ...request, option: optionMatch.label }
-    }
-  }
+  const chosen = withChosenOption(request, element, resolvedId)
+  if ("refusal" in chosen) return try refuseStep(deps, baseTrace, startedAt, chosen.refusal)
+  const normalizedRequest = chosen.request
   const barred = try sitePermission({ request, raw, resolvedId, element, current, workspace: w0 })
   if (barred !== undefined) return typeof barred === "string" ? try refuseStep(deps, baseTrace, startedAt, barred) : barred
   // spec/app/execution.md, "Actual readback establishes completion and a mismatch establishes a visible block"
