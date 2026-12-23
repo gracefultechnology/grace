@@ -143,6 +143,7 @@ export function billFieldOf(element: PageElement | undefined): BillField {
   if (element === undefined) return "OtherField";
   const words = `${wordsOf(element)} ${element.fieldName ?? ""}`;
   if (element.type === "date" || /\bdate\b/iu.test(words)) return "DayField";
+  if (element.type === "radio" && offersAccount.test(`${wordsOf(element)} ${element.group ?? ""}`)) return "OtherField";
   return /\bamount\b/iu.test(words) || (element.type === "radio" && centsWritten(element) >= 0) ? "AmountField" : "OtherField";
 }
 

@@ -1875,6 +1875,25 @@ describe("Grace story-driven QA coverage", () => {
         assert.equal(phase, "Preparing")
       })
     }
+    for (const [label, group, amount, fillBy] of [
+      ["Checking ...9012 ($2,310.45 available)", "Pay from", 8420, "NotAsked"], ["Savings ...4410 (available amount $900.00)", "", 8420, "NotAsked"],
+      ["Half of it now $42.10", "Payment amount", 4210, "PersonFills"],
+    ] as const) {
+      const choices = { text: "Statement balance $84.20", elements: [...paymentForm] }
+      provide billWebsite(url, choices, []) {
+        const bill = try prepareWaterBill(url, "confirmed")
+        if (!bill) return
+        const { guide } = bill
+        choices.elements = [...paymentForm, stubField("e-choice", label, { type: "radio", role: "radio", group, checked: true, edited: true })]
+        try guide.observe()
+        for (let turn = 0; turn < 20; turn += 1) try Effect.yieldNow
+        const tapped = try guide.prepState()
+        try Effect.try(() => {
+          assert.equal(tapped.choice.tag === "PayTerms" && tapped.choice.pay.amount, amount, label)
+          assert.equal(tapped.fillBy, fillBy, label)
+        })
+      }
+    }
     for (const [id, text] of [["e-amount", "Statement balance $84.20"], ["e-amount", "City Water"], ["e-date", "Statement balance $84.20"]]) {
       const hidden = { text, elements: [...paymentForm] }
       provide billWebsite(url, hidden, []) {
