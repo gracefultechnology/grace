@@ -760,7 +760,8 @@ it('Pay on Stripe’s own page, or let someone else pay (spec/app/setup.md, "Sto
   checkoutUrl = "https://checkout.stripe.com/c/pay/cs_test_reader";
   await act(() => userEvent.click(button("Pay here")));
   await expect.poll(() => opened).toEqual([checkoutUrl]);
-  expect(checkouts[1]).toEqual({ action: "checkout", accountId: reader.id, idempotencyKey: expect.stringMatching(/^[\w-]{36}$/) });
+  const idempotencyKey: unknown = expect.stringMatching(/^[\w-]{36}$/);
+  expect(checkouts[1]).toEqual({ action: "checkout", accountId: reader.id, idempotencyKey });
   await comeBack();
   await expect.element(awaited).toBeVisible();
   await expect.element(page.getByText("Inactive", { exact: true })).toBeVisible();

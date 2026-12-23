@@ -1216,6 +1216,9 @@ it("A due reminder chimes once each time it asks, on a tablet Android says Grace
   await expect.element(chime).toBeChecked();
   await expect.element(chime).toHaveAttribute("data-story", 'spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"');
   await expect.element(chime).toHaveAttribute("data-quint", "setChimeReminders");
+  const aloud = page.getByRole("switch", { name: "Say my reminders out loud" });
+  await expect.element(aloud).toHaveAttribute("data-story", 'spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"');
+  await expect.element(aloud).toHaveAttribute("data-quint", "setSpeakReminders");
   await act(() => userEvent.click(chime));
   await expect.element(chime).not.toBeChecked();
   await expect.poll(() => kept).toEqual([true, false]);

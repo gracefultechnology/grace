@@ -211,9 +211,9 @@ function NewReminderView({
 function ReminderSound() {
   const { state, send } = useNotices(useRuntime());
   return <><SettingsSwitchRow title="Play a chime for my reminders" checked={state?.chimeReminders ?? false}
-    data-story='spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"' data-quint="setChimeReminders"
+    switchBinding={{ "data-story": 'spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"', "data-quint": "setChimeReminders" }}
     onCheckedChange={(chime) => void send({ type: "setChimeReminders", chime }, sentBy("Person"))} /><SettingsSwitchRow title="Say my reminders out loud" checked={state?.speakReminders ?? false}
-    data-story='spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"' data-quint="setSpeakReminders"
+    switchBinding={{ "data-story": 'spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"', "data-quint": "setSpeakReminders" }}
     onCheckedChange={(speak) => void send({ type: "setSpeakReminders", speak }, sentBy("Person"))} /></>;
 }
 

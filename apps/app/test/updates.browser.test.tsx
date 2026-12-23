@@ -315,7 +315,8 @@ it('Waits for a photo being taken before installing (spec/app/updates.md, "Busy 
   expect(updater.installCalls()).toBe(0);
 });
 
-it('Says up to date only after a check that finished (spec/app/updates.md, "Grace says up to date only after a check that finished"; spec/app/shell.md, "About this tablet says when updates were last checked only after the host checked")', async () => {
+// spec/app/updates.md, "Grace says up to date only after a check that finished"; spec/app/shell.md, "About this tablet says when updates were last checked only after the host checked"
+it("Says up to date only after a check that finished", async () => {
   const base: GraceUpdaterSnapshot = {
     ...managedTablet,
     installPermissionGranted: false,

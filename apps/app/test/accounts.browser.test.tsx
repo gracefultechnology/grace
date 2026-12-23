@@ -294,7 +294,7 @@ it("Connect the email I already use", async () => {
   await act(() => form.getByLabelText("Password").fill(passwordForWebsite));
   await tap(form.getByRole("button", { name: "Next" }));
   await expect.poll(() => savedAccounts()?.problem).toBe("AppPasswordNeeded");
-  await expect.element(caution()).toHaveTextContent("Some email companies give you a special password for apps; Grace can explain.");
+  await expect.element(caution()).toHaveTextContent("That password didn’t work. Check it and try again. Some email companies give you a special password for apps; Grace can explain.");
   await act(() => form.getByLabelText("Password").fill(otherPassword));
   await tap(form.getByRole("button", { name: "Next" }));
 
