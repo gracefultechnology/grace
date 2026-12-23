@@ -160,6 +160,11 @@ function findStore(slug) {
   return STORES.find((s) => s.slug === slug) || null;
 }
 
+function storeNames(items) {
+  const names = [...new Set(items.map((item) => findStore(item.storeSlug).name))];
+  return new Intl.ListFormat("en-US").format(names);
+}
+
 function computeTotals(internal) {
   let subtotalCents = 0;
   let savingsCents = 0;
@@ -249,6 +254,7 @@ export function createState(seed = 1) {
       activeStoreSlug: data.activeStoreSlug,
       selectedFilter: data.selectedFilter,
       cart: totals.items,
+      cartStoreNames: storeNames(totals.items),
       cartItemCount: totals.itemCount,
       cartUniqueCount: totals.uniqueCount,
       cartClearedCount: data.cartClearedCount,
@@ -390,11 +396,10 @@ export function createState(seed = 1) {
         throw new HttpFault("Card declined. Choose a different payment method.", 402);
       }
       data.orderSeq += 1;
-      const store = findStore(totals.items[0].storeSlug) || STORES[0];
       const order = {
         id: `IC-2026-${data.orderSeq}`,
-        storeSlug: store.slug,
-        storeName: store.name,
+        storeSlug: totals.items[0].storeSlug,
+        storeName: storeNames(totals.items),
         serviceType: data.serviceType,
         address: { ...data.address },
         deliveryWindow: totals.window.label,

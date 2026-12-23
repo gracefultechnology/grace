@@ -405,7 +405,6 @@ function renderCheckout() {
   const st = ui.state;
   const pickup = st.serviceType === "pickup";
   const service = pickup ? "Pickup" : "Delivery";
-  const store = ui.stores.find((s) => s.slug === st.cart[0]?.storeSlug);
   const tips = [
     { label: "$2", cents: 200 },
     { label: "$4", cents: 400 },
@@ -442,7 +441,7 @@ function renderCheckout() {
         <div>
           ${pickup ? `<section class="ic-card" aria-label="Pickup location">
             <h3>1. Pickup location</h3>
-            <p>Pickup at ${esc(store.name)}</p>
+            <p>Pickup at ${esc(st.cartStoreNames)}</p>
           </section>` : `<section class="ic-card" aria-label="Delivery address">
             <h3>1. Delivery address</h3>
             <p style="margin:0 0 8px;font-weight:700;">${esc(st.address.street)}</p>
