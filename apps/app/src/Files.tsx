@@ -7,7 +7,7 @@ import { type ComponentProps, useMemo, useState, useTransition } from "react";
 import { answersNeed, anyFile, biggerSize, type DateChoice, enabled, type Event, familyMark, fileAt, type FileDays, type Files as Library, highlightedFile, isPaged, isRefusal, largestSize, narrowedTo, photos as libraryPhotos, refusalLine, type SavedFile, savesScan, scanOpen, shareLine, shortList, smallerSize, takesPage, wholeSize } from "../gen/app__files.ts";
 import type { Setup } from "../gen/app__setup.ts";
 import { primaryHelperNameOf, resolveCircleMemberId } from "./carePlatform.vibe";
-import { WindowNotice } from "./Notices.tsx";
+import { useLeaveAfterLifetime, WindowNotice } from "./Notices.tsx";
 import { canImport, fileDays, FileLibrary, type FileSnapshot, senderOf } from "./fileLibrary.vibe";
 import { filesAccount, type Origin } from "./files.vibe";
 import { selectOnline, useCarePlatform, useCarePlatformActions, useFileLibrarySnapshot, useRuntime, useSetupSelector, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
@@ -622,6 +622,8 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
   const [failed, setFailed] = useState(false);
   const [unshared, setUnshared] = useState<string>();
   const [toastState, setToastState] = useState<{ message: string } | null>(null);
+  const [told, setTold] = useState({ left: false });
+  const leaveAfterLifetime = useLeaveAfterLifetime();
   const [pending, startTransition] = useTransition();
   const snapshot = useFileLibrarySnapshot();
   const helperName = primaryHelperNameOf(care.circle);
@@ -672,8 +674,11 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
   const run: RunCommand = (command) => startTransition(async () => {
     setFailed(false);
     setUnshared(undefined);
+    const telling = { left: false };
+    setTold(telling);
     if (command.kind !== "sendToFamily") setToastState(null);
     const accepted = await runtime.runPromise(Effect.flatMap(FileLibrary, (files) => files.run(command)));
+    leaveAfterLifetime("NoOffer", () => setTold((shown) => shown === telling ? { left: true } : shown));
     if (accepted) {
       if (command.kind === "sendToFamily") {
         setToastState({ message: `Sent ${command.name ?? "file"} to family.` });
@@ -769,7 +774,8 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
   const tab = (next: "Photos" | "Documents") => idle({ type: "openFiles", owner: readySnapshot.lease, tab: next }, () => run({ kind: "tab", tab: next }));
   const undo = idle({ type: "undoDelete" }, () => run({ kind: "undoDelete" }));
   const undoOpen = model.feedback === "FileDeleted" || model.feedback === "UndoFailed";
-  const statusNote = toastState?.message ?? shareStatusText(model) ?? savedNote(model, standaloneTitle, failed);
+  const statusNote = told.left && !undoOpen && !isRefusal(model.feedback) ? undefined
+    : toastState?.message ?? shareStatusText(model) ?? savedNote(model, standaloneTitle, failed);
   const browse = (model.loaded || model.pending === "ReadingCatalog") && (
     <FilesBrowseActions
       currentTab={currentTab}

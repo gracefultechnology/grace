@@ -11,6 +11,7 @@ import { sentBy } from "../src/actors.auth.vibe";
 import { Agent } from "../src/agent.vibe";
 import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
+import { NoticeHost } from "../src/notices.vibe";
 import { careStep } from "../src/replyControls.vibe";
 import { homeTrack, type Shortcut } from "../src/shortcuts.vibe";
 import { seededCareBoundary, setTabletOnline, testClipsMetaFixture, testMedicinesFixture } from "./careFixtures.ts";
@@ -148,9 +149,19 @@ it("Generic reminders support due actions, adding with weekday picker, editing, 
   await tap("Undo");
   await expect.element(page.getByRole("button", { name: /^Read on the porch/ })).toBeVisible();
   expect((await read()).reminders).toContainEqual(edited);
+  // spec/app/notices.md, "A notice stays its whole lifetime unless the person closes it or acts"
+  await tap(/^Read on the porch/);
+  await tap("Delete");
+  await tap("Delete reminder");
+  await expect.element(page.getByText("Deleted Read on the porch")).toBeVisible();
+  await runtime.runPromise(Effect.flatMap(NoticeHost, (host) => host.remindAppointment("Library visit today at 3 pm", "")));
+  const visit = page.getByRole("status").filter({ hasText: "Library visit" });
+  expect(visit.query()).toBeNull();
+  await expect.element(visit, { timeout: 15_000 }).toBeVisible();
+  await expect.element(page.getByText("Deleted Read on the porch")).not.toBeInTheDocument();
   const requests = enclave.requests.filter((request) => request.path === "/api/product/enclave/reminders" && request.method === "POST");
-  expect(requests.map((request) => (JSON.parse(request.body) as { action: string }).action)).toEqual(["complete", "upsert", "upsert", "remove", "upsert"]);
-});
+  expect(requests.map((request) => (JSON.parse(request.body) as { action: string }).action)).toEqual(["complete", "upsert", "upsert", "remove", "upsert", "remove"]);
+}, 40_000);
 
 // spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/medicationsAndRefills.md, "The household takes a medicine off the list"; spec/concierge/medicationsAndRefills.md, "Every scheduled day that passes lowers the supply, the household can correct it, and the refill offer shows at 7 days or less"
 it("Margaret hydrates her medicines from the enclave and adds, corrects, removes, and sets pharmacy delivery", async () => {

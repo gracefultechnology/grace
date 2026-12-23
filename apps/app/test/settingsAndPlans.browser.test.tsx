@@ -380,7 +380,11 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
   await expect.element(page.getByRole("button", { name: "Add a file" })).toBeVisible();
   expect(entries).toEqual([attachment]);
   expect(transfers).toEqual([request, request, request]);
-}, 30_000);
+  // spec/app/notices.md, "A notice stays its whole lifetime unless the person closes it or acts"
+  const savedNote = page.getByText(/^Saved in (Files|Photos|Documents)\.$/);
+  await expect.element(savedNote).toBeVisible();
+  await expect.element(savedNote, { timeout: 15_000 }).not.toBeInTheDocument();
+}, 45_000);
 
 it('Use a standalone vault and private typed guidance (spec/app/index.md, "Story: Manage my saved passwords privately")', async () => {
   let lockRequests = 0;

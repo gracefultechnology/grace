@@ -22,7 +22,7 @@ import {
   type ReminderRecurrence,
   type TabletReminder,
 } from "./care/reminders.ts";
-import { WindowNotice } from "./Notices.tsx";
+import { useLeaveAfterLifetime, WindowNotice } from "./Notices.tsx";
 import { useCarePlatform, useCarePlatformActions, useMinute, useRuntime, useToday } from "./useApp.ts";
 
 type Covered = Pick<ComponentProps<"div">, "inert" | "aria-hidden">;
@@ -355,6 +355,7 @@ export function Reminders({ onClose, ...cover }: Covered & { onClose: () => void
   const [adding, setAdding] = useState<false | string>(false);
   const draft = snapshot.reminderDraft;
   const [deletedReminder, setDeletedReminder] = useState<TabletReminder | null>(null);
+  const leaveAfterLifetime = useLeaveAfterLifetime();
 
   if (adding === "new" || (draft && adding === draft.id)) {
     return (
@@ -377,7 +378,11 @@ export function Reminders({ onClose, ...cover }: Covered & { onClose: () => void
         helperName={helperName}
         onBack={() => setSelectedId(null)}
         onClose={onClose}
-        onDeleted={(rem) => setDeletedReminder(rem)}
+        onDeleted={(rem) => {
+          const told = { ...rem };
+          setDeletedReminder(told);
+          leaveAfterLifetime("Undo", () => setDeletedReminder((shown) => shown === told ? null : shown));
+        }}
       />
     );
   }

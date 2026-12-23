@@ -3,7 +3,7 @@ import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { alertLine, alertOf, homePaused, personOf } from "@repo/shared"
 import type { SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
-import { type admits as noticeAdmits, type AskKind, type BannerKind, type Event, type Notice, type NoticeApp, type Place, Machine as Notices, type Rejected, type SusanAlertLine, initial, lifetimeMs, machineOver, noticeClosesItselfMs, onScreen, setUpDays, sheetShows, queued, shownAtLeastMs } from "../gen/app__notices.effect.vibe"
+import { type admits as noticeAdmits, type AskKind, type BannerKind, type Event, type Notice, type NoticeApp, type Offer, type Place, Machine as Notices, type Rejected, type SusanAlertLine, initial, lifetimeMs, machineOver, noticeClosesItselfMs, onScreen, setUpDays, sheetShows, queued, shownAtLeastMs } from "../gen/app__notices.effect.vibe"
 import { Machine as Proposals, asking } from "../gen/app__proposal.effect.vibe"
 import { Machine as WebsiteRequests, presented } from "../gen/app__websiteRequests.effect.vibe"
 import { accountSessionFingerprint } from "./enclaveClient.vibe"
@@ -41,6 +41,7 @@ export service NoticeHost {
   act(id: number): void!!
   close(id: number): void!!
   closeBanner(kind: BannerKind): void!!
+  leaveAfterLifetime(offer: Offer, leave: () => void): void!!
   askHer(kind: AskKind, app: NoticeApp, subject: string): (number | undefined)!!
   settleAsk(id: number): void!!
   remindAppointment(subject: string, occurrence: string): boolean!!
@@ -359,6 +360,7 @@ const host = (appointments: Map<string, string>, wifi: WiFiPlugin | undefined, r
   const setups = try Setup
   const careOption = try Effect.serviceOption(CarePlatform)
   const replies = try PubSub.unbounded<Reply>()
+  const scope = try Scope.Scope
   const lock = try Semaphore.make(1)
   const serial = lock.withPermits(1)
   const managedReviewing = try SubscriptionRef.make(false)
@@ -520,6 +522,12 @@ const host = (appointments: Map<string, string>, wifi: WiFiPlugin | undefined, r
     },
     effect closeBanner(kind: BannerKind) {
       serial(notices.send({ type: "closeBanner", kind }, sentBy("Person"))) catch () => undefined
+    },
+    // spec/app/notices.md, "A notice stays its whole lifetime unless the person closes it or acts"
+    effect leaveAfterLifetime(offer: Offer, leave: () => void) {
+      const showing = Stream.changes(Stream.map(notices.changes, (n) => !n.blocked))
+      const over = Stream.switchMap(showing, (shows) => shows ? Stream.fromEffect(sleep(lifetimeMs(offer))) : Stream.empty)
+      try fork.in(scope) Effect.andThen(Stream.runHead(over), sync(leave))
     },
     effect askHer(kind: AskKind, app: NoticeApp, subject: string) {
       const next = serial(notices.send({ type: "askHer", kind, app, subject }, sentBy("App"))) catch () => undefined

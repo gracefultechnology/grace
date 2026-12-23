@@ -3062,6 +3062,10 @@ it("adds a site once across subdomains, edits and restores shortcuts, and opens 
     expect(addHeight).toBeGreaterThanOrEqual(48);
     await act(() => userEvent.click(save));
     await expect.poll(() => localStorage.getItem(key)).toContain("My news");
+    // spec/app/notices.md, "A notice stays its whole lifetime unless the person closes it or acts"
+    const added = page.getByText("Added My news to Home.");
+    await expect.element(added).toBeVisible();
+    await expect.element(added, { timeout: 15_000 }).not.toBeInTheDocument();
     await expect.element(add).not.toBeInTheDocument();
     await native.started("tab-1", "https://www.example.org/news");
     await native.report("tab-1", "https://www.example.org/news", 100, { pageError: null, securityBlocked: false });
