@@ -36,7 +36,14 @@ import {
   statusOf,
   type CareCircle,
 } from "../gen/shared__careCircle.effect.vibe"
-import { Schemas as GrocerySchemas } from "../gen/concierge__groceryAndErrands.effect.vibe"
+import { initial as billPayInitial, type BillPayPolicy } from "../gen/concierge__billPayGuardrails.effect.vibe"
+import {
+  initial as deliveriesInitial,
+  Schemas as GrocerySchemas,
+  type Deliveries,
+} from "../gen/concierge__groceryAndErrands.effect.vibe"
+import { initial as servicesInitial, type Services } from "../gen/concierge__homeServices.effect.vibe"
+import { initial as ridesInitial, type Rides } from "../gen/concierge__ridePlanning.effect.vibe"
 import { Schemas as NotificationSchemas } from "../gen/companion__notifications.effect.vibe"
 import { testSender } from "../src/actors.auth.vibe"
 import {
@@ -78,7 +85,7 @@ import {
 } from "../src/enclaveClient.vibe"
 import { companionIdentityClientFromHttp } from "../src/identityClient.vibe"
 import { createCompanionNativeBridge, decodePersistedSessionJson, encodeNativePersistedSession } from "../src/nativePlugins.ts"
-import { connectedAs, permissiveNativeBridge, rosesCircle, savedCircle, secretOperations } from "./nativeBridge.fixture.ts"
+import { connectedAs, permissiveNativeBridge, billWaiting, rideWaiting, rosesCircle, savedCircle, secretOperations } from "./nativeBridge.fixture.ts"
 
 const ORIGIN = "https://enclave.grace.example/api/product/enclave"
 
@@ -116,6 +123,7 @@ interface EnclaveFixture {
   healthHousehold?: string
   websiteBill?: unknown
   circle: CareCircle
+  services: { rides: Rides; grocery: Deliveries; "home-services": Services; "bill-pay": BillPayPolicy }
   hold?: { readonly path: string; readonly started: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> }
   status: number
   unreadable?: readonly string[]
@@ -140,9 +148,21 @@ interface EnclaveFixture {
 
 const herStation = { id: "wqxr", name: "WQXR New York", genre: "classical", streamUrl: "https://stream.wqxr.org/wqxr", addedBy: "" }
 
+function savedServices(): EnclaveFixture["services"] {
+  return { rides: ridesInitial, grocery: deliveriesInitial, "home-services": servicesInitial, "bill-pay": billPayInitial }
+}
+
+function servicesWire(saved: EnclaveFixture["services"], url: string): unknown {
+  const vertical = url.split("/").at(-1)
+  return vertical === "rides" || vertical === "grocery" || vertical === "home-services" || vertical === "bill-pay"
+    ? { householdId: "household-1", vertical, state: saved[vertical] }
+    : undefined
+}
+
 function enclaveFixture(): EnclaveFixture {
   return {
     circle: circleInitial,
+    services: savedServices(),
     status: 200,
     requests: [],
     headers: [],
@@ -280,6 +300,7 @@ function respondingEnclave(fixture: EnclaveFixture, rawSessionToken = "eliza_ses
             area: "pairing", revision: 2, data: { action: "removeThisPhone" },
           }
         }
+        if (req.method === "GET") payload = servicesWire(fixture.services, req.url) ?? payload
         if (req.url.endsWith("/concierge/bill-pay") && fixture.websiteBill) payload = fixture.websiteBill
         if (req.url.endsWith("/companion/calendar") || req.url.endsWith("/companion/notifications")) {
           const area = req.url.endsWith("/companion/calendar") ? "calendar" : "notifications"
@@ -1282,7 +1303,10 @@ it.effect(
         const billStore = (try BillCoSignStore).store
         const cal = try SharedCalendarMachine
 
-        try shell.updateSpendingLimits({ ridesCents: 4000, deliveryCents: 10000, servicesCents: 12000, askEveryTime: false })
+        const beforeRead = try refusal(shell.updateSpendingLimits({ servicesCents: 12000 }))
+        const askedBeforeRead = try sync(() => fixture.bodies.length)
+        try shell.hydrateFromEnclave()
+        const notSetUp = try shell.updateSpendingLimits({ ridesCents: 4000, deliveryCents: 10000, servicesCents: 12000, askEveryTime: false })
         const riderPhoneBeforeSetup = (try rides.get()).riderPhone
 
         try shell.setupRideService({ provider: "UberHealth", riderPhone: "MobilePhone", mobility: "Standard" })
@@ -1419,6 +1443,9 @@ it.effect(
         const limits = spendingLimits(try rides.get(), try deliveries.get(), try services.get())
 
         try Effect.try(() => {
+          assert.strictEqual(beforeRead, "Couldn't load the current limits. Try again.")
+          assert.strictEqual(askedBeforeRead, 0)
+          assert.deepStrictEqual(notSetUp, { ridesSaved: false })
           assert.strictEqual(riderPhoneBeforeSetup, "NoRiderPhone")
           assert.strictEqual(beforeBook, "BookARide")
           assert.strictEqual(rideSheetOf(bookedRide), "Booked")
@@ -1440,6 +1467,70 @@ it.effect(
           assert.strictEqual(limits.ridesCents, 4000)
           assert.strictEqual(limits.deliveryCents, 10000)
           assert.strictEqual(limits.servicesCents, 12000)
+        })
+      }
+
+      const waiting = enclaveFixture()
+      waiting.services = { ...savedServices(), rides: rideWaiting, "bill-pay": billWaiting }
+      provide connected(waiting) {
+        const shell = try CompanionShell
+        const today = try TodayDigestMachine
+        const rows = () => Effect.map(today.get(), (state) =>
+          state.needs.filter((need) => need.kind === "CoSignNeed").map((need) => need.refId))
+        try shell.hydrateFromEnclave()
+        const asked = try rows()
+        try shell.hydrateFromEnclave()
+        const askedAgain = try rows()
+        try shell.approveRide("ride-1")
+        const afterApprove = try rows()
+        const approved = try sync(() => waiting.bodies.at(-1))
+        try sync(() => {
+          waiting.services = { ...waiting.services, "bill-pay": billPayInitial }
+          waiting.unreadable = ["/concierge/rides"]
+        })
+        try shell.hydrateFromEnclave()
+        const afterCancelled = try rows()
+        const ridesKept = (try (try RidesMachine).get()).rides.map((ride) => ride.phase)
+        try Effect.try(() => {
+          assert.deepStrictEqual(asked, ["ride-1", "bill"])
+          assert.deepStrictEqual(askedAgain, ["ride-1", "bill"])
+          assert.deepStrictEqual(approved, { action: "bookRide", id: "ride-1" })
+          assert.deepStrictEqual(afterApprove, ["bill"])
+          assert.deepStrictEqual(afterCancelled, [])
+          assert.deepStrictEqual(ridesKept, ["Requested", "Requested"])
+        })
+      }
+
+      const limited = enclaveFixture()
+      limited.circle = rosesCircle
+      limited.services = {
+        rides: { ...rideWaiting, rides: [], askEveryTime: true },
+        grocery: { ...deliveriesInitial, spendCapCents: 4000, substitution: "AskCaregiver" },
+        "home-services": servicesInitial,
+        "bill-pay": { ...billPayInitial, householdAutoLimitCents: 7500 },
+      }
+      provide connected(limited) {
+        const shell = try CompanionShell
+        try sync(() => { limited.unreadable = ["/concierge/grocery"] })
+        try shell.hydrateFromEnclave()
+        const notRead = [
+          try refusal(shell.updateSpendingLimits({ servicesCents: 20000 })),
+          try refusal(shell.setupRideService({ provider: "UberHealth", riderPhone: "Landline", mobility: "Standard" })),
+          try refusal(shell.setDeliverySubstitution("PickSimilar")),
+        ]
+        try sync(() => { limited.unreadable = [] })
+        try shell.hydrateFromEnclave()
+        const sentBefore = try sync(() => limited.bodies.length)
+        const saved = try shell.updateSpendingLimits({ deliveryCents: 4000, servicesCents: 20000 })
+        const sent = try sync(() => limited.bodies.slice(sentBefore))
+        const shown = spendingLimits(try (try RidesMachine).get(), try (try DeliveriesMachine).get(), try (try ServicesMachine).get())
+        const bills = (try BillCoSignStore).store
+        try Effect.try(() => {
+          assert.deepStrictEqual(notRead, Array.from({ length: 3 }, () => "Couldn't load the current limits. Try again."))
+          assert.deepStrictEqual(saved, { ridesSaved: true })
+          assert.deepStrictEqual(sent, [{ action: "setServiceCap", serviceCapCents: 20000, askEveryTime: false }])
+          assert.deepStrictEqual(shown, { ridesCents: 3000, deliveryCents: 4000, servicesCents: 20000, askEveryTime: false })
+          assert.strictEqual(bills.get().billLimitCents, 7500)
         })
       }
 
@@ -1880,7 +1971,7 @@ it.effect(
             assert.strictEqual(sharedItem?.importedToShared, true)
             assert.strictEqual(outOnlyImported, false)
             assert.strictEqual(invalidGrantsFailed, true)
-            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 35)
+            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 38)
             assert.strictEqual(
               COMPANION_ENCLAVE_ENDPOINTS.some((endpoint) => endpoint.path.includes("/concierge/voice/carrier")),
               false,
@@ -2069,6 +2160,8 @@ it.effect(
             responsePayload = { householdId, documents: [] }
           } else if (url.pathname.endsWith("/circle") && req.method === "GET") {
             responsePayload = circleWire(circleInitial)
+          } else if (url.pathname.includes("/concierge/") && req.method === "GET") {
+            responsePayload = servicesWire(savedServices(), url.pathname) ?? responsePayload
           } else if (url.pathname.endsWith("/audit/chain")) {
             responsePayload = { householdId, retentionMinDays: 2192, verification: { ok: true }, records: [] }
           }

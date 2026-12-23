@@ -92,7 +92,7 @@ import { MediaShareStore, makeMediaActions } from "./domains/media.vibe"
 import { NotificationPrefsStore, makeNotificationActions, receiveNotifications, receivePlanWatches } from "./domains/notifications.vibe"
 import { makePairingActions } from "./domains/pairing.vibe"
 import { createReactiveStore, type ReactiveStore } from "./domains/reactiveStore.ts"
-import { AboutHerStore, BillCoSignStore, makeServicesHubActions } from "./domains/servicesHub.vibe"
+import { AboutHerStore, BillCoSignStore, makeServicesHubActions, makeServicesReceiver, type ServicesReceiver } from "./domains/servicesHub.vibe"
 import { makeTodayActions, makeTodaySync, type TodaySync } from "./domains/today.vibe"
 import {
   CompanionSession,
@@ -166,12 +166,12 @@ function makeOperatorAndHydrationActions(
   vault: VaultManagerMachine.Shape,
   notifications: NotificationsMachine.Shape,
   notifPrefsStore: ReactiveStore<CompanionNotificationPrefs>,
-  billStore: ReactiveStore<CompanionBillState>,
   calendarMetaStore: ReactiveStore<CompanionCalendarMeta>,
   callMediaStore: ReactiveStore<CompanionCallMediaState>,
   enclave: EnclaveClient.Shape,
   todaySync: TodaySync,
   records: HouseholdRecords.Shape,
+  receiveServices: ServicesReceiver,
   videoCallingEnabled: boolean,
   loadStations: () => void!unknown,
 ) {
@@ -186,9 +186,9 @@ function makeOperatorAndHydrationActions(
       if (stationsLoaded) hydrated = true
 
       const circleSnap = enclave.fetchCircle() catch effect () => undefined
-      if (circleSnap !== undefined && (try receiveCircle(sessionSvc, records, todaySync, session, circleSnap))) {
-        hydrated = true
-      }
+      const circleRead = circleSnap !== undefined &&
+        (try receiveCircle(sessionSvc, records, todaySync, session, circleSnap))
+      if (circleRead) hydrated = true
 
       const digestSnap = enclave.fetchDigest() catch effect () => undefined
       if (digestSnap !== undefined) {
@@ -261,20 +261,7 @@ function makeOperatorAndHydrationActions(
         }
       }
 
-      if (session.areas.includes("services") && (session.role === "PrimaryCaregiver" || session.role === "CaregiverEditor")) {
-        const before = try sync(() => billStore.get().websiteReview)
-        const review = enclave.fetchWebsiteBill() catch effect () => undefined
-        const now = try Clock.currentTimeMillis
-        if ((try sessionSvc.get()) === session) {
-          const websiteReview = review && (!session.householdId || review.householdId === session.householdId) &&
-            review.expiresAt > now && review.expiresAt <= now + 15 * 60 * 1000 &&
-            review.state.phase === "AwaitingCaregiverCoSign" ? review : undefined
-          if (websiteReview) hydrated = true
-          try sync(() => billStore.update((previous) =>
-            previous.websiteReview === before ? { ...previous, websiteReview } : previous,
-          ))
-        }
-      }
+      if (try receiveServices(session, circleRead)) hydrated = true
 
       let appointmentsRead = false
       let remindersRead = false
@@ -426,7 +413,10 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
       const identityStore = (try IdentityStore).store
 
       const todaySync = try makeTodaySync(sessionSvc, today, uiMetaStore, calendarMetaStore)
-      const circleActions = makeCircleActions(sessionSvc, today, circle, enclave, records, todaySync)
+      const receiveServices = makeServicesReceiver(
+        sessionSvc, rides, deliveries, services, billPay, records, todaySync, uiMetaStore, billStore, enclave,
+      )
+      const circleActions = makeCircleActions(sessionSvc, today, circle, enclave, records, todaySync, receiveServices)
       const mediaActions = makeMediaActions(sessionSvc, mediaStore, circle, enclave)
       const pairingActions = makePairingActions(
         sessionSvc,
@@ -447,12 +437,12 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
         vault,
         notifications,
         notifPrefsStore,
-        billStore,
         calendarMetaStore,
         callMediaStore,
         enclave,
         todaySync,
         records,
+        receiveServices,
         videoCallingEnabled,
         mediaActions.loadStations,
       )
@@ -488,6 +478,7 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
           billPay,
           calendar,
           today,
+          circle,
           uiMetaStore,
           billStore,
           aboutHerStore,
@@ -582,6 +573,10 @@ export function companionApplication(options: CompanionOptions = {}) {
 
   const records: { -readonly [K in keyof HouseholdRecords.Shape]: HouseholdRecords.Shape[K] } = {
     replaceCircle: () => Effect.void,
+    replaceRides: () => Effect.void,
+    replaceDeliveries: () => Effect.void,
+    replaceServices: () => Effect.void,
+    replaceBills: () => Effect.void,
   }
 
   const domainMachinesLayer = Layer.mergeAll(
@@ -592,10 +587,10 @@ export function companionApplication(options: CompanionOptions = {}) {
     Layer.effect(NotificationsMachine, makeResettable(notificationsInitial, notificationsMachineOver, resets)),
     Layer.effect(CallingMachine, makeResettable(callingInitial, callingMachineOver, resets)),
     Layer.effect(CareCircleMachine, makeResettable(circleInitial, careCircleMachineOver, resets, (replace) => { records.replaceCircle = replace })),
-    Layer.effect(RidesMachine, makeResettable(ridesInitial, ridesMachineOver, resets)),
-    Layer.effect(DeliveriesMachine, makeResettable(deliveriesInitial, deliveriesMachineOver, resets)),
-    Layer.effect(ServicesMachine, makeResettable(servicesInitial, servicesMachineOver, resets)),
-    Layer.effect(BillPayMachine, makeResettable(billPayInitial, billPayMachineOver, resets)),
+    Layer.effect(RidesMachine, makeResettable(ridesInitial, ridesMachineOver, resets, (replace) => { records.replaceRides = replace })),
+    Layer.effect(DeliveriesMachine, makeResettable(deliveriesInitial, deliveriesMachineOver, resets, (replace) => { records.replaceDeliveries = replace })),
+    Layer.effect(ServicesMachine, makeResettable(servicesInitial, servicesMachineOver, resets, (replace) => { records.replaceServices = replace })),
+    Layer.effect(BillPayMachine, makeResettable(billPayInitial, billPayMachineOver, resets, (replace) => { records.replaceBills = replace })),
     Layer.succeed(HouseholdResetter, resetter),
     Layer.succeed(HouseholdRecords, records),
   )

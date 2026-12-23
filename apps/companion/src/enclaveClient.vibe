@@ -11,9 +11,30 @@ import {
   type ValidGrants,
 } from "../gen/companion.effect.vibe"
 import type { FamilyAlerts } from "../gen/app__calendar.ts"
-import { type BillCarePlan, parseState as parseBillPolicy } from "../gen/concierge__billPayGuardrails.effect.vibe"
-import type { DeliveryKind, GroceryChannel, SubstitutionPolicy } from "../gen/concierge__groceryAndErrands.effect.vibe"
-import type { Mobility, ReturnMode, RideProvider, RiderPhone, TripPurpose, WhenMode } from "../gen/concierge__ridePlanning.effect.vibe"
+import {
+  type BillCarePlan,
+  type BillPayPolicy,
+  decodeState as decodeBillPolicy,
+  parseState as parseBillPolicy,
+} from "../gen/concierge__billPayGuardrails.effect.vibe"
+import {
+  decodeState as decodeDeliveries,
+  type Deliveries,
+  type DeliveryKind,
+  type GroceryChannel,
+  type SubstitutionPolicy,
+} from "../gen/concierge__groceryAndErrands.effect.vibe"
+import { decodeState as decodeHomeServices, type Services } from "../gen/concierge__homeServices.effect.vibe"
+import {
+  decodeState as decodeRides,
+  type Mobility,
+  type ReturnMode,
+  type RideProvider,
+  type RiderPhone,
+  type Rides,
+  type TripPurpose,
+  type WhenMode,
+} from "../gen/concierge__ridePlanning.effect.vibe"
 import type { Event as CallingEvent } from "../gen/shared__calling.effect.vibe"
 import { decodeState as decodeCareCircle, type CareCircle } from "../gen/shared__careCircle.effect.vibe"
 import {
@@ -108,6 +129,16 @@ export interface EnclaveCircleSnapshot {
   }[]
   readonly state: CareCircle
   readonly enclaveAck: EnclaveAck
+}
+
+export interface EnclaveServiceRecord<S> {
+  readonly householdId: string
+  readonly state: S
+  readonly enclaveAck: EnclaveAck
+}
+
+export interface EnclaveBillsRecord extends EnclaveServiceRecord<BillPayPolicy> {
+  readonly websiteReview?: WebsiteBillReview | undefined
 }
 
 export interface EnclaveDigestSnapshot {
@@ -488,12 +519,15 @@ export service EnclaveClient {
   syncMedia(payload: EnclaveMediaActionPayload): EnclaveMediaReceipt!EnclaveRequestError
   fetchStations(): EnclaveStationsRecord!EnclaveRequestError
   saveStations(action: string, expectedRevision: number, stations: readonly EnclaveSavedStation[]): EnclaveStationsRecord!EnclaveRequestError
-  syncRide(payload: EnclaveRideActionPayload): void!EnclaveRequestError
-  syncDelivery(payload: EnclaveGroceryActionPayload): void!EnclaveRequestError
-  syncHomeService(payload: EnclaveHomeServiceActionPayload): void!EnclaveRequestError
-  fetchWebsiteBill(): (WebsiteBillReview | undefined)!EnclaveRequestError
+  fetchRides(): EnclaveServiceRecord<Rides>!EnclaveRequestError
+  syncRide(payload: EnclaveRideActionPayload): EnclaveAck!EnclaveRequestError
+  fetchDeliveries(): EnclaveServiceRecord<Deliveries>!EnclaveRequestError
+  syncDelivery(payload: EnclaveGroceryActionPayload): EnclaveAck!EnclaveRequestError
+  fetchHomeServices(): EnclaveServiceRecord<Services>!EnclaveRequestError
+  syncHomeService(payload: EnclaveHomeServiceActionPayload): EnclaveAck!EnclaveRequestError
+  fetchBills(): EnclaveBillsRecord!EnclaveRequestError
   reviewWebsiteBill(websiteRequestId: string, approve: boolean): WebsiteBillReview!EnclaveRequestError
-  syncBillDecision(payload: EnclaveBillPayActionPayload): void!EnclaveRequestError
+  syncBillDecision(payload: EnclaveBillPayActionPayload): EnclaveAck!EnclaveRequestError
   syncMedications(payload: EnclaveMedicationsActionPayload): void!EnclaveRequestError
   fetchEnclaveHealth(): Readonly<Record<string, unknown>>!EnclaveRequestError
   fetchEnclaveSessionHealth(): EnclaveHealthSnapshot!EnclaveRequestError
@@ -583,8 +617,11 @@ export const COMPANION_ENCLAVE_ENDPOINTS = [
   { method: "POST", path: ROUTE_PATHS.media },
   { method: "GET", path: ROUTE_PATHS.stations },
   { method: "POST", path: ROUTE_PATHS.stations },
+  { method: "GET", path: ROUTE_PATHS.rides },
   { method: "POST", path: ROUTE_PATHS.rides },
+  { method: "GET", path: ROUTE_PATHS.grocery },
   { method: "POST", path: ROUTE_PATHS.grocery },
+  { method: "GET", path: ROUTE_PATHS.homeServices },
   { method: "POST", path: ROUTE_PATHS.homeServices },
   { method: "GET", path: ROUTE_PATHS.billPay },
   { method: "POST", path: ROUTE_PATHS.billPay },
@@ -633,10 +670,13 @@ function refusingShape(reason: string): EnclaveClient.Shape {
     syncMedia: () => reject(ROUTE_PATHS.media),
     fetchStations: () => reject(ROUTE_PATHS.stations),
     saveStations: () => reject(ROUTE_PATHS.stations),
+    fetchRides: () => reject(ROUTE_PATHS.rides),
     syncRide: () => reject(ROUTE_PATHS.rides),
+    fetchDeliveries: () => reject(ROUTE_PATHS.grocery),
     syncDelivery: () => reject(ROUTE_PATHS.grocery),
+    fetchHomeServices: () => reject(ROUTE_PATHS.homeServices),
     syncHomeService: () => reject(ROUTE_PATHS.homeServices),
-    fetchWebsiteBill: () => reject(ROUTE_PATHS.billPay),
+    fetchBills: () => reject(ROUTE_PATHS.billPay),
     reviewWebsiteBill: () => reject(ROUTE_PATHS.billPay),
     syncBillDecision: () => reject(ROUTE_PATHS.billPay),
     syncMedications: () => reject(ROUTE_PATHS.medications),
@@ -1174,6 +1214,15 @@ function readWebsiteBill(input: unknown): WebsiteBillReview | undefined {
 
 function makeEnclaveServicesAndOperatorMethods(origin: string, transport: EnclaveTransport) {
   const { execute, postJson, readJson } = transport
+  effect function readService<S, E>(endpoint: string, vertical: string, label: string, decode: (input: unknown) => S!E) {
+    const { raw, status } = try transport.readSettled(endpoint, label)
+    const { householdId, vertical: answered, state } = asRecord(raw)
+    const saved = decode(state) catch effect () => undefined
+    if (saved === undefined || answered !== vertical || typeof householdId !== "string" || !householdId.trim()) {
+      throw new EnclaveRequestError({ endpoint, status, reason: `Unexpected ${label} payload` })
+    }
+    return { raw, record: { householdId, state: saved, enclaveAck: mintEnclaveAck(endpoint) } }
+  }
   return {
         effect fetchDocuments() {
           const endpoint = ROUTE_PATHS.documents
@@ -1301,19 +1350,30 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
           const response = try postJson(endpoint, { action, expectedRevision, data: { stations, onTablet } })
           return try readStationsRecord(endpoint, response.status, try readJson(endpoint, response, "stations"))
         },
+        effect fetchRides() {
+          return (try readService(ROUTE_PATHS.rides, "rides", "rides", decodeRides)).record
+        },
         effect syncRide(payload: EnclaveRideActionPayload) {
           try postJson(ROUTE_PATHS.rides, payload)
+          return mintEnclaveAck(ROUTE_PATHS.rides)
+        },
+        effect fetchDeliveries() {
+          return (try readService(ROUTE_PATHS.grocery, "grocery", "deliveries", decodeDeliveries)).record
         },
         effect syncDelivery(payload: EnclaveGroceryActionPayload) {
           try postJson(ROUTE_PATHS.grocery, payload)
+          return mintEnclaveAck(ROUTE_PATHS.grocery)
+        },
+        effect fetchHomeServices() {
+          return (try readService(ROUTE_PATHS.homeServices, "home-services", "home services", decodeHomeServices)).record
         },
         effect syncHomeService(payload: EnclaveHomeServiceActionPayload) {
           try postJson(ROUTE_PATHS.homeServices, payload)
+          return mintEnclaveAck(ROUTE_PATHS.homeServices)
         },
-        effect fetchWebsiteBill() {
-          const endpoint = ROUTE_PATHS.billPay
-          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
-          return readWebsiteBill(try readJson(endpoint, response, "website bill review"))
+        effect fetchBills() {
+          const { raw, record } = try readService(ROUTE_PATHS.billPay, "bill-pay", "bills", decodeBillPolicy)
+          return { ...record, websiteReview: readWebsiteBill(raw) }
         },
         effect reviewWebsiteBill(websiteRequestId: string, approve: boolean) {
           const endpoint = ROUTE_PATHS.billPay
@@ -1331,6 +1391,7 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
         },
         effect syncBillDecision(payload: EnclaveBillPayActionPayload) {
           try postJson(ROUTE_PATHS.billPay, payload)
+          return mintEnclaveAck(ROUTE_PATHS.billPay)
         },
         effect syncMedications(payload: EnclaveMedicationsActionPayload) {
           try postJson(ROUTE_PATHS.medications, payload)

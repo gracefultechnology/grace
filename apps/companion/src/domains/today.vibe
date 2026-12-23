@@ -6,6 +6,7 @@ import {
   canRaiseNeed,
   canRecordOutcome,
   canRecordToday,
+  canResolveNeed,
   canSetSharingEnabled,
   closedRowKind,
   entryStands,
@@ -37,6 +38,7 @@ export interface TodaySync {
   readonly beginRefresh: (session: HouseholdSession) => void!!
   readonly receiveSharing: (session: HouseholdSession, snapshot: EnclaveDigestSnapshot) => void!!
   readonly receiveCircle: (session: HouseholdSession, circle: CareCircle, ack: EnclaveAck) => void!!
+  readonly receiveCoSigns: (session: HouseholdSession, waiting: () => (readonly string[])!!, ack: EnclaveAck) => void!!
   readonly receiveDay: (session: HouseholdSession, read: DayReport | undefined, wholeDay: boolean) => void!!
   readonly receiveAnswer: (session: HouseholdSession, ack: EnclaveAck) => void!!
 }
@@ -101,6 +103,12 @@ export effect function makeTodaySync(
   calendarMetaStore: ReactiveStore<CompanionCalendarMeta>,
 ): TodaySync!! {
   const serial = try Semaphore.make(1)
+  effect function minuteNow() {
+    const now = try Clock.currentTimeMillis
+    const onPhone = new Date(now)
+    const zone = try sync(() => calendarMetaStore.get().tabletZone)
+    return minuteOnTablet(now, zone) ?? onPhone.getHours() * 60 + onPhone.getMinutes()
+  }
   const isCurrent = (session: HouseholdSession) => () => sessionSvc.snapshot() === session
   let lastRead: LastRead | undefined
 
@@ -206,10 +214,7 @@ export effect function makeTodaySync(
         const stillHere = isCurrent(session)
         const relay = cloudRelayAckSender(ack)
         if (!stillHere() || relay === undefined) return
-        const now = try Clock.currentTimeMillis
-        const onPhone = new Date(now)
-        const zone = try sync(() => calendarMetaStore.get().tabletZone)
-        const atMin = minuteOnTablet(now, zone) ?? onPhone.getHours() * 60 + onPhone.getMinutes()
+        const atMin = try minuteNow()
         for (const concern of CIRCLE_CONCERNS) {
           const current = try today.get()
           const kind = closedRowKind(concern)
@@ -219,6 +224,25 @@ export effect function makeTodaySync(
             today.send({ type: "raiseNeed", kind, refId: concern, atMin }, relay, stillHere) catch effect () => undefined
           } else if (!open && canCircleClosed(current, concern, relay)) {
             today.send({ type: "circleClosed", concern }, relay, stillHere) catch effect () => undefined
+          }
+        }
+      })
+    },
+    effect receiveCoSigns(session: HouseholdSession, waiting: () => (readonly string[])!!, ack: EnclaveAck) {
+      try serial.withPermit(effect {
+        const stillHere = isCurrent(session)
+        const relay = cloudRelayAckSender(ack)
+        if (!stillHere() || relay === undefined) return
+        const atMin = try minuteNow()
+        const refIds = try waiting()
+        for (const { kind, refId } of (try today.get()).needs) {
+          if (kind === "CoSignNeed" && !refIds.includes(refId) && canResolveNeed(try today.get(), kind, refId, relay)) {
+            today.send({ type: "resolveNeed", kind, refId }, relay, stillHere) catch effect () => undefined
+          }
+        }
+        for (const refId of refIds) {
+          if (canRaiseNeed(try today.get(), "CoSignNeed", refId, atMin, relay)) {
+            today.send({ type: "raiseNeed", kind: "CoSignNeed", refId, atMin }, relay, stillHere) catch effect () => undefined
           }
         }
       })

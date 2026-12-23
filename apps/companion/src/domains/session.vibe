@@ -4,6 +4,10 @@ import {
   vaultClearSession,
   vaultLoadSession,
 } from "../../gen/companion.effect.vibe"
+import type { BillPayPolicy } from "../../gen/concierge__billPayGuardrails.effect.vibe"
+import type { Deliveries } from "../../gen/concierge__groceryAndErrands.effect.vibe"
+import type { Services } from "../../gen/concierge__homeServices.effect.vibe"
+import type { Rides } from "../../gen/concierge__ridePlanning.effect.vibe"
 import type { CareCircle } from "../../gen/shared__careCircle.effect.vibe"
 import { sessionSender } from "../actors.auth.vibe"
 import {
@@ -51,9 +55,14 @@ export service HouseholdResetter {
 }
 
 // spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"
+// spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"
 export service HouseholdRecords {
   static readonly key = "@repo/companion/HouseholdRecords"
   replaceCircle(saved: CareCircle): void!!
+  replaceRides(saved: Rides): void!!
+  replaceDeliveries(saved: Deliveries): void!!
+  replaceServices(saved: Services): void!!
+  replaceBills(saved: BillPayPolicy): void!!
 }
 
 export effect function savePersistedCompanionSession(

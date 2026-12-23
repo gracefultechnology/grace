@@ -5,6 +5,10 @@ import { expect, onTestFinished } from "vitest";
 import { page } from "vitest/browser";
 import { Schemas as CompanionSchemas } from "../gen/companion.effect.vibe";
 import { Schemas as CallingSchemas } from "../gen/shared__calling.effect.vibe";
+import { initial as billPayInitial, type BillPayPolicy } from "../gen/concierge__billPayGuardrails.ts";
+import { initial as deliveriesInitial, type Deliveries } from "../gen/concierge__groceryAndErrands.ts";
+import { initial as servicesInitial } from "../gen/concierge__homeServices.ts";
+import { initial as ridesInitial } from "../gen/concierge__ridePlanning.ts";
 import { initial as circleInitial, roleOf, statusOf, type CareCircle } from "../gen/shared__careCircle.ts";
 import { App } from "../src/App.tsx";
 import { testSender } from "../src/actors.auth.vibe";
@@ -32,6 +36,9 @@ export type TestCallingSnapshot = Omit<EnclaveCallingSnapshot, "enclaveAck">;
 
 export interface TestEnclaveOverrides {
   readonly circle?: CareCircle;
+  readonly deliveries?: Deliveries;
+  readonly bills?: BillPayPolicy;
+  readonly billsDown?: () => boolean;
   readonly websiteBill?: WebsiteBillReview;
   readonly onWebsiteBill?: (requestId: string, approve: boolean) => WebsiteBillReview;
   readonly auditRecords?: readonly EnclaveAuditChainRecord[];
@@ -177,14 +184,36 @@ export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
           onTablet: ["wqxr"],
         }),
       saveStations: (_action, expectedRevision, stations) => Effect.succeed({ revision: expectedRevision + 1, stations, onTablet: ["wqxr"] }),
-      syncRide: () => Effect.void,
-      syncDelivery: () => Effect.void,
-      syncHomeService: () => Effect.void,
-      fetchWebsiteBill: () => Effect.succeed(overrides.websiteBill),
+      fetchRides: () =>
+        Effect.sync(() => ({ householdId: "household-1", state: ridesInitial, enclaveAck: mintEnclaveAck("/api/product/enclave/concierge/rides") })),
+      syncRide: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/concierge/rides")),
+      fetchDeliveries: () =>
+        Effect.sync(() => ({
+          householdId: "household-1",
+          state: overrides.deliveries ?? deliveriesInitial,
+          enclaveAck: mintEnclaveAck("/api/product/enclave/concierge/grocery"),
+        })),
+      syncDelivery: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/concierge/grocery")),
+      fetchHomeServices: () =>
+        Effect.sync(() => ({
+          householdId: "household-1",
+          state: servicesInitial,
+          enclaveAck: mintEnclaveAck("/api/product/enclave/concierge/home-services"),
+        })),
+      syncHomeService: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/concierge/home-services")),
+      fetchBills: () =>
+        Effect.suspend(() => overrides.billsDown?.() === true
+          ? Effect.fail(new EnclaveRequestError({ endpoint: "/api/product/enclave/concierge/bill-pay", status: 503, reason: "Unreachable" }))
+          : Effect.succeed({
+              householdId: "household-1",
+              state: overrides.bills ?? billPayInitial,
+              websiteReview: overrides.websiteBill,
+              enclaveAck: mintEnclaveAck("/api/product/enclave/concierge/bill-pay"),
+            })),
       reviewWebsiteBill: (id, approve) => overrides.onWebsiteBill
         ? Effect.succeed(overrides.onWebsiteBill(id, approve))
         : Effect.die("No website bill expected"),
-      syncBillDecision: () => Effect.void,
+      syncBillDecision: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/concierge/bill-pay")),
       syncMedications: () => Effect.void,
       fetchEnclaveHealth: () => Effect.succeed({ status: "ok", zoneMode: "two-zone-hipaa", rlsEnforced: true }),
       fetchEnclaveSessionHealth: () =>

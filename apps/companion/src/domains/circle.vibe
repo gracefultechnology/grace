@@ -34,6 +34,7 @@ import {
 import type { EnclaveCircleSnapshot, EnclaveClient } from "../enclaveClient.vibe"
 import { recordTodayDigestReceipt } from "../receipts.vibe"
 import { actorFor, ensureAllowed, type CompanionSession, type HouseholdRecords } from "./session.vibe"
+import type { ServicesReceiver } from "./servicesHub.vibe"
 import type { TodaySync } from "./today.vibe"
 
 interface InviteCircleMemberInput {
@@ -63,12 +64,14 @@ export function makeCircleActions(
   enclave: EnclaveClient.Shape,
   records: HouseholdRecords.Shape,
   todaySync: TodaySync,
+  receiveServices: ServicesReceiver,
 ) {
   return {
     effect hydrateHousehold() {
       const asked = try sessionSvc.get()
       const circleExit = try exit(enclave.fetchCircle())
       let session = try sessionSvc.get()
+      let circleRead = false
       if (Exit.isSuccess(circleExit) && session === asked) {
         const snap = circleExit.value
         if (session.kind !== "Connected" && snap.householdId.trim() !== "") {
@@ -88,7 +91,7 @@ export function makeCircleActions(
           session = { kind: "Connected", role: restoredRole, areas: ALL_HOUSEHOLD_AREAS }
           try sessionSvc.set(session)
         }
-        try receiveCircle(sessionSvc, records, todaySync, session, snap)
+        circleRead = try receiveCircle(sessionSvc, records, todaySync, session, snap)
         if (session.kind === "Connected") {
           const nextMode = snap.carePlan === "Independent" || snap.carePlan === "Collaborative" || snap.carePlan === "ManagedMemorySupport"
             ? snap.carePlan
@@ -102,6 +105,7 @@ export function makeCircleActions(
         }
       }
       if (session.kind !== "Connected") return
+      try receiveServices(session, circleRead)
       const digestExit = try exit(enclave.fetchDigest())
       if (Exit.isSuccess(digestExit)) {
         const snap = digestExit.value

@@ -31,6 +31,7 @@ import {
   useRidesSelector,
   useServicesSelector,
   useSession,
+  useUiMetaState,
 } from "../useCompanion.ts";
 
 const selectRides = (rides: Rides) => rides;
@@ -322,6 +323,7 @@ function SpendingLimitsCard({
   readonly run: ReturnType<typeof useActionFeedback>["run"];
 }) {
   const [draft, setDraft] = useState<LimitsDraft>({});
+  const [ridesNotSaved, setRidesNotSaved] = useState(false);
 
   const ridesDollars = draft.rides ?? String(Math.round(limits.ridesCents / 100));
   const deliveryDollars = draft.delivery ?? String(Math.round(limits.deliveryCents / 100));
@@ -417,6 +419,10 @@ function SpendingLimitsCard({
             onCheckedChange={(checked) => setDraft((prev) => ({ ...prev, askNewPayee: checked }))}
           />
 
+          {ridesNotSaved ? (
+            <Alert variant="info">Rides aren&rsquo;t set up yet, so your choices for rides weren&rsquo;t saved.</Alert>
+          ) : null}
+
           <Button
             variant="prominent"
             size="md"
@@ -427,14 +433,15 @@ function SpendingLimitsCard({
               if (!limitsValid) return;
               void run((shell) =>
                 shell.updateSpendingLimits({
-                  ridesCents: parsedRidesCents,
-                  deliveryCents: parsedDeliveryCents,
-                  servicesCents: parsedServicesCents,
-                  askEveryTime: askEveryTimeDraft,
-                  billLimitCents: parsedBillsCents,
-                  askNewPayee: askNewPayeeDraft,
+                  ridesCents: draft.rides === undefined ? undefined : parsedRidesCents,
+                  deliveryCents: draft.delivery === undefined ? undefined : parsedDeliveryCents,
+                  servicesCents: draft.services === undefined ? undefined : parsedServicesCents,
+                  askEveryTime: draft.askEveryTime,
+                  billLimitCents: draft.bills === undefined ? undefined : parsedBillsCents,
+                  askNewPayee: draft.askNewPayee,
                 }),
               ).then((exit) => {
+                setRidesNotSaved(Exit.isSuccess(exit) && !exit.value.ridesSaved);
                 if (Exit.isSuccess(exit)) setDraft({});
               });
             }}
@@ -454,6 +461,7 @@ export function ServicesSettingsSection({ seniorLabel }: { readonly seniorLabel:
   const services = useServicesSelector(selectServices);
   const circle = useCareCircleSelector(selectCircle);
   const billState = useBillCoSignState();
+  const { servicesRead } = useUiMetaState();
   const { error, busy, run } = useActionFeedback();
 
   const limits = spendingLimits(rides, deliveries, services);
@@ -468,6 +476,28 @@ export function ServicesSettingsSection({ seniorLabel }: { readonly seniorLabel:
     { key: "UsualGroceries", label: "Usual groceries" },
     { key: "HomeServicesRow", label: `Services (People ${caregiverName} trusts)` },
   ];
+
+  if (!servicesRead) {
+    return editor === undefined ? null : (
+      <section
+        aria-label="Spending limits"
+        className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float"
+      >
+        <h2 className="m-0 text-body font-bold text-foreground">Spending limits</h2>
+        <p className="m-0 text-detail text-muted-foreground">The current services and limits aren&rsquo;t loaded yet.</p>
+        <Button
+          variant="outline"
+          size="md"
+          loading={busy}
+          disabled={busy}
+          className="min-h-12 self-start rounded-full text-control font-bold"
+          onClick={() => void run((shell) => shell.hydrateFromEnclave())}
+        >
+          Try again
+        </Button>
+      </section>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-4">

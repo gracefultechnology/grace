@@ -342,6 +342,7 @@ export interface CompanionUiMetaState {
   readonly digestRevision?: number;
   readonly dayRead: DayRead;
   readonly todayEntries: Readonly<Record<number, TodaySource>>;
+  readonly servicesRead: boolean;
   readonly serviceHomeAddress: string;
   readonly unlockedAlertDetail: string | undefined;
 }
@@ -350,6 +351,7 @@ export const INITIAL_UI_META: CompanionUiMetaState = {
   calendarEventWhenMin: undefined,
   dayRead: "DayNotReadYet",
   todayEntries: {},
+  servicesRead: false,
   serviceHomeAddress: "",
   unlockedAlertDetail: undefined,
 };

@@ -3,11 +3,9 @@ import { Effect, Layer, Schema } from "effect";
 import { expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { initial as initialBill } from "../gen/concierge__billPayGuardrails.ts";
-import { Schemas as GrocerySchemas } from "../gen/concierge__groceryAndErrands.effect.vibe";
 import { Schemas as NotificationSchemas } from "../gen/companion__notifications.effect.vibe";
 import { testSender } from "../src/actors.auth.vibe";
 import {
-  BillPayMachine,
   CallMediaStore,
   CallingMachine,
   CareCircleMachine,
@@ -31,7 +29,7 @@ import {
   placeAndAnswerIncomingCall,
   takeScreenControlAndTap,
 } from "./companionBrowserHelpers.tsx";
-import { connectedAs, permissiveNativeBridge, rosesCircle } from "./nativeBridge.fixture.ts";
+import { billWaiting, connectedAs, orderWaiting, permissiveNativeBridge, rosesCircle } from "./nativeBridge.fixture.ts";
 import "../src/main.css";
 
 const EIGHT_AUDIT_RECORDS: readonly EnclaveAuditChainRecord[] = Array.from({ length: 8 }, (_, idx) => ({
@@ -460,6 +458,8 @@ it("Home handles hazards, co-sign, bills, and missed reminders", async () => {
     session: connectedAs("PrimaryCaregiver"),
     enclaveLayer: makeCompanionTestEnclave({
       circle: rosesCircle,
+      deliveries: orderWaiting,
+      bills: billWaiting,
       reminders: () => herDay(1, reminders),
       onSyncReminders: (payload) => {
         answered.push(payload);
@@ -476,44 +476,7 @@ it("Home handles hazards, co-sign, bills, and missed reminders", async () => {
           m.send({ type: "changeCarePlanMode", nextMode: "Collaborative" }, testSender("SeniorOwner")),
           m.send({ type: "renameSeniorProfile", nextName: "Margaret" }, testSender("SeniorOwner")),
           m.send({ type: "updateTabletHealth", batteryPct: 80, lastSeenMin: 580, graceTalkMin: 575, onCall: false, stuckTask: "NoStuckTask" }, testSender("TabletHost")),
-          m.send({ type: "raiseNeed", kind: "CoSignNeed", refId: "order-1", atMin: 582 }, testSender("CloudRelay")),
         ]),
-      ),
-      Effect.flatMap(DeliveriesMachine, (m) =>
-        Effect.all([
-          m.send({ type: "setUpStore", kind: "Groceries", channel: "KrogerCart" }, testSender("PrimaryCaregiver")),
-          m.send(
-            {
-              type: "buildReviewableCart",
-              id: "order-1",
-              kind: "Groceries",
-              channel: "KrogerCart",
-              itemCount: 6,
-              totalCents: 14500,
-              totalKnown: true,
-              restricted: false,
-              deliveryNote: "Porch",
-              clinicalNote: Schema.decodeUnknownSync(GrocerySchemas.SecretClinicalNote)("low-sodium"),
-            },
-            testSender("GroceryAgent"),
-          ),
-          m.send({ type: "requestCoSign", id: "order-1" }, testSender("SeniorOwner")),
-        ]),
-      ),
-      Effect.flatMap(BillPayMachine, (m) =>
-        m.send(
-          {
-            type: "evaluateBill",
-            payeeRef: "city-water",
-            amountCents: 9500,
-            rollingAvgCents: 5000,
-            payeeVerified: false,
-            portalSupported: true,
-            preferDigitalCheck: false,
-            fundingTokenRef: "tok-1",
-          },
-          testSender("BillSystem"),
-        ),
       ),
     ]),
   );
@@ -534,7 +497,7 @@ it("Home handles hazards, co-sign, bills, and missed reminders", async () => {
   await expect.element(page.getByRole("button", { name: "Open reminder" })).not.toBeInTheDocument();
   expect(answered).toEqual([{ action: "complete", id: "walk", outcomeDate: "2026-12-07", expectedRevision: 1 }]);
 
-  await page.getByRole("button", { name: "Approve or decline" }).click();
+  await page.getByRole("button", { name: "Approve or decline" }).first().click();
   await expect.element(page.getByRole("dialog").getByText("Needs your OK")).toBeVisible();
   await expect.element(page.getByText("Kroger")).toBeVisible();
   await page.getByRole("button", { name: "Approve" }).click();
@@ -542,6 +505,7 @@ it("Home handles hazards, co-sign, bills, and missed reminders", async () => {
   await page.getByRole("button", { name: "Close", exact: true }).click();
   const deliveries = await runtime.runPromise(Effect.flatMap(DeliveriesMachine, (m) => m.get()));
   expect(deliveries.orders[0]?.coSignedBy).toBe("CaregiverInCompanion");
+  await expect.element(page.getByRole("button", { name: "Approve or decline" })).toBeVisible();
 
   await page.getByRole("button", { name: /^People/ }).click();
   const circle = page.getByRole("region", { name: "Care Circle" });
@@ -551,11 +515,11 @@ it("Home handles hazards, co-sign, bills, and missed reminders", async () => {
   await expect.element(circle.getByRole("listitem").filter({ hasText: "David" }).getByRole("button", { name: "Revoke" })).toBeVisible();
 });
 
-async function mountAsMargaret(videoCallingEnabled = false) {
+async function mountAsMargaret(videoCallingEnabled = false, enclaveLayer = acceptingEnclave) {
   const runtime = await mountCompanion({
     bridge: permissiveNativeBridge(),
     session: connectedAs("PrimaryCaregiver"),
-    enclaveLayer: acceptingEnclave,
+    enclaveLayer,
     videoCallingEnabled,
   });
   await runtime.runPromise(
@@ -596,7 +560,8 @@ it("CallOverlay answers incoming calls, supports screen control and keeps StopSa
 
 // spec/companion/servicesHub.md, "Story: See Margaret's services and my spending limits on My page"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"; spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"
 it("My page manages Care Circle, Services, Bills limits, Quiet Hours and Media", async () => {
-  const runtime = await mountAsMargaret();
+  let billsDown = true;
+  const runtime = await mountAsMargaret(false, makeCompanionTestEnclave({ billsDown: () => billsDown }));
   await page.getByRole("button", { name: "Send to Margaret" }).click();
   await userEvent.type(page.getByLabelText("Photo or clip caption"), "Garden roses");
   await page.getByRole("button", { name: "Send to Margaret" }).last().click();
@@ -645,6 +610,13 @@ it("My page manages Care Circle, Services, Bills limits, Quiet Hours and Media",
   await page.getByRole("button", { name: "You — My page" }).click();
   await expect.element(page.getByText("Grace: something at home needs you")).toBeVisible();
   expect(document.body.textContent).not.toMatch(/Lisinopril/);
+  await expect.element(page.getByText("The current services and limits aren’t loaded yet.")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Save spending limits" })).not.toBeInTheDocument();
+  billsDown = false;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await userEvent.fill(page.getByLabelText("Rides ($)"), "40");
+  await page.getByRole("button", { name: "Save spending limits" }).click();
+  await expect.element(page.getByText("Rides aren’t set up yet, so your choices for rides weren’t saved.")).toBeVisible();
   await page.getByRole("button", { name: "Connect ride service" }).click();
   await expect.element(page.getByLabelText("Bills ($)")).toBeVisible();
   await expect.element(page.getByRole("switch", { name: "Ask before paying a new payee" })).toBeVisible();
