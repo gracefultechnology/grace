@@ -2,14 +2,17 @@
 import { dispatchHouseholdPushBatch, pushRelayConfigured } from "./enclave/push.egress.vibe"
 import { generateRequestId } from "./enclaveRequest.ts"
 import { isZoneOneBaaConfigured } from "./enclaveRoutesShared.vibe"
+import { okPhones, waitsForOk } from "./enclaveRoutesVerticals.vibe"
 import type { EnclaveDbClient, EnclaveDbQueryable, EnclaveEnv, ReminderItem } from "./enclaveSchemas.ts"
 import {
   appendPersistedAudit,
+  caregiverPhones,
   dbQuery,
   loadCompanionSync,
-  loadPushTokens,
+  loadHeldOks,
   loadRemindersState,
   removeUnregisteredPushToken,
+  saveHeldOks,
   scheduleReminderWake,
   withDueReminderWake,
   withReminderHousehold,
@@ -104,9 +107,8 @@ export function tabletWatches(plans: readonly ReminderItem[], timeZone: string, 
     }))
 }
 
-effect function alertPhones(tx: EnclaveDbQueryable, householdId: string) {
-  const members = (try dbQuery(tx, "SELECT member_id FROM grace_care_circle_members WHERE household_id = $1 AND actor_role = 'PrimaryCaregiver' AND member_status = 'ActiveMember' AND has_companion", [householdId])).rows
-  return (try loadPushTokens(tx, householdId)).filter((t) => t.platform !== "apns_voip" && members.some((m) => m.member_id === t.memberId))
+function alertPhones(tx: EnclaveDbQueryable, householdId: string) {
+  return caregiverPhones(tx, householdId, ["PrimaryCaregiver"])
 }
 
 // spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"
@@ -121,12 +123,34 @@ export effect function familyAlerts(tx: EnclaveDbQueryable, householdId: string,
 
 export effect function recheckReminders(tx: EnclaveDbQueryable, householdId: string, now: number) {
   const plans = try loadRemindersState(tx, householdId)
-  if (plans.timeZone && plans.reminders.some((p) => p.tellFamily)) {
+  if ((plans.timeZone && plans.reminders.some((p) => p.tellFamily)) || (try loadHeldOks(tx, householdId)).length > 0) {
     try scheduleReminderWake(tx, householdId, now)
   }
 }
 
+// spec/companion/notifications.md, "Each source has one push kind, and only a problem at home, her ask and her missed call come through in quiet hours"
+effect function releaseHeldOk(tx: EnclaveDbQueryable, householdId: string, env: EnclaveEnv) {
+  const held = try loadHeldOks(tx, householdId)
+  if (held.length === 0 || (try loadCompanionSync(tx, householdId, "notifications")).data.quiet === true) return undefined
+  const tokens = (try okPhones(tx, householdId)).filter((t) => pushRelayConfigured(env, t.platform))
+  if (tokens.length === 0) return undefined
+  for (const [index, ask] of held.entries()) {
+    if (!(try waitsForOk(tx, householdId, ask))) continue
+    try saveHeldOks(tx, householdId, held.slice(index + 1))
+    return { householdId, tokens, eventId: generateRequestId(), category: "needs_ok" }
+  }
+  try saveHeldOks(tx, householdId, [])
+  return undefined
+}
+
 effect function prepare(tx: EnclaveDbQueryable, householdId: string, now: number, env: EnclaveEnv) {
+  const released = try releaseHeldOk(tx, householdId, env)
+  if (released === undefined) return try prepareReminder(tx, householdId, now, env)
+  try scheduleReminderWake(tx, householdId, now)
+  return released
+}
+
+effect function prepareReminder(tx: EnclaveDbQueryable, householdId: string, now: number, env: EnclaveEnv) {
   const plans = try loadRemindersState(tx, householdId)
   if (!plans.timeZone) return undefined
   const items = occurrences(plans.reminders, plans.timeZone, now)

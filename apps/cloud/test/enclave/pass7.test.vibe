@@ -652,11 +652,11 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
   it.effect("The enclave wakes for a tablet-zone reminder with Companion closed, rechecks answers and sends only an opaque alert", () => effect {
     provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
       const { trackedDb, observedDepths, recordDepth } = try setupTrackedPass7()
-      let refusal: "FirstOnly" | "Always" | "AppRemoved" = "FirstOnly"
+      let refusal: "FirstOnly" | "Always" | "AppRemoved" | "None" = "FirstOnly"
       const relay = try Effect.promise(() => startLoopbackProviderServer(recordDepth, (url, count) =>
         refusal === "Always" ? { status: url.startsWith("/3/device/") ? 503 : 404, error: "temporarily_unavailable" }
           : refusal === "AppRemoved" ? { status: url.startsWith("/3/device/") ? 410 : 404, error: "UNREGISTERED" }
-          : count === 1 ? { status: 503, error: "temporarily_unavailable" } : undefined))
+          : refusal === "FirstOnly" && count === 1 ? { status: 503, error: "temporarily_unavailable" } : undefined))
       try (effect {
       const env = baseEnv({
         FCM_ORIGIN: relay.origin, FCM_PROJECT_ID: "grace-companion", FCM_AUTH_TOKEN: "test-fcm",
@@ -827,6 +827,51 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep((try register(primary, "primary-iphone", "apns")).status, 200)
       try expectDeep([try alerts(env), try check(), messages().length], ["AlertsOn", true, 11], "Told once the phone registers again")
       try expectDeep((try replace([])).status, 200)
+
+      // spec/companion/notifications.md, "Each source has one push kind, and only a problem at home, her ask and her missed call come through in quiet hours"
+      refusal = "None"
+      try expectDeep((try register("acc_p7_family", "family-phone")).status, 200)
+      try expectDeep((try register("acc_p7_helper", "helper-phone")).status, 200)
+      try expectDeep((try register(primary, "primary-voip", "apns_voip")).status, 200)
+      const shop = (body: Record<string, unknown>, account = senior) => invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/grocery", account, body, env })
+      try expectDeep((try shop({ action: "setUpStore", kind: "Groceries", channel: "InstacartList" }, primary)).status, 200)
+      const askForOk = (id: string) => effect {
+        try expectDeep((try shop({ action: "buildReviewableCart", id, kind: "Groceries", channel: "InstacartList", itemCount: 3, totalCents: 900000, totalKnown: true, restricted: false, deliveryNote: "Leave at the door" })).status, 200)
+        const before = relay.requests.length
+        const asked = try shop({ action: "requestCoSign", id })
+        try expectDeep([asked.status, asked.body.error], [200, undefined])
+        return try alertsSince(before)
+      }
+      const alertsSince = (before: number) => effect {
+        return relay.requests.slice(before).map((r) => {
+          const sent = parseJsonObject(r.body)
+          const message = sent.message as { readonly token: string; readonly data: { readonly category: string } } | undefined
+          return message === undefined ? [r.url, sent.category] : [message.token, message.data.category]
+        }).sort()
+      }
+      const bothCaregivers = [["/3/device/primary-iphone", "needs_ok"], ["other-phone", "needs_ok"], ["primary-phone", "needs_ok"]]
+      try expectDeep(try askForOk("ok-now"), bothCaregivers, "only the people who can give the OK hear about it")
+      try expectDeep((try shop({ action: "declineGroceryCart", id: "ok-now" }, primary)).status, 200)
+      try expectDeep((try shop({ action: "cancelGroceryOrder", id: "ok-now" })).status, 200)
+      try expectDeep((try prefs(true)).status, 200)
+      try expectDeep(try askForOk("ok-answered"), [], "nobody is woken in quiet hours")
+      try expectDeep((try shop({ action: "declineGroceryCart", id: "ok-answered" }, primary)).status, 200)
+      try expectDeep((try shop({ action: "cancelGroceryOrder", id: "ok-answered" })).status, 200)
+      try expectDeep(try askForOk("ok-later"), [])
+      const heldAt = relay.requests.length
+      try check()
+      try expectDeep((try replace([])).status, 200)
+      try check()
+      try expectDeep(try alertsSince(heldAt), [], "still held while quiet hours are on")
+      try expectDeep((try prefs(false)).status, 200)
+      while (try check()) {}
+      try expectDeep(try alertsSince(heldAt), bothCaregivers, "the one still waiting goes out once when quiet hours end")
+      try expectDeep((try prefs(false)).status, 200)
+      while (try check()) {}
+      try expectDeep((try alertsSince(heldAt)).length, 3)
+      for (const memberId of ["family", "helper"]) {
+        try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/companion/pairing", account: `acc_p7_${memberId}`, body: { action: "removeThisPhone", data: { householdId: "hh_pass7", memberId, deviceId: "phone" } } })).status, 200)
+      }
 
       // spec/companion/index.md, "Remove this phone forgets the circle, and the household can end the session"
       const store = try Store

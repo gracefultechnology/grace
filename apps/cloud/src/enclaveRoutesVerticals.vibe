@@ -123,21 +123,25 @@ import {
   decodeConciergeRidesBody,
 } from "./enclaveSchemas.ts"
 import {
+  type HeldOk,
   type StoredProviderOperation,
   appendPersistedAudit,
+  caregiverPhones,
   createAuditPersistenceSink,
   householdDay,
   loadActiveBillCaregivers,
+  loadCompanionSync,
   loadConciergeVerticalState,
   loadConciergeVoiceState,
+  loadHeldOks,
   voiceStateForNewDial,
   loadPhiEnclaveState,
   loadProviderOperationById,
-  loadPushTokens,
   loadRideBookings,
   persistConciergeVerticalState,
   persistConciergeVoiceState,
   persistedAuditLogLayer,
+  saveHeldOks,
   withHouseholdTransaction,
 } from "./enclaveStore.vibe"
 
@@ -574,14 +578,31 @@ function kmsHouseholdForPhi(
   return phiLoaded.kmsBoundToHousehold ? phiLoaded.state.ownerHousehold : phiLoaded.state.ownerHousehold + 1
 }
 
-effect function loadOtherMemberPushTokens(
-  tx: Parameters<typeof loadPushTokens>[0],
-  householdId: string,
-  callerMemberId: string,
-  shouldLoad: boolean,
-) {
-  if (!shouldLoad) return []
-  return (try loadPushTokens(tx, householdId)).filter((t) => t.memberId !== callerMemberId)
+// spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
+export function okPhones(tx: Parameters<typeof caregiverPhones>[0], householdId: string) {
+  return caregiverPhones(tx, householdId, ["PrimaryCaregiver", "CaregiverEditor"])
+}
+
+// spec/companion/notifications.md, "Each source has one push kind, and only a problem at home, her ask and her missed call come through in quiet hours"
+effect function phonesToAskForOk(tx: Parameters<typeof caregiverPhones>[0], householdId: string, ask: HeldOk) {
+  if ((try loadCompanionSync(tx, householdId, "notifications")).data.quiet !== true) return try okPhones(tx, householdId)
+  const held = (try loadHeldOks(tx, householdId)).filter((item) => item.vertical !== ask.vertical || item.id !== ask.id)
+  try saveHeldOks(tx, householdId, [...held, ask])
+  return []
+}
+
+export effect function waitsForOk(tx: Parameters<typeof caregiverPhones>[0], householdId: string, { vertical, id }: HeldOk) {
+  if (vertical === "rides") {
+    return (try loadConciergeVerticalState(tx, householdId, vertical, ridePlanningInitial, decodeRidesState)).rides.some((ride) => ride.id === id && ride.phase === "AwaitingCoSign")
+  }
+  if (vertical === "grocery") {
+    return (try loadConciergeVerticalState(tx, householdId, vertical, groceryInitial, decodeGroceryState)).orders.some((order) => order.id === id && order.phase === "AwaitingCoSign")
+  }
+  if (vertical === "home-services") {
+    return (try loadConciergeVerticalState(tx, householdId, vertical, homeServicesInitial, decodeHomeServicesState)).jobs.some((job) => job.id === id && job.phase === "AwaitingCoSign")
+  }
+  const { websiteReview } = try loadHouseholdBills(tx, householdId)
+  return websiteReview?.requestId === id && websiteReview.state.phase === "AwaitingCaregiverCoSign"
 }
 
 effect function dispatchCoSignPushes(
@@ -598,7 +619,7 @@ effect function dispatchCoSignPushes(
         env,
         tokens,
         eventId: `${eventPrefix}-${householdId}-${String(auditSeq)}`,
-        category: "caregiver_cosign_requested",
+        category: "needs_ok",
       }),
     ),
   )
@@ -1440,7 +1461,7 @@ export effect function handleConciergeRidesPost(
           when { action: "riderSaidReady", let id, let homeId, let vendorRef }: try rides.riderSaidReady(id, homeId, vendorRef);
         }
         const auditSeq = try persistAndAuditVertical(tx, caller, "rides", `concierge.rides.${body.action}`, next)
-        const coSignTokens = try loadOtherMemberPushTokens(tx, caller.householdId, caller.memberId, body.action === "askCaregiverToBook")
+        const coSignTokens = body.action === "askCaregiverToBook" ? try phonesToAskForOk(tx, caller.householdId, { vertical: "rides", id: body.id }) : []
         return { kind: "ok" as const, householdId: caller.householdId, next, auditSeq, coSignTokens }
       } catch effect (err) => {
         if (err instanceof RidePhiBlocked) {
@@ -1731,7 +1752,7 @@ export effect function handleConciergeGroceryPost(
           when { action: "advanceDeliveryClock", let minutes }: try grocery.advanceDeliveryClock(minutes);
         }
         const auditSeq = try persistAndAuditVertical(tx, caller, "grocery", `concierge.grocery.${body.action}`, next)
-        const coSignTokens = try loadOtherMemberPushTokens(tx, caller.householdId, caller.memberId, body.action === "requestCoSign")
+        const coSignTokens = body.action === "requestCoSign" ? try phonesToAskForOk(tx, caller.householdId, { vertical: "grocery", id: body.id }) : []
         return { kind: "ok" as const, householdId: caller.householdId, next, auditSeq, coSignTokens }
       } catch effect (err) => {
         return try respondedOrThrow(try denyGroceryBoundaryOrCommon(tx, caller.householdId, body.action, err), err)
@@ -2228,7 +2249,7 @@ effect function handleWebsiteBill(
         try persistConciergeVerticalState(tx, householdId, "bill-pay", { ...state, websiteReview: web })
         const caregiver = body.action === "evaluateWebsiteBill"
           ? try householdCaregiver(tx, householdId, result.state.coSignRequired) : undefined
-        const tokens = try loadOtherMemberPushTokens(tx, householdId, caller.memberId, caregiver?.answer === "OkNeeded")
+        const tokens = caregiver?.answer === "OkNeeded" ? try phonesToAskForOk(tx, householdId, { vertical: "bill-pay", id: requestId }) : []
         return { kind: "ok" as const, householdId, state, caregiver, websiteReview: publicWebsiteReview(web), tokens, auditSeq: auditSink.lastAuditSeq }
       } catch effect (err) => {
         if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
@@ -2982,7 +3003,7 @@ export effect function handleConciergeHomeServicesPost(
           try persistConciergeVoiceState(tx, caller.householdId, nextVoice, voiceLoaded.callRef, voiceLoaded.callSeq)
         }
         const auditSeq = try persistAndAuditVertical(tx, caller, "home-services", `concierge.home_services.${body.action}`, next)
-        const coSignTokens = try loadOtherMemberPushTokens(tx, caller.householdId, caller.memberId, body.action === "requestHireCoSign")
+        const coSignTokens = body.action === "requestHireCoSign" ? try phonesToAskForOk(tx, caller.householdId, { vertical: "home-services", id: body.jobId }) : []
         return { kind: "ok" as const, householdId: caller.householdId, next, auditSeq, coSignTokens }
       } catch effect (err) => {
         const failure = auditSink.dbFailure

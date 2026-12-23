@@ -2162,6 +2162,36 @@ export effect function loadPushTokens(
   return tokens
 }
 
+// spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
+export effect function caregiverPhones(tx: EnclaveDbQueryable, householdId: string, roles: readonly ActorRole[]) {
+  const members = (try dbQuery(tx, "SELECT member_id, actor_role FROM grace_care_circle_members WHERE household_id = $1 AND member_status = 'ActiveMember' AND has_companion", [householdId])).rows
+  return (try loadPushTokens(tx, householdId)).filter((t) => t.platform !== "apns_voip" &&
+    members.some((m) => m.member_id === t.memberId && roles.some((role) => role === m.actor_role)))
+}
+
+export schema HeldOk {
+  readonly vertical: "rides" | "grocery" | "bill-pay" | "home-services"
+  readonly id: string
+}
+const heldOks = Schema.fromJsonString(Schema.Array(HeldOk))
+
+// spec/companion/notifications.md, "Each source has one push kind, and only a problem at home, her ask and her missed call come through in quiet hours"
+export effect function loadHeldOks(tx: EnclaveDbQueryable, householdId: string): readonly HeldOk[]!EnclaveDbError {
+  const row = (try dbQuery(tx, "SELECT held_oks::text AS held FROM grace_reminders_state WHERE household_id = $1 LIMIT 1", [householdId])).rows[0]
+  if (row === undefined) return []
+  return Schema.decodeUnknownEffect(heldOks)(row.held) catch effect () => {
+    throw new EnclaveDbError({ operation: "load_held_oks", detail: "corrupted_held_oks" })
+  }
+}
+
+export effect function saveHeldOks(tx: EnclaveDbQueryable, householdId: string, held: readonly HeldOk[]) {
+  try dbQuery(
+    tx,
+    "INSERT INTO grace_reminders_state (household_id, held_oks) VALUES ($1, $2::jsonb) ON CONFLICT (household_id) DO UPDATE SET held_oks = EXCLUDED.held_oks",
+    [householdId, JSON.stringify(held)],
+  )
+}
+
 interface StoredReminders {
   readonly revision: number
   readonly reminders: readonly ReminderItem[]

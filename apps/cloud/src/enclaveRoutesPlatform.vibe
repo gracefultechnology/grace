@@ -1,5 +1,5 @@
 // spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/platform/nonSamdGuardrails.md, "Story: Export B2B clinician questionnaires strictly unscored and raw-capture-only"
-import { familyAlerts, tabletWatches } from "./reminderClock.vibe"
+import { familyAlerts, recheckReminders, tabletWatches } from "./reminderClock.vibe"
 import {
   DeviceHardeningRejected,
   DeviceHardeningService,
@@ -190,6 +190,7 @@ export effect function handleRemindersPost(request: Request, env: EnclaveEnv, db
     if (zone) try recordReminderTabletContact(tx, caller.householdId, now, zone)
     if (zone || current.timeZone) {
       try scheduleReminderWake(tx, caller.householdId, nextReminders.some((item) => item.tellFamily) ? now : undefined)
+      try recheckReminders(tx, caller.householdId, now)
     }
     const audit = try appendPersistedAudit(tx, caller.householdId, {
       category: "Phi",
