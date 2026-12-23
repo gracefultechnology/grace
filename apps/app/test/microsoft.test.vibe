@@ -326,29 +326,48 @@ it.live("Outlook sign-in reports what she allowed, a workplace that must approve
 // spec/app/accounts.md, "Only the current sign-in attempt can add or renew an account"; spec/app/accounts.md, "Outlook’s access is asked for, used and erased by the tablet’s own code outside the page"
 it.live("cancelling an Outlook sign-in leaves no access behind, though the tablet had just been given it", () => effect {
   const box = try Effect.try(() => microsoftMailbox(address))
-  const tablet = Layer.fresh(Layer.provideMerge(instances, Layer.provideMerge(accounts, KeyValueStore.layerMemory)))
+  const reading = { held: false, waiting: 0 }
+  const until = effect (met: () => boolean) => { for (let tries = 0; tries < 200 && !met(); tries++) try sleep("10 millis") }
+  const slowStorage = Layer.effect(KeyValueStore.KeyValueStore, effect {
+    const storage = try KeyValueStore.KeyValueStore
+    return {
+      ...storage,
+      get: effect (name: string) => {
+        if (reading.held) reading.waiting += 1
+        try until(() => !reading.held)
+        return try storage.get(name)
+      }
+    }
+  }).pipe(Layer.provide(KeyValueStore.layerMemory))
+  const tablet = Layer.fresh(Layer.provideMerge(instances, Layer.provideMerge(accounts, slowStorage)))
   const settings = { ...initialWorkspace, device: { ...initialWorkspace.device, surface: "DeviceSettings" as const, settingsPage: "EmailCalendarSettings" as const } }
   const outlook = Layer.provideMerge(microsoftConnector(box.plugin, Effect.provide(Experimental.Locks.Locks, ExperimentalNodeLocks.layer)), Layer.mergeAll(tablet, workspacesMachine(settings), setupMachine()))
   provide Layer.provideMerge(signIns(() => false), outlook) {
     const registry = try Accounts
-    const until = effect (met: () => boolean) => { for (let tries = 0; tries < 200 && !met(); tries++) try sleep("10 millis") }
-    const cancelled = effect (answered: boolean) => {
+    const cancelled = effect (heard: boolean) => {
       const answer = try Effect.try(() => box.holdAnswer())
       try registry.send({ type: "chooseProvider", provider: "Outlook" }, sentBy("AccountPerson"))
       try until(() => box.access.size > 0)
       const given = [...box.access]
-      if (answered) try Effect.try(() => answer())
-      try registry.send({ type: "cancelSignIn" }, sentBy("AccountPerson"))
+      reading.waiting = 0
+      reading.held = heard
+      if (heard) {
+        try Effect.try(() => answer())
+        try until(() => reading.waiting > 0)
+      }
+      const cancelling = try Effect.forkChild(registry.send({ type: "cancelSignIn" }, sentBy("AccountPerson")))
+      if (heard) try until(() => reading.waiting > 1)
+      reading.held = false
+      try Fiber.join(cancelling)
       try until(() => box.access.size === 0)
       try Effect.try(() => answer())
       return { given, left: [...box.access] }
     }
-    const unheard = try cancelled(false)
-    const late = try cancelled(true)
+    const sheets = [try cancelled(false), try cancelled(true)]
     try registry.send({ type: "chooseProvider", provider: "Outlook" }, sentBy("AccountPerson"))
     const added = try Stream.runHead(Stream.filter(registry.changes, (a) => a.accounts.length > 0))
     try check(() => {
-      assert.deepStrictEqual([unheard, late], [{ given: [address], left: [] }, { given: [address], left: [] }])
+      assert.deepStrictEqual(sheets, [{ given: [address], left: [] }, { given: [address], left: [] }])
       assert.deepStrictEqual(Option.getOrThrow(added).accounts.map((a) => a.address), [address])
       assert.deepStrictEqual([...box.access], [address])
     })
