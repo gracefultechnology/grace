@@ -15,7 +15,7 @@ async function press(surface: Locator, name: string, action: string, source = st
 }
 
 type PrototypeWindow = {
-  GraceCore: { X: { cal: { events: { id: number | string; day: Date }[] } }; D0: Date; S: { view: string; g: { text?: string; state: string } | null } };
+  GraceCore: { X: { cal: { events: { id: number | string; title: string; day: Date }[] } }; D0: Date; S: { view: string; g: { text?: string; state: string } | null } };
   LAYER: { problems: string[]; open: (id: string) => void; run: (name: string, value: string) => void; need: { (name: "hazard"): { kindOf: (words: string) => string | null }; (name: "rides"): { list: () => { id: number }[]; approve: (id: number) => boolean } } };
 };
 
@@ -41,6 +41,8 @@ const susansPhone = (page: Page) => page.locator("#gxPhoneScreen");
 const shownView = (page: Page) => page.evaluate(() => (window as unknown as PrototypeWindow).GraceCore.S.view);
 
 const visitOnCalendar = (page: Page) => page.evaluate(() => (window as unknown as PrototypeWindow).GraceCore.X.cal.events.some((event) => event.id === "gx-sv-visit"));
+
+const calendarTitles = (page: Page) => page.evaluate(() => (window as unknown as PrototypeWindow).GraceCore.X.cal.events.map((event) => event.title));
 
 const appointmentIsToday = (page: Page) => page.evaluate(() => {
   const { X, D0 } = (window as unknown as PrototypeWindow).GraceCore;
@@ -392,5 +394,26 @@ test("Susan's phone shows no appointment once Margaret stops sharing her calenda
     expect(await phone.getByText("Taken off").count()).toBe(0);
     await onSusansPhone(page, "people-calendar", "Susan");
     await next.waitFor();
+  });
+}, 120_000);
+
+// spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"
+test("An appointment Margaret puts back stays, and Susan can still undo the next one", async () => {
+  await inPrototype(morning, async (page) => {
+    const takeOff = async (id: string) => {
+      await onSusansPhone(page, "cp-event", id);
+      await onSusansPhone(page, "cp-remove-ask", id);
+      await onSusansPhone(page, "cp-reason", "It was added by mistake");
+      await onSusansPhone(page, "cp-remove", id);
+    };
+    await takeOff("2");
+    await page.waitForTimeout(5000);
+    await takeOff("3");
+    await page.locator("#axBan").getByRole("button", { name: "Put it back", exact: true }).click();
+    expect(await calendarTitles(page)).toContain("Lunch with Susan");
+    await page.waitForTimeout(4000);
+    expect(await calendarTitles(page)).toContain("Lunch with Susan");
+    await susansPhone(page).getByRole("button", { name: "Undo", exact: true }).click();
+    expect(await calendarTitles(page)).toContain("Hair appointment");
   });
 }, 120_000);

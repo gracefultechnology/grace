@@ -9672,7 +9672,10 @@ function removeEvent(event, reason, rideChoice) {
     logActivity('trash', `You took ${event.title} off her calendar${reason ? ` · ${reason.toLowerCase()}` : ''}${cancelRide ? ` · cancelling her ride to ${ride.place}` : ''}${keptRideTo ? ` · her ride to ${keptRideTo} is still booked` : ''}`);
     G.render();
   };
-  if (phone.undoRemove) phone.undoRemove.finish();
+  if (phone.undoRemove) {
+    clearTimeout(phone.undoRemove.timer);
+    phone.undoRemove.finish();
+  }
   phone.undoRemove = { event, told, cancelRide, finish, timer: setTimeout(finish, UNDO_REMOVE_MS) };
 }
 
