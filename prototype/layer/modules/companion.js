@@ -1744,23 +1744,24 @@ function nowSheet() {
   const rides = ridesApi();
   const ridesHere = rides ? rides.list().filter((entry) => lines.some((line) => line.rideId === entry.id)) : [];
   const ride = ridesHere.find((entry) => ['coming', 'here', 'onWay'].includes(entry.phase));
-  const car = ride && ride.driver ? row({ lead: tile('car'), title: [ride.driver, ride.car].filter(Boolean).join(' · ') }) + row({ lead: tile('pin'), title: `From ${LAYER.home.street} · to ${ride.place}` }) : '';
+  const car = ride && ride.driver ? row({ lead: tile('car'), title: [ride.driver, ride.car].filter(Boolean).join(' · ') }) + row({ lead: tile('pin'), title: `From ${ride.from} · to ${ride.place}` }) : '';
   const items = lines.filter((line) => line.basket).map((line) => row({ lead: tile('basket'), title: line.basket.title, detail: line.basket.detail })).join('') + lines.flatMap((line) => line.papers || []).map((paper) => row({ lead: tile(paper.missing ? 'clock' : 'check', paper.missing ? '' : 'good'), title: paper.name, detail: paper.state })).join('');
   const notes = lines.filter((line) => line.note).map((line) => `<p class="gx-cp-note">${esc(line.note)}</p>`).join('');
   const worker = lines.map((line) => line.worker).find(Boolean);
   const visitor = worker ? row({ lead: tile('wrench'), title: `${worker.name} · ${worker.business}`, detail: worker.vehicle }) + `<p class="gx-cp-note">${esc(`${herPossessive()} tablet tells her to ask for their ${worker.short} ID`)}</p>` : '';
   const stuck = ridesHere.find((entry) => entry.now && entry.now.stuck);
-  const atHome = stuck && STILL_HOME.includes(stuck.phase);
+  const atHome = stuck && STILL_HOME.includes(stuck.phase) && stuck.from === LAYER.home.street;
   const wantsVideo = CALLING_ON && (lines.some((line) => line.callHer) || !!worker || atHome);
   const callHer = wantsVideo ? button(`Video call ${her()}`, 'cp-call', { kind: 'prom', wide: true, icon: 'video' }) : '';
   const phoneHer = stuck && !atHome ? button(callHerPhone(), 'cp-her-phone', { kind: 'prom', wide: true, icon: 'phone' }) : '';
+  const bringHome = ridesHere.filter((entry) => entry.now && entry.now.bringHome).map((entry) => button(`Get ${herPossessive()} ride home`, `cp-ride-home:${entry.id}`, { kind: 'prom', wide: true, icon: 'car' })).join('');
   const contact = lines.map((line) => line.contact).find(Boolean);
   const vendor = contact ? row({ lead: tile('phone'), title: contact.name, detail: contact.phone }) + button(`Call ${contact.short}`, `cp-driver:${contact.short}`, { wide: true, icon: 'phone' }) : '';
   const driver = ride && ride.driver ? button(`Call ${ride.driver}`, `cp-driver:${ride.driver}`, { wide: true, icon: 'phone' }) + (phone.sheet.said ? `<p class="gx-cp-note" role="status">${esc(phone.sheet.said)}</p>` : '') : '';
   const actions = lines.flatMap((line) => line.actions || []).map(([label, key]) => button(label, `cp-reply:${key}`, { wide: true })).join('');
   const single = lines.length === 1;
   const rows = lines.map((line) => (single ? row({ lead: tile(line.icon || 'car'), title: line.detail, detail: line.ref || '' }) : row({ lead: tile(line.icon || 'car'), title: line.title, detail: [line.detail, line.ref].filter(Boolean).join(' · ') }))).join('');
-  return sheetFrame(single ? lines[0].title : 'Now', `<div class="gx-cp-section">${rows}${car}${visitor}${items}</div>${notes}${phoneHer}${callHer}${actions}${vendor}${driver}${contact && phone.sheet.said ? `<p class="gx-cp-note" role="status">${esc(phone.sheet.said)}</p>` : ''}`);
+  return sheetFrame(single ? lines[0].title : 'Now', `<div class="gx-cp-section">${rows}${car}${visitor}${items}</div>${notes}${bringHome}${phoneHer}${callHer}${actions}${vendor}${driver}${contact && phone.sheet.said ? `<p class="gx-cp-note" role="status">${esc(phone.sheet.said)}</p>` : ''}`);
 }
 
 function sheetHtml() {
@@ -2423,6 +2424,14 @@ LAYER.act('cp-book-ride', (id) => {
   if (rideId === null) return;
   phone.ownRequests.add(`ride:${rideId}`);
   logActivity('car', `You asked for a ride to ${event.who || event.title}`);
+  openSheet('need', { id: `ride:${rideId}` });
+});
+LAYER.act('cp-ride-home', (id) => {
+  const rides = ridesApi();
+  const rideId = rides ? rides.requestHome(id) : null;
+  if (rideId === null) return;
+  phone.ownRequests.add(`ride:${rideId}`);
+  logActivity('car', `You asked for ${herPossessive()} ride home`);
   openSheet('need', { id: `ride:${rideId}` });
 });
 LAYER.act('cp-ask-ride', (id) => {

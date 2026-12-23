@@ -68,6 +68,8 @@ const lunchIsNext = (page: Page, where: string) => page.evaluate((place) => {
   if (lunch) Object.assign(lunch, { where: place, getThere: "car" });
 }, where);
 
+const tapState = (page: Page, name: string) => page.locator(".gx-states").getByRole("button", { name, exact: true }).click();
+
 const susanApprovesRide = (page: Page) => page.evaluate(() => {
   const rides = (window as unknown as PrototypeWindow).LAYER.need("rides");
   return rides.list().some((ride) => rides.approve(ride.id));
@@ -686,6 +688,43 @@ test("Every scanned paper has its own name, so deleting one leaves the others", 
     await onSusansPhone(page, "doc-undo");
     const all = await papers();
     expect(new Set(all).size).toBe(all.length);
+  });
+}, 120_000);
+
+// spec/concierge/ridePlanning.md, "Story: The ride home"
+test("When she is ready to come home, she, Grace or Susan can set up the ride home", async () => {
+  await inPrototype(morning, async (page) => {
+    const app = page.locator("#apg");
+    const phone = susansPhone(page);
+    const getHome = app.getByRole("button", { name: "Get my ride home", exact: true });
+    await openApp(page, "rides");
+    await tap(page, "Riverside Library");
+    await tap(page, "Ride home, No ride home. Change");
+    await tapInBox(page, "When I’m ready");
+    await tapInBox(page, "Use this time");
+    await tap(page, "Book ride");
+    for (const step of ["Uber books it", "The car arrives"]) await tapState(page, step);
+    await app.getByRole("heading", { name: "Your car is here" }).waitFor();
+    expect(await getHome.count()).toBe(0);
+    for (const step of ["Ray starts the trip", "Uber ends the trip"]) await tapState(page, step);
+    await app.getByText("When you’re ready to come home, tell Grace or Susan.").waitFor();
+    await tap(page, "Get my ride home");
+    await app.getByText(/^About \$16$/).waitFor();
+    expect(await app.getByText("Ride home").count()).toBe(0);
+    await goHome(page);
+    for (const words of ["I am ready to come home", "Get me a ride home"]) {
+      await say(page, words);
+      await answer(page).toBe("Here’s a ride to Home now, about $16. Tap Book ride when you’re ready.");
+      await goHome(page);
+    }
+    await phone.getByRole("button", { name: /arrived at Riverside Library/ }).click();
+    await phone.getByRole("button", { name: "Get Mom’s ride home", exact: true }).click();
+    await phone.getByText("Ride to Home").first().waitFor();
+    expect(await susanApprovesRide(page)).toBe(true);
+    await openApp(page, "rides");
+    await app.getByRole("button", { name: /Ride to Riverside Library/ }).click();
+    await app.getByRole("heading", { name: /^Got there/ }).waitFor();
+    expect(await getHome.count()).toBe(0);
   });
 }, 120_000);
 
