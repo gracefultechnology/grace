@@ -67,6 +67,7 @@ import {
   type PushPlatform,
   type VaultMode,
 } from "./grace-enclave-schemas.ts";
+import { handleMediaRoutes } from "./grace-enclave-media.ts";
 
 export type EnclaveAuditEntry = ChainedAuditRecord;
 
@@ -92,6 +93,20 @@ export interface EnclaveDocumentRecord {
   stepUpLeaseUntil: string | null;
   stepUpLeaseRemainingMin: number;
   readonly ciphertextHex: string;
+}
+
+export interface EnclaveHouseholdFile {
+  readonly mediaId: string;
+  readonly sentBy: string;
+  readonly kind: "HouseholdPhoto" | "HouseholdPaper";
+  readonly name: string;
+  readonly contentType: string;
+  readonly bytes: number;
+  readonly sha256: string;
+  state: "MediaExpected" | "MediaAvailable" | "MediaQuarantined";
+  contentBase64: string;
+  availableAt: string;
+  readonly receivedBy: { readonly memberId: string; readonly receivedAt: string }[];
 }
 
 export interface EnclaveCompanionAreaRecord {
@@ -186,6 +201,7 @@ export interface EnclaveHouseholdState {
     executorShareCommitmentHex: string | null;
   };
   documents: Record<string, EnclaveDocumentRecord>;
+  householdFiles: EnclaveHouseholdFile[];
   conciergeTasks: Record<string, Record<string, unknown>>;
   conciergeVoice: Record<string, unknown>;
   conciergeVoiceHistory: Record<string, unknown>[];
@@ -277,6 +293,7 @@ export interface RouteContext {
   readonly session: EnclaveSessionInfo;
   readonly options: GraceEnclaveEmulatorOptions;
   readonly reply: ReplyFn;
+  readonly replyFile: (bytes: Buffer, contentType: string) => void;
   readonly namespace?: string;
 }
 
@@ -397,7 +414,7 @@ export function appendAudit(
   return { record, merkleBatch };
 }
 
-function auditedDeny(
+export function auditedDeny(
   ctx: RouteContext,
   category: AuditCategory,
   actionCode: string,
@@ -409,7 +426,7 @@ function auditedDeny(
   return true;
 }
 
-function parseBodyOrReject<A>(
+export function parseBodyOrReject<A>(
   ctx: RouteContext,
   decode: (input: unknown) => Option.Option<A>,
   detail = "schema_validation_failed",
@@ -800,6 +817,7 @@ export function initialCompanionSync(): EnclaveHouseholdState["companion"] {
 function purgeHouseholdPhi(hh: EnclaveHouseholdState): void {
   hh.hdekStatus = "HdekDestroyed";
   hh.documents = {};
+  hh.householdFiles = [];
   hh.vaultEnvelopes = {};
   hh.vaultRecovery = {
     escrowed: false,
@@ -1969,7 +1987,7 @@ export function handleDocumentsRoutes(ctx: RouteContext): boolean {
     }
   }
 
-  return false;
+  return handleMediaRoutes(ctx);
 }
 
 const SYSTEM_ONLY_VERTICAL_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {

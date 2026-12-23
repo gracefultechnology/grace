@@ -103,8 +103,10 @@ lemma VisitTransitionFacts(w: Workspace, destination: app__shell_Surface, by_: W
   requires canVisit(w, destination, by_)
   ensures stepInterruptionsKeepTask(w, "visit", visit(w, destination, by_))
   ensures stepWakeNeverDispatchesWebsite(w, "visit", visit(w, destination, by_), [])
+  ensures stepFollowingHerPageSendsNothing(w, "visit", visit(w, destination, by_), [])
   ensures stepEffectsRequireCurrentContext(w, visit(w, destination, by_), [])
   ensures stepDepartureKeepsCommitmentAttempt(w, "visit", visit(w, destination, by_))
+  ensures stepRestoringKeepsEveryRecord(w, "visit", visit(w, destination, by_))
   ensures stepCommitmentSwitchRetainsRecords(w, "visit", visit(w, destination, by_))
   ensures stepAnotherSitesPageNeverMovesTheTask(w, "visit", visit(w, destination, by_))
 {
@@ -134,9 +136,11 @@ lemma visit_ensures(w: Workspace, destination: app__shell_Surface, by_: Workspac
   ensures (inv(w) ==> canVisit(w, destination, by_) ==> alwaysTheStepLineCountsWithinThePlan(visit(w, destination, by_)))
   ensures (inv(w) ==> canVisit(w, destination, by_) ==> stepInterruptionsKeepTask(w, "visit", visit(w, destination, by_)))
   ensures (inv(w) ==> canVisit(w, destination, by_) ==> stepWakeNeverDispatchesWebsite(w, "visit", visit(w, destination, by_), []))
+  ensures (inv(w) ==> canVisit(w, destination, by_) ==> stepFollowingHerPageSendsNothing(w, "visit", visit(w, destination, by_), []))
   ensures (inv(w) ==> canVisit(w, destination, by_) ==> stepEffectsRequireCurrentContext(w, visit(w, destination, by_), []))
   ensures (inv(w) ==> canVisit(w, destination, by_) ==> stepCommitmentSwitchRetainsRecords(w, "visit", visit(w, destination, by_)))
   ensures (inv(w) ==> canVisit(w, destination, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "visit", visit(w, destination, by_)))
+  ensures (inv(w) ==> canVisit(w, destination, by_) ==> stepRestoringKeepsEveryRecord(w, "visit", visit(w, destination, by_)))
   ensures (inv(w) ==> canVisit(w, destination, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "visit", visit(w, destination, by_)))
   ensures (inv(w) ==> canVisit(w, destination, by_) ==> stepAHeldTaskDoesNotAdvance(w, "visit", visit(w, destination, by_)))
 {
@@ -173,9 +177,12 @@ lemma openReleasedEmailLink_ensures(w: Workspace, release: ReleasedEmailLink, by
   ensures (inv(w) ==> canOpenReleasedEmailLink(w, release, by_) ==> alwaysTheStepLineCountsWithinThePlan(openReleasedEmailLink(w, release, by_)))
   ensures (inv(w) ==> canOpenReleasedEmailLink(w, release, by_) ==> stepInterruptionsKeepTask(w, "openReleasedEmailLink", openReleasedEmailLink(w, release, by_)))
   ensures (inv(w) ==> canOpenReleasedEmailLink(w, release, by_) ==> stepWakeNeverDispatchesWebsite(w, "openReleasedEmailLink", openReleasedEmailLink(w, release, by_), []))
+  ensures (inv(w) ==> canOpenReleasedEmailLink(w, release, by_) ==> stepFollowingHerPageSendsNothing(w, "openReleasedEmailLink", openReleasedEmailLink(w, release, by_), []))
   ensures (inv(w) ==> canOpenReleasedEmailLink(w, release, by_) ==> stepEffectsRequireCurrentContext(w, openReleasedEmailLink(w, release, by_), []))
   ensures (inv(w) ==> canOpenReleasedEmailLink(w, release, by_) ==> stepCommitmentSwitchRetainsRecords(w, "openReleasedEmailLink", openReleasedEmailLink(w, release, by_)))
   ensures (inv(w) ==> canOpenReleasedEmailLink(w, release, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "openReleasedEmailLink", openReleasedEmailLink(w, release, by_)))
+  ensures (inv(w) ==> canOpenReleasedEmailLink(w, release, by_) ==> stepRestoringKeepsEveryRecord(w, "openReleasedEmailLink", openReleasedEmailLink(w, release, by_)))
+  ensures (inv(w) ==> canOpenReleasedEmailLink(w, release, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "openReleasedEmailLink", openReleasedEmailLink(w, release, by_)))
   ensures (inv(w) ==> canOpenReleasedEmailLink(w, release, by_) ==> stepAHeldTaskDoesNotAdvance(w, "openReleasedEmailLink", openReleasedEmailLink(w, release, by_)))
 {
   if inv(w) && canOpenReleasedEmailLink(w, release, by_) {
@@ -209,9 +216,12 @@ lemma PopoverTransitionFacts(w: Workspace, popover: app__shell_RailPopover, by_:
   requires canTogglePopover(w, popover, by_)
   ensures stepInterruptionsKeepTask(w, "togglePopover", togglePopover(w, popover, by_))
   ensures stepWakeNeverDispatchesWebsite(w, "togglePopover", togglePopover(w, popover, by_), [])
+  ensures stepFollowingHerPageSendsNothing(w, "togglePopover", togglePopover(w, popover, by_), [])
   ensures stepEffectsRequireCurrentContext(w, togglePopover(w, popover, by_), [])
   ensures stepDepartureKeepsCommitmentAttempt(w, "togglePopover", togglePopover(w, popover, by_))
+  ensures stepRestoringKeepsEveryRecord(w, "togglePopover", togglePopover(w, popover, by_))
   ensures stepCommitmentSwitchRetainsRecords(w, "togglePopover", togglePopover(w, popover, by_))
+  ensures stepAnotherSitesPageNeverMovesTheTask(w, "togglePopover", togglePopover(w, popover, by_))
 {
 }
 
@@ -239,9 +249,12 @@ lemma togglePopover_ensures(w: Workspace, popover: app__shell_RailPopover, by_: 
   ensures (inv(w) ==> canTogglePopover(w, popover, by_) ==> alwaysTheStepLineCountsWithinThePlan(togglePopover(w, popover, by_)))
   ensures (inv(w) ==> canTogglePopover(w, popover, by_) ==> stepInterruptionsKeepTask(w, "togglePopover", togglePopover(w, popover, by_)))
   ensures (inv(w) ==> canTogglePopover(w, popover, by_) ==> stepWakeNeverDispatchesWebsite(w, "togglePopover", togglePopover(w, popover, by_), []))
+  ensures (inv(w) ==> canTogglePopover(w, popover, by_) ==> stepFollowingHerPageSendsNothing(w, "togglePopover", togglePopover(w, popover, by_), []))
   ensures (inv(w) ==> canTogglePopover(w, popover, by_) ==> stepEffectsRequireCurrentContext(w, togglePopover(w, popover, by_), []))
   ensures (inv(w) ==> canTogglePopover(w, popover, by_) ==> stepCommitmentSwitchRetainsRecords(w, "togglePopover", togglePopover(w, popover, by_)))
   ensures (inv(w) ==> canTogglePopover(w, popover, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "togglePopover", togglePopover(w, popover, by_)))
+  ensures (inv(w) ==> canTogglePopover(w, popover, by_) ==> stepRestoringKeepsEveryRecord(w, "togglePopover", togglePopover(w, popover, by_)))
+  ensures (inv(w) ==> canTogglePopover(w, popover, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "togglePopover", togglePopover(w, popover, by_)))
   ensures (inv(w) ==> canTogglePopover(w, popover, by_) ==> stepAHeldTaskDoesNotAdvance(w, "togglePopover", togglePopover(w, popover, by_)))
 {
   hide *;
@@ -277,9 +290,12 @@ lemma openGrace_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canOpenGrace(w, by_) ==> alwaysTheStepLineCountsWithinThePlan(openGrace(w, by_)))
   ensures (inv(w) ==> canOpenGrace(w, by_) ==> stepInterruptionsKeepTask(w, "openGrace", openGrace(w, by_)))
   ensures (inv(w) ==> canOpenGrace(w, by_) ==> stepWakeNeverDispatchesWebsite(w, "openGrace", openGrace(w, by_), []))
+  ensures (inv(w) ==> canOpenGrace(w, by_) ==> stepFollowingHerPageSendsNothing(w, "openGrace", openGrace(w, by_), []))
   ensures (inv(w) ==> canOpenGrace(w, by_) ==> stepEffectsRequireCurrentContext(w, openGrace(w, by_), []))
   ensures (inv(w) ==> canOpenGrace(w, by_) ==> stepCommitmentSwitchRetainsRecords(w, "openGrace", openGrace(w, by_)))
   ensures (inv(w) ==> canOpenGrace(w, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "openGrace", openGrace(w, by_)))
+  ensures (inv(w) ==> canOpenGrace(w, by_) ==> stepRestoringKeepsEveryRecord(w, "openGrace", openGrace(w, by_)))
+  ensures (inv(w) ==> canOpenGrace(w, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "openGrace", openGrace(w, by_)))
   ensures (inv(w) ==> canOpenGrace(w, by_) ==> stepAHeldTaskDoesNotAdvance(w, "openGrace", openGrace(w, by_)))
 {
   if inv(w) && canOpenGrace(w, by_) {
@@ -313,9 +329,12 @@ lemma closeGrace_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canCloseGrace(w, by_) ==> alwaysTheStepLineCountsWithinThePlan(closeGrace(w, by_)))
   ensures (inv(w) ==> canCloseGrace(w, by_) ==> stepInterruptionsKeepTask(w, "closeGrace", closeGrace(w, by_)))
   ensures (inv(w) ==> canCloseGrace(w, by_) ==> stepWakeNeverDispatchesWebsite(w, "closeGrace", closeGrace(w, by_), []))
+  ensures (inv(w) ==> canCloseGrace(w, by_) ==> stepFollowingHerPageSendsNothing(w, "closeGrace", closeGrace(w, by_), []))
   ensures (inv(w) ==> canCloseGrace(w, by_) ==> stepEffectsRequireCurrentContext(w, closeGrace(w, by_), []))
   ensures (inv(w) ==> canCloseGrace(w, by_) ==> stepCommitmentSwitchRetainsRecords(w, "closeGrace", closeGrace(w, by_)))
   ensures (inv(w) ==> canCloseGrace(w, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "closeGrace", closeGrace(w, by_)))
+  ensures (inv(w) ==> canCloseGrace(w, by_) ==> stepRestoringKeepsEveryRecord(w, "closeGrace", closeGrace(w, by_)))
+  ensures (inv(w) ==> canCloseGrace(w, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "closeGrace", closeGrace(w, by_)))
   ensures (inv(w) ==> canCloseGrace(w, by_) ==> stepAHeldTaskDoesNotAdvance(w, "closeGrace", closeGrace(w, by_)))
 {
   if inv(w) && canCloseGrace(w, by_) {
@@ -350,9 +369,12 @@ lemma talk_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canTalk(w, by_) ==> alwaysTheStepLineCountsWithinThePlan(talk(w, by_)))
   ensures (inv(w) ==> canTalk(w, by_) ==> stepInterruptionsKeepTask(w, "talk", talk(w, by_)))
   ensures (inv(w) ==> canTalk(w, by_) ==> stepWakeNeverDispatchesWebsite(w, "talk", talk(w, by_), []))
+  ensures (inv(w) ==> canTalk(w, by_) ==> stepFollowingHerPageSendsNothing(w, "talk", talk(w, by_), []))
   ensures (inv(w) ==> canTalk(w, by_) ==> stepEffectsRequireCurrentContext(w, talk(w, by_), []))
   ensures (inv(w) ==> canTalk(w, by_) ==> stepCommitmentSwitchRetainsRecords(w, "talk", talk(w, by_)))
   ensures (inv(w) ==> canTalk(w, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "talk", talk(w, by_)))
+  ensures (inv(w) ==> canTalk(w, by_) ==> stepRestoringKeepsEveryRecord(w, "talk", talk(w, by_)))
+  ensures (inv(w) ==> canTalk(w, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "talk", talk(w, by_)))
   ensures (inv(w) ==> canTalk(w, by_) ==> stepAHeldTaskDoesNotAdvance(w, "talk", talk(w, by_)))
 {
   if inv(w) && canTalk(w, by_) {
@@ -386,9 +408,12 @@ lemma purgePrivate_ensures(w: Workspace, token: int, messageIndex: int, purgeDra
   ensures (inv(w) ==> canPurgePrivate(w, token, messageIndex, purgeDraft, by_) ==> alwaysTheStepLineCountsWithinThePlan(purgePrivate(w, token, messageIndex, purgeDraft, by_)))
   ensures (inv(w) ==> canPurgePrivate(w, token, messageIndex, purgeDraft, by_) ==> stepInterruptionsKeepTask(w, "purgePrivate", purgePrivate(w, token, messageIndex, purgeDraft, by_)))
   ensures (inv(w) ==> canPurgePrivate(w, token, messageIndex, purgeDraft, by_) ==> stepWakeNeverDispatchesWebsite(w, "purgePrivate", purgePrivate(w, token, messageIndex, purgeDraft, by_), []))
+  ensures (inv(w) ==> canPurgePrivate(w, token, messageIndex, purgeDraft, by_) ==> stepFollowingHerPageSendsNothing(w, "purgePrivate", purgePrivate(w, token, messageIndex, purgeDraft, by_), []))
   ensures (inv(w) ==> canPurgePrivate(w, token, messageIndex, purgeDraft, by_) ==> stepEffectsRequireCurrentContext(w, purgePrivate(w, token, messageIndex, purgeDraft, by_), []))
   ensures (inv(w) ==> canPurgePrivate(w, token, messageIndex, purgeDraft, by_) ==> stepCommitmentSwitchRetainsRecords(w, "purgePrivate", purgePrivate(w, token, messageIndex, purgeDraft, by_)))
   ensures (inv(w) ==> canPurgePrivate(w, token, messageIndex, purgeDraft, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "purgePrivate", purgePrivate(w, token, messageIndex, purgeDraft, by_)))
+  ensures (inv(w) ==> canPurgePrivate(w, token, messageIndex, purgeDraft, by_) ==> stepRestoringKeepsEveryRecord(w, "purgePrivate", purgePrivate(w, token, messageIndex, purgeDraft, by_)))
+  ensures (inv(w) ==> canPurgePrivate(w, token, messageIndex, purgeDraft, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "purgePrivate", purgePrivate(w, token, messageIndex, purgeDraft, by_)))
   ensures (inv(w) ==> canPurgePrivate(w, token, messageIndex, purgeDraft, by_) ==> stepAHeldTaskDoesNotAdvance(w, "purgePrivate", purgePrivate(w, token, messageIndex, purgeDraft, by_)))
 {
   if inv(w) && canPurgePrivate(w, token, messageIndex, purgeDraft, by_) {
@@ -423,9 +448,12 @@ lemma moveOn_ensures(w: Workspace, token: int, by_: WorkspaceActor)
   ensures (inv(w) ==> canMoveOn(w, token, by_) ==> alwaysTheStepLineCountsWithinThePlan(moveOn(w, token, by_)))
   ensures (inv(w) ==> canMoveOn(w, token, by_) ==> stepInterruptionsKeepTask(w, "moveOn", moveOn(w, token, by_)))
   ensures (inv(w) ==> canMoveOn(w, token, by_) ==> stepWakeNeverDispatchesWebsite(w, "moveOn", moveOn(w, token, by_), []))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> stepFollowingHerPageSendsNothing(w, "moveOn", moveOn(w, token, by_), []))
   ensures (inv(w) ==> canMoveOn(w, token, by_) ==> stepEffectsRequireCurrentContext(w, moveOn(w, token, by_), []))
   ensures (inv(w) ==> canMoveOn(w, token, by_) ==> stepCommitmentSwitchRetainsRecords(w, "moveOn", moveOn(w, token, by_)))
   ensures (inv(w) ==> canMoveOn(w, token, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "moveOn", moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> stepRestoringKeepsEveryRecord(w, "moveOn", moveOn(w, token, by_)))
+  ensures (inv(w) ==> canMoveOn(w, token, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "moveOn", moveOn(w, token, by_)))
   ensures (inv(w) ==> canMoveOn(w, token, by_) ==> stepAHeldTaskDoesNotAdvance(w, "moveOn", moveOn(w, token, by_)))
 {
   if inv(w) && canMoveOn(w, token, by_) {
@@ -468,9 +496,12 @@ lemma submitPrivate_ensures(w: Workspace, privateTurn: PrivateTurn, privateReply
   ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> alwaysTheStepLineCountsWithinThePlan(submitPrivate(w, privateTurn, privateReply, by_)))
   ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> stepInterruptionsKeepTask(w, "submitPrivate", submitPrivate(w, privateTurn, privateReply, by_)))
   ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> stepWakeNeverDispatchesWebsite(w, "submitPrivate", submitPrivate(w, privateTurn, privateReply, by_), []))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> stepFollowingHerPageSendsNothing(w, "submitPrivate", submitPrivate(w, privateTurn, privateReply, by_), []))
   ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> stepEffectsRequireCurrentContext(w, submitPrivate(w, privateTurn, privateReply, by_), []))
   ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> stepCommitmentSwitchRetainsRecords(w, "submitPrivate", submitPrivate(w, privateTurn, privateReply, by_)))
   ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "submitPrivate", submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> stepRestoringKeepsEveryRecord(w, "submitPrivate", submitPrivate(w, privateTurn, privateReply, by_)))
+  ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "submitPrivate", submitPrivate(w, privateTurn, privateReply, by_)))
   ensures (inv(w) ==> canSubmitPrivate(w, privateTurn, privateReply, by_) ==> stepAHeldTaskDoesNotAdvance(w, "submitPrivate", submitPrivate(w, privateTurn, privateReply, by_)))
 {
   if inv(w) && canSubmitPrivate(w, privateTurn, privateReply, by_) {
@@ -518,9 +549,12 @@ lemma answerPrivate_ensures(w: Workspace, token: int, privateReply: string, by_:
   ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> alwaysTheStepLineCountsWithinThePlan(answerPrivate(w, token, privateReply, by_)))
   ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> stepInterruptionsKeepTask(w, "answerPrivate", answerPrivate(w, token, privateReply, by_)))
   ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> stepWakeNeverDispatchesWebsite(w, "answerPrivate", answerPrivate(w, token, privateReply, by_), []))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> stepFollowingHerPageSendsNothing(w, "answerPrivate", answerPrivate(w, token, privateReply, by_), []))
   ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> stepEffectsRequireCurrentContext(w, answerPrivate(w, token, privateReply, by_), []))
   ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> stepCommitmentSwitchRetainsRecords(w, "answerPrivate", answerPrivate(w, token, privateReply, by_)))
   ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "answerPrivate", answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> stepRestoringKeepsEveryRecord(w, "answerPrivate", answerPrivate(w, token, privateReply, by_)))
+  ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "answerPrivate", answerPrivate(w, token, privateReply, by_)))
   ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> stepAHeldTaskDoesNotAdvance(w, "answerPrivate", answerPrivate(w, token, privateReply, by_)))
 {
   if inv(w) && canAnswerPrivate(w, token, privateReply, by_) {
@@ -583,9 +617,12 @@ lemma cancelWake_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canCancelWake(w, by_) ==> alwaysTheStepLineCountsWithinThePlan(cancelWake(w, by_)))
   ensures (inv(w) ==> canCancelWake(w, by_) ==> stepInterruptionsKeepTask(w, "cancelWake", cancelWake(w, by_)))
   ensures (inv(w) ==> canCancelWake(w, by_) ==> stepWakeNeverDispatchesWebsite(w, "cancelWake", cancelWake(w, by_), []))
+  ensures (inv(w) ==> canCancelWake(w, by_) ==> stepFollowingHerPageSendsNothing(w, "cancelWake", cancelWake(w, by_), []))
   ensures (inv(w) ==> canCancelWake(w, by_) ==> stepEffectsRequireCurrentContext(w, cancelWake(w, by_), []))
   ensures (inv(w) ==> canCancelWake(w, by_) ==> stepCommitmentSwitchRetainsRecords(w, "cancelWake", cancelWake(w, by_)))
   ensures (inv(w) ==> canCancelWake(w, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "cancelWake", cancelWake(w, by_)))
+  ensures (inv(w) ==> canCancelWake(w, by_) ==> stepRestoringKeepsEveryRecord(w, "cancelWake", cancelWake(w, by_)))
+  ensures (inv(w) ==> canCancelWake(w, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "cancelWake", cancelWake(w, by_)))
   ensures (inv(w) ==> canCancelWake(w, by_) ==> stepAHeldTaskDoesNotAdvance(w, "cancelWake", cancelWake(w, by_)))
 {
   if inv(w) && canCancelWake(w, by_) {
@@ -618,9 +655,12 @@ lemma changePreferences_ensures(w: Workspace, settings: app__preferences_Display
   ensures (inv(w) ==> canChangePreferences(w, settings, by_) ==> alwaysTheStepLineCountsWithinThePlan(changePreferences(w, settings, by_)))
   ensures (inv(w) ==> canChangePreferences(w, settings, by_) ==> stepInterruptionsKeepTask(w, "changePreferences", changePreferences(w, settings, by_)))
   ensures (inv(w) ==> canChangePreferences(w, settings, by_) ==> stepWakeNeverDispatchesWebsite(w, "changePreferences", changePreferences(w, settings, by_), []))
+  ensures (inv(w) ==> canChangePreferences(w, settings, by_) ==> stepFollowingHerPageSendsNothing(w, "changePreferences", changePreferences(w, settings, by_), []))
   ensures (inv(w) ==> canChangePreferences(w, settings, by_) ==> stepEffectsRequireCurrentContext(w, changePreferences(w, settings, by_), []))
   ensures (inv(w) ==> canChangePreferences(w, settings, by_) ==> stepCommitmentSwitchRetainsRecords(w, "changePreferences", changePreferences(w, settings, by_)))
   ensures (inv(w) ==> canChangePreferences(w, settings, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "changePreferences", changePreferences(w, settings, by_)))
+  ensures (inv(w) ==> canChangePreferences(w, settings, by_) ==> stepRestoringKeepsEveryRecord(w, "changePreferences", changePreferences(w, settings, by_)))
+  ensures (inv(w) ==> canChangePreferences(w, settings, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "changePreferences", changePreferences(w, settings, by_)))
   ensures (inv(w) ==> canChangePreferences(w, settings, by_) ==> stepAHeldTaskDoesNotAdvance(w, "changePreferences", changePreferences(w, settings, by_)))
 {
   if inv(w) && canChangePreferences(w, settings, by_) {
@@ -654,9 +694,12 @@ lemma adjustPreferenceLevel_ensures(w: Workspace, levelStep: app__preferences_Le
   ensures (inv(w) ==> canAdjustPreferenceLevel(w, levelStep, by_) ==> alwaysTheStepLineCountsWithinThePlan(adjustPreferenceLevel(w, levelStep, by_)))
   ensures (inv(w) ==> canAdjustPreferenceLevel(w, levelStep, by_) ==> stepInterruptionsKeepTask(w, "adjustPreferenceLevel", adjustPreferenceLevel(w, levelStep, by_)))
   ensures (inv(w) ==> canAdjustPreferenceLevel(w, levelStep, by_) ==> stepWakeNeverDispatchesWebsite(w, "adjustPreferenceLevel", adjustPreferenceLevel(w, levelStep, by_), []))
+  ensures (inv(w) ==> canAdjustPreferenceLevel(w, levelStep, by_) ==> stepFollowingHerPageSendsNothing(w, "adjustPreferenceLevel", adjustPreferenceLevel(w, levelStep, by_), []))
   ensures (inv(w) ==> canAdjustPreferenceLevel(w, levelStep, by_) ==> stepEffectsRequireCurrentContext(w, adjustPreferenceLevel(w, levelStep, by_), []))
   ensures (inv(w) ==> canAdjustPreferenceLevel(w, levelStep, by_) ==> stepCommitmentSwitchRetainsRecords(w, "adjustPreferenceLevel", adjustPreferenceLevel(w, levelStep, by_)))
   ensures (inv(w) ==> canAdjustPreferenceLevel(w, levelStep, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "adjustPreferenceLevel", adjustPreferenceLevel(w, levelStep, by_)))
+  ensures (inv(w) ==> canAdjustPreferenceLevel(w, levelStep, by_) ==> stepRestoringKeepsEveryRecord(w, "adjustPreferenceLevel", adjustPreferenceLevel(w, levelStep, by_)))
+  ensures (inv(w) ==> canAdjustPreferenceLevel(w, levelStep, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "adjustPreferenceLevel", adjustPreferenceLevel(w, levelStep, by_)))
   ensures (inv(w) ==> canAdjustPreferenceLevel(w, levelStep, by_) ==> stepAHeldTaskDoesNotAdvance(w, "adjustPreferenceLevel", adjustPreferenceLevel(w, levelStep, by_)))
 {
   changePreferences_ensures(w, app__preferences_adjustedLevel(w.preferences.session, levelStep), by_);
@@ -686,9 +729,12 @@ lemma savePreferences_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canSavePreferences(w, by_) ==> alwaysTheStepLineCountsWithinThePlan(savePreferences(w, by_)))
   ensures (inv(w) ==> canSavePreferences(w, by_) ==> stepInterruptionsKeepTask(w, "savePreferences", savePreferences(w, by_)))
   ensures (inv(w) ==> canSavePreferences(w, by_) ==> stepWakeNeverDispatchesWebsite(w, "savePreferences", savePreferences(w, by_), []))
+  ensures (inv(w) ==> canSavePreferences(w, by_) ==> stepFollowingHerPageSendsNothing(w, "savePreferences", savePreferences(w, by_), []))
   ensures (inv(w) ==> canSavePreferences(w, by_) ==> stepEffectsRequireCurrentContext(w, savePreferences(w, by_), []))
   ensures (inv(w) ==> canSavePreferences(w, by_) ==> stepCommitmentSwitchRetainsRecords(w, "savePreferences", savePreferences(w, by_)))
   ensures (inv(w) ==> canSavePreferences(w, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "savePreferences", savePreferences(w, by_)))
+  ensures (inv(w) ==> canSavePreferences(w, by_) ==> stepRestoringKeepsEveryRecord(w, "savePreferences", savePreferences(w, by_)))
+  ensures (inv(w) ==> canSavePreferences(w, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "savePreferences", savePreferences(w, by_)))
   ensures (inv(w) ==> canSavePreferences(w, by_) ==> stepAHeldTaskDoesNotAdvance(w, "savePreferences", savePreferences(w, by_)))
 {
   if inv(w) && canSavePreferences(w, by_) {
@@ -721,9 +767,12 @@ lemma preferencesSaved_ensures(w: Workspace, saveToken: int, succeeded: bool, by
   ensures (inv(w) ==> canPreferencesSaved(w, saveToken, by_) ==> alwaysTheStepLineCountsWithinThePlan(preferencesSaved(w, saveToken, succeeded, by_)))
   ensures (inv(w) ==> canPreferencesSaved(w, saveToken, by_) ==> stepInterruptionsKeepTask(w, "preferencesSaved", preferencesSaved(w, saveToken, succeeded, by_)))
   ensures (inv(w) ==> canPreferencesSaved(w, saveToken, by_) ==> stepWakeNeverDispatchesWebsite(w, "preferencesSaved", preferencesSaved(w, saveToken, succeeded, by_), []))
+  ensures (inv(w) ==> canPreferencesSaved(w, saveToken, by_) ==> stepFollowingHerPageSendsNothing(w, "preferencesSaved", preferencesSaved(w, saveToken, succeeded, by_), []))
   ensures (inv(w) ==> canPreferencesSaved(w, saveToken, by_) ==> stepEffectsRequireCurrentContext(w, preferencesSaved(w, saveToken, succeeded, by_), []))
   ensures (inv(w) ==> canPreferencesSaved(w, saveToken, by_) ==> stepCommitmentSwitchRetainsRecords(w, "preferencesSaved", preferencesSaved(w, saveToken, succeeded, by_)))
   ensures (inv(w) ==> canPreferencesSaved(w, saveToken, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "preferencesSaved", preferencesSaved(w, saveToken, succeeded, by_)))
+  ensures (inv(w) ==> canPreferencesSaved(w, saveToken, by_) ==> stepRestoringKeepsEveryRecord(w, "preferencesSaved", preferencesSaved(w, saveToken, succeeded, by_)))
+  ensures (inv(w) ==> canPreferencesSaved(w, saveToken, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "preferencesSaved", preferencesSaved(w, saveToken, succeeded, by_)))
   ensures (inv(w) ==> canPreferencesSaved(w, saveToken, by_) ==> stepAHeldTaskDoesNotAdvance(w, "preferencesSaved", preferencesSaved(w, saveToken, succeeded, by_)))
 {
   if inv(w) && canPreferencesSaved(w, saveToken, by_) {
@@ -757,9 +806,12 @@ lemma wakeNoSpeech_ensures(w: Workspace, timer: app__wake_WakeTimer, by_: Worksp
   ensures (inv(w) ==> canWakeNoSpeech(w, timer, by_) ==> alwaysTheStepLineCountsWithinThePlan(wakeNoSpeech(w, timer, by_).state))
   ensures (inv(w) ==> canWakeNoSpeech(w, timer, by_) ==> stepInterruptionsKeepTask(w, "wakeNoSpeech", wakeNoSpeech(w, timer, by_).state))
   ensures (inv(w) ==> canWakeNoSpeech(w, timer, by_) ==> stepWakeNeverDispatchesWebsite(w, "wakeNoSpeech", wakeNoSpeech(w, timer, by_).state, wakeNoSpeech(w, timer, by_).out))
+  ensures (inv(w) ==> canWakeNoSpeech(w, timer, by_) ==> stepFollowingHerPageSendsNothing(w, "wakeNoSpeech", wakeNoSpeech(w, timer, by_).state, wakeNoSpeech(w, timer, by_).out))
   ensures (inv(w) ==> canWakeNoSpeech(w, timer, by_) ==> stepEffectsRequireCurrentContext(w, wakeNoSpeech(w, timer, by_).state, wakeNoSpeech(w, timer, by_).out))
   ensures (inv(w) ==> canWakeNoSpeech(w, timer, by_) ==> stepCommitmentSwitchRetainsRecords(w, "wakeNoSpeech", wakeNoSpeech(w, timer, by_).state))
   ensures (inv(w) ==> canWakeNoSpeech(w, timer, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "wakeNoSpeech", wakeNoSpeech(w, timer, by_).state))
+  ensures (inv(w) ==> canWakeNoSpeech(w, timer, by_) ==> stepRestoringKeepsEveryRecord(w, "wakeNoSpeech", wakeNoSpeech(w, timer, by_).state))
+  ensures (inv(w) ==> canWakeNoSpeech(w, timer, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "wakeNoSpeech", wakeNoSpeech(w, timer, by_).state))
   ensures (inv(w) ==> canWakeNoSpeech(w, timer, by_) ==> stepAHeldTaskDoesNotAdvance(w, "wakeNoSpeech", wakeNoSpeech(w, timer, by_).state))
 {
   if inv(w) && canWakeNoSpeech(w, timer, by_) {
@@ -793,9 +845,12 @@ lemma wakeReturn_ensures(w: Workspace, timer: app__wake_WakeTimer, by_: Workspac
   ensures (inv(w) ==> canWakeReturn(w, timer, by_) ==> alwaysTheStepLineCountsWithinThePlan(wakeReturn(w, timer, by_)))
   ensures (inv(w) ==> canWakeReturn(w, timer, by_) ==> stepInterruptionsKeepTask(w, "wakeReturn", wakeReturn(w, timer, by_)))
   ensures (inv(w) ==> canWakeReturn(w, timer, by_) ==> stepWakeNeverDispatchesWebsite(w, "wakeReturn", wakeReturn(w, timer, by_), []))
+  ensures (inv(w) ==> canWakeReturn(w, timer, by_) ==> stepFollowingHerPageSendsNothing(w, "wakeReturn", wakeReturn(w, timer, by_), []))
   ensures (inv(w) ==> canWakeReturn(w, timer, by_) ==> stepEffectsRequireCurrentContext(w, wakeReturn(w, timer, by_), []))
   ensures (inv(w) ==> canWakeReturn(w, timer, by_) ==> stepCommitmentSwitchRetainsRecords(w, "wakeReturn", wakeReturn(w, timer, by_)))
   ensures (inv(w) ==> canWakeReturn(w, timer, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "wakeReturn", wakeReturn(w, timer, by_)))
+  ensures (inv(w) ==> canWakeReturn(w, timer, by_) ==> stepRestoringKeepsEveryRecord(w, "wakeReturn", wakeReturn(w, timer, by_)))
+  ensures (inv(w) ==> canWakeReturn(w, timer, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "wakeReturn", wakeReturn(w, timer, by_)))
   ensures (inv(w) ==> canWakeReturn(w, timer, by_) ==> stepAHeldTaskDoesNotAdvance(w, "wakeReturn", wakeReturn(w, timer, by_)))
 {
   if inv(w) && canWakeReturn(w, timer, by_) {
@@ -834,9 +889,12 @@ lemma stop_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canStop(w, by_) ==> alwaysTheStepLineCountsWithinThePlan(stop(w, by_)))
   ensures (inv(w) ==> canStop(w, by_) ==> stepInterruptionsKeepTask(w, "stop", stop(w, by_)))
   ensures (inv(w) ==> canStop(w, by_) ==> stepWakeNeverDispatchesWebsite(w, "stop", stop(w, by_), []))
+  ensures (inv(w) ==> canStop(w, by_) ==> stepFollowingHerPageSendsNothing(w, "stop", stop(w, by_), []))
   ensures (inv(w) ==> canStop(w, by_) ==> stepEffectsRequireCurrentContext(w, stop(w, by_), []))
   ensures (inv(w) ==> canStop(w, by_) ==> stepCommitmentSwitchRetainsRecords(w, "stop", stop(w, by_)))
   ensures (inv(w) ==> canStop(w, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "stop", stop(w, by_)))
+  ensures (inv(w) ==> canStop(w, by_) ==> stepRestoringKeepsEveryRecord(w, "stop", stop(w, by_)))
+  ensures (inv(w) ==> canStop(w, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "stop", stop(w, by_)))
   ensures (inv(w) ==> canStop(w, by_) ==> stepAHeldTaskDoesNotAdvance(w, "stop", stop(w, by_)))
 {
   if inv(w) && canStop(w, by_) {
@@ -1073,9 +1131,12 @@ lemma newConversation_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canNewConversation(w, by_) ==> alwaysTheStepLineCountsWithinThePlan(newConversation(w, by_)))
   ensures (inv(w) ==> canNewConversation(w, by_) ==> stepInterruptionsKeepTask(w, "newConversation", newConversation(w, by_)))
   ensures (inv(w) ==> canNewConversation(w, by_) ==> stepWakeNeverDispatchesWebsite(w, "newConversation", newConversation(w, by_), []))
+  ensures (inv(w) ==> canNewConversation(w, by_) ==> stepFollowingHerPageSendsNothing(w, "newConversation", newConversation(w, by_), []))
   ensures (inv(w) ==> canNewConversation(w, by_) ==> stepEffectsRequireCurrentContext(w, newConversation(w, by_), []))
   ensures (inv(w) ==> canNewConversation(w, by_) ==> stepCommitmentSwitchRetainsRecords(w, "newConversation", newConversation(w, by_)))
   ensures (inv(w) ==> canNewConversation(w, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "newConversation", newConversation(w, by_)))
+  ensures (inv(w) ==> canNewConversation(w, by_) ==> stepRestoringKeepsEveryRecord(w, "newConversation", newConversation(w, by_)))
+  ensures (inv(w) ==> canNewConversation(w, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "newConversation", newConversation(w, by_)))
   ensures (inv(w) ==> canNewConversation(w, by_) ==> stepAHeldTaskDoesNotAdvance(w, "newConversation", newConversation(w, by_)))
 {
   if inv(w) && canNewConversation(w, by_) {
@@ -1109,9 +1170,12 @@ lemma requestReplacement_ensures(w: Workspace, requestedTask: string, requestedG
   ensures (inv(w) ==> canRequestReplacement(w, requestedTask, requestedGoal, by_) ==> alwaysTheStepLineCountsWithinThePlan(requestReplacement(w, requestedTask, requestedGoal, by_)))
   ensures (inv(w) ==> canRequestReplacement(w, requestedTask, requestedGoal, by_) ==> stepInterruptionsKeepTask(w, "requestReplacement", requestReplacement(w, requestedTask, requestedGoal, by_)))
   ensures (inv(w) ==> canRequestReplacement(w, requestedTask, requestedGoal, by_) ==> stepWakeNeverDispatchesWebsite(w, "requestReplacement", requestReplacement(w, requestedTask, requestedGoal, by_), []))
+  ensures (inv(w) ==> canRequestReplacement(w, requestedTask, requestedGoal, by_) ==> stepFollowingHerPageSendsNothing(w, "requestReplacement", requestReplacement(w, requestedTask, requestedGoal, by_), []))
   ensures (inv(w) ==> canRequestReplacement(w, requestedTask, requestedGoal, by_) ==> stepEffectsRequireCurrentContext(w, requestReplacement(w, requestedTask, requestedGoal, by_), []))
   ensures (inv(w) ==> canRequestReplacement(w, requestedTask, requestedGoal, by_) ==> stepCommitmentSwitchRetainsRecords(w, "requestReplacement", requestReplacement(w, requestedTask, requestedGoal, by_)))
   ensures (inv(w) ==> canRequestReplacement(w, requestedTask, requestedGoal, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "requestReplacement", requestReplacement(w, requestedTask, requestedGoal, by_)))
+  ensures (inv(w) ==> canRequestReplacement(w, requestedTask, requestedGoal, by_) ==> stepRestoringKeepsEveryRecord(w, "requestReplacement", requestReplacement(w, requestedTask, requestedGoal, by_)))
+  ensures (inv(w) ==> canRequestReplacement(w, requestedTask, requestedGoal, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "requestReplacement", requestReplacement(w, requestedTask, requestedGoal, by_)))
   ensures (inv(w) ==> canRequestReplacement(w, requestedTask, requestedGoal, by_) ==> stepAHeldTaskDoesNotAdvance(w, "requestReplacement", requestReplacement(w, requestedTask, requestedGoal, by_)))
 {
   if inv(w) && canRequestReplacement(w, requestedTask, requestedGoal, by_) {
@@ -1146,9 +1210,12 @@ lemma keepTask_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canKeepTask(w, by_) ==> alwaysTheStepLineCountsWithinThePlan(keepTask(w, by_)))
   ensures (inv(w) ==> canKeepTask(w, by_) ==> stepInterruptionsKeepTask(w, "keepTask", keepTask(w, by_)))
   ensures (inv(w) ==> canKeepTask(w, by_) ==> stepWakeNeverDispatchesWebsite(w, "keepTask", keepTask(w, by_), []))
+  ensures (inv(w) ==> canKeepTask(w, by_) ==> stepFollowingHerPageSendsNothing(w, "keepTask", keepTask(w, by_), []))
   ensures (inv(w) ==> canKeepTask(w, by_) ==> stepEffectsRequireCurrentContext(w, keepTask(w, by_), []))
   ensures (inv(w) ==> canKeepTask(w, by_) ==> stepCommitmentSwitchRetainsRecords(w, "keepTask", keepTask(w, by_)))
   ensures (inv(w) ==> canKeepTask(w, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "keepTask", keepTask(w, by_)))
+  ensures (inv(w) ==> canKeepTask(w, by_) ==> stepRestoringKeepsEveryRecord(w, "keepTask", keepTask(w, by_)))
+  ensures (inv(w) ==> canKeepTask(w, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "keepTask", keepTask(w, by_)))
   ensures (inv(w) ==> canKeepTask(w, by_) ==> stepAHeldTaskDoesNotAdvance(w, "keepTask", keepTask(w, by_)))
 {
   if inv(w) && canKeepTask(w, by_) {
@@ -1182,9 +1249,12 @@ lemma continueTask_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canContinueTask(w, by_) ==> alwaysTheStepLineCountsWithinThePlan(continueTask(w, by_)))
   ensures (inv(w) ==> canContinueTask(w, by_) ==> stepInterruptionsKeepTask(w, "continueTask", continueTask(w, by_)))
   ensures (inv(w) ==> canContinueTask(w, by_) ==> stepWakeNeverDispatchesWebsite(w, "continueTask", continueTask(w, by_), []))
+  ensures (inv(w) ==> canContinueTask(w, by_) ==> stepFollowingHerPageSendsNothing(w, "continueTask", continueTask(w, by_), []))
   ensures (inv(w) ==> canContinueTask(w, by_) ==> stepEffectsRequireCurrentContext(w, continueTask(w, by_), []))
   ensures (inv(w) ==> canContinueTask(w, by_) ==> stepCommitmentSwitchRetainsRecords(w, "continueTask", continueTask(w, by_)))
   ensures (inv(w) ==> canContinueTask(w, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "continueTask", continueTask(w, by_)))
+  ensures (inv(w) ==> canContinueTask(w, by_) ==> stepRestoringKeepsEveryRecord(w, "continueTask", continueTask(w, by_)))
+  ensures (inv(w) ==> canContinueTask(w, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "continueTask", continueTask(w, by_)))
   ensures (inv(w) ==> canContinueTask(w, by_) ==> stepAHeldTaskDoesNotAdvance(w, "continueTask", continueTask(w, by_)))
 {
   if inv(w) && canContinueTask(w, by_) {
@@ -1222,9 +1292,12 @@ lemma completeOrdinary_ensures(w: Workspace, completion: GoalCompletion, by_: Wo
   ensures (inv(w) ==> canCompleteOrdinary(w, completion, by_) ==> alwaysTheStepLineCountsWithinThePlan(completeOrdinary(w, completion, by_)))
   ensures (inv(w) ==> canCompleteOrdinary(w, completion, by_) ==> stepInterruptionsKeepTask(w, "completeOrdinary", completeOrdinary(w, completion, by_)))
   ensures (inv(w) ==> canCompleteOrdinary(w, completion, by_) ==> stepWakeNeverDispatchesWebsite(w, "completeOrdinary", completeOrdinary(w, completion, by_), []))
+  ensures (inv(w) ==> canCompleteOrdinary(w, completion, by_) ==> stepFollowingHerPageSendsNothing(w, "completeOrdinary", completeOrdinary(w, completion, by_), []))
   ensures (inv(w) ==> canCompleteOrdinary(w, completion, by_) ==> stepEffectsRequireCurrentContext(w, completeOrdinary(w, completion, by_), []))
   ensures (inv(w) ==> canCompleteOrdinary(w, completion, by_) ==> stepCommitmentSwitchRetainsRecords(w, "completeOrdinary", completeOrdinary(w, completion, by_)))
   ensures (inv(w) ==> canCompleteOrdinary(w, completion, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "completeOrdinary", completeOrdinary(w, completion, by_)))
+  ensures (inv(w) ==> canCompleteOrdinary(w, completion, by_) ==> stepRestoringKeepsEveryRecord(w, "completeOrdinary", completeOrdinary(w, completion, by_)))
+  ensures (inv(w) ==> canCompleteOrdinary(w, completion, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "completeOrdinary", completeOrdinary(w, completion, by_)))
   ensures (inv(w) ==> canCompleteOrdinary(w, completion, by_) ==> stepAHeldTaskDoesNotAdvance(w, "completeOrdinary", completeOrdinary(w, completion, by_)))
 {
   if inv(w) && canCompleteOrdinary(w, completion, by_) {
@@ -1258,9 +1331,12 @@ lemma confirmCommitment_ensures(w: Workspace, commitmentTokens: CommitmentTokens
   ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> alwaysTheStepLineCountsWithinThePlan(confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
   ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> stepInterruptionsKeepTask(w, "confirmCommitment", confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
   ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> stepWakeNeverDispatchesWebsite(w, "confirmCommitment", confirmCommitment(w, commitmentTokens, hasCorrection, by_), []))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> stepFollowingHerPageSendsNothing(w, "confirmCommitment", confirmCommitment(w, commitmentTokens, hasCorrection, by_), []))
   ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> stepEffectsRequireCurrentContext(w, confirmCommitment(w, commitmentTokens, hasCorrection, by_), []))
   ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> stepCommitmentSwitchRetainsRecords(w, "confirmCommitment", confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
   ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "confirmCommitment", confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> stepRestoringKeepsEveryRecord(w, "confirmCommitment", confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
+  ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "confirmCommitment", confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
   ensures (inv(w) ==> canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) ==> stepAHeldTaskDoesNotAdvance(w, "confirmCommitment", confirmCommitment(w, commitmentTokens, hasCorrection, by_)))
 {
   if inv(w) && canConfirmCommitment(w, commitmentTokens, hasCorrection, by_) {
@@ -1294,9 +1370,12 @@ lemma interact_ensures(w: Workspace, input: app__interaction_Interaction, by_: W
   ensures (inv(w) ==> canInteract(w, input, by_) ==> alwaysTheStepLineCountsWithinThePlan(interact(w, input, by_)))
   ensures (inv(w) ==> canInteract(w, input, by_) ==> stepInterruptionsKeepTask(w, "interact", interact(w, input, by_)))
   ensures (inv(w) ==> canInteract(w, input, by_) ==> stepWakeNeverDispatchesWebsite(w, "interact", interact(w, input, by_), []))
+  ensures (inv(w) ==> canInteract(w, input, by_) ==> stepFollowingHerPageSendsNothing(w, "interact", interact(w, input, by_), []))
   ensures (inv(w) ==> canInteract(w, input, by_) ==> stepEffectsRequireCurrentContext(w, interact(w, input, by_), []))
   ensures (inv(w) ==> canInteract(w, input, by_) ==> stepCommitmentSwitchRetainsRecords(w, "interact", interact(w, input, by_)))
   ensures (inv(w) ==> canInteract(w, input, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "interact", interact(w, input, by_)))
+  ensures (inv(w) ==> canInteract(w, input, by_) ==> stepRestoringKeepsEveryRecord(w, "interact", interact(w, input, by_)))
+  ensures (inv(w) ==> canInteract(w, input, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "interact", interact(w, input, by_)))
   ensures (inv(w) ==> canInteract(w, input, by_) ==> stepAHeldTaskDoesNotAdvance(w, "interact", interact(w, input, by_)))
 {
   if inv(w) && canInteract(w, input, by_) {
@@ -1331,9 +1410,12 @@ lemma bindCommitment_ensures(w: Workspace, key: app__task_Subject, by_: Workspac
   ensures (inv(w) ==> canBindCommitment(w, key, by_) ==> alwaysTheStepLineCountsWithinThePlan(bindCommitment(w, key, by_)))
   ensures (inv(w) ==> canBindCommitment(w, key, by_) ==> stepInterruptionsKeepTask(w, "bindCommitment", bindCommitment(w, key, by_)))
   ensures (inv(w) ==> canBindCommitment(w, key, by_) ==> stepWakeNeverDispatchesWebsite(w, "bindCommitment", bindCommitment(w, key, by_), []))
+  ensures (inv(w) ==> canBindCommitment(w, key, by_) ==> stepFollowingHerPageSendsNothing(w, "bindCommitment", bindCommitment(w, key, by_), []))
   ensures (inv(w) ==> canBindCommitment(w, key, by_) ==> stepEffectsRequireCurrentContext(w, bindCommitment(w, key, by_), []))
   ensures (inv(w) ==> canBindCommitment(w, key, by_) ==> stepCommitmentSwitchRetainsRecords(w, "bindCommitment", bindCommitment(w, key, by_)))
   ensures (inv(w) ==> canBindCommitment(w, key, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "bindCommitment", bindCommitment(w, key, by_)))
+  ensures (inv(w) ==> canBindCommitment(w, key, by_) ==> stepRestoringKeepsEveryRecord(w, "bindCommitment", bindCommitment(w, key, by_)))
+  ensures (inv(w) ==> canBindCommitment(w, key, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "bindCommitment", bindCommitment(w, key, by_)))
   ensures (inv(w) ==> canBindCommitment(w, key, by_) ==> stepAHeldTaskDoesNotAdvance(w, "bindCommitment", bindCommitment(w, key, by_)))
 {
   if inv(w) && canBindCommitment(w, key, by_) {
@@ -1386,9 +1468,12 @@ lemma saveCommitment_ensures(w: Workspace, saveReport: SaveReport, by_: Workspac
   ensures (inv(w) ==> canSaveCommitment(w, saveReport, by_) ==> alwaysTheStepLineCountsWithinThePlan(saveCommitment(w, saveReport, by_)))
   ensures (inv(w) ==> canSaveCommitment(w, saveReport, by_) ==> stepInterruptionsKeepTask(w, "saveCommitment", saveCommitment(w, saveReport, by_)))
   ensures (inv(w) ==> canSaveCommitment(w, saveReport, by_) ==> stepWakeNeverDispatchesWebsite(w, "saveCommitment", saveCommitment(w, saveReport, by_), []))
+  ensures (inv(w) ==> canSaveCommitment(w, saveReport, by_) ==> stepFollowingHerPageSendsNothing(w, "saveCommitment", saveCommitment(w, saveReport, by_), []))
   ensures (inv(w) ==> canSaveCommitment(w, saveReport, by_) ==> stepEffectsRequireCurrentContext(w, saveCommitment(w, saveReport, by_), []))
   ensures (inv(w) ==> canSaveCommitment(w, saveReport, by_) ==> stepCommitmentSwitchRetainsRecords(w, "saveCommitment", saveCommitment(w, saveReport, by_)))
   ensures (inv(w) ==> canSaveCommitment(w, saveReport, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "saveCommitment", saveCommitment(w, saveReport, by_)))
+  ensures (inv(w) ==> canSaveCommitment(w, saveReport, by_) ==> stepRestoringKeepsEveryRecord(w, "saveCommitment", saveCommitment(w, saveReport, by_)))
+  ensures (inv(w) ==> canSaveCommitment(w, saveReport, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "saveCommitment", saveCommitment(w, saveReport, by_)))
   ensures (inv(w) ==> canSaveCommitment(w, saveReport, by_) ==> stepAHeldTaskDoesNotAdvance(w, "saveCommitment", saveCommitment(w, saveReport, by_)))
 {
   if inv(w) && canSaveCommitment(w, saveReport, by_) {
@@ -1483,9 +1568,12 @@ lemma begin_ensures(w: Workspace, taskRequest: TaskRequest, by_: WorkspaceActor)
   ensures (inv(w) ==> canBegin(w, taskRequest, by_) ==> alwaysTheStepLineCountsWithinThePlan(begin(w, taskRequest, by_)))
   ensures (inv(w) ==> canBegin(w, taskRequest, by_) ==> stepInterruptionsKeepTask(w, "begin", begin(w, taskRequest, by_)))
   ensures (inv(w) ==> canBegin(w, taskRequest, by_) ==> stepWakeNeverDispatchesWebsite(w, "begin", begin(w, taskRequest, by_), []))
+  ensures (inv(w) ==> canBegin(w, taskRequest, by_) ==> stepFollowingHerPageSendsNothing(w, "begin", begin(w, taskRequest, by_), []))
   ensures (inv(w) ==> canBegin(w, taskRequest, by_) ==> stepEffectsRequireCurrentContext(w, begin(w, taskRequest, by_), []))
   ensures (inv(w) ==> canBegin(w, taskRequest, by_) ==> stepCommitmentSwitchRetainsRecords(w, "begin", begin(w, taskRequest, by_)))
   ensures (inv(w) ==> canBegin(w, taskRequest, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "begin", begin(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBegin(w, taskRequest, by_) ==> stepRestoringKeepsEveryRecord(w, "begin", begin(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBegin(w, taskRequest, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "begin", begin(w, taskRequest, by_)))
   ensures (inv(w) ==> canBegin(w, taskRequest, by_) ==> stepAHeldTaskDoesNotAdvance(w, "begin", begin(w, taskRequest, by_)))
 {
   if inv(w) && canBegin(w, taskRequest, by_) {
@@ -1522,9 +1610,12 @@ lemma beginOpening_ensures(w: Workspace, taskRequest: TaskRequest, by_: Workspac
   ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> alwaysTheStepLineCountsWithinThePlan(beginOpening(w, taskRequest, by_)))
   ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> stepInterruptionsKeepTask(w, "beginOpening", beginOpening(w, taskRequest, by_)))
   ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> stepWakeNeverDispatchesWebsite(w, "beginOpening", beginOpening(w, taskRequest, by_), []))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> stepFollowingHerPageSendsNothing(w, "beginOpening", beginOpening(w, taskRequest, by_), []))
   ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> stepEffectsRequireCurrentContext(w, beginOpening(w, taskRequest, by_), []))
   ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> stepCommitmentSwitchRetainsRecords(w, "beginOpening", beginOpening(w, taskRequest, by_)))
   ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "beginOpening", beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> stepRestoringKeepsEveryRecord(w, "beginOpening", beginOpening(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "beginOpening", beginOpening(w, taskRequest, by_)))
   ensures (inv(w) ==> canBeginOpening(w, taskRequest, by_) ==> stepAHeldTaskDoesNotAdvance(w, "beginOpening", beginOpening(w, taskRequest, by_)))
 {
   if inv(w) && canBeginOpening(w, taskRequest, by_) {
@@ -1561,9 +1652,12 @@ lemma beginOnCurrentPage_ensures(w: Workspace, taskRequest: TaskRequest, by_: Wo
   ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> alwaysTheStepLineCountsWithinThePlan(beginOnCurrentPage(w, taskRequest, by_)))
   ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> stepInterruptionsKeepTask(w, "beginOnCurrentPage", beginOnCurrentPage(w, taskRequest, by_)))
   ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> stepWakeNeverDispatchesWebsite(w, "beginOnCurrentPage", beginOnCurrentPage(w, taskRequest, by_), []))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> stepFollowingHerPageSendsNothing(w, "beginOnCurrentPage", beginOnCurrentPage(w, taskRequest, by_), []))
   ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> stepEffectsRequireCurrentContext(w, beginOnCurrentPage(w, taskRequest, by_), []))
   ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> stepCommitmentSwitchRetainsRecords(w, "beginOnCurrentPage", beginOnCurrentPage(w, taskRequest, by_)))
   ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "beginOnCurrentPage", beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> stepRestoringKeepsEveryRecord(w, "beginOnCurrentPage", beginOnCurrentPage(w, taskRequest, by_)))
+  ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "beginOnCurrentPage", beginOnCurrentPage(w, taskRequest, by_)))
   ensures (inv(w) ==> canBeginOnCurrentPage(w, taskRequest, by_) ==> stepAHeldTaskDoesNotAdvance(w, "beginOnCurrentPage", beginOnCurrentPage(w, taskRequest, by_)))
 {
   if inv(w) && canBeginOnCurrentPage(w, taskRequest, by_) {
@@ -1599,9 +1693,12 @@ lemma replaceTask_ensures(w: Workspace, taskRequest: TaskRequest, by_: Workspace
   ensures (inv(w) ==> canReplaceTask(w, taskRequest, by_) ==> alwaysTheStepLineCountsWithinThePlan(replaceTask(w, taskRequest, by_)))
   ensures (inv(w) ==> canReplaceTask(w, taskRequest, by_) ==> stepInterruptionsKeepTask(w, "replaceTask", replaceTask(w, taskRequest, by_)))
   ensures (inv(w) ==> canReplaceTask(w, taskRequest, by_) ==> stepWakeNeverDispatchesWebsite(w, "replaceTask", replaceTask(w, taskRequest, by_), []))
+  ensures (inv(w) ==> canReplaceTask(w, taskRequest, by_) ==> stepFollowingHerPageSendsNothing(w, "replaceTask", replaceTask(w, taskRequest, by_), []))
   ensures (inv(w) ==> canReplaceTask(w, taskRequest, by_) ==> stepEffectsRequireCurrentContext(w, replaceTask(w, taskRequest, by_), []))
   ensures (inv(w) ==> canReplaceTask(w, taskRequest, by_) ==> stepCommitmentSwitchRetainsRecords(w, "replaceTask", replaceTask(w, taskRequest, by_)))
   ensures (inv(w) ==> canReplaceTask(w, taskRequest, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "replaceTask", replaceTask(w, taskRequest, by_)))
+  ensures (inv(w) ==> canReplaceTask(w, taskRequest, by_) ==> stepRestoringKeepsEveryRecord(w, "replaceTask", replaceTask(w, taskRequest, by_)))
+  ensures (inv(w) ==> canReplaceTask(w, taskRequest, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "replaceTask", replaceTask(w, taskRequest, by_)))
   ensures (inv(w) ==> canReplaceTask(w, taskRequest, by_) ==> stepAHeldTaskDoesNotAdvance(w, "replaceTask", replaceTask(w, taskRequest, by_)))
 {
   if inv(w) && canReplaceTask(w, taskRequest, by_) {
@@ -1644,9 +1741,12 @@ lemma closeBrowser_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canCloseBrowser(w, by_) ==> alwaysTheStepLineCountsWithinThePlan(closeBrowser(w, by_)))
   ensures (inv(w) ==> canCloseBrowser(w, by_) ==> stepInterruptionsKeepTask(w, "closeBrowser", closeBrowser(w, by_)))
   ensures (inv(w) ==> canCloseBrowser(w, by_) ==> stepWakeNeverDispatchesWebsite(w, "closeBrowser", closeBrowser(w, by_), []))
+  ensures (inv(w) ==> canCloseBrowser(w, by_) ==> stepFollowingHerPageSendsNothing(w, "closeBrowser", closeBrowser(w, by_), []))
   ensures (inv(w) ==> canCloseBrowser(w, by_) ==> stepEffectsRequireCurrentContext(w, closeBrowser(w, by_), []))
   ensures (inv(w) ==> canCloseBrowser(w, by_) ==> stepCommitmentSwitchRetainsRecords(w, "closeBrowser", closeBrowser(w, by_)))
   ensures (inv(w) ==> canCloseBrowser(w, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "closeBrowser", closeBrowser(w, by_)))
+  ensures (inv(w) ==> canCloseBrowser(w, by_) ==> stepRestoringKeepsEveryRecord(w, "closeBrowser", closeBrowser(w, by_)))
+  ensures (inv(w) ==> canCloseBrowser(w, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "closeBrowser", closeBrowser(w, by_)))
   ensures (inv(w) ==> canCloseBrowser(w, by_) ==> stepAHeldTaskDoesNotAdvance(w, "closeBrowser", closeBrowser(w, by_)))
 {
   if inv(w) && canCloseBrowser(w, by_) {
@@ -1681,9 +1781,12 @@ lemma unexpectedPage_ensures(w: Workspace, unexpected: UnexpectedNavigation, by_
   ensures (inv(w) ==> canUnexpectedPage(w, unexpected, by_) ==> alwaysTheStepLineCountsWithinThePlan(unexpectedPage(w, unexpected, by_)))
   ensures (inv(w) ==> canUnexpectedPage(w, unexpected, by_) ==> stepInterruptionsKeepTask(w, "unexpectedPage", unexpectedPage(w, unexpected, by_)))
   ensures (inv(w) ==> canUnexpectedPage(w, unexpected, by_) ==> stepWakeNeverDispatchesWebsite(w, "unexpectedPage", unexpectedPage(w, unexpected, by_), []))
+  ensures (inv(w) ==> canUnexpectedPage(w, unexpected, by_) ==> stepFollowingHerPageSendsNothing(w, "unexpectedPage", unexpectedPage(w, unexpected, by_), []))
   ensures (inv(w) ==> canUnexpectedPage(w, unexpected, by_) ==> stepEffectsRequireCurrentContext(w, unexpectedPage(w, unexpected, by_), []))
   ensures (inv(w) ==> canUnexpectedPage(w, unexpected, by_) ==> stepCommitmentSwitchRetainsRecords(w, "unexpectedPage", unexpectedPage(w, unexpected, by_)))
   ensures (inv(w) ==> canUnexpectedPage(w, unexpected, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "unexpectedPage", unexpectedPage(w, unexpected, by_)))
+  ensures (inv(w) ==> canUnexpectedPage(w, unexpected, by_) ==> stepRestoringKeepsEveryRecord(w, "unexpectedPage", unexpectedPage(w, unexpected, by_)))
+  ensures (inv(w) ==> canUnexpectedPage(w, unexpected, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "unexpectedPage", unexpectedPage(w, unexpected, by_)))
   ensures (inv(w) ==> canUnexpectedPage(w, unexpected, by_) ==> stepAHeldTaskDoesNotAdvance(w, "unexpectedPage", unexpectedPage(w, unexpected, by_)))
 {
   if inv(w) && canUnexpectedPage(w, unexpected, by_) {
@@ -1717,9 +1820,12 @@ lemma unwatchedPage_ensures(w: Workspace, unexpected: UnexpectedNavigation, by_:
   ensures (inv(w) ==> canUnwatchedPage(w, unexpected, by_) ==> alwaysTheStepLineCountsWithinThePlan(unwatchedPage(w, unexpected, by_)))
   ensures (inv(w) ==> canUnwatchedPage(w, unexpected, by_) ==> stepInterruptionsKeepTask(w, "unwatchedPage", unwatchedPage(w, unexpected, by_)))
   ensures (inv(w) ==> canUnwatchedPage(w, unexpected, by_) ==> stepWakeNeverDispatchesWebsite(w, "unwatchedPage", unwatchedPage(w, unexpected, by_), []))
+  ensures (inv(w) ==> canUnwatchedPage(w, unexpected, by_) ==> stepFollowingHerPageSendsNothing(w, "unwatchedPage", unwatchedPage(w, unexpected, by_), []))
   ensures (inv(w) ==> canUnwatchedPage(w, unexpected, by_) ==> stepEffectsRequireCurrentContext(w, unwatchedPage(w, unexpected, by_), []))
   ensures (inv(w) ==> canUnwatchedPage(w, unexpected, by_) ==> stepCommitmentSwitchRetainsRecords(w, "unwatchedPage", unwatchedPage(w, unexpected, by_)))
   ensures (inv(w) ==> canUnwatchedPage(w, unexpected, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "unwatchedPage", unwatchedPage(w, unexpected, by_)))
+  ensures (inv(w) ==> canUnwatchedPage(w, unexpected, by_) ==> stepRestoringKeepsEveryRecord(w, "unwatchedPage", unwatchedPage(w, unexpected, by_)))
+  ensures (inv(w) ==> canUnwatchedPage(w, unexpected, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "unwatchedPage", unwatchedPage(w, unexpected, by_)))
   ensures (inv(w) ==> canUnwatchedPage(w, unexpected, by_) ==> stepAHeldTaskDoesNotAdvance(w, "unwatchedPage", unwatchedPage(w, unexpected, by_)))
 {
   if inv(w) && canUnwatchedPage(w, unexpected, by_) {
@@ -1753,9 +1859,12 @@ lemma receiveLoad_ensures(w: Workspace, loadReport: LoadReport, by_: WorkspaceAc
   ensures (inv(w) ==> canReceiveLoad(w, loadReport, by_) ==> alwaysTheStepLineCountsWithinThePlan(receiveLoad(w, loadReport, by_)))
   ensures (inv(w) ==> canReceiveLoad(w, loadReport, by_) ==> stepInterruptionsKeepTask(w, "receiveLoad", receiveLoad(w, loadReport, by_)))
   ensures (inv(w) ==> canReceiveLoad(w, loadReport, by_) ==> stepWakeNeverDispatchesWebsite(w, "receiveLoad", receiveLoad(w, loadReport, by_), []))
+  ensures (inv(w) ==> canReceiveLoad(w, loadReport, by_) ==> stepFollowingHerPageSendsNothing(w, "receiveLoad", receiveLoad(w, loadReport, by_), []))
   ensures (inv(w) ==> canReceiveLoad(w, loadReport, by_) ==> stepEffectsRequireCurrentContext(w, receiveLoad(w, loadReport, by_), []))
   ensures (inv(w) ==> canReceiveLoad(w, loadReport, by_) ==> stepCommitmentSwitchRetainsRecords(w, "receiveLoad", receiveLoad(w, loadReport, by_)))
   ensures (inv(w) ==> canReceiveLoad(w, loadReport, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "receiveLoad", receiveLoad(w, loadReport, by_)))
+  ensures (inv(w) ==> canReceiveLoad(w, loadReport, by_) ==> stepRestoringKeepsEveryRecord(w, "receiveLoad", receiveLoad(w, loadReport, by_)))
+  ensures (inv(w) ==> canReceiveLoad(w, loadReport, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "receiveLoad", receiveLoad(w, loadReport, by_)))
   ensures (inv(w) ==> canReceiveLoad(w, loadReport, by_) ==> stepAHeldTaskDoesNotAdvance(w, "receiveLoad", receiveLoad(w, loadReport, by_)))
 {
 if inv(w) && canReceiveLoad(w, loadReport, by_) {
@@ -1794,9 +1903,12 @@ lemma stayOnPage_ensures(w: Workspace, stayed: StayedLoad, by_: WorkspaceActor)
   ensures (inv(w) ==> canStayOnPage(w, stayed, by_) ==> alwaysTheStepLineCountsWithinThePlan(stayOnPage(w, stayed, by_)))
   ensures (inv(w) ==> canStayOnPage(w, stayed, by_) ==> stepInterruptionsKeepTask(w, "stayOnPage", stayOnPage(w, stayed, by_)))
   ensures (inv(w) ==> canStayOnPage(w, stayed, by_) ==> stepWakeNeverDispatchesWebsite(w, "stayOnPage", stayOnPage(w, stayed, by_), []))
+  ensures (inv(w) ==> canStayOnPage(w, stayed, by_) ==> stepFollowingHerPageSendsNothing(w, "stayOnPage", stayOnPage(w, stayed, by_), []))
   ensures (inv(w) ==> canStayOnPage(w, stayed, by_) ==> stepEffectsRequireCurrentContext(w, stayOnPage(w, stayed, by_), []))
   ensures (inv(w) ==> canStayOnPage(w, stayed, by_) ==> stepCommitmentSwitchRetainsRecords(w, "stayOnPage", stayOnPage(w, stayed, by_)))
   ensures (inv(w) ==> canStayOnPage(w, stayed, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "stayOnPage", stayOnPage(w, stayed, by_)))
+  ensures (inv(w) ==> canStayOnPage(w, stayed, by_) ==> stepRestoringKeepsEveryRecord(w, "stayOnPage", stayOnPage(w, stayed, by_)))
+  ensures (inv(w) ==> canStayOnPage(w, stayed, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "stayOnPage", stayOnPage(w, stayed, by_)))
   ensures (inv(w) ==> canStayOnPage(w, stayed, by_) ==> stepAHeldTaskDoesNotAdvance(w, "stayOnPage", stayOnPage(w, stayed, by_)))
 {
   if inv(w) && canStayOnPage(w, stayed, by_) {
@@ -1878,9 +1990,12 @@ lemma receiveProgress_ensures(w: Workspace, progress: ProgressReport, by_: Works
   ensures (inv(w) ==> canReceiveProgress(w, progress, by_) ==> alwaysTheStepLineCountsWithinThePlan(receiveProgress(w, progress, by_)))
   ensures (inv(w) ==> canReceiveProgress(w, progress, by_) ==> stepInterruptionsKeepTask(w, "receiveProgress", receiveProgress(w, progress, by_)))
   ensures (inv(w) ==> canReceiveProgress(w, progress, by_) ==> stepWakeNeverDispatchesWebsite(w, "receiveProgress", receiveProgress(w, progress, by_), []))
+  ensures (inv(w) ==> canReceiveProgress(w, progress, by_) ==> stepFollowingHerPageSendsNothing(w, "receiveProgress", receiveProgress(w, progress, by_), []))
   ensures (inv(w) ==> canReceiveProgress(w, progress, by_) ==> stepEffectsRequireCurrentContext(w, receiveProgress(w, progress, by_), []))
   ensures (inv(w) ==> canReceiveProgress(w, progress, by_) ==> stepCommitmentSwitchRetainsRecords(w, "receiveProgress", receiveProgress(w, progress, by_)))
   ensures (inv(w) ==> canReceiveProgress(w, progress, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "receiveProgress", receiveProgress(w, progress, by_)))
+  ensures (inv(w) ==> canReceiveProgress(w, progress, by_) ==> stepRestoringKeepsEveryRecord(w, "receiveProgress", receiveProgress(w, progress, by_)))
+  ensures (inv(w) ==> canReceiveProgress(w, progress, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "receiveProgress", receiveProgress(w, progress, by_)))
   ensures (inv(w) ==> canReceiveProgress(w, progress, by_) ==> stepAHeldTaskDoesNotAdvance(w, "receiveProgress", receiveProgress(w, progress, by_)))
 {
   if inv(w) && canReceiveProgress(w, progress, by_) {
@@ -1932,9 +2047,12 @@ lemma ChangePageTransitionFacts(w: Workspace, browserInput: app__browserControls
   requires canChangePage(w, browserInput, by_)
   ensures stepInterruptionsKeepTask(w, "changePage", changePage(w, browserInput, by_))
   ensures stepWakeNeverDispatchesWebsite(w, "changePage", changePage(w, browserInput, by_), [])
+  ensures stepFollowingHerPageSendsNothing(w, "changePage", changePage(w, browserInput, by_), [])
   ensures stepEffectsRequireCurrentContext(w, changePage(w, browserInput, by_), [])
   ensures stepDepartureKeepsCommitmentAttempt(w, "changePage", changePage(w, browserInput, by_))
+  ensures stepRestoringKeepsEveryRecord(w, "changePage", changePage(w, browserInput, by_))
   ensures stepCommitmentSwitchRetainsRecords(w, "changePage", changePage(w, browserInput, by_))
+  ensures stepAnotherSitesPageNeverMovesTheTask(w, "changePage", changePage(w, browserInput, by_))
 {
   var actor := if by_ == WorkspaceActor.Person then app__browserControls_BrowserControlActor.BrowserControlUser else app__browserControls_BrowserControlActor.BrowserControlHost;
   var browser := app__browserControls_control(w.browser, browserInput, actor);
@@ -1969,9 +2087,12 @@ lemma changePage_ensures(w: Workspace, browserInput: app__browserControls_Browse
   ensures (inv(w) ==> canChangePage(w, browserInput, by_) ==> alwaysTheStepLineCountsWithinThePlan(changePage(w, browserInput, by_)))
   ensures (inv(w) ==> canChangePage(w, browserInput, by_) ==> stepInterruptionsKeepTask(w, "changePage", changePage(w, browserInput, by_)))
   ensures (inv(w) ==> canChangePage(w, browserInput, by_) ==> stepWakeNeverDispatchesWebsite(w, "changePage", changePage(w, browserInput, by_), []))
+  ensures (inv(w) ==> canChangePage(w, browserInput, by_) ==> stepFollowingHerPageSendsNothing(w, "changePage", changePage(w, browserInput, by_), []))
   ensures (inv(w) ==> canChangePage(w, browserInput, by_) ==> stepEffectsRequireCurrentContext(w, changePage(w, browserInput, by_), []))
   ensures (inv(w) ==> canChangePage(w, browserInput, by_) ==> stepCommitmentSwitchRetainsRecords(w, "changePage", changePage(w, browserInput, by_)))
   ensures (inv(w) ==> canChangePage(w, browserInput, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "changePage", changePage(w, browserInput, by_)))
+  ensures (inv(w) ==> canChangePage(w, browserInput, by_) ==> stepRestoringKeepsEveryRecord(w, "changePage", changePage(w, browserInput, by_)))
+  ensures (inv(w) ==> canChangePage(w, browserInput, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "changePage", changePage(w, browserInput, by_)))
   ensures (inv(w) ==> canChangePage(w, browserInput, by_) ==> stepAHeldTaskDoesNotAdvance(w, "changePage", changePage(w, browserInput, by_)))
 {
   hide *;
@@ -2097,8 +2218,10 @@ lemma LifecycleRestartPreservation(w: Workspace, lifecycle: Lifecycle, by_: Work
   ensures inv(changeLifecycle(w, lifecycle, by_))
   ensures stepInterruptionsKeepTask(w, "changeLifecycle", changeLifecycle(w, lifecycle, by_))
   ensures stepWakeNeverDispatchesWebsite(w, "changeLifecycle", changeLifecycle(w, lifecycle, by_), [])
+  ensures stepFollowingHerPageSendsNothing(w, "changeLifecycle", changeLifecycle(w, lifecycle, by_), [])
   ensures stepEffectsRequireCurrentContext(w, changeLifecycle(w, lifecycle, by_), [])
   ensures stepDepartureKeepsCommitmentAttempt(w, "changeLifecycle", changeLifecycle(w, lifecycle, by_))
+  ensures stepRestoringKeepsEveryRecord(w, "changeLifecycle", changeLifecycle(w, lifecycle, by_))
   ensures stepCommitmentSwitchRetainsRecords(w, "changeLifecycle", changeLifecycle(w, lifecycle, by_))
 {
   ComponentInvariants(w);
@@ -2128,8 +2251,10 @@ lemma LifecycleAdvancePreservation(w: Workspace, lifecycle: Lifecycle, by_: Work
   ensures inv(changeLifecycle(w, lifecycle, by_))
   ensures stepInterruptionsKeepTask(w, "changeLifecycle", changeLifecycle(w, lifecycle, by_))
   ensures stepWakeNeverDispatchesWebsite(w, "changeLifecycle", changeLifecycle(w, lifecycle, by_), [])
+  ensures stepFollowingHerPageSendsNothing(w, "changeLifecycle", changeLifecycle(w, lifecycle, by_), [])
   ensures stepEffectsRequireCurrentContext(w, changeLifecycle(w, lifecycle, by_), [])
   ensures stepDepartureKeepsCommitmentAttempt(w, "changeLifecycle", changeLifecycle(w, lifecycle, by_))
+  ensures stepRestoringKeepsEveryRecord(w, "changeLifecycle", changeLifecycle(w, lifecycle, by_))
   ensures stepCommitmentSwitchRetainsRecords(w, "changeLifecycle", changeLifecycle(w, lifecycle, by_))
 {
   ComponentInvariants(w);
@@ -2181,9 +2306,12 @@ lemma changeLifecycle_ensures(w: Workspace, lifecycle: Lifecycle, by_: Workspace
   ensures (inv(w) ==> canChangeLifecycle(w, lifecycle, by_) ==> alwaysTheStepLineCountsWithinThePlan(changeLifecycle(w, lifecycle, by_)))
   ensures (inv(w) ==> canChangeLifecycle(w, lifecycle, by_) ==> stepInterruptionsKeepTask(w, "changeLifecycle", changeLifecycle(w, lifecycle, by_)))
   ensures (inv(w) ==> canChangeLifecycle(w, lifecycle, by_) ==> stepWakeNeverDispatchesWebsite(w, "changeLifecycle", changeLifecycle(w, lifecycle, by_), []))
+  ensures (inv(w) ==> canChangeLifecycle(w, lifecycle, by_) ==> stepFollowingHerPageSendsNothing(w, "changeLifecycle", changeLifecycle(w, lifecycle, by_), []))
   ensures (inv(w) ==> canChangeLifecycle(w, lifecycle, by_) ==> stepEffectsRequireCurrentContext(w, changeLifecycle(w, lifecycle, by_), []))
   ensures (inv(w) ==> canChangeLifecycle(w, lifecycle, by_) ==> stepCommitmentSwitchRetainsRecords(w, "changeLifecycle", changeLifecycle(w, lifecycle, by_)))
   ensures (inv(w) ==> canChangeLifecycle(w, lifecycle, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "changeLifecycle", changeLifecycle(w, lifecycle, by_)))
+  ensures (inv(w) ==> canChangeLifecycle(w, lifecycle, by_) ==> stepRestoringKeepsEveryRecord(w, "changeLifecycle", changeLifecycle(w, lifecycle, by_)))
+  ensures (inv(w) ==> canChangeLifecycle(w, lifecycle, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "changeLifecycle", changeLifecycle(w, lifecycle, by_)))
   ensures (inv(w) ==> canChangeLifecycle(w, lifecycle, by_) ==> stepAHeldTaskDoesNotAdvance(w, "changeLifecycle", changeLifecycle(w, lifecycle, by_)))
 {
   if inv(w) && canChangeLifecycle(w, lifecycle, by_) {
@@ -2219,9 +2347,12 @@ lemma beginGuided_ensures(w: Workspace, request: GuidedRequest, by_: WorkspaceAc
   ensures (inv(w) ==> canBeginGuided(w, request, by_) ==> alwaysTheStepLineCountsWithinThePlan(beginGuided(w, request, by_)))
   ensures (inv(w) ==> canBeginGuided(w, request, by_) ==> stepInterruptionsKeepTask(w, "beginGuided", beginGuided(w, request, by_)))
   ensures (inv(w) ==> canBeginGuided(w, request, by_) ==> stepWakeNeverDispatchesWebsite(w, "beginGuided", beginGuided(w, request, by_), []))
+  ensures (inv(w) ==> canBeginGuided(w, request, by_) ==> stepFollowingHerPageSendsNothing(w, "beginGuided", beginGuided(w, request, by_), []))
   ensures (inv(w) ==> canBeginGuided(w, request, by_) ==> stepEffectsRequireCurrentContext(w, beginGuided(w, request, by_), []))
   ensures (inv(w) ==> canBeginGuided(w, request, by_) ==> stepCommitmentSwitchRetainsRecords(w, "beginGuided", beginGuided(w, request, by_)))
   ensures (inv(w) ==> canBeginGuided(w, request, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "beginGuided", beginGuided(w, request, by_)))
+  ensures (inv(w) ==> canBeginGuided(w, request, by_) ==> stepRestoringKeepsEveryRecord(w, "beginGuided", beginGuided(w, request, by_)))
+  ensures (inv(w) ==> canBeginGuided(w, request, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "beginGuided", beginGuided(w, request, by_)))
   ensures (inv(w) ==> canBeginGuided(w, request, by_) ==> stepAHeldTaskDoesNotAdvance(w, "beginGuided", beginGuided(w, request, by_)))
 {
   if inv(w) && canBeginGuided(w, request, by_) {
@@ -2254,8 +2385,10 @@ lemma GuidedReceiptPreserves(w: Workspace, report: GuidedObservation, by_: Works
   ensures (inv(w) ==> guidedObservationCurrent(w, report, by_) ==> alwaysCommitmentReviewUsesCurrentContext(confirmGuided(w, report, by_)))
   ensures (inv(w) ==> guidedObservationCurrent(w, report, by_) ==> stepInterruptionsKeepTask(w, "confirmGuided", confirmGuided(w, report, by_)))
   ensures (inv(w) ==> guidedObservationCurrent(w, report, by_) ==> stepWakeNeverDispatchesWebsite(w, "confirmGuided", confirmGuided(w, report, by_), []))
+  ensures (inv(w) ==> guidedObservationCurrent(w, report, by_) ==> stepFollowingHerPageSendsNothing(w, "confirmGuided", confirmGuided(w, report, by_), []))
   ensures (inv(w) ==> guidedObservationCurrent(w, report, by_) ==> stepEffectsRequireCurrentContext(w, confirmGuided(w, report, by_), []))
   ensures (inv(w) ==> guidedObservationCurrent(w, report, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "confirmGuided", confirmGuided(w, report, by_)))
+  ensures (inv(w) ==> guidedObservationCurrent(w, report, by_) ==> stepRestoringKeepsEveryRecord(w, "confirmGuided", confirmGuided(w, report, by_)))
   ensures (inv(w) ==> guidedObservationCurrent(w, report, by_) ==> stepCommitmentSwitchRetainsRecords(w, "confirmGuided", confirmGuided(w, report, by_)))
 {
   if inv(w) && guidedObservationCurrent(w, report, by_) {
@@ -2298,9 +2431,12 @@ lemma confirmGuided_ensures(w: Workspace, report: GuidedObservation, by_: Worksp
   ensures (inv(w) ==> canConfirmGuided(w, report, by_) ==> alwaysTheStepLineCountsWithinThePlan(confirmGuided(w, report, by_)))
   ensures (inv(w) ==> canConfirmGuided(w, report, by_) ==> stepInterruptionsKeepTask(w, "confirmGuided", confirmGuided(w, report, by_)))
   ensures (inv(w) ==> canConfirmGuided(w, report, by_) ==> stepWakeNeverDispatchesWebsite(w, "confirmGuided", confirmGuided(w, report, by_), []))
+  ensures (inv(w) ==> canConfirmGuided(w, report, by_) ==> stepFollowingHerPageSendsNothing(w, "confirmGuided", confirmGuided(w, report, by_), []))
   ensures (inv(w) ==> canConfirmGuided(w, report, by_) ==> stepEffectsRequireCurrentContext(w, confirmGuided(w, report, by_), []))
   ensures (inv(w) ==> canConfirmGuided(w, report, by_) ==> stepCommitmentSwitchRetainsRecords(w, "confirmGuided", confirmGuided(w, report, by_)))
   ensures (inv(w) ==> canConfirmGuided(w, report, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "confirmGuided", confirmGuided(w, report, by_)))
+  ensures (inv(w) ==> canConfirmGuided(w, report, by_) ==> stepRestoringKeepsEveryRecord(w, "confirmGuided", confirmGuided(w, report, by_)))
+  ensures (inv(w) ==> canConfirmGuided(w, report, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "confirmGuided", confirmGuided(w, report, by_)))
   ensures (inv(w) ==> canConfirmGuided(w, report, by_) ==> stepAHeldTaskDoesNotAdvance(w, "confirmGuided", confirmGuided(w, report, by_)))
 {
   GuidedReceiptPreserves(w, report, by_);
@@ -2330,9 +2466,12 @@ lemma confirmGuidedNamedPage_ensures(w: Workspace, pageCheck: GuidedNamedPageChe
   ensures (inv(w) ==> canConfirmGuidedNamedPage(w, pageCheck, by_) ==> alwaysTheStepLineCountsWithinThePlan(confirmGuidedNamedPage(w, pageCheck, by_)))
   ensures (inv(w) ==> canConfirmGuidedNamedPage(w, pageCheck, by_) ==> stepInterruptionsKeepTask(w, "confirmGuidedNamedPage", confirmGuidedNamedPage(w, pageCheck, by_)))
   ensures (inv(w) ==> canConfirmGuidedNamedPage(w, pageCheck, by_) ==> stepWakeNeverDispatchesWebsite(w, "confirmGuidedNamedPage", confirmGuidedNamedPage(w, pageCheck, by_), []))
+  ensures (inv(w) ==> canConfirmGuidedNamedPage(w, pageCheck, by_) ==> stepFollowingHerPageSendsNothing(w, "confirmGuidedNamedPage", confirmGuidedNamedPage(w, pageCheck, by_), []))
   ensures (inv(w) ==> canConfirmGuidedNamedPage(w, pageCheck, by_) ==> stepEffectsRequireCurrentContext(w, confirmGuidedNamedPage(w, pageCheck, by_), []))
   ensures (inv(w) ==> canConfirmGuidedNamedPage(w, pageCheck, by_) ==> stepCommitmentSwitchRetainsRecords(w, "confirmGuidedNamedPage", confirmGuidedNamedPage(w, pageCheck, by_)))
   ensures (inv(w) ==> canConfirmGuidedNamedPage(w, pageCheck, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "confirmGuidedNamedPage", confirmGuidedNamedPage(w, pageCheck, by_)))
+  ensures (inv(w) ==> canConfirmGuidedNamedPage(w, pageCheck, by_) ==> stepRestoringKeepsEveryRecord(w, "confirmGuidedNamedPage", confirmGuidedNamedPage(w, pageCheck, by_)))
+  ensures (inv(w) ==> canConfirmGuidedNamedPage(w, pageCheck, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "confirmGuidedNamedPage", confirmGuidedNamedPage(w, pageCheck, by_)))
   ensures (inv(w) ==> canConfirmGuidedNamedPage(w, pageCheck, by_) ==> stepAHeldTaskDoesNotAdvance(w, "confirmGuidedNamedPage", confirmGuidedNamedPage(w, pageCheck, by_)))
 {
   GuidedReceiptPreserves(w, pageCheck.report, by_);
@@ -2362,9 +2501,12 @@ lemma confirmGuidedSearch_ensures(w: Workspace, searchCheck: GuidedSearchCheck, 
   ensures (inv(w) ==> canConfirmGuidedSearch(w, searchCheck, by_) ==> alwaysTheStepLineCountsWithinThePlan(confirmGuidedSearch(w, searchCheck, by_)))
   ensures (inv(w) ==> canConfirmGuidedSearch(w, searchCheck, by_) ==> stepInterruptionsKeepTask(w, "confirmGuidedSearch", confirmGuidedSearch(w, searchCheck, by_)))
   ensures (inv(w) ==> canConfirmGuidedSearch(w, searchCheck, by_) ==> stepWakeNeverDispatchesWebsite(w, "confirmGuidedSearch", confirmGuidedSearch(w, searchCheck, by_), []))
+  ensures (inv(w) ==> canConfirmGuidedSearch(w, searchCheck, by_) ==> stepFollowingHerPageSendsNothing(w, "confirmGuidedSearch", confirmGuidedSearch(w, searchCheck, by_), []))
   ensures (inv(w) ==> canConfirmGuidedSearch(w, searchCheck, by_) ==> stepEffectsRequireCurrentContext(w, confirmGuidedSearch(w, searchCheck, by_), []))
   ensures (inv(w) ==> canConfirmGuidedSearch(w, searchCheck, by_) ==> stepCommitmentSwitchRetainsRecords(w, "confirmGuidedSearch", confirmGuidedSearch(w, searchCheck, by_)))
   ensures (inv(w) ==> canConfirmGuidedSearch(w, searchCheck, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "confirmGuidedSearch", confirmGuidedSearch(w, searchCheck, by_)))
+  ensures (inv(w) ==> canConfirmGuidedSearch(w, searchCheck, by_) ==> stepRestoringKeepsEveryRecord(w, "confirmGuidedSearch", confirmGuidedSearch(w, searchCheck, by_)))
+  ensures (inv(w) ==> canConfirmGuidedSearch(w, searchCheck, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "confirmGuidedSearch", confirmGuidedSearch(w, searchCheck, by_)))
   ensures (inv(w) ==> canConfirmGuidedSearch(w, searchCheck, by_) ==> stepAHeldTaskDoesNotAdvance(w, "confirmGuidedSearch", confirmGuidedSearch(w, searchCheck, by_)))
 {
   GuidedReceiptPreserves(w, searchCheck.report, by_);
@@ -2394,9 +2536,12 @@ lemma confirmGuidedRecord_ensures(w: Workspace, recordCheck: GuidedRecordCheck, 
   ensures (inv(w) ==> canConfirmGuidedRecord(w, recordCheck, by_) ==> alwaysTheStepLineCountsWithinThePlan(confirmGuidedRecord(w, recordCheck, by_)))
   ensures (inv(w) ==> canConfirmGuidedRecord(w, recordCheck, by_) ==> stepInterruptionsKeepTask(w, "confirmGuidedRecord", confirmGuidedRecord(w, recordCheck, by_)))
   ensures (inv(w) ==> canConfirmGuidedRecord(w, recordCheck, by_) ==> stepWakeNeverDispatchesWebsite(w, "confirmGuidedRecord", confirmGuidedRecord(w, recordCheck, by_), []))
+  ensures (inv(w) ==> canConfirmGuidedRecord(w, recordCheck, by_) ==> stepFollowingHerPageSendsNothing(w, "confirmGuidedRecord", confirmGuidedRecord(w, recordCheck, by_), []))
   ensures (inv(w) ==> canConfirmGuidedRecord(w, recordCheck, by_) ==> stepEffectsRequireCurrentContext(w, confirmGuidedRecord(w, recordCheck, by_), []))
   ensures (inv(w) ==> canConfirmGuidedRecord(w, recordCheck, by_) ==> stepCommitmentSwitchRetainsRecords(w, "confirmGuidedRecord", confirmGuidedRecord(w, recordCheck, by_)))
   ensures (inv(w) ==> canConfirmGuidedRecord(w, recordCheck, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "confirmGuidedRecord", confirmGuidedRecord(w, recordCheck, by_)))
+  ensures (inv(w) ==> canConfirmGuidedRecord(w, recordCheck, by_) ==> stepRestoringKeepsEveryRecord(w, "confirmGuidedRecord", confirmGuidedRecord(w, recordCheck, by_)))
+  ensures (inv(w) ==> canConfirmGuidedRecord(w, recordCheck, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "confirmGuidedRecord", confirmGuidedRecord(w, recordCheck, by_)))
   ensures (inv(w) ==> canConfirmGuidedRecord(w, recordCheck, by_) ==> stepAHeldTaskDoesNotAdvance(w, "confirmGuidedRecord", confirmGuidedRecord(w, recordCheck, by_)))
 {
   GuidedReceiptPreserves(w, recordCheck.report, by_);
@@ -2426,9 +2571,12 @@ lemma resume_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canResume(w, by_) ==> alwaysTheStepLineCountsWithinThePlan(resume(w, by_)))
   ensures (inv(w) ==> canResume(w, by_) ==> stepInterruptionsKeepTask(w, "resume", resume(w, by_)))
   ensures (inv(w) ==> canResume(w, by_) ==> stepWakeNeverDispatchesWebsite(w, "resume", resume(w, by_), []))
+  ensures (inv(w) ==> canResume(w, by_) ==> stepFollowingHerPageSendsNothing(w, "resume", resume(w, by_), []))
   ensures (inv(w) ==> canResume(w, by_) ==> stepEffectsRequireCurrentContext(w, resume(w, by_), []))
   ensures (inv(w) ==> canResume(w, by_) ==> stepCommitmentSwitchRetainsRecords(w, "resume", resume(w, by_)))
   ensures (inv(w) ==> canResume(w, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "resume", resume(w, by_)))
+  ensures (inv(w) ==> canResume(w, by_) ==> stepRestoringKeepsEveryRecord(w, "resume", resume(w, by_)))
+  ensures (inv(w) ==> canResume(w, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "resume", resume(w, by_)))
   ensures (inv(w) ==> canResume(w, by_) ==> stepAHeldTaskDoesNotAdvance(w, "resume", resume(w, by_)))
 {
   if inv(w) && canResume(w, by_) {
@@ -2529,5 +2677,291 @@ lemma lawSortNameCorrectionExampleIsCurrent_ensures(by_: WorkspaceActor)
     assert currentGuidedNameCorrection(offered) == PendingGuidedNameCorrection(correction);
     assert canConfirmGuidedNameCorrection(offered, correction, by_);
     assert !canConfirmGuidedNameCorrection(followWebsite(offered, aPermissionWaits, WorkspaceActor.Host), correction, by_);
+  }
+}
+
+lemma followHerPage_ensures(w: Workspace, herMove: HerPageMove, by_: WorkspaceActor)
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysDeviceRules(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysBrowserRules(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysAssistantRules(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysExecutionRules(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysCommitmentRules(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysCommitmentRegistryIsCanonical(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysCommitmentAssociation(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysCommitmentUsesCanonicalIdentity(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysCommitmentReviewUsesCurrentContext(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysPausedCommitmentCannotSubmit(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysOneTask(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysPausedTogether(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysCurrentBeforeAction(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysRecordingHasPermission(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysOperationHasVisibleTask(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysEvidenceVersionsAreNonnegative(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysWakeRules(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysActiveWakePausesWebsiteWork(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysPreferencesRules(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> alwaysTheStepLineCountsWithinThePlan(followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> stepInterruptionsKeepTask(w, "followHerPage", followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> stepWakeNeverDispatchesWebsite(w, "followHerPage", followHerPage(w, herMove, by_), []))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> stepFollowingHerPageSendsNothing(w, "followHerPage", followHerPage(w, herMove, by_), []))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> stepEffectsRequireCurrentContext(w, followHerPage(w, herMove, by_), []))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> stepCommitmentSwitchRetainsRecords(w, "followHerPage", followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "followHerPage", followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> stepRestoringKeepsEveryRecord(w, "followHerPage", followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "followHerPage", followHerPage(w, herMove, by_)))
+  ensures (inv(w) ==> canFollowHerPage(w, herMove, by_) ==> stepAHeldTaskDoesNotAdvance(w, "followHerPage", followHerPage(w, herMove, by_)))
+{
+  if inv(w) && canFollowHerPage(w, herMove, by_) {
+    ComponentInvariants(w);
+    app__browser_pageMoved_ensures(w.browser, herMove.unexpected.destination);
+    var after := followHerPage(w, herMove, by_);
+    assert after.browser == app__browser_pageMoved(w.browser, herMove.unexpected.destination);
+    assert app__browser_inv(after.browser);
+  }
+}
+
+lemma RestoredRecords(w: Workspace, savedCommitments: SavedCommitments, by_: WorkspaceActor)
+  ensures |restoreCommitments(w, savedCommitments, by_).otherCommitments| == |w.otherCommitments| + |savedCommitments.records|
+  ensures forall i :: 0 <= i < |w.otherCommitments| ==>
+    (restoreCommitments(w, savedCommitments, by_).otherCommitments[i] == w.otherCommitments[i])
+  ensures forall i :: 0 <= i < |savedCommitments.records| ==>
+    (restoreCommitments(w, savedCommitments, by_).otherCommitments[|w.otherCommitments| + i] ==
+      app__commitment_restart(savedCommitments.records[i], app__task_TaskActor.Store))
+  ensures restoreCommitments(w, savedCommitments, by_) ==
+    w.(otherCommitments := restoreCommitments(w, savedCommitments, by_).otherCommitments)
+{
+}
+
+lemma RestoredMember(w: Workspace, savedCommitments: SavedCommitments, by_: WorkspaceActor, p: app__commitment_Commitment)
+  requires p in savedCommitments.records
+  ensures app__commitment_restart(p, app__task_TaskActor.Store) in restoreCommitments(w, savedCommitments, by_).otherCommitments
+  ensures app__commitment_restart(p, app__task_TaskActor.Store) in commitmentRecords(restoreCommitments(w, savedCommitments, by_))
+{
+  RestoredRecords(w, savedCommitments, by_);
+  var after := restoreCommitments(w, savedCommitments, by_);
+  var i :| 0 <= i < |savedCommitments.records| && savedCommitments.records[i] == p;
+  assert after.otherCommitments[|w.otherCommitments| + i] == app__commitment_restart(p, app__task_TaskActor.Store);
+}
+
+lemma SavedRecordsView(w: Workspace, savedCommitments: SavedCommitments, by_: WorkspaceActor)
+  requires canRestoreCommitments(w, savedCommitments, by_)
+  ensures forall p :: p in savedCommitments.records ==>
+    p.key.owner == savedCommitments.owner && !p.stage.Empty? && app__commitment_validCommitment(p) &&
+    !p.durable.result.NotSubmitted? && commitmentByKey(w, p.key).stage.Empty? &&
+    |ProofLib.Filter((other: app__commitment_Commitment) => (other.key == p.key), savedCommitments.records)| == 1
+{
+}
+
+lemma SavedRecordsDistinct(w: Workspace, savedCommitments: SavedCommitments, by_: WorkspaceActor)
+  requires canRestoreCommitments(w, savedCommitments, by_)
+  ensures ProofLib.DistinctBy(savedCommitments.records, (p: app__commitment_Commitment) => p.key)
+{
+  SavedRecordsView(w, savedCommitments, by_);
+  forall i, j | 0 <= i < |savedCommitments.records| && 0 <= j < |savedCommitments.records| && i != j
+    ensures savedCommitments.records[i].key != savedCommitments.records[j].key
+  {
+    var p := savedCommitments.records[i];
+    assert p in savedCommitments.records;
+    if savedCommitments.records[j].key == p.key {
+      ProofLib.FilterTwo((other: app__commitment_Commitment) => (other.key == p.key), savedCommitments.records, i, j);
+    }
+  }
+}
+
+lemma SavedRecordIsNew(w: Workspace, savedCommitments: SavedCommitments, by_: WorkspaceActor, p: app__commitment_Commitment)
+  requires alwaysCommitmentRegistryIsCanonical(w)
+  requires canRestoreCommitments(w, savedCommitments, by_)
+  requires p in savedCommitments.records
+  ensures w.commitment.stage.Empty? || w.commitment.key != p.key
+  ensures forall q :: q in w.otherCommitments ==> q.key != p.key
+{
+  SavedRecordsView(w, savedCommitments, by_);
+  RegistryFilterView(w);
+  RegistryDistinct(w);
+  if w.commitment.stage.Empty? || w.commitment.key != p.key {
+    forall q | q in w.otherCommitments
+      ensures q.key != p.key
+    {
+      if q.key == p.key {
+        RegistryStoredExact(w.otherCommitments, q);
+        assert storedCommitment(p.key, w.otherCommitments) == q;
+      }
+    }
+  }
+}
+
+lemma RestoredRegistry(w: Workspace, savedCommitments: SavedCommitments, by_: WorkspaceActor)
+  requires alwaysCommitmentRegistryIsCanonical(w)
+  requires canRestoreCommitments(w, savedCommitments, by_)
+  ensures alwaysCommitmentRegistryIsCanonical(restoreCommitments(w, savedCommitments, by_))
+{
+  var after := restoreCommitments(w, savedCommitments, by_);
+  var size := |w.otherCommitments|;
+  RestoredRecords(w, savedCommitments, by_);
+  RegistryFilterView(w);
+  RegistryDistinct(w);
+  SavedRecordsView(w, savedCommitments, by_);
+  SavedRecordsDistinct(w, savedCommitments, by_);
+  forall i, j | 0 <= i < |after.otherCommitments| && 0 <= j < |after.otherCommitments| && i != j
+    ensures after.otherCommitments[i].key != after.otherCommitments[j].key
+  {
+    if i >= size {
+      var p := savedCommitments.records[i - size];
+      assert after.otherCommitments[size + (i - size)] == app__commitment_restart(p, app__task_TaskActor.Store);
+      SavedRecordIsNew(w, savedCommitments, by_, p);
+    }
+    if j >= size {
+      var q := savedCommitments.records[j - size];
+      assert after.otherCommitments[size + (j - size)] == app__commitment_restart(q, app__task_TaskActor.Store);
+      SavedRecordIsNew(w, savedCommitments, by_, q);
+    }
+  }
+  forall p | p in after.otherCommitments
+    ensures !p.stage.Empty? && !p.live && !p.fresh_ && !p.readBack
+    ensures after.commitment.stage.Empty? || p.key != after.commitment.key
+  {
+    var i :| 0 <= i < |after.otherCommitments| && after.otherCommitments[i] == p;
+    if i >= size {
+      var saved_ := savedCommitments.records[i - size];
+      assert after.otherCommitments[size + (i - size)] == app__commitment_restart(saved_, app__task_TaskActor.Store);
+      SavedRecordIsNew(w, savedCommitments, by_, saved_);
+    } else {
+      assert p == w.otherCommitments[i];
+    }
+  }
+  RegistryFromDistinct(after);
+}
+
+lemma restoreCommitments_ensures(w: Workspace, savedCommitments: SavedCommitments, by_: WorkspaceActor)
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysDeviceRules(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysBrowserRules(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysAssistantRules(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysExecutionRules(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysCommitmentRules(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysCommitmentRegistryIsCanonical(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysCommitmentAssociation(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysCommitmentUsesCanonicalIdentity(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysCommitmentReviewUsesCurrentContext(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysPausedCommitmentCannotSubmit(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysOneTask(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysPausedTogether(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysCurrentBeforeAction(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysRecordingHasPermission(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysOperationHasVisibleTask(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysEvidenceVersionsAreNonnegative(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysWakeRules(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysActiveWakePausesWebsiteWork(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysPreferencesRules(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> alwaysTheStepLineCountsWithinThePlan(restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> stepInterruptionsKeepTask(w, "restoreCommitments", restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> stepWakeNeverDispatchesWebsite(w, "restoreCommitments", restoreCommitments(w, savedCommitments, by_), []))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> stepFollowingHerPageSendsNothing(w, "restoreCommitments", restoreCommitments(w, savedCommitments, by_), []))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> stepEffectsRequireCurrentContext(w, restoreCommitments(w, savedCommitments, by_), []))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> stepCommitmentSwitchRetainsRecords(w, "restoreCommitments", restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "restoreCommitments", restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> stepRestoringKeepsEveryRecord(w, "restoreCommitments", restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "restoreCommitments", restoreCommitments(w, savedCommitments, by_)))
+  ensures (inv(w) ==> canRestoreCommitments(w, savedCommitments, by_) ==> stepAHeldTaskDoesNotAdvance(w, "restoreCommitments", restoreCommitments(w, savedCommitments, by_)))
+{
+  if inv(w) && canRestoreCommitments(w, savedCommitments, by_) {
+    ComponentInvariants(w);
+    var after := restoreCommitments(w, savedCommitments, by_);
+    RestoredRecords(w, savedCommitments, by_);
+    RestoredRegistry(w, savedCommitments, by_);
+    SavedRecordsView(w, savedCommitments, by_);
+    forall p | p in after.otherCommitments
+      ensures app__commitment_validCommitment(p)
+    {
+      var i :| 0 <= i < |after.otherCommitments| && after.otherCommitments[i] == p;
+      if i >= |w.otherCommitments| {
+        var saved_ := savedCommitments.records[i - |w.otherCommitments|];
+        assert after.otherCommitments[|w.otherCommitments| + (i - |w.otherCommitments|)] == app__commitment_restart(saved_, app__task_TaskActor.Store);
+        app__commitment_restart_ensures(saved_, app__task_TaskActor.Store);
+      } else {
+        assert p == w.otherCommitments[i];
+      }
+    }
+    forall prior | prior in commitmentRecords(w)
+      ensures exists p :: p in commitmentRecords(after) && p == prior
+    {
+      if prior in w.otherCommitments {
+        var i :| 0 <= i < |w.otherCommitments| && w.otherCommitments[i] == prior;
+        assert after.otherCommitments[i] == prior;
+        assert prior in after.otherCommitments;
+      }
+      assert prior in commitmentRecords(after);
+    }
+  }
+}
+
+lemma lawRestoringRecordsSendsNothing_ensures(w: Workspace, savedCommitments: SavedCommitments, by_: WorkspaceActor)
+  ensures (lawRestoringRecordsSendsNothing(w, savedCommitments, by_) == true)
+{
+  if canRestoreCommitments(w, savedCommitments, by_) {
+    var after := restoreCommitments(w, savedCommitments, by_);
+    RestoredRecords(w, savedCommitments, by_);
+    forall prior | prior in savedCommitments.records
+      ensures exists p :: p in after.otherCommitments &&
+        (((sameDurableCommitmentRecord(prior, p) && (p.result == prior.durable.result)) && !(p.live)) && !(p.confirmed))
+    {
+      RestoredMember(w, savedCommitments, by_, prior);
+      var restored := app__commitment_restart(prior, app__task_TaskActor.Store);
+      assert restored in after.otherCommitments;
+      assert sameDurableCommitmentRecord(prior, restored);
+    }
+  }
+}
+
+lemma AttemptsMember(w: Workspace, owner: string, lookedAt: seq<app__task_Subject>, p: app__commitment_Commitment)
+  ensures p in attemptsToLookAt(w, owner, lookedAt) <==>
+    (p in commitmentRecords(w) &&
+      (((mayHaveBeenSent(p) && (p.key.owner == owner)) && !((p.key in lookedAt))) && (((p.key != w.commitment.key) || (w.commitmentTask == "")) || !(app__assistant_unfinished(w.assistant)))))
+{
+  assert attemptsToLookAt(w, owner, lookedAt) ==
+    ProofLib.Filter((p: app__commitment_Commitment) => (((mayHaveBeenSent(p) && (p.key.owner == owner)) && !((p.key in lookedAt))) && (((p.key != w.commitment.key) || (w.commitmentTask == "")) || !(app__assistant_unfinished(w.assistant)))), commitmentRecords(w));
+  ProofLib.FilterMember((p: app__commitment_Commitment) => (((mayHaveBeenSent(p) && (p.key.owner == owner)) && !((p.key in lookedAt))) && (((p.key != w.commitment.key) || (w.commitmentTask == "")) || !(app__assistant_unfinished(w.assistant)))), commitmentRecords(w), p);
+}
+
+lemma lawAnAttemptThatMayHaveBeenSentHoldsBackAnother_ensures(w: Workspace, savedCommitments: SavedCommitments, by_: WorkspaceActor, key: app__task_Subject)
+  ensures (lawAnAttemptThatMayHaveBeenSentHoldsBackAnother(w, savedCommitments, by_, key) == true)
+{
+  if canRestoreCommitments(w, savedCommitments, by_) {
+    var after := restoreCommitments(w, savedCommitments, by_);
+    RestoredRecords(w, savedCommitments, by_);
+    forall p | p in savedCommitments.records && p.durable.result.Unknown?
+      ensures !(((key != p.key) && (key.owner == p.key.owner))) || !(mayOpenAnotherReview(after, key, [], [p.key.origin]))
+      ensures !((exists other :: other in attemptsToLookAt(after, savedCommitments.owner, [p.key]) && !((other.key != p.key))))
+    {
+      RestoredMember(w, savedCommitments, by_, p);
+      var restored := app__commitment_restart(p, app__task_TaskActor.Store);
+      assert restored.key == p.key && restored.result.Unknown? && mayHaveBeenSent(restored);
+      assert p.key.origin in [p.key.origin];
+      forall other | other in attemptsToLookAt(after, savedCommitments.owner, [p.key])
+        ensures other.key != p.key
+      {
+        AttemptsMember(after, savedCommitments.owner, [p.key], other);
+        assert p.key in [p.key];
+      }
+    }
+  }
+}
+
+lemma lawHerWordThatSheLookedCountsForOneAttempt_ensures(w: Workspace, savedCommitments: SavedCommitments, by_: WorkspaceActor, key: app__task_Subject)
+  ensures (lawHerWordThatSheLookedCountsForOneAttempt(w, savedCommitments, by_, key) == true)
+{
+  if canRestoreCommitments(w, savedCommitments, by_) {
+    var after := restoreCommitments(w, savedCommitments, by_);
+    RestoredRecords(w, savedCommitments, by_);
+    forall p | p in savedCommitments.records && ((p.durable.result.Unknown? && (key != p.key)) && (w.commitment.key != p.key))
+      ensures exists other :: other in attemptsToLookAt(after, p.key.owner, [key]) && (other.key == p.key)
+    {
+      RestoredMember(w, savedCommitments, by_, p);
+      var restored := app__commitment_restart(p, app__task_TaskActor.Store);
+      assert restored.key == p.key && mayHaveBeenSent(restored);
+      AttemptsMember(after, p.key.owner, [key], restored);
+      assert restored in attemptsToLookAt(after, p.key.owner, [key]);
+    }
   }
 }

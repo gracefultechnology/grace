@@ -300,6 +300,7 @@
       "baseUrlEnv": "GRACE_ENCLAVE_ORIGIN",
       "docsUrl": "https://github.com/gracefultechnology/grace/blob/develop-next/spec/platform/phiEnclave.md",
       "files": [
+        "emulators/grace-enclave-media.ts",
         "emulators/grace-enclave-routes.ts",
         "emulators/grace-enclave-schemas.ts",
         "emulators/grace-enclave.ts",
@@ -307,7 +308,7 @@
         "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "b943d8d52a960c9a26c6ac2adfb489efd99e4accd61456dedfe5185909620593",
+      "contractHash": "fde2ba15d0dd3640d435b60a6846505d9ee12d26fbc4c898d00b1455114957dd",
       "notes": "Stateful Grace Cloud Zone-1 HIPAA Enclave emulator covering all /api/product/enclave/* routes, Grace Cloud auth, Cloudflare edge rejection, WORM audit chain, Pass 6 circle, calling, LiveKit webhooks, concierge verticals, companion sync, and KMS/S3 crypto-shredding."
     },
     {
@@ -857,5 +858,8 @@
     "katalon-demo-cura.herokuapp.com",
     "mock.health",
     "youtu.be"
+  ],
+  "ignoreDirs": [
+    "apps/app/src/knownSites"
   ]
 }

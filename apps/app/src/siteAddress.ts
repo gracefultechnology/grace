@@ -1,7 +1,8 @@
 // spec/app/execution.md, "The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it"
 import { parse } from "tldts";
 import { addressFor, type AddressCandidate, type AddressSource } from "../gen/app__execution.ts";
-import { reviewedSites, siteByName, spokenName } from "./knownSites.ts";
+import { siteByName, spokenName } from "./knownSites.ts";
+import { reviewedSites } from "./knownSites/addresses.ts";
 import { hostBaseDomain, websiteAddress } from "./origin.ts";
 
 type Titled = { readonly title: string; readonly address: string };

@@ -120,6 +120,7 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
     const greeting = hello();
     const greeted = async () => {
       await expect.poll(() => [workspace().assistant.conversation.turn, workspace().assistant.conversation.messages.map((turn) => turn.text)]).toEqual(["Ready", [greeting]]);
+      await expect.poll(() => calls.filter((path) => path === revoke).length).toBe(calls.filter((path) => path === mint).length);
       calls.splice(0);
       relay.phrases.splice(0);
     };

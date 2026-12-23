@@ -16,3 +16,41 @@ lemma turnText_ensures(lines: seq<string>, last: string, limit: int)
 {
   fitting_ensures(lines, |lines|, (limit - |last|) - 2);
 }
+
+lemma sizeFrom_ensures(lines: seq<string>, at: int)
+  requires (0 <= at)
+  ensures (sizeFrom(lines, at) >= 0)
+{
+  SizeIsNotNegative(lines, at);
+}
+
+lemma SizeIsNotNegative(lines: seq<string>, at: int)
+  requires 0 <= at
+  ensures sizeFrom(lines, at) >= 0
+  decreases |lines| - at
+{
+  if at < |lines| {
+    SizeIsNotNegative(lines, at + 1);
+  }
+}
+
+lemma newestThatFit_ensures(earlier: seq<string>, at: int, room: int)
+  requires (0 <= at)
+  requires (at <= |earlier|)
+  ensures (at <= newestThatFit(earlier, at, room))
+  ensures (newestThatFit(earlier, at, room) <= |earlier|)
+  ensures ((newestThatFit(earlier, at, room) < |earlier|) ==> (sizeFrom(earlier, newestThatFit(earlier, at, room)) <= room))
+{
+  NewestFits(earlier, at, room);
+}
+
+lemma NewestFits(earlier: seq<string>, at: int, room: int)
+  requires 0 <= at <= |earlier|
+  ensures at <= newestThatFit(earlier, at, room) <= |earlier|
+  ensures newestThatFit(earlier, at, room) < |earlier| ==> sizeFrom(earlier, newestThatFit(earlier, at, room)) <= room
+  decreases |earlier| - at
+{
+  if at < |earlier| && sizeFrom(earlier, at) > room {
+    NewestFits(earlier, at + 1, room);
+  }
+}

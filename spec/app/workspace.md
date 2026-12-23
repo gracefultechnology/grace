@@ -1631,14 +1631,15 @@ question holds the person. A current wrong-origin report can still stop the
 task and leave it waiting for the person.
 
 While Grace is thinking, or a question of hers is open, no page is read for a
-step. Reading the page for the result of a tap the person already made is
-different: it starts no step and changes nothing Grace is saying, so it does
-not wait for her. A payment the page proves is then recorded even if Grace is
-answering or has asked something else.
+step. Reading the page for the result of a tap the person already made, while
+that result is still unknown or pending, is different: it starts no step and
+changes nothing Grace is saying, so it does not wait for her. A payment the page
+proves is then recorded even if Grace is answering or has asked something else.
 
 ```quint
 pure def awaitsTheResult(w: Workspace): bool =
-  w.assistant.activity == A::WebsiteWait and w.commitment.stage == CM::Checking and w.commitment.dispatched
+  w.assistant.activity == A::WebsiteWait and w.commitment.stage == CM::Checking and w.commitment.dispatched and
+  (w.commitment.result == CM::Unknown or w.commitment.result == CM::Pending)
 pure def graceIsBetweenTurns(w: Workspace): bool =
   w.assistant.conversation.turn != C::Thinking and not(w.assistant.conversation.question)
 pure def observationFits(w: Workspace, currentObservation: CurrentObservation, by: WorkspaceActor): bool =

@@ -2,7 +2,8 @@
 import { Schema } from "effect";
 import { expect, it } from "vitest";
 import { noVisit } from "../gen/app__siteGuides.ts";
-import { reviewedSites, termsBarAutomation } from "../src/knownSites.ts";
+import { termsBarAutomation } from "../src/knownSites.ts";
+import { reviewedSites } from "../src/knownSites/addresses.ts";
 import { LinkObservation } from "../src/nativePage.schema.ts";
 import { hostBaseDomain } from "../src/origin.ts";
 import { guidedPage, guideElements, guideTextLimit, reviewedGuides } from "../src/siteGuides.ts";
