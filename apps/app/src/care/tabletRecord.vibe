@@ -3,7 +3,7 @@ const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const Stored = Schema.Struct({ revision: Revision, value: Schema.optional(Schema.NullOr(Schema.String)) })
 schema Written { revision: Revision }
 
-export error RecordNotSaved {}
+error RecordNotSaved {}
 
 export function tabletRecord(port: { read(): Promise<unknown>; write(revision: number, value: string): Promise<unknown> }) {
   effect function record() {

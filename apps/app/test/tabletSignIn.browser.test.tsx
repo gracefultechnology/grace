@@ -25,8 +25,10 @@ actOnScreen();
 
 const day = 86_400_000;
 const button = (name: string) => page.getByRole("button", { name, exact: true });
-const refreshAccount = (runtime: Parameters<typeof tabletView>[0]) =>
-  act(() => runtime.runPromise(Effect.flatMap(AccountActions, (actions) => actions.run({ kind: "refresh" }))));
+async function mountAccount(runtime: Parameters<typeof mount>[0]) {
+  await mount(runtime);
+  return () => act(() => runtime.runPromise(Effect.flatMap(AccountActions, (actions) => actions.run({ kind: "refresh" }))));
+}
 const subscribedSnapshot = (now: number, status: string, change: Record<string, unknown> = {}) => ({
   ...browserBillingSnapshot().data, plan: { key: "plus_monthly", source: "subscription", effectiveUntil: now + 9 * day },
   subscription: { id: "sub", planKey: "plus_monthly", status, periodStart: now - 20 * day, periodEnd: now + 9 * day, cancelAtPeriodEnd: false,
@@ -497,8 +499,7 @@ it('Read my plan and its date, and tell a refused sign-in from no network (spec/
       },
     },
   }));
-  await mount(runtime);
-  const refresh = () => refreshAccount(runtime);
+  const refresh = await mountAccount(runtime);
   await act(() => userEvent.click(button("Settings")));
   await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (workspace) => workspace.send({ type: "chooseSettingsPage", page: "AccountSettings" }, sentBy("Person")))));
   for (const state of states) {
@@ -552,8 +553,7 @@ it('One account state shows at a time, with one sentence and one step (spec/app/
       },
     },
   }));
-  await mount(runtime);
-  const refresh = () => refreshAccount(runtime);
+  const refresh = await mountAccount(runtime);
   const account = async () => (await runtime.runPromise(Effect.flatMap(Setup, (setup) => setup.get()))).graceAccount;
   await expect.poll(() => runtime.runSync(Effect.flatMap(Workspaces, (workspace) => workspace.get())).device).toMatchObject({ connectivity: "Online", reasoningAvailable: true });
 
@@ -1431,7 +1431,8 @@ function awayFromHousehold(owner: string, reminders: readonly Record<string, unk
   const listeners = new Set<(status: AccountStatus) => void>();
   const status = (accountId: string): AccountStatus => ({ kind: "signedIn", voiceDisclosureScope: "verified-owner", mailLease: { accountId, leaseVersion: "lease" } });
   let account = status(owner);
-  const home = { online: true, conflicts: false, readable: true, reads: 0, refusals: 0, revision: 1, reminders: [...reminders], sent: [] as Record<string, unknown>[], record: { revision: 0, value: "" } };
+  const home = { online: true, denied: false, conflicts: false, readable: true, reads: 0, refusals: 0, revision: 1, reminders: [...reminders], sent: [] as Record<string, unknown>[], record: { revision: 0, value: "" }, plans: { revision: 0, value: "" },
+    kept: [] as string[], alarms: [] as AlarmSchedule[], cleared: 0, held: undefined as Promise<void> | undefined, holding: false, answered: undefined as (() => void) | undefined };
   const reply = (body: object, code = 200) => Promise.resolve({ status: code, body: JSON.stringify(body) });
   const accept = (body: Record<string, unknown>) => {
     home.sent.push(body);
@@ -1659,7 +1660,7 @@ it("A tablet started without internet asks from the last list it was given, and 
   const runtime = open(now);
   await mount(runtime);
   await expect.element(dueWalk).toBeVisible();
-  await answerWalk("I did it");
+  await act(() => userEvent.click(dueWalk.getByRole("button", { name: "I did it" })));
   await expect.element(dueWalk).not.toBeInTheDocument();
   expect(home.record.value).toContain('"action":"complete"');
   expect(home.sent).toEqual([]);
