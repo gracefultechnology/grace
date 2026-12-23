@@ -120,7 +120,7 @@ function renderMastheadEnd() {
   if (!app.state.signedIn) {
     end.innerHTML = `
       <ytd-topbar-menu-button-renderer>
-        <button id="masthead-settings-btn" type="button" class="yt-pill-btn" style="background:transparent;width:40px;padding:0;justify-content:center;" aria-label="Settings" aria-haspopup="true">⋮</button>
+        <button id="masthead-settings-btn" type="button" class="yt-pill-btn" style="background:transparent;width:40px;padding:0;justify-content:center;" aria-label="Settings" onclick="location.assign('/stub/settings')">⋮</button>
       </ytd-topbar-menu-button-renderer>
       <ytd-button-renderer>
         <a id="masthead-signin-btn" class="yt-signin-btn" aria-label="Sign in" href="/signin?next=${next}">
@@ -476,7 +476,7 @@ function renderWatch(opened) {
           <div id="player-settings-menu" class="ytp-settings-menu" role="menu" hidden>
             <button type="button" class="ytp-menuitem" role="menuitem" id="settings-speed-btn"><span>Playback speed</span><span id="speed-val">${p.playbackRate === 1 ? 'Normal' : `${p.playbackRate}x`}</span></button>
             <button type="button" class="ytp-menuitem" role="menuitem" id="settings-cc-btn"><span>Subtitles/CC</span><span id="cc-val">${p.captionsOn ? 'English' : 'Off'}</span></button>
-            <button type="button" class="ytp-menuitem" role="menuitem" id="settings-quality-btn"><span>Quality</span><span>1080p HD</span></button>
+            <button type="button" class="ytp-menuitem" role="menuitem" id="settings-quality-btn" onclick="location.assign('/stub/quality')"><span>Quality</span><span>1080p HD</span></button>
           </div>
 
           <div class="ytp-chrome-bottom">
@@ -1171,6 +1171,9 @@ function wireGlobalEvents() {
     } else if (e.key === 't' || e.key === 'T') {
       e.preventDefault();
       app.watchHandlers.toggleTheater();
+    } else if (e.shiftKey && (e.key === 'n' || e.key === 'N')) {
+      e.preventDefault();
+      document.querySelector('.ytp-next-button').click();
     }
   });
 

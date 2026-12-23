@@ -323,9 +323,9 @@ function renderArticle(post) {
             ${post.location ? `<div class="ig-post-location">${esc(post.location)}</div>` : ''}
           </div>
         </div>
-        <div class="ig-icon-btn" role="button" tabindex="0" aria-label="More options">
+        <a class="ig-icon-btn" href="/stub/post-options" aria-label="More options">
           ${SVG_MORE_OPTIONS}
-        </div>
+        </a>
       </header>
 
       <div class="ig-media-frame">

@@ -605,9 +605,9 @@ function renderPlaylistPage(playlistId) {
                 data-testid="play-button" aria-label="Play ${esc(pl.name)}">▶</button>
         ${pl.ownedByUser ? `<button id="pl-edit-btn" type="button" class="sp-chip" style="height:36px;">Edit details</button>` : `
           <button id="pl-save-lib-btn" type="button" class="sp-icon-btn" data-testid="add-button"
-                  aria-checked="${pl.savedToLibrary ? 'true' : 'false'}" aria-label="Save to Your Library">✓</button>
+                  aria-checked="${pl.savedToLibrary ? 'true' : 'false'}" aria-label="Save to Your Library" onclick="location.assign('/stub/save-to-library')">✓</button>
         `}
-        <button id="pl-more-btn" type="button" class="sp-icon-btn" data-testid="more-button" aria-label="More options for ${esc(pl.name)}">•••</button>
+        <button id="pl-more-btn" type="button" class="sp-icon-btn" data-testid="more-button" aria-label="More options for ${esc(pl.name)}" onclick="location.assign('/stub/playlist-options')">•••</button>
       </div>
 
       <div data-testid="playlist-tracklist" role="grid">

@@ -987,6 +987,55 @@ describe("Browser guidance through the eight local website emulators", () => {
     }
   }, 45_000);
 
+  // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
+  it("records a wrong turn when she presses a control the practice site does not offer, and Shift+N plays the next video", async () => {
+    const tapUnsupported = async (s: TwinSession, path: string, name: string | RegExp, role: "button" | "link" | "menuitem" = "button") => {
+      if (path) await s.page.goto(`${s.handle.url}${path}`);
+      const before = ((await fetchTwinState(s.handle)).state.wrongTurns as unknown[]).length;
+      await s.page.getByRole(role, { name, exact: true }).first().click();
+      await s.waitForUrlMatch(/\/stub\//u);
+      expect((await fetchTwinState(s.handle)).state.wrongTurns, `${s.handle.siteId}: ${String(name)}`).toHaveLength(before + 1);
+    };
+    const visit = async (id: string, steps: (s: TwinSession) => Promise<void>) => {
+      const s = await openTwinSession(browser, twins.sites[id]);
+      try {
+        await steps(s);
+        expect(s.errors, id).toEqual([]);
+      } finally {
+        await s.close();
+      }
+    };
+    await visit("youtube", async (s) => {
+      await tapUnsupported(s, "/", "Settings");
+      await tapUnsupported(s, "/", "Search with your voice");
+      await s.page.goto(`${s.handle.url}/watch?v=piano-rain-01`);
+      await s.page.click("#ytp-settings-btn");
+      await tapUnsupported(s, "", /^Quality/u, "menuitem");
+      await s.page.goto(`${s.handle.url}/watch?v=piano-rain-01`);
+      const next = await s.page.getByRole("button", { name: "Next (SHIFT+n)", exact: true }).getAttribute("href");
+      await s.page.keyboard.press("Shift+N");
+      expect(new URL(s.page.url()).pathname + new URL(s.page.url()).search).toBe(next);
+    });
+    await visit("spotify", async (s) => {
+      await tapUnsupported(s, "/playlist/pl-peaceful-piano", "Save to Your Library");
+      await tapUnsupported(s, "/playlist/pl-peaceful-piano", /^More options for .*Piano/u);
+    });
+    await visit("facebook", async (s) => {
+      await s.page.goto(`${s.handle.url}/login/`);
+      await s.page.fill("#email", s.handle.site.DEFAULT_CREDENTIALS.email);
+      await s.page.fill("#pass", s.handle.site.DEFAULT_CREDENTIALS.password);
+      await s.page.locator("#pass").press("Enter");
+      await tapUnsupported(s, "", "Actions for this post", "link");
+    });
+    await visit("instagram", async (s) => {
+      await s.page.goto(`${s.handle.url}/accounts/login/`);
+      await s.page.fill("#ig-username", s.handle.site.DEFAULT_CREDENTIALS.username);
+      await s.page.fill("#ig-password", s.handle.site.DEFAULT_CREDENTIALS.password);
+      await s.page.locator("#ig-password").press("Enter");
+      await tapUnsupported(s, "", "More options", "link");
+    });
+  }, 45_000);
+
   it("3. Instacart (Delivery): login, search & select store, add/remove/clear cart, re-add, checkout, Grace rings Pay without clicking, person pays, logout", async () => {
     const twin = twins.sites.instacart;
     const s = await openTwinSession(browser, twin);
