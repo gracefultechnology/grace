@@ -298,6 +298,8 @@ effect function submitSpokenTurn(workspace: Workspaces.Shape, passwords: Passwor
 
 type SpeakingProgress = { token: number; receivedAudio: boolean; text: string; complete: boolean }
 
+const expectedSeconds = ({ complete, text }: SpeakingProgress, received: number) => complete ? received : Math.max(received, text.length / charsPerSecond)
+
 effect function trackSpokenProgress(
   speaker: ReturnType<typeof gracePlayback>,
   currentSpeaking: () => SpeakingProgress | null,
@@ -308,7 +310,7 @@ effect function trackSpokenProgress(
     try Effect.sleep("150 millis")
     const now = currentSpeaking()
     const { played, total } = try Effect.try(() => speaker.progress())
-    const expected = now === null ? 0 : now.complete ? total : Math.max(total, now.text.length / charsPerSecond)
+    const expected = now === null ? 0 : expectedSeconds(now, total)
     const next: Spoken = now === null || !now.receivedAudio ? undefined : { token: now.token, fraction: expected > 0 ? Math.min(1, played / expected) : 0 }
     if (next?.token === shown?.token && Math.abs((next?.fraction ?? 0) - (shown?.fraction ?? 0)) < 0.01) return
     shown = next
@@ -319,7 +321,7 @@ effect function trackSpokenProgress(
 effect function spokenLength(speaker: ReturnType<typeof gracePlayback>, speaking: SpeakingProgress | null) {
   const progress = try Effect.orElseSucceed(Effect.try(() => speaker.progress()), () => ({ played: 0, total: 0 }))
   return speaking !== null && progress.total > 0
-    ? Math.min(speaking.text.length, Math.max(0, Math.round((progress.played / progress.total) * speaking.text.length)))
+    ? Math.min(speaking.text.length, Math.max(0, Math.round((progress.played / expectedSeconds(speaking, progress.total)) * speaking.text.length)))
     : 0
 }
 

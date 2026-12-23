@@ -483,6 +483,7 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
       relay.holdComplete = false;
       await heard("Wait, stop. When is that?");
       await expect.poll(() => [conversation().interrupted.length, texts().slice(-3)]).toEqual([2, [story, "Wait, stop. When is that?", voiceOutput]]);
+      expect(conversation().interrupted.at(-1)?.spoken).toBeLessThan(20);
       await expect.poll(() => [conversation().turn, conversation().voice, tracks()]).toEqual(["Listening", true, ["ended", "live"]]);
       await stopMic(2);
       expect(conversation().voice).toBe(false);
