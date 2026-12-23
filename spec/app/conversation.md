@@ -734,7 +734,9 @@ is erased if the session fails or the exchange ends first. A session that ends
 before the service is listening is a busy service, not a normal end, so she is
 told to try again. When the connection cannot keep up, her words wait on the
 tablet in the same order up to the same limit; past it the service is busy and
-she is told. Words still waiting on the tablet when Grace's reply begins are
+she is told. The service takes one minute of sound in a session's first minute.
+Sound beyond that, such as words held while it connected, waits on the tablet
+and is sent once that minute has passed. Words still waiting on the tablet when Grace's reply begins are
 erased, so nothing she said before it can count as its answer. An
 exchange has at most one session. If its session is lost while Grace thinks about
 a request the person spoke, a new one opens at once and hears what the microphone
@@ -755,6 +757,9 @@ their own consent. A prepared session opens no audio connection. Only its owner
 can use it, for one exchange, while it has enough time left to connect.
 
 ```quint
+pure val speechMinuteMs: int = 60000
+pure def fitsFirstMinute(soundMs: int, sinceOpenedMs: int): bool =
+  soundMs <= speechMinuteMs or sinceOpenedMs >= speechMinuteMs
 pure def sendsHerVoice(c: Conversation): bool = c.voice and (c.turn == Listening or c.turn == Speaking or thinksAboutWhatSheSaid(c))
 pure def lawOnlyASpokenRequestIsHeardWhileGraceThinks(c: Conversation): bool =
   (sendsHerVoice(c) and c.turn == Thinking) implies (c.voice and c.pieces > 0)

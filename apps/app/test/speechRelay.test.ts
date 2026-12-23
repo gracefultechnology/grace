@@ -435,6 +435,28 @@ it("Words said before a slow service listens are each heard once, in order", asy
 });
 
 // spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
+it("Talking for more than a minute, from before the service listens, is all heard once and in order", async () => {
+  const { relay, socket, talk, speak, levels, said, conversation } = await talking();
+  const frameMs = 64;
+  let at = performance.now();
+  vi.spyOn(performance, "now").mockImplementation(() => at);
+  relay.connected = Latch.makeUnsafe();
+  await talk();
+  speak(10);
+  await soon(() => relay.sockets.length).toBe(1);
+  relay.connected.openUnsafe();
+  await soon(() => { speak(1); return levels.length; }).toBeGreaterThan(0);
+  const early = levels.length;
+  const frames = Math.ceil(70_000 / frameMs);
+  for (let frame = 0; frame < frames; frame++) {
+    at += frameMs;
+    speak(1);
+  }
+  expect([socket().readyState, levels.length, levels.every((level, index) => level === index + 1)]).toEqual([1, early + frames, true]);
+  expect([conversation().voice, said()]).toEqual([true, []]);
+});
+
+// spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
 it("Words a slow connection cannot carry wait in order, and past the limit she is told the service is busy", async () => {
   const { relay, socket, talk, speak, levels, said, conversation } = await talking();
   await talk();

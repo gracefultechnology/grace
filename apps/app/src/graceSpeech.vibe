@@ -4,7 +4,7 @@ import { homePaused } from "@repo/shared"
 import { Machine as Notices, sheetShows } from "../gen/app__notices.effect.vibe"
 import { reminderSubject } from "./care/reminders.ts"
 import { Machine as PasswordViews, type GuideMic } from "../gen/app.effect.vibe"
-import { Schemas as ConversationSchemas, apply as applyConversation, currentQuestionText, echoTailMs, failureWhile, firstWordLimitMs, initial as initialConversation, interruptedLatest, isEcho, microphoneLimitMs, needsSession, overtaken, sendsHerVoice, showsHeardWords, speechFailureText, type SecretSpeechToken, thinksAboutWhatSheSaid, unclearSpokenAnswer, unfinishedWaitMs, voiceDisclosure } from "../gen/app__conversation.effect.vibe"
+import { Schemas as ConversationSchemas, apply as applyConversation, currentQuestionText, echoTailMs, failureWhile, firstWordLimitMs, fitsFirstMinute, initial as initialConversation, interruptedLatest, isEcho, microphoneLimitMs, needsSession, overtaken, sendsHerVoice, showsHeardWords, speechFailureText, type SecretSpeechToken, thinksAboutWhatSheSaid, unclearSpokenAnswer, unfinishedWaitMs, voiceDisclosure } from "../gen/app__conversation.effect.vibe"
 import type { SpeechFailure } from "../gen/app__conversation.ts"
 import { graceAccountStartSpeechCall, graceAccountStopSpeechCall, Machine as Setup, type Setup as SetupState } from "../gen/app__setup.effect.vibe"
 import { graceWakeChimeCall, graceWakeConfigureCall, graceWakeRequestPermissionCall, graceWakeStatusCall, mayArmWake } from "../gen/app__wake.effect.vibe"
@@ -242,12 +242,13 @@ function speechEvents(socket: WebSocket) {
 
 effect function speechConnection(native: boolean) {
   const lease = try acquireRelease(checkedLease(native), (leased) => revoke(native, leased))
+  const leasedAt = try Effect.try(speechClock)
   const speechProof = applyConversation(initialConversation, { type: "talk" }, sentBy("ConversationUser")) catch () => undefined
   if (speechProof === undefined) throw new SpeechEnded()
   try recordConversationReceipt("speech-socket-open", speechProof)
   const socket = try acquireRelease(Effect.try(() => openSpeechSocket(lease.wsUrl)),
     (connected) => Effect.ignore(timeout(tryPromise((signal) => releaseSpeechSocket(connected, signal)), "2 seconds")))
-  return { lease, socket }
+  return { lease, leasedAt, socket }
 }
 
 effect function backgroundConnection(native: boolean, closing: Scope.Scope) {
@@ -340,8 +341,10 @@ effect function sendTtsPhrases(socket: WebSocket, token: number, text: string) {
   return { token, receivedAudio: false, text, complete: false }
 }
 
-function microphoneUplink(socket: WebSocket, currentMic: () => VoiceCapture | null, turn: () => number | null, behind: () => void) {
+// spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
+function microphoneUplink(socket: WebSocket, leasedAt: number, currentMic: () => VoiceCapture | null, turn: () => number | null, behind: () => void) {
   let sending: number | null = null
+  let sentMs = 0
   let attached: VoiceCapture | undefined
   return {
     send() {
@@ -352,7 +355,12 @@ function microphoneUplink(socket: WebSocket, currentMic: () => VoiceCapture | nu
       attached = device
       device.microphone.attach({
         open: () => sending !== null && turn() === sending && currentMic() === device && !webView.hidden(),
-        send: (pcm) => sendSpeechAudio(socket, pcm),
+        send: (pcm) => {
+          const soundMs = sentMs + pcm.byteLength / speechBytesPerMs
+          if (!fitsFirstMinute(soundMs, speechClock() - leasedAt) || !sendSpeechAudio(socket, pcm)) return false
+          sentMs = soundMs
+          return true
+        },
         behind,
       })
     },
@@ -497,7 +505,7 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
     !privateSurfaceActive(next) && localPasswordCommands(next.device) === card &&
     (!card || next.device.contextVersion === current.device.contextVersion && currentPerson(accountState, viewState) && viewState.guideMicEpoch === ticket)
   if (card && (!person || capture?.guide?.ticket !== ticket || (try voiceNoticeScope(native, setup)) !== person || !currentPerson())) throw new SpeechEnded()
-  const { lease, socket } = try backgroundConnection(native, closing)
+  const { lease, leasedAt, socket } = try backgroundConnection(native, closing)
   latestWorkspace = try workspace.get()
   latestSetup = try setup.get()
   latestView = try view.get()
@@ -513,7 +521,7 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
   try trackSpokenProgress(speaker, () => speaking, spoken)
   let paused = false
   let finishedToken: number | null = null
-  const uplink = microphoneUplink(socket, currentMic, () => sameCard(latestWorkspace) ? microphoneTurn(latestWorkspace) : null,
+  const uplink = microphoneUplink(socket, leasedAt, currentMic, () => sameCard(latestWorkspace) ? microphoneTurn(latestWorkspace) : null,
     () => { Queue.offerUnsafe(notifications, { kind: "behind" }) })
   try addFinalizer(() => Effect.sync(uplink.stop))
   try addFinalizer(() => SubscriptionRef.set(heard, undefined))
