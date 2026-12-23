@@ -1449,6 +1449,21 @@ describe("develop external service and Grace Cloud emulators", () => {
     expect(replayOtp.status).toBe(401);
     expect(await replayOtp.json()).toMatchObject({ error: "code_already_used" });
 
+    expect(verifiedBody.accountId).toBe(emulators.defaultAccountId);
+    const signIn = async (email: string) => {
+      const post = (step: string, body: Record<string, unknown>, headers: Record<string, string> = {}) =>
+        fetch(`${base}/api/auth/${step}`, { method: "POST", headers: { ...ns, "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+      await post("email/send", { email });
+      const { codes } = (await (await fetch(`${base}/api/test/inbox/${encodeURIComponent(email)}`, { headers: ns })).json()) as { readonly codes: readonly string[] };
+      const { token, accountId } = (await (await post("email/verify", { email, code: codes.at(-1) })).json()) as { readonly token: string; readonly accountId: string };
+      expect((await post("logout", {}, { authorization: `Bearer ${token}` })).status).toBe(200);
+      return accountId;
+    };
+    const ruth = await signIn("ruth@example.invalid");
+    expect(ruth).toMatch(/^acct-grace-/);
+    expect(await signIn("Ruth@example.invalid")).toBe(ruth);
+    expect(await signIn(SEED_AUTH.secondaryEmail)).toBe("acct-grace-2");
+
     const refreshCookiePair = setCookies.find((c) => c.startsWith("eliza-refresh="))?.split(";")[0] ?? "";
     const refreshed = await fetch(`${base}/api/auth/refresh`, {
       method: "POST",
