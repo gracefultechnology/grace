@@ -833,6 +833,11 @@ describe("Browser guidance through the eight local website emulators", () => {
         await s.page.locator("#yt-toast").waitFor({ state: "hidden" });
         await s.takeStep("Grace", (el) => /^save to playlist$/iu.test(elementLabel(el)) || /^save$/iu.test(elementLabel(el)), "Save to playlist");
         await s.page.waitForSelector("#pl-opt-PL_FAV");
+        const newPlaylist = s.page.getByRole("button", { name: /Create new playlist$/u });
+        expect(await s.page.getByLabel("Playlist title").isVisible()).toBe(false);
+        await newPlaylist.click();
+        expect(await s.page.getByLabel("Playlist title").isVisible()).toBe(true);
+        expect(await newPlaylist.count()).toBe(0);
         const checkbox = s.page.locator(`#pl-opt-${id}`);
         expect(await checkbox.isChecked()).toBe(false);
         await s.takeStep("Grace", (el) => el.targetSelector?.includes(`pl-opt-${id}`) === true, action);
