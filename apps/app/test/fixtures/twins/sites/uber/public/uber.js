@@ -183,7 +183,7 @@ function renderHomePanel() {
   const st = ui.state;
   const pickupSuggestions = ui.activeInput === "pickup" ? filterPlaces(ui.pickupQuery) : [];
   const dropoffSuggestions = ui.activeInput === "dropoff" ? filterPlaces(ui.dropoffQuery) : [];
-  const canSearch = Boolean((st.pickup || ui.pickupQuery.trim()) && (st.dropoff || ui.dropoffQuery.trim()));
+  const canSearch = Boolean(ui.pickupQuery.trim() && ui.dropoffQuery.trim());
 
   return `
     <section class="ub-panel" aria-label="Get a ride">
@@ -586,8 +586,8 @@ function bindEvents(route) {
       ui.errorMsg = "";
       ui.canceledBanner = false;
       const res = await apiPost("/api/uber/route", {
-        pickup: ui.state.pickup || ui.pickupQuery,
-        dropoff: ui.state.dropoff || ui.dropoffQuery,
+        pickup: ui.state.pickup?.addressLine1 === ui.pickupQuery ? ui.state.pickup : ui.pickupQuery,
+        dropoff: ui.state.dropoff?.addressLine1 === ui.dropoffQuery ? ui.state.dropoff : ui.dropoffQuery,
       });
       ui.state = res.state;
       if (ui.state.pickup) ui.pickupQuery = ui.state.pickup.addressLine1;

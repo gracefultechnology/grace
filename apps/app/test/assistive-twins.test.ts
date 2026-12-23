@@ -1171,6 +1171,17 @@ describe("Browser guidance through the eight local website emulators", () => {
 
       await s.page.locator('#ub-dropoff-input[aria-label*="Selected Central Park Zoo"]').waitFor();
       await s.page.locator('#ub-pickup-input[aria-label*="Selected Times Square"]').waitFor();
+      await s.page.focus("#ub-pickup-input");
+      await s.page.fill("#ub-pickup-input", "Penn Station");
+      await s.page.click("#ub-search-btn");
+      await s.waitForUrlMatch(/\/go\/product-selection/u);
+      expect(await s.page.getByTestId("bottom-sheet-heading").innerText()).toContain("Penn Station → Central Park Zoo");
+      await s.page.getByRole("button", { name: "Edit", exact: true }).click();
+      await s.page.click("#ub-time-btn");
+      await s.page.getByRole("button", { name: "Tomorrow · 9:00 AM", exact: true }).click();
+      await s.page.getByRole("button", { name: "Next", exact: true }).click();
+      await s.page.focus("#ub-pickup-input");
+      await s.page.fill("#ub-pickup-input", "Times Square");
       await s.takeStep("Grace", (el) => el.targetSelector?.includes("ub-search-btn") === true || (el.tag === "button" && /^search$/iu.test(elementLabel(el))), "Search rides");
       await s.waitForUrlMatch(/\/go\/product-selection/u);
 
