@@ -92,7 +92,7 @@ import { executeLiveEnclaveShred } from "../src/commands/privacy.ts";
 import { readSource, serve } from "../src/tour/apps.ts";
 import { playVideo, stillProblem } from "../src/tour/footage.ts";
 import { launchBrowser, morningZone, recordTake } from "../src/tour/recorder.ts";
-import type { Expectation, Step, Steps, Target } from "../src/tour/scenes.ts";
+import { devices, scenes, type Expectation, type Scene, type Step, type Steps, type Target } from "../src/tour/scenes.ts";
 
 type BenchmarkPage = Parameters<typeof readGraceUiSnapshot>[0];
 
@@ -148,7 +148,7 @@ async function tourProject(dir: string): Promise<void> {
   write("packages/design-system/generated/tokens.css", "");
   for (const [name, body] of [
     ["app", '<nav aria-label="Rail"><button aria-current="page">Page 1</button></nav>'],
-    ["companion", '<nav aria-label="Companion navigation"><button aria-current="page">Today</button></nav><p>Margaret paused on a website prompt</p>'],
+    ["companion", '<nav aria-label="Companion navigation"><button aria-current="page">Home</button></nav><p>Not connected to a household yet.</p>'],
   ] as const) {
     write(`apps/${name}/index.html`, `<!doctype html><meta name="viewport" content="width=device-width">${body}`);
     write(`apps/${name}/gen/model.ts`, "export {}");
@@ -1555,6 +1555,28 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     });
   }, 900_000);
 
+  test("tour asks only for tabs and controls the apps still have", () => {
+    const read = (dir: string) => fs.readdirSync(path.join(templateRoot, dir), { recursive: true, encoding: "utf8" })
+      .filter((file) => /\.tsx?$/u.test(file))
+      .map((file) => readFileSync(path.join(templateRoot, dir, file), "utf8"));
+    const source = ["apps/app/src", "apps/companion/src", "packages/ui/src"].flatMap(read).join("\n");
+    const tabs = [...readFileSync(path.join(templateRoot, "packages/ui/src/components/CompanionTabBar.tsx"), "utf8").matchAll(/label: "([^"]+)"/gu)].map(([, name]) => name);
+    const words = (name: string | RegExp | undefined) => (typeof name === "string" ? name : name?.source.replace(/^\^|\\b/gu, "") ?? "");
+    const named = (target: Target): readonly string[] => [words(target.by === "text" ? target.text : target.by === "label" ? target.label : target.name), ...(target.in ? named(target.in) : [])];
+    const targets = (step: Step): readonly Target[] => [
+      ...("target" in step ? [step.target] : []),
+      ..."then" in step && "target" in step.then ? [step.then.target] : [],
+      ..."that" in step && "target" in step.that ? [step.that.target] : [],
+    ];
+    const taken = (Object.values(scenes) as readonly Scene[]).flatMap(({ takes }) => [takes?.tablet, takes?.companion].flatMap((steps) => steps ?? [])).flatMap(targets);
+    const opened = Object.values(devices).flatMap(({ opens }) => targets({ kind: "verify", that: opens }));
+    const asked = [...opened, ...taken];
+    expect(tabs).toEqual(["Home", "Calendar", "People"]);
+    const visited = asked.map(named).filter(([, bar]) => bar === "Companion navigation").map(([name]) => name);
+    expect([...new Set(visited)].sort()).toEqual([...tabs].sort());
+    expect([...new Set(asked.flatMap(named))].filter((name) => !/^Page \d$/u.test(name) && !source.includes(name))).toEqual([]);
+  });
+
   test("tour records only the commit it built and reports every run it could not", async () => {
     await withTempDir(async (dir) => {
       const project = path.join(dir, "project");
@@ -1621,7 +1643,7 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       expect([moved.exitCode, moved.manifest.ok, moved.manifest.sourceChangedWhileRecording]).toEqual([1, false, true]);
       expect(moved.manifest.failures).toEqual([expect.stringContaining("The checkout changed while recording")]);
 
-      writeFileSync(at("apps/companion/index.html"), readFileSync(at("apps/companion/index.html"), "utf8").replace("Margaret paused", "Margaret resumed"));
+      writeFileSync(at("apps/companion/index.html"), readFileSync(at("apps/companion/index.html"), "utf8").replace("Not connected", "Connected"));
       const changed = await tour("changed");
       expect([changed.exitCode, changed.manifest.ok, changed.scene]).toEqual([1, false, "failed"]);
       expect(changed.manifest.failures.join("\n")).toContain("Scene 1.1 (companion) step 1");
