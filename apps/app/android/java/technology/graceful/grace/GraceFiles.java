@@ -330,16 +330,18 @@ public final class GraceFiles extends Plugin {
   return picture ? "picture" : "";
  }
 
- private static void fit(ImageDecoder decoder, ImageDecoder.ImageInfo info, int side) {
-  int width = info.getSize().getWidth(), height = info.getSize().getHeight();
-  float scale = Math.min(1f, (float) side / Math.max(width, height));
-  decoder.setTargetSize(Math.max(1, Math.round(scale * width)), Math.max(1, Math.round(scale * height)));
-  decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+ private record Fit(int side) implements ImageDecoder.OnHeaderDecodedListener {
+  @Override public void onHeaderDecoded(ImageDecoder decoder, ImageDecoder.ImageInfo info, ImageDecoder.Source source) {
+   int width = info.getSize().getWidth(), height = info.getSize().getHeight();
+   float scale = Math.min(1f, (float) side / Math.max(width, height));
+   decoder.setTargetSize(Math.max(1, Math.round(scale * width)), Math.max(1, Math.round(scale * height)));
+   decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+  }
  }
 
  private static File converted(File original, String wanted) throws IOException {
   Bitmap bitmap;
-  try { bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(original), (decoder, info, source) -> fit(decoder, info, MAX_SIDE)); }
+  try { bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(original), new Fit(MAX_SIDE)); }
   catch (IOException unknown) { throw new Refusal("This kind of file is not kept", "not_supported"); }
   try {
    boolean seeThrough = bitmap.hasAlpha();
@@ -559,7 +561,7 @@ public final class GraceFiles extends Plugin {
     }
    } else {
     if (page != 0) throw new IllegalArgumentException();
-    bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file), (decoder, info, source) -> fit(decoder, info, size));
+    bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file), new Fit(size));
    }
    try {
     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -754,7 +756,7 @@ public final class GraceFiles extends Plugin {
 
  private Stage ready(PluginCall call, Lease lease, String id, File file, AttachmentSource source) throws Exception {
   if ("photo".equals(kind(file.getName()))) {
-   try { ImageDecoder.decodeBitmap(ImageDecoder.createSource(file), (decoder, info, picture) -> decoder.setTargetSize(1, 1)).recycle(); }
+   try { ImageDecoder.decodeBitmap(ImageDecoder.createSource(file), new Fit(1)).recycle(); }
    catch (IOException damaged) { throw new Refusal("The photo is damaged", "damaged_file"); }
   }
   if (source != null) {
