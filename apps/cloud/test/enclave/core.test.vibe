@@ -125,6 +125,9 @@ module node {
     if (method === "POST" && rawUrl === "/" && targetHeader === "TrentService.ScheduleKeyDeletion") {
       return [200, "application/json", JSON.stringify({ KeyState: "PendingDeletion" })]
     }
+    if (method === "POST" && rawUrl === "/" && targetHeader === "TrentService.DescribeKey") {
+      return [200, "application/json", JSON.stringify({ KeyMetadata: { Arn: "arn:aws:kms:us-east-1:000000000000:key/1f0c2d9e", KeyState: "Enabled" } })]
+    }
     if (method === "GET" && rawUrl.includes("list-type=2")) {
       return [
         200,

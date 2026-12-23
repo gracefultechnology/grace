@@ -485,19 +485,21 @@ async function runSigV4KmsAndS3Shred(
   const ns = nsHeaders(namespace);
   if (options.kmsEndpointUrl) {
     const kmsUrl = new URL("/", options.kmsEndpointUrl);
-    const body = JSON.stringify({ KeyId: hh.kmsKeyArn, PendingWindowInDays: 7 });
-    const signed = signAwsSigV4Headers({
-      method: "POST",
-      url: kmsUrl,
-      service: "kms",
-      body,
-      extraHeaders: {
-        "content-type": "application/x-amz-json-1.1",
-        "x-amz-target": "TrentService.ScheduleKeyDeletion",
-      },
-    });
-    const kmsRes = await fetch(kmsUrl, { method: "POST", headers: { ...signed, ...ns }, body });
-    if (!kmsRes.ok) return { ok: false };
+    for (const [target, fields] of [["CreateKey", {}], ["ScheduleKeyDeletion", { PendingWindowInDays: 7 }]] as const) {
+      const body = JSON.stringify({ KeyId: hh.kmsKeyArn, ...fields });
+      const signed = signAwsSigV4Headers({
+        method: "POST",
+        url: kmsUrl,
+        service: "kms",
+        body,
+        extraHeaders: {
+          "content-type": "application/x-amz-json-1.1",
+          "x-amz-target": `TrentService.${target}`,
+        },
+      });
+      const kmsRes = await fetch(kmsUrl, { method: "POST", headers: { ...signed, ...ns }, body });
+      if (!kmsRes.ok) return { ok: false };
+    }
   }
   if (options.s3EndpointUrl) {
     const bucket = options.s3PhiBucket ?? "grace-phi-enclave";
