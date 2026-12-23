@@ -330,7 +330,21 @@ it("Music uses real audio element with StreamFailed retry, lets her reorder and 
   await say(recital(), "playing");
   await expect.element(page.getByText("Playing now")).toBeVisible();
 
-  await act(() => userEvent.click(page.getByRole("button", { name: "Close video" })));
+  // spec/app/videos.md, "A video plays only once the player says so, and the end screen only after it ended"
+  const goHome = () => act(() => userEvent.click(page.getByRole("navigation", { name: "Rail" }).getByRole("button", { name: "Home", exact: true })));
+  const openVideos = () => openHomeApp(4, /^Videos\b/, "Videos");
+  await goHome();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Videos\b/ })));
+  await expect.element(page.getByText("Paused", { exact: true })).toBeVisible();
+  await goHome();
+  await openHomeApp(4, /^Music\b/, "Music");
+  await act(() => userEvent.click(page.getByRole("region", { name: "Stations" }).getByRole("button", { name: "Play", exact: true })));
+  await expect.poll(async () => (await care((platform) => platform.snapshot())).music.playback).toMatch(/^(Loading|Playing)$/);
+  await say(document.querySelector<HTMLAudioElement>('audio[aria-label="Radio audio"]'), "playing");
+  await goHome();
+
+  await openVideos();
   await act(() => userEvent.click(page.getByRole("button", { name: "Watch" }).nth(1)));
   await expect.element(page.getByText("This video couldn’t play.")).toBeVisible();
   const roses = document.querySelector<HTMLVideoElement>('video[data-video-id="clip-garden-tour"]');

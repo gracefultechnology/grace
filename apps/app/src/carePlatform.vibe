@@ -81,6 +81,7 @@ import {
   shouldPromptCompanionJoin,
 } from "../gen/app__setup.effect.vibe"
 import { Machine as VideosMachine, machine as videosMachine, type Show, type Videos } from "../gen/app__videos.effect.vibe"
+import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import type { ReminderPlugin } from "./accountPlugin.ts"
 import type { ReminderRecords } from "./preferencesPlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
@@ -1575,6 +1576,15 @@ export const carePlatform = (
           && householdRequestAllowed(reach, reach.caller, "/api/product/enclave/companion/stations")
       },
     )
+    // spec/app/videos.md, "A video plays only once the player says so, and the end screen only after it ended"
+    const watching = Stream.map((try Workspaces).changes, ({ device }) => device.surface === "Videos" && device.readiness === "Ready")
+    try fork.scoped Stream.runForEach(Stream.changes(watching), (shown) => effect {
+      if (shown) return
+      const { playback } = try (try Ref.get(domainRef)).videos.get()
+      const { methods } = try Ref.get(handlersRef)
+      if (playback === "VideoPlaying") try methods.pauseVideo()
+      else if (playback === "VideoLoading") try methods.closeVideo()
+    })
     try fork.scoped Stream.runForEach(
       Stream.callback<void>((queue) => acquireRelease(
         sync(() => liveCall.subscribe(() => { Queue.offerUnsafe(queue, undefined) })),
