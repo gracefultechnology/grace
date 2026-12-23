@@ -17205,7 +17205,13 @@ function nextOffer() {
 function draftForEvent(event) {
   const place = placeForEvent(event);
   const pickup = Math.floor((event.start - 12 - place.trip) / 5) * 5;
-  return { eventId: event.id, place, placeKey: null, now: false, day: event.day, pickup, home: 'at', homeAt: event.end + 30, quote: null, vendor: 'Uber' };
+  return settleTimes({ eventId: event.id, place, placeKey: null, now: false, day: event.day, pickup, home: 'at', homeAt: event.end + 30, quote: null, vendor: 'Uber' });
+}
+
+function settleTimes(trip) {
+  const soonest = nowMinutes() + 6;
+  if (!trip.now && sameD(trip.day, D0) && trip.pickup < soonest) Object.assign(trip, { now: true, pickup: soonest });
+  return trip;
 }
 
 function draftForPlace(placeKey) {
@@ -17349,6 +17355,8 @@ function awaitVendor(ride) {
 }
 
 function confirmBooking(ride) {
+  settleTimes(ride);
+  ride.arrive = arriveAt(ride);
   ride.ref = nextRef(ride.vendor);
   ride.bookedAt = nowMinutes();
   linkToCalendar(ride);
@@ -17477,7 +17485,7 @@ function startQuote() {
 }
 
 function openReview(draft, from) {
-  rides.draft = draft;
+  rides.draft = settleTimes(draft);
   rides.from = from || null;
   rides.screen = { name: 'review' };
   rides.dialog = null;
@@ -17714,6 +17722,7 @@ function reviewHtml() {
   const ready = !!draft.quote;
   const button = `<button class="a-btn prom gx-rides-final" data-ax="gx-rides-book" data-t="rides-book" data-final${ready ? '' : ' aria-disabled="true"'}>${asks ? `${LAYER.avatar('Susan', 40)}Ask Susan to OK it` : `${axi('car', 24, 2.2)}Book ride`}</button>`;
   const notes = [
+    draft.eventId && lateBy(draft) >= 0 ? getThereWords(draft) : '',
     draft.home === 'call' && ready ? 'The ride home is priced when you’re ready.' : '',
     draft.home === 'call' ? COME_HOME : '',
     asks && ready ? limitLine() : '',
@@ -18077,7 +18086,7 @@ function draftFromGrace(value) {
     draft.pickup = Number.isFinite(hours) ? hours * 60 + (minutes || 0) : when === 'tomorrow' ? 600 : roundTo(nowMinutes() + 60, 15);
   }
   if (['at', 'call', 'none'].includes(value.home)) draft.home = value.home;
-  return draft;
+  return settleTimes(draft);
 }
 
 LAYER.card('rides', { glance, local: true });

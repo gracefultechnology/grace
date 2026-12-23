@@ -15,8 +15,8 @@ async function press(surface: Locator, name: string, action: string, source = st
 }
 
 type PrototypeWindow = {
-  GraceCore: { X: { cal: { events: { id: number | string }[] } }; S: { view: string; g: { text?: string; state: string } | null } };
-  LAYER: { problems: string[]; open: (id: string) => void; run: (name: string, value: string) => void; need: (name: "hazard") => { kindOf: (words: string) => string | null } };
+  GraceCore: { X: { cal: { events: { id: number | string; day: Date }[] } }; D0: Date; S: { view: string; g: { text?: string; state: string } | null } };
+  LAYER: { problems: string[]; open: (id: string) => void; run: (name: string, value: string) => void; need: { (name: "hazard"): { kindOf: (words: string) => string | null }; (name: "rides"): { list: () => { id: number }[]; approve: (id: number) => boolean } } };
 };
 
 async function inPrototype(options: Parameters<typeof prototypePage>[1], walk: (page: Page) => Promise<void>) {
@@ -39,6 +39,19 @@ const onSusansPhone = (page: Page, action: string, value = "") =>
 const shownView = (page: Page) => page.evaluate(() => (window as unknown as PrototypeWindow).GraceCore.S.view);
 
 const visitOnCalendar = (page: Page) => page.evaluate(() => (window as unknown as PrototypeWindow).GraceCore.X.cal.events.some((event) => event.id === "gx-sv-visit"));
+
+const appointmentIsToday = (page: Page) => page.evaluate(() => {
+  const { X, D0 } = (window as unknown as PrototypeWindow).GraceCore;
+  const [appointment] = X.cal.events;
+  if (appointment) appointment.day = D0;
+});
+
+const susanApprovesRide = (page: Page) => page.evaluate(() => {
+  const rides = (window as unknown as PrototypeWindow).LAYER.need("rides");
+  return rides.list().some((ride) => rides.approve(ride.id));
+});
+
+const tapInBox = (page: Page, name: string | RegExp) => page.locator("#axScrim").getByRole("button", { name, exact: true }).click();
 
 const tap = (page: Page, name: string | RegExp) => page.locator("#apg").getByRole("button", { name, exact: true }).click();
 
@@ -63,7 +76,7 @@ async function bookPlumber(page: Page, id: "mike" | "lake", name: string) {
   await tap(page, "Get prices");
   await page.locator("#apg").getByText(/^I suggest /).waitFor();
   await page.locator(`#apg [data-t="sv-pro-${id}"]`).click();
-  await page.locator("#screen").getByRole("button", { name: "Ask Susan to OK it" }).click();
+  await tapInBox(page, "Ask Susan to OK it");
   await onSusansPhone(page, "cmp-sv-approve", id);
   await page.locator("#apg").getByText(new RegExp(`^${name} comes `)).waitFor();
 }
@@ -288,5 +301,33 @@ test("Looking for a plumber during a leak keeps the booked visit until it is can
     await app.locator('[data-t="sv-find-now"]').click();
     await app.getByText(/^I’m calling 3 plumbers/).waitFor();
     expect(await visitOnCalendar(page)).toBe(false);
+  });
+}, 120_000);
+
+// spec/concierge/ridePlanning.md, "Story: Book a ride"
+// spec/concierge/ridePlanning.md, "Story: Susan approves a ride"
+test("A ride never starts in the past, and says when she would get there late", async () => {
+  await inPrototype({ ...morning, fixedTimeUtc: "2026-12-15T09:00:00Z" }, async (page) => {
+    const app = page.locator("#apg");
+    await appointmentIsToday(page);
+    await onSusansPhone(page, "cp-every-time");
+    await openApp(page, "rides");
+    await tap(page, /^Dr\. Patel/);
+    await app.getByRole("button", { name: "Pickup, Today 9:20 am. Change" }).waitFor();
+    await tap(page, "Ask Susan to OK it");
+    await app.getByRole("heading", { name: "Waiting for Susan’s OK" }).waitFor();
+    await page.clock.setFixedTime(new Date("2026-12-15T09:45:00Z"));
+    expect(await susanApprovesRide(page)).toBe(true);
+    await app.getByText("Your car comes at 9:51 am.").waitFor();
+  });
+  await inPrototype(morning, async (page) => {
+    const app = page.locator("#apg");
+    await appointmentIsToday(page);
+    await openApp(page, "rides");
+    await tap(page, /^Dr\. Patel/);
+    await app.getByRole("button", { name: "Pickup, Now. Change" }).waitFor();
+    await app.getByText("You get there at 10:19 am. That’s 19 minutes after Dr. Patel at 10 am.").waitFor();
+    await tap(page, "Book ride");
+    await app.getByText("Your car comes at 9:51 am.").waitFor();
   });
 }, 120_000);
