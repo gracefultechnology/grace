@@ -743,6 +743,7 @@ LAYER.notice('ds-answer', {
 });
 
 LAYER.act('ds-open-order', () => openDelivery('order'));
+LAYER.takeover('[data-ax^="ev:gx-groceries"]', () => openDelivery('order'));
 
 addEventListener('click', (event) => {
   if (!event.target.closest('[data-ax^="gx-rides-out"]') || orderStage() !== 'checkout') return;

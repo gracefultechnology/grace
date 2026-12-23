@@ -11291,6 +11291,7 @@ LAYER.notice('ds-answer', {
 });
 
 LAYER.act('ds-open-order', () => openDelivery('order'));
+LAYER.takeover('[data-ax^="ev:gx-groceries"]', () => openDelivery('order'));
 
 addEventListener('click', (event) => {
   if (!event.target.closest('[data-ax^="gx-rides-out"]') || orderStage() !== 'checkout') return;
@@ -19735,6 +19736,12 @@ function showJobView() {
   services.hire = null;
   X._key = null;
 }
+
+LAYER.takeover('[data-ax^="ev:gx-sv-visit"]', () => {
+  LAYER.open('services');
+  showJobView();
+  G.render();
+});
 
 function answerAboutJob(lower, trade) {
   const cancel = /\b(cancel|call off|don’t need|don't need)\b/.test(lower);

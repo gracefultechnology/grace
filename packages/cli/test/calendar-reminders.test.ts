@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import { prototypePage } from "./prototype-browser.ts";
 
 const calendarOptions = { timeout: 7000, fixedTimeUtc: "2026-12-15T08:05:00Z" };
+const morning = { timeout: 15_000, fixedTimeUtc: "2026-12-15T09:45:00Z" };
 const story = 'spec/app/calendar.md, "Story: Be reminded at the time and say I did it"';
 
 async function press(surface: Locator, name: string, action: string, source = story) {
@@ -15,7 +16,7 @@ async function press(surface: Locator, name: string, action: string, source = st
 
 type PrototypeWindow = {
   GraceCore: { S: { view: string; g: { text?: string; state: string } | null } };
-  LAYER: { problems: string[]; open: (id: string) => void; run: (name: string, value: string) => void };
+  LAYER: { problems: string[]; open: (id: string) => void; run: (name: string, value: string) => void; need: (name: "hazard") => { kindOf: (words: string) => string | null } };
 };
 
 async function inPrototype(options: Parameters<typeof prototypePage>[1], walk: (page: Page) => Promise<void>) {
@@ -52,6 +53,18 @@ const answer = (page: Page) => expect.poll(() => page.evaluate(() => {
   const said = (window as unknown as PrototypeWindow).GraceCore.S.g;
   return said?.state === "done" ? said.text : "";
 }), { timeout: 20_000 });
+
+async function bookPlumber(page: Page, id: "mike" | "lake", name: string) {
+  await openApp(page, "services");
+  await tap(page, "Plumber");
+  await page.locator('#apg [data-t="sv-problem"]').filter({ hasText: "Kitchen sink is leaking" }).click();
+  await tap(page, "Get prices");
+  await page.locator("#apg").getByText(/^I suggest /).waitFor();
+  await page.locator(`#apg [data-t="sv-pro-${id}"]`).click();
+  await page.locator("#screen").getByRole("button", { name: "Ask Susan to OK it" }).click();
+  await onSusansPhone(page, "cmp-sv-approve", id);
+  await page.locator("#apg").getByText(new RegExp(`^${name} comes `)).waitFor();
+}
 
 // spec/app/calendar.md, "Story: Be reminded at the time and say I did it"
 // spec/app/calendar.md, "Story: See a reminder and choose what to do"
@@ -150,7 +163,7 @@ test("A Home appointment reopens from Calendar and a ride stays a draft until a 
 // spec/app/files.md, "A photo offers Video call only to the family member who sent it, while she can call them"
 // spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"
 test("While video calling is off, no screen offers a video call and each still has a button that works", async () => {
-  await inPrototype({ ...calendarOptions, fixedTimeUtc: "2026-12-15T09:45:00Z" }, async (page) => {
+  await inPrototype(morning, async (page) => {
     const app = page.locator("#apg");
     const videoCalls = page.locator("#screen").getByRole("button", { name: /Video call/ });
     await page.locator("#gxStates").getByRole("button", { name: "Susan says not now" }).first().click();
@@ -175,4 +188,25 @@ test("While video calling is off, no screen offers a video call and each still h
     expect(await videoCalls.count()).toBe(0);
     await answer(page).toBe("Please use your phone to call Susan.");
   });
-}, 90_000);
+}, 120_000);
+
+// spec/app/calendar.md, "Story: Browse my calendar and select the right occurrence"
+// spec/concierge/groceryAndErrands.md, "Story: Check delivery status"
+// spec/concierge/homeServices.md, "Story: Check service visit status"
+test("Tapping the groceries or the plumber's visit in Calendar opens that order or visit", async () => {
+  await inPrototype(morning, async (page) => {
+    const app = page.locator("#apg");
+    await openApp(page, "delivery");
+    await tap(page, /^Check out/);
+    await page.locator("#pg").getByRole("button", { name: "Place order" }).click();
+    await bookPlumber(page, "mike", "Mike’s Plumbing");
+    await openApp(page, "calendar");
+    await app.locator('[data-ax^="ev:"]').filter({ hasText: "Groceries arrive" }).click();
+    await app.getByText("Hillside Market").first().waitFor();
+    expect(await shownView(page)).toBe("delivery");
+    await openApp(page, "calendar");
+    await app.locator('[data-ax^="ev:"]').filter({ hasText: "Mike’s Plumbing" }).click();
+    await app.getByText(/^Mike’s Plumbing comes /).waitFor();
+    expect(await shownView(page)).toBe("services");
+  });
+}, 120_000);

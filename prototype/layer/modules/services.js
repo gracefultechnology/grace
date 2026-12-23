@@ -911,6 +911,12 @@ function showJobView() {
   X._key = null;
 }
 
+LAYER.takeover('[data-ax^="ev:gx-sv-visit"]', () => {
+  LAYER.open('services');
+  showJobView();
+  G.render();
+});
+
 function answerAboutJob(lower, trade) {
   const cancel = /\b(cancel|call off|don’t need|don't need)\b/.test(lower);
   const status = /\b(coming|come|when|booked|is the|did .* (come|book))\b/.test(lower);
