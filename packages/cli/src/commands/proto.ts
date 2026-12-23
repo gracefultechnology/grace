@@ -6,7 +6,7 @@ import type { Browser, Page } from "playwright";
 import { defineCommand, type CommandResult } from "../runner.ts";
 import { protoMeta } from "./descriptors.ts";
 
-export const CAMILLA_SHA256 = "db461d71ce050d951bd0424b1374a0f0d0db49aa9cf63b308ebba8737de09534";
+export const CAMILLA_SHA256 = "93a9c910f0a16909a30cc5cf6fb869d4e003e322c5b48d2e94fd763c80bcd09c";
 export const CAMILLA_CHANGED = "Camilla's prototype changed: review her change, then re-pin.";
 
 export const protoPaths = {
