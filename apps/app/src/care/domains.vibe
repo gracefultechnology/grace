@@ -72,6 +72,30 @@ function readBoolean(record: Record<string, unknown> | undefined, key: string): 
   return typeof value === "boolean" ? value : undefined
 }
 
+export function parseCircleMemberEntry(entry: unknown): {
+  readonly id: string
+  readonly name: string
+  readonly role: string
+  readonly active: boolean
+  readonly removed: boolean
+  readonly hasCompanion: boolean
+  readonly canViewScreen: boolean
+  readonly canControlScreen: boolean
+} | undefined {
+  if (!isObject(entry)) return undefined
+  const id = typeof entry.memberId === "string" ? entry.memberId : typeof entry.id === "string" ? entry.id : ""
+  const person = isObject(entry.person) ? entry.person : entry
+  const name = typeof person.name === "string" ? person.name : ""
+  const role = typeof entry.role === "string" ? entry.role : ""
+  const active = entry.status === undefined || entry.status === "ActiveMember"
+  const removed = entry.status === "RevokedMember"
+  const hasCompanion = person.hasCompanion === true
+  const access = person.access ?? entry.access
+  const canViewScreen = person.canViewScreen === true || entry.canViewScreen === true || access === "SeeScreen" || access === "HelpOnScreen"
+  const canControlScreen = person.canControlScreen === true || entry.canControlScreen === true || access === "HelpOnScreen"
+  return id !== "" ? { id, name, role, active, removed, hasCompanion, canViewScreen, canControlScreen } : undefined
+}
+
 error EnclaveNotConnected {}
 error RideUnconfirmed {}
 
@@ -209,6 +233,14 @@ export function circleHandlers(
       try refresh()
     }
   }
+  // spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
+  effect function tellHousehold(change: { readonly action: string; readonly memberId: string; readonly allowed?: boolean }, holds: (member: ReturnType<typeof parseCircleMemberEntry>) => boolean) {
+    if (!enclave.configured) return
+    enclave.postCircle(change) catch effect (refused) => {
+      const reread = enclave.getCircle() catch () => undefined
+      if (!Array.isArray(reread?.members) || !holds(reread.members.map(parseCircleMemberEntry).find((member) => member?.id === change.memberId))) throw refused
+    }
+  }
   effect function recordAudit(category: "Auth" | "RemoteControl" | "Phi", actionCode: string) {
     const householdId = (try Ref.get(householdIdRef)) || "tablet"
     auditLog.append({ householdId, category, resultKind: "AllowAudit", actionCode, by: sharedSentBy("AuditSenior") }) catch () => undefined
@@ -237,20 +269,16 @@ export function circleHandlers(
     confirmSusanAlerts,
     handlers: {
       setCircleScreenView: (memberId: string, allowed: boolean) => run(effect () => {
+        try tellHousehold({ action: "setScreenView", memberId, allowed }, (member) => member?.canViewScreen === allowed)
         try circle.setScreenView(memberId, allowed, sharedSentBy("SeniorOwner"))
         try syncCircleToCalling()
         try recordAudit("RemoteControl", allowed ? "circle.screen_view.enabled" : "circle.screen_view.disabled")
-        if (enclave.configured) {
-          try enclave.postCircle({ action: "setScreenView", memberId, allowed })
-        }
       }, "Couldn’t update who can see your screen"),
       setCircleScreenControl: (memberId: string, allowed: boolean) => run(effect () => {
+        try tellHousehold({ action: "setScreenControl", memberId, allowed }, (member) => member?.canControlScreen === allowed)
         try circle.setScreenControl(memberId, allowed, sharedSentBy("SeniorOwner"))
         try syncCircleToCalling()
         try recordAudit("RemoteControl", allowed ? "circle.screen_control.enabled" : "circle.screen_control.disabled")
-        if (enclave.configured) {
-          try enclave.postCircle({ action: "setScreenControl", memberId, allowed })
-        }
       }, "Couldn’t update who can control your screen"),
       // spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"
       inviteCircleMember: (memberId: string, name: string, role: ActorRole) => run(effect () => {
@@ -264,13 +292,11 @@ export function circleHandlers(
         try Ref.set(pendingInviteRef, null)
       }),
       revokeCircleMember: (memberId: string) => run(effect () => {
+        try tellHousehold({ action: "revokeMember", memberId }, (member) => member === undefined || member.removed)
         try circle.revoke(memberId, sharedSentBy("SeniorOwner"))
         try Ref.update(pendingInviteRef, (invite) => invite?.memberId === memberId ? null : invite)
         try syncCircleToCalling()
         try recordAudit("Auth", "circle.member.revoked")
-        if (enclave.configured) {
-          try enclave.postCircle({ action: "revokeMember", memberId })
-        }
       }, "Couldn’t remove that person"),
       setCirclePhoto: (memberId: string, hash: string) => run(effect () => {
         try circle.setPhoto(memberId, hash, sharedSentBy("SeniorOwner"))

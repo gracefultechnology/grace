@@ -87,7 +87,7 @@ import type { ReminderPlugin } from "./accountPlugin.ts"
 import type { ReminderRecords } from "./preferencesPlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 import { companionSchedule, type CompanionCalendarEvent } from "./care/companionCalendar.ts"
-import { circleHandlers, conciergeHandlers, mediaHandlers, memoryHandlers, noSusanAlertPosts, syncSavedStations, type StationStore } from "./care/domains.vibe"
+import { circleHandlers, conciergeHandlers, mediaHandlers, memoryHandlers, noSusanAlertPosts, parseCircleMemberEntry, syncSavedStations, type StationStore } from "./care/domains.vibe"
 import { createLiveCall, type LiveCall, type LiveCallControl } from "./care/liveCall.ts"
 import { builtInStationStreams } from "./care/stations.ts"
 import {
@@ -473,28 +473,6 @@ effect function createCareDomain(
     }
     return domain
   }
-}
-
-function parseCircleMemberEntry(entry: unknown): {
-  readonly id: string
-  readonly name: string
-  readonly role: string
-  readonly active: boolean
-  readonly hasCompanion: boolean
-  readonly canViewScreen: boolean
-  readonly canControlScreen: boolean
-} | undefined {
-  if (!isObject(entry)) return undefined
-  const id = typeof entry.memberId === "string" ? entry.memberId : typeof entry.id === "string" ? entry.id : ""
-  const person = isObject(entry.person) ? entry.person : entry
-  const name = typeof person.name === "string" ? person.name : ""
-  const role = typeof entry.role === "string" ? entry.role : ""
-  const active = entry.status === undefined || entry.status === "ActiveMember"
-  const hasCompanion = person.hasCompanion === true
-  const access = person.access ?? entry.access
-  const canViewScreen = person.canViewScreen === true || entry.canViewScreen === true || access === "SeeScreen" || access === "HelpOnScreen"
-  const canControlScreen = person.canControlScreen === true || entry.canControlScreen === true || access === "HelpOnScreen"
-  return id !== "" ? { id, name, role, active, hasCompanion, canViewScreen, canControlScreen } : undefined
 }
 
 const carePlans: readonly CarePlanMode[] = ["Independent", "Collaborative", "ManagedMemorySupport"]

@@ -410,6 +410,8 @@ function PeopleWhoHelpPage() {
     readonly permission: "view" | "control";
   } | null>(null);
   const [confirmRevoke, setConfirmRevoke] = useState<{ readonly id: string; readonly name: string } | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const changePerson = (change: Parameters<typeof run>[0]) => void run(change).then(({ lastNotice }) => { setRefusal(lastNotice); });
   const { circle } = care;
   const videoCallingEnabled = care.remote.videoCallingEnabled;
   const helperName = primaryHelperNameOf(circle);
@@ -450,6 +452,8 @@ function PeopleWhoHelpPage() {
         </SignalBadge>
       </Panel>
 
+      {refusal ? <Alert variant="caution">{refusal}</Alert> : null}
+
       {activeMembers.length === 0 && invitedMembers.length === 0 ? (
         <EmptyState title="No one added yet" />
       ) : null}
@@ -484,7 +488,7 @@ function PeopleWhoHelpPage() {
                       if (on) {
                         setConfirmPermission({ id, name: person.name, permission: "view" });
                       } else {
-                        void run((service) => service.setCircleScreenView(id, false));
+                        changePerson((service) => service.setCircleScreenView(id, false));
                       }
                     }}
                   />
@@ -497,7 +501,7 @@ function PeopleWhoHelpPage() {
                         if (on) {
                           setConfirmPermission({ id, name: person.name, permission: "control" });
                         } else {
-                          void run((service) => service.setCircleScreenControl(id, false));
+                          changePerson((service) => service.setCircleScreenControl(id, false));
                         }
                       }}
                     />
@@ -572,7 +576,7 @@ function PeopleWhoHelpPage() {
               onClick={() => {
                 if (confirmPermission) {
                   const target = confirmPermission;
-                  void run((service) => (target.permission === "view"
+                  changePerson((service) => (target.permission === "view"
                     ? service.setCircleScreenView(target.id, true)
                     : service.setCircleScreenControl(target.id, true)));
                 }
@@ -598,7 +602,7 @@ function PeopleWhoHelpPage() {
               size="pill"
               onClick={() => {
                 if (confirmRevoke) {
-                  void run((service) => service.revokeCircleMember(confirmRevoke.id));
+                  changePerson((service) => service.revokeCircleMember(confirmRevoke.id));
                 }
                 setConfirmRevoke(null);
               }}
