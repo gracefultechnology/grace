@@ -1462,13 +1462,16 @@ function addSheet() {
   const tell = row({ lead: tile('bell'), title: draft.kind === 'reminder' ? 'Tell me if it’s not done' : `Grace tells ${her()}`, detail: draft.kind === 'reminder' ? alertsReason() || 'Off by default' : 'She sees it on her tablet', side: draft.kind === 'reminder' && !draft.tell && alertsMissing() ? '<span class="a-sw off" role="switch" aria-checked="false" aria-disabled="true" aria-label="Tell me if it’s not done" data-story=\'spec/app/calendar.md, "Story: Be reminded at the time and say I did it"\' data-quint="mayChooseTellFamily"></span>' : toggle(draft.tell, 'cp-draft-tell', draft.kind === 'reminder' ? 'Tell me if it’s not done' : `Grace tells ${her()}`) });
   if (draft.picking === 'day') return dayPicker(draft);
   if (draft.picking === 'time') return timePicker(draft);
-  const time = row({ lead: tile('clock'), title: 'Time', side: stepper('Time', tLab(draft.start), 'cp-draft-time', { pick: 'cp-draft-pick:time' }) });
+  const keptTimes = draft.was && draft.was.times.length > 1 && draft.start === draft.was.start;
+  const time = row({ lead: tile('clock'), title: 'Time', side: stepper('Time', keptTimes ? `${draft.was.times.length} times` : tLab(draft.start), 'cp-draft-time', { pick: 'cp-draft-pick:time' }) });
   const titleField = `<input class="gx-cp-field" data-cp-field="title" placeholder="${draft.kind === 'reminder' ? 'For example: Water the plants' : 'What is it?'}" aria-label="What is it?" autocomplete="off" value="${esc(draft.title)}">`;
   if (draft.kind === 'reminder') {
     const repeats = segment('Repeats', [['Daily', 'Every day'], ['Weekdays', 'Weekdays'], ['Once', 'Once']], draft.repeat, 'cp-draft-repeat');
+    const kept = [draft.repeat === 'OnDays' ? draft.was.repeats : '', keptTimes ? draft.was.timeWords : ''].filter(Boolean).join(' at ');
+    const keptLine = kept ? `<p class="gx-cp-note">${esc(kept)}</p>` : '';
     const ready = !!draft.title.trim();
     const onceDay = draft.repeat === 'Once' ? row({ lead: tile('cal'), title: 'Day', side: stepper('Day', shortDay(dayOf(draft.day)), 'cp-draft-day', { pick: 'cp-draft-pick:day' }) }) : '';
-    return sheetFrame(editing ? 'Edit reminder' : `Add a reminder for ${her()}`, `${kindPicker}${titleField}<h3 class="gx-cp-h">Repeats</h3>${repeats}<div class="gx-cp-section">${onceDay}${time}</div><div class="gx-cp-section">${tell}</div>${button('Save', 'cp-draft-save', { kind: 'prom', wide: true, disabled: !ready })}`);
+    return sheetFrame(editing ? 'Edit reminder' : `Add a reminder for ${her()}`, `${kindPicker}${titleField}<h3 class="gx-cp-h">Repeats</h3>${repeats}${keptLine}<div class="gx-cp-section">${onceDay}${time}</div><div class="gx-cp-section">${tell}</div>${button('Save', 'cp-draft-save', { kind: 'prom', wide: true, disabled: !ready })}`);
   }
   const who = draft.kind === 'visit'
     ? `<div class="gx-cp-faces" role="radiogroup" aria-label="Who visits">${phone.circle.map((entry) => `<button class="gx-cp-pick" role="radio" aria-checked="${draft.who === entry.name}" data-ax="gx-cp-draft-who:${esc(entry.name)}">${face(entry.name, 56)}<span>${esc(entry.name === ME ? 'You' : entry.name)}</span></button>`).join('')}</div>`
@@ -2138,9 +2141,10 @@ LAYER.act('cp-reminder-edit', (planId) => {
   const reminders = remindersApi();
   const plan = reminders && reminders.plans().find((item) => item.id === planId);
   if (!plan || tabletOffline()) return;
-  const repeat = plan.repeat.kind === 'OnDays' ? 'Weekdays' : plan.repeat.kind === 'Once' ? 'Once' : 'Daily';
-  const day = plan.repeat.kind === 'Once' ? offsetOf(new Date(plan.repeat.day)) : 0;
-  phone.draft = { kind: 'reminder', editId: plan.id, title: plan.title, where: '', day: Math.max(0, day), start: plan.times[0] || 600, who: 'David', tell: !!plan.tellCaregiver, repeat, getThere: null, picking: null, pickMonth: null };
+  const repeat = plan.repeat.kind === 'OnDays' && plan.repeats === 'Weekdays' ? 'Weekdays' : plan.repeat.kind;
+  const day = plan.repeat.kind === 'Once' ? Math.max(0, offsetOf(new Date(plan.repeat.day))) : 0;
+  const start = plan.times[0] || 600;
+  phone.draft = { kind: 'reminder', editId: plan.id, was: { start, repeat, day, times: plan.times, timeWords: plan.timeWords, repeats: plan.repeats }, title: plan.title, where: '', day, start, who: 'David', tell: !!plan.tellCaregiver, repeat, getThere: null, picking: null, pickMonth: null };
   openSheet('add');
 });
 LAYER.act('cp-add-reminder', () => {
@@ -2576,7 +2580,9 @@ LAYER.act('cp-draft-save', () => {
     if (!reminders || !title) return;
     const repeat = { Daily: { kind: 'Daily' }, Weekdays: { kind: 'OnDays', days: [1, 2, 3, 4, 5] }, Once: { kind: 'Once', day: dayOf(draft.day).getTime() } }[draft.repeat];
     if (draft.editId) {
-      reminders.editByCaregiver(draft.editId, { title, time: draft.start, repeat, tellCaregiver: !!draft.tell });
+      const { was } = draft;
+      const repeatChanged = draft.repeat !== was.repeat || (draft.repeat === 'Once' && draft.day !== was.day);
+      reminders.editByCaregiver(draft.editId, { title, tellCaregiver: !!draft.tell, ...(draft.start === was.start ? {} : { time: draft.start }), ...(repeatChanged ? { repeat } : {}) });
       logActivity('bell', `You updated ${title}`);
     } else {
       reminders.addFromCaregiver({ title, time: draft.start, repeat, tellCaregiver: !!draft.tell });

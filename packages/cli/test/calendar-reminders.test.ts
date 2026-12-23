@@ -16,7 +16,7 @@ async function press(surface: Locator, name: string, action: string, source = st
 
 type PrototypeWindow = {
   GraceCore: { X: { cal: { events: { id: number | string; title: string; day: Date }[] } }; D0: Date; S: { view: string; g: { text?: string; state: string } | null } };
-  LAYER: { problems: string[]; open: (id: string) => void; run: (name: string, value: string) => void; need: { (name: "hazard"): { kindOf: (words: string) => string | null }; (name: "rides"): { list: () => { id: number }[]; approve: (id: number) => boolean } } };
+  LAYER: { problems: string[]; open: (id: string) => void; run: (name: string, value: string) => void; need: { (name: "hazard"): { kindOf: (words: string) => string | null }; (name: "rides"): { list: () => { id: number }[]; approve: (id: number) => boolean }; (name: "reminders"): { plans: () => { title: string; schedule: string }[] } } };
 };
 
 async function inPrototype(options: Parameters<typeof prototypePage>[1], walk: (page: Page) => Promise<void>) {
@@ -41,6 +41,8 @@ const susansPhone = (page: Page) => page.locator("#gxPhoneScreen");
 const shownView = (page: Page) => page.evaluate(() => (window as unknown as PrototypeWindow).GraceCore.S.view);
 
 const visitOnCalendar = (page: Page) => page.evaluate(() => (window as unknown as PrototypeWindow).GraceCore.X.cal.events.some((event) => event.id === "gx-sv-visit"));
+
+const reminderSchedule = (page: Page, title: string) => page.evaluate((wanted) => (window as unknown as PrototypeWindow).LAYER.need("reminders").plans().find((plan) => plan.title === wanted)?.schedule, title);
 
 const calendarTitles = (page: Page) => page.evaluate(() => (window as unknown as PrototypeWindow).GraceCore.X.cal.events.map((event) => event.title));
 
@@ -415,5 +417,39 @@ test("An appointment Margaret puts back stays, and Susan can still undo the next
     expect(await calendarTitles(page)).toContain("Lunch with Susan");
     await susansPhone(page).getByRole("button", { name: "Undo", exact: true }).click();
     expect(await calendarTitles(page)).toContain("Hair appointment");
+  });
+}, 120_000);
+
+// spec/companion/sharedCalendar.md, "A generic reminder uses the calendar's repeats, has no way of getting there, and works symmetrically from tablet and Companion"
+test("Renaming a reminder from Susan's phone keeps its times and days until she changes them", async () => {
+  await inPrototype(morning, async (page) => {
+    const phone = susansPhone(page);
+    const save = async (title: string) => {
+      await phone.getByRole("textbox", { name: "What is it?" }).fill(title);
+      await phone.getByRole("button", { name: "Save", exact: true }).click();
+      await phone.getByRole("dialog").waitFor({ state: "detached" });
+    };
+    await onSusansPhone(page, "cp-reminder-edit", "water");
+    await phone.getByText("10 am and 3 pm").waitFor();
+    await save("Cold water");
+    expect(await reminderSchedule(page, "Cold water")).toBe("Every day at 10 am and 3 pm");
+    await onSusansPhone(page, "cp-reminder-edit", "trash");
+    await phone.getByText("Mondays", { exact: true }).waitFor();
+    await save("Trash out");
+    expect(await reminderSchedule(page, "Trash out")).toBe("Mondays at 7 am");
+    await onSusansPhone(page, "cp-reminder-edit", "trash");
+    await phone.getByRole("button", { name: "Weekdays", exact: true }).click();
+    await phone.getByRole("button", { name: "Time: more", exact: true }).click();
+    await save("Trash out");
+    expect(await reminderSchedule(page, "Trash out")).toBe("Weekdays at 7:15 am");
+    await onSusansPhone(page, "cp-reminder-edit", "water");
+    await phone.getByRole("button", { name: "Once", exact: true }).click();
+    await phone.getByRole("button", { name: "Time: more", exact: true }).click();
+    await save("Cold water");
+    expect(await reminderSchedule(page, "Cold water")).toBe("Today at 10:15 am");
+    await onSusansPhone(page, "cp-reminder-edit", "water");
+    await phone.getByRole("button", { name: "Time: more", exact: true }).click();
+    await save("Cold water");
+    expect(await reminderSchedule(page, "Cold water")).toBe("Today at 10:30 am");
   });
 }, 120_000);

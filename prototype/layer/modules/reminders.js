@@ -1231,7 +1231,7 @@ LAYER.canned((lower, text) => {
 
 LAYER.provide('reminders', {
   today: () => today(removalHeld() ? [...R.plans, R.family.plan] : R.plans).map((occurrence) => ({ id: occurrence.id, planId: occurrence.plan.id, title: occurrence.plan.title, at: occurrence.at, due: occurrence.due, state: occurrence.state, tablet: tabletWord(occurrence), companion: companionWord(occurrence, X.online), receipt: familyReceipt(occurrence), tellCaregiver: !!occurrence.plan.tellCaregiver })),
-  plans: () => R.plans.map((plan) => ({ ...plan, schedule: scheduleWords(plan) })),
+  plans: () => R.plans.map((plan) => ({ ...plan, schedule: scheduleWords(plan), repeats: repeatWords(plan), timeWords: listWords(plan.times.map(tLab)) })),
   addFromCaregiver: susanAddsReminder,
   editByCaregiver: (planId, spec) => {
     const plan = planOf(planId);
