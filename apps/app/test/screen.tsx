@@ -246,8 +246,8 @@ export async function emergencyJourney(runtime: Runtime, model: { answer: (said:
     await expect.element(call911).not.toBeInTheDocument();
   };
   const flood = async () => {
-    await model.answer("My basement is flooding", { text: floodOffer, actions: [] });
-    await type("My basement is flooding");
+    await model.answer("There's water everywhere", { text: floodOffer, actions: [] });
+    await type("There's water everywhere");
     await expect.element(grace.getByText(floodOffer, { exact: true }).last()).toBeVisible();
     await unoffered();
   };

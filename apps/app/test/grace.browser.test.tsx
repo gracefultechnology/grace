@@ -494,10 +494,15 @@ it('Health questions and replies are screened (spec/platform/nonSamdGuardrails.m
   await tap(page.getByRole("button", { name: "Ask Grace", exact: true }));
   expect(chatBodies.length).toBe(14);
   const reported = notContacted.elements().length;
-  await scripted("My basement is flooding", { text: "I've reported the hazard to your caregivers.", actions: [] });
-  await send("My basement is flooding");
+  await scripted("There's water everywhere", { text: "I've reported the hazard to your caregivers.", actions: [] });
+  await send("There's water everywhere");
   await expect.element(notContacted.nth(reported)).toBeVisible();
   expect(page.getByText("I've reported the hazard to your caregivers.").query()).toBeNull();
+  const asking = chatBodies.length;
+  await send("My basement is flooding");
+  await expect.element(page.getByText("If you smell gas or smoke, leave the house now. I'm letting Susan know.", { exact: true })).toBeVisible();
+  expect(chatBodies.length).toBe(asking);
+  await tap(page.getByRole("button", { name: "Everything is okay now" }));
   const pharmacist = () => page.getByText(/Please ask your pharmacist/).elements().length;
   const asked = pharmacist();
   await send("I took my pill late");
