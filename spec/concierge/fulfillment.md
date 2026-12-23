@@ -168,6 +168,9 @@ terminal outcome, is counted as ignored and changes nothing else. Confirmed and
 completed statuses carry evidence. Open phases before acceptance carry no
 provider reference and rank `0`, while `OpAccepted` stays at rank `1` and
 `OpConfirmed` at rank `2`. The provider reference, once known, never changes.
+A settled ride booking is written onto its ride, even when the first reply was
+lost: the ride takes the provider's reference, and the ride home, which is a
+booking of its own, takes its own.
 
 ```quint
 pure def canObserveProviderStatus(o: ProviderOperation, status: ObservedStatus, ref: str, evidenceRef: str, by: FulfillmentActor): bool =

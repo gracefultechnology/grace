@@ -30,12 +30,15 @@ import {
   type PlaceCandidate,
   PlaceSearchProvider,
   ProviderBoundaryError,
-  type RideCancelReceipt,
+  type ConciergeSender,
+  type Ride,
+  type RideActor,
   RideDispatchProvider,
   type RideDispatchReceipt,
   RidePhiBlocked,
   RidePlanningRejected,
   RidePlanningService,
+  type Rides,
   billPayGuardrailLive,
   billPayInitial,
   canBookRide,
@@ -88,9 +91,13 @@ import { dispatchHouseholdPushBatch } from "./enclave/push.egress.vibe"
 import {
   type OperationAdmissionOutcome,
   admitOrDeduplicateOperation,
+  applyObservedStatus,
   completeOperationAck,
   completeOperationFailure,
+  isUnansweredRide,
+  reconcileRideBookings,
   serializeProviderOperation,
+  writeBookingOntoRide,
 } from "./enclaveRoutesFulfillment.vibe"
 import {
   type EnclaveDependencies,
@@ -113,13 +120,16 @@ import {
   decodeConciergeRidesBody,
 } from "./enclaveSchemas.ts"
 import {
+  type StoredProviderOperation,
   appendPersistedAudit,
   createAuditPersistenceSink,
   loadActiveBillCaregivers,
   loadConciergeVerticalState,
   loadConciergeVoiceState,
   loadPhiEnclaveState,
+  loadProviderOperationById,
   loadPushTokens,
+  loadRideBookings,
   persistConciergeVerticalState,
   persistConciergeVoiceState,
   persistedAuditLogLayer,
@@ -149,26 +159,23 @@ function unexpectedVerticalProviderCall(provider: string, operation: string): Pr
   })
 }
 
-function replayRideDispatchLayer(receipts: {
-  readonly dispatch?: readonly RideDispatchReceipt[]
-  readonly cancel?: readonly RideCancelReceipt[]
-}) {
-  let dispatchIdx = 0
-  let cancelIdx = 0
+function replayRideDispatchLayer() {
   return Layer.succeed(RideDispatchProvider, {
     effect dispatchTrip() {
-      const next = receipts.dispatch?.[dispatchIdx]
-      dispatchIdx += 1
-      if (next === undefined) throw unexpectedVerticalProviderCall("RideDispatchProvider", "dispatchTrip")
-      return next
+      throw unexpectedVerticalProviderCall("RideDispatchProvider", "dispatchTrip")
     },
     effect cancelTrip() {
-      const next = receipts.cancel?.[cancelIdx]
-      cancelIdx += 1
-      if (next === undefined) throw unexpectedVerticalProviderCall("RideDispatchProvider", "cancelTrip")
-      return next
+      throw unexpectedVerticalProviderCall("RideDispatchProvider", "cancelTrip")
     },
   })
+}
+
+effect function sendRideEvent(rides: Rides, event: Readonly<Record<string, unknown>>, by: ConciergeSender<RideActor>) {
+  provide Layer.provideMerge(ridePlanningLive(rides), replayRideDispatchLayer()) {
+    const service = try RidePlanningService
+    const stepped = service.receiveWithReceipts(event, by) catch effect () => undefined
+    return stepped?.state
+  }
 }
 
 function replayGroceryMerchantLayer(receipt?: GrocerySubmissionReceipt) {
@@ -323,38 +330,25 @@ effect function settleExternalFailureOrUncertain(
   return undefined
 }
 
-effect function settleAckAndCheckSnapshot(
+effect function denyMovedOrShowSettled(
   tx: Parameters<typeof completeOperationAck>[0],
   householdId: string,
   vertical: string,
   action: string,
-  operation: Parameters<typeof serializeProviderOperation>[0],
-  providerRef: string,
-  ackEvidence: Readonly<Record<string, unknown>>,
+  acked: Effect.Success<ReturnType<typeof completeOperationAck>>,
   fresh: unknown,
-  snapshotJson: string,
   resultPayload: unknown,
   extra?: Readonly<Record<string, unknown>>,
 ) {
-  const acked = try completeOperationAck(tx, householdId, operation.operationId, providerRef, ackEvidence)
-  const opOut = acked === undefined ? serializeProviderOperation(operation) : serializeProviderOperation(acked.operation)
-  if (JSON.stringify(fresh) !== snapshotJson) {
-    if (acked?.alreadySettledByCallback === true) {
-      return {
-        kind: "responded" as const,
-        response: verticalOkJson(householdId, vertical, action, fresh, resultPayload, undefined, {
-          ...(extra ?? {}),
-          operation: opOut,
-          correlationId: operation.correlationId,
-          settledByCallback: true,
-        }),
-      }
-    }
-    const auditVertical = vertical.replace("-", "_")
-    const response = try denyVerticalConflict(tx, householdId, `concierge.${auditVertical}.${action}`, vertical, action)
-    return { kind: "responded" as const, response }
+  if (acked?.alreadySettledByCallback === true) {
+    return verticalOkJson(householdId, vertical, action, fresh, resultPayload, undefined, {
+      ...(extra ?? {}),
+      operation: serializeProviderOperation(acked.operation),
+      correlationId: acked.operation.correlationId,
+      settledByCallback: true,
+    })
   }
-  return { kind: "ok" as const, opOut }
+  return try denyVerticalConflict(tx, householdId, `concierge.${vertical.replace("-", "_")}.${action}`, vertical, action)
 }
 
 function responseForNonDispatchAdmission(
@@ -800,7 +794,8 @@ const HOME_AGENT_ACTIONS: ReadonlySet<string> = new Set([
   "recordCancelResult",
 ])
 
-export effect function handleConciergeRidesGet(db: EnclaveDbClient, account: string) {
+export effect function handleConciergeRidesGet(env: EnclaveEnv, db: EnclaveDbClient, account: string, deps: EnclaveDependencies) {
+  try reconcileRideBookings(env, db, account, deps)
   return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
     if (caller.actorRole === "FamilyMember" || caller.actorRole === "CareHelper") {
       return try auditedDeny(tx, caller.householdId, "Phi", "concierge.rides.read.role_denied", "AuditEnclaveService", 403, {
@@ -896,7 +891,7 @@ effect function commitRideQuote(
   if (JSON.stringify(fresh) !== snapshotJson) {
     return try denyVerticalConflict(tx, caller.householdId, `concierge.rides.${action}`, "rides", action)
   }
-  provide Layer.provideMerge(ridePlanningLive(fresh), replayRideDispatchLayer({})) {
+  provide Layer.provideMerge(ridePlanningLive(fresh), replayRideDispatchLayer()) {
     const rides = try RidePlanningService
     return effect {
       const next = try rides.quoteRide(resolvedQuote)
@@ -1057,71 +1052,257 @@ effect function handleRidesProviderQuotePost(
   })
 }
 
-effect function handleRidesExternalDispatchPost(
-  body: Extract<ConciergeRidesBody, { readonly action: "bookRide" | "cancelRide" }>,
+type RideTripLeg = { readonly ride: Ride; readonly operation: StoredProviderOperation }
+
+function rideBookingSpec(ride: Ride) {
+  return {
+    vertical: "rides" as const,
+    action: "bookRide",
+    subjectId: ride.id,
+    provider: ride.quote.provider,
+    approvalRevision: 1,
+    amountCents: Math.max(0, ride.quote.fareCents + ride.quote.returnFareCents),
+    quoteRef: ride.quote.quoteRef,
+  }
+}
+
+function isRefusedTrip(trip: { readonly ok: boolean; readonly error?: unknown }): boolean {
+  return !trip.ok && !(trip.error instanceof ProviderBoundaryError && trip.error.uncertain === true)
+}
+
+effect function sendTrips(legs: readonly RideTripLeg[], env: EnclaveEnv, deps: EnclaveDependencies) {
+  uninterruptible {
+    provide verticalProvidersLayer(env, deps) {
+      const provider = try RideDispatchProvider
+      const send = ({ ride, operation }: RideTripLeg) =>
+        captureExternalOutcome(provider.dispatchTrip({
+          provider: ride.quote.provider,
+          pickupTimeMin: Math.max(ride.pickupMin, 1),
+          mobilityClass: ride.mobility,
+          driverNote: ride.driverNote,
+          ...(ride.quote.quoteRef === "" ? {} : { quoteRef: ride.quote.quoteRef }),
+          idempotencyKey: operation.idempotencyKey,
+          correlationId: operation.correlationId,
+        }))
+      const trips: Effect.Success<ReturnType<typeof send>>[] = []
+      for (const leg of legs) {
+        const there = trips[0]
+        if (there !== undefined && isRefusedTrip(there)) {
+          trips.push(there)
+          continue
+        }
+        const trip = try send(leg)
+        if (there?.ok === true && isRefusedTrip(trip)) {
+          const undone = try captureExternalOutcome(
+            provider.cancelTrip(there.value.tripRef, leg.ride.quote.provider, undefined, leg.operation.correlationId),
+          )
+          if (undone.ok) trips[0] = trip
+        }
+        trips.push(trip)
+      }
+      return trips
+    }
+  }
+}
+
+// spec/concierge/fulfillment.md, "Callbacks and polling apply the same status transitions, ignore duplicates and never regress"
+effect function handleRideBookingPost(
+  id: string,
   request: Request,
   env: EnclaveEnv,
   db: EnclaveDbClient,
   account: string,
   deps: EnclaveDependencies,
 ) {
+  const action = "bookRide"
   const admitted = try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const by = rideSender(caller)
     if (by === undefined) {
-      return try denyVerticalRole(tx, caller.householdId, `concierge.rides.${body.action}`, "concierge_rides_denied", body.action)
+      return try denyVerticalRole(tx, caller.householdId, "concierge.rides.bookRide", "concierge_rides_denied", action)
     }
     const current = try loadConciergeVerticalState(tx, caller.householdId, "rides", ridePlanningInitial, decodeRidesState)
-    const ride = current.rides.find((r) => r.id === body.id)
+    const ride = current.rides.find((r) => r.id === id)
     if (ride === undefined) {
-      return { kind: "responded" as const, response: try rejectVerticalTransition(tx, caller.householdId, "rides", body.action) }
+      return { kind: "responded" as const, response: try rejectVerticalTransition(tx, caller.householdId, "rides", action) }
     }
-    const homeId = homeLegNeeded(ride) ? `${body.id}-home` : ""
-    const canRun = body.action === "bookRide" ? canBookRide(current, body.id, homeId, by) : canCancelRide(current, body.id, by)
-    const amountCents = body.action === "bookRide" ? Math.max(0, ride.quote.fareCents + ride.quote.returnFareCents) : 0
-    const quoteRef = body.action === "bookRide" ? ride.quote.quoteRef : (ride.vendorRef || ride.quote.quoteRef)
+    const homeId = homeLegNeeded(ride) ? `${id}-home` : ""
+    const resending = isUnansweredRide(ride) && canCancelRide(current, id, by)
+    const admittedOp = try admitVerticalOperationOrRespond(
+      tx,
+      caller,
+      request,
+      rideBookingSpec(ride),
+      resending || canBookRide(current, id, homeId, by),
+      current,
+      "RideDispatchProvider",
+      { glance: rideGlance(current) },
+    )
+    if (admittedOp.kind === "responded") return admittedOp
+    const event = { type: action, id, homeId }
+    const booked = resending ? current : try sendRideEvent(current, event, by)
+    const home = booked?.rides.find((r) => r.returnOf === id && isUnansweredRide(r))
+    const legs: RideTripLeg[] = [{ ride, operation: admittedOp.operation }]
+    if (home !== undefined) {
+      const { correlationId } = admittedOp.operation
+      const admission = try admitOrDeduplicateOperation(tx, caller, { ...rideBookingSpec(home), correlationId })
+      if (admission.kind === "dispatch") legs.push({ ride: home, operation: admission.operation })
+    }
+    return { kind: "run" as const, by, event, resending, legs, operation: admittedOp.operation, quoteRef: ride.quote.quoteRef }
+  })
+  if (admitted.kind === "responded") return admitted.response
+
+  const trips = try sendTrips(admitted.legs, env, deps)
+
+  const settled = try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const { householdId } = caller
+    const booked: RideTripLeg[] = []
+    for (const [i, leg] of admitted.legs.entries()) {
+      const trip = trips[i]
+      if (trip === undefined) continue
+      const recorded = trip.ok
+        ? try completeOperationAck(tx, householdId, leg.operation.operationId, trip.value.tripRef, { action })
+        : try completeOperationFailure(tx, householdId, leg.operation.operationId, trip.error)
+      booked.push({ ride: leg.ride, operation: recorded?.operation ?? leg.operation })
+    }
+    const [there, home] = booked
+    const operation = there?.operation ?? admitted.operation
+    const fresh = try loadConciergeVerticalState(tx, householdId, "rides", ridePlanningInitial, decodeRidesState)
+    const refused = operation.phase === "OpFailed" && operation.providerRef === ""
+    const sameQuote = fresh.rides.some((r) => r.id === id && r.quote.quoteRef === admitted.quoteRef)
+    const next = refused || admitted.resending ? fresh : sameQuote ? try sendRideEvent(fresh, admitted.event, admitted.by) : undefined
+    if (next === undefined) return { kind: "unwanted" as const, operations: booked.map((leg) => leg.operation) }
+    const auditSeq = refused ? undefined : try persistAndAuditVertical(tx, caller, "rides", "concierge.rides.bookRide", next)
+    for (const leg of booked) try writeBookingOntoRide(tx, householdId, leg.operation)
+    const outward = trips[0]
+    if (refused && outward !== undefined && !outward.ok) {
+      const denied = try denyRideError(tx, householdId, action, outward.error)
+      if (denied !== undefined) return { kind: "responded" as const, response: denied }
+      throw outward.error
+    }
+    const state = try loadConciergeVerticalState(tx, householdId, "rides", ridePlanningInitial, decodeRidesState)
+    const glance = rideGlance(state)
+    const waiting = booked.find((leg) => leg.operation.phase === "OpUncertain")
+    if (waiting !== undefined) {
+      return {
+        kind: "responded" as const,
+        response: responseForUncertainFailure(householdId, "rides", action, state, waiting.operation, false, { glance }),
+      }
+    }
+    const receiptOf = (leg: RideTripLeg): RideDispatchReceipt => ({
+      tripRef: leg.operation.providerRef,
+      provider: leg.ride.quote.provider,
+      pickupTimeMin: Math.max(leg.ride.pickupMin, 1),
+      mobilityClass: leg.ride.mobility,
+    })
+    const result = {
+      ...(there === undefined ? {} : { receipt: receiptOf(there) }),
+      ...(home === undefined || home.operation.providerRef === "" ? {} : { homeReceipt: receiptOf(home) }),
+    }
+    return {
+      kind: "responded" as const,
+      response: verticalOkJson(householdId, "rides", action, state, result, auditSeq, {
+        glance,
+        operation: serializeProviderOperation(operation),
+        correlationId: operation.correlationId,
+      }),
+    }
+  })
+  if (settled.kind === "responded") return settled.response
+
+  const undone: StoredProviderOperation[] = []
+  for (const op of settled.operations) {
+    if (op.providerRef === "") continue
+    const outcome = try captureExternalOutcome(effect {
+      provide verticalProvidersLayer(env, deps) {
+        return try cancelBookedTrip(op)
+      }
+    })
+    if (outcome.ok) undone.push(op)
+  }
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    for (const { operationId, providerRef } of undone) {
+      const op = try loadProviderOperationById(tx, caller.householdId, operationId)
+      if (op === undefined) continue
+      try applyObservedStatus(tx, caller.householdId, op, {
+        observedStatus: "SawCancelled",
+        rawStatus: "cancelled",
+        providerRef,
+        evidenceRef: `cancelled:${providerRef}`,
+        evidence: {},
+        by: "ReconcileWorker",
+      })
+    }
+    return try denyVerticalConflict(tx, caller.householdId, "concierge.rides.bookRide", "rides", action)
+  })
+}
+
+effect function cancelBookedTrip(op: StoredProviderOperation) {
+  const service = op.provider === "LyftConcierge" ? "LyftConcierge" : "UberHealth"
+  return try (try RideDispatchProvider).cancelTrip(op.providerRef, service, `${op.idempotencyKey}-cancel`, op.correlationId)
+}
+
+// spec/concierge/ridePlanning.md, "A ride is cancelled only by a person's tap, never automatically, and cancelling the ride there cancels the ride home"
+effect function handleRideCancelPost(
+  id: string,
+  request: Request,
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  account: string,
+  deps: EnclaveDependencies,
+) {
+  const action = "cancelRide"
+  try reconcileRideBookings(env, db, account, deps)
+  const admitted = try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const by = rideSender(caller)
+    if (by === undefined) {
+      return try denyVerticalRole(tx, caller.householdId, "concierge.rides.cancelRide", "concierge_rides_denied", action)
+    }
+    const current = try loadConciergeVerticalState(tx, caller.householdId, "rides", ridePlanningInitial, decodeRidesState)
+    const ride = current.rides.find((r) => r.id === id)
+    if (ride === undefined) {
+      return { kind: "responded" as const, response: try rejectVerticalTransition(tx, caller.householdId, "rides", action) }
+    }
+    const unbound = (try loadRideBookings(tx, caller.householdId, "open")).filter((op) =>
+      current.rides.some((r) => r.id === op.subjectId && (r.id === id || r.returnOf === id) && r.vendorRef === ""),
+    )
+    if (unbound.some((op) => op.providerRef === "")) {
+      const response = try auditedDeny(tx, caller.householdId, "Phi", "concierge.rides.cancelRide.booking_unanswered", "AuditEnclaveService", 409, {
+        error: "concierge_ride_still_being_checked",
+        vertical: "rides",
+        action,
+      })
+      return { kind: "responded" as const, response }
+    }
     const admittedOp = try admitVerticalOperationOrRespond(
       tx,
       caller,
       request,
       {
         vertical: "rides",
-        action: body.action,
-        subjectId: body.id,
+        action,
+        subjectId: id,
         provider: ride.quote.provider,
         approvalRevision: 1,
-        amountCents,
-        quoteRef,
+        amountCents: 0,
+        quoteRef: ride.vendorRef || ride.quote.quoteRef,
       },
-      canRun,
+      canCancelRide(current, id, by),
       current,
       "RideDispatchProvider",
       { glance: rideGlance(current) },
     )
     if (admittedOp.kind === "responded") return admittedOp
-    return makeAdmittedRun(caller, by, current, admittedOp.operation)
+    return { ...makeAdmittedRun(caller, by, current, admittedOp.operation), unbound }
   })
   if (admitted.kind === "responded") return admitted.response
 
   const externalOutcome = try captureExternalOutcome(effect {
     provide Layer.provideMerge(ridePlanningLive(admitted.current), verticalProvidersLayer(env, deps)) {
       const rides = try RidePlanningService
-      if (body.action === "bookRide") {
-        const booked = try rides.bookRide(body.id, admitted.by, admitted.dispatchOpts)
-        const dispatchReceipts: readonly RideDispatchReceipt[] =
-          booked.homeReceipt === undefined ? [booked.receipt] : [booked.receipt, booked.homeReceipt]
-        return {
-          providerRef: booked.receipt.tripRef,
-          replayLayer: replayRideDispatchLayer({ dispatch: dispatchReceipts }),
-          result: { receipt: booked.receipt, ...(booked.homeReceipt === undefined ? {} : { homeReceipt: booked.homeReceipt }) },
-        }
-      }
-      const cancelled = try rides.cancelRide(body.id, admitted.by, admitted.dispatchOpts)
-      const primaryRef = cancelled.cancelled[0]?.tripRef ?? admitted.operation.quoteRef
-      return {
-        providerRef: primaryRef === "" ? `cancel-${body.id}` : primaryRef,
-        replayLayer: replayRideDispatchLayer({ cancel: cancelled.cancelled }),
-        result: { cancelled: cancelled.cancelled },
-      }
+      const { cancelled } = try rides.cancelRide(id, admitted.by, admitted.dispatchOpts)
+      const all = [...cancelled]
+      for (const op of admitted.unbound) all.push(try cancelBookedTrip(op))
+      return all
     }
   })
 
@@ -1132,49 +1313,28 @@ effect function handleRidesExternalDispatchPost(
         tx,
         caller.householdId,
         "rides",
-        body.action,
+        action,
         admitted.operation.operationId,
         fresh,
         externalOutcome.error,
         { glance: rideGlance(fresh) },
       )
       if (uncertainResp !== undefined) return uncertainResp
-      const denied = try denyRideError(tx, caller.householdId, body.action, externalOutcome.error)
+      const denied = try denyRideError(tx, caller.householdId, action, externalOutcome.error)
       if (denied !== undefined) return denied
       throw externalOutcome.error
     }
-    const ackCheck = try settleAckAndCheckSnapshot(
-      tx,
-      caller.householdId,
-      "rides",
-      body.action,
-      admitted.operation,
-      externalOutcome.value.providerRef,
-      { action: body.action },
-      fresh,
-      admitted.snapshotJson,
-      externalOutcome.value.result,
-      { glance: rideGlance(fresh) },
-    )
-    if (ackCheck.kind === "responded") return ackCheck.response
-    provide Layer.provideMerge(ridePlanningLive(fresh), externalOutcome.value.replayLayer) {
-      const rides = try RidePlanningService
-      return effect {
-        const next = body.action === "bookRide"
-          ? (try rides.bookRide(body.id, admitted.by, admitted.dispatchOpts)).state
-          : (try rides.cancelRide(body.id, admitted.by, admitted.dispatchOpts)).state
-        const auditSeq = try persistAndAuditVertical(tx, caller, "rides", `concierge.rides.${body.action}`, next)
-        return verticalOkJson(caller.householdId, "rides", body.action, next, externalOutcome.value.result, auditSeq, {
-          glance: rideGlance(next),
-          operation: ackCheck.opOut,
-          correlationId: admitted.operation.correlationId,
-        })
-      } catch effect (err) => {
-        const denied = try denyRideError(tx, caller.householdId, body.action, err)
-        if (denied !== undefined) return denied
-        throw err
-      }
-    }
+    const cancelled = externalOutcome.value
+    const ref = (cancelled[0]?.tripRef ?? admitted.operation.quoteRef) || `cancel-${id}`
+    const acked = try completeOperationAck(tx, caller.householdId, admitted.operation.operationId, ref, { action })
+    const next = try sendRideEvent(fresh, { type: action, id }, admitted.by)
+    if (next === undefined) return try denyVerticalConflict(tx, caller.householdId, "concierge.rides.cancelRide", "rides", action)
+    const auditSeq = try persistAndAuditVertical(tx, caller, "rides", "concierge.rides.cancelRide", next)
+    return verticalOkJson(caller.householdId, "rides", action, next, { cancelled }, auditSeq, {
+      glance: rideGlance(next),
+      operation: serializeProviderOperation(acked?.operation ?? admitted.operation),
+      correlationId: admitted.operation.correlationId,
+    })
   })
 }
 
@@ -1212,9 +1372,8 @@ export effect function handleConciergeRidesPost(
     return try handleRidesProviderQuotePost(body, request, trustedSystem, env, db, account, deps)
   }
 
-  if (body.action === "bookRide" || body.action === "cancelRide") {
-    return try handleRidesExternalDispatchPost(body, request, env, db, account, deps)
-  }
+  if (body.action === "bookRide") return try handleRideBookingPost(body.id, request, env, db, account, deps)
+  if (body.action === "cancelRide") return try handleRideCancelPost(body.id, request, env, db, account, deps)
 
   const committed = try withHouseholdTransaction(db, account, (caller, tx) => effect {
     if (RIDE_WEBHOOK_ACTIONS.has(body.action) && !trustedSystem) {
@@ -1230,7 +1389,7 @@ export effect function handleConciergeRidesPost(
       return try denyVerticalRole(tx, caller.householdId, `concierge.rides.${body.action}`, "concierge_rides_denied", body.action)
     }
     const current = try loadConciergeVerticalState(tx, caller.householdId, "rides", ridePlanningInitial, decodeRidesState)
-    provide Layer.provideMerge(ridePlanningLive(current), replayRideDispatchLayer({})) {
+    provide Layer.provideMerge(ridePlanningLive(current), replayRideDispatchLayer()) {
       const rides = try RidePlanningService
       return effect {
         const actor = by ?? rideSender({ ...caller, actorRole: "ConciergeAgent" })
@@ -1451,20 +1610,15 @@ effect function handleGroceryCartSubmitPost(
       if (denied !== undefined) return denied
       throw externalOutcome.error
     }
-    const ackCheck = try settleAckAndCheckSnapshot(
-      tx,
-      caller.householdId,
-      "grocery",
-      "submitGroceryCart",
-      admitted.operation,
-      externalOutcome.value.orderRef,
-      { channel: externalOutcome.value.channel },
-      fresh,
-      admitted.snapshotJson,
-      { receipt: externalOutcome.value },
-      { glance: deliveryGlance(fresh) },
-    )
-    if (ackCheck.kind === "responded") return ackCheck.response
+    const acked = try completeOperationAck(tx, caller.householdId, admitted.operation.operationId, externalOutcome.value.orderRef, {
+      channel: externalOutcome.value.channel,
+    })
+    const denyMoved = () =>
+      denyMovedOrShowSettled(tx, caller.householdId, "grocery", "submitGroceryCart", acked, fresh, { receipt: externalOutcome.value }, {
+        glance: deliveryGlance(fresh),
+      })
+    const orderIn = (state: typeof fresh) => JSON.stringify(state.orders.find((o) => o.id === body.id))
+    if (orderIn(fresh) !== orderIn(admitted.current)) return try denyMoved()
     const replayDeps = Layer.mergeAll(replayGroceryMerchantLayer(externalOutcome.value), platformLive())
     provide Layer.provideMerge(groceryLive(fresh), replayDeps) {
       const grocery = try GroceryService
@@ -1473,10 +1627,11 @@ effect function handleGroceryCartSubmitPost(
         const auditSeq = try persistAndAuditVertical(tx, caller, "grocery", "concierge.grocery.submitGroceryCart", submitted.state)
         return verticalOkJson(caller.householdId, "grocery", "submitGroceryCart", submitted.state, { receipt: submitted.receipt }, auditSeq, {
           glance: deliveryGlance(submitted.state),
-          operation: ackCheck.opOut,
+          operation: serializeProviderOperation(acked?.operation ?? admitted.operation),
           correlationId: admitted.operation.correlationId,
         })
       } catch effect (err) => {
+        if (err instanceof GroceryRejected) return try denyMoved()
         const denied = try denyGroceryBoundaryOrCommon(tx, caller.householdId, "submitGroceryCart", err)
         if (denied !== undefined) return denied
         throw err
@@ -2181,19 +2336,12 @@ effect function handleBillPayDispatchPost(
       if (denied !== undefined) return denied
       throw externalOutcome.error
     }
-    const ackCheck = try settleAckAndCheckSnapshot(
-      tx,
-      caller.householdId,
-      "bill-pay",
-      "dispatchPayment",
-      admitted.operation,
-      externalOutcome.value.paymentRef,
-      { rail: externalOutcome.value.rail },
-      fresh,
-      admitted.snapshotJson,
-      { receipt: externalOutcome.value },
-    )
-    if (ackCheck.kind === "responded") return ackCheck.response
+    const acked = try completeOperationAck(tx, caller.householdId, admitted.operation.operationId, externalOutcome.value.paymentRef, {
+      rail: externalOutcome.value.rail,
+    })
+    const denyMoved = () =>
+      denyMovedOrShowSettled(tx, caller.householdId, "bill-pay", "dispatchPayment", acked, fresh, { receipt: externalOutcome.value })
+    if (JSON.stringify(fresh.serverRecord) !== JSON.stringify(admitted.current.serverRecord)) return try denyMoved()
     const auditSink = createAuditPersistenceSink()
     const replayLayer = externalOutcome.value.rail === "OnlinePortal"
       ? replayBillPayLayer({ portal: externalOutcome.value })
@@ -2212,13 +2360,14 @@ effect function handleBillPayDispatchPost(
           { receipt: dispatched.receipt, out: dispatched.step.out },
           auditSink.lastAuditSeq,
           {
-            operation: ackCheck.opOut,
+            operation: serializeProviderOperation(acked?.operation ?? admitted.operation),
             correlationId: admitted.operation.correlationId,
           },
         )
       } catch effect (err) => {
         const failure = auditSink.dbFailure
         if (failure !== undefined) throw failure
+        if (err instanceof BillPayRejected) return try denyMoved()
         const denied = try denyBillPayBoundaryOrCommon(tx, caller.householdId, "dispatchPayment", err)
         if (denied !== undefined) return denied
         throw err

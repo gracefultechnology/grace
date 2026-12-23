@@ -769,8 +769,12 @@ function resolveSessionToken(source: EnclaveSessionTokenSource | undefined): Sec
   return source
 }
 
+// spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"
+const RIDE_UNANSWERED = "The ride service hasn't answered yet. Check again in a minute."
+
 function formatEnclaveRejection(status: number, errorCode?: string, detailReason?: string): string {
   if (errorCode === "reminders_conflict") return "The reminders changed on another device. Check the latest list and try again."
+  if (errorCode === "concierge_ride_still_being_checked") return RIDE_UNANSWERED
   if (errorCode === "reminder_not_found") return "That reminder has been removed."
   if (status === 410 || errorCode === "expired" || detailReason === "invite_expired") {
     return "This invite has expired. Ask for a new invite from her tablet."
@@ -1289,7 +1293,11 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
           return try readStationsRecord(endpoint, response.status, try readJson(endpoint, response, "stations"))
         },
         effect syncRide(payload: EnclaveRideActionPayload) {
-          try postJson(ROUTE_PATHS.rides, payload)
+          const endpoint = ROUTE_PATHS.rides
+          const response = try postJson(endpoint, payload)
+          if (asRecord(try readJson(endpoint, response, "ride")).pending === true) {
+            throw new EnclaveRequestError({ endpoint, status: response.status, reason: RIDE_UNANSWERED })
+          }
         },
         effect syncDelivery(payload: EnclaveGroceryActionPayload) {
           try postJson(ROUTE_PATHS.grocery, payload)

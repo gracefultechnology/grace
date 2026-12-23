@@ -2459,6 +2459,25 @@ export effect function loadProviderOperations(
   return items
 }
 
+// spec/concierge/fulfillment.md, "Dispatch sends the stable key once per attempt, and an uncertain attempt is never resent blind"
+export effect function loadRideBookings(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  which: "open" | "unanswered",
+): readonly StoredProviderOperation[]!EnclaveDbError {
+  const phases = which === "open"
+    ? "phase IN ('OpDispatching', 'OpUncertain', 'OpAccepted', 'OpConfirmed')"
+    : "(phase = 'OpUncertain' OR (phase = 'OpDispatching' AND updated_at < NOW() - INTERVAL '2 minutes'))"
+  const rows = (try dbQuery(
+    db,
+    `${PROVIDER_OP_SELECT} WHERE household_id = $1 AND vertical = 'rides' AND action = 'bookRide' AND ${phases} ORDER BY created_at, operation_id`,
+    [householdId],
+  )).rows
+  const items: StoredProviderOperation[] = []
+  for (const row of rows) items.push(try decodeProviderOperationRow(row))
+  return items
+}
+
 export interface InsertProviderOperationInput extends ProviderOperationRecordFields {
   readonly lastError?: string
 }

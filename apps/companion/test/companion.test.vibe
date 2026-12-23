@@ -104,6 +104,7 @@ interface EnclaveFixture {
   removedDeviceId?: string
   healthHousehold?: string
   websiteBill?: unknown
+  rideReply?: unknown
   status: number
   unreadable?: readonly string[]
   notifications?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>> }
@@ -260,6 +261,7 @@ function respondingEnclave(fixture: EnclaveFixture, rawSessionToken = "eliza_ses
             area: "pairing", revision: 2, data: { action: "removeThisPhone" },
           }
         }
+        if (req.url.endsWith("/concierge/rides") && fixture.rideReply) payload = fixture.rideReply
         if (req.url.endsWith("/concierge/bill-pay") && fixture.websiteBill) payload = fixture.websiteBill
         if (req.url.endsWith("/companion/calendar") || req.url.endsWith("/companion/notifications")) {
           const area = req.url.endsWith("/companion/calendar") ? "calendar" : "notifications"
@@ -1305,6 +1307,20 @@ it.effect(
           testSender("RideOrchestrator"),
         )
         try rides.send({ type: "askCaregiverToBook", id: rideId }, testSender("SeniorOwner"))
+        const unanswered: unknown[] = []
+        for (const body of [
+          { pending: true, deduplicated: true },
+          { status: "uncertain_pending", pending: true, reconciliationRequired: true },
+        ]) {
+          fixture.rideReply = body
+          unanswered.push(try refusal(shell.approveRide(rideId)))
+        }
+        fixture.rideReply = undefined
+        const whileUnanswered = (try rides.get()).rides.find((item) => item.id === rideId)?.phase
+        try Effect.try(() => {
+          const waiting = "The ride service hasn't answered yet. Check again in a minute."
+          assert.deepStrictEqual([unanswered, whileUnanswered], [[waiting, waiting], "AwaitingCoSign"])
+        })
         try shell.approveRide(rideId)
         try rides.send({ type: "acceptRequest", id: rideId, vendorRef: "uh-88213" }, testSender("DriverWebhook"))
         const afterRideBook = try rides.get()
