@@ -271,7 +271,10 @@ A reply that only repeats words of the
 question or of a chip, such as "open Chase" to "Shall I open the internet and
 go to Chase?", or mixes yes and no, is unclear: Grace asks once more and keeps
 the chips (as for unusable speech), and never acts on it (PRD: a low-confidence
-yes asks again). Words that interrupt Grace while she is still saying her
+yes asks again). A reply with other words in it, such as "How much was my Chase
+bill last month?", is a new request. So is a report that she needs help now,
+such as "I need help", even when every word of it is in Grace's question.
+Words that interrupt Grace while she is still saying her
 question, or that began before the question was there, are never an answer and
 never unclear, whatever they are: she may not have heard the question or its
 chips yet, so they are a new request, and Grace is told she was interrupted. That is

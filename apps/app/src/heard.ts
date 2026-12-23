@@ -165,7 +165,7 @@ function saysMoreThanNo(heard: string, at: number, question: string, answers: st
   //@ decreases heard.length - at
   if (at >= heard.length) return false;
   const end = wordEnd(heard, at);
-  const here = startsWord(heard, at) && !isPoliteNo(heard, at, end) && !hasWord(question, heard, at, end) && !anyAnswerHas(answers, 0, heard, at, end);
+  const here = startsWord(heard, at) && !isPoliteNo(heard, at, end) && !isYes(heard, at, end) && !hasWord(question, heard, at, end) && !anyAnswerHas(answers, 0, heard, at, end);
   return here || saysMoreThanNo(heard, at + 1, question, answers);
 }
 
@@ -235,7 +235,8 @@ export function spokenAnswer(heard: string, question: string, answers: string[])
   if (answers.length === 0) return { kind: "Request", index: -1 };
   const named = onlyMatch(heard, answers, 2, 0, -1);
   if (0 <= named && named < answers.length && says(heard, answers[named])) return { kind: "Answer", index: named };
-  const yes = anyWord(heard, 0, 0) || agrees(heard);
+  const right = agrees(heard);
+  const yes = anyWord(heard, 0, 0) || right;
   const no = anyWord(heard, 0, 1);
   const more = saysMoreThanNo(heard, 0, question, answers);
   if (no && !yes && more) return { kind: "Request", index: -1 };
@@ -243,7 +244,8 @@ export function spokenAnswer(heard: string, question: string, answers: string[])
     const chosen = onlyMatch(heard, answers, yes ? 0 : 1, 0, -1);
     if (0 <= chosen && chosen < answers.length) return { kind: "Answer", index: chosen };
   }
-  const notRight = saysRight(heard) && anyWord(heard, 0, 2) && !more;
-  if (named === -2 || yes || no || notRight || sharesContent(heard, 0, question) || aboutAnswers(heard, answers, 0)) return { kind: "Unclear", index: -1 };
+  const notRight = saysRight(heard) && anyWord(heard, 0, 2);
+  const repeats = yes || no || notRight || sharesContent(heard, 0, question) || aboutAnswers(heard, answers, 0);
+  if (named === -2 || (yes && no) || (repeats && (right || !more))) return { kind: "Unclear", index: -1 };
   return { kind: "Request", index: -1 };
 }

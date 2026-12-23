@@ -8,6 +8,8 @@ import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
 import { application } from "../src/app.vibe";
 import { Conversation } from "../src/conversation.vibe";
+import { alertOf } from "@repo/shared";
+import { CarePlatform } from "../src/carePlatform.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
 import { SpeechActions } from "../src/graceSpeech.vibe";
 import { fixtureRelay, relayQueueFrames, speechMarks, speechUplink, spokenTurn } from "./speechRelay.ts";
@@ -270,6 +272,23 @@ it.each([
   await respond("All right.", false);
   await Effect.runPromise(Effect.sleep(unfinishedWaitMs + 200));
   expect([said(), asks.length, conversation().interrupted, conversation().draft]).toEqual([["Call Anna", "Shall I call Anna?", "Not now", "All right."], 2, [], ""]);
+});
+
+// spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"; spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"
+it.each([
+  { ask: "Shall I call Susan?", chips: ["Yes, call Susan", "Not now"], cry: "I fell and I can't get up. Call Susan" },
+  { ask: "Do you need help with your email?", chips: ["Yes, help me", "Not now"], cry: "I need help" },
+])("“$cry”, said while Grace waits for an answer, is answered at once and Susan is told", async ({ ask, chips, cry }) => {
+  const { relay, asks, runtime, talk, speak, said, send, state, conversation } = await talking();
+  await send({ type: "changePreferences", settings: { ...state().preferences.session, voiceOutput: false } }, "Person");
+  relay.turns = spokenTurn("Read my email");
+  await talk();
+  await soon(() => { speak(1); return asks.length; }).toBe(1);
+  await send({ type: "interact", input: { tag: "Respond", token: conversation().generation, text: ask, isQuestion: true, answers: chips, audible: false } }, "Host");
+  relay.turns = spokenTurn(cry);
+  await soon(() => { speak(1); return said().slice(2); }).toEqual([cry, expect.stringMatching(/use your phone now\. I'm letting Susan know\./)]);
+  const { circle } = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+  expect([alertOf(circle, "HelpAsked").tag, asks.length]).toEqual(["AlertSent", 1]);
 });
 
 // spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"
