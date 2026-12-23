@@ -305,28 +305,20 @@ function InviteCareCircleSection({ knownIds, invite }: { knownIds: readonly stri
 function SpendingLimitsSection({ helperName }: { helperName: string }) {
   const care = useCarePlatform();
   const { run } = useCarePlatformActions();
-  const [ridesLimitDraft, setRidesLimitDraft] = useState<string | null>(null);
   const [deliveryLimitDraft, setDeliveryLimitDraft] = useState<string | null>(null);
   const [servicesLimitDraft, setServicesLimitDraft] = useState<string | null>(null);
   const [askEveryTimeDraft, setAskEveryTimeDraft] = useState<boolean | null>(null);
-  const ridesDollars = ridesLimitDraft ?? dollarsOf(care.rides.fareCapCents);
+  const [refusal, setRefusal] = useState<string | null>(null);
   const deliveryDollars = deliveryLimitDraft ?? dollarsOf(care.deliveries.spendCapCents);
   const servicesDollars = servicesLimitDraft ?? dollarsOf(care.services.serviceCapCents);
-  const askEveryTime = askEveryTimeDraft ?? (care.rides.askEveryTime && care.deliveries.askEveryTime && care.services.askEveryTime);
+  const askEveryTime = askEveryTimeDraft ?? (care.deliveries.askEveryTime && care.services.askEveryTime);
   return (
     <section aria-label="Spending limits" className="flex flex-col gap-3">
       <PageHeading level="section">Spending limits</PageHeading>
+      {refusal ? <Alert variant="caution">{refusal}</Alert> : null}
       <Panel className="flex flex-col gap-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="rides-limit-input" className="text-body font-bold text-foreground">Rides ($)</label>
-            <Input
-              id="rides-limit-input"
-              inputMode="numeric"
-              value={ridesDollars}
-              onChange={(event) => setRidesLimitDraft(event.currentTarget.value)}
-            />
-          </div>
+        <PageText>Rides: ${dollarsOf(care.rides.fareCapCents)}. Only {helperName} can change this, in the Grace Companion app.</PageText>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="flex flex-col gap-1.5">
             <label htmlFor="delivery-limit-input" className="text-body font-bold text-foreground">Delivery ($)</label>
             <Input
@@ -348,7 +340,7 @@ function SpendingLimitsSection({ helperName }: { helperName: string }) {
         </div>
         <SettingsSwitchRow
           title="Ask before every purchase"
-          subtitle={`Check with ${helperName} before booking rides, deliveries, or services.`}
+          subtitle={`Check with ${helperName} before ordering deliveries or booking services.`}
           checked={askEveryTime}
           onCheckedChange={setAskEveryTimeDraft}
         />
@@ -358,15 +350,16 @@ function SpendingLimitsSection({ helperName }: { helperName: string }) {
             size="pill"
             onClick={() => {
               void run((service) => service.updateSpendingLimits({
-                ridesCents: parseDollarsToCents(ridesDollars, care.rides.fareCapCents),
                 deliveryCents: parseDollarsToCents(deliveryDollars, care.deliveries.spendCapCents),
                 servicesCents: parseDollarsToCents(servicesDollars, care.services.serviceCapCents),
                 askEveryTime,
-              }));
-              setRidesLimitDraft(null);
-              setDeliveryLimitDraft(null);
-              setServicesLimitDraft(null);
-              setAskEveryTimeDraft(null);
+              })).then(({ lastNotice }) => {
+                setRefusal(lastNotice);
+                if (lastNotice !== null) return;
+                setDeliveryLimitDraft(null);
+                setServicesLimitDraft(null);
+                setAskEveryTimeDraft(null);
+              });
             }}
           >
             Save spending limits

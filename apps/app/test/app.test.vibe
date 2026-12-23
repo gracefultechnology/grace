@@ -1342,6 +1342,36 @@ it.live('Someone removed, or no longer allowed to see the screen, loses it for t
   }, Effect.promise(() => server.close()))
 })
 
+it.live('Spending limits change only once the household has them, a refused save says so, and the ride limit stays Susan’s to set (spec/concierge/groceryAndErrands.md, "Story: Set up stores and the spending limit"; spec/concierge/homeServices.md, "Story: Margaret sets up Services")', () => effect {
+  let refused = "configureGroceryPolicy"
+  const server = try tryPromise(() => startLoopbackEnclave((entry) =>
+    refused !== "" && entry.body.includes(refused) ? { status: 503, payload: { error: "enclave_unavailable" } } : undefined))
+  const enclave = createEnclaveClient(server.origin, "test-enclave-token")
+  try Effect.ensuring(effect {
+    provide Layer.provide(carePlatform(undefined, { enclave, pollIntervalMs: 0 }), workspacesMachine()) {
+      const care = try CarePlatform
+      const limits = ({ rides, deliveries, services, lastNotice }: CarePlatformSnapshot) => ({
+        rides: rides.fareCapCents, deliveries: deliveries.spendCapCents, services: services.serviceCapCents, asks: [deliveries.askEveryTime, services.askEveryTime], notice: lastNotice,
+      })
+      const before = limits(try care.snapshot())
+      const wanted = { deliveryCents: 7000, servicesCents: 9000, askEveryTime: !before.asks[0] }
+      const neither = limits(try care.updateSpendingLimits(wanted))
+      refused = "setServiceCap"
+      const deliveriesOnly = limits(try care.updateSpendingLimits(wanted))
+      refused = ""
+      const both = limits(try care.updateSpendingLimits(wanted))
+      const notice = "Couldn’t update spending limits"
+      const deliveriesSaved = { ...before, deliveries: 7000, asks: [wanted.askEveryTime, before.asks[1]], notice }
+      try Effect.try(() => assert.deepStrictEqual({ neither, deliveriesOnly, both, told: server.requests.filter((r) => r.method === "POST" && r.url.startsWith("/api/product/enclave/concierge/")).map((r) => r.url.split("/").at(-1)) }, {
+        neither: { ...before, notice },
+        deliveriesOnly: deliveriesSaved,
+        both: { ...deliveriesSaved, services: 9000, asks: [wanted.askEveryTime, wanted.askEveryTime], notice: null },
+        told: ["grocery", "grocery", "home-services", "grocery", "home-services"],
+      }))
+    }
+  }, Effect.promise(() => server.close()))
+})
+
 // spec/concierge/ridePlanning.md, "Story: Ride day"; spec/concierge/ridePlanning.md, "The tablet follows the household's record of her rides, and never takes back a request still waiting for its answer"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"
 it.effect('Ride day: the car outside, her medicines and her Services limit reach the tablet by themselves, a list that failed to load says so until it loads, and an older look never undoes what she just did', () => effect {
   const booked = {

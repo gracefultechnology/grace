@@ -178,7 +178,6 @@ export service CarePlatform {
   dismissCircleInvite(): CarePlatformSnapshot!!
   revokeCircleMember(memberId: string): CarePlatformSnapshot!!
   updateSpendingLimits(req: {
-    readonly ridesCents: number
     readonly deliveryCents: number
     readonly servicesCents: number
     readonly askEveryTime: boolean

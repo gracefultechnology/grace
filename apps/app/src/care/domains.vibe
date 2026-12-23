@@ -607,30 +607,20 @@ export function conciergeHandlers(
   recordSyncDegraded?: (area: string, degraded: boolean) => void!!,
 ) {
   return {
+    // spec/concierge/groceryAndErrands.md, "Story: Set up stores and the spending limit"; spec/concierge/homeServices.md, "Story: Margaret sets up Services"
     updateSpendingLimits: (req: {
-      readonly ridesCents: number
       readonly deliveryCents: number
       readonly servicesCents: number
       readonly askEveryTime: boolean
     }) => run(effect () => {
-      const currentRides = try rides.state()
-      const currentDeliveries = try grocery.state()
-      const riderPhone = currentRides.riderPhone === "NoRiderPhone" ? "MobilePhone" : currentRides.riderPhone
-      try rides.configureRides(req.ridesCents, req.askEveryTime, currentRides.mobility, riderPhone, conciergeSentBy("PrimaryCaregiver"))
-      try grocery.configureGroceryPolicy({
-        spendCapCents: req.deliveryCents,
-        askEveryTime: req.askEveryTime,
-        policy: currentDeliveries.substitution,
-        by: conciergeSentBy("PrimaryCaregiver"),
-      })
-      try homeServices.setServiceCap(req.servicesCents, req.askEveryTime, conciergeSentBy("PrimaryCaregiver"))
+      const policy = (try grocery.state()).substitution
+      const by = conciergeSentBy("SeniorOwner")
+      if (enclave.configured) try enclave.postConcierge("grocery", { action: "configureGroceryPolicy", spendCapCents: req.deliveryCents, askEveryTime: req.askEveryTime, policy })
+      try grocery.configureGroceryPolicy({ spendCapCents: req.deliveryCents, askEveryTime: req.askEveryTime, policy, by })
+      if (enclave.configured) try enclave.postConcierge("home-services", { action: "setServiceCap", serviceCapCents: req.servicesCents, askEveryTime: req.askEveryTime })
+      try homeServices.setServiceCap(req.servicesCents, req.askEveryTime, by)
       const householdId = (try Ref.get(householdIdRef)) || "tablet"
       auditLog.append({ householdId, category: "Auth", resultKind: "AllowAudit", actionCode: "spending_limits.updated", by: sharedSentBy("AuditSenior") }) catch () => undefined
-      if (enclave.configured) {
-        enclave.postConcierge("rides", { action: "configureRides", fareCapCents: req.ridesCents, askEveryTime: req.askEveryTime, mobility: currentRides.mobility, riderPhone }) catch () => undefined
-        enclave.postConcierge("grocery", { action: "configureGroceryPolicy", spendCapCents: req.deliveryCents, askEveryTime: req.askEveryTime, policy: currentDeliveries.substitution }) catch () => undefined
-        enclave.postConcierge("home-services", { action: "setServiceCap", serviceCapCents: req.servicesCents, askEveryTime: req.askEveryTime }) catch () => undefined
-      }
     }, "Couldn’t update spending limits"),
     ...rideHandlers({ rides, rideDraftRef, householdIdRef, enclave, dispatchContext, run, recordSyncDegraded }),
     ...groceryHandlers(grocery, enclave, run),

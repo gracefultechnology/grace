@@ -795,7 +795,7 @@ async function expectShortcut(name: string) {
 it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen control while exposing tablet parity settings", async () => {
   let refuseInvite = true;
   let refuseChange = true;
-  const enclave = fakeEnclave(({ body }) => (refuseInvite && body.includes('"inviteMember"')) || (refuseChange && body.includes('"setScreenView"')) ? 503 : 200);
+  const enclave = fakeEnclave(({ body }) => (refuseInvite && body.includes('"inviteMember"')) || (refuseChange && (body.includes('"setScreenView"') || body.includes('"setServiceCap"'))) ? 503 : 200);
   await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 2", exact: true })));
@@ -825,7 +825,21 @@ it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen co
   await act(() => userEvent.click(susanSees));
   await expect.element(page.getByText("Couldn’t update who can see your screen")).toBeVisible();
   await expect.element(susanSees).toBeChecked();
+
+  // spec/concierge/ridePlanning.md, "Story: Susan sets up rides"
+  const limits = page.getByRole("region", { name: "Spending limits" });
+  await expect.element(limits.getByText("Rides: $50. Only Susan can change this, in the Grace Companion app.")).toBeVisible();
+  expect(limits.getByRole("textbox").all()).toHaveLength(2);
+  await act(() => userEvent.fill(limits.getByLabelText("Home services ($)"), "90"));
+  await act(() => userEvent.click(limits.getByRole("button", { name: "Save spending limits" })));
+  await expect.element(limits.getByText("Couldn’t update spending limits")).toBeVisible();
+  await expect.element(limits.getByLabelText("Home services ($)")).toHaveValue("90");
+
   refuseChange = false;
+  await act(() => userEvent.click(limits.getByRole("button", { name: "Save spending limits" })));
+  await expect.element(limits.getByText("Couldn’t update spending limits")).not.toBeInTheDocument();
+  await expect.element(limits.getByLabelText("Home services ($)")).toHaveValue("90");
+
   await act(() => userEvent.click(susanSees));
   await expect.element(susanSees).not.toBeChecked();
   expect(page.getByText("Couldn’t update who can see your screen").query()).toBeNull();
