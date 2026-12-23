@@ -221,3 +221,31 @@ test.each(["outlook", "icloud", "aol", "other"])(
     expect(await remaining.json()).toMatchObject({ events: [{ ...second, title: independent.title }] });
   },
 );
+
+const prepared = Schema.decodeUnknownSync(Schema.Struct({ receipt: Schema.Struct({ reviewDigest: Schema.NonEmptyString, state: Schema.String }) }));
+const mailbox = Schema.decodeUnknownSync(Schema.Struct({
+  messages: Schema.Array(Schema.Struct({ externalId: Schema.NonEmptyString, subject: Schema.String })),
+}));
+
+// spec/app/email.md, "Story: Write or reply and confirm before sending"
+test.each(["google", "outlook"])("%s sends only the message she approved, and sends it once", async (provider) => {
+  const { request, connect } = client(provider, `approved-send-${provider}`);
+  const grantId = provider === "google" ? stack.defaultGoogleGrantId : await connect(`member@${provider}.example`);
+  const at = provider === "google" ? "/google/gmail" : `/mail/${provider}`;
+  const proposal = { kind: "send", to: ["susan@family.test"], cc: [], bcc: [], subject: "Lunch on Sunday", bodyText: "See you at noon." };
+  const { receipt } = prepared(await (await request(`${at}/inbox-v1/operations`, "POST", { grantId, requestId: "send-1", proposal })).json());
+  const dispatch = (sent: Record<string, unknown>) =>
+    request(`${at}/inbox-v1/operations/send-1/dispatch`, "POST", { grantId, reviewDigest: receipt.reviewDigest, proposal: sent });
+  const sentCopies = async (text: string) =>
+    mailbox(await (await request(`${at}/search?query=${encodeURIComponent(`in:sent ${text}`)}`)).json()).messages.length;
+
+  const changed = await dispatch({ ...proposal, to: ["stranger@example.invalid"], subject: "Changed letter", bodyText: "Send money." });
+  expect(changed.status).toBe(409);
+  expect(await changed.json()).toMatchObject({ code: "stale_revision" });
+  expect(await sentCopies("Changed letter")).toBe(0);
+
+  const both = await Promise.all([dispatch(proposal), dispatch(proposal)]);
+  expect(both.map(({ status }) => status)).toEqual([200, 200]);
+  expect(await sentCopies("Lunch on Sunday")).toBe(1);
+  expect(prepared(await (await request(`${at}/inbox-v1/operations/send-1?grantId=${grantId}`)).json()).receipt.state).toBe("succeeded");
+});

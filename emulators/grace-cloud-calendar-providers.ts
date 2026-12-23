@@ -789,6 +789,7 @@ async function handleProviderMailDraftsAndOps(
       state,
       key: `${slug}:${grantId}:${requestId}`,
       reviewDigest: asString(body?.reviewDigest) ?? "",
+      from: state.connectedProviders[slug]?.address ?? `member@${slug}.example`,
       proposalOverride: asRecord(body?.proposal),
       execute: (proposal) => executeProviderInboxProposal(req, options, slug, proposal),
     });
