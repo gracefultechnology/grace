@@ -1115,7 +1115,7 @@ it("Grace opens a company's website on her yes, as the prototype shows", async (
   await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("Go to my club’s page."));
   await tap(ui.getByRole("button", { name: "Send", exact: true }));
   await expect.element(ui.getByText("What’s the address of the website you want to open?")).toBeVisible();
-  expect(ui.getByRole("button", { name: /club-pages\.com/ }).query()).toBeNull();
+  expect(ui.getByRole("button", { name: "club-pages.com" }).query()).toBeNull();
   expect(opened()).toEqual(before);
 
   await tap(ui.getByRole("button", { name: "Close Grace", exact: true }));

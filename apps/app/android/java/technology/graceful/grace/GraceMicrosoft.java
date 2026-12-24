@@ -19,6 +19,7 @@ final class GraceMicrosoft {
  static final String GRAPH = "https://graph.microsoft.com/v1.0/";
  static final String SCOPES = "openid email profile offline_access User.Read Mail.ReadWrite Mail.Send Calendars.ReadWrite Contacts.Read";
  static final int UPLOAD_ABOVE = 3 * 1024 * 1024 - 64 * 1024;
+ private static final SecureRandom RANDOM = new SecureRandom();
  private static final String ID = "[A-Za-z0-9_=-]{1,512}";
  private static final String FOLDER = "(?:inbox|sentitems|drafts|deleteditems)";
  private static final Pattern CLIENT = Pattern.compile("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}");
@@ -148,7 +149,7 @@ final class GraceMicrosoft {
 
  private static String random(int bytes) {
   var value = new byte[bytes];
-  new SecureRandom().nextBytes(value);
+  RANDOM.nextBytes(value);
   return encoded(value);
  }
 
