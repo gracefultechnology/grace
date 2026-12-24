@@ -51,7 +51,7 @@ export interface TestEnclaveOverrides {
   readonly b2bProduct?: string;
   readonly b2bItems?: readonly { readonly id: string; readonly question: string; readonly answer: string }[];
   readonly fetchCalling?: () => TestCallingSnapshot;
-  readonly onSyncCalling?: (payload: EnclaveCallingActionPayload) => TestCallingSnapshot | void;
+  readonly onSyncCalling?: (payload: EnclaveCallingActionPayload) => TestCallingSnapshot | EnclaveRequestError | void;
 }
 
 export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
@@ -162,12 +162,13 @@ export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
           enclaveAck: mintEnclaveAck("/api/product/enclave/calling"),
         })),
       syncCalling: (payload) =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
           const custom = overrides.onSyncCalling?.(payload);
-          return {
+          if (custom instanceof EnclaveRequestError) return Effect.fail(custom);
+          return Effect.succeed({
             ...(custom ?? { householdId: "household-1", state: undefined, livekit: defaultLivekit }),
             enclaveAck: mintEnclaveAck("/api/product/enclave/calling"),
-          };
+          });
         }),
       fetchDocuments: () =>
         Effect.succeed({ items: [], enclaveAck: mintEnclaveAck("/api/product/enclave/documents") }),

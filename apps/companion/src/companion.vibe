@@ -420,7 +420,7 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
         )
         try Effect.forkScoped(poll)
         if (videoCallingEnabled) {
-          try pollCallingWhileActive(sessionSvc, calling, circle, callMediaStore, enclave)
+          try pollCallingWhileActive(sessionSvc, bridge, calling, circle, callMediaStore, enclave)
         }
       }
 
@@ -484,6 +484,7 @@ export function companionApplication(options: CompanionOptions = {}) {
   const initialCallMedia: CompanionCallMediaState = {
     livekit: null,
     lastCoords: null,
+    nativeCallId: null,
   }
   const initialIdentity: CompanionIdentitySession =
     options.identity ??
@@ -516,7 +517,7 @@ export function companionApplication(options: CompanionOptions = {}) {
         aboutHerStore.set(INITIAL_ABOUT_HER)
         notifPrefsStore.set(initialNotifPrefs)
         calendarMetaStore.set(initialCalendarMeta)
-        callMediaStore.set(initialCallMedia)
+        callMediaStore.update((prev) => ({ ...initialCallMedia, nativeCallId: prev.nativeCallId }))
       })
     },
   }
