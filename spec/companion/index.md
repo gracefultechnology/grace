@@ -376,7 +376,7 @@ pure val memberIdValues = Set("", "senior", "primary", "editor1")
 
 ### The Companion is paired only after her own yes on her tablet, after the photo step
 
-Join creates a passkey bound to the invite and goes to the photo step, so that her tablet shows a face she knows when it asks her. Taking a photo or choosing Later then waits for her. Only her answer on her own tablet moves the phone on: yes to notifications, Not now to a page with **Call her phone**, **Ask again** and **Close**. Ask again works once. Close, or cancelling while waiting, forgets the invite and withdraws from the circle. Until her yes the household shows and tells this phone nothing of hers. An app opened again while she has not said yes goes back to waiting for her. An app opened again, or signed in to again, after her yes is paired at once: the household confirms the membership she said yes to, and nobody is asked again.
+Join creates a passkey bound to the invite and goes to the photo step, so that her tablet shows a face she knows when it asks her. Taking a photo or choosing Later then waits for her. Only her answer on her own tablet moves the phone on: yes to notifications, Not now to a page with **Ask again** and **Close**, and **Call her phone** when her number is known. Ask again works once. Close, or cancelling while waiting, forgets the invite and withdraws from the circle. Until her yes the household shows and tells this phone nothing of hers. An app opened again while she has not said yes goes back to waiting for her. An app opened again, or signed in to again, after her yes is paired at once: the household confirms the membership she said yes to, and nobody is asked again.
 
 ```quint
 pure def canJoinCircle(p: CompanionPairing, by: PairingActor): bool =

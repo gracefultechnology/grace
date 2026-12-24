@@ -467,7 +467,8 @@ function TodayHeroHeader({
   isOffline,
   isOnlineReported,
   canSeeScreen,
-  telHref,
+  herPhone,
+  onAddHerNumber,
   busy,
   onVideoCall,
   onSeeScreen,
@@ -480,7 +481,8 @@ function TodayHeroHeader({
   readonly isOffline: boolean;
   readonly isOnlineReported: boolean;
   readonly canSeeScreen: boolean;
-  readonly telHref: string;
+  readonly herPhone: string;
+  readonly onAddHerNumber: (() => void) | undefined;
   readonly busy: boolean;
   readonly onVideoCall: (() => void) | undefined;
   readonly onSeeScreen: () => void;
@@ -522,14 +524,21 @@ function TodayHeroHeader({
               Video call {label}
             </Button>
           ) : null}
-          {isOffline ? (
+          {isOffline && herPhone !== "" ? (
             <a
-              href={telHref}
+              href={`tel:${herPhone}`}
               className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-border bg-card px-4 text-detail font-bold text-foreground no-underline"
             >
               <Phone aria-hidden size={16} />
               Call her phone
             </a>
+          ) : isOffline ? (
+            onAddHerNumber ? (
+              <Button variant="outline" size="sm" className="min-h-11 rounded-full font-bold" onClick={onAddHerNumber}>
+                <Phone aria-hidden size={16} />
+                Add her phone number
+              </Button>
+            ) : null
           ) : canSeeScreen ? (
             <Button
               variant="outline"
@@ -705,7 +714,13 @@ function WebsiteBillNeed({ name }: { readonly name: string }) {
   );
 }
 
-export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => void } = {}) {
+export function TodayTab({
+  onOpenCalendar,
+  onOpenPeople,
+}: {
+  readonly onOpenCalendar?: () => void;
+  readonly onOpenPeople?: () => void;
+} = {}) {
   const session = useSession();
   const today = useTodayDigestSelector(selectToday);
   const circle = useCareCircleSelector(selectCircle);
@@ -754,7 +769,6 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
   const canSeeScreen = videoCallingEnabled && personOf(circle, memberId).canViewScreen;
   const videoCall = (reason: string) =>
     videoCallingEnabled ? () => void run((shell) => shell.startVideoCall(false, reason)) : undefined;
-  const telHref = aboutHer.phoneNumber.trim() !== "" ? `tel:${aboutHer.phoneNumber.trim()}` : "tel:";
 
   return (
     <div data-companion-tab="today" className="flex flex-col gap-6">
@@ -769,7 +783,8 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
         isOffline={isOffline}
         isOnlineReported={isOnlineReported}
         canSeeScreen={canSeeScreen}
-        telHref={telHref}
+        herPhone={aboutHer.phoneNumber.trim()}
+        onAddHerNumber={roleIn(session, "vault", EDITOR_ROLES) !== undefined ? onOpenPeople : undefined}
         busy={busy}
         onVideoCall={videoCall("check-in")}
         onSeeScreen={() => void run((shell) => shell.startVideoCall(true, "screen-help"))}

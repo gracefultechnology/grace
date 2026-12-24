@@ -118,8 +118,16 @@ it("Exercises all 3 companion tabs end to end", async () => {
   await runtime.runPromise(Effect.flatMap(TodayDigestMachine, (m) => m.send({ type: "tabletWentOffline" }, testSender("CloudRelay"))));
   await expect.element(page.getByText(/Offline since 9:05 AM · nothing after that is known/)).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Video call Margaret" })).toBeDisabled();
-  await expect.element(page.getByRole("link", { name: "Call her phone" })).toBeVisible();
   expect(document.body.textContent).not.toMatch(/Battery low/);
+  await expect.element(page.getByRole("link", { name: "Call her phone" })).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Add her phone number" }).click();
+  await page.getByRole("button", { name: "Edit details" }).click();
+  await userEvent.type(page.getByLabelText("Phone number"), "+1 555 0100");
+  await page.getByRole("button", { name: "Save details" }).click();
+  await expect.element(page.getByLabelText("Phone number")).not.toBeInTheDocument();
+  await page.getByRole("button", { name: /^Home/ }).click();
+  await expect.element(page.getByRole("link", { name: "Call her phone" })).toHaveAttribute("href", "tel:+1 555 0100");
+  await expect.element(page.getByRole("button", { name: "Add her phone number" })).not.toBeInTheDocument();
 
   await page.getByRole("button", { name: /^Calendar/ }).click();
   await expect.element(page.getByRole("heading", { level: 1, name: "Shared Schedule" })).toBeVisible();
@@ -271,6 +279,8 @@ it("Pairing from NotConnected transitions live, persists session, and removes cl
     Effect.flatMap(PairingMachine, (m) => m.send({ type: "seniorAnswerJoin", yes: false }, testSender("SeniorTablet"))),
   );
   await expect.element(page.getByText("Margaret said not now")).toBeVisible();
+  await expect.element(page.getByText("You can ask her tablet once more.")).toBeVisible();
+  await expect.element(page.getByRole("link", { name: "Call her phone" })).not.toBeInTheDocument();
   await page.getByRole("button", { name: "Ask again" }).click();
   await runtime.runPromise(
     Effect.flatMap(PairingMachine, (m) => m.send({ type: "seniorAnswerJoin", yes: true }, testSender("SeniorTablet"))),

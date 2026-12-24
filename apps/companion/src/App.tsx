@@ -157,7 +157,7 @@ function CompanionShellView({
           ) : null}
           <Suspense fallback={tabLoadingFallback}>
             {activeTab === "HomeTab" ? (
-              <TodayTab onOpenCalendar={() => selectTab("CalendarTab")} />
+              <TodayTab onOpenCalendar={() => selectTab("CalendarTab")} onOpenPeople={() => selectTab("PeopleTab")} />
             ) : null}
             {activeTab === "CalendarTab" ? <CalendarTab /> : null}
             {activeTab === "PeopleTab" ? <VaultCircleTab /> : null}
