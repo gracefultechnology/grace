@@ -17,11 +17,12 @@ export function greetingNameOf(snapshot: CarePlatformSnapshot): string | undefin
 
 export function activeCallNameOf(snapshot: CarePlatformSnapshot): string {
   const { remote, circle } = snapshot;
-  const other = remote.joined.find((id) => id !== "senior") ?? remote.withWhom;
-  if (other === "graceHelp") return "Grace Help";
-  const found = other ? personOf(circle, other).name : "";
-  if (found !== "") return found;
-  return other ? other.charAt(0).toUpperCase() + other.slice(1) : "Family";
+  const others = remote.joined.filter((id) => id !== "senior");
+  const named = others.length > 0 ? others : [remote.withWhom].filter((id) => id !== "");
+  return named.map((id) => {
+    if (id === "graceHelp") return "Grace Help";
+    return personOf(circle, id).name || id.charAt(0).toUpperCase() + id.slice(1);
+  }).join(", ") || "Family";
 }
 
 export function buildVideoCallingCard(

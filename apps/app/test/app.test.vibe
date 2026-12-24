@@ -22,6 +22,7 @@ import { signedOutTablet } from "./tabletAccount.ts"
 import { accounts } from "../src/accounts.vibe"
 import { createLiveCall } from "../src/care/liveCall.ts"
 import { CarePlatform, carePlatform, type CarePlatformSnapshot, type RemoteHelpRequest } from "../src/carePlatform.vibe"
+import { activeCallNameOf } from "../src/homeCards.ts"
 import { createEnclaveClient, householdEnclave, resolveTabletEnclaveOrigin } from "../src/enclaveClient.vibe"
 import { managePaymentCardsCall } from "../gen/app__setup.effect.vibe"
 import { mayManagePaymentCards, closePasswords, initial as closedPasswordView, lockPasswords, openPasswords, passwordOwnerChanged, reportLogins } from "../gen/app.effect.vibe"
@@ -1100,7 +1101,7 @@ it.live('LiveKit calling uses single capture, setMediaEnabled without reconnect,
   }, Effect.promise(() => server.close()))
 })
 
-it.live('A call that connects and ends from the other side reaches the tablet by itself: Music and Videos wait while it is on and play again after it, and an answered call joins its room once and stays in it (spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent")', () => effect {
+it.live('A call that connects and ends from the other side reaches the tablet by itself: Music and Videos wait while it is on and play again after it, someone who joins or leaves meanwhile is shown or no longer named, and an answered call joins its room once and stays in it (spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent")', () => effect {
   let calling: Record<string, unknown> = { phase: "Ringing", caller: "senior" }
   let grants = 0
   const server = try tryPromise(() => startLoopbackEnclave((entry) => {
@@ -1135,10 +1136,19 @@ it.live('A call that connects and ends from the other side reaches the tablet by
       }
       calling = { phase: "Live", caller: "senior", joined: ["senior", "anna"] }
       const connected = try heard("Live")
+      const onCallWith = effect (...others: string[]) => {
+        const seen = try Stream.runHead(Stream.filter(care.changes, (s) => s.remote.joined.filter((id) => id !== "senior").join() === others.join()))
+        return Option.getOrThrow(seen)
+      }
+      calling = { phase: "Live", caller: "senior", joined: ["senior", "anna", "tom"] }
+      const tomJoined = try onCallWith("anna", "tom")
+      calling = { phase: "Live", caller: "senior", joined: ["senior", "tom"] }
+      const annaLeft = try onCallWith("tom")
       calling = { phase: "Ended", endReason: "HungUp" }
       const over = try heard("Ended")
-      try Effect.try(() => assert.deepStrictEqual({ connected, over }, {
+      try Effect.try(() => assert.deepStrictEqual({ connected, during: [tomJoined, annaLeft].map((s) => [s.remote.phase, activeCallNameOf(s)]), over }, {
         connected: { radio: "PausedForCall", ringing: false, radioInCall: true, videosInCall: true },
+        during: [["Live", "Anna, Tom"], ["Live", "Tom"]],
         over: { radio: "Loading", ringing: false, radioInCall: false, videosInCall: false },
       }))
     }

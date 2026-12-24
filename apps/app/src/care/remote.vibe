@@ -213,6 +213,7 @@ export effect function applyRemoteCallingPayload(
       if (ok) changed = true
     }
   }
+  if (try mirrorRemotePeople(remote, remoteState, remotePhase)) changed = true
   if (!stopUntold && (try mirrorRemoteAsk(remote, remoteSharePhase, remoteShareAskedBy))) changed = true
   if (try mirrorRemoteMedia(remote, remoteState)) changed = true
   if (try mirrorRemoteSharing(remote, remoteState, remoteSharePhase)) changed = true
@@ -221,6 +222,28 @@ export effect function applyRemoteCallingPayload(
   if (after.phase !== "Live" && after.phase !== "Ringing" && (try Ref.get(livekitRef)) !== null) {
     try Ref.set(livekitRef, null)
     changed = true
+  }
+  return changed
+}
+
+// spec/shared/calling.md, "The senior answers or declines on the tablet, each phone answers or declines for itself, and leaving keeps the call for the others"
+effect function mirrorRemotePeople(remote: CallingService.Shape, remoteState: Record<string, unknown>, remotePhase: string): boolean!! {
+  const local = try remote.state()
+  if (remotePhase !== "Live" || local.phase !== "Live") return false
+  const others = stringsOf(remoteState.joined).filter((who) => who !== "senior")
+  let changed = false
+  for (const person of others.filter((who) => !local.joined.includes(who))) {
+    if (!local.people.includes(person)) {
+      remote.send({ type: "invitePerson", who: "senior", person }, sharedSentBy("Tablet")) catch () => undefined
+    }
+    const ok = Effect.as(remote.send({ type: "sfuJoined", who: person }, sharedSentBy("CallServer")), true) catch () => false
+    if (ok) changed = true
+  }
+  const joined = (try remote.state()).joined
+  if (!others.some((who) => joined.includes(who))) return changed
+  for (const who of joined.filter((id) => id !== "senior" && !others.includes(id))) {
+    const ok = Effect.as(remote.receive({ type: "leaveCall", who }, sharedSentBy(who === "graceHelp" ? "SupportDesk" : "Phone")), true) catch () => false
+    if (ok) changed = true
   }
   return changed
 }
