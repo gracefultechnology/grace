@@ -6,6 +6,7 @@ import { rideLineIsLive } from "../gen/app__shell.ts";
 import { musicGlance } from "../gen/app__music.ts";
 import { videoGlance } from "../gen/app__videos.ts";
 import { type CarePlatformSnapshot, primaryHelperNameOf } from "./carePlatform.vibe";
+import { ridesAt } from "./care/model.vibe";
 import { reminderSummary, reminderTabletStatus } from "./care/reminders.ts";
 import { dayOf } from "./calendarWindow.vibe";
 import type { FileHome } from "./fileLibrary.vibe";
@@ -238,9 +239,10 @@ export function buildRidesCard(
   snapshot: CarePlatformSnapshot,
   online: boolean,
   open: OpenCard,
+  now: number,
 ): HomeServiceCardProps {
   const helperName = primaryHelperNameOf(snapshot.circle);
-  const glance = rideGlance(snapshot.rides);
+  const glance = rideGlance(ridesAt(snapshot.rides, now));
   if (!online && (glance.rank === 0 || rideLineIsLive(glance.kind))) return offlineServiceCard("Rides", rideLineIsLive(glance.kind), open);
   const ride = snapshot.rides.rides.find((item) => item.id === glance.rideId);
   const status = {

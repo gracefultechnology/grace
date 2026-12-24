@@ -2,7 +2,7 @@
 
 Rides work like a very simple car service for an older adult. She picks where to go (her next appointment, a saved place or somewhere else she tells Grace), now or later, sees the pickup time, when she gets there, the ride home and about what it costs, and books with one tap of her own on Book ride. Grace may find the place, work out when to leave, fetch the fare from the ride service and point at the button, but she never books, retries or cancels a ride herself. Susan, her caregiver, can book or approve a ride from the Companion with her own tap. Every ride goes to a ride service that has signed a HIPAA business associate agreement (Uber Health or Lyft Concierge), the driver sees only a pickup note, and what the ride is for stays private. A ride to an appointment books the ride home at the same tap, at a set time by default. Live progress (booking, a car on the way, the car at the door, the trip, the arrival, no car coming) comes only from the ride service's own reports, so Grace never claims a ride is booked, coming or there before the service says so. A ride linked to a calendar appointment shows on that appointment, and the Home card shows the one ride that matters most right now, and nothing older than today. The tablet places no phone calls: Susan has the driver's number in the Companion.
 
-Times are minutes on one clock, and a day is 1440 minutes. Money is in cents. The list of rides holds every ride the household has set up, each keyed by its id; a ride home is a ride of its own, linked to the ride there.
+Times are minutes on one clock, and a day is 1440 minutes. The household's cloud moves the clock: it counts the minutes since 1970 in the household's own time zone, so each day on it is a day of the household's calendar. The tablet keeps its own copy on time the same way. Money is in cents. The list of rides holds every ride the household has set up, each keyed by its id; a ride home is a ride of its own, linked to the ride there.
 
 ## Story: Susan sets up rides
 
@@ -503,14 +503,14 @@ pure def alwaysDeclineLeavesTheRideUnbooked(rs: Rides): bool =
 
 ### The ride service's reports alone move a booked ride through booking, the car coming, the car here, the trip and the arrival
 
-After the person's tap the ride shows "Booking your ride…" until the ride service accepts the request with its own reference, or refuses it ("Ride not booked"). Then only its reports move the ride: a driver assigned (with first name, car and plate), the car at the door, picked up, dropped off, or no car (no driver found, or the driver cancelled). Grace never infers any of these from a time or an estimate. The time a ride got there, or found no car, is kept so the card can show it for that day only.
+After the person's tap the ride shows "Booking your ride…" until the ride service accepts the request with its own reference, or refuses it ("Ride not booked"). Then only its reports move the ride: a driver assigned (with first name, car and plate), the car at the door, picked up, dropped off, or no car (no driver found, or the driver cancelled). A report that the trip is finished is the arrival, also when an earlier report, such as the pickup, never came. Grace never infers any of these from a time or an estimate. The time a ride got there, or found no car, is kept so the card can show it for that day only.
 
 ```quint
 pure def vendorNextPhase(p: RidePhase, vendorEvent: VendorRideEvent): RidePhase =
   match vendorEvent {
     | CarArrived => if (p == DriverAssigned) CarHere else p
     | PickedUp => if (p == DriverAssigned or p == CarHere) OnTrip else p
-    | DroppedOff => if (p == OnTrip) Arrived else p
+    | DroppedOff => if (p == Requested or p == DriverAssigned or p == CarHere or p == OnTrip) Arrived else p
     | NoDriverFound => if (p == Requested or p == DriverAssigned or p == CarHere) NoCarCame else p
     | DriverCancelled => if (p == Requested or p == DriverAssigned or p == CarHere) NoCarCame else p
     | RequestRefused => if (p == Requested) NoCarCame else p

@@ -2273,9 +2273,17 @@ export effect function loadRemindersState(db: EnclaveDbQueryable, householdId: s
 
 // spec/concierge/medicationsAndRefills.md, "Every scheduled day that passes lowers the supply, the household can correct it, and the refill offer shows at 7 days or less"
 export effect function householdDay(tx: EnclaveDbQueryable, householdId: string, now: number) {
+  return DateTime.formatIsoDate(try householdTime(tx, householdId, now))
+}
+
+// spec/concierge/ridePlanning.md, "Story: See my ride on Home and on my calendar"
+export effect function householdMinutes(tx: EnclaveDbQueryable, householdId: string, now: number) {
+  return Math.floor((now + DateTime.zonedOffset(try householdTime(tx, householdId, now))) / 60_000)
+}
+
+effect function householdTime(tx: EnclaveDbQueryable, householdId: string, now: number) {
   const { timeZone } = try loadRemindersState(tx, householdId)
-  const local = Option.getOrElse(DateTime.makeZoned(now, { timeZone: timeZone ?? "UTC" }), () => DateTime.makeZonedUnsafe(now, { timeZone: "UTC" }))
-  return DateTime.formatIsoDate(local)
+  return Option.getOrElse(DateTime.makeZoned(now, { timeZone: timeZone ?? "UTC" }), () => DateTime.makeZonedUnsafe(now, { timeZone: "UTC" }))
 }
 
 // spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"

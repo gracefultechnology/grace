@@ -208,7 +208,7 @@ function gettingThereLabel(shown: GettingThereShown, pickupMin?: number): string
     case "RideBooking":
       return "Booking…";
     case "RideBooked":
-      return pickupMin !== undefined && pickupMin > 0 ? `Ride at ${formatShortMinute(pickupMin)}` : "Ride booked";
+      return pickupMin !== undefined && pickupMin > 0 ? `Ride at ${formatShortMinute(pickupMin % 1440)}` : "Ride booked";
   }
 }
 
@@ -228,11 +228,13 @@ function GettingThereRow({
   calendar,
   rides,
   author,
+  eventDay,
   eventWhenMin,
 }: {
   readonly calendar: SharedCalendar;
   readonly rides: Rides;
   readonly author: CalendarRole | undefined;
+  readonly eventDay: string;
   readonly eventWhenMin: number | undefined;
 }) {
   const { error, busy, run } = useActionFeedback();
@@ -244,8 +246,8 @@ function GettingThereRow({
   const linkedRide = rideId ? rides.rides.find((item) => item.id === rideId) : undefined;
   const canBook = author !== undefined && companionMayStart("ARide", shown);
   const rideEditor = author === "PrimaryCaregiver" || author === "CaregiverEditor" ? author : undefined;
-  const targetWhenMin = eventWhenMin ?? Math.max(rides.clock + 90, 600);
-  const targetReturnMin = Math.min(1439, targetWhenMin + 90);
+  const targetWhenMin = Date.parse(eventDay) / 60_000 + (eventWhenMin ?? 600);
+  const targetReturnMin = targetWhenMin + 90;
   const badgeLabel = gettingThereLabel(shown, linkedRide ? linkedRide.pickupMin || linkedRide.whenMin : undefined);
 
   return (
@@ -719,6 +721,7 @@ function ActiveCalendarEventCard({
   author,
   activeAuthor,
   seniorLabel,
+  eventDay,
   eventWhenMin,
   totalDayRows,
   canToggleGraceTells,
@@ -733,6 +736,7 @@ function ActiveCalendarEventCard({
   readonly author: CalendarRole | undefined;
   readonly activeAuthor: { readonly name: string; readonly photo?: string };
   readonly seniorLabel: string;
+  readonly eventDay: string;
   readonly eventWhenMin: number | undefined;
   readonly totalDayRows: number;
   readonly canToggleGraceTells: boolean;
@@ -903,6 +907,7 @@ function ActiveCalendarEventCard({
           calendar={calendar}
           rides={rides}
           author={author}
+          eventDay={eventDay}
           eventWhenMin={eventWhenMin}
         />
 
@@ -1115,6 +1120,7 @@ export function CalendarTab() {
             author={author}
             activeAuthor={activeAuthor}
             seniorLabel={seniorLabel}
+            eventDay={selectedIso}
             eventWhenMin={parseTimeInput(calendarMeta.activeTime) ?? uiMeta.calendarEventWhenMin}
             totalDayRows={totalDayRows}
             canToggleGraceTells={canToggleGraceTells}

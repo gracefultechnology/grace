@@ -18,6 +18,7 @@ import { calendarGrid, emptyMonth, emptyWeek, formatLongDate, formatRelative, sh
 import { createDayStarts } from "./calendarWindow.vibe";
 import { useFamilyCalendar } from "./useFamilyCalendar.tsx";
 import { primaryHelperNameOf } from "./carePlatform.vibe";
+import { ridesAt } from "./care/model.vibe";
 import { Handoffs } from "./handoffs.vibe";
 import { site } from "./origin.ts";
 import { reminderSummary } from "./care/reminders.ts";
@@ -258,8 +259,9 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
       : baseDeleteDescription;
     const goToRides = can({ type: "visit", destination: "Rides" }) ? () => {
       const offsetMin = Math.round((d.startAt - now) / 60_000);
-      const pickup = pickupFor("ArriveBy", care.rides.clock + offsetMin, 20, checkInLeadFor("MedicalAppointment"), boardingBufferFor(care.rides.mobility), care.rides.clock);
-      const whenMin = Math.max(care.rides.clock + 20, pickup);
+      const { clock, mobility } = ridesAt(care.rides, now);
+      const pickup = pickupFor("ArriveBy", clock + offsetMin, 20, checkInLeadFor("MedicalAppointment"), boardingBufferFor(mobility), clock);
+      const whenMin = Math.max(clock + 20, pickup);
       void careActions.run((c) => c.setRideBookingDraft({
         destination: d.location || d.title,
         calendarRef,

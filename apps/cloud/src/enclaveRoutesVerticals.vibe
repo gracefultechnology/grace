@@ -98,7 +98,9 @@ import {
   completeOperationFailure,
   findOperation,
   isUnansweredRide,
+  loadRides,
   reconcileRideBookings,
+  ridesCountFromZero,
   serializeProviderOperation,
   writeBookingOntoRide,
 } from "./enclaveRoutesFulfillment.vibe"
@@ -129,6 +131,7 @@ import {
   caregiverPhones,
   createAuditPersistenceSink,
   householdDay,
+  householdMinutes,
   loadActiveBillCaregivers,
   loadConciergeVerticalState,
   loadConciergeVoiceState,
@@ -806,19 +809,23 @@ const HOME_AGENT_ACTIONS: ReadonlySet<string> = new Set([
 
 export effect function handleConciergeRidesGet(env: EnclaveEnv, db: EnclaveDbClient, account: string, deps: EnclaveDependencies) {
   try reconcileRideBookings(env, db, account, deps)
-  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+  const now = try Clock.currentTimeMillis
+  const answer = (householdId: string, state: Rides) =>
+    enclaveJson(200, { householdId, vertical: "rides", glance: rideGlance(state), state })
+  const read = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
     if (caller.actorRole === "FamilyMember" || caller.actorRole === "CareHelper") {
       return try auditedDeny(tx, caller.householdId, "Phi", "concierge.rides.read.role_denied", "AuditEnclaveService", 403, {
         error: "concierge_rides_denied",
       })
     }
-    const state = try loadConciergeVerticalState(tx, caller.householdId, "rides", ridePlanningInitial, decodeRidesState)
-    return enclaveJson(200, {
-      householdId: caller.householdId,
-      vertical: "rides",
-      glance: rideGlance(state),
-      state,
-    })
+    const saved = try loadConciergeVerticalState(tx, caller.householdId, "rides", ridePlanningInitial, decodeRidesState)
+    return ridesCountFromZero(saved) ? undefined : answer(caller.householdId, try loadRides(tx, caller.householdId, now))
+  })
+  if (read !== undefined) return read
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const state = try loadRides(tx, caller.householdId, now)
+    try persistConciergeVerticalState(tx, caller.householdId, "rides", state)
+    return answer(caller.householdId, state)
   })
 }
 
@@ -865,6 +872,7 @@ effect function prepareRideStateForAction(
   allowAgentFallback: boolean,
   gateCheck?: (role: Parameters<typeof resolveAuditActor>[0]) => boolean,
 ) {
+  const now = try Clock.currentTimeMillis
   return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
     if (gateCheck !== undefined && !gateCheck(caller.actorRole)) {
       const response = try forbiddenActorDeny(tx, caller.householdId, "Phi", `concierge.rides.${action}.role_denied`, action, "RideOrchestrator")
@@ -874,8 +882,8 @@ effect function prepareRideStateForAction(
     if (by === undefined) {
       return try denyVerticalRole(tx, caller.householdId, `concierge.rides.${action}`, "concierge_rides_denied", action)
     }
-    const current = try loadConciergeVerticalState(tx, caller.householdId, "rides", ridePlanningInitial, decodeRidesState)
-    return makePreparedRun(caller, by, current)
+    const current = try loadRides(tx, caller.householdId, now)
+    return { ...makePreparedRun(caller, by, current), now }
   })
 }
 
@@ -885,7 +893,7 @@ effect function commitRideQuote(
   tx: Parameters<typeof loadConciergeVerticalState>[0],
   caller: Parameters<typeof persistAndAuditVertical>[1],
   action: "quoteRide" | "requestProviderQuote",
-  snapshotJson: string,
+  prepared: { readonly snapshotJson: string; readonly now: number },
   resolvedQuote: {
     readonly id: string
     readonly provider: "UberHealth" | "LyftConcierge"
@@ -897,8 +905,8 @@ effect function commitRideQuote(
     readonly expiresAt: number
   },
 ) {
-  const fresh = try loadConciergeVerticalState(tx, caller.householdId, "rides", ridePlanningInitial, decodeRidesState)
-  if (JSON.stringify(fresh) !== snapshotJson) {
+  const fresh = try loadRides(tx, caller.householdId, prepared.now)
+  if (JSON.stringify(fresh) !== prepared.snapshotJson) {
     return try denyVerticalConflict(tx, caller.householdId, `concierge.rides.${action}`, "rides", action)
   }
   provide Layer.provideMerge(ridePlanningLive(fresh), replayRideDispatchLayer()) {
@@ -1048,7 +1056,7 @@ effect function handleRidesProviderQuotePost(
       throw quoteOutcome.error
     }
     const q = quoteOutcome.value
-    return try commitRideQuote(tx, caller, "requestProviderQuote", prepared.snapshotJson, {
+    return try commitRideQuote(tx, caller, "requestProviderQuote", prepared, {
       id: body.id,
       provider: body.provider,
       fareCents: q.fareCents,
@@ -1056,7 +1064,7 @@ effect function handleRidesProviderQuotePost(
       returnFareCents: 0,
       pickupEtaMin: q.pickupEtaMin,
       quoteRef: q.quoteRef,
-      expiresAt: q.expiresAt,
+      expiresAt: q.expiresAt + (try householdMinutes(tx, caller.householdId, prepared.now)) - Math.floor(prepared.now / 60_000),
     })
   })
 }
@@ -1124,12 +1132,13 @@ effect function handleRideBookingPost(
   deps: EnclaveDependencies,
 ) {
   const action = "bookRide"
+  const now = try Clock.currentTimeMillis
   const admitted = try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const by = rideSender(caller)
     if (by === undefined) {
       return try denyVerticalRole(tx, caller.householdId, "concierge.rides.bookRide", "concierge_rides_denied", action)
     }
-    const current = try loadConciergeVerticalState(tx, caller.householdId, "rides", ridePlanningInitial, decodeRidesState)
+    const current = try loadRides(tx, caller.householdId, now)
     const ride = current.rides.find((r) => r.id === id)
     if (ride === undefined) {
       return { kind: "responded" as const, response: try rejectVerticalTransition(tx, caller.householdId, "rides", action) }
@@ -1174,13 +1183,13 @@ effect function handleRideBookingPost(
     }
     const [there, home] = booked
     const operation = there?.operation ?? admitted.operation
-    const fresh = try loadConciergeVerticalState(tx, householdId, "rides", ridePlanningInitial, decodeRidesState)
+    const fresh = try loadRides(tx, householdId, now)
     const refused = operation.phase === "OpFailed" && operation.providerRef === ""
     const sameQuote = fresh.rides.some((r) => r.id === id && r.quote.quoteRef === admitted.quoteRef)
     const next = refused || admitted.resending ? fresh : sameQuote ? try sendRideEvent(fresh, admitted.event, admitted.by) : undefined
     if (next === undefined) return { kind: "unwanted" as const, operations: booked.map((leg) => leg.operation) }
     const auditSeq = refused ? undefined : try persistAndAuditVertical(tx, caller, "rides", "concierge.rides.bookRide", next)
-    for (const leg of booked) try writeBookingOntoRide(tx, householdId, leg.operation)
+    for (const leg of booked) try writeBookingOntoRide(tx, householdId, leg.operation, now)
     const outward = trips[0]
     if (refused && outward !== undefined && !outward.ok) {
       if (outward.error instanceof ProviderBoundaryError) {
@@ -1194,7 +1203,7 @@ effect function handleRideBookingPost(
       if (denied !== undefined) return { kind: "responded" as const, response: denied }
       throw outward.error
     }
-    const state = try loadConciergeVerticalState(tx, householdId, "rides", ridePlanningInitial, decodeRidesState)
+    const state = try loadRides(tx, householdId, now)
     const glance = rideGlance(state)
     const waiting = booked.find((leg) => leg.operation.phase === "OpUncertain")
     if (waiting !== undefined) {
@@ -1245,7 +1254,7 @@ effect function handleRideBookingPost(
         evidenceRef: `cancelled:${providerRef}`,
         evidence: {},
         by: "ReconcileWorker",
-      })
+      }, now)
     }
     return try denyVerticalConflict(tx, caller.householdId, "concierge.rides.bookRide", "rides", action)
   })
@@ -1267,12 +1276,13 @@ effect function handleRideCancelPost(
 ) {
   const action = "cancelRide"
   try reconcileRideBookings(env, db, account, deps)
+  const now = try Clock.currentTimeMillis
   const admitted = try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const by = rideSender(caller)
     if (by === undefined) {
       return try denyVerticalRole(tx, caller.householdId, "concierge.rides.cancelRide", "concierge_rides_denied", action)
     }
-    const current = try loadConciergeVerticalState(tx, caller.householdId, "rides", ridePlanningInitial, decodeRidesState)
+    const current = try loadRides(tx, caller.householdId, now)
     const ride = current.rides.find((r) => r.id === id)
     if (ride === undefined) {
       return { kind: "responded" as const, response: try rejectVerticalTransition(tx, caller.householdId, "rides", action) }
@@ -1328,7 +1338,7 @@ effect function handleRideCancelPost(
   })
 
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
-    const fresh = try loadConciergeVerticalState(tx, caller.householdId, "rides", ridePlanningInitial, decodeRidesState)
+    const fresh = try loadRides(tx, caller.householdId, now)
     if (!externalOutcome.ok) {
       let known = fresh
       for (const legId of confirmedIds) known = (try sendRideEvent(known, { type: action, id: legId }, admitted.by)) ?? known
@@ -1388,7 +1398,7 @@ export effect function handleConciergeRidesPost(
     }
 
     return try withHouseholdTransaction(db, account, (caller, tx) =>
-      commitRideQuote(tx, caller, "quoteRide", prepared.snapshotJson, resolvedQuote),
+      commitRideQuote(tx, caller, "quoteRide", prepared, resolvedQuote),
     )
   }
 
@@ -1399,6 +1409,7 @@ export effect function handleConciergeRidesPost(
   if (body.action === "bookRide") return try handleRideBookingPost(body.id, request, env, db, account, deps)
   if (body.action === "cancelRide") return try handleRideCancelPost(body.id, request, env, db, account, deps)
 
+  const now = try Clock.currentTimeMillis
   const committed = try withHouseholdTransaction(db, account, (caller, tx) => effect {
     if (RIDE_WEBHOOK_ACTIONS.has(body.action) && !trustedSystem) {
       const response = try forbiddenActorDeny(tx, caller.householdId, "Phi", `concierge.rides.${body.action}.role_denied`, body.action, "DriverWebhook")
@@ -1412,7 +1423,7 @@ export effect function handleConciergeRidesPost(
     if (by === undefined && !trustedSystem) {
       return try denyVerticalRole(tx, caller.householdId, `concierge.rides.${body.action}`, "concierge_rides_denied", body.action)
     }
-    const current = try loadConciergeVerticalState(tx, caller.householdId, "rides", ridePlanningInitial, decodeRidesState)
+    const current = try loadRides(tx, caller.householdId, now)
     provide Layer.provideMerge(ridePlanningLive(current), replayRideDispatchLayer()) {
       const rides = try RidePlanningService
       return effect {
