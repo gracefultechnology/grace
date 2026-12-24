@@ -132,6 +132,10 @@ it("Exercises all 3 companion tabs end to end", async () => {
   await page.getByRole("button", { name: /^Calendar/ }).click();
   await expect.element(page.getByRole("heading", { level: 1, name: "Shared Schedule" })).toBeVisible();
   await page.getByRole("button", { name: "Add Event" }).click();
+  await page.getByRole("radio", { name: "Reminder" }).click();
+  await expect.element(page.getByRole("checkbox", { name: "Tell family if missed" })).toBeVisible();
+  await expect.element(page.getByRole("checkbox", { name: "Grace tells Margaret" })).not.toBeInTheDocument();
+  await page.getByRole("radio", { name: "Appointment" }).click();
   await expect.element(page.getByRole("checkbox", { name: "Grace tells Margaret" })).toBeVisible();
   await userEvent.type(page.getByLabelText("Event title"), "Dr. Patel Checkup");
   await page.getByRole("button", { name: "Save Shared Event" }).click();
