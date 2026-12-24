@@ -1250,6 +1250,8 @@ effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | u
   }
 }
 
+type CareRuntime = Effect.Success<ReturnType<typeof careRuntime>>
+
 // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
 export effect function clearDueNotice(port: ReminderPlugin | undefined): boolean!! {
   const clear = port?.clearTabletDue
@@ -1267,7 +1269,7 @@ export function tabletAlarms(port: ReminderPlugin | undefined): Stream.Stream<vo
 }
 
 effect function watchCareSchedules(
-  runtime: Effect.Success<ReturnType<typeof careRuntime>>,
+  runtime: CareRuntime,
   boundary: CareBoundary,
   reminderPlugin: ReminderPlugin | undefined
 ) {
@@ -1487,6 +1489,90 @@ effect function watchCareSchedules(
   return { receiveCalendar, receiveReminders }
 }
 
+function familyRequestHandlers(
+  { enclave, householdReachRef, companionEvents, companionRevision, householdIdRef, pendingPairingRef, answeredPairingRef }: CareRuntime,
+  run: RunCareEffect,
+) {
+  return {
+    // spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"
+    acknowledgeFamilyAppointment: (household: string, id: string) => run(effect () => {
+      const reach = try Ref.get(householdReachRef)
+      const epoch = enclave.currentEpoch()
+      const events = try Ref.get(companionEvents)
+      if (reach.status !== "HouseholdConnected" || !householdRequestAllowed(reach, reach.caller, "/api/product/enclave/companion/calendar") ||
+          household !== (try Ref.get(householdIdRef)) || !events.some((row) => row.id === id && row.householdId === household &&
+            row.graceTells && row.seenAtMin === undefined)) throw new CalendarReceiptUnavailable()
+      const now = new Date(try Clock.currentTimeMillis)
+      const atMin = now.getHours() * 60 + now.getMinutes()
+      const expectedRevision = try Ref.get(companionRevision)
+      const reply = try enclave.postCompanionCalendar({ action: "sheSawIt", expectedRevision, data: { id, atMin } })
+      const updated = try sync(() => companionSchedule(reply, household))
+      if (epoch !== enclave.currentEpoch() || !updated || updated.revision <= expectedRevision ||
+          !updated.events.some((row) => row.id === id && row.seenAtMin === atMin)) throw new CalendarReceiptUnavailable()
+      try Ref.set(companionRevision, updated.revision)
+      try Ref.set(companionEvents, updated.events)
+    }, "I couldn’t confirm the appointment with your family."),
+    answerCompanionJoin: (memberId: string, yes: boolean) => run(effect () => {
+      const pending = try Ref.get(pendingPairingRef)
+      const reach = try Ref.get(householdReachRef)
+      if (!mayAnswerCompanionJoin(pending ?? noPendingCompanionJoin, memberId)) {
+        throw new CompanionPairingUnavailable()
+      }
+      if (!householdRequestAllowed(reach, reach.caller, "/api/product/enclave/companion/pairing")) {
+        throw new CompanionPairingUnavailable()
+      }
+      const reply = try enclave.postCompanion("pairing", {
+        action: "seniorAnswerJoin",
+        data: {
+          action: "seniorAnswerJoin",
+          seniorAnswered: true,
+          memberId,
+          yes,
+        },
+      })
+      const revision = typeof reply?.revision === "number" ? reply.revision : (pending?.revision ?? 0) + 1
+      try Ref.update(answeredPairingRef, (known) => joinAnswersAfter([...known], memberId, revision))
+      try Ref.set(pendingPairingRef, null)
+    }, "Couldn’t answer that family join request right now"),
+  }
+}
+
+effect function forgetHousehold(runtime: CareRuntime, caller: string) {
+  const {
+    enclave, householdIdRef, livekitRef, remotePointerRef, stationStore, storage, companionEvents, companionRevision, remindersRef, dueReminderRef,
+    reminderDraft, remoteOutcomes, waiting, reminderRevision, familyAlertsRef, pendingInviteRef, susanAlertPosts, morningMood, rideDraftRef,
+    clipsMetaRef, showLinksRef, lastNotice, degradedAreas, householdReachRef, pendingPairingRef, answeredPairingRef,
+  } = runtime
+  try Ref.set(householdIdRef, "")
+  try Ref.set(livekitRef, null)
+  try Ref.set(remotePointerRef, null)
+  try Ref.set(stationStore.streams, { ...builtInStationStreams })
+  try Ref.set(stationStore.revision, 0)
+  const restoredPlans = sharedReminders(enclave) ? [] : try localPlans(storage)
+  const at = try Clock.currentTimeMillis
+  const restored = try sync(() => reminderClock(restoredPlans, at))
+  try Ref.set(companionEvents, [])
+  try Ref.set(companionRevision, -1)
+  try Ref.set(remindersRef, restored.reminders)
+  try Ref.set(dueReminderRef, restored.due)
+  try Ref.set(reminderDraft, null)
+  remoteOutcomes.clear()
+  try waiting.close(caller === "" && !enclave.accountUnread())
+  try Ref.set(reminderRevision, undefined)
+  try Ref.set(familyAlertsRef, "AlertsUnknown")
+  try Ref.set(pendingInviteRef, null)
+  try Ref.set(susanAlertPosts, noSusanAlertPosts)
+  try Ref.set(morningMood, null)
+  try Ref.set(rideDraftRef, null)
+  try Ref.set(clipsMetaRef, {})
+  try Ref.set(showLinksRef, {})
+  try Ref.set(lastNotice, null)
+  try Ref.set(degradedAreas, [])
+  try Ref.set(householdReachRef, householdReachFor(caller, enclave.configured))
+  try Ref.set(pendingPairingRef, null)
+  try Ref.set(answeredPairingRef, [])
+}
+
 export const carePlatform = (
   privacy: PrivateViewPlugin | undefined = undefined,
   boundary: CareBoundary = {},
@@ -1499,8 +1585,8 @@ export const carePlatform = (
     const {
       sharedEnclave, enclave, dispatchContext, videoCallingEnabled, savedDetails, initialDomain, domainRef, initialCaller,
       initialEpoch, householdReachRef, pendingPairingRef, answeredPairingRef, livekitRef, stationStore, clipsMetaRef, showLinksRef, rideDraftRef,
-      storage, companionEvents, companionRevision, remindersRef, dueReminderRef, reminderDraft, reminderRevision, familyAlertsRef,
-      remoteOutcomes, householdIdRef, pendingInviteRef, susanAlertPosts, morningMood, lastNotice, degradedAreas, conciergeActions, hydrationFiberRef, scope,
+      storage, remindersRef, dueReminderRef, reminderDraft, reminderRevision, familyAlertsRef,
+      householdIdRef, pendingInviteRef, susanAlertPosts, morningMood, degradedAreas, conciergeActions, hydrationFiberRef, scope,
       gate, liveCall, remotePointerRef, stateRef, refresh, recordSyncDegraded, pollIntervalMs, waiting
     } = runtime
 
@@ -1532,46 +1618,7 @@ export const carePlatform = (
           ...memoryHandlers(savedDetails, enclave, run),
           ...reminderPlans(remindersRef, dueReminderRef, reminderRevision, familyAlertsRef, reminderDraft, storage, enclave, boundary.reminders !== undefined, waiting, refresh, run),
           ...conciergeHandlers(d.circle, d.rides, d.grocery, { service: d.medications, ref: d.medicinesRef, refillChannel: d.refillChannelRef, drugLookup: d.drugLookup }, d.homeServices, d.auditLog, rideDraftRef, householdIdRef, enclave, dispatchContext, runConcierge, recordSyncDegraded),
-          // spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"
-          acknowledgeFamilyAppointment: (household: string, id: string) => run(effect () => {
-            const reach = try Ref.get(householdReachRef)
-            const epoch = enclave.currentEpoch()
-            const events = try Ref.get(companionEvents)
-            if (reach.status !== "HouseholdConnected" || !householdRequestAllowed(reach, reach.caller, "/api/product/enclave/companion/calendar") ||
-                household !== (try Ref.get(householdIdRef)) || !events.some((row) => row.id === id && row.householdId === household &&
-                  row.graceTells && row.seenAtMin === undefined)) throw new CalendarReceiptUnavailable()
-            const now = new Date(try Clock.currentTimeMillis)
-            const atMin = now.getHours() * 60 + now.getMinutes()
-            const expectedRevision = try Ref.get(companionRevision)
-            const reply = try enclave.postCompanionCalendar({ action: "sheSawIt", expectedRevision, data: { id, atMin } })
-            const updated = try sync(() => companionSchedule(reply, household))
-            if (epoch !== enclave.currentEpoch() || !updated || updated.revision <= expectedRevision ||
-                !updated.events.some((row) => row.id === id && row.seenAtMin === atMin)) throw new CalendarReceiptUnavailable()
-            try Ref.set(companionRevision, updated.revision)
-            try Ref.set(companionEvents, updated.events)
-          }, "I couldn’t confirm the appointment with your family."),
-          answerCompanionJoin: (memberId: string, yes: boolean) => run(effect () => {
-            const pending = try Ref.get(pendingPairingRef)
-            const reach = try Ref.get(householdReachRef)
-            if (!mayAnswerCompanionJoin(pending ?? noPendingCompanionJoin, memberId)) {
-              throw new CompanionPairingUnavailable()
-            }
-            if (!householdRequestAllowed(reach, reach.caller, "/api/product/enclave/companion/pairing")) {
-              throw new CompanionPairingUnavailable()
-            }
-            const reply = try enclave.postCompanion("pairing", {
-              action: "seniorAnswerJoin",
-              data: {
-                action: "seniorAnswerJoin",
-                seniorAnswered: true,
-                memberId,
-                yes,
-              },
-            })
-            const revision = typeof reply?.revision === "number" ? reply.revision : (pending?.revision ?? 0) + 1
-            try Ref.update(answeredPairingRef, (known) => joinAnswersAfter([...known], memberId, revision))
-            try Ref.set(pendingPairingRef, null)
-          }, "Couldn’t answer that family join request right now"),
+          ...familyRequestHandlers(runtime, run),
         },
       }
     }
@@ -1760,34 +1807,7 @@ export const carePlatform = (
           try freshHandlers.syncCircleToCalling()
           try Ref.set(domainRef, freshDomain)
           try Ref.set(handlersRef, freshHandlers)
-          try Ref.set(householdIdRef, "")
-          try Ref.set(livekitRef, null)
-          try Ref.set(remotePointerRef, null)
-          try Ref.set(stationStore.streams, { ...builtInStationStreams })
-          try Ref.set(stationStore.revision, 0)
-          const restoredPlans = sharedReminders(enclave) ? [] : try localPlans(storage)
-          const at = try Clock.currentTimeMillis
-          const restored = try sync(() => reminderClock(restoredPlans, at))
-          try Ref.set(companionEvents, [])
-          try Ref.set(companionRevision, -1)
-          try Ref.set(remindersRef, restored.reminders)
-          try Ref.set(dueReminderRef, restored.due)
-          try Ref.set(reminderDraft, null)
-          remoteOutcomes.clear()
-          try waiting.close(nextSession.caller === "" && !enclave.accountUnread())
-          try Ref.set(reminderRevision, undefined)
-          try Ref.set(familyAlertsRef, "AlertsUnknown")
-          try Ref.set(pendingInviteRef, null)
-          try Ref.set(susanAlertPosts, noSusanAlertPosts)
-          try Ref.set(morningMood, null)
-          try Ref.set(rideDraftRef, null)
-          try Ref.set(clipsMetaRef, {})
-          try Ref.set(showLinksRef, {})
-          try Ref.set(lastNotice, null)
-          try Ref.set(degradedAreas, [])
-          try Ref.set(householdReachRef, householdReachFor(nextSession.caller, enclave.configured))
-          try Ref.set(pendingPairingRef, null)
-          try Ref.set(answeredPairingRef, [])
+          try forgetHousehold(runtime, nextSession.caller)
           try refresh()
           return { freshDomain, freshHandlers }
         })
