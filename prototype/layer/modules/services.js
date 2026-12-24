@@ -68,7 +68,8 @@ const TEAM_MS = 3600;
 
 const services = { view: 'start', trade: null, problem: null, job: null, hire: null, cancelAsk: false, offer: null, hazardTrade: null };
 const LIVE_STAGES = ['asking', 'booking', 'booked', 'cancelling', 'arrived'];
-const liveJob = () => (services.job && LIVE_STAGES.includes(services.job.stage) ? services.job : null);
+const susanSaidNotNow = (job) => job.stage === 'asking' && job.wait.answer === 'notNow';
+const liveJob = () => (services.job && LIVE_STAGES.includes(services.job.stage) && !susanSaidNotNow(services.job) ? services.job : null);
 const tradeOf = (id) => TRADES.find((trade) => trade.id === id) || TRADES[0];
 const business = (id) => BUSINESSES[id];
 const slotDate = (slot) => addD(D0, slot.day);
