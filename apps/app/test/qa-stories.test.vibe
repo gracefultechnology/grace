@@ -2379,11 +2379,19 @@ describe("Grace story-driven QA coverage", () => {
     const unknown = { recorded: false, stage: "Checking", result: "Unknown" }
     const paid = { recorded: true, stage: "Resolved", result: "Completed" }
     const code = stubField("e-code", "Code", { sensitive: "one-time-code", hasInput: false })
+    const notSent = { recorded: true, stage: "Draft", result: "NotSubmitted" }
+    const cardNumber = stubField("e-card", "Card number", { sensitive: "payment-card" })
+    const cardCode = stubField("e-cvv", "Security code", { sensitive: "payment-card" })
+    const payNow = stubField("e-again", "Pay now", { tag: "button", type: "submit", role: "button", consequence: "commit", actionTier: "commit" })
     const password = stubField("e-new", "Choose a password", { type: "password", sensitive: "password" })
     const pages = [
       { text: "Payment received.", elements: [code], expected: unknown },
       { text: "Payment received.", elements: [password], expected: paid },
       { text: "We sent a message to your phone.", elements: [], expected: unknown },
+      { text: "Card details\nCard number\nSecurity code", elements: [cardNumber, cardCode, payNow], expected: notSent },
+      { text: "Card details\nCard number\nSecurity code", elements: [cardNumber, { ...cardCode, sensitive: null }, payNow], expected: notSent },
+      { text: "Card number\nSecurity code\nWe sent a code to your phone.", elements: [cardNumber, cardCode, payNow], expected: unknown },
+      { text: "Card number\nWe need to check it is you.", elements: [cardNumber, code, payNow], expected: unknown },
       { text: "Your payment has been sent.", elements: [], expected: paid },
       { text: "Your payment to City Water was sent.", elements: [], expected: paid },
       { text: "Your payment of $84.20 to City Water has been sent.", elements: [], expected: paid },
@@ -2400,7 +2408,7 @@ describe("Grace story-driven QA coverage", () => {
         const { url, shown, website } = try storedShopOrder()
         provide website {
           const { desk, guide } = try tappedPlaceOrder(url, () => {
-            Object.assign(shown, { url: `${url}/result`, documentId: "doc-2", text: `${text}\nTransaction ID: RP-20419`, elements })
+            Object.assign(shown, { url: `${url}/result`, documentId: "doc-2", text: expected === notSent ? text : `${text}\nTransaction ID: RP-20419`, elements })
           })
           const recorded = try guide.checkCommitmentOutcome()
           const { commitment } = try desk.get()

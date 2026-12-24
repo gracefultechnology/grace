@@ -1665,7 +1665,7 @@ function classifyObservedOutcome(
   const reference = referenceNumbers(fresh).find((ref) => !prior.includes(ref.toLowerCase())) ?? ""
   const cancellation = cancellationActionPattern.test(pending.label)
   const hasScheduled = !cancellation && scheduledOutcomePattern.test(fresh)
-  const words = outcomeWords(fresh)
+  const words = outcomeWords(fresh, after.cardCodeLabels)
   const saysDone = cancellation ? cancelledOutcomePattern.test(fresh)
     : hasScheduled || words.saysInWork || positiveOutcomePattern.test(fresh)
   const proof: PageProof = {

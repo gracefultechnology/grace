@@ -82,7 +82,7 @@ const failuresIn = (sentence: string) => [
 export const statesFailure = (text: string): boolean =>
   sentencesOf(text).some((sentence) => failuresIn(sentence).includes(false));
 
-export function outcomeWords(text: string): Pick<PageProof, "saysFailed" | "onlyIf" | "saysPending" | "saysInWork" | "asksToVerify"> {
+export function outcomeWords(text: string, cardCodeLabels: readonly string[]): Pick<PageProof, "saysFailed" | "onlyIf" | "saysPending" | "saysInWork" | "asksToVerify"> {
   const sentences = sentencesOf(text);
   const failures = sentences.flatMap(failuresIn);
   const says = (words: RegExp) => sentences.some((sentence) => {
@@ -94,7 +94,7 @@ export function outcomeWords(text: string): Pick<PageProof, "saysFailed" | "only
     onlyIf: failures.length > 0 && !failures.includes(false),
     saysPending: says(pending),
     saysInWork: says(inWork),
-    asksToVerify: sentences.some((sentence) => asksToVerify.test(sentence)),
+    asksToVerify: sentences.some((sentence) => asksToVerify.test(sentence) && !cardCodeLabels.includes(sentence.replace(/[\s:*.]+$/u, "").toLowerCase())),
   };
 }
 
