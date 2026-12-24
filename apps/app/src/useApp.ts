@@ -872,6 +872,7 @@ type WebsiteRequestActions = {
   readonly send: (event: WebsiteEvent) => Promise<void>;
   readonly current: () => ReturnType<WebsiteRequests["Service"]["get"]> extends Effect.Effect<infer A, unknown, unknown> ? A : never;
   readonly said: (id: number) => string;
+  readonly suggested: (id: number) => string | undefined;
 };
 
 const websiteActionCache = new WeakMap<Runtime, WebsiteRequestActions>();
@@ -884,6 +885,7 @@ export function websiteRequestActionsFor(runtime: Runtime): WebsiteRequestAction
     send: (event: WebsiteEvent) => runtime.runPromise(host.website(event)),
     current: () => runtime.runSync(Effect.flatMap(Effect.service(WebsiteRequests), (m) => m.get())),
     said: (id: number) => host.said.get(id) ?? "",
+    suggested: (id: number) => host.suggested.get(id),
   };
   websiteActionCache.set(runtime, actions);
   return actions;
@@ -899,6 +901,7 @@ export function useWebsiteRequests() {
     send: actions.send,
     current: actions.current,
     said: actions.said,
+    suggested: actions.suggested,
   }), [requests, can, actions]);
 }
 

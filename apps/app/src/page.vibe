@@ -25,6 +25,7 @@ export service PageHost {
   openVerificationApp(app: PrivateVerificationApp): boolean!!
   readonly opensWebsites: boolean
   readonly said: ReadonlyMap<number, string>
+  readonly suggested: ReadonlyMap<number, string>
   watch(element: HTMLElement, part: Part): void!!
   unwatch(element: HTMLElement): void!!
 }
@@ -665,7 +666,8 @@ effect function makePageHost() {
   const scope = try Scope.Scope
   const asked = new Map<number, Request>()
   const said = new Map<number, string>()
-  const forget = (id: number) => { asked.delete(id); said.delete(id) }
+  const suggested = new Map<number, string>()
+  const forget = (id: number) => { asked.delete(id); said.delete(id); suggested.delete(id) }
   const saving = new Map<number, SavingRequest>()
   const signals = try Queue.unbounded<Signal>()
   const routes = try Queue.unbounded<Routing>()
@@ -837,6 +839,7 @@ effect function makePageHost() {
     const id = (try requests.get()).nextId
     asked.set(id, { page: event.id, key: event.key })
     said.set(id, event.said)
+    if (event.suggested !== undefined) suggested.set(id, event.suggested)
     const ask = event.ask.tag === "FileChoice" ? { ...event.ask, website: websiteOf(pages.get(event.id)) } : event.ask
     const report = { tab, ask, fromTap: true, topFrame: event.topFrame }
     if ((try website({ type: "raise", report }, "WebsiteHost")) !== undefined) return
@@ -914,6 +917,7 @@ effect function makePageHost() {
   return {
     ...browserCommands(workspace, native, signals),
     said,
+    suggested,
     watch: measurer.watch,
     unwatch: measurer.unwatch
   }

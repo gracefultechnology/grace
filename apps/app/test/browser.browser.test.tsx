@@ -292,6 +292,17 @@ it(`Enter a website and understand loading or failure (spec/app/browser.md, "Sto
   device.finished("https://example.com/ask");
   await expect.poll(at).toEqual({ url: "https://example.com/ask", load: "Loaded", address: "https://example.com/ask" });
 
+  // spec/app/websiteRequests.md, "A website message is answered once with OK, Cancel or typed text"
+  const answerBox = question.getByRole("textbox", { name: "Your answer" });
+  device.ask("dialogRequested", { dialogId: "tickets-1", kind: "prompt", message: "How many tickets?", defaultText: "2" });
+  await expect.element(answerBox).toHaveValue("2");
+  await userEvent.click(question.getByRole("button", { name: "OK" }));
+  await expect.poll(() => device.called("answerDialog").at(-1)).toMatchObject({ dialogId: "tickets-1", accept: true, text: "2" });
+  device.ask("dialogRequested", { dialogId: "tickets-2", kind: "prompt", message: "How many tickets?", defaultText: "3" });
+  await expect.element(answerBox).toHaveValue("3");
+  await userEvent.click(question.getByRole("button", { name: "Cancel" }));
+  await expect.poll(() => device.called("answerDialog").at(-1)).toMatchObject({ dialogId: "tickets-2", accept: false, text: "" });
+
   const kept = tab().history;
   await go("example.com/away", "https://example.com/away");
   device.ask("dialogRequested", { dialogId: "leave-1", kind: "beforeunload", message: "" });
