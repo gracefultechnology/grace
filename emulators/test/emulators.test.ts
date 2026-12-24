@@ -5090,6 +5090,7 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       expect(await unanswered.json()).toMatchObject({ status: "uncertain_pending", pending: true, reconciliationRequired: true });
       expect((await stateDown(vertical)).state?.[kept]).toEqual(before);
     }
+    expect((await askDown("bill-pay", downHeaders, websiteBill)).status).toBe(409);
     expect((await askDown("bill-pay", downHeaders, { action: "dispatchPayment" })).status).toBe(202);
     expect(await paymentsHeld("vendor-down")).toBe(paymentsBefore);
 

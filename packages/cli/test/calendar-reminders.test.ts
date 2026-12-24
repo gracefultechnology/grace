@@ -100,7 +100,7 @@ const answer = (page: Page) => expect.poll(() => page.evaluate(() => {
   return said?.state === "done" ? said.text : "";
 }), { timeout: 20_000 });
 
-async function bookPlumber(page: Page, id: "mike" | "lake", name: string) {
+async function askSusanForPlumber(page: Page, id: "mike" | "lake") {
   await openApp(page, "services");
   await tap(page, "Plumber");
   await page.locator('#apg [data-t="sv-problem"]').filter({ hasText: "Kitchen sink is leaking" }).click();
@@ -108,6 +108,10 @@ async function bookPlumber(page: Page, id: "mike" | "lake", name: string) {
   await page.locator("#apg").getByText(/^I suggest /).waitFor();
   await page.locator(`#apg [data-t="sv-pro-${id}"]`).click();
   await tapInBox(page, "Ask Susan to OK it");
+}
+
+async function bookPlumber(page: Page, id: "mike" | "lake", name: string) {
+  await askSusanForPlumber(page, id);
   await onSusansPhone(page, "cmp-sv-approve", id);
   await page.locator("#apg").getByText(new RegExp(`^${name} comes `)).waitFor();
 }
@@ -332,6 +336,16 @@ test("Looking for a plumber during a leak keeps the booked visit until it is can
     await app.locator('[data-t="sv-find-now"]').click();
     await app.getByText(/^I’m calling 3 plumbers/).waitFor();
     expect(await visitOnCalendar(page)).toBe(false);
+  });
+  await inPrototype(morning, async (page) => {
+    const app = page.locator("#apg");
+    await askSusanForPlumber(page, "lake");
+    await app.getByRole("button", { name: "Stop asking Susan" }).waitFor();
+    await onSusansPhone(page, "cmp-sv-not-now");
+    await app.getByRole("button", { name: "Choose another plumber" }).waitFor();
+    await say(page, "Water won’t stop running");
+    await page.locator("#gxSheet").getByRole("button", { name: "Find a plumber now" }).click();
+    await app.getByText(/^I’m calling 3 plumbers/).waitFor();
   });
 }, 120_000);
 
