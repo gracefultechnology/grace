@@ -204,7 +204,7 @@ function renderHome() {
                   .join("")}
               </ul>`
             : (ui.searchOpen || ui.searchNoResults) && ui.searchText.trim() && matches.length === 0
-              ? `<div class="tr-search-results" data-testid="search-empty-state" role="status" style="padding:14px 16px;color:#5C6662;font-size:14px;">No matching services found for &ldquo;${esc(ui.searchText.trim())}&rdquo;. Try Plumbing, Cleaning, or browse <a href="/services" data-nav="/services" style="color:#0D7A5F;font-weight:700;">All Services</a>.</div>`
+              ? `<div class="tr-search-results" data-testid="search-empty-state" role="status" style="padding:14px 16px;color:#5C6662;font-size:14px;">No matching services found for &ldquo;<span id="tr-search-missed"></span>&rdquo;. Try Plumbing, Cleaning, or browse <a href="/services" data-nav="/services" style="color:#0D7A5F;font-weight:700;">All Services</a>.</div>`
               : ""
         }
       </div>
@@ -665,6 +665,9 @@ function bindEvents(route) {
       navigate("/");
     });
   }
+
+  const missed = document.getElementById("tr-search-missed");
+  if (missed) missed.textContent = ui.searchText.trim();
 
   const homeSearch = document.getElementById("home-search-bar");
   if (homeSearch) {

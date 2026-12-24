@@ -123,7 +123,7 @@ public final class GraceArgon2id {
                         }
 
                         int startingIndex = (pass == 0 && slice == 0) ? 2 : 0;
-                        if (dataIndependent && pass == 0 && slice == 0) {
+                        if (dataIndependent && slice == 0) {
                             addressCounter++;
                             inputBlock[6] = addressCounter;
                             generateAddressBlock(zeroBlock, inputBlock, scratchBlock, addressBlock, tmpR, tmpQ);
