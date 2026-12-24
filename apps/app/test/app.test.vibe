@@ -1532,7 +1532,8 @@ it.live('Two service requests in a row are both shown as Grace asking around, be
 it.live('A family member who joins, changes what they may see, or is removed elsewhere shows on the tablet by itself, and an older look never undoes what she just did (spec/shared/careCircle.md, "Story: Invite and verify members of the senior\'s care circle"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently")', () => effect {
   const susan = { memberId: "primary", role: "PrimaryCaregiver", status: "ActiveMember", person: { name: "Susan", hasCompanion: true, canViewScreen: true, canControlScreen: true } }
   const david = { memberId: "david", role: "FamilyMember", status: "ActiveMember", person: { name: "David", hasCompanion: true, canViewScreen: true, canControlScreen: false } }
-  let members = [susan]
+  const claire = { memberId: "claire", role: "CareHelper", status: "InvitedMember", person: { name: "Claire", hasCompanion: false, canViewScreen: false, canControlScreen: false } }
+  let members = [susan, claire]
   let holdLook = false
   const lookAsked = try Deferred.make<void>()
   const lookAnswered = try Deferred.make<void>()
@@ -1559,8 +1560,10 @@ it.live('A family member who joins, changes what they may see, or is removed els
         return seen(Option.getOrThrow(reachedAt))
       }
       const alone = try until((s) => s.remote.callable.includes("primary"))
-      members = [susan, david]
+      const invited = (try care.snapshot()).circle
+      members = [susan, david, { ...claire, status: "ActiveMember" }]
       const joined = try until((s) => s.remote.callable.includes("david"))
+      const accepted = (try care.snapshot()).circle.statuses.claire
       holdLook = true
       try Deferred.await(lookAsked)
       const viewOff = seen(try care.setCircleScreenView("david", false))
@@ -1573,7 +1576,8 @@ it.live('A family member who joins, changes what they may see, or is removed els
       }
       members = [susan, { ...david, status: "RevokedMember" }]
       const removed = try until((s) => s.circle.statuses.david === "RevokedMember")
-      try Effect.try(() => assert.deepStrictEqual({ alone, joined, viewOff, views: [...views], removed }, {
+      try Effect.try(() => assert.deepStrictEqual({ claire: [invited.people.claire?.name, invited.statuses.claire, accepted], alone, joined, viewOff, views: [...views], removed }, {
+        claire: ["Claire", "InvitedMember", "ActiveMember"],
         alone: { status: undefined, sees: undefined, callable: false, maySee: false },
         joined: { status: "ActiveMember", sees: true, callable: true, maySee: true },
         viewOff: { status: "ActiveMember", sees: false, callable: true, maySee: false },
@@ -1730,6 +1734,7 @@ it.live('Account-bound enclave transport isolates account switch, sign-out, cred
       Layer.mergeAll(setupMachine(), workspacesMachine()),
     ),
   )
+  const stack = stackEvery(0)
 
   const linkUnknown = { tag: "GoogleLinkUnknown" } as const
   const acctA = tabletAccount(
@@ -1744,7 +1749,6 @@ it.live('Account-bound enclave transport isolates account switch, sign-out, cred
     { tag: "LeaseMailReady", accountId: "acct-stranger", leaseVersion: "v3" },
     { tag: "TabletAccountKnown", accountId: "acct-stranger", email: "stranger@grace.test", plan: "PlanActive" },
   )
-  const stack = stackEvery(0)
 
   provide stack {
     const setup = try SetupMachine
