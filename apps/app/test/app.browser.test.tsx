@@ -772,14 +772,15 @@ it("Health questions and replies are screened on the tablet", async () => {
   expect(lastSaid()).toBe("If you smell gas or smoke, leave the house now. I'm letting Susan know.");
   expect(JSON.stringify(state().messages)).not.toMatch(/4471|5521/);
   await act(() => userEvent.click(page.getByRole("button", { name: "Everything is okay now" })));
-  for (const [said, problem, steps] of [
-    ["There's a gas leak", "GasSmell", /Do not turn lights or switches on or off/],
-    ["There's smoke coming from the water heater", "SmokeOrSparks", /move to fresh air/],
+  for (const [said, problem, steps, plumbers] of [
+    ["There's a gas leak", "GasSmell", /Do not turn lights or switches on or off/, 0],
+    ["There's smoke coming from the water heater", "SmokeOrSparks", /move to fresh air/, 0],
+    ["The toilet won't stop running", "WaterWontStop", /turn off the water shutoff valve/, 1],
   ] as const) {
     await say(said);
     await expect.poll(() => circle().openProblems).toEqual([problem]);
     await expect.element(page.getByText(steps)).toBeVisible();
-    expect(page.getByRole("button", { name: "Find a plumber now" }).query()).toBeNull();
+    expect(page.getByRole("button", { name: "Find a plumber now" }).elements().length).toBe(plumbers);
     await act(() => userEvent.click(page.getByRole("button", { name: "Everything is okay now" })));
   }
   // spec/app/conversation.md, "Without the internet, only something blocked shows the no-internet message, and typed messages wait"
