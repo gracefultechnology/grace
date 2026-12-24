@@ -711,16 +711,6 @@ function refusingShape(reason: string): EnclaveClient.Shape {
   }
 }
 
-function defaultInviteGrants(): ValidGrants {
-  return Schema.decodeUnknownSync(CompanionSchemas.ValidGrants)({
-    call: true,
-    screen: true,
-    help: false,
-    calendar: true,
-    alerts: true,
-  })
-}
-
 function asRecord(value: unknown): Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Readonly<Record<string, unknown>>)
@@ -1037,17 +1027,16 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
           if (Option.isSome(cloudInvite)) {
             const v = cloudInvite.value
             const resolvedName = v.seniorDisplayName ?? v.seniorName
-            if (resolvedName !== undefined && resolvedName !== "") {
-              const grants = v.grants ?? defaultInviteGrants()
+            if (resolvedName !== undefined && resolvedName !== "" && v.grants !== undefined) {
               const parsedRole = parseCaregiverRole(v.role)
               return {
                 code: v.code ?? code,
                 inviteToken: v.inviteToken ?? v.code ?? code,
                 inviteId: v.inviteId ?? v.memberId ?? code,
                 householdId: v.householdId ?? "",
-                invitedBy: v.invitedBy ?? v.invitedName ?? "Family",
+                invitedBy: v.invitedBy || "Someone in the family",
                 firstName: resolvedName,
-                grants,
+                grants: v.grants,
                 ...(v.memberId !== undefined ? { memberId: v.memberId } : {}),
                 ...(parsedRole !== undefined ? { role: parsedRole } : {}),
               }

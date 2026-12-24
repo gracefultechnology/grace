@@ -2102,7 +2102,7 @@ it.effect(
           outOnlyImported = (try outCal.get()).externalItems[0]?.importedToShared ?? true
         }
 
-        const badGrantsClient = Layer.provide(
+        const inviteClient = (payload: Readonly<Record<string, unknown>>) => Layer.provide(
           enclaveClientFromHttp("https://enclave.grace.example"),
           Layer.succeed(
             HttpClient.HttpClient,
@@ -2111,15 +2111,7 @@ it.effect(
                 HttpClientResponse.fromWeb(
                   req,
                   HttpServerResponse.toWeb(
-                    HttpServerResponse.jsonUnsafe(
-                      {
-                        code: "BAD99",
-                        invitedBy: "Susan",
-                        firstName: "Margaret",
-                        grants: { call: true, screen: false, help: true, calendar: true, alerts: true },
-                      },
-                      { status: 200 },
-                    ),
+                    HttpServerResponse.jsonUnsafe(payload, { status: 200 }),
                   ),
                 ),
               ),
@@ -2127,9 +2119,32 @@ it.effect(
           ),
         )
         let invalidGrantsFailed = false
-        provide badGrantsClient {
+        provide inviteClient({
+          code: "BAD99",
+          invitedBy: "Susan",
+          firstName: "Margaret",
+          grants: { call: true, screen: false, help: true, calendar: true, alerts: true },
+        }) {
           const client = try EnclaveClient
           invalidGrantsFailed = Exit.isFailure(try exit(client.lookupInvite("BAD99")))
+        }
+
+        // spec/companion/index.md, "The join page names who invited and lists, in words, exactly the access she chose"
+        const storedInvite = {
+          valid: true, status: "valid", seniorDisplayName: "Margaret", memberId: "david", invitedName: "David",
+          role: "CaregiverEditor", expiresAt: "2027-01-01T00:00:00Z",
+        }
+        const herGrants = { call: true, screen: false, help: false, calendar: true, alerts: true }
+        let unnamedInvite: readonly unknown[] = []
+        provide inviteClient({ ...storedInvite, grants: herGrants }) {
+          const client = try EnclaveClient
+          const invite = try client.lookupInvite("JOIN-DAVID")
+          unnamedInvite = [invite.invitedBy, invite.grants]
+        }
+        let unlistedAccessFailed = false
+        provide inviteClient({ ...storedInvite, invitedBy: "Susan" }) {
+          const client = try EnclaveClient
+          unlistedAccessFailed = Exit.isFailure(try exit(client.lookupInvite("JOIN-DAVID")))
         }
 
         provide ExperimentalNodeFileSystem.layer {
@@ -2165,6 +2180,8 @@ it.effect(
             assert.strictEqual(sharedItem?.importedToShared, true)
             assert.strictEqual(outOnlyImported, false)
             assert.strictEqual(invalidGrantsFailed, true)
+            assert.deepStrictEqual(unnamedInvite, ["Someone in the family", herGrants])
+            assert.strictEqual(unlistedAccessFailed, true)
             assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 39)
             assert.strictEqual(
               COMPANION_ENCLAVE_ENDPOINTS.some((endpoint) => endpoint.path.includes("/concierge/voice/carrier")),
@@ -3042,6 +3059,7 @@ it.effect(
                 memberId: inv.memberId,
                 role: inv.role,
                 expiresAt: "2027-01-01T00:00:00Z",
+                grants: { call: true, screen: false, help: false, calendar: true, alerts: true },
               },
               200,
             )

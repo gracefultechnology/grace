@@ -2057,10 +2057,8 @@ export type InviteLookupOutcome =
   | { readonly status: "expired" }
   | {
       readonly status: "valid"
-      readonly seniorDisplayName: string
-      readonly memberId: string
       readonly invitedName: string
-      readonly role: ActorRole
+      readonly offer: LookedUpInvite
       readonly expiresAt: string | null
     }
 
@@ -2076,7 +2074,7 @@ export effect function lookupCareCircleInviteByTokenHash(
     )
     const inviteRow = (try dbQuery(
       tx,
-      "SELECT household_id, member_id, display_name, actor_role, CASE WHEN invite_expires_at IS NOT NULL THEN to_char(invite_expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') ELSE NULL END AS expires_at_iso, (invite_expires_at IS NOT NULL AND invite_expires_at <= NOW()) AS is_expired FROM grace_care_circle_members WHERE invite_token_hash = $1 AND member_status = 'InvitedMember' AND account_key IS NULL LIMIT 1",
+      "SELECT household_id, member_id, display_name, actor_role, invited_by, can_view_screen, can_control_screen, CASE WHEN invite_expires_at IS NOT NULL THEN to_char(invite_expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') ELSE NULL END AS expires_at_iso, (invite_expires_at IS NOT NULL AND invite_expires_at <= NOW()) AS is_expired FROM grace_care_circle_members WHERE invite_token_hash = $1 AND member_status = 'InvitedMember' AND account_key IS NULL LIMIT 1",
       [tokenHash],
     )).rows[0]
     if (inviteRow === undefined) {
@@ -2093,19 +2091,13 @@ export effect function lookupCareCircleInviteByTokenHash(
     if (keyRow === undefined || readString(keyRow, "hdek_status") !== "HdekActive") {
       return { status: "invalid" as const }
     }
-    const seniorRow = (try dbQuery(
-      tx,
-      "SELECT display_name FROM grace_care_circle_members WHERE household_id = $1 AND actor_role = 'SeniorOwner' LIMIT 1",
-      [householdId],
-    )).rows[0]
+    const memberId = readString(inviteRow, "member_id")
     const role = try decodeLiteral(inviteRow, "actor_role", ACTOR_ROLES)
     const expiresRaw = inviteRow.expires_at_iso
     return {
       status: "valid" as const,
-      seniorDisplayName: readString(seniorRow ?? {}, "display_name", "Margaret"),
-      memberId: readString(inviteRow, "member_id"),
-      invitedName: readString(inviteRow, "display_name", readString(inviteRow, "member_id")),
-      role,
+      invitedName: readString(inviteRow, "display_name", memberId),
+      offer: try inviteOffer(tx, householdId, memberId, role, inviteRow),
       expiresAt: typeof expiresRaw === "string" && expiresRaw.length > 0 ? expiresRaw : null,
     }
   })
