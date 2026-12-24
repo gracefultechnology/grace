@@ -4120,6 +4120,18 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       expect(parityRes.status).toBe(200);
       expect(await parityRes.json()).toMatchObject({ householdParity: { ManageSavedDetails: { pharmacy: "Oakridge" } } });
 
+      // spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"
+      const aboutHer = { doctorName: "Dr. Patel", allergies: "penicillin" };
+      const aboutRes = await fetch(`${base}/api/product/enclave/circle`, {
+        method: "POST",
+        headers: primaryHeaders,
+        body: JSON.stringify({ action: "editHouseholdParity", section: "ManageAboutHer", data: aboutHer }),
+      });
+      expect(aboutRes.status).toBe(200);
+      expect(await aboutRes.json()).toMatchObject({
+        householdParity: { ManageSavedDetails: { pharmacy: "Oakridge" }, ManageAboutHer: aboutHer },
+      });
+
       const badCallingShape = await fetch(`${base}/api/product/enclave/calling`, {
         method: "POST",
         headers: seniorHeaders,
