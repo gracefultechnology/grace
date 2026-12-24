@@ -1085,6 +1085,23 @@ describe("project CLI", () => {
       fs.mkdirSync(path.join(warnRoot, "apps/cloud"), { recursive: true });
       fs.writeFileSync(path.join(warnRoot, "apps/cloud/wrangler.jsonc"), JSON.stringify({ workers_dev: true }));
 
+      const policy = path.join(warnRoot, "apps/app/android/res/xml/network_security.xml");
+      const kept = fs.readFileSync(policy, "utf8");
+      const tls = async () => (parseJson((await runRecorded(["enclave", "check", "--json"], warnRoot, warnRoot)).out) as typeof parsed)
+        .data.checks.find((check) => check.area === "android-tls")?.passed;
+      for (const loosened of [
+        kept.replace('<domain includeSubdomains="true">graceforseniors.com</domain>', ""),
+        kept.replace('<domain includeSubdomains="true">eliza.app', '<domain includeSubdomains="false">eliza.app'),
+        kept.replace('<domain-config cleartextTrafficPermitted="false">', '<domain-config cleartextTrafficPermitted="true">'),
+        kept.replace("</network-security-config>", '<domain-config cleartextTrafficPermitted="true"><domain>enclave.graceforseniors.com</domain></domain-config></network-security-config>'),
+      ]) {
+        expect(loosened).not.toBe(kept);
+        fs.writeFileSync(policy, loosened);
+        expect(await tls(), loosened).toBe(false);
+      }
+      fs.writeFileSync(policy, kept);
+      expect(await tls()).toBe(true);
+
       const nonStrict = await runRecorded(["enclave", "check", "--json"], warnRoot, warnRoot);
       expect(nonStrict.exitCode).toBe(0);
       const nonStrictData = parseJson(nonStrict.out) as typeof parsed;

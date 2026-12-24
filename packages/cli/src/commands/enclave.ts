@@ -89,12 +89,17 @@ function readOptionalFile(filePath: string): string | undefined {
   }
 }
 
+const httpsOnlyDomains = ["graceforseniors.com", "eliza.app"];
+
+// spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"
 function checkAndroidTls(rootDir: string): EnclaveCheckItem {
-  const xml = readOptionalFile(path.join(rootDir, "apps/app/android/res/xml/network_security.xml"));
-  const passed = xml !== undefined
-    && /cleartextTrafficPermitted="false"/.test(xml)
-    && !/cleartextTrafficPermitted="true"/.test(xml);
-  const detail = passed ? "network_security.xml disables cleartext" : "network_security.xml is missing or permits cleartext";
+  const xml = readOptionalFile(path.join(rootDir, "apps/app/android/res/xml/network_security.xml")) ?? "";
+  const refusing = [...xml.matchAll(/<domain-config cleartextTrafficPermitted="false">([\s\S]*?)<\/domain-config>/g)].map((match) => match[1] ?? "").join("");
+  const permitting = xml.replace('<base-config cleartextTrafficPermitted="true" />', "").includes('cleartextTrafficPermitted="true"');
+  const refused = xml.includes('<base-config cleartextTrafficPermitted="false"') ||
+    httpsOnlyDomains.every((domain) => refusing.includes(`<domain includeSubdomains="true">${domain}</domain>`));
+  const passed = refused && !permitting;
+  const detail = passed ? "network_security.xml refuses cleartext to Grace's own domains" : "network_security.xml is missing or permits cleartext to Grace's own domains";
   return { id: "android-tls-no-cleartext", area: "android-tls", passed, detail, warnings: [] };
 }
 
