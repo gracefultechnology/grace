@@ -48,6 +48,13 @@ const goHome = (page: Page) => onSusansPhone(page, "rides-go-home");
 
 const susansPhone = (page: Page) => page.locator("#gxPhoneScreen");
 
+const saveTitle = async (page: Page, title: string) => {
+  const phone = susansPhone(page);
+  await phone.getByRole("textbox", { name: "What is it?" }).fill(title);
+  await phone.getByRole("button", { name: "Save", exact: true }).click();
+  await phone.getByRole("dialog").waitFor({ state: "detached" });
+};
+
 const shownView = (page: Page) => page.evaluate(() => (window as unknown as PrototypeWindow).GraceCore.S.view);
 
 const visitOnCalendar = (page: Page) => page.evaluate(() => (window as unknown as PrototypeWindow).GraceCore.X.cal.events.some((event) => event.id === "gx-sv-visit"));
@@ -463,11 +470,7 @@ test("An appointment Margaret puts back stays, and Susan can still undo the next
 test("Renaming a reminder from Susan's phone keeps its times and days until she changes them", async () => {
   await inPrototype(morning, async (page) => {
     const phone = susansPhone(page);
-    const save = async (title: string) => {
-      await phone.getByRole("textbox", { name: "What is it?" }).fill(title);
-      await phone.getByRole("button", { name: "Save", exact: true }).click();
-      await phone.getByRole("dialog").waitFor({ state: "detached" });
-    };
+    const save = (title: string) => saveTitle(page, title);
     await onSusansPhone(page, "cp-reminder-edit", "water");
     await phone.getByText("10 am and 3 pm").waitFor();
     await save("Cold water");
@@ -920,13 +923,7 @@ test("In the family app a fading message leaves the open form alone, and a missi
 // spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"
 test("Susan's phone gives the true reason a hire needs her OK", async () => {
   await inPrototype(morning, async (page) => {
-    await openApp(page, "services");
-    await tap(page, "Plumber");
-    await page.locator('#apg [data-t="sv-problem"]').filter({ hasText: "Kitchen sink is leaking" }).click();
-    await tap(page, "Get prices");
-    await page.locator("#apg").getByText(/^I suggest /).waitFor();
-    await page.locator('#apg [data-t="sv-pro-lake"]').click();
-    await tapInBox(page, "Ask Susan to OK it");
+    await askSusanForPlumber(page, "lake");
     const phone = susansPhone(page);
     await phone.getByRole("button", { name: /Lakeside Drain/ }).first().click();
     await phone.getByText("You haven’t used Lakeside before").waitFor();
@@ -939,11 +936,7 @@ test("Susan's changes wait while the tablet is offline, and she can still change
   await inPrototype(morning, async (page) => {
     const phone = susansPhone(page);
     const waiting = phone.getByText("Mom’s tablet is offline. She’ll see this when it’s back.");
-    const save = async (title: string) => {
-      await phone.getByRole("textbox", { name: "What is it?" }).fill(title);
-      await phone.getByRole("button", { name: "Save", exact: true }).click();
-      await phone.getByRole("dialog").waitFor({ state: "detached" });
-    };
+    const save = (title: string) => saveTitle(page, title);
     const add = async (title: string) => {
       await onSusansPhone(page, "cp-add");
       await save(title);
