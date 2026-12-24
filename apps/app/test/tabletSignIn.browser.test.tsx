@@ -7,7 +7,9 @@ import { encode } from "uqr";
 import { cdp, page, userEvent } from "vitest/browser";
 import type { AccountStatus, TabletEnclaveRequest } from "../src/accountPlugin.ts";
 import { application } from "../src/app.vibe";
+import { Bills } from "../src/bills.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
+import { HomeShortcuts } from "../src/shortcuts.vibe";
 import { testRidesFixture } from "./careFixtures.ts";
 import { AccountActions, webOrigin } from "../src/graceAccount.vibe";
 import type { PasswordVault } from "../src/passwords.vibe";
@@ -981,6 +983,72 @@ it('Keep the old account while upgrading mail access (spec/app/setup.md, "An enr
   await act(() => userEvent.click(link));
   await expect.element(address).toHaveValue(destination);
   expect(new Set(reads)).toEqual(new Set(["status", "gmail/triage", "gmail/read", "calendar/feed"]));
+});
+
+// spec/app/bills.md, "Story: See a bill that came by email, and say if it is mine"
+// spec/app/bills.md, "Story: Grace keeps one record of each of my bills"
+// spec/app/bills.md, "Story: Remind me before my bill is due"
+it("A bill in the signed-in mail asks if it is hers, reminds on her tap and keeps her word that she paid it", async () => {
+  localStorage.clear();
+  onTestFinished(() => localStorage.clear());
+  const due = new Date(Date.now() + 10 * day).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+  const owner = { accountId: "bill-owner", leaseVersion: "bill-lease", email: "reader@example.test", connectionId: "bill-google", connected: () => true };
+  const account = googleTabletAccount(owner);
+  const letter = (externalId: string, fromEmail: string, subject: string) =>
+    ({ externalId, from: "Utility Water", fromEmail, subject, snippet: "", receivedAt: new Date().toISOString(), isUnread: true, labels: ["INBOX"] });
+  const real = letter("bill", "billing@utility.example", "Your water bill is ready");
+  const forged = letter("forged", "billing@utility.example", "Your water bill is overdue");
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    account: {
+      ...account,
+      readGoogle: (input: { route: string; query?: Record<string, string | undefined> }) => {
+        const said = (body: unknown) => Promise.resolve({ status: 200, body: JSON.stringify(body) });
+        if (input.route === "gmail/triage") return said({ accountId: owner.accountId, messages: [real, forged], nextPageToken: null });
+        if (input.route !== "gmail/read") return account.readGoogle(input);
+        const isReal = input.query?.messageId === real.externalId;
+        return said({ accountId: owner.accountId, message: isReal ? real : forged, historyId: "12", attachments: [], bodyTextAvailable: true,
+          authenticationResults: `mx.google.com; dmarc=${isReal ? "pass" : "fail"} header.from=utility.example`,
+          bodyText: `Account ending in 4471. Amount due: $64.20. Due date: ${due}. Pay at https://pay.elsewhere.example/now` });
+      },
+    },
+  }));
+  await mount(runtime);
+  const click = (name: string) => act(() => userEvent.click(button(name)));
+  const binding = async (name: string, story: string, quint: string) => {
+    await expect.element(button(name)).toHaveAttribute("data-story", `spec/app/bills.md, "Story: ${story}"`);
+    await expect.element(button(name)).toHaveAttribute("data-quint", quint);
+  };
+  const list = "Grace keeps one record of each of my bills";
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Email 2 new/ })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /Your water bill is overdue/ })));
+  await expect.element(page.getByText(/This may not be a real bill. Don’t pay it from this email.*billing@utility\.example/)).toBeVisible();
+  await expect.element(button("Not now")).not.toBeInTheDocument();
+  await expect.element(button("Help me pay this bill")).not.toBeInTheDocument();
+  await click("Home");
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Email/ })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /Your water bill is ready/ })));
+  await expect.element(page.getByText("This email came from utility.example", { exact: true })).toBeVisible();
+  await binding("Not now", list, "answerBill");
+  await binding("Yes", list, "answerBill");
+  await click("Yes");
+  await expect.element(page.getByText("To pay, ask me to open Utility Water by its name.", { exact: true })).toBeVisible();
+  await expect.element(button("Help me pay this bill")).not.toBeInTheDocument();
+  await act(() => runtime.runPromise(Effect.flatMap(HomeShortcuts, (shortcuts) => shortcuts.addShortcut({ title: "Water", url: "https://my.utility.example/home" }))));
+  await binding("Help me pay this bill", "See a bill that came by email, and say if it is mine", "offersHelpWithBill");
+  await binding("Remind me 3 days before", "Remind me before my bill is due", "keepReminder");
+  await click("Remind me 3 days before");
+  await expect.element(page.getByText(/^I’ll remind you on .* at 9:00 am\.$/)).toBeVisible();
+  await expect.element(button("Remind me 3 days before")).not.toBeInTheDocument();
+  await binding("I paid it", list, "sayPaid");
+  await click("I paid it");
+  await expect.element(page.getByText("You told me you paid this one.", { exact: true })).toBeVisible();
+  await expect.element(page.getByText(/^I’ll remind you on/)).not.toBeInTheDocument();
+  await expect.element(button("Help me pay this bill")).not.toBeInTheDocument();
+  const kept = await runtime.runPromise(Effect.flatMap(Bills, (bills) => bills.get()));
+  expect(kept.bills.map(({ site, hers, saidPaid, result, reminder }) => ({ site, hers, saidPaid, result, reminder })))
+    .toEqual([{ site: "utility.example", hers: true, saidPaid: true, result: "NotSubmitted", reminder: "" }]);
+  expect(JSON.stringify({ ...localStorage })).toContain("grace:bills:v1:");
 });
 
 it("A signed-in tablet asks to add email on Home until Google mail may be read", async () => {

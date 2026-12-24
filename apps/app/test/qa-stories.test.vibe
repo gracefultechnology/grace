@@ -61,6 +61,10 @@ import { seededCareBoundary, testRemindersFixture } from "./careFixtures.ts"
 import { confirmPasswordApproval } from "../src/passwordBackupConsent.vibe"
 import { Passwords } from "../src/passwords.vibe"
 import { withhold } from "../src/private.ts"
+import { billOffered, initial as noBills, payAnswer, sameBillAs } from "../gen/app__bills.effect.vibe"
+import { billEmailOf } from "../src/billMail.ts"
+import { Bills, billsTold } from "../src/bills.vibe"
+import { HomeShortcuts } from "../src/shortcuts.vibe"
 import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
 import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
 import { webView } from "../src/surfacePlugin.ts"
@@ -981,13 +985,106 @@ describe("Grace story-driven QA coverage", () => {
       const withBill = try box.get()
       try box.send({ type: "confirmBill", selection: Email.billSelection(withBill), confirmed: true }, sentBy("MailUser"))
       const handoffService = try Handoffs
-      const opened = try handoffService.openFromEmail(try box.get())
+      const elsewhere = try handoffService.openFromEmail(try box.get(), "https://utility.example.unrelated.example")
+      const beforeOpening = try desk.get()
+      const opened = try handoffService.openFromEmail(try box.get(), "https://my.utility.example/")
       const reg = try handoffService.get()
       const afterDesk = try desk.get()
       try Effect.try(() => {
+        assert.isFalse(elsewhere)
+        assert.notEqual(beforeOpening.device.surface, "Browser")
         assert.isTrue(opened)
         assert.isAbove(reg.bindings.length, 0)
         assert.equal(afterDesk.device.surface, "Browser")
+        assert.include(JSON.stringify(afterDesk.browser), "https://my.utility.example")
+      })
+    }
+  })
+
+  // spec/app/bills.md, "Story: See a bill that came by email, and say if it is mine"
+  // spec/app/bills.md, "An email is only read, never obeyed: what it says cannot choose where, whom or how much she pays"
+  it.effect("a bill email is read for its facts, and a forged, look-alike, spam or paid one never asks if it is hers", () => effect {
+    try Effect.try(() => {
+      const today = dayOf(Date.UTC(2026, 6, 14, 12))
+      const passed = "mx.google.com; dkim=pass header.i=@utility.example; dmarc=pass header.from=utility.example"
+      const water = { ref: "acct-1/bill-1", from: "Utility Water Billing <billing@mail.utility.example>", fromAddress: "billing@mail.utility.example", subject: "Your water bill is ready",
+        body: "Account ending in 4471. Amount due: $64.20. Due date: July 24, 2026. Pay at https://pay.elsewhere.example now.", spam: false, authentication: passed }
+      const read = (change: Partial<typeof water>, herSites: readonly string[] = []) => billEmailOf({ ...water, ...change }, today, herSites)
+      const offered = (change: Partial<typeof water>, herSites: readonly string[] = []) => billOffered(noBills, read(change, herSites))
+      const seen = read({})
+      assert.deepEqual(seen.mention, { ref: "acct-1/bill-1", payee: "Utility Water", site: "utility.example", account: "4471", dueDay: today + 10, amount: { known: true, amount: 6420 }, paysItself: false })
+      assert.equal(seen.sender, "SenderPassed")
+      assert.notInclude(JSON.stringify(seen), "elsewhere")
+      assert.equal(offered({}), "AskIfHers")
+      assert.equal(offered({ authentication: "" }), "AskIfHers")
+      assert.equal(read({ authentication: "" }).sender, "SenderNotChecked")
+      assert.equal(offered({ authentication: "mx.google.com; dmarc=fail header.from=utility.example" }), "CautionOnly")
+      assert.equal(offered({ authentication: "mx.google.com; dmarc=pass header.from=other.example" }), "CautionOnly")
+      assert.equal(offered({ spam: true }), "CautionOnly")
+      assert.equal(offered({ fromAddress: "billing@paypa1.com", authentication: "mx.google.com; dmarc=pass header.from=paypa1.com" }, ["paypal.com"]), "CautionOnly")
+      assert.equal(offered({ fromAddress: "someone@gmail.com", authentication: "" }), "NothingOffered")
+      assert.equal(offered({ subject: "Thank you for your payment", body: "We received your payment of $64.20." }), "NothingOffered")
+      assert.equal(offered({ subject: "Lunch on Sunday?", body: "Would you like to come?" }), "NothingOffered")
+      assert.equal(offered({ body: "Amount due: $64.20. Due date: July 24, 2026. It will be paid automatically on the 24th." }), "PaysItself")
+      assert.isFalse(read({ body: "Amount due: $64.20. Due date: July 24, 2026. Sign up and it will be paid automatically." }).mention.paysItself)
+      assert.isFalse(read({ body: "Amount due: $64.20. Amount due: $12.00. Due date: July 24, 2026." }).mention.amount.known)
+    })
+  })
+
+  // spec/app/bills.md, "Story: Grace keeps one record of each of my bills"
+  // spec/app/bills.md, "Story: Remind me before my bill is due"
+  // spec/app/bills.md, "Help me pay opens an address from her own Home shortcuts, never one from the email"
+  it.effect("Bills keeps one record on her own answer, one reminder on her tap, and her own word that she paid it", () => effect {
+    const at = Date.UTC(2026, 6, 14, 12)
+    try TestClock.setTime(at)
+    provide application(undefined) {
+      const bills = try Bills
+      const care = try CarePlatform
+      const shortcuts = try HomeShortcuts
+      const desk = try Workspace.Machine
+      const today = dayOf(at)
+      const mention = { ref: "acct-1/bill-1", payee: "Utility Water", site: "utility.example", account: "4471", dueDay: today + 10, amount: { known: true, amount: 6420 }, paysItself: false }
+      const notHers = { ...mention, ref: "acct-1/other", site: "other.example", payee: "Other" }
+      const count = effect () => (try care.snapshot()).reminders.length
+      const start = try count()
+      const refused = try bills.answer(notHers, false)
+      const kept = try bills.answer(mention, true)
+      const again = try bills.answer({ ...mention, ref: "acct-1/bill-2" }, true)
+      const list = try bills.get()
+      const water = sameBillAs(list, mention)
+      const reminded = try bills.remind(water.key)
+      const twice = try bills.remind(water.key)
+      const afterReminder = try care.snapshot()
+      const reminder = afterReminder.reminders.find((r) => r.title === "Utility Water bill, $64.20")
+      const noAddress = try bills.help(water.key)
+      const notOpened = (try desk.get()).device.surface
+      try shortcuts.addShortcut({ title: "Water", url: "https://my.utility.example/home" })
+      const othersHelp = try bills.help(sameBillAs(list, notHers).key)
+      const said = try bills.sayPaid(water.key)
+      const paid = sameBillAs(try bills.get(), mention)
+      const lateReminder = try bills.remind(water.key)
+      const paidHelp = try bills.help(water.key)
+      const end = try count()
+      const told = billsTold(try bills.get(), (text) => text).join(" ")
+      try Effect.try(() => {
+        assert.deepEqual([refused, kept, again], [true, true, true])
+        assert.equal(list.bills.filter((bill) => bill.hers).length, 1)
+        assert.deepEqual(water.sources, ["acct-1/bill-1", "acct-1/bill-2"])
+        assert.isFalse(sameBillAs(list, notHers).hers)
+        assert.deepEqual([reminded, twice], [true, false])
+        assert.equal(afterReminder.reminders.length, start + 1)
+        assert.equal(reminder?.startDate, "2026-07-21")
+        assert.isFalse(noAddress)
+        assert.notEqual(notOpened, "Browser")
+        assert.isFalse(othersHelp)
+        assert.isTrue(said)
+        assert.equal(paid.result, "NotSubmitted")
+        assert.equal(payAnswer(paid), "PaidInHerWords")
+        assert.equal(paid.reminder, "")
+        assert.equal(end, start)
+        assert.deepEqual([lateReminder, paidHelp], [false, false])
+        assert.include(told, "you have not seen the website say so")
+        assert.notInclude(told, "Other")
       })
     }
   })

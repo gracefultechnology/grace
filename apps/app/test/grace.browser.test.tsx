@@ -526,7 +526,7 @@ it.each(emergencyMoments)('No emergency control is offered in chat through %s (s
 
 // spec/app/browserControls.md, "Story: Find a sign-in code"
 // spec/app/workspace.md, "Story: Leave and return without hidden work"
-it("opens the latest inbox message only for email delivery and returns to the same code page", async () => {
+it("opens only the website's own code email, never the newest bill, and returns to the same code page", async () => {
   const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
   localStorage.clear();
   localStorage.setItem("accounts", JSON.stringify(kept(false)));
@@ -590,7 +590,18 @@ it("opens the latest inbox message only for email delivery and returns to the sa
   expect(workspace().device.surface).toBe("Browser");
   await tap(check);
   await expect.poll(() => workspace().device.surface).toBe("Email");
-  await expect.element(ui.getByText("Your Riverside Power bill is ready", { exact: true })).toBeVisible();
+  const looking = ui.getByText("I’m looking for the email with your code. It can take a minute.", { exact: true });
+  await expect.element(looking).toHaveAttribute("data-story", story);
+  await expect.element(looking).toHaveAttribute("data-quint", "codeSearch");
+  await expect.element(ui.getByRole("button", { name: /^Riverside Power.*bill is ready/ })).toBeVisible();
+  const deliver = (from: string, fromEmail: string, subject: string, body: string) => fetch(new URL("/fake/gmail/incoming", cloud), {
+    method: "POST", headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" }, body: JSON.stringify({ to: gmail, from, fromEmail, subject, body }),
+  });
+  await deliver("Library", "no-reply@library.example", "Your library sign-in code", "Your library sign-in code is 482913.");
+  await deliver("Parcel Desk", "codes@parcel-desk.test", "Your sign-in code", "Your verification code is 771204.");
+  await expect.element(ui.getByRole("heading", { name: "Your library sign-in code", exact: true })).toBeVisible();
+  await expect.element(looking).not.toBeInTheDocument();
+  await expect.element(ui.getByText(/771204/)).not.toBeInTheDocument();
   const back = ui.getByRole("button", { name: "Back to website", exact: true });
   await expect.element(back).toHaveAttribute("data-story", 'spec/app/workspace.md, "Story: Leave and return without hidden work"');
   await expect.element(back).toHaveAttribute("data-quint", "visit");
