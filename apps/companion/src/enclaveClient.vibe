@@ -1239,7 +1239,7 @@ function readWebsiteBill(input: unknown): WebsiteBillReview | undefined {
   return { householdId, requestId, expiresAt, state }
 }
 
-function makeEnclaveServicesAndOperatorMethods(origin: string, transport: EnclaveTransport) {
+function makeEnclaveServicesMethods(origin: string, transport: EnclaveTransport) {
   const { execute, postJson, readJson } = transport
   effect function readService<S, E>(endpoint: string, vertical: string, label: string, decode: (input: unknown) => S!E) {
     const { raw, status } = try transport.readSettled(endpoint, label)
@@ -1437,6 +1437,12 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
         effect syncMedications(payload: EnclaveMedicationsActionPayload) {
           try postJson(ROUTE_PATHS.medications, payload)
         },
+  }
+}
+
+function makeEnclaveOperatorMethods(origin: string, transport: EnclaveTransport) {
+  const { execute, postJson, readJson } = transport
+  return {
         effect fetchEnclaveHealth() {
           const endpoint = ROUTE_PATHS.health
           const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
@@ -1526,7 +1532,8 @@ function makeRemoteEnclaveLayer(
       const transport = makeEnclaveTransport(http, origin, tokenSource)
       return {
         ...makeEnclaveCoreMethods(origin, transport),
-        ...makeEnclaveServicesAndOperatorMethods(origin, transport),
+        ...makeEnclaveServicesMethods(origin, transport),
+        ...makeEnclaveOperatorMethods(origin, transport),
       }
     },
   )

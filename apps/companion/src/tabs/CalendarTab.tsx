@@ -776,7 +776,7 @@ function AppointmentCard({
   readonly onDeleteClick: () => void;
 }) {
   const { calendar, date, time } = shown;
-  const field = useId();
+  const fieldId = useId();
   const [editing, setEditing] = useState(false);
   const [editRevision, setEditRevision] = useState<number>();
   const [editTitle, setEditTitle] = useState(calendar.title);
@@ -813,18 +813,18 @@ function AppointmentCard({
         <div className="flex flex-col gap-3 rounded-tile border border-border bg-surface-subtle p-3.5">
           <span className="text-control font-bold text-foreground">Edit Appointment</span>
           <div className="flex flex-col gap-1">
-            <Label htmlFor={`${field}-title`}>Appointment title</Label>
+            <Label htmlFor={`${fieldId}-title`}>Appointment title</Label>
             <Input
-              id={`${field}-title`}
+              id={`${fieldId}-title`}
               value={editTitle}
               onChange={(event) => setEditTitle(event.currentTarget.value)}
               className="h-12 text-detail"
             />
           </div>
           <div className="flex flex-col gap-1">
-            <Label htmlFor={`${field}-place`}>Location</Label>
+            <Label htmlFor={`${fieldId}-place`}>Location</Label>
             <Input
-              id={`${field}-place`}
+              id={`${fieldId}-place`}
               value={editPlace}
               onChange={(event) => setEditPlace(event.currentTarget.value)}
               className="h-12 text-detail"
@@ -832,9 +832,9 @@ function AppointmentCard({
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1">
-              <Label htmlFor={`${field}-date`}>Date</Label>
+              <Label htmlFor={`${fieldId}-date`}>Date</Label>
               <Input
-                id={`${field}-date`}
+                id={`${fieldId}-date`}
                 type="date"
                 value={editDate}
                 onChange={(event) => setEditDate(event.currentTarget.value)}
@@ -842,9 +842,9 @@ function AppointmentCard({
               />
             </div>
             <div className="flex flex-col gap-1">
-              <Label htmlFor={`${field}-time`}>Time</Label>
+              <Label htmlFor={`${fieldId}-time`}>Time</Label>
               <Input
-                id={`${field}-time`}
+                id={`${fieldId}-time`}
                 type="time"
                 value={editTime}
                 onChange={(event) => setEditTime(event.currentTarget.value)}
