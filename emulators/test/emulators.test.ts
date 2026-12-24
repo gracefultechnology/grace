@@ -3772,6 +3772,31 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     expect(mediaPost.id).toBe("media-42");
     expect(mediaPost.tabletReported).toBe(true);
 
+    // spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"
+    const mediaRecord = `${base}/api/product/enclave/companion/media`;
+    const postMedia = (headers: Record<string, string>, action: string, data: Record<string, unknown>) =>
+      fetch(mediaRecord, { method: "POST", headers, body: JSON.stringify({ action, data }) });
+    const mediaAsTablet = async () =>
+      ((await (await fetch(mediaRecord, { headers: seniorHeaders })).json()) as { readonly data: unknown }).data;
+    const show = (id: string, title: string) => ({ id, title, url: `https://youtu.be/${id}` });
+    const familyHeaders = { ...seniorHeaders, "x-grace-actor-role": "FamilyMember" };
+    const garden = { ...show("show-garden", "Gardening Hour"), addedBy: "Susan" };
+    const welk = { ...show("show-welk", "Lawrence Welk"), addedBy: "Margaret" };
+    const firstShow = await postMedia(caregiverHeaders, "sendVideoShow", { kind: "VideoShow", ...show("show-garden", "Gardening Hour") });
+    expect(firstShow.status).toBe(200);
+    expect(await firstShow.json()).toMatchObject({ id: "show-garden", tabletReported: false });
+    expect((await postMedia(familyHeaders, "sendVideoShow", { kind: "VideoShow", ...show("show-welk", "Lawrence Welk") })).status).toBe(200);
+    expect(await mediaAsTablet()).toEqual({ clips: [], shows: [garden, welk], onTablet: [] });
+    expect((await postMedia(caregiverHeaders, "sendVideoShow", { id: "show-bad", title: "No link" })).status).toBe(400);
+    expect((await postMedia(familyHeaders, "removeMediaItem", { id: "show-garden" })).status).toBe(403);
+    expect((await postMedia(caregiverHeaders, "confirmOnTablet", { onTablet: ["show-garden", "show-gone"] })).status).toBe(200);
+    expect(await mediaAsTablet()).toMatchObject({ shows: [garden, welk], onTablet: [] });
+    expect((await postMedia(seniorHeaders, "confirmOnTablet", { onTablet: ["show-garden", "show-gone"] })).status).toBe(200);
+    expect((await postMedia(seniorHeaders, "share", { kind: "photo", id: "roses", name: "Roses.jpg", recipientId: "susan" })).status).toBe(200);
+    expect(await mediaAsTablet()).toMatchObject({ id: "roses", shows: [garden, welk], onTablet: ["show-garden"] });
+    expect((await postMedia(caregiverHeaders, "removeMediaItem", { id: "show-garden" })).status).toBe(200);
+    expect(await mediaAsTablet()).toEqual({ clips: [], shows: [welk], onTablet: [] });
+
     const sync1 = (await (
       await fetch(`${base}/api/product/enclave/companion/digest`, {
         method: "POST",
@@ -4280,6 +4305,18 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       });
       expect(parityRes.status).toBe(200);
       expect(await parityRes.json()).toMatchObject({ householdParity: { ManageSavedDetails: { pharmacy: "Oakridge" } } });
+
+      // spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"
+      const aboutHer = { doctorName: "Dr. Patel", allergies: "penicillin" };
+      const aboutRes = await fetch(`${base}/api/product/enclave/circle`, {
+        method: "POST",
+        headers: primaryHeaders,
+        body: JSON.stringify({ action: "editHouseholdParity", section: "ManageAboutHer", data: aboutHer }),
+      });
+      expect(aboutRes.status).toBe(200);
+      expect(await aboutRes.json()).toMatchObject({
+        householdParity: { ManageSavedDetails: { pharmacy: "Oakridge" }, ManageAboutHer: aboutHer },
+      });
 
       const badCallingShape = await fetch(`${base}/api/product/enclave/calling`, {
         method: "POST",
