@@ -1,6 +1,6 @@
 // spec/companion/index.md, "Story: Be in a call with Margaret from my phone"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
 import type { LiveKitClientOptions, LiveKitRoomSession, LiveKitSessionState } from "@repo/shared";
-import { Effect, Exit, Scope } from "effect";
+import { Effect, Exit, Schema, Scope } from "effect";
 import { act } from "react";
 import { expect, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
@@ -37,13 +37,13 @@ interface FakeLiveKitController {
   setState: (next: LiveKitSessionState) => void;
 }
 
-function makeCanvasStream(): { readonly stream: MediaStream; readonly track: MediaStreamTrack } {
+function makeCanvasStream(width = 16, height = 16): { readonly stream: MediaStream; readonly track: MediaStreamTrack } {
   const canvas = document.createElement("canvas");
-  canvas.width = 16;
-  canvas.height = 16;
+  canvas.width = width;
+  canvas.height = height;
   const ctx = canvas.getContext("2d");
   if (ctx !== null) {
-    ctx.fillRect(0, 0, 16, 16);
+    ctx.fillRect(0, 0, width, height);
   }
   const stream = canvas.captureStream(1);
   const track = stream.getVideoTracks()[0];
@@ -52,6 +52,15 @@ function makeCanvasStream(): { readonly stream: MediaStream; readonly track: Med
     for (const t of stream.getTracks()) t.stop();
   });
   return { stream, track };
+}
+
+function shownPicture(video: HTMLVideoElement | null) {
+  if (video === null) throw new Error("Expected the shared screen");
+  const box = video.getBoundingClientRect();
+  const scale = Math.min(box.width / video.videoWidth, box.height / video.videoHeight);
+  const width = video.videoWidth * scale;
+  const height = video.videoHeight * scale;
+  return { left: box.left + (box.width - width) / 2, top: box.top + (box.height - height) / 2, width, height };
 }
 
 function installFakeLiveKit(options: { readonly initialState?: LiveKitSessionState; readonly publishOk?: boolean } = {}) {
@@ -249,7 +258,7 @@ it("CallScreenMirrorStage renders remote screen-share video and publishes Point,
 
   const session = sessions[0];
   if (session === undefined) throw new Error("Expected LiveKit session");
-  const share = makeCanvasStream();
+  const share = makeCanvasStream(1280, 800);
 
   await runtime.runPromise(
     Effect.flatMap(CallingMachine, (m) => m.send({ type: "startSharing", viewerIds: ["susan"] }, testSender("Tablet"))),
@@ -264,8 +273,20 @@ it("CallScreenMirrorStage renders remote screen-share video and publishes Point,
   expect(shareVideo).not.toBeNull();
   expect(shareVideo?.srcObject).toBe(share.stream);
 
-  await page.getByRole("button", { name: /Point at a spot on Margaret's screen/ }).click();
+  await expect.poll(() => shareVideo?.videoWidth).toBe(1280);
+  const surface = page.getByRole("button", { name: /Point at a spot on Margaret's screen/ });
+  const picture = shownPicture(shareVideo);
+  const onButton = surface.element().getBoundingClientRect();
+  const spot = { x: picture.left + (1220 / 1280) * picture.width, y: picture.top + (60 / 800) * picture.height };
+  await surface.click({ position: { x: spot.x - onButton.left, y: spot.y - onButton.top } });
   await expect.poll(() => session.publishedData.length).toBe(1);
+  const { x, y } = Schema.decodeUnknownSync(Schema.Struct({ x: Schema.Number, y: Schema.Number }))(JSON.parse(session.publishedData[0] ?? "{}"));
+  expect(Math.abs(x - 95.3)).toBeLessThanOrEqual(1);
+  expect(Math.abs(y - 7.5)).toBeLessThanOrEqual(1);
+  await expect.poll(() => {
+    const ring = document.querySelector("[data-copilot-ring]")?.getBoundingClientRect();
+    return ring === undefined ? Infinity : Math.hypot(ring.left + ring.width / 2 - spot.x, ring.top + ring.height / 2 - spot.y);
+  }).toBeLessThan(6);
   const pointMsg: unknown = JSON.parse(session.publishedData[0] ?? "{}");
   expect(pointMsg).toMatchObject({
     type: "screenMsg",

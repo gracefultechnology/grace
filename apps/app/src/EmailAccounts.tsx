@@ -1,6 +1,6 @@
 // spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/accounts.md, "Only a provider this tablet can finish is offered"; spec/app/accounts.md, "Only the current sign-in attempt can add or renew an account"; spec/app/accounts.md, "An address at a listed company goes to that company’s own page"; spec/app/accounts.md, "Other email connects through its own servers, asking for them when the tablet cannot find them"; spec/app/accounts.md, "Mail settings can be looked up from her address, and fill the form for her to check"; spec/app/accounts.md, "Remove anyway discards the waiting email only after she confirms how much"; spec/app/accounts.md, "Nothing she types to sign in enters the tablet’s state"; spec/app/accounts.md, "The settings pages go back one step at a time"; spec/app/accounts.md, "Signing in again renews the same account"; spec/app/accounts.md, "Turning a use off hides it and keeps the account"; spec/app/accounts.md, "Removing asks first and waits for unsent email"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"
 import {
-  type AccountColour, Alert, Button, EmailAccountList, EmailAccountPage, EmailAccountRow, type EmailProvider, emailProviders, MailServersForm,
+  accountColours, Alert, Button, EmailAccountList, EmailAccountPage, EmailAccountRow, type EmailProvider, emailProviders, MailServersForm,
   type MailServersFormProps, OtherEmailForm, type OtherEmailProblem, PageText, ProviderGrid, RemoveAccountDialog, SettingsApp, type SettingsAppProps, SignInSheet, Spinner,
 } from "@repo/ui";
 import { TriangleAlert } from "lucide-react";
@@ -19,7 +19,6 @@ const providers = { Gmail: "gmail", Outlook: "outlook", Yahoo: "yahoo", ICloud: 
 const chosen: Record<EmailProvider, Provider> = { gmail: "Gmail", outlook: "Outlook", yahoo: "Yahoo", icloud: "ICloud", aol: "Aol", other: "OtherEmail" };
 const chosenProviders = Object.values(chosen);
 const tiles = new Map((Object.keys(providers) as Provider[]).map((p) => [`prov-${p}`, providers[p]]));
-const colours = [1, 2, 3, 4, 5] as const satisfies readonly AccountColour[];
 const home = "Email & calendar";
 const add = "Add an email";
 const other = "Other email";
@@ -81,7 +80,7 @@ function Settings({ registry, can, send, boxes, frame }: {
     if (companyNotReady(registry, id) && state?.connection !== "Connected") return "notReady";
     return state && accountStatus(state) === "MailNeedsSignIn" ? "needsSignIn" : "connected";
   };
-  const colour = (a: Account) => colours[a.colour] ?? colours[0];
+  const colour = (a: Account) => accountColours[a.colour % accountColours.length];
   const shown = registry.accounts.find((a) => a.id === registry.shown);
   const { signIn, page, problem } = registry;
   const sheet = signIn.stage === "ProviderPage";

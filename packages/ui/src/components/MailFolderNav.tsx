@@ -27,7 +27,10 @@ const navLabels: MailFolderNavLabels = {
   needsSignIn: "Needs you to sign in again",
 };
 
-const accountColours = ["bg-avatar-6", "bg-avatar-2", "bg-avatar-3", "bg-avatar-1", "bg-avatar-5"];
+/** The avatar tones that accounts take in turn as they are added, wherever an account shows its colour. */
+export const accountColours = [6, 2, 3, 1, 5] as const;
+
+const dotTones = { 1: "bg-avatar-1", 2: "bg-avatar-2", 3: "bg-avatar-3", 5: "bg-avatar-5", 6: "bg-avatar-6" };
 
 export type MailAccountDotProps = Omit<ComponentProps<"span">, "children"> & {
   /** The account's colour, given in turn as accounts are added: 0 to 4, then round again. */
@@ -36,7 +39,7 @@ export type MailAccountDotProps = Omit<ComponentProps<"span">, "children"> & {
 
 /** The small round mark of an email account's colour, beside its name (prototype `.acdot`). */
 export function MailAccountDot({ colour, className, ...props }: MailAccountDotProps) {
-  return <span aria-hidden className={cn("inline-block size-3.5 flex-none rounded-full", accountColours[colour % accountColours.length], className)} {...props} />;
+  return <span aria-hidden className={cn("inline-block size-3.5 flex-none rounded-full", dotTones[accountColours[colour % accountColours.length]], className)} {...props} />;
 }
 
 export type MailAccountRow = {

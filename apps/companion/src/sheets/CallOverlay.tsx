@@ -495,7 +495,7 @@ function CallScreenMirrorStage({
               autoPlay
               muted
               playsInline
-              className="size-full object-contain"
+              className="block aspect-[auto_16/10] h-auto w-full"
               ref={mediaStreamRef(screenShare)}
             />
           ) : undefined

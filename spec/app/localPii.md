@@ -11,7 +11,9 @@ and scanning admission.
 When local PII redaction is enabled and the local PII runtime is available,
 Grace warms the local PII model (`WarmPiiModel`), tokenizes personal details
 (such as names, emails, addresses, and phone numbers) before outbound cloud LLM
-requests, and restores placeholders on inbound replies. When disabled, Grace
+requests, and restores placeholders in the words and controls of inbound
+replies. A placeholder keeps its meaning for as long as the agent keeps the
+conversation, even after the setting is turned off. When disabled, Grace
 immediately requests unloading the local PII model (`UnloadPiiModel`) to free
 tablet memory and stops local neural PII scanning. Starting with the setting
 disabled leaves the model unloaded without loading weights. Deterministic

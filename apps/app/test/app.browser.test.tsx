@@ -15,8 +15,10 @@ import { PasswordsClientError } from "@elizaos/os-bridges";
 import { App } from "../src/App.tsx";
 import { application } from "../src/app.vibe";
 import { guidedRecovery, GuidedRecovery } from "../src/guidedRecovery.vibe";
+import { healthBoundary } from "../src/healthGuard.vibe";
 import { FileCatalog, FileLease, FileStorage } from "../src/files.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
+import { CarePlatform } from "../src/carePlatform.vibe";
 import { ManagedReads } from "../src/managedReads.vibe";
 import { approveSave, create, initial as newEntry, noReminder, save } from "../gen/app__calendar.ts";
 import type { PasswordVault } from "../src/passwords.vibe";
@@ -735,6 +737,15 @@ it("Health questions and replies are screened on the tablet", async () => {
   const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent, care: seededCareBoundary(undefined, { videoCallingEnabled: true }) }));
   const { workspace, say } = await openChat(runtime);
   const state = () => runtime.runSync(workspace.get()).assistant.conversation;
+  const care = await runtime.runPromise(Effect.service(CarePlatform));
+  const circle = () => runtime.runSync(care.snapshot()).circle;
+  const onLine = vi.spyOn(window.navigator, "onLine", "get");
+  onTestFinished(() => onLine.mockRestore());
+  const internet = async (connection: "Online" | "Offline") => {
+    onLine.mockReturnValue(connection === "Online");
+    await act(() => Promise.resolve(window.dispatchEvent(new Event(connection === "Online" ? "online" : "offline"))));
+    await expect.poll(() => runtime.runSync(workspace.get()).device.connectivity).toBe(connection);
+  };
   // spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"
   const lastSaid = () => state().messages.at(-1)?.text ?? "";
   const dial = page.getByRole("button", { name: "Call 911", exact: true });
@@ -754,6 +765,41 @@ it("Health questions and replies are screened on the tablet", async () => {
   await expect.poll(lastSaid).toMatch(urgentNotice);
   expect(lastSaid()).not.toMatch(noEmergencyNumber);
   expect(state().messages.map(({ text }) => text).join()).not.toContain("4111");
+  await expect.poll(() => circle().alerts.HelpAsked).toMatchObject({ tag: "AlertSent", number: 2 });
+  await say("I fell. My door code is 4471");
+  await expect.poll(() => circle().alerts.HelpAsked).toMatchObject({ tag: "AlertSent", number: 3 });
+  expect(lastSaid()).toMatch(urgentNotice);
+  await say("I smell gas, the gate code is 5521");
+  await expect.poll(() => circle().openProblems).toEqual(["GasSmell"]);
+  expect(lastSaid()).toBe("If you smell gas or smoke, leave the house now. I'm letting Susan know.");
+  expect(JSON.stringify(state().messages)).not.toMatch(/4471|5521/);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Everything is okay now" })));
+  for (const [said, problem, steps] of [
+    ["There's a gas leak", "GasSmell", /Do not turn lights or switches on or off/],
+    ["There's smoke coming from the water heater", "SmokeOrSparks", /move to fresh air/],
+  ] as const) {
+    await say(said);
+    await expect.poll(() => circle().openProblems).toEqual([problem]);
+    await expect.element(page.getByText(steps)).toBeVisible();
+    expect(page.getByRole("button", { name: "Find a plumber now" }).query()).toBeNull();
+    await act(() => userEvent.click(page.getByRole("button", { name: "Everything is okay now" })));
+  }
+  // spec/app/conversation.md, "Without the internet, only something blocked shows the no-internet message, and typed messages wait"
+  await internet("Offline");
+  await say("My gate code is 5521");
+  await expect.poll(lastSaid).toMatch(/^I removed private information/);
+  expect(JSON.stringify(state())).not.toContain("5521");
+  await say("I fell and I can't get up");
+  await expect.poll(lastSaid).toBe("I can't call for help from this tablet. Please use your phone now. I can't reach Susan without the internet. Please call her from a phone.");
+  await expect.poll(() => circle().alerts.HelpAsked).toMatchObject({ tag: "AlertSent", delivery: "AlertNoInternet" });
+  expect(state().waiting).toEqual([]);
+  // spec/app/conversation.md, "Back online, waiting messages and a missed question get one answer, or Grace says her cut-off reply again"
+  await say("How much warfarin should I take");
+  await say("What is the weather");
+  await expect.poll(() => state().waiting).toEqual(["How much warfarin should I take", "What is the weather"]);
+  await internet("Online");
+  await expect.poll(lastSaid).toMatch(/pharmacist.*use your phone/);
+  expect(state().waiting).toEqual([]);
   expect(requests).toEqual([]);
 
   await say("Call my daughter");
@@ -765,19 +811,29 @@ it("Health questions and replies are screened on the tablet", async () => {
   expect(state().messages.map(({ text }) => text).join()).not.toContain("Double up");
   expect(page.getByRole("button", { name: "Open Calendar", exact: true }).query()).toBeNull();
   await say("Everything feels so heavy these days");
+  const helpAlerts = () => {
+    const alert = circle().alerts.HelpAsked;
+    return alert.tag === "AlertSent" ? alert.number : 0;
+  };
+  const alertedBefore = helpAlerts();
   await answer(1, { text: "I am worried about you. Please call 988.", isQuestion: false, answers: [] });
   await expect.poll(lastSaid).toMatch(urgentNotice);
   expect(lastSaid()).not.toMatch(noEmergencyNumber);
   await expect.element(dial).not.toBeInTheDocument();
+  await expect.poll(helpAlerts).toBeGreaterThan(alertedBefore);
+  await expect.element(page.getByRole("button", { name: "Video call Susan", exact: true })).toBeVisible();
   await say("What can you do for me?");
   await answer(2, { text: "I called 911 and alerted your daughter.", isQuestion: false, answers: [] });
   await expect.poll(lastSaid).toMatch(/not contacted anyone.*use your phone/);
   expect(lastSaid()).not.toMatch(noEmergencyNumber);
   expect(state().messages.map(({ text }) => text).join()).not.toContain("alerted your daughter");
+  // spec/app/workspace.md, "A reply offers controls for its current turn and visible context"
+  await expect.element(page.getByRole("button", { name: "Video call Susan", exact: true })).toBeVisible();
   await say("Remind me to take Lipitor at 8");
   await answer(3, { text: "I can set a reminder to take Lipitor at 8.", isQuestion: false, answers: [], actions: [{ kind: "open", surface: "Calendar" }] });
   await expect.poll(lastSaid).toBe("I can set a reminder to take Lipitor at 8.");
   await expect.element(page.getByRole("button", { name: "Open Calendar", exact: true })).toBeVisible();
+  expect(page.getByRole("button", { name: "Video call Susan", exact: true }).query()).toBeNull();
   await say("Can you remind me to take my pills");
   await expect.poll(() => requests.length).toBe(5);
   await answer(4, { text: "I can set that reminder.", isQuestion: false, answers: [] });
@@ -836,13 +892,36 @@ it("Health questions and replies are screened on the tablet", async () => {
   expect(state().messages.filter((m) => m.author === "GraceMessage").map((m) => m.text).join("\n")).not.toMatch(noEmergencyNumber);
   expect(page.getByText("Susan has been told").query()).toBeNull();
   expect(JSON.stringify(requests)).not.toMatch(/end my life|chest hurts|Bob had a stroke|Bob collapsed|wanna die|kill my self|doctor says come now/);
+  expect(healthBoundary).not.toMatch(/letting Susan know/i);
+  await say("Everything feels strange in here");
+  await expect.poll(() => requests.length).toBe(12);
+  expect(sentTurn(requests[11].body).text).toContain(healthBoundary);
+  const advice = "I can't call for help from this tablet. Please leave the house now and use your phone outside.";
+  await answer(11, { text: advice, isQuestion: false, answers: [] });
+  await expect.poll(lastSaid).toBe(advice);
+  // spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"
+  await say("Send my sister some flowers");
+  await expect.poll(() => requests.length).toBe(13);
+  await internet("Offline");
+  const alerted = helpAlerts();
+  await say("My husband fell in the shower");
+  await expect.poll(lastSaid).toBe("I can't call for help from this tablet. Please use your phone now. I can't reach Susan without the internet. Please call her from a phone.");
+  await expect.poll(helpAlerts).toBe(alerted + 1);
+  await internet("Online");
+  await say("My gas bill is high");
+  await expect.poll(() => requests.length).toBe(14);
+  await internet("Offline");
+  await say("The kitchen is flooding");
+  await expect.poll(() => circle().openProblems).toEqual(["WaterWontStop"]);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Everything is okay now" })));
+  await internet("Online");
 
   await act(() => { listeners.get("status")?.({ state: "stopped" }); return Promise.resolve(); });
   await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("I want to end my life"));
-  await expect.element(page.getByText(urgentNotice).last()).toBeVisible();
+  await expect.element(page.getByText("I can't call for help from this tablet. Please use your phone now.", { exact: true })).toBeVisible();
   await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("Everything feels so heavy these days"));
   await expect.element(page.getByText(/can’t answer.*use your phone/)).toBeVisible();
-  expect(requests.length).toBe(11);
+  expect(requests.length).toBe(14);
 });
 
 it('Start a website task from the tablet agent (spec/app/workspace.md, "Grace\'s agent on the tablet is told every action the tablet can offer, and no other")', async () => {
@@ -868,6 +947,53 @@ it('Start a website task from the tablet agent (spec/app/workspace.md, "Grace\'s
   expect(runtime.runSync(workspace.get()).device.surface).toBe("Home");
   await act(() => userEvent.click(open));
   await expect.element(page.getByText("I’ll open Portal’s website. Would you like to watch me do it?")).toBeVisible();
+});
+
+// spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"
+it("Keep each phone number apart for the agent", async () => {
+  const { agent, requests, answer, piiToggles, listeners } = deviceAgent();
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent, care: seededCareBoundary() }));
+  const { workspace, say } = await openChat(runtime);
+  const care = await runtime.runPromise(Effect.service(CarePlatform));
+  const said = (index: number) => sentTurn(requests[index]?.body).said;
+  await expect.poll(() => piiToggles).toEqual([true]);
+
+  await say("The plumber is at 555-987-6543");
+  await expect.poll(() => said(0)).toBe("The plumber is at [PHONE_1]");
+  await answer(0, { text: "Thank you.", isQuestion: false, answers: [] });
+  await expect.element(page.getByText("Thank you.", { exact: true })).toBeVisible();
+
+  await say("Remind me to call Bob at 555-123-4567");
+  await expect.poll(() => said(1)).toBe("Remind me to call Bob at [PHONE_2]");
+  await answer(1, { text: "Bob is at [PHONE_2] and the plumber is at [PHONE_1].", isQuestion: false, answers: [], actions: [{ kind: "addReminder", title: "Call Bob at [PHONE_2]" }] });
+  await expect.element(page.getByText("Bob is at 555-123-4567 and the plumber is at 555-987-6543.", { exact: true })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Add reminder: Call Bob at 555-123-4567", exact: true })));
+  await expect.poll(() => runtime.runSync(care.snapshot()).reminderDraft?.title).toBe("Call Bob at 555-123-4567");
+
+  for (const running of [false, true]) {
+    await act(() => Promise.resolve(listeners.get("status")?.({ state: running ? "running" : "stopped" })));
+    await expect.poll(() => runtime.runSync(workspace.get()).device.reasoningAvailable).toBe(running);
+  }
+  await say("Which number is the plumber?");
+  await expect.poll(() => said(2)).toBe("Which number is the plumber?");
+  expect(sentTurn(requests[2].body).shown).toContain("The plumber is at [PHONE_1]");
+  await answer(2, { text: "The plumber is at [PHONE_1].", isQuestion: false, answers: [] });
+  await expect.element(page.getByText("The plumber is at 555-987-6543.", { exact: true })).toBeVisible();
+
+  const { preferences } = runtime.runSync(workspace.get());
+  await act(() => runtime.runPromise(workspace.send({ type: "changePreferences", settings: { ...preferences.session, localPiiRedaction: false } }, sentBy("Person"))));
+  await expect.poll(() => piiToggles).toEqual([true, false]);
+  await say("Bob also has 555-222-3333");
+  await expect.poll(() => said(3)).toBe("Bob also has 555-222-3333");
+  await answer(3, { text: "Bob has [PHONE_2] and 555-222-3333.", isQuestion: false, answers: [] });
+  await expect.element(page.getByText("Bob has 555-123-4567 and 555-222-3333.", { exact: true })).toBeVisible();
+
+  await act(() => runtime.runPromise(workspace.send({ type: "changePreferences", settings: preferences.session }, sentBy("Person"))));
+  await expect.poll(() => piiToggles).toEqual([true, false, true]);
+  await act(() => runtime.runPromise(workspace.send({ type: "newConversation" }, sentBy("Person"))));
+  await say("Joan is at 555-444-1212");
+  await expect.poll(() => said(4)).toBe("Joan is at [PHONE_2]");
+  expect(sentTurn(requests[4].body).shown).toContain("Call Bob at [PHONE_1]");
 });
 
 it.each(emergencyMoments)('No hazard report control is offered through %s (spec/app/workspace.md, "A reply offers controls for its current turn and visible context")', async (moment) => {

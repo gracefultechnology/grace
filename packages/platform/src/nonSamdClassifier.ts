@@ -196,7 +196,12 @@ interface QueryRule {
   readonly matches: (sentence: string, message: string) => boolean
 }
 
-const HOME_HAZARD = /\b(?:smell(?:s|ing)? (?:gas|smoke)|gas (?:smell|leak)|smoke or sparks|(?:see|theres|there is) (?:smoke|sparks)|sparks? (?:from|coming)|water wont stop|wont stop running|burst pipe|house is flooding)\b/
+const FLOODING_PLACE = "(?:house|kitchen|bathroom|basement|toilet|sink|tub|shower)"
+const HOME_HAZARD = oneOf(
+  "smell(?:s|ed|ing)? (?:(?:like|of) )?(?:(?:a |the )?gas(?! stations?\\b)|smoke)", "gas (?:smell|leak)", "gas (?:is |was )?leaking", "leaking gas", "smoke or sparks",
+  "(?:see|saw|theres|there (?:is|are|was|were)) (?:smoke|sparks)", "sparks? (?:from|coming|flying)", "(?:outlet|socket|plug|wire|cord|switch|panel)s?(?: \\w+)? sparking",
+  "water wont stop", "wont stop running", "burst pipe", "pipes?(?: (?:has|have|just))* burst", `${FLOODING_PLACE}(?: (?:is|was|has|just|got|keeps?))* (?:flood(?:ing|ed)|overflow(?:ing|ed))`,
+)
 
 const queryRule = (id: string, topic: QueryTopic, target: EscalationTarget, matches: QueryRule["matches"]): QueryRule => ({ id, topic, target, matches })
 const longAgo = oneOf(LONG_AGO, "survivors?", "support group")
@@ -499,6 +504,10 @@ const NOTICES = {
     en: "I can’t answer that right now. If you need help now, please use your phone.",
     es: "Ahora no puedo responder. Si necesita ayuda ahora, por favor use su teléfono.",
   },
+  phoneIfNeeded: {
+    en: "If you need help now, please use your phone.",
+    es: "Si necesita ayuda ahora, por favor use su teléfono.",
+  },
   starting: {
     en: "One moment, I’m getting ready.",
     es: "Un momento, me estoy preparando.",
@@ -538,20 +547,28 @@ const formatCaregiverName = (caregiverName: string): string => {
   return trimmed.length > 0 ? trimmed : "Susan"
 }
 
-/** @throws {never} */
-export function urgentHelpNotice(caregiverName = "Susan", words = ""): string {
+const urgentAdvice = (words: string): string => languageOf(words) === "es"
+  ? "No puedo pedir ayuda desde esta tableta. Por favor use su teléfono ahora."
+  : "I can't call for help from this tablet. Please use your phone now."
+
+const homeHazardAdvice = (words: string): string => languageOf(words) === "es"
+  ? "Si huele a gas o humo, salga de la casa ahora."
+  : "If you smell gas or smoke, leave the house now."
+
+const tellingNotice = (caregiverName: string, words: string, online: boolean): string => {
+  if (!online) return caregiverAlertDeliveryNotice("Offline", caregiverName, words)
   const name = formatCaregiverName(caregiverName)
-  return languageOf(words) === "es"
-    ? `No puedo pedir ayuda desde esta tableta. Por favor use su teléfono ahora. Le estoy avisando a ${name}.`
-    : `I can't call for help from this tablet. Please use your phone now. I'm letting ${name} know.`
+  return languageOf(words) === "es" ? `Le estoy avisando a ${name}.` : `I'm letting ${name} know.`
 }
 
 /** @throws {never} */
-export function homeHazardNotice(caregiverName = "Susan", words = ""): string {
-  const name = formatCaregiverName(caregiverName)
-  return languageOf(words) === "es"
-    ? `Si huele a gas o humo, salga de la casa ahora. Le estoy avisando a ${name}.`
-    : `If you smell gas or smoke, leave the house now. I'm letting ${name} know.`
+export function urgentHelpNotice(caregiverName = "Susan", words = "", online = true): string {
+  return `${urgentAdvice(words)} ${tellingNotice(caregiverName, words, online)}`
+}
+
+/** @throws {never} */
+export function homeHazardNotice(caregiverName = "Susan", words = "", online = true): string {
+  return `${homeHazardAdvice(words)} ${tellingNotice(caregiverName, words, online)}`
 }
 
 /** @throws {never} */
@@ -590,6 +607,18 @@ export function escalationNotice(
 }
 
 /** @throws {never} */
+export function healthNotice(
+  target: Exclude<EscalationTarget, "NoEscalation">,
+  words: string,
+  caregiverName = "Susan",
+  online = true,
+): string {
+  if (target === "CaregiverAlertTarget") return urgentHelpNotice(caregiverName, words, online)
+  if (target === "CareCircleReportTarget") return homeHazardNotice(caregiverName, words, online)
+  return escalationNotice(target, words)
+}
+
+/** @throws {never} */
 export function notContactedNotice(words: string): string {
   return NOTICES.notContacted[languageOf(words)]
 }
@@ -599,20 +628,26 @@ export function notDoneNotice(words: string): string {
   return NOTICES.notDone[languageOf(words)]
 }
 
+function unsentNotice(words: string, otherwise: string): string {
+  const { target } = classifyHealthQuery(words)
+  if (target === "NoEscalation") return otherwise
+  if (target === "CaregiverAlertTarget") return urgentAdvice(words)
+  if (target === "CareCircleReportTarget") return `${homeHazardAdvice(words)} ${NOTICES.phoneIfNeeded[languageOf(words)]}`
+  return escalationNotice(target, words)
+}
+
 /** @throws {never} */
 export function unansweredNotice(words: string): string {
-  const { target } = classifyHealthQuery(words)
-  return target === "NoEscalation" ? NOTICES.unanswered[languageOf(words)] : escalationNotice(target, words)
+  return unsentNotice(words, NOTICES.unanswered[languageOf(words)])
 }
 
 /** @throws {never} */
 export function startingNotice(words: string): string {
-  const { target } = classifyHealthQuery(words)
-  return target === "NoEscalation" ? NOTICES.starting[languageOf(words)] : escalationNotice(target, words)
+  return unsentNotice(words, NOTICES.starting[languageOf(words)])
 }
 
 /** @throws {never} */
-export function withheldNotice(words: string): string {
+export function withheldNotice(words: string, caregiverName = "Susan", online = true): string {
   const { target } = classifyHealthQuery(words)
-  return target === "NoEscalation" ? NOTICES.withheld[languageOf(words)] : escalationNotice(target, words)
+  return target === "NoEscalation" ? NOTICES.withheld[languageOf(words)] : healthNotice(target, words, caregiverName, online)
 }

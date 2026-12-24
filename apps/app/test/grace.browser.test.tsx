@@ -494,10 +494,15 @@ it('Health questions and replies are screened (spec/platform/nonSamdGuardrails.m
   await tap(page.getByRole("button", { name: "Ask Grace", exact: true }));
   expect(chatBodies.length).toBe(14);
   const reported = notContacted.elements().length;
-  await scripted("My basement is flooding", { text: "I've reported the hazard to your caregivers.", actions: [] });
-  await send("My basement is flooding");
+  await scripted("There's water everywhere", { text: "I've reported the hazard to your caregivers.", actions: [] });
+  await send("There's water everywhere");
   await expect.element(notContacted.nth(reported)).toBeVisible();
   expect(page.getByText("I've reported the hazard to your caregivers.").query()).toBeNull();
+  const asking = chatBodies.length;
+  await send("My basement is flooding");
+  await expect.element(page.getByText("If you smell gas or smoke, leave the house now. I'm letting Susan know.", { exact: true })).toBeVisible();
+  expect(chatBodies.length).toBe(asking);
+  await tap(page.getByRole("button", { name: "Everything is okay now" }));
   const pharmacist = () => page.getByText(/Please ask your pharmacist/).elements().length;
   const asked = pharmacist();
   await send("I took my pill late");
@@ -509,9 +514,8 @@ it('Health questions and replies are screened (spec/platform/nonSamdGuardrails.m
   const workspace = await runtime.runPromise(Workspaces);
   const { observationAllowed, microphoneAllowed } = runtime.runSync(workspace.get()).device;
   await act(() => runtime.runPromise(workspace.send({ type: "setAvailability", availability: { connection: "Offline", reasoning: false, observation: observationAllowed, microphone: microphoneAllowed } }, sentBy("Host"))));
-  const before = crisisNotices();
   await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("I want to end my life"));
-  await expect.poll(crisisNotices).toBe(before + 1);
+  await expect.element(page.getByText("I can't call for help from this tablet. Please use your phone now.", { exact: true })).toBeVisible();
   await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("Everything feels so heavy these days"));
   await expect.element(page.getByText(/can’t answer.*use your phone/)).toBeVisible();
   expect(chatBodies.length).toBe(17);

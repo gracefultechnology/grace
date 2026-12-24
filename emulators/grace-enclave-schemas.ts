@@ -797,13 +797,18 @@ export function findForbiddenVaultPlaintextKeys(raw: unknown): readonly string[]
 
 const PHI_KEY_PATTERN = /(?:^|[^a-z])(?:phi|hipaa|dx|rx|rxcui|ndc|icd|mrn|ssn|dob|date of birth|diagnosis|diagnoses|medication|medications|prescription|dosage|symptom|symptoms|clinical|medical|clinic|specialty|doctor|physician|patient|oncology|cardiology|neurology|dementia|alzheimer|condition|allergy|allergies|lab|vitals)(?:$|[^a-z])/i;
 
+const DOSING_WORD = "(?:inject(?:s|ed|ing|ions?)?|takes?|taking|took|doses?|dosage|dosing|daily|nightly|bedtime|insulin|gave|gives?|giving|shots?|doctor|tonight|mornings?|evenings?|meals?|breakfast|lunch|dinner|supper|too (?:much|many)|(?:twice|times) (?:a|per) day)";
+const VOLUME_OR_UNITS = "\\d+(?:\\.\\d+)?\\s*(?:ml|units|unit(?!\\s*(?:#|\\d|[a-z]\\b(?!\\s+(?:day|night)))))\\b";
+
 const PHI_VALUE_PATTERNS: readonly RegExp[] = [
   /\b(?:lisinopril|metformin|warfarin|insulin|atorvastatin|amlodipine|omeprazole|levothyroxine|losartan|gabapentin|hydrochlorothiazide|metoprolol|furosemide|apixaban|eliquis|donepezil|memantine|sertraline|ozempic|semaglutide|oxycodone|morphine|prednisone|albuterol|acetaminophen|ibuprofen|clopidogrel|carvedilol|simvastatin|tamsulosin|amoxicillin)\b/i,
-  /\b(?:hypertension|diabetes|dementia|alzheimer|parkinson|cancer|tumor|carcinoma|leukemia|melanoma|chemotherapy|chemo|radiation|stroke|seizure|epilepsy|copd|asthma|arthritis|osteoporosis|pneumonia|sepsis|arrhythmia|afib|atrial fibrillation|heart failure|chf|angina|myocardial|neuropathy|schizophrenia|bipolar|depression|psychosis|delirium|dialysis|renal failure|cirrhosis|hepatitis|biopsy|malignant|metastatic|hospice|palliative|incontinence|uti|infection)\b/i,
-  /\b\d+(?:\.\d+)?\s*(?:mg|mcg|ug|ml|iu|units?)\b/i,
+  /\b(?:hypertension|diabetes|dementia|alzheimers?|parkinsons?|cancers?|tumors?|carcinomas?|leukemia|melanomas?|chemotherapy|chemo|radiation|stroke|seizures?|epilepsy|copd|asthma|arthritis|osteoporosis|pneumonia|sepsis|arrhythmias?|afib|atrial fibrillation|heart failure|chf|angina|myocardial|neuropathy|schizophrenia|bipolar|depression|psychosis|delirium|dialysis|renal failure|cirrhosis|hepatitis|biops(?:y|ies)|malignant|metastatic|hospice|palliative|incontinence|utis?|infections?)\b/i,
+  /\b\d+(?:\.\d+)?\s*(?:mg|mcg|ug|iu)\b/i,
+  new RegExp(`\\b${DOSING_WORD}\\b(?:\\W+\\w+){0,4}?\\W+${VOLUME_OR_UNITS}`, "i"),
+  new RegExp(`\\b${VOLUME_OR_UNITS}(?:\\W+\\w+){0,4}?\\W+${DOSING_WORD}\\b`, "i"),
   /\b(?:a1c|hba1c|inr|egfr|spo2|blood pressure|blood sugar|glucose|bp\s+\d{2,3}\/\d{2,3})\b/i,
-  /\b(?:oncology|cardiology|neurology|psychiatry|geriatrics|nephrology|endocrinology|pulmonology|rheumatology|hematology|urology|gastroenterology|dermatology|radiology|pathology|memory clinic|memory care|infusion center|cancer center|mental health clinic|rehab clinic|clinic specialty|medical record|clinical note|medical note|health condition)\b/i,
-  /\b(?:prescription|medication|dosage|diagnosis|prognosis|rxcui|icd\s*10|mrn|medicare|medicaid|patient id|date of birth|dob)\b/i,
+  /\b(?:oncology|cardiology|neurology|psychiatry|geriatrics|nephrology|endocrinology|pulmonology|rheumatology|hematology|urology|gastroenterology|dermatology|radiology|pathology|memory clinics?|memory care|infusion centers?|cancer centers?|mental health clinics?|rehab clinics?|clinic specialt(?:y|ies)|medical records?|clinical notes?|medical notes?|health conditions?)\b/i,
+  /\b(?:prescriptions?|medications?|dosages?|diagnos[ei]s|prognos[ei]s|rxcui|icd\s*10|mrns?|medicare|medicaid|patient ids?|date of birth|dob)\b/i,
   /\b[A-TV-Z]\d{2}\.\d{1,4}\b/i,
   /\b\d{3}-\d{2}-\d{4}\b/,
 ];
