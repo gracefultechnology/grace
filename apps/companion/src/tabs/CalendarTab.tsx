@@ -361,11 +361,12 @@ function SharedEventComposer({
   const [repeats, setRepeats] = useState<Recurrence>("Daily");
   const [days, setDays] = useState<number[]>([1, 3, 5]);
   const [tellFamily, setTellFamily] = useState(false);
-  const [graceTells, setGraceTells] = useState(true);
+  const [graceTellsChosen, setGraceTells] = useState(true);
 
   const selectedDays = repeats === "OnDays" ? days : [];
   const parsedWhenMin = parseTimeInput(eventTime);
   const effectiveKind: EventKind = reminderOnly ? "Reminder" : eventKind;
+  const graceTells = effectiveKind !== "Reminder" && graceTellsChosen;
   const canCreate =
     isDateAndTime(eventDate, eventTime) &&
     (calendar.phase !== "NoEvent"
@@ -480,17 +481,16 @@ function SharedEventComposer({
               options={GETTING_THERE_OPTIONS}
             />
           </div>
+          <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-tile bg-card px-3.5 py-2 text-control font-bold text-foreground">
+            <Checkbox
+              aria-label={`Grace tells ${seniorLabel}`}
+              checked={graceTells}
+              onCheckedChange={(checked) => setGraceTells(checked === true)}
+            />
+            <span>Grace tells {seniorLabel}</span>
+          </label>
         </>
       )}
-
-      <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-tile bg-card px-3.5 py-2 text-control font-bold text-foreground">
-        <Checkbox
-          aria-label={`Grace tells ${seniorLabel}`}
-          checked={graceTells}
-          onCheckedChange={(checked) => setGraceTells(checked === true)}
-        />
-        <span>Grace tells {seniorLabel}</span>
-      </label>
 
       <Button
         variant="prominent"
@@ -791,7 +791,8 @@ function AppointmentCard({
     isDateAndTime(editDate, editTime) &&
     canEditAppointment(calendar, editTitle.trim() || calendar.title, editPlace.trim(), editWay, author);
 
-  const canToggleGraceTells = author !== undefined && canSetGraceTells(calendar, !calendar.graceTells, author);
+  const canToggleGraceTells =
+    author !== undefined && calendar.kind !== "Reminder" && canSetGraceTells(calendar, !calendar.graceTells, author);
 
   const startEditing = () => {
     setEditRevision(calendarRevision);

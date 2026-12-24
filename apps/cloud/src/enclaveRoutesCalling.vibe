@@ -947,10 +947,12 @@ export effect function handleCompanionInviteLookup(url: URL, db: EnclaveDbClient
   return enclaveJson(200, {
     valid: true,
     status: "valid",
-    seniorDisplayName: outcome.seniorDisplayName,
-    memberId: outcome.memberId,
+    seniorDisplayName: outcome.offer.firstName,
+    memberId: outcome.offer.memberId,
     invitedName: outcome.invitedName,
-    role: outcome.role,
+    invitedBy: outcome.offer.invitedBy,
+    role: outcome.offer.role,
+    grants: outcome.offer.grants,
     expiresAt: outcome.expiresAt,
   })
 }

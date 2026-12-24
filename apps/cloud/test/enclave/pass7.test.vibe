@@ -417,6 +417,20 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         body: { action: "invite", memberId: "new_daughter", name: "Claire", role: "FamilyMember" },
       })
       try expectDeep(issuedInvite.status, 201)
+      const editorInvite = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/circle",
+        body: { action: "invite", memberId: "david", name: "David", role: "CaregiverEditor" },
+      })
+      try expectDeep(editorInvite.status, 201)
+      // spec/companion/index.md, "The join page names who invited and lists, in words, exactly the access she chose"
+      const editorLookup = try invokeRoute({
+        method: "GET",
+        path: `/api/product/enclave/companion/pairing/invite?code=${encodeURIComponent(String(editorInvite.body.inviteToken ?? ""))}`,
+        unauthenticated: true,
+      })
+      try expectDeep([editorLookup.body.invitedBy, editorLookup.body.invitedName, editorLookup.body.role], ["Susan", "David", "CaregiverEditor"])
+      try expectDeep(editorLookup.body.grants, { call: true, screen: false, help: false, calendar: true, alerts: true })
       const inviteCode = String(issuedInvite.body.inviteToken ?? "")
 
       const validLookup = try invokeRoute({

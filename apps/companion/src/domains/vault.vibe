@@ -10,6 +10,7 @@ import {
 import { attestationHostSender } from "../actors.auth.vibe"
 import {
   EDITOR_ROLES,
+  PRIMARY_ROLES,
   newId,
   type CompanionAboutHerState,
   type CompanionActivityLogState,
@@ -168,7 +169,7 @@ export function makeVaultActions(
       try sync(() => aboutHerStore.set(nextAboutHer))
     },
     effect readActivityLog() {
-      const by = try actorFor(sessionSvc, "vault", EDITOR_ROLES)
+      const by = try actorFor(sessionSvc, "vault", PRIMARY_ROLES)
       if ((try vault.get()).attestation !== "AttestationVerified") try attest()
       try ensureAllowed(canInspectAuditLog(try vault.get(), by), "This device couldn't be verified.")
       const records = try enclave.fetchAuditChain()

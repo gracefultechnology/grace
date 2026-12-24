@@ -21,6 +21,7 @@ import {
   VaultManagerMachine,
 } from "../src/companion.vibe";
 import { NOT_CONNECTED, formatDateIso } from "../src/companionTypes.ts";
+import type { VoiceCallPhase } from "../src/enclaveWireSchemas.ts";
 import type { EnclaveAuditChainRecord, EnclaveReminderItem, EnclaveRemindersSnapshot } from "../src/enclaveClient.vibe";
 import { createCompanionCryptoBackend, createCompanionNativeBridge } from "../src/nativePlugins.ts";
 import {
@@ -44,10 +45,12 @@ const EIGHT_AUDIT_RECORDS: readonly EnclaveAuditChainRecord[] = Array.from({ len
   entryHashHex: `hash${idx + 1}`,
 }));
 
+const B2B_ITEMS = [{ id: "Q-1", question: "Does Grace diagnose conditions?", answer: "No. Strict Non-SaMD guardrails enforced." }];
+
 const acceptingEnclave = makeCompanionTestEnclave({
   auditRecords: EIGHT_AUDIT_RECORDS,
   b2bProduct: "Grace Caregiver Platform",
-  b2bItems: [{ id: "Q-1", question: "Does Grace diagnose conditions?", answer: "No. Strict Non-SaMD guardrails enforced." }],
+  b2bItems: B2B_ITEMS,
 });
 
 // spec/companion/index.md, "Every screen names her as this caregiver calls her, or by her first name, and never by a fixed word"
@@ -115,12 +118,24 @@ it("Exercises all 3 companion tabs end to end", async () => {
   await runtime.runPromise(Effect.flatMap(TodayDigestMachine, (m) => m.send({ type: "tabletWentOffline" }, testSender("CloudRelay"))));
   await expect.element(page.getByText(/Offline since 9:05 AM · nothing after that is known/)).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Video call Margaret" })).toBeDisabled();
-  await expect.element(page.getByRole("link", { name: "Call her phone" })).toBeVisible();
   expect(document.body.textContent).not.toMatch(/Battery low/);
+  await expect.element(page.getByRole("link", { name: "Call her phone" })).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Add her phone number" }).click();
+  await page.getByRole("button", { name: "Edit details" }).click();
+  await userEvent.type(page.getByLabelText("Phone number"), "+1 555 0100");
+  await page.getByRole("button", { name: "Save details" }).click();
+  await expect.element(page.getByLabelText("Phone number")).not.toBeInTheDocument();
+  await page.getByRole("button", { name: /^Home/ }).click();
+  await expect.element(page.getByRole("link", { name: "Call her phone" })).toHaveAttribute("href", "tel:+1 555 0100");
+  await expect.element(page.getByRole("button", { name: "Add her phone number" })).not.toBeInTheDocument();
 
   await page.getByRole("button", { name: /^Calendar/ }).click();
   await expect.element(page.getByRole("heading", { level: 1, name: "Shared Schedule" })).toBeVisible();
   await page.getByRole("button", { name: "Add Event" }).click();
+  await page.getByRole("radio", { name: "Reminder" }).click();
+  await expect.element(page.getByRole("checkbox", { name: "Tell family if missed" })).toBeVisible();
+  await expect.element(page.getByRole("checkbox", { name: "Grace tells Margaret" })).not.toBeInTheDocument();
+  await page.getByRole("radio", { name: "Appointment" }).click();
   await expect.element(page.getByRole("checkbox", { name: "Grace tells Margaret" })).toBeVisible();
   await userEvent.type(page.getByLabelText("Event title"), "Dr. Patel Checkup");
   await page.getByRole("button", { name: "Save Shared Event" }).click();
@@ -268,6 +283,8 @@ it("Pairing from NotConnected transitions live, persists session, and removes cl
     Effect.flatMap(PairingMachine, (m) => m.send({ type: "seniorAnswerJoin", yes: false }, testSender("SeniorTablet"))),
   );
   await expect.element(page.getByText("Margaret said not now")).toBeVisible();
+  await expect.element(page.getByText("You can ask her tablet once more.")).toBeVisible();
+  await expect.element(page.getByRole("link", { name: "Call her phone" })).not.toBeInTheDocument();
   await page.getByRole("button", { name: "Ask again" }).click();
   await runtime.runPromise(
     Effect.flatMap(PairingMachine, (m) => m.send({ type: "seniorAnswerJoin", yes: true }, testSender("SeniorTablet"))),
@@ -753,6 +770,9 @@ it(`CaregiverEditor sees document switches as plain text rather than checkboxes 
   await expect.element(page.getByText("Family can see it: Yes")).toBeVisible();
   await expect.element(page.getByText("Grace can use it to help Margaret: No")).toBeVisible();
   await expect.element(page.getByRole("checkbox", { name: "Family can see it" })).not.toBeInTheDocument();
+  // spec/companion/vaultManager.md, "Story: Read what happened in the household"
+  await expect.element(page.getByText("Saved details")).toBeVisible();
+  await expect.element(page.getByRole("region", { name: "Activity log" })).not.toBeInTheDocument();
 
   // spec/companion/servicesHub.md, "Story: See Margaret's services and my spending limits on My page"
   await page.getByRole("button", { name: "You — My page" }).click();
@@ -763,13 +783,23 @@ it(`CaregiverEditor sees document switches as plain text rather than checkboxes 
   await expect.element(page.getByText(/\$160 on services, or \$200 on bills/)).toBeVisible();
 });
 
-// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/concierge/outboundVoice.md, "Hold-Monitor pauses LLM inference, warm conference bridges only after disclosure and voicemails exclude all PHI"
 it("Concierge operator console mounts only at /concierge with 4 panels", async () => {
+  const voiceSent: string[] = [];
+  let voiceReply: VoiceCallPhase = "Dialing";
   await mountCompanion(
     {
       bridge: permissiveNativeBridge(),
       session: connectedAs("PrimaryCaregiver"),
-      enclaveLayer: acceptingEnclave,
+      enclaveLayer: makeCompanionTestEnclave({
+        auditRecords: EIGHT_AUDIT_RECORDS,
+        b2bItems: B2B_ITEMS,
+        onVoice: (payload) => {
+          voiceSent.push(payload.action);
+          if (payload.action === "consent") return "ActiveConversation";
+          return payload.action === "enterHoldMonitor" ? "HoldMonitor" : voiceReply;
+        },
+      }),
     },
     "/concierge",
   );
@@ -781,7 +811,21 @@ it("Concierge operator console mounts only at /concierge with 4 panels", async (
   await expect.element(page.getByText(/Does Grace diagnose conditions\?/)).toBeVisible();
 
   await page.getByRole("button", { name: "1. Lease DID" }).click();
+  voiceReply = "Disclosing";
   await page.getByRole("button", { name: "2. 3s FCC" }).click();
+  await expect.element(page.getByRole("button", { name: /bridge/i })).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "5. Leave voicemail" }).click();
+  await expect.poll(() => voiceSent).toEqual(["dial", "disclose", "voicemail"]);
+  await expect.element(page.getByText(/Left a voicemail|bridged/)).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "3. Hold Monitor" }).click();
+  await expect.element(page.getByText(/Hold-Monitor Mode/)).toBeVisible();
+  expect(voiceSent.slice(3)).toEqual(["consent", "enterHoldMonitor"]);
+  voiceReply = "Dialing";
+  await page.getByRole("button", { name: "1. Lease DID" }).click();
+  await expect.poll(() => voiceSent.at(-1)).toBe("dial");
+  voiceReply = "LeavingVoicemail";
+  await page.getByRole("button", { name: "5. Leave voicemail" }).click();
+  await expect.element(page.getByText(/Left a voicemail with only the callback number/)).toBeVisible();
 
   await page.getByRole("button", { name: "Verify FIDO2 + VDI" }).click();
   await page.getByRole("button", { name: "Test Vault → DENY" }).first().click();
@@ -826,14 +870,18 @@ it("Default-OFF videoCallingEnabled hides all video calling and screen control U
   await expect.element(page.getByRole("switch", { name: "Can control screen" })).not.toBeInTheDocument();
 });
 
-// spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"
+// spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"
 it("Tell family is offered only while an alert can reach a phone, and one already on can be turned off", async () => {
   let revision = 1;
   let familyAlerts: EnclaveRemindersSnapshot["familyAlerts"] = "AlertsNotOpen";
   const runtime = await mountCompanion({
     bridge: permissiveNativeBridge(),
     session: connectedAs("PrimaryCaregiver"),
-    enclaveLayer: makeCompanionTestEnclave({ seniorName: "Margaret", reminders: () => ({ ...herDay(revision, [MORNING_WALK]), familyAlerts }) }),
+    enclaveLayer: makeCompanionTestEnclave({ seniorName: "Margaret", reminders: () => ({
+      ...herDay(revision, [{ ...MORNING_WALK, outcomeDate: "2026-12-07", snoozes: 1, snoozedUntilIso: "2026-12-07T14:20:00Z" }]),
+      tabletZone: "Pacific/Honolulu",
+      familyAlerts,
+    }) }),
   });
   const refresh = () => {
     revision += 1;
@@ -842,6 +890,7 @@ it("Tell family is offered only while an alert can reach a phone, and one alread
   await refresh();
   await page.getByRole("button", { name: /^Calendar/ }).click();
   const tell = page.getByRole("checkbox", { name: "Tell family if missed" });
+  await expect.element(page.getByText(/· Until 4:20 AM/)).toBeVisible();
   await expect.element(page.getByText(/Can’t tell family right now/)).toBeVisible();
   await page.getByRole("button", { name: "Add reminder" }).click();
   await expect.element(tell).toBeDisabled();

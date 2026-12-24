@@ -45,7 +45,6 @@
     { id: "PoolLease", label: "Pool DID" },
     { id: "FccDisclosure", label: "3s FCC" },
     { id: "HoldMonitor", label: "Hold $0.015" },
-    { id: "WarmConference", label: "Warm Bridge" },
     { id: "Completed", label: "Purge 0s" },
   ];
 
@@ -190,7 +189,7 @@
           <button type="button" class="p-btn sm" data-act="voice-step" data-step="FccDisclosure" data-proto-id="btn-voice-fcc">2. 3s FCC</button>
           <button type="button" class="p-btn sm" data-act="voice-step" data-step="HoldMonitor" data-proto-id="btn-voice-hold">3. Hold Monitor</button>
           <button type="button" class="p-btn sm warn" data-act="voice-step" data-step="Refused" data-proto-id="btn-voice-refused">4. Refused → Desk</button>
-          <button type="button" class="p-btn sm ok" data-act="voice-step" data-step="WarmConference" data-proto-id="btn-voice-bridge">5. Warm Bridge</button>
+          <button type="button" class="p-btn sm" data-act="voice-step" data-step="LeavingVoicemail" data-proto-id="btn-voice-voicemail">5. Leave voicemail</button>
           <button type="button" class="p-btn sm" data-act="voice-step" data-step="Completed" data-proto-id="btn-voice-end">6. End &amp; Purge</button>
           <button type="button" class="p-btn sm destructive-soft" data-act="voice-cold-inbound" data-proto-id="btn-voice-cold-inbound">Sim Cold Inbound</button>
         </div>
@@ -390,9 +389,9 @@
             vaultAccess: "HARD DENIED",
           });
         }
-      } else if (step === "WarmConference") {
-        v.phase = "WarmConference";
-        v.transcript.push({ who: "LiveKit", text: "Warm conference bridged with clinic scheduler, Anna & Margaret." });
+      } else if (step === "LeavingVoicemail") {
+        v.phase = "LeavingVoicemail";
+        v.transcript.push({ who: "System", text: "Left a voicemail with only the callback number." });
       } else if (step === "Completed") {
         v.phase = "Idle";
         v.rawAudioSec = 0;

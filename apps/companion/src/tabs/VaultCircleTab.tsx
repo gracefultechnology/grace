@@ -19,6 +19,7 @@ import { vaultGateOpen } from "../../gen/companion__vaultManager.ts";
 import { personOf, type CareCircle } from "../../gen/shared__careCircle.ts";
 import {
   EDITOR_ROLES,
+  PRIMARY_ROLES,
   areaConnected,
   resolveMemberId,
   roleIn,
@@ -372,7 +373,7 @@ export function VaultCircleTab() {
             {seesVault ? (
               <>
                 <HouseholdParitySection seniorLabel={seniorLabel} />
-                <ActivitySection />
+                {roleIn(session, "vault", PRIMARY_ROLES) !== undefined ? <ActivitySection /> : null}
               </>
             ) : null}
           </section>

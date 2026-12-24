@@ -2,9 +2,10 @@
 import { CompanionTabBar, RetryNotice, Spinner } from "@repo/ui";
 import { Component, Suspense, lazy, useState, type ReactNode } from "react";
 import { tabRoute, type CompanionTab } from "../gen/companion.ts";
+import type { Call } from "../gen/shared__calling.ts";
 import { CallOverlay } from "./sheets/CallOverlay.tsx";
 import { TodayTab } from "./tabs/TodayTab.tsx";
-import { CompanionContext, useVideoCallingEnabled, type PrimedCompanion } from "./useCompanion.ts";
+import { CompanionContext, useCallingSelector, useVideoCallingEnabled, type PrimedCompanion } from "./useCompanion.ts";
 
 export interface AppProps {
   readonly companion: PrimedCompanion;
@@ -101,6 +102,9 @@ function CompanionTabBarConnected({
   );
 }
 
+const selectCallId = (call: Call) => call.callId;
+const selectCallIsLive = (call: Call) => call.phase === "Live";
+
 function CompanionShellView({
   initialTab,
   initialPath,
@@ -111,7 +115,9 @@ function CompanionShellView({
   const bootPath = resolveRoutePath(initialPath);
   const isConciergeRoute = bootPath === "/concierge" || bootPath.startsWith("/concierge/");
   const [activeTab, setActiveTab] = useState<CompanionTab>(() => tabFromPath(bootPath, initialTab));
-  const [callMinimized, setCallMinimized] = useState(false);
+  const [minimizedCallId, setMinimizedCallId] = useState<number>();
+  const callId = useCallingSelector(selectCallId);
+  const callIsLive = useCallingSelector(selectCallIsLive);
   const videoCallingEnabled = useVideoCallingEnabled();
 
   if (isConciergeRoute) {
@@ -124,7 +130,7 @@ function CompanionShellView({
 
   const selectTab = (next: CompanionTab) => {
     setActiveTab(next);
-    setCallMinimized(true);
+    if (callIsLive) setMinimizedCallId(callId);
     if (
       initialPath === undefined &&
       typeof window !== "undefined" &&
@@ -144,11 +150,14 @@ function CompanionShellView({
       <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col">
         <main className="flex flex-1 flex-col gap-4 scroll-pb-32 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-36">
           {videoCallingEnabled ? (
-            <CallOverlay minimized={callMinimized} onMinimizedChange={setCallMinimized} />
+            <CallOverlay
+              minimized={minimizedCallId === callId}
+              onMinimizedChange={(minimized) => setMinimizedCallId(minimized ? callId : undefined)}
+            />
           ) : null}
           <Suspense fallback={tabLoadingFallback}>
             {activeTab === "HomeTab" ? (
-              <TodayTab onOpenCalendar={() => selectTab("CalendarTab")} />
+              <TodayTab onOpenCalendar={() => selectTab("CalendarTab")} onOpenPeople={() => selectTab("PeopleTab")} />
             ) : null}
             {activeTab === "CalendarTab" ? <CalendarTab /> : null}
             {activeTab === "PeopleTab" ? <VaultCircleTab /> : null}

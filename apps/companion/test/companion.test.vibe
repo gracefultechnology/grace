@@ -892,10 +892,11 @@ it.effect(
         })
       }
 
+      const editorFixture = enclaveFixture()
       provide companionApplication({
         bridge: permissiveNativeBridge(),
         session: connectedAs("CaregiverEditor"),
-        enclaveLayer: respondingEnclave(enclaveFixture()),
+        enclaveLayer: respondingEnclave(editorFixture),
       }) {
         const shell = try CompanionShell
         const vault = try VaultManagerMachine
@@ -905,7 +906,12 @@ it.effect(
         const editorSwitchExit = try exit(
           shell.setDocumentSwitches({ docId: "insurance-card", familyCanSee: true, graceCanUse: true }),
         )
-        try Effect.try(() => assert.strictEqual(Exit.isFailure(editorSwitchExit), true))
+        const editorLogExit = try exit(shell.readActivityLog())
+        try Effect.try(() => {
+          assert.strictEqual(Exit.isFailure(editorSwitchExit), true)
+          assert.strictEqual(Exit.isFailure(editorLogExit), true)
+          assert.strictEqual(editorFixture.requests.some((sent) => sent.includes("/audit/chain")), false)
+        })
       }
     },
 )
@@ -2119,7 +2125,7 @@ it.effect(
           outOnlyImported = (try outCal.get()).externalItems[0]?.importedToShared ?? true
         }
 
-        const badGrantsClient = Layer.provide(
+        const inviteClient = (payload: Readonly<Record<string, unknown>>) => Layer.provide(
           enclaveClientFromHttp("https://enclave.grace.example"),
           Layer.succeed(
             HttpClient.HttpClient,
@@ -2128,15 +2134,7 @@ it.effect(
                 HttpClientResponse.fromWeb(
                   req,
                   HttpServerResponse.toWeb(
-                    HttpServerResponse.jsonUnsafe(
-                      {
-                        code: "BAD99",
-                        invitedBy: "Susan",
-                        firstName: "Margaret",
-                        grants: { call: true, screen: false, help: true, calendar: true, alerts: true },
-                      },
-                      { status: 200 },
-                    ),
+                    HttpServerResponse.jsonUnsafe(payload, { status: 200 }),
                   ),
                 ),
               ),
@@ -2144,9 +2142,32 @@ it.effect(
           ),
         )
         let invalidGrantsFailed = false
-        provide badGrantsClient {
+        provide inviteClient({
+          code: "BAD99",
+          invitedBy: "Susan",
+          firstName: "Margaret",
+          grants: { call: true, screen: false, help: true, calendar: true, alerts: true },
+        }) {
           const client = try EnclaveClient
           invalidGrantsFailed = Exit.isFailure(try exit(client.lookupInvite("BAD99")))
+        }
+
+        // spec/companion/index.md, "The join page names who invited and lists, in words, exactly the access she chose"
+        const storedInvite = {
+          valid: true, status: "valid", seniorDisplayName: "Margaret", memberId: "david", invitedName: "David",
+          role: "CaregiverEditor", expiresAt: "2027-01-01T00:00:00Z",
+        }
+        const herGrants = { call: true, screen: false, help: false, calendar: true, alerts: true }
+        let unnamedInvite: readonly unknown[] = []
+        provide inviteClient({ ...storedInvite, grants: herGrants }) {
+          const client = try EnclaveClient
+          const invite = try client.lookupInvite("JOIN-DAVID")
+          unnamedInvite = [invite.invitedBy, invite.grants]
+        }
+        let unlistedAccessFailed = false
+        provide inviteClient({ ...storedInvite, invitedBy: "Susan" }) {
+          const client = try EnclaveClient
+          unlistedAccessFailed = Exit.isFailure(try exit(client.lookupInvite("JOIN-DAVID")))
         }
 
         provide ExperimentalNodeFileSystem.layer {
@@ -2182,6 +2203,8 @@ it.effect(
             assert.strictEqual(sharedItem?.importedToShared, true)
             assert.strictEqual(outOnlyImported, false)
             assert.strictEqual(invalidGrantsFailed, true)
+            assert.deepStrictEqual(unnamedInvite, ["Someone in the family", herGrants])
+            assert.strictEqual(unlistedAccessFailed, true)
             assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 39)
             assert.strictEqual(
               COMPANION_ENCLAVE_ENDPOINTS.some((endpoint) => endpoint.path.includes("/concierge/voice/carrier")),
@@ -2371,6 +2394,8 @@ it.effect(
             responsePayload = { householdId, documents: [] }
           } else if (url.pathname.endsWith("/circle") && req.method === "GET") {
             responsePayload = { ...circleWire(circleInitial), householdParity: {} }
+          } else if (url.pathname.endsWith("/concierge/voice")) {
+            responsePayload = { householdId, state: { phase: "Dialing" } }
           } else if (url.pathname.includes("/concierge/") && req.method === "GET") {
             responsePayload = servicesWire(savedServices(), url.pathname) ?? responsePayload
           } else if (url.pathname.endsWith("/audit/chain")) {
@@ -3085,6 +3110,7 @@ it.effect(
                 memberId: inv.memberId,
                 role: inv.role,
                 expiresAt: "2027-01-01T00:00:00Z",
+                grants: { call: true, screen: false, help: false, calendar: true, alerts: true },
               },
               200,
             )

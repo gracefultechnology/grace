@@ -256,7 +256,7 @@ export function PairingFlow({
   const grants = visibleGrantLines(pairing.shownGrants, pairing.videoCallingEnabled).map((line) =>
     personalizeGrantLine(line, pairing.firstName),
   );
-  const telHref = aboutHer.phoneNumber.trim() !== "" ? `tel:${aboutHer.phoneNumber.trim()}` : "tel:";
+  const herPhone = aboutHer.phoneNumber.trim();
 
   const cancelBtn = (
     <Button
@@ -365,19 +365,21 @@ export function PairingFlow({
 
         {pairing.stage === "SeniorSaidNotNow" ? (
           <div className="flex flex-col gap-3">
-            <p className="m-0 text-detail text-muted-foreground">You can call her phone or ask her tablet once more.</p>
+            <p className="m-0 text-detail text-muted-foreground">{herPhone !== "" ? "You can call her phone or ask her tablet once more." : "You can ask her tablet once more."}</p>
             {callingPhoneNotice ? (
               <Alert variant="info">Opening your phone dialer to call {pairing.firstName}.</Alert>
             ) : null}
             <DialogActions>
-              <a
-                href={telHref}
-                onClick={() => setCallingPhoneNotice(true)}
-                className="inline-flex min-h-12 items-center justify-center gap-2 rounded-full border border-border bg-card px-5 text-control font-bold text-foreground no-underline"
-              >
-                <Phone aria-hidden size={18} />
-                Call her phone
-              </a>
+              {herPhone !== "" ? (
+                <a
+                  href={`tel:${herPhone}`}
+                  onClick={() => setCallingPhoneNotice(true)}
+                  className="inline-flex min-h-12 items-center justify-center gap-2 rounded-full border border-border bg-card px-5 text-control font-bold text-foreground no-underline"
+                >
+                  <Phone aria-hidden size={18} />
+                  Call her phone
+                </a>
+              ) : null}
               <Button
                 variant="prominent"
                 size="md"

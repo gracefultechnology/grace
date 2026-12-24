@@ -5,10 +5,9 @@ import type {
   CarePlanMode,
 } from "@repo/shared"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
-import {
-  Schemas as CompanionSchemas,
-  type SecretEnclaveSessionToken,
-  type ValidGrants,
+import type {
+  SecretEnclaveSessionToken,
+  ValidGrants,
 } from "../gen/companion.effect.vibe"
 import type { FamilyAlerts } from "../gen/app__calendar.ts"
 import {
@@ -59,7 +58,9 @@ import {
   LegacyInviteLookupSchema,
   SavedShowsDataSchema,
   SavedStationsDataSchema,
+  VoiceActionResponseSchema,
   readHouseholdParity,
+  type VoiceCallPhase,
 } from "./enclaveWireSchemas.ts"
 
 export error EnclaveRequestError {
@@ -451,6 +452,7 @@ export type EnclaveConciergeVoiceActionPayload =
   | { readonly action: "disclose"; readonly disclosureText?: string }
   | { readonly action: "consent"; readonly consentChoice: "ConsentPending" | "ConsentGranted" | "ConsentNotesRefused" | "ConsentAiRefused" }
   | { readonly action: "inbound"; readonly inboundKind: "ColdUnmatchedInbound" | "MatchedRedialWindow" }
+  | { readonly action: "enterHoldMonitor" }
   | { readonly action: "voicemail"; readonly callbackDisplay: string }
   | { readonly action: "end" }
 
@@ -549,7 +551,7 @@ export service EnclaveClient {
   fetchEnclaveSessionHealth(): EnclaveHealthSnapshot!EnclaveRequestError
   fetchB2bQuestionnaire(): EnclaveComplianceQuestionnaire!EnclaveRequestError
   fetchConciergeVoice(): Readonly<Record<string, unknown>>!EnclaveRequestError
-  syncConciergeVoice(payload: EnclaveConciergeVoiceActionPayload): Readonly<Record<string, unknown>>!EnclaveRequestError
+  syncConciergeVoice(payload: EnclaveConciergeVoiceActionPayload): { readonly phase: VoiceCallPhase }!EnclaveRequestError
   fetchHumanDesk(): Readonly<Record<string, unknown>>!EnclaveRequestError
   syncHumanDesk(payload: EnclaveHumanDeskActionPayload): Readonly<Record<string, unknown>>!EnclaveRequestError
   shredHousehold(confirmHouseholdId?: string): Readonly<Record<string, unknown>>!EnclaveRequestError
@@ -707,16 +709,6 @@ function refusingShape(reason: string): EnclaveClient.Shape {
     syncHumanDesk: () => reject(ROUTE_PATHS.humanDesk),
     shredHousehold: () => reject(ROUTE_PATHS.privacyShred),
   }
-}
-
-function defaultInviteGrants(): ValidGrants {
-  return Schema.decodeUnknownSync(CompanionSchemas.ValidGrants)({
-    call: true,
-    screen: true,
-    help: false,
-    calendar: true,
-    alerts: true,
-  })
 }
 
 function asRecord(value: unknown): Readonly<Record<string, unknown>> {
@@ -1040,17 +1032,16 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
           if (Option.isSome(cloudInvite)) {
             const v = cloudInvite.value
             const resolvedName = v.seniorDisplayName ?? v.seniorName
-            if (resolvedName !== undefined && resolvedName !== "") {
-              const grants = v.grants ?? defaultInviteGrants()
+            if (resolvedName !== undefined && resolvedName !== "" && v.grants !== undefined) {
               const parsedRole = parseCaregiverRole(v.role)
               return {
                 code: v.code ?? code,
                 inviteToken: v.inviteToken ?? v.code ?? code,
                 inviteId: v.inviteId ?? v.memberId ?? code,
                 householdId: v.householdId ?? "",
-                invitedBy: v.invitedBy ?? v.invitedName ?? "Family",
+                invitedBy: v.invitedBy || "Someone in the family",
                 firstName: resolvedName,
-                grants,
+                grants: v.grants,
                 ...(v.memberId !== undefined ? { memberId: v.memberId } : {}),
                 ...(parsedRole !== undefined ? { role: parsedRole } : {}),
               }
@@ -1498,7 +1489,11 @@ function makeEnclaveOperatorMethods(origin: string, transport: EnclaveTransport)
         effect syncConciergeVoice(payload: EnclaveConciergeVoiceActionPayload) {
           const endpoint = ROUTE_PATHS.conciergeVoice
           const response = try postJson(endpoint, payload)
-          return asRecord(try readJson(endpoint, response, "concierge voice"))
+          const raw = try readJson(endpoint, response, "concierge voice")
+          const reply = Schema.decodeUnknownEffect(VoiceActionResponseSchema)(raw) catch effect () => {
+            throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected concierge voice payload" })
+          }
+          return reply.state
         },
         effect fetchHumanDesk() {
           const endpoint = ROUTE_PATHS.humanDesk

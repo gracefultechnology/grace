@@ -18,7 +18,7 @@ import {
   type CompanionRuntime,
 } from "../src/companion.vibe";
 import { pollCallingWhileActive } from "../src/domains/calling.vibe";
-import { EnclaveClient, type EnclaveCallingActionPayload } from "../src/enclaveClient.vibe";
+import { EnclaveClient, EnclaveRequestError, type EnclaveCallingActionPayload } from "../src/enclaveClient.vibe";
 import { replaceLiveKitConnector } from "../src/livekitMedia.ts";
 import {
   makeCompanionTestEnclave,
@@ -391,7 +391,21 @@ it("pollCallingWhileActive polls enclave.fetchCalling while Ringing/Live, mirror
   };
 
   const rung: EnclaveCallingActionPayload[] = [];
+  const nativeEnded: string[] = [];
+  let refuseRing = false;
+  const base = permissiveNativeBridge();
+  const bridge = {
+    ...base,
+    call: {
+      ...base.call,
+      endCall: ({ callId }: { readonly callId: string }) => {
+        nativeEnded.push(callId);
+        return Promise.resolve({ ended: true });
+      },
+    },
+  };
   const runtime = await mountCalling({
+    bridge,
     session: connectedAs("PrimaryCaregiver", "member-7"),
     enclaveLayer: makeCompanionTestEnclave({
       seniorName: "Margaret",
@@ -413,11 +427,13 @@ it("pollCallingWhileActive polls enclave.fetchCalling while Ringing/Live, mirror
           : { ...remoteSnapshot, livekit: { ...remoteSnapshot.livekit, token: `tok-${fetchCount}` } };
       },
       onSyncCalling: (payload) => {
+        if (refuseRing) return new EnclaveRequestError({ endpoint: "/api/product/enclave/calling", status: 409, reason: "Refused" });
         rung.push(payload);
         if ("event" in payload && payload.event.type === "declineCall") {
           remoteSnapshot = { householdId: "household-1", state: { phase: "Ended", endReason: "Declined" } };
         }
         if ("event" in payload && payload.event.type === "ringFromPhone") remoteSnapshot = answered;
+        return undefined;
       },
     }),
   });
@@ -433,7 +449,7 @@ it("pollCallingWhileActive polls enclave.fetchCalling while Ringing/Live, mirror
       const circle = yield* CareCircleMachine;
       const callMediaStore = (yield* CallMediaStore).store;
       const enclave = yield* EnclaveClient;
-      yield* pollCallingWhileActive(sessionSvc, calling, circle, callMediaStore, enclave, 40).pipe(
+      yield* pollCallingWhileActive(sessionSvc, bridge, calling, circle, callMediaStore, enclave, 40).pipe(
         Scope.provide(scope),
       );
     }),
@@ -448,11 +464,19 @@ it("pollCallingWhileActive polls enclave.fetchCalling while Ringing/Live, mirror
   await expect.poll(() => fetchCount).toBeGreaterThanOrEqual(beforeAnotherRings + 3);
   expect((await runtime.runPromise(Effect.flatMap(CallingMachine, (m) => m.get()))).phase).toBe("NoCall");
 
+  await page.getByRole("button", { name: /^Calendar/ }).click();
+  await page.getByRole("button", { name: /^People/ }).click();
   remoteSnapshot = ringing("member-7");
   await expect.element(page.getByRole("button", { name: "Answer" })).toBeVisible();
   await page.getByRole("button", { name: "Decline" }).click();
   await expect.element(page.getByRole("button", { name: "Answer" })).not.toBeInTheDocument();
   expect(rung.splice(0)).toMatchObject([{ event: { type: "declineCall", who: "member-7" } }]);
+
+  refuseRing = true;
+  const refused = await runtime.runPromiseExit(Effect.flatMap(CompanionShell, (shell) => shell.startVideoCall()));
+  expect(Exit.isFailure(refused)).toBe(true);
+  expect(nativeEnded.splice(0)).toEqual(["2"]);
+  refuseRing = false;
 
   await runtime.runPromise(Effect.flatMap(CompanionShell, (shell) => shell.startVideoCall()));
   expect(rung).toMatchObject([{ event: { type: "ringFromPhone", who: "member-7" } }]);
@@ -478,4 +502,7 @@ it("pollCallingWhileActive polls enclave.fetchCalling while Ringing/Live, mirror
     .poll(async () => (await runtime.runPromise(Effect.flatMap(CallingMachine, (m) => m.get()))).phase)
     .toBe("Ended");
   await expect.poll(() => sessions.every((s) => s.disconnected)).toBe(true);
+  const afterEnd = fetchCount;
+  await expect.poll(() => fetchCount).toBeGreaterThanOrEqual(afterEnd + 3);
+  expect(nativeEnded).toEqual(["2"]);
 });
