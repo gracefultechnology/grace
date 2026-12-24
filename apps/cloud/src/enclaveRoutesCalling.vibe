@@ -692,8 +692,10 @@ export effect function handleCompanionSyncGet(area: CompanionSyncArea, db: Encla
     }
     const stored = try loadCompanionSync(tx, caller.householdId, area)
     // spec/companion/index.md, "Story: Join Margaret's circle"
-    if (caller.memberStatus !== "ActiveMember") {
-      const { action, memberId, yes } = stored.data
+    if (area === "pairing" && caller.actorRole !== "SeniorOwner") {
+      const { action, memberId, yes } = caller.memberStatus === "ActiveMember"
+        ? { action: "seniorAnswerJoin", memberId: caller.memberId, yes: true }
+        : stored.data
       return enclaveJson(200, {
         householdId: caller.householdId,
         area,

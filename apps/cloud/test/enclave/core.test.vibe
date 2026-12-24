@@ -2503,7 +2503,7 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge ver
         if (area === "media") {
           try expectDeep([saved.body.id, saved.body.tabletReported], ["media-media", false])
         }
-        const loaded = try callEnclave("GET", `/api/product/enclave/companion/${area}`)
+        const loaded = try callEnclave("GET", `/api/product/enclave/companion/${area}`, undefined, area === "pairing" ? { account: "acc_alpha_senior" } : {})
         try expectDeep(loaded.status, 200)
         try expectDeep(loaded.body.data, { area, ok: true, id: `media-${area}`, tabletReported: false, online: true, batteryPct: 88 })
         if (area === "digest") {
@@ -2752,6 +2752,9 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge ver
       try expectDeep((try digest()).status, 200)
       const joinedHealth = try callEnclave("GET", "/api/product/enclave/health", undefined, asFamily)
       try expectDeep([joinedHealth.body.waitingForHerYes, joinedHealth.body.joined], [undefined, waitingHealth.body.waitingForHerYes])
+      const herYesToFamily = { action: "seniorAnswerJoin", memberId: "fam_rbac", yes: true }
+      try expectDeep((try familyPairs("skipPhoto")).status, 200)
+      try expectDeep((try callEnclave("GET", pairing, undefined, asFamily)).body.data, herYesToFamily, "Her yes during the photo step still reaches the phone")
       try expectDeep((try seniorAnswers("nobody", true)).status, 409)
 
       const strayInvite = try callEnclave("POST", "/api/product/enclave/circle", { action: "invite", memberId: "stray_rbac", name: "Bo", role: "FamilyMember" })
@@ -2771,6 +2774,7 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge ver
       }
       try addCircleMember("helper_rbac", "Eve", "CareHelper", "acc_alpha_exec")
       try addCircleMember("desk_rbac", "Desk", "ConciergeAgent", "acc_alpha_concierge")
+      try expectDeep((try callEnclave("GET", pairing, undefined, asFamily)).body.data, herYesToFamily, "Answering someone else keeps her yes to this phone")
 
       const upstreams = try promise(() => startLoopbackEnclaveUpstreams())
       try ensuring(effect {

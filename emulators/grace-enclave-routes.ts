@@ -3633,8 +3633,8 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
     const self = hh.circleMembers[session.memberId];
     const waiting = self?.status === "WaitingForHerYes";
     if (req.method === "GET") {
-      if (waiting) {
-        const { action, memberId, yes } = recordArea.data;
+      if (area === "pairing" && session.actorRole !== "SeniorOwner") {
+        const { action, memberId, yes } = waiting ? recordArea.data : { action: "seniorAnswerJoin", memberId: session.memberId, yes: true };
         const mine = action === "seniorAnswerJoin" && memberId === session.memberId;
         reply(200, { householdId, area, revision: recordArea.revision, data: mine ? { action, memberId, yes } : {} });
         return true;
