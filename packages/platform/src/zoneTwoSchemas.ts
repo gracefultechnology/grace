@@ -72,15 +72,12 @@ const decodeApnsFcmProjection = Schema.decodeUnknownOption(ApnsFcmProjectionSche
 
 const PHI_KEY_PATTERN = /(?:^|[^a-z])(?:phi|hipaa|dx|rx|rxcui|ndc|icd|mrn|ssn|dob|date of birth|diagnosis|diagnoses|medication|medications|prescription|dosage|symptom|symptoms|clinical|medical|clinic|specialty|doctor|physician|patient|oncology|cardiology|neurology|dementia|alzheimer|condition|allergy|allergies|lab|vitals)(?:$|[^a-z])/i
 
-const DOSING_WORD = "(?:inject(?:s|ed|ing|ions?)?|takes?|taking|took|doses?|dosage|dosing|daily|nightly|bedtime|insulin|gave|gives?|giving|shots?|doctor|tonight|mornings?|evenings?|meals?|breakfast|lunch|dinner|supper|too (?:much|many)|(?:twice|times) (?:a|per) day)"
-const VOLUME_OR_UNITS = "\\d+(?:\\.\\d+)?\\s*(?:ml|units|unit(?!\\s*(?:#|\\d|[a-z]\\b(?!\\s+(?:day|night)))))\\b"
-
 const CLINICAL_VALUE_PATTERNS: readonly RegExp[] = [
   /\b(?:lisinopril|metformin|warfarin|insulin|atorvastatin|amlodipine|omeprazole|levothyroxine|losartan|gabapentin|hydrochlorothiazide|metoprolol|furosemide|apixaban|eliquis|donepezil|memantine|sertraline|ozempic|semaglutide|oxycodone|morphine|prednisone|albuterol|acetaminophen|ibuprofen|clopidogrel|carvedilol|simvastatin|tamsulosin|amoxicillin)\b/i,
   /\b(?:hypertension|diabetes|dementia|alzheimers?|parkinsons?|cancers?|tumors?|carcinomas?|leukemia|melanomas?|chemotherapy|chemo|radiation|stroke|seizures?|epilepsy|copd|asthma|arthritis|osteoporosis|pneumonia|sepsis|arrhythmias?|afib|atrial fibrillation|heart failure|chf|angina|myocardial|neuropathy|schizophrenia|bipolar|depression|psychosis|delirium|dialysis|renal failure|cirrhosis|hepatitis|biops(?:y|ies)|malignant|metastatic|hospice|palliative|incontinence|utis?|infections?)\b/i,
   /\b\d+(?:\.\d+)?\s*(?:mg|mcg|ug|iu)\b/i,
-  new RegExp(`\\b${DOSING_WORD}\\b(?:\\W+\\w+){0,4}?\\W+${VOLUME_OR_UNITS}`, "i"),
-  new RegExp(`\\b${VOLUME_OR_UNITS}(?:\\W+\\w+){0,4}?\\W+${DOSING_WORD}\\b`, "i"),
+  /(?<!\b(?:building|bldg|apartment|apt|suite|floor|tower|block|service)\W+)\b\d+(?:\.\d+)?\s*(?:units|unit(?!\s*(?:#|\d+[a-z]?\b(?!\s*(?:times|hours?|minutes?|mins?|days?)\b)|[a-z]\b(?!\s+(?:day|night|week|meal)\b))))\b/i,
+  /(?<!\b(?:oil|vinegar|milk|juice|water|soda|sauce|broth|stock|wine|beer|shampoo|conditioner|soap|detergent|mouthwash)\W+(?=\d{3}))\b\d+(?:\.\d+)?\s*ml\b/i,
   /\b(?:a1c|hba1c|inr|egfr|spo2|blood pressure|blood sugar|glucose|bp\s+\d{2,3}\/\d{2,3})\b/i,
 ]
 
