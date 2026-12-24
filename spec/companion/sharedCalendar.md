@@ -263,7 +263,7 @@ pure val appointmentsValues = Set(0, 2)
 
 ### Getting there reads from her choice and the ride records, and says a ride is booked only with the ride company's reference
 
-An appointment's Getting there row reads "Someone's driving" when family drives and "Not needed" when she gets there herself. While a car may be needed (Car service, or not chosen): with no ride service set up it says "Not set up" and offers nothing; with one set up and no ride for this appointment it offers **Book a ride**; once a ride for it exists it says "Booking…" until the ride company's reference arrives, and then "Ride at 9:20 am". The ride is the one the ride records link to this appointment; nothing is guessed from the place's name.
+An appointment's Getting there row reads "Someone's driving" when family drives and "Not needed" when she gets there herself. While a car may be needed (Car service, or not chosen): with no ride service set up it says "Not set up" and offers nothing; with one set up and no ride for this appointment it offers **Book a ride**; once a ride for it exists it says "Booking…" until the ride company's reference arrives, and then "Ride at 9:20 am", with the date when that is not today. The ride is the one the ride records link to this appointment by its id, so a renamed appointment keeps its ride; a ride an earlier version linked by the appointment's title still shows. When Susan moves an appointment that has a ride, the row keeps the ride's own pickup time, because the ride does not move with it. Nothing is guessed from the place's name.
 
 ```quint
 type GettingThereShown = SomeonesDriving | NotNeeded | NotSetUp | BookARide | RideBooking | RideBooked
@@ -283,6 +283,9 @@ pure def gettingThereFor(way: CAL::GettingThere, rs: RP::Rides, eventRef: str): 
   val rideId = RP::rideForEvent(rs, eventRef)
   gettingThereShown(way, RP::ridesSetUp(rs), rideId, vendorRefOf(rs, rideId))
 }
+
+pure def rideRefFor(rs: RP::Rides, eventId: str, title: str): str =
+  if (RP::rideForEvent(rs, eventId) == "" and RP::rideForEvent(rs, title) != "") title else eventId
 
 pure def lawRideBookedOnlyWithTheCompanysReference(way: CAL::GettingThere, ridesSetUp: bool, rideId: str, rideVendorRef: str): bool =
   (gettingThereShown(way, ridesSetUp, rideId, rideVendorRef) == RideBooked) implies (rideId != "" and rideVendorRef != "")

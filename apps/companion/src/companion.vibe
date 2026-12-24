@@ -436,6 +436,7 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
           services,
           billPay,
           calendar,
+          calendarMetaStore,
           today,
           circle,
           uiMetaStore,

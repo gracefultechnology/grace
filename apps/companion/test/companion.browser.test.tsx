@@ -695,11 +695,33 @@ it("My page manages Care Circle, Services, Bills limits, Quiet Hours and Media",
   expect(prefs.quietTo).toBe("07:00");
 
   await page.getByRole("button", { name: /^Calendar/ }).click();
+  await page.getByRole("button", { name: "Next week" }).click();
+  await page.getByRole("group", { name: "Week days" }).getByRole("button").nth((new Date().getDay() + 6) % 7).click();
   await page.getByRole("button", { name: "Add Event" }).click();
   await userEvent.type(page.getByLabelText("Event title"), "Dr. Patel");
   await page.getByRole("button", { name: "Save Shared Event" }).click();
   await page.getByRole("button", { name: "Book a ride" }).click();
   await expect.element(page.getByText("Booking…")).toBeVisible();
+  const booked = (await runtime.runPromise(Effect.flatMap(RidesMachine, (m) => m.get()))).rides[0];
+  const nextWeek = new Date();
+  nextWeek.setDate(nextWeek.getDate() + 7);
+  nextWeek.setHours(10, 0, 0, 0);
+  expect(Math.abs((booked?.whenMin ?? 0) - (nextWeek.getTime() - Date.now()) / 60_000)).toBeLessThan(3);
+  await runtime.runPromise(Effect.flatMap(RidesMachine, (m) => Effect.gen(function* () {
+    const id = booked?.id ?? "";
+    yield* m.send(
+      { type: "quoteRide", id, provider: "UberHealth", fareCents: 2500, fareMaxCents: 2800, returnFareCents: 2000, pickupEtaMin: 5, quoteRef: "q1", expiresAt: 500 },
+      testSender("RideOrchestrator"),
+    );
+    yield* m.send({ type: "bookRide", id, homeId: `${id}-home` }, testSender("PrimaryCaregiver"));
+    yield* m.send({ type: "acceptRequest", id, vendorRef: "uh-1" }, testSender("DriverWebhook"));
+  })));
+  await page.getByRole("button", { name: "Edit Appointment" }).click();
+  await userEvent.fill(page.getByLabelText("Appointment title"), "Dr. Patel follow-up");
+  await page.getByRole("button", { name: "Save appointment" }).click();
+  const pickupDay = nextWeek.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  await expect.element(page.getByRole("group", { name: "Dr. Patel follow-up" }).getByText(`Ride at 9:20 am, ${pickupDay} · #uh-1`)).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Book a ride" })).not.toBeInTheDocument();
   await page.getByRole("button", { name: "Cancel ride" }).click();
   await runtime.runPromise(Effect.flatMap(CompanionShell, (shell) => shell.setGettingThere("FamilyDrives")));
   await expect.element(page.getByText("Someone's driving")).toBeVisible();

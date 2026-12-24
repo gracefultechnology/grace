@@ -43,6 +43,7 @@ import {
   canSetGraceTells,
   dayRows,
   gettingThereFor,
+  rideRefFor,
   reminderRowsForDay,
   tellsNeverConnected,
   type CalendarRole,
@@ -52,7 +53,7 @@ import {
   type GraceReceipt,
   type SharedCalendar,
 } from "../../gen/companion__sharedCalendar.ts";
-import { canCancelRide, rideForEvent, type Rides } from "../../gen/concierge__ridePlanning.ts";
+import { canCancelRide, rideForEvent, type Ride, type Rides } from "../../gen/concierge__ridePlanning.ts";
 import { personOf, type CareCircle } from "../../gen/shared__careCircle.ts";
 import {
   EDITOR_ROLES,
@@ -66,6 +67,7 @@ import {
   formatShortMinute,
   roleIn,
   storedAppointment,
+  type MovedRide,
 } from "../companionTypes.ts";
 import { NotConnected } from "../NotConnected.tsx";
 import {
@@ -197,7 +199,20 @@ function historyChangeLabel(changeKind: string, actor: CalendarRole, seniorLabel
   }
 }
 
-function gettingThereLabel(shown: GettingThereShown, pickupMin?: number): string {
+function pickupLabel(ride: Ride | undefined, date: string, time: string, today: string): string {
+  const arriveAt = Date.parse(`${date}T${time}:00Z`);
+  if (ride?.whenMode !== "ArriveBy" || !Number.isFinite(arriveAt)) return "Ride booked";
+  const pickup = new Date(arriveAt - (ride.whenMin - ride.pickupMin) * 60_000);
+  const at = `Ride at ${formatShortMinute(pickup.getUTCHours() * 60 + pickup.getUTCMinutes())}`;
+  return pickup.toISOString().slice(0, 10) === today
+    ? at
+    : `${at}, ${pickup.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}`;
+}
+
+const rideLinkedTo = (rides: Rides, shown: ShownAppointment) =>
+  rideForEvent(rides, rideRefFor(rides, shown.eventId ?? "", shown.calendar.title));
+
+function gettingThereLabel(shown: GettingThereShown, pickup: string): string {
   switch (shown) {
     case "SomeonesDriving":
       return "Someone's driving";
@@ -210,7 +225,7 @@ function gettingThereLabel(shown: GettingThereShown, pickupMin?: number): string
     case "RideBooking":
       return "Booking…";
     case "RideBooked":
-      return pickupMin !== undefined && pickupMin > 0 ? `Ride at ${formatShortMinute(pickupMin)}` : "Ride booked";
+      return pickup;
   }
 }
 
@@ -227,30 +242,27 @@ function startOfWeekMonday(date: Date): Date {
 }
 
 function GettingThereRow({
-  calendar,
-  eventId,
+  appointment,
+  today,
   rides,
   author,
-  eventWhenMin,
 }: {
-  readonly calendar: SharedCalendar;
-  readonly eventId: string | undefined;
+  readonly appointment: ShownAppointment;
+  readonly today: string;
   readonly rides: Rides;
   readonly author: CalendarRole | undefined;
-  readonly eventWhenMin: number | undefined;
 }) {
   const { error, busy, run } = useActionFeedback();
+  const { calendar, eventId, movedRide } = appointment;
   if (calendar.phase !== "ActiveEvent" || calendar.kind === "Reminder") return null;
 
-  const eventRef = calendar.title;
-  const shown = gettingThereFor(calendar.gettingThere, rides, eventRef);
-  const rideId = rideForEvent(rides, eventRef);
+  const shown = gettingThereFor(calendar.gettingThere, rides, rideRefFor(rides, eventId ?? "", calendar.title));
+  const rideId = rideLinkedTo(rides, appointment);
   const linkedRide = rideId ? rides.rides.find((item) => item.id === rideId) : undefined;
   const canBook = author !== undefined && companionMayStart("ARide", shown);
   const rideEditor = author === "PrimaryCaregiver" || author === "CaregiverEditor" ? author : undefined;
-  const targetWhenMin = eventWhenMin ?? Math.max(rides.clock + 90, 600);
-  const targetReturnMin = Math.min(1439, targetWhenMin + 90);
-  const badgeLabel = gettingThereLabel(shown, linkedRide ? linkedRide.pickupMin || linkedRide.whenMin : undefined);
+  const { date, time } = movedRide?.rideId === rideId ? movedRide : appointment;
+  const badgeLabel = gettingThereLabel(shown, pickupLabel(linkedRide, date, time, today));
 
   return (
     <div className="flex flex-col gap-2 rounded-tile bg-surface-subtle p-3">
@@ -292,14 +304,14 @@ function GettingThereRow({
             loading={busy}
             disabled={busy}
             className="min-h-11 rounded-full font-bold"
+            data-story='spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment"'
+            data-quint="gettingThereFor"
             onClick={() =>
               void run((shell) =>
                 shell.bookAppointmentRide({
+                  eventId,
                   destination: calendar.place || calendar.title,
-                  calendarRef: eventRef,
-                  whenMin: targetWhenMin,
                   travelMin: 20,
-                  returnAtMin: targetReturnMin,
                 }),
               )
             }
@@ -733,10 +745,12 @@ interface ShownAppointment {
   readonly calendar: SharedCalendar;
   readonly date: string;
   readonly time: string;
+  readonly movedRide: MovedRide | undefined;
 }
 
 function AppointmentCard({
   shown,
+  today,
   calendarRevision,
   rides,
   author,
@@ -749,6 +763,7 @@ function AppointmentCard({
   onDeleteClick,
 }: {
   readonly shown: ShownAppointment;
+  readonly today: string;
   readonly calendarRevision: number | undefined;
   readonly rides: Rides;
   readonly author: CalendarRole | undefined;
@@ -918,13 +933,7 @@ function AppointmentCard({
         </>
       )}
 
-      <GettingThereRow
-        calendar={calendar}
-        eventId={shown.eventId}
-        rides={rides}
-        author={author}
-        eventWhenMin={eventWhenMin}
-      />
+      <GettingThereRow appointment={shown} today={today} rides={rides} author={author} />
 
       {canToggleGraceTells ? (
         <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-detail font-semibold text-foreground">
@@ -1021,7 +1030,7 @@ export function CalendarTab() {
   const author = roleIn(session, "calendar", EDITOR_ROLES);
   const composerActor = author ?? roleIn(session, "calendar", REMINDER_ROLES);
   const needsDeleteReason = deleting !== undefined && deleting.shown.calendar.author !== author;
-  const linkedRideId = deleting === undefined ? "" : rideForEvent(rides, deleting.shown.calendar.title);
+  const linkedRideId = deleting === undefined ? "" : rideLinkedTo(rides, deleting.shown);
   const effectiveReason = selectedPreset === "Other" ? customReason.trim() : selectedPreset.trim();
   const canConfirmDelete =
     author !== undefined && deleting !== undefined && canDeleteSharedEvent(deleting.shown.calendar, effectiveReason, author);
@@ -1034,7 +1043,7 @@ export function CalendarTab() {
     );
 
   const handleDeleteClick = (shown: ShownAppointment) => {
-    if (shown.calendar.author !== author || rideForEvent(rides, shown.calendar.title) !== "") {
+    if (shown.calendar.author !== author || rideLinkedTo(rides, shown) !== "") {
       setSelectedPreset("");
       setCustomReason("");
       setDeleting({ shown, revision: calendarMeta.calendarRevision });
@@ -1059,9 +1068,14 @@ export function CalendarTab() {
     (!calendarMeta.activeDate || calendarMeta.activeDate === selectedIso);
   const appointments: readonly ShownAppointment[] = [
     ...(showActive
-      ? [{ eventId: calendarMeta.activeEventId, extra: false, calendar, date: calendarMeta.activeDate, time: calendarMeta.activeTime }]
+      ? [{
+          eventId: calendarMeta.activeEventId, extra: false, calendar, date: calendarMeta.activeDate, time: calendarMeta.activeTime,
+          movedRide: remote?.movedRide,
+        }]
       : []),
-    ...appointmentItems.map((item) => ({ eventId: item.id, extra: true, calendar: storedAppointment(item), date: item.date, time: item.time })),
+    ...appointmentItems.map((item) => ({
+      eventId: item.id, extra: true, calendar: storedAppointment(item), date: item.date, time: item.time, movedRide: item.movedRide,
+    })),
   ];
   const hasReminderSummaryRow = reminderRowsForDay(reminderItems.length) === 1;
   const totalDayRows = dayRows(reminderItems.length, appointments.length);
@@ -1146,6 +1160,7 @@ export function CalendarTab() {
               <AppointmentCard
                 key={shown.eventId ?? "active"}
                 shown={shown}
+                today={calendarMeta.reminderDay ?? formatDateIso(new Date())}
                 calendarRevision={calendarMeta.calendarRevision}
                 rides={rides}
                 author={author}

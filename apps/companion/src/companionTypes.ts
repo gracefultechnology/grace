@@ -193,6 +193,13 @@ export interface CalendarScheduleItem {
   readonly author: string;
   readonly graceTells: boolean;
   readonly seenAtMin?: number;
+  readonly movedRide?: MovedRide;
+}
+
+export interface MovedRide {
+  readonly rideId: string;
+  readonly date: string;
+  readonly time: string;
 }
 
 const CALENDAR_ROLES: readonly CalendarRole[] = [

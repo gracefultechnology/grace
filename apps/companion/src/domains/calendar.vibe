@@ -13,6 +13,7 @@ import {
   canSetGraceTells,
   canSkipReminder,
   canSnoozeReminder,
+  rideRefFor,
   type Event as SharedCalendarEvent,
   type EventKind,
   type ExternalProvider,
@@ -21,6 +22,7 @@ import {
 import {
   rideForEvent,
   type Machine as RidesMachine,
+  type Rides,
 } from "../../gen/concierge__ridePlanning.effect.vibe"
 import {
   EDITOR_ROLES,
@@ -113,7 +115,7 @@ interface EditReminderInput {
   readonly tellFamily?: boolean
 }
 
-const PLACE_IT = "Choose a date and time."
+export const PLACE_IT = "Choose a date and time."
 
 // spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"
 effect function extraAppointment(store: ReactiveStore<CompanionCalendarMeta>, eventId: string) {
@@ -122,14 +124,39 @@ effect function extraAppointment(store: ReactiveStore<CompanionCalendarMeta>, ev
   return { item, event: storedAppointment(item) }
 }
 
-effect function appointmentOn(
+export effect function appointmentOn(
   calendar: SharedCalendarMachine.Shape,
   store: ReactiveStore<CompanionCalendarMeta>,
   eventId: string | undefined,
 ) {
-  const { activeEventId } = try sync(() => store.get())
-  if (eventId === undefined || eventId === activeEventId) return { id: activeEventId, extra: false, event: try calendar.get() }
-  return { id: eventId, extra: true, event: (try extraAppointment(store, eventId)).event }
+  const { activeEventId, activeDate, activeTime, remoteEvent } = try sync(() => store.get())
+  if (eventId === undefined || eventId === activeEventId) {
+    const event = try calendar.get()
+    return {
+      id: activeEventId, extra: false, event, way: remoteEvent?.way ?? event.gettingThere,
+      date: activeDate, time: activeTime, movedRide: remoteEvent?.movedRide,
+    }
+  }
+  const { item, event } = try extraAppointment(store, eventId)
+  return { id: eventId, extra: true, event, way: event.gettingThere, date: item.date, time: item.time, movedRide: item.movedRide }
+}
+
+type Appointment = Effect.Success<ReturnType<typeof appointmentOn>>
+
+// spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment"
+function movedRideFor(rides: Rides, { id, event, date, time, movedRide }: Appointment, nextDate: string, nextTime: string) {
+  const rideId = rideForEvent(rides, rideRefFor(rides, id ?? "", event.title))
+  return rideId === "" || movedRide?.rideId === rideId || (date === nextDate && time === nextTime)
+    ? {}
+    : { movedRide: { rideId, date, time } }
+}
+
+export function minutesUntil(date: string, time: string, timeZone: string | undefined, nowMs: number) {
+  const there = timeZone === undefined
+    ? undefined
+    : Option.getOrUndefined(DateTime.makeZoned(`${date}T${time}:00Z`, { timeZone, adjustForTimeZone: true }))
+  const atMs = there === undefined ? new Date(`${date}T${time}:00`).getTime() : DateTime.toEpochMillis(there)
+  return Math.round((atMs - nowMs) / 60_000)
 }
 
 function patchExtra(store: ReactiveStore<CompanionCalendarMeta>, eventId: string | undefined, change: Partial<CalendarScheduleItem>) {
@@ -222,6 +249,7 @@ const scheduledEvent = Schema.Struct({
   way: Schema.optionalKey(Schema.Literals(["NotChosen", "CarService", "FamilyDrives", "OnMyOwn"])),
   visibility: Schema.optionalKey(Schema.Literal("SharedWithSenior")),
   direction: Schema.optionalKey(Schema.Literals(["IntoDayOnly", "BothWays"])),
+  movedRide: Schema.optionalKey(Schema.Struct({ rideId: Schema.NonEmptyString, date: Schema.String, time: Schema.String })),
 })
 
 // spec/companion/sharedCalendar.md, "A calendar an earlier version called connected is corrected once"
@@ -703,15 +731,18 @@ function makeScheduleMutationActions(
       )
       const eventDate = input.date?.trim()
       const eventTime = input.time?.trim()
-      const { activeDate, activeTime } = try sync(() => calendarMetaStore.get())
-      try ensureAllowed(isDateAndTime(eventDate ?? activeDate, eventTime ?? activeTime), PLACE_IT)
+      const before = try appointmentOn(calendar, calendarMetaStore, undefined)
+      const date = eventDate ?? before.date
+      const time = eventTime ?? before.time
+      try ensureAllowed(isDateAndTime(date, time), PLACE_IT)
       try persistCalendar(sessionSvc, calendarMetaStore, enclave, {
         action: "editAppointment", expectedRevision: input.expectedRevision,
         data: {
-          id: try sync(() => calendarMetaStore.get().activeEventId),
+          id: before.id,
           title,
           place,
           way: input.way,
+          ...movedRideFor(try rides.get(), before, date, time),
           ...(eventDate !== undefined ? { date: eventDate } : {}),
           ...(eventTime !== undefined ? { time: eventTime } : {}),
           ...(input.whenMin !== undefined ? { whenMin: input.whenMin } : {}),
@@ -734,17 +765,18 @@ function makeScheduleMutationActions(
       const by = try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
       const title = input.title.trim()
       const place = input.place.trim()
-      const { item, event } = try extraAppointment(calendarMetaStore, input.eventId)
-      const way = input.way ?? event.gettingThere
-      try ensureAllowed(canEditAppointment(event, title, place, way, by), "Enter a title for this appointment.")
-      const date = input.date?.trim() ?? item.date
-      const time = input.time?.trim() ?? item.time
+      const before = try appointmentOn(calendar, calendarMetaStore, input.eventId)
+      const way = input.way ?? before.way
+      try ensureAllowed(canEditAppointment(before.event, title, place, way, by), "Enter a title for this appointment.")
+      const date = input.date?.trim() ?? before.date
+      const time = input.time?.trim() ?? before.time
       try ensureAllowed(isDateAndTime(date, time), PLACE_IT)
+      const moved = movedRideFor(try rides.get(), before, date, time)
       try persistCalendar(sessionSvc, calendarMetaStore, enclave, {
         action: "editAdditionalEvent", expectedRevision: input.expectedRevision,
-        data: { id: input.eventId, title, place, way, date, time, ...(input.whenMin !== undefined ? { whenMin: input.whenMin } : {}) },
+        data: { id: input.eventId, title, place, way, date, time, ...moved, ...(input.whenMin !== undefined ? { whenMin: input.whenMin } : {}) },
       })
-      try sync(() => patchExtra(calendarMetaStore, input.eventId, { title, place, way, date, time }))
+      try sync(() => patchExtra(calendarMetaStore, input.eventId, { title, place, way, date, time, ...moved }))
     },
     effect removeExtraCalendarEvent(eventId: string, reason = "", expectedRevision?: number) {
       const by = try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
@@ -762,7 +794,8 @@ function makeScheduleMutationActions(
     effect setGettingThere(way: GettingThere, eventId?: string) {
       const by = try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
       const { id, extra, event } = try appointmentOn(calendar, calendarMetaStore, eventId)
-      const rideLinked = rideForEvent(try rides.get(), event.title) !== ""
+      const rs = try rides.get()
+      const rideLinked = rideForEvent(rs, rideRefFor(rs, id ?? "", event.title)) !== ""
       try ensureAllowed(
         canSetGettingThere(event, way, rideLinked, by),
         rideLinked ? "Cancel the linked ride before changing how she gets there." : "Can't change Getting there right now.",

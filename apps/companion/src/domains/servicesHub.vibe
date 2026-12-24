@@ -10,6 +10,7 @@ import {
 } from "../../gen/companion__servicesHub.effect.vibe"
 import {
   gettingThereFor,
+  rideRefFor,
   type Machine as SharedCalendarMachine,
 } from "../../gen/companion__sharedCalendar.effect.vibe"
 import { canResolveNeed, type Machine as TodayDigestMachine } from "../../gen/companion__todayDigest.effect.vibe"
@@ -63,9 +64,11 @@ import {
 import {
   EDITOR_ROLES,
   PRIMARY_ROLES,
+  isDateAndTime,
   newId,
   type BillCoSignItem,
   type CompanionBillState,
+  type CompanionCalendarMeta,
   type CompanionUiMetaState,
   type HouseholdSession,
 } from "../companionTypes.ts"
@@ -76,6 +79,7 @@ import type { EnclaveClient } from "../enclaveClient.vibe"
 import { usPhoneNumberFrom } from "@repo/shared"
 import { invokeNativeCall } from "../kinds/nativeBridge.vibe"
 import type { CompanionNativeBridge } from "../nativePlugins.ts"
+import { PLACE_IT, appointmentOn, minutesUntil } from "./calendar.vibe"
 import type { ReactiveStore } from "./reactiveStore.ts"
 import { ActionRefused, actorFor, ensureAllowed, type CompanionSession, type HouseholdRecords } from "./session.vibe"
 import type { TodaySync } from "./today.vibe"
@@ -101,11 +105,9 @@ interface UpdateSpendingLimitsInput {
 
 interface BookAppointmentRideInput {
   readonly id?: string
+  readonly eventId?: string | undefined
   readonly destination: string
-  readonly calendarRef: string
-  readonly whenMin: number
   readonly travelMin: number
-  readonly returnAtMin: number
   readonly driverNote?: string
 }
 
@@ -294,6 +296,7 @@ function makeCoSignActions(
   services: ServicesMachine.Shape,
   billPay: BillPayMachine.Shape,
   calendar: SharedCalendarMachine.Shape,
+  calendarMetaStore: ReactiveStore<CompanionCalendarMeta>,
   today: TodayDigestMachine.Shape,
   billStore: ReactiveStore<CompanionBillState>,
   enclave: EnclaveClient.Shape,
@@ -329,12 +332,18 @@ function makeCoSignActions(
       try enclave.syncRide({ action: "cancelRide", id: rideId })
       try rides.send({ type: "cancelRide", id: rideId }, by)
     },
+    // spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment"
     effect bookAppointmentRide(input: BookAppointmentRideInput) {
       const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
       const rs = try rides.get()
-      const cal = try calendar.get()
-      const shown = gettingThereFor(cal.gettingThere, rs, input.calendarRef)
+      const { id: eventId, event, way, date, time } = try appointmentOn(calendar, calendarMetaStore, input.eventId)
+      const shown = gettingThereFor(way, rs, rideRefFor(rs, eventId ?? "", event.title))
       try ensureAllowed(companionMayStart("ARide", shown), "A ride can't be booked for this appointment right now.")
+      try ensureAllowed(isDateAndTime(date, time), PLACE_IT)
+      const { tabletZone } = try sync(() => calendarMetaStore.get())
+      const whenMin = rs.clock + minutesUntil(date, time, tabletZone, try Clock.currentTimeMillis)
+      const returnAtMin = whenMin + 90
+      const calendarRef = eventId ?? event.title
       const id = input.id && input.id.trim() !== "" ? input.id.trim() : `ride-${newId()}`
       const destination = input.destination.trim()
       const driverNote = input.driverNote?.trim() || "Front door"
@@ -344,12 +353,12 @@ function makeCoSignActions(
           id,
           "MedicalAppointment",
           destination,
-          input.calendarRef,
+          calendarRef,
           "ArriveBy",
-          input.whenMin,
+          whenMin,
           input.travelMin,
           "ReturnAt",
-          input.returnAtMin,
+          returnAtMin,
           by,
         ),
         "Check the appointment time and ride setup before booking.",
@@ -358,12 +367,12 @@ function makeCoSignActions(
         id,
         purpose: "MedicalAppointment" as const,
         destination,
-        calendarRef: input.calendarRef,
+        calendarRef,
         whenMode: "ArriveBy" as const,
-        whenMin: input.whenMin,
+        whenMin,
         travelMin: input.travelMin,
         returnMode: "ReturnAt" as const,
-        returnAtMin: input.returnAtMin,
+        returnAtMin,
         driverNote,
       }
       try enclave.syncRide({ action: "prepareRide", ...rideParams })
@@ -660,6 +669,7 @@ export function makeServicesHubActions(
   services: ServicesMachine.Shape,
   billPay: BillPayMachine.Shape,
   calendar: SharedCalendarMachine.Shape,
+  calendarMetaStore: ReactiveStore<CompanionCalendarMeta>,
   today: TodayDigestMachine.Shape,
   circle: CareCircleMachine.Shape,
   uiMetaStore: ReactiveStore<CompanionUiMetaState>,
@@ -667,7 +677,7 @@ export function makeServicesHubActions(
   enclave: EnclaveClient.Shape,
 ) {
   return {
-    ...makeCoSignActions(sessionSvc, bridge, rides, deliveries, services, billPay, calendar, today, billStore, enclave),
+    ...makeCoSignActions(sessionSvc, bridge, rides, deliveries, services, billPay, calendar, calendarMetaStore, today, billStore, enclave),
     ...makeServiceSetupActions(sessionSvc, rides, deliveries, services, billPay, circle, uiMetaStore, billStore, enclave),
   }
 }
