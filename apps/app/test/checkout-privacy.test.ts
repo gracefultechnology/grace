@@ -83,6 +83,26 @@ it("A private value echoed into a heading, form, location or alert cannot enter 
   assert.strictEqual(cached.result.url, summary.url);
 });
 
+it("A chosen month or a three-digit code never hides the total, and the code stays hidden beside its box", () => {
+  const obs = checkoutObservation();
+  const values = ["4242424242424242", "1", "115", "b10!", "482913"];
+  const elements = obs.result.elements.map((item) => {
+    const at = checkoutFields.findIndex((_, i) => item.id === `secret-${i}`);
+    return at < 0 ? item : { ...item, value: values[at], nearbyText: at === 2 ? "115 is not right" : at === 1 ? "Month 1" : null };
+  });
+  const result = { ...obs.result, elements,
+    text: "Step 1 of 3\nTotal due $115.10\nSecurity code 115 is not valid\nWe tried 4242424242424242\nPassword b10! is wrong\nOrder 115 ships in 10 days" };
+  const page = { ...obs, result };
+  const summary = summarizeRedactedPage(page, result.url);
+  assert.strictEqual(observedCheckout(summary, "commit-0")?.amount, 11510);
+  const cached = withoutPrivateInputs(page);
+  assert.strictEqual(cached.result.text, "Step 1 of 3\nTotal due $115.10\nSecurity code **** is not valid\nWe tried ****\nPassword **** is wrong\nOrder 115 ships in 10 days");
+  const boxes = cached.result.elements.filter((item) => item.id.startsWith("secret-"));
+  assert.isTrue(boxes.every((item) => !item.value && item.hasInput));
+  assert.deepStrictEqual([boxes[1].nearbyText, boxes[2].nearbyText], ["Month ****", "**** is not right"]);
+  assert.strictEqual(observedCheckout(summarizeRedactedPage(cached, result.url), "commit-0")?.amount, 11510);
+});
+
 it("A duplicated control identity cannot turn a protected button into a routine target", () => {
   const obs = checkoutObservation();
   const elements = [{ ...obs.result.elements[0], id: "commit-0", tag: "button", role: "button", label: "View" }, ...obs.result.elements];

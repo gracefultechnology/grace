@@ -629,7 +629,12 @@ the mail in Email and enter requested information directly on the website.
 While a password or sign-in code box on the website has focus, Grace
 receives nothing of the page and no ambient inbox, mail account, target or
 mail activity information. Other detected private text is
-masked before sending. When on-device PII redaction is enabled
+masked before sending. A private box on a website is always told as blank,
+and what is in it is removed from the rest of the page: her password, card or
+code wherever it stands as a whole, a three-digit code where the page speaks
+of a code or a mistake, and a month or another short choice only in that box's
+own label and the words beside it. A total such as $115.10 stays readable
+when she chooses month 1 or year 15. When on-device PII redaction is enabled
 ([localPii](./localPii.md)), personal details such as names, emails, phone
 numbers and addresses are additionally replaced with stable placeholders by the
 tablet's local PII model before outbound cloud requests and restored on
