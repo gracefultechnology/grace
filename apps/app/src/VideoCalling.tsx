@@ -118,6 +118,7 @@ function LiveCallStage({
     .filter((identity) => !remoteIds.includes(identity))
     .slice(0, Math.max(0, 3 - remoteIds.length));
   const participantIds = [...remoteIds, ...extraTileIds];
+  const onCallNames = remoteIds.map((id) => personLabel(snapshot, id)).join(", ") || activeWithName;
   const displayParticipants = participantIds.length > 0 ? participantIds : [remote.withWhom || "primary"];
 
   const bindSelfVideo = useCallback((el: HTMLVideoElement | null) => {
@@ -131,7 +132,7 @@ function LiveCallStage({
           <div className="flex items-center gap-3">
             <SignalBadge tone="ok" size="sm">On call</SignalBadge>
             <PageHeading level="title">
-              {remoteIds.map((id) => personLabel(snapshot, id)).join(", ") || activeWithName}
+              {onCallNames}
             </PageHeading>
           </div>
           {livekit ? <SignalBadge tone="info" size="sm">Encrypted video</SignalBadge> : null}
@@ -139,7 +140,7 @@ function LiveCallStage({
 
         {micMuted ? (
           <Alert variant="info">
-            {activeWithName} can’t hear you while your microphone is muted.
+            {onCallNames} can’t hear you while your microphone is muted.
           </Alert>
         ) : null}
 

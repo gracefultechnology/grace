@@ -22,6 +22,7 @@ import { signedOutTablet } from "./tabletAccount.ts"
 import { accounts } from "../src/accounts.vibe"
 import { createLiveCall } from "../src/care/liveCall.ts"
 import { CarePlatform, carePlatform, type CarePlatformSnapshot, type RemoteHelpRequest } from "../src/carePlatform.vibe"
+import { activeCallNameOf } from "../src/homeCards.ts"
 import { createEnclaveClient, householdEnclave, resolveTabletEnclaveOrigin } from "../src/enclaveClient.vibe"
 import { managePaymentCardsCall } from "../gen/app__setup.effect.vibe"
 import { mayManagePaymentCards, closePasswords, initial as closedPasswordView, lockPasswords, openPasswords, passwordOwnerChanged, reportLogins } from "../gen/app.effect.vibe"
@@ -1106,7 +1107,7 @@ it.live('LiveKit calling uses single capture, setMediaEnabled without reconnect,
   }, Effect.promise(() => server.close()))
 })
 
-it.live('A call that connects and ends from the other side reaches the tablet by itself: Music and Videos wait while it is on and play again after it, and an answered call joins its room once and stays in it (spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent")', () => effect {
+it.live('A call that connects and ends from the other side reaches the tablet by itself: Music and Videos wait while it is on and play again after it, someone who joins or leaves meanwhile is shown or no longer named, and an answered call joins its room once and stays in it (spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent")', () => effect {
   let calling: Record<string, unknown> = { phase: "Ringing", caller: "senior" }
   let grants = 0
   const server = try tryPromise(() => startLoopbackEnclave((entry) => {
@@ -1141,10 +1142,19 @@ it.live('A call that connects and ends from the other side reaches the tablet by
       }
       calling = { phase: "Live", caller: "senior", joined: ["senior", "anna"] }
       const connected = try heard("Live")
+      const onCallWith = effect (...others: string[]) => {
+        const seen = try Stream.runHead(Stream.filter(care.changes, (s) => s.remote.joined.filter((id) => id !== "senior").join() === others.join()))
+        return Option.getOrThrow(seen)
+      }
+      calling = { phase: "Live", caller: "senior", joined: ["senior", "anna", "tom"] }
+      const tomJoined = try onCallWith("anna", "tom")
+      calling = { phase: "Live", caller: "senior", joined: ["senior", "tom"] }
+      const annaLeft = try onCallWith("tom")
       calling = { phase: "Ended", endReason: "HungUp" }
       const over = try heard("Ended")
-      try Effect.try(() => assert.deepStrictEqual({ connected, over }, {
+      try Effect.try(() => assert.deepStrictEqual({ connected, during: [tomJoined, annaLeft].map((s) => [s.remote.phase, activeCallNameOf(s)]), over }, {
         connected: { radio: "PausedForCall", ringing: false, radioInCall: true, videosInCall: true },
+        during: [["Live", "Anna, Tom"], ["Live", "Tom"]],
         over: { radio: "Loading", ringing: false, radioInCall: false, videosInCall: false },
       }))
     }
@@ -1237,6 +1247,55 @@ it.live('A screen ask from the other side shows on the tablet, counts down only 
     }
   }, Effect.promise(() => server.close()))
 })
+
+it.live('Stopping sharing reaches everyone on the call: the household is told until it answers, once it has it is not told again, and an ask she already stopped does not come back meanwhile (spec/shared/calling.md, "Story: Stop sharing at once and keep talking")', () => effect {
+  const live = { phase: "Live", caller: "senior", joined: ["senior", "anna"], shareAskedBy: "", viewers: [], controller: "senior" }
+  const quiet = { ...live, sharePhase: "NotSharing" }
+  let calling: Record<string, unknown> = { ...live, sharePhase: "Sharing", viewers: ["anna"], controller: "anna" }
+  let failures = 1
+  const stops: string[] = []
+  const server = try tryPromise(() => startLoopbackEnclave((entry) => {
+    if (entry.url !== "/api/product/enclave/calling") return undefined
+    if (entry.body.includes("stopSharing")) {
+      stops.push(entry.body)
+      failures -= 1
+      if (failures >= 0) return { status: 503, payload: { error: "enclave_unavailable" } }
+      if (calling.sharePhase === "NotSharing") return { status: 403, payload: { error: "calling_rejected" } }
+      calling = quiet
+    }
+    return { payload: { ok: true, state: calling } }
+  }))
+  const enclave = createEnclaveClient(server.origin, "test-enclave-token")
+  const shared: Call = { ...liveCallWithAnna, sharePhase: "Sharing", viewers: ["anna"], controller: "anna" }
+  try Effect.ensuring(effect {
+    provide Layer.provide(carePlatform(undefined, { videoCallingEnabled: true, enclave, call: shared, pollIntervalMs: 50 }), workspacesMachine()) {
+      const care = try CarePlatform
+      const watchUntilTold = effect (count: number) => {
+        const phases = new Set<string>()
+        while (stops.length < count || calling.sharePhase !== "NotSharing") {
+          phases.add((try care.snapshot()).remote.sharePhase)
+          try sleep("10 millis")
+        }
+        try sleep("300 millis")
+        phases.add((try care.snapshot()).remote.sharePhase)
+        return [...phases]
+      }
+      const first = (try care.killRemoteSession("StopSafeZonePill")).remote
+      const sharing = { shown: try watchUntilTold(2), told: stops.length, phase: first.phase }
+
+      stops.length = 0
+      failures = 1
+      calling = { ...live, sharePhase: "ShareAsked", shareAskedBy: "anna" }
+      try Stream.runHead(Stream.filter(care.changes, (s) => s.remote.sharePhase === "ShareAsked"))
+      try care.killRemoteSession("StopSafeZonePill")
+      const asked = { shown: try watchUntilTold(2), told: stops.length }
+      try Effect.try(() => assert.deepStrictEqual({ sharing, asked }, {
+        sharing: { shown: ["NotSharing"], told: 2, phase: "Live" },
+        asked: { shown: ["NotSharing"], told: 2 },
+      }))
+    }
+  }, Effect.promise(() => server.close()))
+}, 15000)
 
 it.effect('Grace says Susan has the message only once her phone confirms it, says so when the wait runs out, and sends an offline report once when the internet is back (spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home")', () => effect {
   let household: CareCircle = initialCareCircle
