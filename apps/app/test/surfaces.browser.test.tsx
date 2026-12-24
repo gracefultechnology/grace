@@ -285,7 +285,9 @@ it("Refill shows only where Grace can reach the pharmacy, follows the enclave wh
 
 // spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"
 it("Music uses real audio element with StreamFailed retry, lets her reorder and remove her stations, and Videos uses real video element without Finish video button", async () => {
+  let call: Record<string, unknown> = {};
   const enclave = fakeEnclave(undefined, {
+    calling: () => call,
     stations: [
       { id: "npr-news", name: "NPR News", genre: "news", streamUrl: "https://npr-ice.streamguys1.com/live.mp3", addedBy: "" },
       { id: "station-wfmt", name: "WFMT Chicago", genre: "", streamUrl: "https://wfmt.example/live", addedBy: "Susan" },
@@ -387,6 +389,24 @@ it("Music uses real audio element with StreamFailed retry, lets her reorder and 
   await say(document.querySelector<HTMLAudioElement>('audio[aria-label="Radio audio"]'), "playing");
   await goHome();
 
+  await openVideos();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Watch" }).first()));
+  await say(recital(), "playing");
+  await expect.element(page.getByText("Playing now")).toBeVisible();
+  await care((platform) => platform.receiveIncomingCall("primary"));
+  call = { phase: "Live", joined: ["senior", "primary"] };
+  await act(() => userEvent.click(page.getByRole("button", { name: "Just talk" })));
+  await expect.element(page.getByRole("region", { name: "Video calling", exact: true })).toBeVisible();
+  await expect.poll(async () => (await care((platform) => platform.snapshot())).videos.playback).toBe("VideoPaused");
+  await expect.element(page.getByRole("button", { name: "End call" })).toBeVisible();
+  expect((await care((platform) => platform.snapshot())).lastNotice).toBeNull();
+  call = {};
+  await act(() => userEvent.click(page.getByRole("button", { name: "End call" })));
+  await goHome();
+  await openHomeApp(4, /^Music\b/, "Music");
+  await act(() => userEvent.click(page.getByRole("region", { name: "Stations" }).getByRole("button", { name: "Play", exact: true })));
+  await expect.poll(async () => (await care((platform) => platform.snapshot())).music.playback).toMatch(/^(Loading|Playing)$/);
+  await goHome();
   await openVideos();
   await act(() => userEvent.click(page.getByRole("button", { name: "Watch" }).nth(1)));
   await expect.element(page.getByText("This video couldn’t play.")).toBeVisible();
