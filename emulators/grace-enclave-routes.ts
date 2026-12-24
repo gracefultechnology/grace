@@ -2732,7 +2732,7 @@ async function buildBillPayVerticalExtra(
     extra,
   };
   if (decoded.action === "evaluateBill") {
-    if (vState.phase !== "BillIdle") return rejected;
+    if (vState.phase !== "BillIdle" || asRecord(vState.pendingBill)?.uncertain === true) return rejected;
     let rollingAvgCents =
       typeof decoded.raw.rollingAvgCents === "number"
         ? decoded.raw.rollingAvgCents
