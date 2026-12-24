@@ -293,6 +293,7 @@ it("Music uses real audio element with StreamFailed retry, lets her reorder and 
       { id: "station-wfmt", name: "WFMT Chicago", genre: "", streamUrl: "https://wfmt.example/live", addedBy: "Susan" },
       { id: "wbgo", name: "WBGO Jazz 88.3", genre: "jazz", streamUrl: "https://ais-sa8.cdnstream1.com/3630_128.mp3", addedBy: "" },
     ],
+    shows: [{ id: "show-garden", title: "Gardening Hour", url: "https://youtu.be/garden1", addedBy: "Susan" }],
   });
   const clipsMeta = { ...testClipsMetaFixture, "clip-garden-tour": { title: "Backyard roses", sender: "David", senderId: "david", duration: "1 min", url: "https://clips.example/roses.mp4" } };
   const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true, clipsMeta }) });
@@ -362,6 +363,12 @@ it("Music uses real audio element with StreamFailed retry, lets her reorder and 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
   await act(() => userEvent.click(page.getByRole("button", { name: /^Videos\b/ })));
   await expect.element(page.getByRole("region", { name: "Videos", exact: true })).toBeVisible();
+  // spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"
+  await expect.element(page.getByText("Gardening Hour")).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Watch" }).last()));
+  const websites = () => runtime.runPromise(Effect.flatMap(Workspaces, (machine) => Effect.map(machine.get(), ({ browser }) => browser.tabs.map((tab) => tab.history[tab.cursor]))));
+  await expect.poll(websites).toContain("https://youtu.be/garden1");
+  await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) => machine.send({ type: "visit", destination: "Videos" }, sentBy("Person")))));
   await act(() => userEvent.click(page.getByRole("button", { name: "Watch" }).first()));
   expect(page.getByRole("button", { name: "Finish video" }).query()).toBeNull();
 

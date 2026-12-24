@@ -1,6 +1,7 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import { Schemas as CompanionSchemas } from "../gen/companion.effect.vibe";
+import { INITIAL_ABOUT_HER, INITIAL_HOUSEHOLD_PARITY, type SavedHouseholdParity } from "./companionTypes.ts";
 
 export const EnclaveAuditRecordBodySchema = Schema.Struct({
   seq: Schema.Number,
@@ -28,6 +29,54 @@ export const EnclaveAuditChainBody = Schema.Struct({
   records: Schema.Array(EnclaveAuditRecordBodySchema),
 });
 
+export const EnclaveCircleGetSchema = Schema.Struct({
+  householdId: Schema.String,
+  carePlan: Schema.String,
+  members: Schema.Array(Schema.Struct({
+    memberId: Schema.String,
+    role: Schema.String,
+    status: Schema.String,
+  })),
+  householdParity: Schema.Record(Schema.String, Schema.Unknown),
+  state: Schema.Unknown,
+});
+
+const SavedDetailsSectionSchema = Schema.Struct({
+  savedDetails: Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String, value: Schema.String })),
+});
+
+const TabletAccessibilitySectionSchema = Schema.Struct({
+  textSize: Schema.optionalKey(Schema.Literals(["Standard", "Large", "ExtraLarge"])),
+  speechPace: Schema.optionalKey(Schema.Literals(["Slower", "Normal", "Faster"])),
+  quietHoursEnabled: Schema.optionalKey(Schema.Boolean),
+  quietHoursStart: Schema.optionalKey(Schema.String),
+  quietHoursEnd: Schema.optionalKey(Schema.String),
+});
+
+const AboutHerSectionSchema = Schema.Struct({
+  homeAddress: Schema.optionalKey(Schema.String),
+  phoneNumber: Schema.optionalKey(Schema.String),
+  doctorName: Schema.optionalKey(Schema.String),
+  doctorPhone: Schema.optionalKey(Schema.String),
+  pharmacyName: Schema.optionalKey(Schema.String),
+  pharmacyPhone: Schema.optionalKey(Schema.String),
+  allergies: Schema.optionalKey(Schema.String),
+});
+
+// spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"
+/** @throws {never} */
+export function readHouseholdParity(saved: Readonly<Record<string, unknown>>): SavedHouseholdParity {
+  const { savedDetails, accessibility } = INITIAL_HOUSEHOLD_PARITY;
+  const details = Schema.decodeUnknownOption(SavedDetailsSectionSchema)(saved.ManageSavedDetails ?? { savedDetails });
+  const tablet = Schema.decodeUnknownOption(TabletAccessibilitySectionSchema)(saved.ManageTabletAccessibility ?? {});
+  const about = Schema.decodeUnknownOption(AboutHerSectionSchema)(saved.ManageAboutHer ?? {});
+  return {
+    savedDetails: Option.isSome(details) ? details.value.savedDetails : undefined,
+    accessibility: Option.isSome(tablet) ? { ...accessibility, ...tablet.value } : undefined,
+    aboutHer: Option.isSome(about) ? { ...INITIAL_ABOUT_HER, ...about.value } : undefined,
+  };
+}
+
 export const CompanionSyncResponseSchema = Schema.Struct({
   householdId: Schema.String,
   area: Schema.String,
@@ -42,6 +91,15 @@ export const SavedStationsDataSchema = Schema.Struct({
     genre: Schema.String,
     streamUrl: Schema.String,
     addedBy: Schema.String,
+  }))),
+  onTablet: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+
+export const SavedShowsDataSchema = Schema.Struct({
+  shows: Schema.optionalKey(Schema.Array(Schema.Struct({
+    id: Schema.String,
+    title: Schema.String,
+    url: Schema.String,
   }))),
   onTablet: Schema.optionalKey(Schema.Array(Schema.String)),
 });
@@ -104,12 +162,23 @@ export const EnclaveDocumentsGetSchema = Schema.Struct({
   documents: Schema.Array(EnclaveDocumentRowSchema),
 });
 
+const EnclaveJoinSchema = Schema.Struct({
+  householdId: Schema.String,
+  memberId: Schema.String,
+  role: Schema.String,
+  invitedBy: Schema.String,
+  firstName: Schema.String,
+  grants: CompanionSchemas.ValidGrants,
+});
+
 export const EnclaveHealthResponseSchema = Schema.Struct({
   status: Schema.optionalKey(Schema.String),
   zoneMode: Schema.optionalKey(Schema.String),
   householdId: Schema.optionalKey(Schema.String),
   memberId: Schema.optionalKey(Schema.String),
   actorRole: Schema.optionalKey(Schema.String),
+  waitingForHerYes: Schema.optionalKey(EnclaveJoinSchema),
+  joined: Schema.optionalKey(EnclaveJoinSchema),
 });
 
 export const EnclaveErrorBodySchema = Schema.Struct({

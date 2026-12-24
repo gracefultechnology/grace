@@ -1,12 +1,14 @@
 # Companion: her documents, photos, saved details, Admin-only passwords, accessibility settings and the activity log
 
-Her page on the Companion has three groups, each naming her as this caregiver calls her: **About** her, **How** she **gets help** and **Her things** (with Mom chosen at pairing: About Mom, How Mom gets help). Her things holds her **Documents**, **Photos**, **Saved details** ("What Grace remembers"), **Tablet settings** (text size, voice pace, quiet hours) and the **Activity** log. It has no **Passwords** section, because that is not offered yet. Each document she shared with family has two switches: **Family can see it** and **Grace can use it to help** her, again with the word this caregiver calls her. Changing a switch needs this phone's device attestation (Apple App Attest or Google Play Integrity) and a Face ID or fingerprint unlock; reading the Activity log needs only a verified phone. Each document carries the [document vault's](../shared/documentVault.md) status: a document the enclave quarantined for holding a password, PIN or card code is never one Grace can use, and Grace can use only a document whose words a caregiver checked. Revoking someone from the circle is the [Care Circle's](../shared/careCircle.md), and the rotation it starts for the household's shared sign-ins is the [shared vault's](../shared/vaultCrypto.md). Who may call her, see her screen, and control her screen are independent switches in the Care Circle.
+Her page on the Companion has three groups, each naming her as this caregiver calls her: **About** her, **How** she **gets help** and **Her things** (with Mom chosen at pairing: About Mom, How Mom gets help). Her things holds her **Documents**, **Saved details** and the **Activity** log. It has no **Passwords**, **Photos** or **Tablet settings** section, because those are not offered yet. Each document she shared with family has two switches: **Family can see it** and **Grace can use it to help** her, again with the word this caregiver calls her. Changing a switch needs this phone's device attestation (Apple App Attest or Google Play Integrity) and a Face ID or fingerprint unlock; reading the Activity log needs only a verified phone. Each document carries the [document vault's](../shared/documentVault.md) status: a document the enclave quarantined for holding a password, PIN or card code is never one Grace can use, and Grace can use only a document whose words a caregiver checked. Revoking someone from the circle is the [Care Circle's](../shared/careCircle.md), and the rotation it starts for the household's shared sign-ins is the [shared vault's](../shared/vaultCrypto.md). Who may call her, see her screen, and control her screen are independent switches in the Care Circle.
 
 ## Story: Choose who sees each of Margaret's documents and whether Grace may use it
 
 > As Susan, I want each document Margaret shared with us to have two plain
 > switches, Family can see it and Grace can use it to help her, changed only
 > after Face ID on a phone that proved it is genuine.
+
+Adding a document from the phone is not offered yet: the phone cannot send the document itself, so her page has no control to upload one.
 
 ### Face ID on a verified phone opens the switches, and a failed attestation closes them at once
 
@@ -140,7 +142,7 @@ pure val vaultDeriveArgon2Key: NativeCall = {
 
 ### Only the primary caregiver changes a document's two switches, only while unlocked, and Grace never uses a document that holds a secret or whose words nobody checked
 
-The enclave lists each document she shared with family, with Family can see it on, Grace can use it off, and the document vault's status: quarantined for holding a password, PIN or card code, words not yet checked, or words checked by a caregiver. The enclave reports when a caregiver checks a document's words. While the phone is unlocked, the primary caregiver may turn Family can see it and Grace can use it on or off; an editor sees the switches as lines. Grace can use a document only while family can see it and only once its words were checked, and never a quarantined one, so neither Grace nor an outbound call reads from it. Each change is recorded in the household's log.
+The enclave lists each document she shared with family, with its two switches as the household has them saved and the document vault's status: quarantined for holding a password, PIN or card code, words not yet checked, or words checked by a caregiver. It lists a document again when any of these changed, so the phone never shows a switch as it was not saved. Grace can use it reads off for a document Grace could not use whatever was saved. The enclave reports when a caregiver checks a document's words. While the phone is unlocked, the primary caregiver may turn Family can see it and Grace can use it on or off; an editor sees the switches as lines. Grace can use a document only while family can see it and only once its words were checked, and never a quarantined one, so neither Grace nor an outbound call reads from it. Each change is recorded in the household's log.
 
 ```quint
 pure def hasDoc(v: CompanionVaultManager, docId: str): bool = v.docs.some(d => d.docId == docId)
@@ -148,11 +150,18 @@ pure def hasDoc(v: CompanionVaultManager, docId: str): bool = v.docs.some(d => d
 pure def listable(status: DV::DocStatus): bool =
   status == DV::QuarantinedSecret or status == DV::ExtractedUnverified or status == DV::VerifiedDoc
 
-pure def canDocumentListed(v: CompanionVaultManager, docId: str, status: DV::DocStatus, by: VaultRole): bool =
-  by == EnclaveRelay and docId != "" and not(hasDoc(v, docId)) and listable(status)
+pure def listedDoc(docId: str, status: DV::DocStatus, familyCanSee: bool, graceCanUse: bool): DocumentShare =
+  { docId: docId, familyCanSee: familyCanSee, status: status,
+    graceCanUse: graceCanUse and familyCanSee and status == DV::VerifiedDoc }
 
-pure def documentListed(v: CompanionVaultManager, docId: str, status: DV::DocStatus, by: VaultRole): CompanionVaultManager =
-  { ...v, docs: v.docs.append({ docId: docId, familyCanSee: true, graceCanUse: false, status: status }) }
+pure def canDocumentListed(v: CompanionVaultManager, docId: str, status: DV::DocStatus, familyCanSee: bool, graceCanUse: bool, by: VaultRole): bool =
+  by == EnclaveRelay and docId != "" and listable(status) and
+  not(v.docs.some(d => d == listedDoc(docId, status, familyCanSee, graceCanUse)))
+
+pure def documentListed(v: CompanionVaultManager, docId: str, status: DV::DocStatus, familyCanSee: bool, graceCanUse: bool, by: VaultRole): CompanionVaultManager = {
+  val listed = listedDoc(docId, status, familyCanSee, graceCanUse)
+  { ...v, docs: if (hasDoc(v, docId)) v.docs.listMap(d => if (d.docId == docId) listed else d) else v.docs.append(listed) }
+}
 
 pure def canDocumentChecked(v: CompanionVaultManager, docId: str, by: VaultRole): bool =
   by == EnclaveRelay and v.docs.some(d => d.docId == docId and d.status == DV::ExtractedUnverified)
@@ -187,6 +196,10 @@ pure def stepVaultMutationRequiresBiometricAndAttestation(before: CompanionVault
     | VaultAuditEmitted(_) => vaultGateOpen(before)
   })
 
+pure def lawListedSwitchesAreTheSavedOnes(v: CompanionVaultManager, docId: str, familyCanSee: bool, graceCanUse: bool): bool =
+  documentListed(v, docId, DV::VerifiedDoc, familyCanSee, graceCanUse, EnclaveRelay).docs.every(d =>
+    d.docId == docId implies (d.familyCanSee == familyCanSee and (d.graceCanUse iff (graceCanUse and familyCanSee))))
+
 pure def lawEditorCannotChangeSwitches(v: CompanionVaultManager, docId: str, familyCanSee: bool, graceCanUse: bool): bool =
   not(canSetDocumentSwitches(v, docId, familyCanSee, graceCanUse, CaregiverEditor))
 ```
@@ -199,14 +212,16 @@ pure def lawEditorCannotChangeSwitches(v: CompanionVaultManager, docId: str, fam
 > manage passwords, and permitted caregivers can manage photos, documents,
 > saved details, and tablet accessibility settings symmetrically with the tablet.
 
-Passwords are not offered yet: nothing keeps a household password for the Companion, so one typed here would be lost. For every role, an admin's included, her page has no Passwords section and no control to open, add, change or remove one, and nothing is reported or recorded in the Activity log as a saved password. The admin-only rule below holds for the day they are offered. Photos, documents, saved details and tablet settings do not depend on it.
+Passwords are not offered yet: nothing keeps a household password for the Companion, so one typed here would be lost. For every role, an admin's included, her page has no Passwords section and no control to open, add, change or remove one, and nothing is reported or recorded in the Activity log as a saved password. The admin-only rule below holds for the day they are offered. Documents and saved details do not depend on it.
+
+Tablet settings are not offered yet either: her tablet keeps its own text size, voice pace and quiet hours and reads none from the Companion, so one chosen here would change nothing. Saved details are notes the family keeps about her, and the page says so: Grace on her tablet does not use them. What was saved before stays with the household.
 
 ### Only Admin (`PrimaryCaregiver`) may unlock and manage passwords; editors and admins may edit non-password household parity items
 
-Opening or managing household passwords requires `PrimaryCaregiver` and an unlocked attested vault gate; `CaregiverEditor`, `CareHelper`, and `FamilyMember` are hard-denied. Managing photos, saved details ("What Grace remembers"), and tablet accessibility settings (text size, voice pace, quiet hours) is permitted for `PrimaryCaregiver` and `CaregiverEditor` on a verified phone.
+Opening or managing household passwords requires `PrimaryCaregiver` and an unlocked attested vault gate; `CaregiverEditor`, `CareHelper`, and `FamilyMember` are hard-denied. Managing photos, saved details, tablet accessibility settings (text size, voice pace, quiet hours), and About her (her home address, phone number, doctor, pharmacy and allergies) is permitted for `PrimaryCaregiver` and `CaregiverEditor` on a verified phone. A change is made to what the household has saved, read again just before saving, so it keeps what was added before. It reads as saved only once the household has it.
 
 ```quint
-type ParitySection = ManagePhotos | ManageSavedDetails | ManageTabletAccessibility
+type ParitySection = ManagePhotos | ManageSavedDetails | ManageTabletAccessibility | ManageAboutHer
 
 pure def canOpenPasswords(v: CompanionVaultManager, by: VaultRole): bool =
   by == PrimaryCaregiver and vaultGateOpen(v) and not(v.passwordsOpen)
@@ -292,11 +307,11 @@ pure def sometimesPrimaryCaregiverManagesPasswords(v: CompanionVaultManager): bo
 pure val eval_witness_sometimesVerifiedDocSharedForExternalCalls = (
   ("reportAttestation", AttestationVerified, AttestationHost),
   ("unlockVault", PrimaryCaregiver),
-  ("documentListed", "doc1", DV::ExtractedUnverified, EnclaveRelay),
+  ("documentListed", "doc1", DV::ExtractedUnverified, true, false, EnclaveRelay),
   ("documentChecked", "doc1", EnclaveRelay),
   ("setDocumentSwitches", "doc1", true, true, PrimaryCaregiver))
 
-pure val eval_witness_sometimesSecretDocQuarantined = ("documentListed", "doc2", DV::QuarantinedSecret, EnclaveRelay)
+pure val eval_witness_sometimesSecretDocQuarantined = ("documentListed", "doc2", DV::QuarantinedSecret, true, false, EnclaveRelay)
 
 pure val eval_witness_sometimesAuditLogInspected = (
   ("reportAttestation", AttestationVerified, AttestationHost),

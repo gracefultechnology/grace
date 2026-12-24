@@ -752,7 +752,7 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       const owner = (zone: string) => invokeRoute({ method: "GET", path, account: senior, headers: { "x-grace-tablet-zone": zone } })
       const prefs = (quiet: boolean, missedRemindersOn = true) => invokeRoute({
         method: "POST", path: "/api/product/enclave/companion/notifications",
-        body: { action: "save", data: { quiet, missedRemindersOn } }, account: primary,
+        body: { action: "save", data: { quiet, quietFrom: "08:00", quietTo: "21:00", missedRemindersOn } }, account: primary,
       })
       const register = (account: string, token: string, platform = "fcm") => invokeRoute({
         method: "POST", path: "/api/product/enclave/companion/push-token",
@@ -904,6 +904,24 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try TestClock.setTime(Date.parse("2024-12-20T14:02:00Z"))
       try check()
       try expectDeep(messages().length, 13, "Its next time is")
+
+      // spec/shared/careCircle.md, "Quiet hours run from the start time up to the end time, across midnight when they start later than they end"
+      try expectDeep((try invokeRoute({
+        method: "POST", path: "/api/product/enclave/companion/notifications", account: primary,
+        body: { action: "save", data: { quiet: true, quietFrom: "22:00", quietTo: "07:00", quietZone: "America/Chicago", missedRemindersOn: true } },
+      })).status, 200)
+      try expectDeep((try replace([
+        { ...plan, id: "morning", startDate: "2024-12-21" },
+        { ...plan, id: "bedtime", startDate: "2024-12-21", timeIso: "10:05 pm" },
+      ])).status, 200)
+      try TestClock.setTime(Date.parse("2024-12-21T14:02:00Z"))
+      try expectDeep([try check(), messages().length], [true, 14], "A morning reminder is told outside the chosen hours")
+      try TestClock.setTime(Date.parse("2024-12-22T04:07:00Z"))
+      try expectDeep([try check(), messages().length, try check()], [true, 14, false], "The chosen hours hold it in the phone's own time zone")
+      try TestClock.setTime(Date.parse("2024-12-22T12:59:00Z"))
+      try expectDeep([try check(), messages().length], [false, 14])
+      try TestClock.setTime(Date.parse("2024-12-22T13:00:00Z"))
+      try expectDeep([try check(), messages().length], [true, 15], "It is told when the chosen hours end")
       try expectDeep((try replace([])).status, 200)
 
       // spec/companion/notifications.md, "Each source has one push kind, and only a problem at home, her ask and her missed call come through in quiet hours"
@@ -947,6 +965,17 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep((try prefs(false)).status, 200)
       while (try check()) {}
       try expectDeep((try alertsSince(heldAt)).length, 3)
+      try expectDeep((try shop({ action: "declineGroceryCart", id: "ok-later" }, primary)).status, 200)
+      try expectDeep((try shop({ action: "cancelGroceryOrder", id: "ok-later" })).status, 200)
+      // spec/shared/careCircle.md, "Quiet hours run from the start time up to the end time, across midnight when they start later than they end"
+      try TestClock.setTime(Date.parse("2024-12-22T18:00:00Z"))
+      try expectDeep((try prefs(true)).status, 200)
+      while (try check()) {}
+      const heldTonight = relay.requests.length
+      try expectDeep(try askForOk("ok-tonight"), [])
+      try TestClock.setTime(Date.parse("2024-12-23T03:00:00Z"))
+      while (try check()) {}
+      try expectDeep(try alertsSince(heldTonight), bothCaregivers, "an OK asked for in quiet hours goes out when the chosen hours end by themselves")
       for (const memberId of ["family", "helper"]) {
         try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/companion/pairing", account: `acc_p7_${memberId}`, body: { action: "removeThisPhone", data: { householdId: "hh_pass7", memberId, deviceId: "phone" } } })).status, 200)
       }

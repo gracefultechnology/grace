@@ -72,7 +72,7 @@ export interface GraceVaultPlugin {
 
 export interface GraceAlertsPlugin {
   readonly setQuietHours: (options: { readonly active: boolean }) => Promise<{ readonly active: boolean }>;
-  readonly requestPermission: () => Promise<{
+  readonly requestPermission: (options?: { readonly prompt: boolean }) => Promise<{
     readonly granted: boolean;
     readonly pushToken?: string;
     readonly deviceId?: string;
@@ -139,11 +139,11 @@ function createBrowserGraceCallPlugin(): GraceCallPlugin {
 function createBrowserGraceAlertsPlugin(): GraceAlertsPlugin {
   return {
     setQuietHours: ({ active }) => Promise.resolve({ active }),
-    requestPermission: async () => {
+    requestPermission: async (options) => {
       const api = typeof globalThis !== "undefined" && "Notification" in globalThis ? globalThis.Notification : undefined;
       if (api === undefined) return { granted: false };
       if (api.permission === "granted") return { granted: true };
-      if (api.permission === "denied") return { granted: false };
+      if (api.permission === "denied" || options?.prompt === false) return { granted: false };
       if (typeof api.requestPermission !== "function") return { granted: false };
       try {
         const result = await api.requestPermission();

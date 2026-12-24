@@ -340,20 +340,31 @@ public class GraceAlertsPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func requestPermission(_ call: CAPPluginCall) {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
-            DispatchQueue.main.async {
-                guard granted else {
-                    Self.resolvePermission(call, granted: false)
-                    return
-                }
-                let request = UUID()
-                Self.pending[request] = call
-                DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
-                    guard let waiting = Self.pending.removeValue(forKey: request) else { return }
-                    Self.resolvePermission(waiting, granted: true)
-                }
-                if Self.pending.count == 1 { UIApplication.shared.registerForRemoteNotifications() }
+        let center = UNUserNotificationCenter.current()
+        guard call.getBool("prompt") ?? true else {
+            center.getNotificationSettings { settings in
+                Self.finishPermission(call, granted: settings.authorizationStatus == .authorized)
             }
+            return
+        }
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+            Self.finishPermission(call, granted: granted)
+        }
+    }
+
+    private static func finishPermission(_ call: CAPPluginCall, granted: Bool) {
+        DispatchQueue.main.async {
+            guard granted else {
+                resolvePermission(call, granted: false)
+                return
+            }
+            let request = UUID()
+            pending[request] = call
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                guard let waiting = pending.removeValue(forKey: request) else { return }
+                resolvePermission(waiting, granted: true)
+            }
+            if pending.count == 1 { UIApplication.shared.registerForRemoteNotifications() }
         }
     }
 }

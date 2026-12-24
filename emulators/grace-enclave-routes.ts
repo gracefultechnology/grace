@@ -144,7 +144,7 @@ export interface EnclaveCircleMember {
   readonly memberId: string;
   readonly name: string;
   readonly role: ActorRole;
-  status: "InvitedMember" | "ActiveMember" | "RevokedMember";
+  status: "InvitedMember" | "WaitingForHerYes" | "ActiveMember" | "RevokedMember";
   callsHer: string;
   photoHash: string;
   hasCompanion: boolean;
@@ -338,6 +338,7 @@ export function replyInviteLookup(code: string, state: GraceEnclaveEmulatorState
   });
 }
 
+const WAITING_PAIRING_ACTIONS = new Set(["joinCircle", "skipPhoto", "askAgain", "cancelPairing"]);
 const SELF_PAIRING_ACTIONS = new Set(["joinCircle", "removeThisPhone", "photoStored", "skipPhoto", "notificationsAnswered", "skipNotifications", "askAgain", "cancelPairing"]);
 
 export function resolveAuditActor(role: EnclaveCallerRole): AuditActor | undefined {
@@ -673,11 +674,25 @@ async function forwardZoneTwoVendor(
 
 export function handleHealthRoute(ctx: RouteContext): boolean {
   if (ctx.req.method !== "GET" || ctx.req.pathname !== "/api/product/enclave/health") return false;
+  const self = ctx.hh.circleMembers[ctx.session.memberId];
+  const join = self === undefined || self.role === "SeniorOwner" ? undefined : {
+    householdId: ctx.hh.householdId,
+    memberId: self.memberId,
+    role: self.role,
+    invitedBy: "Margaret",
+    firstName: "Margaret",
+    grants: { call: true, screen: self.canViewScreen, help: self.canViewScreen && self.canControlScreen, calendar: true, alerts: self.role === "PrimaryCaregiver" || self.role === "CaregiverEditor" },
+  };
+  if (self?.status === "WaitingForHerYes") {
+    ctx.reply(200, { status: "ok", zoneMode: "two-zone-hipaa", waitingForHerYes: join });
+    return true;
+  }
   ctx.reply(200, {
     status: "ok",
     zoneMode: "two-zone-hipaa",
     enclaveHostZone: "zone-1-aws-alb",
     householdId: ctx.hh.householdId,
+    ...(self?.status === "ActiveMember" && join !== undefined ? { joined: join } : {}),
     actorRole: ctx.session.actorRole,
     hdekStatus: ctx.hh.hdekStatus,
     rlsEnforced: true,
@@ -1223,7 +1238,7 @@ function applyCircleMutation(ctx: RouteContext, body: ReturnType<typeof decodeCa
     case "accept": {
       const member = hh.circleMembers[body.memberId];
       if (!member) return { ok: false };
-      member.status = "ActiveMember";
+      member.status = "WaitingForHerYes";
       const inv = state.invites[body.inviteToken];
       if (inv) inv.used = true;
       return { ok: true };
@@ -3547,7 +3562,15 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
     if (session.actorRole === "ConciergeAgent" || (req.method === "GET" && area === "services" && !editor && !admin)) {
       return auditedDeny(ctx, "Auth", `companion.${area}.role_denied`, 403, { error: "companion_sync_denied", area });
     }
+    const self = hh.circleMembers[session.memberId];
+    const waiting = self?.status === "WaitingForHerYes";
     if (req.method === "GET") {
+      if (waiting) {
+        const { action, memberId, yes } = recordArea.data;
+        const mine = action === "seniorAnswerJoin" && memberId === session.memberId;
+        reply(200, { householdId, area, revision: recordArea.revision, data: mine ? { action, memberId, yes } : {} });
+        return true;
+      }
       if (area === "digest") {
         const seniorName =
           typeof recordArea.data.seniorName === "string" && recordArea.data.seniorName.trim().length > 0
@@ -3581,6 +3604,11 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
       }
       const body = parseBodyOrReject(ctx, decodeCompanionSyncBody);
       if (!body) return true;
+      const answersJoin = area === "pairing" &&
+        (body.action === "seniorAnswerJoin" || body.data.action === "seniorAnswerJoin" || "yes" in body.data || "seniorAnswered" in body.data);
+      if ((answersJoin && session.actorRole !== "SeniorOwner") || (waiting && !WAITING_PAIRING_ACTIONS.has(body.action ?? ""))) {
+        return auditedDeny(ctx, "Auth", "companion.pairing.answer.role_denied", 403, { error: "forbidden_actor", area, actorRole: session.actorRole });
+      }
       const personal = area === "pairing" && SELF_PAIRING_ACTIONS.has(body.action ?? "");
       const share = area === "media" && session.actorRole === "FamilyMember" && body.action === "sendPhotoOrClip";
       const stationEdit = area === "stations" && (session.actorRole === "FamilyMember" || session.actorRole === "CareHelper");
@@ -3606,6 +3634,15 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
           currentRevision: recordArea.revision,
         });
         return true;
+      }
+      if (answersJoin && body.data.yes === true) {
+        const joining = hh.circleMembers[asString(body.data.memberId) ?? ""];
+        if (joining?.status !== "WaitingForHerYes" && joining?.status !== "ActiveMember") {
+          return auditedDeny(ctx, "Auth", "companion.pairing.answer_conflict", 409, { error: "companion_join_conflict" });
+        }
+        joining.status = "ActiveMember";
+      } else if (waiting && body.action === "cancelPairing") {
+        self.status = "RevokedMember";
       }
       let data = body.data;
       // spec/companion/index.md, "Remove this phone forgets the circle, and the household can end the session"

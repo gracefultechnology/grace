@@ -130,7 +130,6 @@ import {
   createAuditPersistenceSink,
   householdDay,
   loadActiveBillCaregivers,
-  loadCompanionSync,
   loadConciergeVerticalState,
   loadConciergeVoiceState,
   loadHeldOks,
@@ -143,7 +142,9 @@ import {
   persistedAuditLogLayer,
   saveHeldOks,
   withHouseholdTransaction,
+  wakeNoLaterThan,
 } from "./enclaveStore.vibe"
+import { quietUntil } from "./quietHours.vibe"
 
 function verticalProvidersLayer(env: EnclaveEnv, deps: EnclaveDependencies) {
   const base = deps.conciergeProviders ?? makeConciergeProvidersHttpLayer(env)
@@ -585,9 +586,11 @@ export function okPhones(tx: Parameters<typeof caregiverPhones>[0], householdId:
 
 // spec/companion/notifications.md, "Each source has one push kind, and only a problem at home, her ask and her missed call come through in quiet hours"
 effect function phonesToAskForOk(tx: Parameters<typeof caregiverPhones>[0], householdId: string, ask: HeldOk) {
-  if ((try loadCompanionSync(tx, householdId, "notifications")).data.quiet !== true) return try okPhones(tx, householdId)
+  const until = try quietUntil(tx, householdId, try Clock.currentTimeMillis)
+  if (until === undefined) return try okPhones(tx, householdId)
   const held = (try loadHeldOks(tx, householdId)).filter((item) => item.vertical !== ask.vertical || item.id !== ask.id)
   try saveHeldOks(tx, householdId, [...held, ask])
+  try wakeNoLaterThan(tx, householdId, until)
   return []
 }
 

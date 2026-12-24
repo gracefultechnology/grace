@@ -1077,9 +1077,10 @@ pure val pathValues: Set[str] = Set("/api/product/enclave/health", "/api/product
 When a household member accepts an invitation on their phone, the tablet asks
 the person whether that member may join with Yes or Not now, and records the
 answer on the household pairing channel (`seniorAnswerJoin`) for that member
-only. The tablet never prompts for the senior herself, for someone who is not
-an active member, for someone whose Companion is already paired, or again for
-an answer already recorded at the current pairing revision.
+only. Yes makes the waiting member an active one; until then, and after Not
+now, that phone reads nothing of hers. The tablet never prompts for the senior
+herself, for someone who is not waiting for her yes, or again for an answer
+already recorded at the current pairing revision.
 
 ```quint
 type PendingCompanionJoin = { memberId: str, name: str, revision: int }
@@ -1089,33 +1090,30 @@ pure def hasPendingCompanionJoin(joinRequest: PendingCompanionJoin): bool =
 pure def shouldPromptCompanionJoin(
   memberId: str,
   memberName: str,
-  memberActive: bool,
-  hasCompanion: bool,
+  memberWaiting: bool,
   answeredMemberId: str,
   answeredRevision: int,
   pairingRevision: int,
 ): bool =
-  memberId != "" and memberId != "senior" and memberName != "" and memberActive and not(hasCompanion) and
+  memberId != "" and memberId != "senior" and memberName != "" and memberWaiting and
   not(answeredMemberId == memberId and answeredRevision >= pairingRevision)
 pure def mayAnswerCompanionJoin(joinRequest: PendingCompanionJoin, memberId: str): bool =
   hasPendingCompanionJoin(joinRequest) and joinRequest.memberId == memberId
 pure def lawSeniorOrAlreadyPairedMemberNeverPrompts(
   memberId: str,
   memberName: str,
-  memberActive: bool,
-  hasCompanion: bool,
+  memberWaiting: bool,
   answeredMemberId: str,
   answeredRevision: int,
   pairingRevision: int,
 ): bool =
-  (memberId == "senior" or not(memberActive) or hasCompanion) implies
-    not(shouldPromptCompanionJoin(memberId, memberName, memberActive, hasCompanion, answeredMemberId, answeredRevision, pairingRevision))
+  (memberId == "senior" or not(memberWaiting)) implies
+    not(shouldPromptCompanionJoin(memberId, memberName, memberWaiting, answeredMemberId, answeredRevision, pairingRevision))
 pure def lawOnlyTheShownPendingMemberCanBeAnswered(joinRequest: PendingCompanionJoin, memberId: str): bool =
   mayAnswerCompanionJoin(joinRequest, memberId) implies (joinRequest.memberId == memberId and joinRequest.memberId != "")
 pure val memberIdValues: Set[str] = Set("", "senior", "susan", "david")
 pure val memberNameValues: Set[str] = Set("", "Susan", "David")
-pure val memberActiveValues: Set[bool] = Set(false, true)
-pure val hasCompanionValues: Set[bool] = Set(false, true)
+pure val memberWaitingValues: Set[bool] = Set(false, true)
 pure val answeredMemberIdValues: Set[str] = Set("", "susan", "david")
 pure val answeredRevisionValues: Set[int] = Set(0, 1, 2)
 pure val pairingRevisionValues: Set[int] = Set(0, 1, 2)

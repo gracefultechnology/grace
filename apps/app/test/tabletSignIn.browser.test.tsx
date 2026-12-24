@@ -1529,11 +1529,12 @@ it("Hosted browser tablet reaches the household API via session credentials with
 it.each([true, false] as const)("Tablet confirms a pending Companion join with Yes or Not now using seniorAnswerJoin (yes=%s)", async (yes) => {
   const pairingPosts: unknown[] = [];
   let pairingRevision = 1;
-  const memberRequests = (hasCompanion: boolean) => ({
+  const memberRequests = () => ({
     householdId: "hh-join-1",
     members: [
       { memberId: "senior", role: "SeniorOwner", status: "ActiveMember", person: { name: "Margaret", hasCompanion: false } },
-      { memberId: "susan", role: "PrimaryCaregiver", status: "ActiveMember", person: { name: "Susan", hasCompanion } },
+      { memberId: "ann", role: "FamilyMember", status: "ActiveMember", person: { name: "Ann", hasCompanion: false } },
+      { memberId: "susan", role: "PrimaryCaregiver", status: "WaitingForHerYes", person: { name: "Susan", hasCompanion: false } },
     ],
   });
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
@@ -1555,7 +1556,7 @@ it.each([true, false] as const)("Tablet confirms a pending Companion join with Y
           });
         }
         if (req.path === "/api/product/enclave/circle") {
-          return Promise.resolve({ status: 200, body: JSON.stringify(memberRequests(false)) });
+          return Promise.resolve({ status: 200, body: JSON.stringify(memberRequests()) });
         }
         if (req.path === "/api/product/enclave/companion/pairing" && req.method === "GET") {
           return Promise.resolve({ status: 200, body: JSON.stringify({ area: "pairing", revision: pairingRevision, data: { inviteCode: "123456" } }) });

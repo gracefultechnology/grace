@@ -1,6 +1,7 @@
 // spec/app/videos.md, "Story: Watch what my family sent"; spec/app/videos.md, "Captions are on unless she turns them off"; spec/app/videos.md, "The end screen's Next names the video that comes next, and there is none after the last"
 import { personOf } from "@repo/shared";
 import { AppWindow, Button, EmptyState, ListRow, PageHeading, PageText, Panel, SettingsSwitchRow, SignalBadge } from "@repo/ui";
+import { Exit } from "effect";
 import { Film, Pause, Play, RotateCcw, Subtitles, Video, X } from "lucide-react";
 import { useCallback, useMemo } from "react";
 import { resolveCircleMemberId, type VideoClipInfo } from "./carePlatform.vibe";
@@ -58,6 +59,19 @@ export function Videos({ onClose, ...cover }: Covered & { onClose: () => void })
   const nextId = currentIndex >= 0 && currentIndex + 1 < orderedIds.length ? orderedIds[currentIndex + 1] : undefined;
   const currentClip = videos.current ? clipsMeta[videos.current] : undefined;
 
+  // spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"
+  const watch = (id: string) => {
+    const link = snapshot.showLinks[id];
+    if (link === undefined) {
+      void run((care) => care.playVideo(id));
+      return;
+    }
+    if (videos.playback !== "VideoIdle") void run((care) => care.closeVideo());
+    void send({ type: "visit", destination: "Browser" }).then((exit) => {
+      if (Exit.isSuccess(exit)) void send({ type: "changePage", browserInput: { tag: "Navigate", url: link } });
+    });
+  };
+
   const isPlaying = videos.playback === "VideoPlaying" || videos.playback === "VideoLoading";
   const bindVideo = useCallback((el: HTMLVideoElement | null) => {
     if (!el) return;
@@ -102,7 +116,7 @@ export function Videos({ onClose, ...cover }: Covered & { onClose: () => void })
                   Watch again
                 </Button>
                 {nextId ? (
-                  <Button variant="tinted" size="pill" onClick={() => void run((care) => care.playVideo(nextId))}>
+                  <Button variant="tinted" size="pill" onClick={() => watch(nextId)}>
                     <Play size={22} aria-hidden />
                     Next: {videoTitle(nextId, clipsMeta, videos.shows)}
                   </Button>
@@ -260,7 +274,7 @@ export function Videos({ onClose, ...cover }: Covered & { onClose: () => void })
                           variant="tinted"
                           size="pill"
                           disabled={!online || videos.inCall}
-                          onClick={() => void run((care) => care.playVideo(show.id))}
+                          onClick={() => watch(show.id)}
                         >
                           <Play size={20} aria-hidden />
                           Watch

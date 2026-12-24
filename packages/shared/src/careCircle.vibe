@@ -104,6 +104,8 @@ export service CareCircleService {
   state(): CareCircle!!
   invite(memberId: string, name: string, role: ActorRole, by: By<"inviteMember">): CareCircle!Rejected
   accept(memberId: string, by: By<"acceptInvite">): CareCircle!Rejected
+  admit(memberId: string, by: By<"admitMember">): CareCircle!Rejected
+  withdraw(memberId: string, by: By<"withdrawJoin">): CareCircle!Rejected
   revoke(memberId: string, by: By<"revokeMember">): CareCircle!Rejected
   proposeAction(by: By<"proposeCaregiverAction">): CareCircle!Rejected
   seniorVeto(by: By<"seniorVetoAction">): CareCircle!Rejected
@@ -143,6 +145,16 @@ export const careCircleLive = (start?: CareCircle) =>
           invite: (memberId, name, role, by) => m.send({ type: "inviteMember", memberId, name, role }, by),
           accept: (memberId, by) => effect {
             const proven = try m.send({ type: "acceptInvite", memberId }, by)
+            try recordCareCircleReceipt(proven)
+            return proven
+          },
+          admit: (memberId, by) => effect {
+            const proven = try m.send({ type: "admitMember", memberId }, by)
+            try recordCareCircleReceipt(proven)
+            return proven
+          },
+          withdraw: (memberId, by) => effect {
+            const proven = try m.send({ type: "withdrawJoin", memberId }, by)
             try recordCareCircleReceipt(proven)
             return proven
           },
@@ -202,6 +214,8 @@ export const careCircleLive = (start?: CareCircle) =>
               const event = try decodeEvent(input)
               const proven = try m.receive(event, by)
               const grantChanged = event.type === "acceptInvite"
+                || event.type === "admitMember"
+                || event.type === "withdrawJoin"
                 || event.type === "revokeMember"
                 || event.type === "setScreenView"
                 || event.type === "setScreenControl"

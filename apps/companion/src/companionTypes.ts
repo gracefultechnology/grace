@@ -44,7 +44,7 @@ export type HouseholdSession =
       readonly pushDeviceId?: string;
     };
 
-export type MediaKind = "PhotoClip" | "RadioStation" | "VideoShow";
+export type MediaKind = "RadioStation" | "VideoShow";
 
 export interface SentMediaItem {
   readonly id: string;
@@ -107,6 +107,12 @@ export interface CompanionHouseholdParityState {
   readonly accessibility: TabletAccessibilityPrefs;
 }
 
+export interface SavedHouseholdParity {
+  readonly savedDetails: readonly SavedDetailItem[] | undefined;
+  readonly accessibility: TabletAccessibilityPrefs | undefined;
+  readonly aboutHer: CompanionAboutHerState | undefined;
+}
+
 export const INITIAL_HOUSEHOLD_PARITY: CompanionHouseholdParityState = {
   savedDetails: [],
   accessibility: {
@@ -140,7 +146,6 @@ export interface CompanionBillState {
   readonly websiteReview?: WebsiteBillReview | undefined;
   readonly bills: readonly BillCoSignItem[];
   readonly billLimitCents: number;
-  readonly askNewPayee: boolean;
 }
 
 export interface CompanionAboutHerState {
@@ -153,7 +158,19 @@ export interface CompanionAboutHerState {
   readonly allergies: string;
 }
 
+export const INITIAL_ABOUT_HER: CompanionAboutHerState = {
+  homeAddress: "",
+  phoneNumber: "",
+  doctorName: "",
+  doctorPhone: "",
+  pharmacyName: "",
+  pharmacyPhone: "",
+  allergies: "",
+};
+
 export interface CompanionNotificationPrefs {
+  readonly quietOn: boolean;
+  readonly quietZone?: string;
   readonly quietFrom: string;
   readonly quietTo: string;
   readonly pushPermission: "default" | "granted" | "denied";
@@ -343,6 +360,7 @@ export interface CompanionUiMetaState {
   readonly digestRevision?: number;
   readonly dayRead: DayRead;
   readonly todayEntries: Readonly<Record<number, TodaySource>>;
+  readonly servicesRead: boolean;
   readonly serviceHomeAddress: string;
   readonly unlockedAlertDetail: string | undefined;
 }
@@ -351,6 +369,7 @@ export const INITIAL_UI_META: CompanionUiMetaState = {
   calendarEventWhenMin: undefined,
   dayRead: "DayNotReadYet",
   todayEntries: {},
+  servicesRead: false,
   serviceHomeAddress: "",
   unlockedAlertDetail: undefined,
 };
@@ -610,10 +629,4 @@ export function formatIsoTimestamp(iso: string): string {
     hour: "numeric",
     minute: "2-digit",
   });
-}
-
-/** @throws {never} */
-export function hashPhotoFile(file: { readonly name: string; readonly size: number; readonly lastModified: number }): string {
-  const clean = file.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "photo";
-  return `photo-${clean}-${file.size}-${file.lastModified}`;
 }

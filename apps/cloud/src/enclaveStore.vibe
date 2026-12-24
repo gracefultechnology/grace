@@ -110,6 +110,7 @@ export type HouseholdLockMode = "exclusive" | "shared"
 export interface HouseholdTxOptions {
   readonly lock?: HouseholdLockMode
   readonly allowShredPending?: boolean
+  readonly admitWaiting?: boolean
   readonly inviteAcceptance?: {
     readonly memberId: string
     readonly tokenHash: string
@@ -256,7 +257,7 @@ const HDEK_STATUSES: ReadonlySet<HdekStatus> = new Set(["HdekActive", "HdekShred
 const CARE_PLANS: ReadonlySet<CarePlanMode> = new Set(["Independent", "Collaborative", "ManagedMemorySupport"])
 const VAULT_MODES: ReadonlySet<VaultMode> = new Set(["SeniorFull", "SeniorAutofillOnly"])
 const ACTOR_ROLES: ReadonlySet<ActorRole> = new Set(["SeniorOwner", "PrimaryCaregiver", "CaregiverEditor", "FamilyMember", "CareHelper", "ConciergeAgent"])
-const MEMBER_STATUSES: ReadonlySet<MemberStatus> = new Set(["InvitedMember", "ActiveMember", "RevokedMember"])
+const MEMBER_STATUSES: ReadonlySet<MemberStatus> = new Set(["InvitedMember", "WaitingForHerYes", "ActiveMember", "RevokedMember"])
 const RECOVERY_PHASES: ReadonlySet<RecoveryPhase> = new Set(["RecoveryIdle", "RecoveryPending72h", "RecoveryVetoed", "RecoveryCompleted"])
 
 const Pass6AccessChangeSchema = Schema.Union([
@@ -446,33 +447,38 @@ effect function resolveHouseholdCaller(
     [account, options.inviteAcceptance?.tokenHash ?? ""],
   )
 
-  const activeMemberRow = (try dbQuery(
+  const joinedRow = (try dbQuery(
     db,
-    "SELECT household_id FROM grace_care_circle_members WHERE account_key = $1 AND member_status = 'ActiveMember' LIMIT 1",
+    "SELECT household_id, member_status FROM grace_care_circle_members WHERE account_key = $1 AND member_status IN ('ActiveMember', 'WaitingForHerYes') ORDER BY member_status = 'ActiveMember' DESC, updated_at DESC LIMIT 1",
     [account],
   )).rows[0]
 
   if (options.inviteAcceptance !== undefined) {
-    if (activeMemberRow !== undefined) {
+    if (joinedRow?.member_status === "ActiveMember") {
       throw new CallerMembershipDenied({ reason: "care_circle_account_already_active" })
     }
     return try resolveInviteCaller(db, account, options.inviteAcceptance)
   }
 
-  if (activeMemberRow !== undefined) {
-    const householdId = try decodeText(activeMemberRow, "household_id")
+  if (joinedRow !== undefined) {
+    // spec/shared/careCircle.md, "The senior owner always exists and only the senior or primary caregiver may invite"
+    if (joinedRow.member_status !== "ActiveMember" && options.admitWaiting !== true) {
+      throw new CallerMembershipDenied({ reason: "care_circle_waiting_for_her_yes" })
+    }
+    const householdId = try decodeText(joinedRow, "household_id")
     const hdekStatus = try lockHouseholdRequireHdekStatus(db, householdId, "household_key_missing", options.lock)
     if (hdekStatus !== "HdekActive" && !(options.allowShredPending === true && hdekStatus === "HdekShredPending")) {
       throw new HouseholdShreddedError({ householdId, hdekStatus })
     }
     const lockedMemberRow = (try dbQuery(
       db,
-      "SELECT member_id, actor_role, member_status, is_vault_executor FROM grace_care_circle_members WHERE household_id = $1 AND account_key = $2 AND member_status = 'ActiveMember' LIMIT 1",
-      [householdId, account],
+      "SELECT member_id, actor_role, member_status, is_vault_executor FROM grace_care_circle_members WHERE household_id = $1 AND account_key = $2 AND (member_status = 'ActiveMember' OR ($3 AND member_status = 'WaitingForHerYes')) ORDER BY member_status = 'ActiveMember' DESC, updated_at DESC LIMIT 1",
+      [householdId, account, options.admitWaiting === true],
     )).rows[0]
     if (lockedMemberRow === undefined) {
       throw new CallerMembershipDenied({ reason: "care_circle_member_revoked" })
     }
+    const memberStatus = try decodeLiteral(lockedMemberRow, "member_status", MEMBER_STATUSES)
     const memberId = readString(lockedMemberRow, "member_id")
     const actorRole = try decodeLiteral(lockedMemberRow, "actor_role", ACTOR_ROLES)
     const isVaultExecutor = readBool(lockedMemberRow, "is_vault_executor", false)
@@ -482,7 +488,7 @@ effect function resolveHouseholdCaller(
       accountKey: account,
       memberId,
       actorRole,
-      memberStatus: "ActiveMember",
+      memberStatus,
       isVaultExecutor,
       hdekStatus,
     }
@@ -509,6 +515,44 @@ export effect function withHouseholdTransaction<A, E>(
     const caller = try resolveHouseholdCaller(tx, account, options)
     return try body(caller, tx)
   })
+}
+
+effect function inviteOffer(
+  tx: EnclaveDbQueryable,
+  householdId: string,
+  memberId: string,
+  role: ActorRole,
+  row: Readonly<Record<string, unknown>>,
+) {
+  const invitedById = readString(row, "invited_by", "primary")
+  const nameRows = (try dbQuery(
+    tx,
+    "SELECT member_id, display_name FROM grace_care_circle_members WHERE household_id = $1 AND member_id IN ('senior', $2)",
+    [householdId, invitedById],
+  )).rows
+  let firstName = "Margaret"
+  let invitedBy = defaultPersonName(invitedById)
+  for (const nameRow of nameRows) {
+    const id = readString(nameRow, "member_id")
+    const display = readString(nameRow, "display_name")
+    if (id === "senior" && display.length > 0) firstName = display
+    if (id === invitedById && display.length > 0) invitedBy = display
+  }
+  const offer: LookedUpInvite = {
+    householdId,
+    memberId,
+    role,
+    invitedBy,
+    firstName,
+    grants: {
+      call: true,
+      screen: readBool(row, "can_view_screen", false),
+      help: readBool(row, "can_view_screen", false) && readBool(row, "can_control_screen", false),
+      calendar: role === "PrimaryCaregiver" || role === "CaregiverEditor" || role === "FamilyMember" || role === "CareHelper",
+      alerts: role === "PrimaryCaregiver" || role === "CaregiverEditor",
+    },
+  }
+  return offer
 }
 
 interface LookedUpInvite {
@@ -550,37 +594,7 @@ export effect function lookupInviteByTokenHash(db: EnclaveDbClient, tokenHash: s
       throw new HouseholdShreddedError({ householdId, hdekStatus })
     }
     const role = try decodeLiteral(inviteRow, "actor_role", ACTOR_ROLES)
-    const invitedById = readString(inviteRow, "invited_by", "primary")
-    const nameRows = (try dbQuery(
-      tx,
-      "SELECT member_id, display_name FROM grace_care_circle_members WHERE household_id = $1 AND member_id IN ('senior', $2)",
-      [householdId, invitedById],
-    )).rows
-    let firstName = "Margaret"
-    let invitedBy = defaultPersonName(invitedById)
-    for (const row of nameRows) {
-      const id = readString(row, "member_id")
-      const display = readString(row, "display_name")
-      if (id === "senior" && display.length > 0) firstName = display
-      if (id === invitedById && display.length > 0) invitedBy = display
-    }
-    const help = readBool(inviteRow, "can_control_screen", false)
-    const screen = readBool(inviteRow, "can_view_screen", false)
-    const result: LookedUpInvite = {
-      householdId,
-      memberId,
-      role,
-      invitedBy,
-      firstName,
-      grants: {
-        call: true,
-        screen,
-        help,
-        calendar: role === "PrimaryCaregiver" || role === "CaregiverEditor" || role === "FamilyMember" || role === "CareHelper",
-        alerts: role === "PrimaryCaregiver" || role === "CaregiverEditor",
-      },
-    }
-    return result
+    return try inviteOffer(tx, householdId, memberId, role, inviteRow)
   })
 }
 
@@ -1167,12 +1181,41 @@ export effect function persistCircleAccept(
 ) {
   const updated = try dbQuery(
     db,
-    "UPDATE grace_care_circle_members SET member_status = 'ActiveMember', account_key = $4, invite_token_hash = NULL, invite_expires_at = NULL, revision = $1, updated_at = NOW() WHERE household_id = $2 AND member_id = $3 AND member_status = 'InvitedMember' AND account_key IS NULL AND invite_token_hash = $5 AND (invite_expires_at IS NULL OR invite_expires_at > NOW()) RETURNING member_id",
+    "UPDATE grace_care_circle_members SET member_status = 'WaitingForHerYes', account_key = $4, invite_token_hash = NULL, invite_expires_at = NULL, revision = $1, updated_at = NOW() WHERE household_id = $2 AND member_id = $3 AND member_status = 'InvitedMember' AND account_key IS NULL AND invite_token_hash = $5 AND (invite_expires_at IS NULL OR invite_expires_at > NOW()) RETURNING member_id",
     [revision, householdId, memberId, accountKey, inviteTokenHash],
   )
   if (updated.rows.length !== 1) {
     throw new CallerMembershipDenied({ reason: "invalid_invite_token" })
   }
+}
+
+// spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"
+export effect function persistCircleJoinAnswer(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  memberId: string,
+  status: "ActiveMember" | "RevokedMember",
+  revision: number,
+) {
+  dbQueryAsEnclaveSystem(
+    db,
+    "UPDATE grace_care_circle_members SET member_status = $4, revision = $1, updated_at = NOW() WHERE household_id = $2 AND member_id = $3 AND member_status = 'WaitingForHerYes'",
+    [revision, householdId, memberId, status],
+  ) catch effect (err) => {
+    if (err.detail.includes("idx_grace_care_circle_active_account_key")) {
+      throw new CallerMembershipDenied({ reason: "care_circle_account_already_active" })
+    }
+    throw err
+  }
+}
+
+export effect function loadOwnJoin(db: EnclaveDbQueryable, caller: ResolvedCaller) {
+  const row = (try dbQuery(
+    db,
+    "SELECT invited_by, can_view_screen, can_control_screen FROM grace_care_circle_members WHERE household_id = $1 AND member_id = $2",
+    [caller.householdId, caller.memberId],
+  )).rows[0] ?? {}
+  return try inviteOffer(db, caller.householdId, caller.memberId, caller.actorRole, row)
 }
 
 // spec/shared/careCircle.md, "Role permissions exclude revoked members, restrict passwords strictly to senior and Admin, and bar the concierge from documents, passwords or spend control"

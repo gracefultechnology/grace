@@ -1,14 +1,14 @@
 // spec/companion/index.md, "Story: Join Margaret's circle"; spec/companion/index.md, "Accepting a household invite requires a signed-in Grace account and clears incompatible persisted sessions"
 import {
   alertsRequestPermission,
-  cameraGetPhoto,
   canAskAgain,
   canCancelPairing,
   canJoinCircle,
   canNotificationsAnswered,
   canOpenInvite,
-  canPhotoStored,
+  canResumeWaiting,
   canRemoveThisPhone,
+  canRestorePairing,
   canRevokeSession,
   canSeniorAnswerJoin,
   canSkipNotifications,
@@ -22,7 +22,6 @@ import {
 import {
   canChooseCallsHer,
   canPairCompanion,
-  canSetPhoto,
   type Machine as CareCircleMachine,
 } from "../../gen/shared__careCircle.effect.vibe"
 import {
@@ -37,6 +36,7 @@ import type { EnclaveAck } from "../enclaveAck.ts"
 import {
   ALL_CAREGIVER_ROLES,
   ALL_HOUSEHOLD_AREAS,
+  areaConnected,
   callerIdForRole,
   memberIdForRole,
   resolveMemberId,
@@ -45,9 +45,15 @@ import {
   type HouseholdArea,
   type HouseholdSession,
 } from "../companionTypes.ts"
-import { EnclaveRequestError, type EnclaveClient, type EnclaveInvitePayload } from "../enclaveClient.vibe"
+import {
+  EnclaveRequestError,
+  type EnclaveClient,
+  type EnclaveHealthSnapshot,
+  type EnclaveInvitePayload,
+} from "../enclaveClient.vibe"
 import {
   INITIAL_IDENTITY_SESSION,
+  IdentityRequestError,
   type CompanionIdentityClient,
   type CompanionIdentitySession,
 } from "../identityClient.vibe"
@@ -70,7 +76,6 @@ interface PendingPairingMeta {
   readonly memberId?: string
   readonly householdId?: string
   readonly grants?: ValidGrants
-  readonly pendingPhotoHash?: string
 }
 
 function areasForGrants(grants: ValidGrants | undefined, role: CaregiverRole): readonly HouseholdArea[] {
@@ -102,24 +107,6 @@ effect function syncCallsHerIfGiven(
   }
 }
 
-effect function syncPendingPhotoIfGiven(
-  sessionSvc: CompanionSession.Shape,
-  circle: CareCircleMachine.Shape,
-  enclave: EnclaveClient.Shape,
-  photoHash?: string,
-) {
-  const trimmed = photoHash?.trim() ?? ""
-  const session = try sessionSvc.get()
-  if (trimmed === "" || session.kind !== "Connected") return
-  const currentCircle = try circle.get()
-  const memberId = resolveMemberId(session, currentCircle)
-  const by = try actorFor(sessionSvc, "circle", ALL_CAREGIVER_ROLES)
-  if (canSetPhoto(currentCircle, memberId, trimmed, by)) {
-    try enclave.syncCircleAction({ action: "setPhoto", memberId, hash: trimmed })
-    try circle.send({ type: "setPhoto", memberId, hash: trimmed }, by)
-  }
-}
-
 effect function syncPairCompanionIfNeeded(
   sessionSvc: CompanionSession.Shape,
   circle: CareCircleMachine.Shape,
@@ -134,6 +121,13 @@ effect function syncPairCompanionIfNeeded(
     enclave.syncCircleAction({ action: "pairCompanion", memberId }) catch effect () => undefined
     circle.send({ type: "pairCompanion", memberId }, by) catch effect () => undefined
   }
+}
+
+// spec/companion/index.md, "Remove this phone forgets the circle, and the household can end the session"
+function alertsPhone(session: HouseholdSession) {
+  return session.kind === "Connected" && session.pushDeviceId
+    ? { deviceId: session.pushDeviceId, householdId: session.householdId, memberId: session.memberId }
+    : undefined
 }
 
 interface PairingActionContext {
@@ -169,6 +163,7 @@ effect function applySessionHealthAndRestore(
   ctx: PairingActionContext,
   accountId: string | undefined,
   accessToken: string | undefined,
+  resumeWaiting?: (health: EnclaveHealthSnapshot) => void!!,
 ) {
   const askedFor = try ctx.sessionSvc.get()
   const healthExit = try exit(ctx.enclave.fetchEnclaveSessionHealth())
@@ -198,6 +193,14 @@ effect function applySessionHealthAndRestore(
     return false
   }
   const health = healthExit.value
+  // spec/companion/index.md, "Story: Join Margaret's circle"
+  if (health.waiting !== undefined) {
+    if (askedFor.kind === "Connected") {
+      try clearConnectedSession(ctx)
+    }
+    if (resumeWaiting !== undefined) try resumeWaiting(health)
+    return false
+  }
   if (health.householdId !== undefined && health.householdId !== "") {
     const role: CaregiverRole = health.actorRole ?? "PrimaryCaregiver"
     const memberId = health.memberId ?? memberIdForRole(role)
@@ -219,6 +222,13 @@ effect function applySessionHealthAndRestore(
     }
     try installSession(ctx, nextSession)
     try savePersistedCompanionSession(ctx.bridge, nextSession)
+    const sender = health.enclaveAck === undefined ? undefined : enclaveRelayAckSender(health.enclaveAck)
+    if (health.joined !== undefined && sender !== undefined) {
+      const { memberId: code, invitedBy: inviter, firstName: name, grants } = health.joined
+      if (canRestorePairing(try ctx.pairing.get(), code, inviter, name, grants, sender)) {
+        ctx.pairing.send({ type: "restorePairing", code, inviter, name, grants }, sender) catch effect () => undefined
+      }
+    }
     return true
   }
   return false
@@ -226,58 +236,87 @@ effect function applySessionHealthAndRestore(
 
 function makeIdentityActions(
   ctx: PairingActionContext,
+  draft: PairingDraftRef,
   resetLocalPairingState: () => void!!,
+  resumeWaiting: (health: EnclaveHealthSnapshot) => void!!,
 ) {
-  return {
-    effect bootstrapIdentity() {
-      const persisted = try readPersistedCompanionSession(ctx.bridge)
-      const persistedToken = persisted.kind === "Connected" ? persisted.sessionToken : undefined
-      const sessionExit = try exit(ctx.identityClient.fetchSession(persistedToken))
-      if (Exit.isFailure(sessionExit)) {
-        const providers = ctx.identityClient.fetchProviders() catch effect () => ({ google: false, email: false })
-        try sync(() => ctx.identityStore.set({ auth: { tag: "IdentitySignedOut" }, providers }))
-        if (persisted.kind === "Connected") {
-          try clearConnectedSession(ctx)
+  let uncheckedIdentity: CompanionIdentitySession | undefined
+
+  effect function bootstrapIdentity() {
+    const persisted = try readPersistedCompanionSession(ctx.bridge)
+    const persistedToken = persisted.kind === "Connected" ? persisted.sessionToken : undefined
+    const shown = try sync(() => ctx.identityStore.get())
+    const sessionExit = try exit(ctx.identityClient.fetchSession(persistedToken))
+    if (Exit.isFailure(sessionExit)) {
+      const providers = ctx.identityClient.fetchProviders() catch effect () => ({ google: false, email: false })
+      if ((try sync(() => ctx.identityStore.get())) !== shown) return false
+      const failure = Cause.squash(sessionExit.cause)
+      const refused = failure instanceof IdentityRequestError && (failure.status === 401 || failure.status === 403)
+      if (!refused && persisted.kind === "Connected" && persisted.accountId) {
+        if (uncheckedIdentity !== undefined && shown === uncheckedIdentity) return false
+        const kept: CompanionIdentitySession = {
+          auth: { tag: "IdentitySignedIn", accountId: persisted.accountId },
+          providers,
+          ...(persistedToken !== undefined ? { accessToken: persistedToken } : {}),
         }
+        uncheckedIdentity = kept
+        try sync(() => ctx.identityStore.set(kept))
+        try installSession(ctx, persisted)
         return false
       }
-      const nextIdentity = sessionExit.value
-      try sync(() => ctx.identityStore.set(nextIdentity))
-      if (nextIdentity.auth.tag !== "IdentitySignedIn") {
-        if (persisted.kind === "Connected") {
-          try clearConnectedSession(ctx)
-        }
-        return false
-      }
-      const accountId = nextIdentity.auth.accountId
-      const current = try ctx.sessionSvc.get()
+      try sync(() => ctx.identityStore.set({ auth: { tag: "IdentitySignedOut" }, providers }))
       if (persisted.kind === "Connected") {
-        const compatible = persistedSessionCompatible(
-          {
-            schemaVersion: 2,
-            accountId: persisted.accountId ?? "",
-            householdId: persisted.householdId ?? "",
-            memberId: persisted.memberId ?? "",
-          },
-          nextIdentity.auth,
-        )
-        if (compatible) {
-          const restored: HouseholdSession = {
-            ...persisted,
-            ...(nextIdentity.accessToken !== undefined ? { sessionToken: nextIdentity.accessToken } : {}),
-          }
-          try installSession(ctx, restored)
-        } else {
-          try clearConnectedSession(ctx)
-        }
-      } else if (current.kind === "Connected" && current.accountId !== undefined && current.accountId !== accountId) {
         try clearConnectedSession(ctx)
       }
-      const restoredFromServer = try applySessionHealthAndRestore(ctx, accountId, nextIdentity.accessToken)
-      if (restoredFromServer) {
-        try ctx.hydrateHousehold()
+      return false
+    }
+    if ((try sync(() => ctx.identityStore.get())) !== shown) return false
+    const nextIdentity = sessionExit.value
+    try sync(() => ctx.identityStore.set(nextIdentity))
+    if (nextIdentity.auth.tag !== "IdentitySignedIn") {
+      if (persisted.kind === "Connected") {
+        try clearConnectedSession(ctx)
       }
-      return true
+      return false
+    }
+    const accountId = nextIdentity.auth.accountId
+    const current = try ctx.sessionSvc.get()
+    if (persisted.kind === "Connected") {
+      const compatible = persistedSessionCompatible(
+        {
+          schemaVersion: 2,
+          accountId: persisted.accountId ?? "",
+          householdId: persisted.householdId ?? "",
+          memberId: persisted.memberId ?? "",
+        },
+        nextIdentity.auth,
+      )
+      if (compatible) {
+        const restored: HouseholdSession = {
+          ...persisted,
+          ...(nextIdentity.accessToken !== undefined ? { sessionToken: nextIdentity.accessToken } : {}),
+        }
+        try installSession(ctx, restored)
+      } else {
+        try clearConnectedSession(ctx)
+      }
+    } else if (current.kind === "Connected" && current.accountId !== undefined && current.accountId !== accountId) {
+      try clearConnectedSession(ctx)
+    }
+    const restoredFromServer = try applySessionHealthAndRestore(ctx, accountId, nextIdentity.accessToken, resumeWaiting)
+    if (restoredFromServer) {
+      try ctx.hydrateHousehold()
+    } else if ((try ctx.sessionSvc.get()).kind === "Connected") {
+      uncheckedIdentity = nextIdentity
+    }
+    return true
+  }
+
+  return {
+    bootstrapIdentity,
+    effect recheckIdentity() {
+      if (uncheckedIdentity === undefined || (try sync(() => ctx.identityStore.get())) !== uncheckedIdentity) return false
+      return try bootstrapIdentity()
     },
     effect sendSignInEmailCode(email: string) {
       try ctx.identityClient.sendEmailCode(email)
@@ -295,7 +334,7 @@ function makeIdentityActions(
       }
       try sync(() => ctx.identityStore.set(signedIn))
       if (signedIn.auth.tag === "IdentitySignedIn") {
-        const restored = try applySessionHealthAndRestore(ctx, signedIn.auth.accountId, signedIn.accessToken)
+        const restored = try applySessionHealthAndRestore(ctx, signedIn.auth.accountId, signedIn.accessToken, resumeWaiting)
         if (restored) {
           try ctx.hydrateHousehold()
         }
@@ -309,9 +348,14 @@ function makeIdentityActions(
       return url
     },
     effect signOutAccount() {
+      if (draft.registering) try Deferred.await(draft.registering)
       const identity = try sync(() => ctx.identityStore.get())
       const current = try ctx.sessionSvc.get()
       const token = identity.accessToken ?? (current.kind === "Connected" ? current.sessionToken : undefined)
+      const data = alertsPhone(current)
+      if (data !== undefined) {
+        ctx.enclave.syncPairing({ action: "removeThisPhone", data }) catch effect () => undefined
+      }
       ctx.identityClient.logout(token) catch effect () => undefined
       const providers = identity.providers
       try sync(() => ctx.identityStore.set({ ...INITIAL_IDENTITY_SESSION, providers }))
@@ -328,7 +372,47 @@ function makeIdentityActions(
 interface PairingDraftRef {
   pendingMeta: PendingPairingMeta
   activeInvite: EnclaveInvitePayload | undefined
-  registering?: Deferred.Deferred<void>
+  registering?: Deferred.Deferred<void> | undefined
+}
+
+interface PhoneAlertsAnswer {
+  readonly granted: boolean
+  readonly pushToken?: string | undefined
+  readonly platform?: "ios" | "android" | "web" | undefined
+  readonly deviceId?: string | undefined
+}
+
+// spec/companion/index.md, "Notifications are on only when the phone's own system granted them"
+effect function registerForAlerts(ctx: PairingActionContext, answer: PhoneAlertsAnswer) {
+  const session = try ctx.sessionSvc.get()
+  if (session.kind !== "Connected") return
+  const token = answer.pushToken?.trim() ?? ""
+  const register = answer.granted && session.areas.includes("notifications") && token !== ""
+  const pushDeviceId = answer.deviceId?.trim() || "companion-device"
+  const bound = register && session.pushDeviceId !== pushDeviceId ? { ...session, pushDeviceId } : session
+  if (bound !== session) {
+    try ctx.sessionSvc.set(bound)
+    try savePersistedCompanionSession(ctx.bridge, bound)
+    if ((try ctx.sessionSvc.get()) !== bound) return
+  }
+  const registered = register && Exit.isSuccess(try exit(ctx.enclave.registerPushToken({
+    token, platform: answer.platform ?? "web", deviceId: bound.pushDeviceId, householdId: bound.householdId, memberId: bound.memberId,
+  })))
+  if ((try ctx.sessionSvc.get()) !== bound) return
+  try sync(() => ctx.notifPrefsStore.update((prev) => ({
+    ...prev,
+    pushPermission: answer.granted ? "granted" : "denied",
+    pushTokenRegistered: registered,
+  })))
+}
+
+effect function whileRegistering<A, E>(draft: PairingDraftRef, work: A!E): A!E {
+  const registering = try Deferred.make<void>()
+  draft.registering = registering
+  return try ensuring(work, effect {
+    if (draft.registering === registering) draft.registering = undefined
+    try Deferred.succeed(registering, undefined)
+  })
 }
 
 effect function pollSeniorPairingAnswer(ctx: PairingActionContext, draft: PairingDraftRef) {
@@ -375,7 +459,6 @@ effect function finalizeConnectedPairing(
   }
   try syncPairCompanionIfNeeded(ctx.sessionSvc, ctx.circle, ctx.enclave)
   try syncCallsHerIfGiven(ctx.sessionSvc, ctx.circle, ctx.enclave, callsHerWord)
-  try syncPendingPhotoIfGiven(ctx.sessionSvc, ctx.circle, ctx.enclave, draft.pendingMeta.pendingPhotoHash)
   draft.pendingMeta = { role: draft.pendingMeta.role }
   try applySessionHealthAndRestore(ctx, signedInAccountId, token)
   try ctx.hydrateHousehold()
@@ -406,31 +489,13 @@ effect function completeNotificationDecision(
     data: { inviteCode: current.inviteCode, inviteToken, granted },
   })
   if (draft.activeInvite !== invite || (try ctx.sessionSvc.get()) !== prior) return
-  const registering = try Deferred.make<void>()
-  draft.registering = registering
-  try ensuring(effect {
+  try whileRegistering(draft, effect {
     try ctx.pairing.send({ type: "notificationsAnswered", granted }, sender)
     try finalizeConnectedPairing(ctx, draft, callsHerWord)
     const session = try ctx.sessionSvc.get()
     if (session.kind !== "Connected" || draft.activeInvite !== invite || (householdId && session.householdId !== householdId)) return
-    const token = pushToken?.trim() ?? ""
-    const register = granted && session.areas.includes("notifications") && token !== ""
-    const bound = register ? { ...session, pushDeviceId: deviceId?.trim() || "companion-device" } : session
-    if (register) {
-      try ctx.sessionSvc.set(bound)
-      try savePersistedCompanionSession(ctx.bridge, bound)
-      if ((try ctx.sessionSvc.get()) !== bound) return
-    }
-    const registered = register && Exit.isSuccess(try exit(ctx.enclave.registerPushToken({
-      token, platform, deviceId: bound.pushDeviceId, householdId: bound.householdId, memberId: bound.memberId,
-    })))
-    if ((try ctx.sessionSvc.get()) !== bound) return
-    try sync(() => ctx.notifPrefsStore.update((prev) => ({
-      ...prev,
-      pushPermission: granted ? "granted" : "denied",
-      pushTokenRegistered: registered,
-    })))
-  }, Deferred.succeed(registering, undefined))
+    try registerForAlerts(ctx, { granted, pushToken, platform, deviceId })
+  })
 }
 
 export function makePairingActions(
@@ -479,6 +544,15 @@ export function makePairingActions(
     return permission.granted
   }
 
+  effect function askPhoneAndRegister(prompt: boolean) {
+    return try whileRegistering(draft, effect {
+      const session = try sessionSvc.get()
+      const answer = try invokeNativeCall(alertsRequestPermission, () => bridge.alerts.requestPermission({ prompt }))
+      if ((try sessionSvc.get()) === session) try registerForAlerts(ctx, answer)
+      return answer.granted
+    })
+  }
+
   effect function resetLocalPairingState() {
     draft.pendingMeta = { role: "PrimaryCaregiver" }
     draft.activeInvite = undefined
@@ -487,8 +561,18 @@ export function makePairingActions(
     try resetter.wipeAll()
   }
 
+  effect function resumeWaiting({ waiting, enclaveAck }: EnclaveHealthSnapshot) {
+    if (waiting === undefined || enclaveAck === undefined) return
+    const { householdId, memberId, role, invitedBy, firstName, grants } = waiting
+    const sender = enclaveRelayAckSender(enclaveAck)
+    if (sender === undefined || !canResumeWaiting(try pairing.get(), memberId, invitedBy, firstName, grants, sender)) return
+    draft.pendingMeta = { role, grants, memberId, householdId }
+    draft.activeInvite = undefined
+    pairing.send({ type: "resumeWaiting", code: memberId, inviter: invitedBy, name: firstName, grants }, sender) catch effect () => undefined
+  }
+
   return {
-    ...makeIdentityActions(ctx, resetLocalPairingState),
+    ...makeIdentityActions(ctx, draft, resetLocalPairingState, resumeWaiting),
     effect pollPairingApproval() {
       return try pollSeniorPairingAnswer(ctx, draft)
     },
@@ -548,31 +632,6 @@ export function makePairingActions(
       const proven = try pairing.send({ type: "joinCircle" }, by)
       try recordPairingReceipt("join-circle", proven)
     },
-    effect pickCallingPhoto() {
-      const result = try invokeNativeCall(cameraGetPhoto, () => bridge.camera.getPhoto())
-      return result.photoRef
-    },
-    effect storeCallingPhoto(photoHash: string) {
-      const trimmed = photoHash.trim()
-      try ensureAllowed(trimmed !== "", "Choose a photo first.")
-      const current = try pairing.get()
-      try ensureAllowed((current.stage === "PhotoStep" || current.stage === "Paired") && !current.hasPhoto, "Your photo is already saved.")
-      const inviteToken = draft.activeInvite?.inviteToken ?? current.inviteCode
-      const ack = try enclave.syncPairing({
-        action: "photoStored",
-        data: { inviteCode: current.inviteCode, inviteToken, hash: trimmed },
-      })
-      const sender = enclaveRelayAckSender(ack)
-      if (sender === undefined) throw new ActionRefused({ reason: "Your photo couldn't be verified." })
-      try ensureAllowed(canPhotoStored(current, sender), "Your photo is already saved.")
-      try pairing.send({ type: "photoStored" }, sender)
-      const session = try sessionSvc.get()
-      if (session.kind === "Connected") {
-        try syncPendingPhotoIfGiven(sessionSvc, circle, enclave, trimmed)
-      } else {
-        draft.pendingMeta = { ...draft.pendingMeta, pendingPhotoHash: trimmed }
-      }
-    },
     effect skipPairingPhoto() {
       const current = try pairing.get()
       const by = caregiverTapSender()
@@ -613,6 +672,18 @@ export function makePairingActions(
     effect requestAndFinishPairingNotifications(callsHerWord?: string) {
       try requestAndApplyNotifications(callsHerWord)
     },
+    effect keepRegisteredForAlerts() {
+      const registered = try sync(() => notifPrefsStore.get().pushTokenRegistered)
+      if (registered || draft.registering || !areaConnected(try sessionSvc.get(), "notifications")) return
+      try askPhoneAndRegister(false)
+    },
+    effect turnOnNotifications() {
+      if (draft.registering) try Deferred.await(draft.registering)
+      const granted = try askPhoneAndRegister(true)
+      try ensureAllowed(granted, "Allow notifications for Grace Companion in this phone's settings, then try again.")
+      const registered = try sync(() => notifPrefsStore.get().pushTokenRegistered)
+      try ensureAllowed(registered, "Couldn't turn on alerts for this phone. Try again.")
+    },
     effect skipPairingNotifications(callsHerWord?: string) {
       const current = try pairing.get()
       const by = caregiverTapSender()
@@ -630,10 +701,7 @@ export function makePairingActions(
       const by = caregiverTapSender()
       try ensureAllowed(draft.activeInvite === invite && canRemoveThisPhone(current, by), "This phone isn't paired yet.")
       const session = try sessionSvc.get()
-      const data = session.kind === "Connected" && session.pushDeviceId
-        ? { deviceId: session.pushDeviceId, householdId: session.householdId, memberId: session.memberId }
-        : {}
-      const ack = try enclave.syncPairing({ action: "removeThisPhone", data })
+      const ack = try enclave.syncPairing({ action: "removeThisPhone", data: alertsPhone(session) ?? {} })
       try ensureAllowed(enclaveRelayAckSender(ack) !== undefined, "Couldn’t confirm this phone was removed.")
       if ((try sessionSvc.get()) !== session || draft.activeInvite !== invite) return
       const proven = try pairing.send({ type: "removeThisPhone" }, by)

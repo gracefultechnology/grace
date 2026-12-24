@@ -11,15 +11,38 @@ import {
   type ValidGrants,
 } from "../gen/companion.effect.vibe"
 import type { FamilyAlerts } from "../gen/app__calendar.ts"
-import { type BillCarePlan, parseState as parseBillPolicy } from "../gen/concierge__billPayGuardrails.effect.vibe"
-import type { DeliveryKind, GroceryChannel, SubstitutionPolicy } from "../gen/concierge__groceryAndErrands.effect.vibe"
-import type { Mobility, ReturnMode, RideProvider, RiderPhone, TripPurpose, WhenMode } from "../gen/concierge__ridePlanning.effect.vibe"
+import {
+  type BillCarePlan,
+  type BillPayPolicy,
+  decodeState as decodeBillPolicy,
+  parseState as parseBillPolicy,
+} from "../gen/concierge__billPayGuardrails.effect.vibe"
+import {
+  decodeState as decodeDeliveries,
+  type Deliveries,
+  type DeliveryKind,
+  type GroceryChannel,
+  type SubstitutionPolicy,
+} from "../gen/concierge__groceryAndErrands.effect.vibe"
+import { decodeState as decodeHomeServices, type Services } from "../gen/concierge__homeServices.effect.vibe"
+import {
+  decodeState as decodeRides,
+  type Mobility,
+  type ReturnMode,
+  type RideProvider,
+  type RiderPhone,
+  type Rides,
+  type TripPurpose,
+  type WhenMode,
+} from "../gen/concierge__ridePlanning.effect.vibe"
 import type { Event as CallingEvent } from "../gen/shared__calling.effect.vibe"
+import { decodeState as decodeCareCircle, type CareCircle } from "../gen/shared__careCircle.effect.vibe"
 import {
   NOT_CONNECTED,
   type CaregiverRole,
   type CompanionAuditRecord,
   type LiveKitConnection,
+  type SavedHouseholdParity,
   type WebsiteBillReview,
 } from "./companionTypes.ts"
 import { mintEnclaveAck, type EnclaveAck } from "./enclaveAck.ts"
@@ -29,11 +52,14 @@ import {
   CloudInviteLookupSchema,
   CompanionSyncResponseSchema,
   EnclaveAuditChainBody,
+  EnclaveCircleGetSchema,
   EnclaveDocumentsGetSchema,
   EnclaveErrorBodySchema,
   EnclaveHealthResponseSchema,
   LegacyInviteLookupSchema,
+  SavedShowsDataSchema,
   SavedStationsDataSchema,
+  readHouseholdParity,
 } from "./enclaveWireSchemas.ts"
 
 export error EnclaveRequestError {
@@ -53,18 +79,6 @@ export interface EnclaveAuditAppendInput {
 schema EnclaveMediaReceiptBody {
   readonly id: string
   readonly tabletReported: boolean
-}
-
-schema EnclaveCircleMemberSummary {
-  readonly memberId: string
-  readonly role: string
-  readonly status: string
-}
-
-schema EnclaveCircleSnapshotBody {
-  readonly householdId: string
-  readonly carePlan: string
-  readonly members: readonly EnclaveCircleMemberSummary[]
 }
 
 export type EnclaveAuditChainRecord = CompanionAuditRecord
@@ -102,6 +116,11 @@ export interface EnclaveStationsRecord {
   readonly onTablet: readonly string[]
 }
 
+export interface EnclaveShowsRecord {
+  readonly shows: readonly { readonly id: string; readonly title: string; readonly url: string }[]
+  readonly onTablet: readonly string[]
+}
+
 export interface EnclaveMediaReceipt {
   readonly id: string
   readonly tabletReported: boolean
@@ -116,6 +135,19 @@ export interface EnclaveCircleSnapshot {
     readonly role: string
     readonly status: string
   }[]
+  readonly parity: SavedHouseholdParity
+  readonly state: CareCircle
+  readonly enclaveAck: EnclaveAck
+}
+
+export interface EnclaveServiceRecord<S> {
+  readonly householdId: string
+  readonly state: S
+  readonly enclaveAck: EnclaveAck
+}
+
+export interface EnclaveBillsRecord extends EnclaveServiceRecord<BillPayPolicy> {
+  readonly websiteReview?: WebsiteBillReview | undefined
 }
 
 export interface EnclaveDigestSnapshot {
@@ -267,21 +299,12 @@ export type EnclaveDocumentSwitchPayload =
       readonly highSensitivity?: boolean
     }
   | {
-      readonly action: "ingest"
-      readonly documentId: string
-      readonly docCategory: string
-      readonly visibilityScope: "SeniorAndCaregiver" | "CaregiverOnly"
-      readonly ciphertextHex: string
-      readonly scanText?: string
-      readonly highSensitivity?: boolean
-    }
-  | {
       readonly action: "updateScopes"
       readonly documentId: string
       readonly visibilityScope: "SeniorAndCaregiver" | "CaregiverOnly"
       readonly allowAgentContext: boolean
       readonly allowExternalCall: boolean
-      readonly highSensitivity: boolean
+      readonly highSensitivity?: boolean
     }
 
 export interface EnclaveNotificationActionPayload {
@@ -289,6 +312,7 @@ export interface EnclaveNotificationActionPayload {
   readonly quiet?: boolean
   readonly quietFrom?: string
   readonly quietTo?: string
+  readonly quietZone?: string
   readonly on?: boolean
   readonly eventId?: string
   readonly occurrenceId?: string
@@ -456,18 +480,31 @@ export interface EnclavePairingSnapshot {
   readonly enclaveAck: EnclaveAck
 }
 
+export interface EnclaveJoin {
+  readonly householdId: string
+  readonly memberId: string
+  readonly role: CaregiverRole
+  readonly invitedBy: string
+  readonly firstName: string
+  readonly grants: ValidGrants
+}
+
 export interface EnclaveHealthSnapshot {
   readonly status: string
   readonly zoneMode: string
   readonly householdId?: string
   readonly memberId?: string
   readonly actorRole?: CaregiverRole
+  readonly waiting?: EnclaveJoin
+  readonly joined?: EnclaveJoin
+  readonly enclaveAck?: EnclaveAck
   readonly raw: Readonly<Record<string, unknown>>
 }
 
 export interface EnclaveCircleActionResult {
   readonly householdId: string
   readonly action: string
+  readonly inviteToken?: string | undefined
   readonly enclaveAck: EnclaveAck
 }
 
@@ -495,14 +532,18 @@ export service EnclaveClient {
   syncNotifications(payload: EnclaveNotificationActionPayload | EnclaveCompanionSyncPayload): EnclaveAck!EnclaveRequestError
   registerPushToken(payload: EnclavePushTokenPayload): void!EnclaveRequestError
   syncMedia(payload: EnclaveMediaActionPayload): EnclaveMediaReceipt!EnclaveRequestError
+  fetchShows(): EnclaveShowsRecord!EnclaveRequestError
   fetchStations(): EnclaveStationsRecord!EnclaveRequestError
   saveStations(action: string, expectedRevision: number, stations: readonly EnclaveSavedStation[]): EnclaveStationsRecord!EnclaveRequestError
-  syncRide(payload: EnclaveRideActionPayload): void!EnclaveRequestError
-  syncDelivery(payload: EnclaveGroceryActionPayload): void!EnclaveRequestError
-  syncHomeService(payload: EnclaveHomeServiceActionPayload): void!EnclaveRequestError
-  fetchWebsiteBill(): (WebsiteBillReview | undefined)!EnclaveRequestError
+  fetchRides(): EnclaveServiceRecord<Rides>!EnclaveRequestError
+  syncRide(payload: EnclaveRideActionPayload): EnclaveAck!EnclaveRequestError
+  fetchDeliveries(): EnclaveServiceRecord<Deliveries>!EnclaveRequestError
+  syncDelivery(payload: EnclaveGroceryActionPayload): EnclaveAck!EnclaveRequestError
+  fetchHomeServices(): EnclaveServiceRecord<Services>!EnclaveRequestError
+  syncHomeService(payload: EnclaveHomeServiceActionPayload): EnclaveAck!EnclaveRequestError
+  fetchBills(): EnclaveBillsRecord!EnclaveRequestError
   reviewWebsiteBill(websiteRequestId: string, approve: boolean): WebsiteBillReview!EnclaveRequestError
-  syncBillDecision(payload: EnclaveBillPayActionPayload): void!EnclaveRequestError
+  syncBillDecision(payload: EnclaveBillPayActionPayload): EnclaveAck!EnclaveRequestError
   syncMedications(payload: EnclaveMedicationsActionPayload): void!EnclaveRequestError
   fetchEnclaveHealth(): Readonly<Record<string, unknown>>!EnclaveRequestError
   fetchEnclaveSessionHealth(): EnclaveHealthSnapshot!EnclaveRequestError
@@ -589,11 +630,15 @@ export const COMPANION_ENCLAVE_ENDPOINTS = [
   { method: "POST", path: ROUTE_PATHS.documents },
   { method: "GET", path: ROUTE_PATHS.notifications },
   { method: "POST", path: ROUTE_PATHS.notifications },
+  { method: "GET", path: ROUTE_PATHS.media },
   { method: "POST", path: ROUTE_PATHS.media },
   { method: "GET", path: ROUTE_PATHS.stations },
   { method: "POST", path: ROUTE_PATHS.stations },
+  { method: "GET", path: ROUTE_PATHS.rides },
   { method: "POST", path: ROUTE_PATHS.rides },
+  { method: "GET", path: ROUTE_PATHS.grocery },
   { method: "POST", path: ROUTE_PATHS.grocery },
+  { method: "GET", path: ROUTE_PATHS.homeServices },
   { method: "POST", path: ROUTE_PATHS.homeServices },
   { method: "GET", path: ROUTE_PATHS.billPay },
   { method: "POST", path: ROUTE_PATHS.billPay },
@@ -640,12 +685,16 @@ function refusingShape(reason: string): EnclaveClient.Shape {
     syncNotifications: () => reject(ROUTE_PATHS.notifications),
     registerPushToken: () => reject(ROUTE_PATHS.pushToken),
     syncMedia: () => reject(ROUTE_PATHS.media),
+    fetchShows: () => reject(ROUTE_PATHS.media),
     fetchStations: () => reject(ROUTE_PATHS.stations),
     saveStations: () => reject(ROUTE_PATHS.stations),
+    fetchRides: () => reject(ROUTE_PATHS.rides),
     syncRide: () => reject(ROUTE_PATHS.rides),
+    fetchDeliveries: () => reject(ROUTE_PATHS.grocery),
     syncDelivery: () => reject(ROUTE_PATHS.grocery),
+    fetchHomeServices: () => reject(ROUTE_PATHS.homeServices),
     syncHomeService: () => reject(ROUTE_PATHS.homeServices),
-    fetchWebsiteBill: () => reject(ROUTE_PATHS.billPay),
+    fetchBills: () => reject(ROUTE_PATHS.billPay),
     reviewWebsiteBill: () => reject(ROUTE_PATHS.billPay),
     syncBillDecision: () => reject(ROUTE_PATHS.billPay),
     syncMedications: () => reject(ROUTE_PATHS.medications),
@@ -787,6 +836,9 @@ function formatEnclaveRejection(status: number, errorCode?: string, detailReason
   if (detailReason === "invalid_invite_token") {
     return "This invite is expired, already used, or was revoked."
   }
+  if (detailReason === "care_circle_waiting_for_her_yes") {
+    return "Waiting for her to say yes on her tablet."
+  }
   if (detailReason === "care_circle_member_revoked") {
     return "Your access to this household was removed."
   }
@@ -856,9 +908,14 @@ function makeEnclaveTransport(
     return response
   }
 
+  const writes = new Map<string, { started: number; finished: number }>()
+
   effect function postJson(endpoint: string, body: unknown, authenticated = true) {
     const request = HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(`${origin}${endpoint}`), body)
-    return try execute(endpoint, request, authenticated)
+    const counted = writes.get(endpoint) ?? { started: 0, finished: 0 }
+    writes.set(endpoint, counted)
+    counted.started += 1
+    return try ensuring(execute(endpoint, request, authenticated), sync(() => { counted.finished += 1 }))
   }
 
   effect function readJson(
@@ -886,12 +943,26 @@ function makeEnclaveTransport(
     const endpoint = ROUTE_PATHS[area]
     return try readArea(area, try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`)))
   }
+  effect function readSettled(endpoint: string, label: string) {
+    const settled = () => {
+      const { started, finished } = writes.get(endpoint) ?? { started: 0, finished: 0 }
+      return started === finished ? started : undefined
+    }
+    const before = settled()
+    const sameSession = sessionGuard()
+    const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+    const raw = try readJson(endpoint, response, label)
+    if (before === undefined || settled() !== before || !sameSession()) {
+      throw new EnclaveRequestError({ endpoint, status: 409, reason: `The ${label} changed while it was being read.` })
+    }
+    return { raw, status: response.status }
+  }
   function sessionGuard() {
     if (typeof tokenSource !== "function") return () => true
     const initial = tokenSource()
     return () => tokenSource() === initial
   }
-  return { execute, postJson, readJson, readArea, fetchArea, sessionGuard }
+  return { execute, postJson, readJson, readArea, fetchArea, readSettled, sessionGuard }
 }
 
 type EnclaveTransport = ReturnType<typeof makeEnclaveTransport>
@@ -927,10 +998,12 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
         },
         effect fetchCircle() {
           const endpoint = ROUTE_PATHS.circle
-          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
-          const raw = try readJson(endpoint, response, "care circle")
-          return Schema.decodeUnknownEffect(EnclaveCircleSnapshotBody)(raw) catch effect () => {
-            throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected care circle payload" })
+          const { raw, status } = try transport.readSettled(endpoint, "care circle")
+          return effect {
+            const { householdParity, ...snapshot } = try Schema.decodeUnknownEffect(EnclaveCircleGetSchema)(raw)
+            return { ...snapshot, parity: readHouseholdParity(householdParity), state: try decodeCareCircle(snapshot.state), enclaveAck: mintEnclaveAck(endpoint) }
+          } catch effect () => {
+            throw new EnclaveRequestError({ endpoint, status, reason: "Unexpected care circle payload" })
           }
         },
         effect syncCircleAction(payload: EnclaveCircleActionPayload) {
@@ -940,6 +1013,7 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
           return {
             householdId: typeof rec.householdId === "string" ? rec.householdId : "",
             action: typeof rec.action === "string" ? rec.action : payload.action,
+            inviteToken: typeof rec.inviteToken === "string" && rec.inviteToken !== "" ? rec.inviteToken : undefined,
             enclaveAck: mintEnclaveAck(ROUTE_PATHS.circle),
           }
         },
@@ -1167,6 +1241,15 @@ function readWebsiteBill(input: unknown): WebsiteBillReview | undefined {
 
 function makeEnclaveServicesAndOperatorMethods(origin: string, transport: EnclaveTransport) {
   const { execute, postJson, readJson } = transport
+  effect function readService<S, E>(endpoint: string, vertical: string, label: string, decode: (input: unknown) => S!E) {
+    const { raw, status } = try transport.readSettled(endpoint, label)
+    const { householdId, vertical: answered, state } = asRecord(raw)
+    const saved = decode(state) catch effect () => undefined
+    if (saved === undefined || answered !== vertical || typeof householdId !== "string" || !householdId.trim()) {
+      throw new EnclaveRequestError({ endpoint, status, reason: `Unexpected ${label} payload` })
+    }
+    return { raw, record: { householdId, state: saved, enclaveAck: mintEnclaveAck(endpoint) } }
+  }
   return {
         effect fetchDocuments() {
           const endpoint = ROUTE_PATHS.documents
@@ -1197,7 +1280,7 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
             visibilityScope: payload.familyCanSee ? "SeniorAndCaregiver" : "CaregiverOnly",
             allowAgentContext: payload.graceCanUse,
             allowExternalCall: payload.graceCanUse,
-            highSensitivity: payload.highSensitivity ?? false,
+            ...(payload.highSensitivity !== undefined ? { highSensitivity: payload.highSensitivity } : {}),
           })
           return mintEnclaveAck(ROUTE_PATHS.documents)
         },
@@ -1283,6 +1366,16 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
           const direct = Schema.decodeUnknownOption(EnclaveMediaReceiptBody)(raw)
           return Option.isSome(direct) ? direct.value : { id: fallbackId, tabletReported: false }
         },
+        effect fetchShows() {
+          const endpoint = ROUTE_PATHS.media
+          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+          const envelope = Schema.decodeUnknownOption(CompanionSyncResponseSchema)(try readJson(endpoint, response, "shows"))
+          const data = Option.isSome(envelope) ? Schema.decodeUnknownOption(SavedShowsDataSchema)(envelope.value.data) : Option.none()
+          if (Option.isNone(data)) {
+            throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected shows payload" })
+          }
+          return { shows: data.value.shows ?? [], onTablet: data.value.onTablet ?? [] }
+        },
         effect fetchStations() {
           const endpoint = ROUTE_PATHS.stations
           const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
@@ -1294,23 +1387,34 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
           const response = try postJson(endpoint, { action, expectedRevision, data: { stations, onTablet } })
           return try readStationsRecord(endpoint, response.status, try readJson(endpoint, response, "stations"))
         },
+        effect fetchRides() {
+          return (try readService(ROUTE_PATHS.rides, "rides", "rides", decodeRides)).record
+        },
         effect syncRide(payload: EnclaveRideActionPayload) {
           const endpoint = ROUTE_PATHS.rides
           const response = try postJson(endpoint, payload)
           if (asRecord(try readJson(endpoint, response, "ride")).pending === true) {
             throw new EnclaveRequestError({ endpoint, status: response.status, reason: RIDE_UNANSWERED })
           }
+          return mintEnclaveAck(ROUTE_PATHS.rides)
+        },
+        effect fetchDeliveries() {
+          return (try readService(ROUTE_PATHS.grocery, "grocery", "deliveries", decodeDeliveries)).record
         },
         effect syncDelivery(payload: EnclaveGroceryActionPayload) {
           try postJson(ROUTE_PATHS.grocery, payload)
+          return mintEnclaveAck(ROUTE_PATHS.grocery)
+        },
+        effect fetchHomeServices() {
+          return (try readService(ROUTE_PATHS.homeServices, "home-services", "home services", decodeHomeServices)).record
         },
         effect syncHomeService(payload: EnclaveHomeServiceActionPayload) {
           try postJson(ROUTE_PATHS.homeServices, payload)
+          return mintEnclaveAck(ROUTE_PATHS.homeServices)
         },
-        effect fetchWebsiteBill() {
-          const endpoint = ROUTE_PATHS.billPay
-          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
-          return readWebsiteBill(try readJson(endpoint, response, "website bill review"))
+        effect fetchBills() {
+          const { raw, record } = try readService(ROUTE_PATHS.billPay, "bill-pay", "bills", decodeBillPolicy)
+          return { ...record, websiteReview: readWebsiteBill(raw) }
         },
         effect reviewWebsiteBill(websiteRequestId: string, approve: boolean) {
           const endpoint = ROUTE_PATHS.billPay
@@ -1328,6 +1432,7 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
         },
         effect syncBillDecision(payload: EnclaveBillPayActionPayload) {
           try postJson(ROUTE_PATHS.billPay, payload)
+          return mintEnclaveAck(ROUTE_PATHS.billPay)
         },
         effect syncMedications(payload: EnclaveMedicationsActionPayload) {
           try postJson(ROUTE_PATHS.medications, payload)
@@ -1344,12 +1449,18 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
           const parsed = Schema.decodeUnknownOption(EnclaveHealthResponseSchema)(raw)
           const value = Option.isSome(parsed) ? parsed.value : {}
           const actorRole = parseCaregiverRole(value.actorRole)
+          const waitingRole = parseCaregiverRole(value.waitingForHerYes?.role)
           return {
             status: value.status ?? "ok",
             zoneMode: value.zoneMode ?? "two-zone-hipaa",
             ...(value.householdId !== undefined && value.householdId.trim() !== "" ? { householdId: value.householdId.trim() } : {}),
             ...(value.memberId !== undefined && value.memberId.trim() !== "" ? { memberId: value.memberId.trim() } : {}),
             ...(actorRole !== undefined ? { actorRole } : {}),
+            ...(value.waitingForHerYes !== undefined && waitingRole !== undefined
+              ? { waiting: { ...value.waitingForHerYes, role: waitingRole } }
+              : {}),
+            ...(value.joined !== undefined && actorRole !== undefined ? { joined: { ...value.joined, role: actorRole } } : {}),
+            enclaveAck: mintEnclaveAck(endpoint),
             raw,
           }
         },
