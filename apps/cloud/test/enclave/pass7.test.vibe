@@ -241,6 +241,11 @@ function createTrackedTxDb(baseDb: EnclaveDbClient) {
   }
 }
 
+effect function checkUntilNothingDue(db: EnclaveDbClient, env: EnclaveEnv) {
+  let due = true
+  while (due) due = try checkDueReminder(db, env)
+}
+
 effect function setupTrackedPass7() {
   try seedPass7Household()
   const store = try Store
@@ -612,7 +617,7 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try ringLonger(61)
       try expectDeep((try calling("acc_p7_primary", susanRings)).slice(0, 2), [200, "Ringing"], "a new call ends the old one first")
       const clockDb = createStoreEnclaveDbClient(callStore)
-      while (try checkDueReminder(clockDb, fullEnv)) {}
+      try checkUntilNothingDue(clockDb, fullEnv)
       try expectDeep((try calling("acc_p7_senior"))[1], "Ringing", "the clock leaves a young ring alone")
       try ringLonger(61)
       try TestClock.adjust("1 minute")
@@ -967,21 +972,21 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try check()
       try expectDeep(try alertsSince(heldAt), [], "still held while quiet hours are on")
       try expectDeep((try prefs(false)).status, 200)
-      while (try check()) {}
+      try checkUntilNothingDue(trackedDb, env)
       try expectDeep(try alertsSince(heldAt), bothCaregivers, "the one still waiting goes out once when quiet hours end")
       try expectDeep((try prefs(false)).status, 200)
-      while (try check()) {}
+      try checkUntilNothingDue(trackedDb, env)
       try expectDeep((try alertsSince(heldAt)).length, 3)
       try expectDeep((try shop({ action: "declineGroceryCart", id: "ok-later" }, primary)).status, 200)
       try expectDeep((try shop({ action: "cancelGroceryOrder", id: "ok-later" })).status, 200)
       // spec/shared/careCircle.md, "Quiet hours run from the start time up to the end time, across midnight when they start later than they end"
       try TestClock.setTime(Date.parse("2024-12-22T18:00:00Z"))
       try expectDeep((try prefs(true)).status, 200)
-      while (try check()) {}
+      try checkUntilNothingDue(trackedDb, env)
       const heldTonight = relay.requests.length
       try expectDeep(try askForOk("ok-tonight"), [])
       try TestClock.setTime(Date.parse("2024-12-23T03:00:00Z"))
-      while (try check()) {}
+      try checkUntilNothingDue(trackedDb, env)
       try expectDeep(try alertsSince(heldTonight), bothCaregivers, "an OK asked for in quiet hours goes out when the chosen hours end by themselves")
       for (const memberId of ["family", "helper"]) {
         try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/companion/pairing", account: `acc_p7_${memberId}`, body: { action: "removeThisPhone", data: { householdId: "hh_pass7", memberId, deviceId: "phone" } } })).status, 200)
