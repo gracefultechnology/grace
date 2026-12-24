@@ -660,6 +660,14 @@ effect function routeControls(
   try Queue.offer(routes, { _tag: "Route", targets: [...pages], rects: wanted, version: routing.version })
 }
 
+effect function setHostVisible(layer: PageLayers.Shape, visible: boolean) {
+  if (canSetHostVisible(try layer.get(), visible)) try Effect.orDie(layer.send({ type: "setHostVisible", visible }))
+}
+
+effect function reportKeyboard(layer: PageLayers.Shape, height: number) {
+  if (canReportKeyboard(try layer.get(), height)) try Effect.orDie(layer.send({ type: "reportKeyboard", height }))
+}
+
 effect function makePageHost() {
   const workspace = try Workspaces
   const layer = try PageLayers
@@ -882,14 +890,8 @@ effect function makePageHost() {
         return
       }
       case "ClosedBrowser": return try website({ type: "closeBrowser" }, "WebsiteHost")
-      case "Visible": {
-        if (canSetHostVisible(try layer.get(), signal.visible)) try Effect.orDie(layer.send({ type: "setHostVisible", visible: signal.visible }))
-        return
-      }
-      case "Keyboard": {
-        if (canReportKeyboard(try layer.get(), signal.height)) try Effect.orDie(layer.send({ type: "reportKeyboard", height: signal.height }))
-        return
-      }
+      case "Visible": return try setHostVisible(layer, signal.visible)
+      case "Keyboard": return try reportKeyboard(layer, signal.height)
       case "Routed": {
         for (const [id, page] of signal.failed) if (pages.get(id) === page) try close(page.tab.id)
         if (signal.version !== undefined && canAcknowledgeRouting(try layer.get(), signal.version)) {
