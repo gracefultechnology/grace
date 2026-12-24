@@ -692,6 +692,16 @@ effect function startedFind(current: Ready, find: FileFind): (Ready | undefined)
   return { ...current, model: proof.state, finds: current.finds + 1, image: undefined, issue: false }
 }
 
+effect function keepMarks(storage: KeyValueStore.KeyValueStore, owner: string, kept: KeptMarks) {
+  const marks = try Effect.orDie(Schema.encodeEffect(Schema.fromJsonString(KeptMarks))(kept))
+  storage.set(marksKey(owner), marks) catch () => undefined
+}
+
+effect function keptMarks(storage: KeyValueStore.KeyValueStore, owner: string) {
+  const raw = storage.get(marksKey(owner)) catch () => undefined
+  return Schema.decodeUnknownEffect(Schema.fromJsonString(KeptMarks))(raw) catch () => ({ seen: [], sent: [] })
+}
+
 export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(FileLibrary, effect {
   const { port } = try FileStorage
   const desk = try Workspaces
@@ -719,13 +729,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
     try SubscriptionRef.set(latest, ready)
     const { seen, sent } = ready.model
     if (seen === current.model.seen && sent === current.model.sent) return
-    const marks = try Effect.orDie(Schema.encodeEffect(Schema.fromJsonString(KeptMarks))({ seen, sent }))
-    storage.set(marksKey(ready.owner), marks) catch () => undefined
-  }
-
-  effect function keptMarks(owner: string) {
-    const raw = storage.get(marksKey(owner)) catch () => undefined
-    return Schema.decodeUnknownEffect(Schema.fromJsonString(KeptMarks))(raw) catch () => ({ seen: [], sent: [] })
+    try keepMarks(storage, ready.owner, { seen, sent })
   }
 
   effect function advance<E extends Event>(ready: Ready, event: E, actor: (typeof fileAdmits)[E["type"]][number]) {
@@ -818,7 +822,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
     }
     const attachmentImport = try readAttachmentImport(port)
     const findAuthority = try findOwner()
-    const { seen, sent } = try keptMarks(owner)
+    const { seen, sent } = try keptMarks(storage, owner)
     if ((try admitted()) !== owner) {
       runNativeCall(graceFilesCloseCall.instance, nativePlatformFor(graceFilesCloseCall.instance), () => tryPromise(() => port.close(opened))) catch () => undefined
       return
