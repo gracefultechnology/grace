@@ -154,6 +154,13 @@ type TwinSession = {
   readonly close: () => Promise<void>;
 };
 
+async function logInToSpotify(page: Page, { site }: TwinHandle) {
+  await page.fill("#username", site.DEFAULT_CREDENTIALS.email);
+  await page.click("#continue-btn");
+  await page.fill("#password", site.DEFAULT_CREDENTIALS.password);
+  await page.click("#login-submit-btn");
+}
+
 async function openTwinSession(browser: Browser, handle: TwinHandle): Promise<TwinSession> {
   await resetTwin(handle);
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce", serviceWorkers: "block" });
@@ -1034,10 +1041,7 @@ describe("Browser guidance through the eight local website emulators", () => {
       expect(await logins.evaluateAll((links) => links.map((link) => new URL((link as HTMLAnchorElement).href).searchParams.get("continue"))))
         .toEqual(Array(2).fill(new URL(back).pathname));
       await logins.first().click();
-      await s.page.fill("#username", twin.site.DEFAULT_CREDENTIALS.email);
-      await s.page.click("#continue-btn");
-      await s.page.fill("#password", twin.site.DEFAULT_CREDENTIALS.password);
-      await s.page.click("#login-submit-btn");
+      await logInToSpotify(s.page, twin);
       await s.page.waitForURL(back);
 
       const toast = s.page.locator("#sp-toast");
@@ -1077,10 +1081,7 @@ describe("Browser guidance through the eight local website emulators", () => {
     try {
       await s.page.clock.install();
       await s.page.goto(`${twin.url}/login?continue=${encodeURIComponent("/playlist/pl-peaceful-piano")}`);
-      await s.page.fill("#username", twin.site.DEFAULT_CREDENTIALS.email);
-      await s.page.click("#continue-btn");
-      await s.page.fill("#password", twin.site.DEFAULT_CREDENTIALS.password);
-      await s.page.click("#login-submit-btn");
+      await logInToSpotify(s.page, twin);
       await s.page.waitForURL(`${twin.url}/playlist/pl-peaceful-piano`);
       const progress = s.page.locator("#npb-progress-range");
       const position = async () => Number(await progress.inputValue());

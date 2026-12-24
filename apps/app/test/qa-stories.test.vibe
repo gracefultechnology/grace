@@ -471,6 +471,13 @@ describe("Grace story-driven QA coverage", () => {
     return guide
   }
 
+  effect function billReadyToChoose(url: string) {
+    const guide = try readingBill(url)
+    try prepReaches(guide, "Choosing")
+    try guide.confirmPrepFacts()
+    return guide
+  }
+
   effect function tappedPlaceOrder(url: string, submit: () => void) {
     const { desk, guide } = try stageShopOrder(url)
     try guide.approveCommitment()
@@ -2123,9 +2130,7 @@ describe("Grace story-driven QA coverage", () => {
     try TestClock.setTime(Date.UTC(2026, 11, 22, 18))
     const page = { text: "Statement balance $84.20\nMinimum payment due $35.00", elements: [...paymentForm] }
     provide billWebsite(url, page, []) {
-      const guide = try readingBill(url)
-      try prepReaches(guide, "Choosing")
-      try guide.confirmPrepFacts()
+      const guide = try billReadyToChoose(url)
       const today = dayOf(Date.UTC(2026, 11, 22, 18))
       const [first, second] = billChoices(try guide.prepState(), today).map(({ pay }) => pay)
       if (!first || !second || !validProposal(first) || !validProposal(second)) return assert.fail("Two amounts are offered")
@@ -2255,9 +2260,7 @@ describe("Grace story-driven QA coverage", () => {
     ] as const) {
       const page = { text: "Statement balance $84.20\nMinimum payment due $35.00", elements: [...paymentForm] }
       provide billWebsite(url, page, []) {
-        const guide = try readingBill(url)
-        try prepReaches(guide, "Choosing")
-        try guide.confirmPrepFacts()
+        const guide = try billReadyToChoose(url)
         const [offered] = billChoices(try guide.prepState(), 20000)
         const chosen = validProposal(offered.pay) && (try guide.choosePrepTerms({ tag: "PayTerms", pay: offered.pay }))
         const beforeChange = try guide.mayGuideToPay()

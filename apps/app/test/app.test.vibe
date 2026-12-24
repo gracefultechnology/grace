@@ -1407,13 +1407,15 @@ it.live('Someone removed, or no longer allowed to see the screen, loses it for t
   }, Effect.promise(() => server.close()))
 })
 
+const unpolledCare = (origin: string) =>
+  Layer.provide(carePlatform(undefined, { enclave: createEnclaveClient(origin, "test-enclave-token"), pollIntervalMs: 0 }), workspacesMachine())
+
 it.live('Spending limits change only once the household has them, a refused save says so, and the ride limit stays Susan’s to set (spec/concierge/groceryAndErrands.md, "Story: Set up stores and the spending limit"; spec/concierge/homeServices.md, "Story: Margaret sets up Services")', () => effect {
   let refused = "configureGroceryPolicy"
   const server = try tryPromise(() => startLoopbackEnclave((entry) =>
     refused !== "" && entry.body.includes(refused) ? { status: 503, payload: { error: "enclave_unavailable" } } : undefined))
-  const enclave = createEnclaveClient(server.origin, "test-enclave-token")
   try Effect.ensuring(effect {
-    provide Layer.provide(carePlatform(undefined, { enclave, pollIntervalMs: 0 }), workspacesMachine()) {
+    provide unpolledCare(server.origin) {
       const care = try CarePlatform
       const limits = ({ rides, deliveries, services, lastNotice }: CarePlatformSnapshot) => ({
         rides: rides.fareCapCents, deliveries: deliveries.spendCapCents, services: services.serviceCapCents, asks: [deliveries.askEveryTime, services.askEveryTime], notice: lastNotice,
@@ -1465,9 +1467,8 @@ it.live('Hiring or cancelling a service counts only once the household has it: a
     told.push(entry.body)
     return reachable ? { payload: { ok: true, householdId: 1 } } : { status: 503, payload: { error: "enclave_unavailable" } }
   }))
-  const enclave = createEnclaveClient(server.origin, "test-enclave-token")
   try Effect.ensuring(effect {
-    provide Layer.provide(carePlatform(undefined, { enclave, pollIntervalMs: 0 }), workspacesMachine()) {
+    provide unpolledCare(server.origin) {
       const care = try CarePlatform
       try Stream.runHead(Stream.filter(care.changes, (s) => s.services.jobs.length > 0))
       const visit = ({ services, lastNotice }: CarePlatformSnapshot) => ({ phase: services.jobs[0]?.phase, notice: lastNotice })
