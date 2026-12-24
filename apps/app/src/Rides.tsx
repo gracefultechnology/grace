@@ -4,8 +4,8 @@ import { Alert, AppWindow, Button, Dialog, DialogActions, DialogContent, DialogT
 import { Car, Check, MapPin, X } from "lucide-react";
 import { useState } from "react";
 import { OfflineSurfaceBanner } from "./NoInternet.tsx";
-import { pendingRideFor } from "./care/model.vibe";
-import { type Covered, useCareSurface } from "./useApp.ts";
+import { pendingRideFor, ridesAt } from "./care/model.vibe";
+import { type Covered, useCareSurface, useMinute } from "./useApp.ts";
 
 const savedPlaces = [
   { id: "clinic", name: "Main St Clinic", address: "214 Main Street", purpose: "MedicalAppointment" as const, fareCents: 1850 },
@@ -76,7 +76,8 @@ function ridePhaseBadge(ride: Ride, helperName: string): { readonly label: strin
 
 export function Rides({ onClose, ...cover }: Covered & { onClose: () => void }) {
   const { snapshot, run, online, helperName } = useCareSurface();
-  const { rides, rideDraft } = snapshot;
+  const { rideDraft } = snapshot;
+  const rides = ridesAt(snapshot.rides, useMinute().getTime());
 
   const draftKey = rideDraft ? `${rideDraft.destination}|${rideDraft.calendarRef}|${rideDraft.purpose}|${rideDraft.whenMin ?? ""}` : "";
   const [syncedDraftKey, setSyncedDraftKey] = useState(draftKey);

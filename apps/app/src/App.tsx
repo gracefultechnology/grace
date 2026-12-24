@@ -828,7 +828,7 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
   const musicProps = useMemo(() => buildMusicCard(care, online, visitProps.music, toggleHomeMusic), [care, online, visitProps.music, toggleHomeMusic]);
   const videosProps = useMemo(() => buildVideosCard(care, online, visitProps.videos), [care, online, visitProps.videos]);
   const documentsProps = useMemo(() => buildDocumentsCard(files, visitProps.documents), [files, visitProps.documents]);
-  const ridesProps = useMemo(() => buildRidesCard(care, online, visitProps.rides), [care, online, visitProps.rides]);
+  const ridesProps = useMemo(() => buildRidesCard(care, online, visitProps.rides, now.getTime()), [care, online, visitProps.rides, now]);
   const homeGreetingName = savedGreetingName(savedDetailsState) || greetingNameOf(care) || undefined;
 
   const passwordsCardProps = useMemo(

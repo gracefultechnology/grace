@@ -49,7 +49,7 @@ import { sentBy } from "../actors.auth.vibe"
 import { isVerifiedEnclavePayload, type EnclavePayload, type EnclaveSyncClient } from "../enclaveClient.vibe"
 import { dispatchAgentAction } from "../kinds/agentAction.vibe"
 import { recordMusicReceipt, recordVideosReceipt } from "../receipts.vibe"
-import { pendingRideFor, primaryHelperNameOf, type RideBookingDraft, type RunCareEffect } from "./model.vibe"
+import { pendingRideFor, primaryHelperNameOf, ridesAt, type RideBookingDraft, type RunCareEffect } from "./model.vibe"
 import { numberField as readNumber, stringField as readString, type ConciergeDispatchContext } from "./providers.vibe"
 import { medicineIdFor, type NewMedicineInput } from "./medicines.ts"
 import { readRecordRevision, readSavedStations, sameStations, savedStationsBody } from "./stations.ts"
@@ -600,7 +600,14 @@ function rideHandlers(deps: {
   readonly run: RunCareEffect
   readonly recordSyncDegraded?: (area: string | null) => void!!
 }) {
-  const { rides, rideDraftRef, householdIdRef, enclave, dispatchContext, run, recordSyncDegraded } = deps
+  const { rides, rideDraftRef, householdIdRef, enclave, dispatchContext, recordSyncDegraded } = deps
+  // spec/concierge/ridePlanning.md, "Story: See my ride on Home and on my calendar"
+  const run: RunCareEffect = (action, refusalNotice) => deps.run(effect () => {
+    const current = try rides.state()
+    const minutes = ridesAt(current, try Clock.currentTimeMillis).clock - current.clock
+    if (minutes > 0) try rides.advanceRideClock(minutes)
+    try action()
+  }, refusalNotice)
   // spec/concierge/ridePlanning.md, "Story: Ride day"
   effect function checkRideRequest() {
     const active = (try rides.state()).rides.filter((r) => r.phase === "Requested" && !r.vendorRef)
@@ -651,17 +658,19 @@ function rideHandlers(deps: {
       readonly fareCents: number
       readonly provider: RideProvider
     }) => run(effect () => {
-      if (pendingRideFor(try rides.state(), req.destination, req.calendarRef)) throw new RideUnconfirmed()
+      const current = try rides.state()
+      if (pendingRideFor(current, req.destination, req.calendarRef)) throw new RideUnconfirmed()
+      const whenMin = Math.max(current.clock + 20, req.whenMin)
       const rideBody = {
         id: req.id,
         purpose: req.purpose,
         destination: req.destination,
         calendarRef: req.calendarRef,
         whenMode: req.whenMode,
-        whenMin: req.whenMin,
+        whenMin,
         travelMin: 20,
         returnMode: req.returnMode,
-        returnAtMin: req.whenMin + 90,
+        returnAtMin: whenMin + 90,
         driverNote: "Front entrance pickup",
       }
       try rides.prepareRide({ ...rideBody, medicalNote: "", by: conciergeSentBy("SeniorOwner") })
@@ -680,7 +689,7 @@ function rideHandlers(deps: {
           returnFareCents: req.returnMode === "NoReturn" ? 0 : fareCents,
           pickupEtaMin,
           quoteRef,
-          expiresAt: req.whenMin + 60,
+          expiresAt: whenMin + 60,
         })
         const remoteQuote = isObject(quoted?.quote) ? quoted.quote : quoted
         fareCents = readNumber(remoteQuote, "fareCents") ?? fareCents
@@ -696,7 +705,7 @@ function rideHandlers(deps: {
         returnFareCents: req.returnMode === "NoReturn" ? 0 : fareCents,
         pickupEtaMin,
         quoteRef,
-        expiresAt: req.whenMin + 60,
+        expiresAt: whenMin + 60,
       })
       try Ref.set(rideDraftRef, null)
     }, "Couldn’t check ride prices right now"),

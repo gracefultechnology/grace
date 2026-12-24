@@ -660,6 +660,9 @@ it("My page manages Care Circle, Services, Bills limits, Quiet Hours and Media",
   await page.getByRole("button", { name: "Save Shared Event" }).click();
   await page.getByRole("button", { name: "Book a ride" }).click();
   await expect.element(page.getByText("Booking…")).toBeVisible();
+  const [booked] = (await runtime.runPromise(Effect.flatMap(RidesMachine, (m) => m.get()))).rides;
+  const today = new Date();
+  expect(Math.floor((booked?.whenMin ?? 0) / 1440)).toBe(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) / 86_400_000);
   await page.getByRole("button", { name: "Cancel ride" }).click();
   await runtime.runPromise(Effect.flatMap(CompanionShell, (shell) => shell.setGettingThere("FamilyDrives", "Dr. Patel")));
   await expect.element(page.getByText("Someone's driving")).toBeVisible();

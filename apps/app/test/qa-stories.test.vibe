@@ -55,7 +55,7 @@ import { NoticeHost } from "../src/notices.vibe"
 import { Library } from "../src/files.vibe"
 import { PageHost, pageHost } from "../src/page.vibe"
 import { reportCorrelatedLoad } from "./correlatedLoad.vibe"
-import { seededCareBoundary, testRemindersFixture } from "./careFixtures.ts"
+import { seededCareBoundary, testRemindersFixture, testRidesFixture } from "./careFixtures.ts"
 import { confirmPasswordApproval } from "../src/passwordBackupConsent.vibe"
 import { Passwords } from "../src/passwords.vibe"
 import { withhold } from "../src/private.ts"
@@ -2241,7 +2241,7 @@ describe("Grace story-driven QA coverage", () => {
       const snap = try care.snapshot()
       const docsCard = try Effect.try(() => buildDocumentsCard(undefined, open))
       const musicCard = try Effect.try(() => buildMusicCard(snap, true, open, () => undefined))
-      const ridesCard = try Effect.try(() => buildRidesCard(snap, true, open))
+      const ridesCard = try Effect.try(() => buildRidesCard(snap, true, open, 0))
       try Effect.try(() => {
         assert.equal(docsCard.status, "No documents yet")
         assert.deepStrictEqual(docsCard.rows, [])
@@ -2249,6 +2249,30 @@ describe("Grace story-driven QA coverage", () => {
         assert.equal(ridesCard.status, "Where to?")
         assert.deepStrictEqual(ridesCard.rows, [])
       })
+    }
+  })
+
+  // spec/concierge/ridePlanning.md, "Story: See my ride on Home and on my calendar"
+  it.effect("The Rides card counts her own day: yesterday's missed car goes, and an old price cannot be booked", () => effect {
+    const evening = new Date(2026, 11, 22, 21).getTime()
+    try TestClock.setTime(evening)
+    const rides = try Effect.try(() => testRidesFixture())
+    provide application(undefined, undefined, { native: false, care: { rides } }) {
+      const care = try CarePlatform
+      const open = { disabled: false, onClick: () => undefined }
+      const quoted = try care.prepareAndQuoteRide({
+        id: "ride-1", destination: "Library", purpose: "Errand", calendarRef: "", whenMode: "Now", whenMin: 0,
+        returnMode: "NoReturn", fareCents: 1800, provider: "UberHealth",
+      })
+      const nowMin = Date.UTC(2026, 11, 22, 21) / 60_000
+      const [ride] = quoted.rides.rides
+      try Effect.try(() => assert.deepStrictEqual([ride?.phase, ride?.pickupMin, ride?.quote.expiresAt], ["Quoted", nowMin, nowMin + 80]))
+      const missed = { ...quoted, rides: { ...quoted.rides, rides: quoted.rides.rides.map((r) => ({ ...r, phase: "NoCarCame" as const, noCarCause: "NoDriverAvailable" as const, endedAt: nowMin })) } }
+      try Effect.try(() => assert.deepStrictEqual(
+        [2, 4].map((hours) => buildRidesCard(missed, true, open, evening + hours * 3_600_000).status), ["No car came", "No rides booked"]))
+      try TestClock.adjust("81 minutes")
+      const late = try care.bookRide("ride-1")
+      try Effect.try(() => assert.deepStrictEqual(late.rides.rides.map((r) => r.phase), ["Quoted"], "an old price cannot be booked"))
     }
   })
 

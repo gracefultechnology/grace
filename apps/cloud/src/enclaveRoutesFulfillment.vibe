@@ -16,6 +16,7 @@ import {
   type Ride,
   RideDispatchProvider,
   RidePlanningService,
+  type Rides,
   type VendorRideEvent,
   billPayGuardrailLive,
   billPayInitial,
@@ -62,12 +63,14 @@ import {
   decodeProviderEventBody,
 } from "./enclaveSchemas.ts"
 import {
+  EnclaveDbError,
   type ProviderOperationVertical,
   type ResolvedCaller,
   type StoredProviderOperation,
   appendPersistedAudit,
   createAuditPersistenceSink,
   hasProviderEventInInbox,
+  householdMinutes,
   insertProviderOperation,
   loadConciergeVerticalState,
   countSettledRefusals,
@@ -376,7 +379,7 @@ export function isUnansweredRide(ride: Ride): boolean {
 }
 
 // spec/concierge/fulfillment.md, "Callbacks and polling apply the same status transitions, ignore duplicates and never regress"
-export effect function writeBookingOntoRide(tx: EnclaveDbQueryable, householdId: string, op: StoredProviderOperation) {
+export effect function writeBookingOntoRide(tx: EnclaveDbQueryable, householdId: string, op: StoredProviderOperation, now: number) {
   const reported = op.evidence.lastObservedStatus
   try projectObservedOutcomeToVertical(
     tx,
@@ -386,7 +389,36 @@ export effect function writeBookingOntoRide(tx: EnclaveDbQueryable, householdId:
     typeof reported === "string" ? reported : "",
     op.providerRef,
     op.evidence,
+    now,
   )
+}
+
+// spec/concierge/ridePlanning.md, "Story: See my ride on Home and on my calendar"
+export effect function loadRides(tx: EnclaveDbQueryable, householdId: string, now: number) {
+  const saved = try loadConciergeVerticalState(tx, householdId, "rides", ridePlanningInitial, decodeRidesState)
+  const minutes = (try householdMinutes(tx, householdId, now)) - saved.clock
+  if (minutes <= 0) return saved
+  const rides = ridesCountFromZero(saved) ? saved.rides.map((ride) => rideMovedBy(ride, minutes)) : saved.rides
+  provide Layer.provideMerge(ridePlanningLive({ ...saved, rides }), noopRideProviderLayer) {
+    const service = try RidePlanningService
+    return service.advanceRideClock(minutes) catch effect () => {
+      throw new EnclaveDbError({ operation: "load_concierge_rides", detail: "ride_clock_not_moved" })
+    }
+  }
+}
+
+export function ridesCountFromZero(rides: Rides): boolean {
+  return rides.clock === 0 && rides.rides.length > 0
+}
+
+function rideMovedBy(ride: Ride, minutes: number): Ride {
+  return {
+    ...ride,
+    whenMin: ride.whenMin + minutes,
+    pickupMin: ride.pickupMin + minutes,
+    returnAtMin: ride.returnMode === "ReturnAt" ? ride.returnAtMin + minutes : ride.returnAtMin,
+    quote: ride.quote.quoteRef === "" ? ride.quote : { ...ride.quote, expiresAt: ride.quote.expiresAt + minutes },
+  }
 }
 
 effect function projectObservedOutcomeToVertical(
@@ -397,6 +429,7 @@ effect function projectObservedOutcomeToVertical(
   rawStatus: string,
   providerRef: string,
   evidence: Readonly<Record<string, unknown>>,
+  now: number,
 ) {
   if (op.vertical === "bill-pay") {
     if (observedStatus !== "SawConfirmed" && observedStatus !== "SawCompleted") return
@@ -415,7 +448,7 @@ effect function projectObservedOutcomeToVertical(
   }
 
   if (op.vertical === "rides") {
-    const current = try loadConciergeVerticalState(tx, householdId, "rides", ridePlanningInitial, decodeRidesState)
+    const current = try loadRides(tx, householdId, now)
     const target = current.rides.find((r) => r.id === op.subjectId)
     if (target === undefined || target.quote.provider !== op.provider) return
     if (op.action === "bookRide" && target.quote.quoteRef !== op.quoteRef) return
@@ -482,6 +515,7 @@ export effect function applyObservedStatus(
     readonly evidence: Readonly<Record<string, unknown>>
     readonly by: Extract<FulfillmentActor, "ProviderAdapter" | "ReconcileWorker">
   },
+  now: number,
 ) {
   const nextState = try (effect {
     provide providerOperationLive(op.state) {
@@ -520,6 +554,7 @@ export effect function applyObservedStatus(
       input.rawStatus,
       nextState.providerRef,
       mergedEvidence,
+      now,
     )
   }
   return { operation: updated, applied }
@@ -537,7 +572,8 @@ export effect function handleProviderEventWebhook(
   if (rawRead.kind === "invalid") {
     throw new InvalidRequestBody({ detail: rawRead.detail })
   }
-  const nowSeconds = Math.floor((try Clock.currentTimeMillis) / 1000)
+  const now = try Clock.currentTimeMillis
+  const nowSeconds = Math.floor(now / 1000)
   if (!verifySignedProviderAdapterEvent(request, providerEventsRoute.instance.path, rawRead.text, env, nowSeconds)) {
     return enclaveJson(403, { error: "invalid_provider_event_signature" })
   }
@@ -599,7 +635,7 @@ export effect function handleProviderEventWebhook(
         evidenceRef: body.eventId,
         evidence: redactedEvidence,
         by: "ProviderAdapter",
-      }) catch effect (err) => {
+      }, now) catch effect (err) => {
         if (err instanceof ProviderOperationRejected) {
           return undefined
         }
@@ -762,6 +798,7 @@ export effect function handleConciergeOperationsPost(
   deps: EnclaveDependencies,
 ) {
   const body = try decodeBodyWith(request, decodeConciergeOperationsBody)
+  const now = try Clock.currentTimeMillis
   const trustedSystem = hasTrustedSystemActor(request, env)
 
   if (body.action === "resolveManual") {
@@ -792,9 +829,9 @@ export effect function handleConciergeOperationsPost(
         lastError: body.confirmed ? "" : `manual_failed:${body.evidenceRef}`,
       })
       if (body.confirmed) {
-        try projectObservedOutcomeToVertical(tx, caller.householdId, updated, "SawConfirmed", "confirmed", nextState.providerRef, evidence)
+        try projectObservedOutcomeToVertical(tx, caller.householdId, updated, "SawConfirmed", "confirmed", nextState.providerRef, evidence, now)
       } else if (updated.vertical === "rides" && updated.providerRef === "") {
-        try writeBookingOntoRide(tx, caller.householdId, updated)
+        try writeBookingOntoRide(tx, caller.householdId, updated, now)
       }
       const audit = try appendPersistedAudit(tx, caller.householdId, {
         category: "Phi",
@@ -893,6 +930,7 @@ effect function reconcileOperation(
   })
   if (prepared.kind === "responded") return prepared.response
 
+  const now = try Clock.currentTimeMillis
   const polled = try Effect.match(pollProviderForOperation(prepared.op, env, deps), {
     onSuccess: (value) => ({ ok: true as const, value }),
     onFailure: (error) => ({ ok: false as const, error }),
@@ -941,7 +979,7 @@ effect function reconcileOperation(
         evidenceRef,
         evidence: polled.value.evidence,
         by: "ReconcileWorker",
-      })
+      }, now)
       const audit = try appendPersistedAudit(tx, caller.householdId, {
         category: "Phi",
         resultKind: "AllowAudit",

@@ -11,6 +11,7 @@ import type { LiveCallView } from "./liveCall.ts"
 import type { CompanionCalendarEvent } from "./companionCalendar.ts"
 import type { TabletReminder } from "./reminders.ts"
 import type { RemotePointer } from "./screenControl.ts"
+import { dayOf, minutesInZone } from "../calendarWindow.vibe"
 
 export type LiveKitConnection = {
   readonly url: string
@@ -26,6 +27,11 @@ export type VideoClipInfo = {
   readonly duration: string
   readonly url?: string
   readonly captionsUrl?: string
+}
+
+// spec/concierge/ridePlanning.md, "Story: See my ride on Home and on my calendar"
+export function ridesAt(rides: Rides, at: number): Rides {
+  return { ...rides, clock: Math.max(rides.clock, dayOf(at) * 1440 + minutesInZone(at)) }
 }
 
 // spec/concierge/ridePlanning.md, "Story: Book a ride"
