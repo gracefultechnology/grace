@@ -509,6 +509,30 @@ effect function detectAndReceiveBill(shelf: Instances.Shape, account: Account, b
   }, sentBy("MailConnector")) catch () => undefined
 }
 
+effect function recordSendSaved(box: MailMachine.Shape, operationId: string, canPersist: boolean) {
+  const saved = canPersist
+    ? (box.send({ type: "persistSendResult", operationId, persisted: true }, sentBy("MailHost")) catch () => undefined)
+    : undefined
+  if (saved === undefined) box.send({ type: "persistSendResult", operationId, persisted: false }, sentBy("MailHost")) catch () => undefined
+}
+
+effect function moveDraft(shelf: Instances.Shape, quiet: Set<number>, from: number, to: number) {
+  const drafting = shelf.mail(from) catch () => undefined
+  const chosen = shelf.mail(to) catch () => undefined
+  if (drafting === undefined || chosen === undefined) return
+  const before = try drafting.get()
+  if (movedDraft(before, try chosen.get()).tag !== "MovedDraft") return
+  quiet.add(from)
+  const emptied = drafting.send({ type: "discardDraft", confirmed: true }, sentBy("MailUser")) catch () => undefined
+  if (emptied === undefined) {
+    quiet.delete(from)
+    return
+  }
+  const moved = place(chosen, before.draft, before.draftAttachments) catch () => false
+  if (!moved) place(drafting, before.draft, before.draftAttachments) catch () => false
+  if (pickerBack(before) === "BackToComposer") (moved ? chosen : drafting).send({ type: "closeChooser" }, sentBy("MailUser")) catch () => undefined
+}
+
 export const mailing = Layer.effect(Mail, effect {
   const registry = try Accounts
   const shelf = try Instances
@@ -616,10 +640,7 @@ export const mailing = Layer.effect(Mail, effect {
     const canPersist = shelf.isPersisted(account.id)
     let m = try box.get()
     if (terminalUnsaved(m)) {
-      const saved = canPersist
-        ? (box.send({ type: "persistSendResult", operationId: m.operationId, persisted: true }, sentBy("MailHost")) catch () => undefined)
-        : undefined
-      if (saved === undefined) box.send({ type: "persistSendResult", operationId: m.operationId, persisted: false }, sentBy("MailHost")) catch () => undefined
+      try recordSendSaved(box, m.operationId, canPersist)
       m = try box.get()
     }
     const needsOnlineWork = m.connection === "Connected" && (
@@ -706,23 +727,6 @@ export const mailing = Layer.effect(Mail, effect {
     if (header !== undefined) box.send({ type: "replyToMessage", header }, sentBy("MailHost")) catch () => undefined
   }
 
-  effect function moveDraft(from: number, to: number) {
-    const drafting = shelf.mail(from) catch () => undefined
-    const chosen = shelf.mail(to) catch () => undefined
-    if (drafting === undefined || chosen === undefined) return
-    const before = try drafting.get()
-    if (movedDraft(before, try chosen.get()).tag !== "MovedDraft") return
-    quiet.add(from)
-    const emptied = drafting.send({ type: "discardDraft", confirmed: true }, sentBy("MailUser")) catch () => undefined
-    if (emptied === undefined) {
-      quiet.delete(from)
-      return
-    }
-    const moved = place(chosen, before.draft, before.draftAttachments) catch () => false
-    if (!moved) place(drafting, before.draft, before.draftAttachments) catch () => false
-    if (pickerBack(before) === "BackToComposer") (moved ? chosen : drafting).send({ type: "closeChooser" }, sentBy("MailUser")) catch () => undefined
-  }
-
   effect function attach(id: number, asset: SavedFile) {
     const owned = try ownedMailbox(id)
     return owned !== undefined && (try attachTo(owned.box, owned.m, asset, library))
@@ -766,12 +770,7 @@ export const mailing = Layer.effect(Mail, effect {
     const owned = try ownedMailbox(id)
     if (!owned) return
     const { box, m } = owned
-    if (canPersistSendResult(m, m.operationId, "MailHost")) {
-      const saved = shelf.isPersisted(id)
-        ? (box.send({ type: "persistSendResult", operationId: m.operationId, persisted: true }, sentBy("MailHost")) catch () => undefined)
-        : undefined
-      if (saved === undefined) box.send({ type: "persistSendResult", operationId: m.operationId, persisted: false }, sentBy("MailHost")) catch () => undefined
-    }
+    if (canPersistSendResult(m, m.operationId, "MailHost")) try recordSendSaved(box, m.operationId, shelf.isPersisted(id))
   }
 
   return {
@@ -779,7 +778,7 @@ export const mailing = Layer.effect(Mail, effect {
     confirmSend: (id, revision) => asBuilt(confirmSend(shelf, id, revision, unkept)),
     retrySendSave: (id) => asBuilt(retrySendSave(id)),
     closeUndo: (id, target) => asBuilt(closeUndoOf(shelf, id, target)),
-    moveDraft: (from, to) => asBuilt(moveDraft(from, to)),
+    moveDraft: (from, to) => asBuilt(moveDraft(shelf, quiet, from, to)),
     save: (id, refs) => asBuilt(save(id, refs)),
     attach: (id, asset) => asBuilt(attach(id, asset)),
     capture: (id) => asBuilt(capture(id)),
