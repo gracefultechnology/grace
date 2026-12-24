@@ -992,7 +992,7 @@ export effect function handleCirclePost(
               householdId: caller.householdId,
               action: body.action,
               ...(issuedInvite === undefined ? {} : issuedInvite),
-              state: next,
+              ...(body.action === "accept" ? {} : { state: next }),
               auditSeq: audit.record.seq,
             },
             alertCategory:

@@ -2713,17 +2713,16 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge ver
       )
       try expectDeep(inviteLookupMissing.status, 404)
 
-      try expectDeep(
-        (try callEnclave(
-          "POST",
-          "/api/product/enclave/circle",
-          { action: "accept", memberId: "fam_rbac", inviteToken: familyCode },
-          { account: "acc_alpha_family" },
-        )).status,
-        200,
-      )
-
       // spec/companion/index.md, "The Companion is paired only after her own yes on her tablet, after the photo step"
+      const familyAccepted = try callEnclave(
+        "POST",
+        "/api/product/enclave/circle",
+        { action: "accept", memberId: "fam_rbac", inviteToken: familyCode },
+        { account: "acc_alpha_family" },
+      )
+      try expectDeep(familyAccepted.status, 200)
+      try expectDeep(Object.keys(familyAccepted.body).sort(), ["action", "auditSeq", "householdId"], "Accepting tells her phone nothing of the circle")
+
       const asFamily = { account: "acc_alpha_family" }
       const pairing = "/api/product/enclave/companion/pairing"
       const digest = () => callEnclave("GET", "/api/product/enclave/companion/digest", undefined, asFamily)

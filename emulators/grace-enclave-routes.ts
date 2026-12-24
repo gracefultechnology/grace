@@ -1474,6 +1474,10 @@ export async function handleCareCallingRoutes(ctx: RouteContext): Promise<boolea
         });
       }
       const { record } = appendAudit(hh, "Auth", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `circle.${body.action}`);
+      if (body.action === "accept") {
+        reply(200, { householdId, action: body.action, auditSeq: record.seq });
+        return true;
+      }
       const snap = circleSnapshot(hh);
       reply(body.action === "invite" || body.action === "inviteMember" ? 201 : 200, {
         householdId,
