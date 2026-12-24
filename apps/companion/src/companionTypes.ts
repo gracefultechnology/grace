@@ -1,7 +1,13 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
 import type { FamilyAlerts, GettingThere } from "../gen/app__calendar.ts";
 import type { BillPayPolicy } from "../gen/concierge__billPayGuardrails.ts";
-import type { ExternalProvider } from "../gen/companion__sharedCalendar.ts";
+import {
+  initial as emptyCalendar,
+  receiptFor,
+  type CalendarRole,
+  type ExternalProvider,
+  type SharedCalendar,
+} from "../gen/companion__sharedCalendar.ts";
 import type { DayRead, DigestActor } from "../gen/companion__todayDigest.ts";
 import type { CareCircle } from "../gen/shared__careCircle.ts";
 
@@ -187,6 +193,47 @@ export interface CalendarScheduleItem {
   readonly author: string;
   readonly graceTells: boolean;
   readonly seenAtMin?: number;
+  readonly movedRide?: MovedRide;
+}
+
+export interface MovedRide {
+  readonly rideId: string;
+  readonly date: string;
+  readonly time: string;
+}
+
+const CALENDAR_ROLES: readonly CalendarRole[] = [
+  "SeniorOwner",
+  "PrimaryCaregiver",
+  "CaregiverEditor",
+  "CareHelper",
+  "FamilyMember",
+  "CalendarProvider",
+];
+
+/** @throws {never} */
+export function storedAppointment(event: CalendarScheduleItem): SharedCalendar {
+  return {
+    ...emptyCalendar,
+    phase: "ActiveEvent",
+    author: CALENDAR_ROLES.find((role) => role === event.author) ?? "CalendarProvider",
+    kind: event.kind,
+    title: event.title,
+    place: event.place,
+    gettingThere: event.way ?? "NotChosen",
+    graceTells: event.graceTells,
+    graceReceipt: event.seenAtMin === undefined ? receiptFor(event.graceTells) : "SheSawIt",
+    receiptAtMin: event.seenAtMin ?? 0,
+  };
+}
+
+/** @throws {never} */
+export function isDateAndTime(date: string, time: string): boolean {
+  return (
+    /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    new Date(`${date}T00:00:00Z`).toJSON() === `${date}T00:00:00.000Z` &&
+    /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)
+  );
 }
 
 export interface CompanionCalendarMeta {

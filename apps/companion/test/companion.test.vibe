@@ -22,7 +22,7 @@ import {
   sheetShowsAddress,
   spendingLimits,
 } from "../gen/companion__servicesHub.effect.vibe"
-import { canConnectExternalSync, canSyncExternalItem, gettingThereFor, tellsNeverConnected } from "../gen/companion__sharedCalendar.effect.vibe"
+import { canConnectExternalSync, canSyncExternalItem, gettingThereFor, rideRefFor, tellsNeverConnected } from "../gen/companion__sharedCalendar.effect.vibe"
 import { canChangeCarePlanMode, heroLine, needsShown, nothingNeedsYou, shownWord, todayLine } from "../gen/companion__todayDigest.effect.vibe"
 import { canManagePasswordItem, canOpenPasswords } from "../gen/companion__vaultManager.effect.vibe"
 import {
@@ -1417,21 +1417,25 @@ it.effect(
           billLimitCents: 20000,
         })
 
+        const calMeta = (try CalendarMetaStore).store
+        try sync(() => calMeta.update((meta) => ({ ...meta, tabletZone: "America/Chicago" })))
+        try TestClock.setTime(Date.parse("2026-12-23T18:00:00Z"))
         try shell.createCalendarEvent({
           kind: "Appointment",
           title: "Dr. Patel",
           place: "Main St Clinic",
           way: "CarService",
           graceTells: true,
+          date: "2026-12-30",
+          time: "14:00",
         })
-        const beforeBook = gettingThereFor((try cal.get()).gettingThere, try rides.get(), "Dr. Patel")
+        const patelId = calMeta.get().activeEventId ?? ""
+        const beforeBook = gettingThereFor((try cal.get()).gettingThere, try rides.get(), patelId)
         const rideId = try shell.bookAppointmentRide({
           id: "ride-patel",
+          eventId: patelId,
           destination: "Main St Clinic",
-          calendarRef: "Dr. Patel",
-          whenMin: 600,
           travelMin: 20,
-          returnAtMin: 720,
         })
         try rides.send(
           {
@@ -1466,7 +1470,27 @@ it.effect(
         try rides.send({ type: "acceptRequest", id: rideId, vendorRef: "uh-88213" }, testSender("DriverWebhook"))
         const afterRideBook = try rides.get()
         const bookedRide = afterRideBook.rides.find((item) => item.id === rideId)!
-        const afterBookShown = gettingThereFor((try cal.get()).gettingThere, afterRideBook, "Dr. Patel")
+        const afterBookShown = gettingThereFor((try cal.get()).gettingThere, afterRideBook, patelId)
+        try shell.editAppointment({ title: "Dr. Patel follow-up", place: "Main St Clinic", way: "CarService" })
+        const secondRide = try refusal(shell.bookAppointmentRide({ eventId: patelId, destination: "Main St Clinic", travelMin: 20 }))
+        try shell.editAppointment({ title: "Dr. Patel follow-up", place: "Main St Clinic", way: "CarService", date: "2026-12-31", time: "14:00" })
+        const moved = calMeta.get().remoteEvent?.movedRide
+        try shell.createCalendarEvent({ kind: "Appointment", title: "Sleep study", place: "Lakeside", graceTells: false, date: "2026-12-30", time: "23:00" })
+        const sleepId = calMeta.get().extraEvents[0]?.id ?? ""
+        const lateRideId = try shell.bookAppointmentRide({ eventId: sleepId, destination: "Lakeside", travelMin: 20 })
+        const lateRide = (try rides.get()).rides.find((item) => item.id === lateRideId)
+        try shell.createCalendarEvent({ kind: "Appointment", title: "Yesterday", place: "Lakeside", graceTells: false, date: "2026-12-22", time: "10:00" })
+        const pastId = calMeta.get().extraEvents.find((item) => item.title === "Yesterday")?.id
+        const tooLate = try refusal(shell.bookAppointmentRide({ eventId: pastId, destination: "Lakeside", travelMin: 20 }))
+        const at = (householdTime: string) => Date.parse(householdTime) / 60_000
+        try Effect.try(() => {
+          assert.deepStrictEqual([bookedRide.calendarRef, bookedRide.whenMin, bookedRide.returnAtMin], [patelId, at("2026-12-30T14:00:00Z"), at("2026-12-30T15:30:00Z")])
+          assert.strictEqual(secondRide, "A ride can't be booked for this appointment right now.")
+          assert.deepStrictEqual(moved, { rideId, date: "2026-12-30", time: "14:00" })
+          assert.deepStrictEqual([lateRide?.calendarRef, lateRide?.whenMin, lateRide?.returnAtMin], [sleepId, at("2026-12-30T23:00:00Z"), at("2026-12-31T00:30:00Z")])
+          assert.strictEqual(tooLate, "Check the appointment time and ride setup before booking.")
+          assert.strictEqual(gettingThereFor("CarService", rideWaiting, rideRefFor(rideWaiting, "cal-1", "Dr. Patel")), "RideBooking")
+        })
         try shell.cancelRide(rideId)
         const cancelledRide = (try rides.get()).rides.find((item) => item.id === rideId)!
 
@@ -2383,7 +2407,7 @@ it.effect(
         try shell.hydrateFromEnclave()
         try shell.openInvite("JOIN42")
         try shell.joinCircle()
-        try shell.createCalendarEvent({ kind: "Appointment", title: "Dr. Patel", place: "Main St", graceTells: true })
+        try shell.createCalendarEvent({ kind: "Appointment", title: "Dr. Patel", place: "Main St", graceTells: true, date: "1970-01-02", time: "14:00" })
         try shell.setQuietHoursWindow("21:30", "07:30")
         try shell.sendVideoShow({ title: "Roses", youtubeUrl: "https://youtu.be/roses1" })
 
@@ -2414,10 +2438,7 @@ it.effect(
         const rideId = try shell.bookAppointmentRide({
           id: "ride-parity",
           destination: "Main St",
-          calendarRef: "Dr. Patel",
-          whenMin: 600,
           travelMin: 15,
-          returnAtMin: 720,
         })
         try rides.send(
           { type: "quoteRide", id: rideId, provider: "UberHealth", fareCents: 2500, fareMaxCents: 2800, returnFareCents: 2000, pickupEtaMin: 5, quoteRef: "q1", expiresAt: 500 },
@@ -2547,7 +2568,9 @@ it.effect(
         try shell.editAppointment({
           title: "Confirmed visit", place: "Oak Clinic", way: "OnMyOwn", expectedRevision: refreshed.calendarRevision,
         })
+        const cleared = try refusal(shell.editAppointment({ title: "Confirmed visit", place: "Oak Clinic", way: "OnMyOwn", date: "2026-12-16", time: "" }))
         try Effect.try(() => {
+          assert.strictEqual(cleared, "Choose a date and time.")
           assert.strictEqual(fixture.calendar?.revision, 5)
           assert.strictEqual(calMeta.get().remoteEvent?.title, "Confirmed visit")
           assert.strictEqual(calMeta.get().activeTime, "14:00")
@@ -2662,6 +2685,45 @@ it.effect(
         if (tea !== undefined) try shell.removeExtraCalendarEvent(tea.id)
         try shell.hydrateFromEnclave()
         try Effect.try(() => assert.deepStrictEqual(meta.get().extraEvents.map((event) => event.title), ["Dental check"]))
+        // spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"
+        const saved = () => (Array.isArray(shared.calendar?.data.events) ? shared.calendar.data.events : [])
+        try sync(() => {
+          shared.calendar = {
+            revision: 20,
+            data: { events: [...saved(), {
+              id: "haircut", title: "Haircut", kind: "OtherEvent", author: "CaregiverEditor", place: "Salon",
+              date: "2026-12-19", time: "11:00", graceTells: false, way: "NotChosen",
+            }] },
+          }
+        })
+        try shell.hydrateFromEnclave()
+        const dental = first.extraEvents[0]?.id ?? ""
+        const posted = shared.bodies.length
+        const unexplained = try refusal(shell.removeExtraCalendarEvent("haircut"))
+        const noTime = try refusal(shell.editExtraCalendarEvent({ eventId: dental, title: "Dental check", place: "Clinic", date: "2026-12-22", time: "" }))
+        const noDay = try refusal(shell.editExtraCalendarEvent({ eventId: dental, title: "Dental check", place: "Clinic", date: "2026-02-30", time: "09:15" }))
+        const unplaced = try refusal(shell.createCalendarEvent({ kind: "Appointment", title: "Eye exam", place: "", graceTells: false, date: "", time: "10:00" }))
+        try Effect.try(() => {
+          assert.strictEqual(unexplained, "Add a reason before removing someone else's event.")
+          assert.deepStrictEqual([noTime, noDay, unplaced], ["Choose a date and time.", "Choose a date and time.", "Choose a date and time."])
+          assert.strictEqual(shared.bodies.length, posted)
+        })
+        try shell.editExtraCalendarEvent({ eventId: dental, title: "Dental cleaning", place: "Oak Clinic", way: "CarService", date: "2026-12-22", time: "09:15" })
+        try shell.setGettingThere("FamilyDrives", dental)
+        try shell.setGraceTells(true, "haircut")
+        const unheard = try refusal(shell.setGraceTells(true, "gone"))
+        const reopened = meta.get().extraEvents.map((event) => [event.id, event.title, event.date, event.time, event.way, event.graceTells])
+        try shell.removeExtraCalendarEvent("haircut", "Rescheduled with clinic")
+        try Effect.try(() => {
+          const removal = JSON.stringify(shared.bodies.at(-1))
+          assert.deepStrictEqual(reopened, [
+            [dental, "Dental cleaning", "2026-12-22", "09:15", "FamilyDrives", true],
+            ["haircut", "Haircut", "2026-12-19", "11:00", "NotChosen", true],
+          ])
+          assert.strictEqual(unheard, "That appointment isn’t on the calendar anymore.")
+          assert.match(removal, /"lastRemoval":\{"id":"haircut","reason":"Rescheduled with clinic"\}/)
+          assert.deepStrictEqual(saved().map((event: { readonly title?: string }) => event.title), ["Dental cleaning"])
+        })
       }
 
       // spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"
