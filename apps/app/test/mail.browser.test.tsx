@@ -24,7 +24,7 @@ import { Instances } from "../src/instances.vibe";
 import { chooseMailLink } from "../src/mailLink.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
 import { client, expire, outage, script, signIn, visiting } from "./cloud.vibe";
-import { actOnScreen, allowOutlook, browserAccountResponse, connected, tabletView } from "./screen.tsx";
+import { actOnScreen, allowOutlook, browserAccountResponse, connected, storedFiles, tabletView } from "./screen.tsx";
 import "../src/main.css";
 
 actOnScreen();
@@ -710,6 +710,12 @@ it("An email deleted on another device leaves the unread count and Home", async 
   const card = page.getByRole("button", { name: /^Email/ });
   const church = email(/St\. Mark’s Church Office/);
   const search = page.getByRole("searchbox", { name: "Search email" });
+  const expectOnlyChurchGone = async () => {
+    await click(row("All inboxes"));
+    await expect.element(email(/Main St Clinic/)).toBeVisible();
+    await expect.element(church).not.toBeInTheDocument();
+    await expect.element(row("All inboxes 4")).toBeVisible();
+  };
   await expect.element(card).toHaveAccessibleName(/5 new/);
   await click(card);
   await expect.element(row("Outlook 1")).toBeVisible();
@@ -718,10 +724,7 @@ it("An email deleted on another device leaves the unread count and Home", async 
   const letter = (await company()).boxes.find((b) => b.address === outlook)?.mail.find((m) => m.labels.includes("INBOX"))?.externalId ?? "";
   expect(await deletedOnAnotherDevice(secret, letter)).toBe("ChangeIdle");
   await expect.element(row("All inboxes 5")).toBeVisible();
-  await click(row("All inboxes"));
-  await expect.element(email(/Main St Clinic/)).toBeVisible();
-  await expect.element(church).not.toBeInTheDocument();
-  await expect.element(row("All inboxes 4")).toBeVisible();
+  await expectOnlyChurchGone();
   await expect.element(row("Outlook 1")).not.toBeInTheDocument();
   await act(() => userEvent.fill(search, "clinic"));
   await expect.element(email(/Ruth/)).not.toBeInTheDocument();
@@ -736,10 +739,7 @@ it("An email deleted on another device leaves the unread count and Home", async 
   await Effect.runPromise(Effect.provide(expire(cloud, secret, outlook), client));
   await click(row("Sent"));
   await expect.element(page.getByText("Outlook needs you to sign in again")).toBeVisible();
-  await click(row("All inboxes"));
-  await expect.element(email(/Main St Clinic/)).toBeVisible();
-  await expect.element(church).not.toBeInTheDocument();
-  await expect.element(row("All inboxes 4")).toBeVisible();
+  await expectOnlyChurchGone();
 });
 
 it("Write or reply and confirm before sending", async () => {
@@ -1072,7 +1072,7 @@ it(`Keep the latest draft count (spec/app/email.md, "Drafts shows the provider's
     await Effect.runPromise(captured.await);
     await opened(/Ruth/, "Lunch on Sunday?");
     await expect.element(page.getByRole("button", { name: "Reply" })).not.toBeInTheDocument();
-    await act(() => { release.openUnsafe(); });
+    await act(() => { release.openUnsafe(); return Promise.resolve(); });
     await expect.element(page.getByRole("button", { name: "Reply" })).toBeVisible();
   } finally {
     release.openUnsafe();
@@ -1259,6 +1259,12 @@ it('Open a link from the email I chose (spec/app/handoffs.md, "A link Email rele
   const sent = async () => (await company()).boxes.flatMap((box) => box.mail.filter((message) => message.labels.includes("SENT")).map((message) => message.externalId));
   const priorMail = await sent();
   const openEmail = () => click(page.getByRole("button", { name: /^Email/ }));
+  const reopenBill = async () => {
+    await workspaceEvent({ type: "visit", destination: "Home" });
+    await openEmail();
+    await click(page.getByRole("button", { name: "Back to Inbox" }));
+    await opened(/Riverside Power/, "Your Riverside Power bill is ready");
+  };
   const address = page.getByRole("textbox", { name: "Address", exact: true });
   const flagged = page.getByRole("link", { name: /confirm-password/ });
   const warning = page.getByRole("dialog", { name: "Open this link?" });
@@ -1294,10 +1300,7 @@ it('Open a link from the email I chose (spec/app/handoffs.md, "A link Email rele
   await expect.element(address).toHaveValue(target ?? "");
   const first = await browserTabs();
   expect(first.slice(0, -1)).toEqual(changedTabs);
-  await workspaceEvent({ type: "visit", destination: "Home" });
-  await openEmail();
-  await click(page.getByRole("button", { name: "Back to Inbox" }));
-  await opened(/Riverside Power/, "Your Riverside Power bill is ready");
+  await reopenBill();
   await expect.element(page.getByRole("link", { name: /\/statement\/\[print\]$/ })).toBeVisible();
   const ordinary = page.getByRole("link", { name: /\/bill\/#statement_\(journal\)$/ });
   await expect.element(ordinary).toBeVisible();
@@ -1314,10 +1317,7 @@ it('Open a link from the email I chose (spec/app/handoffs.md, "A link Email rele
   network((url, method) => method === "GET" && url.pathname.endsWith("/read")
     ? fetch(url, { headers: { authorization: `Bearer ${secret}` } }).then(async (answer) => new Response((await answer.text()).replaceAll(/https?:\/\/[\w.]+:\d+/g, "https://riverside-power.test"), { headers: { "content-type": "application/json" } }))
     : undefined);
-  await workspaceEvent({ type: "visit", destination: "Home" });
-  await openEmail();
-  await click(page.getByRole("button", { name: "Back to Inbox" }));
-  await opened(/Riverside Power/, "Your Riverside Power bill is ready");
+  await reopenBill();
   await expect.element(billOffer).toBeVisible();
   await click(billOffer.getByRole("button", { name: "Not now" }));
   await expect.element(billOffer).not.toBeInTheDocument();
@@ -1375,16 +1375,19 @@ it("Delete a message and recover it safely", async () => {
   await click(page.getByRole("button", { name: "Back to Inbox" }));
 
   // spec/app/email.md, "Selected-message changes update the same canonical record and invalidate stale actions"
-  const restoreFromTrash = async (trashes: number) => {
-    await click(page.getByRole("button", { name: /^Email/ }));
-    await click(row("Trash"));
-    await expect.element(prize).toBeVisible();
-    expect((await company()).changes.filter((c) => c.receipt.kind === "trash")).toHaveLength(trashes);
+  const restorePrize = async () => {
     await opened(/Prize Desk/, "A message for Grace");
     await click(page.getByRole("button", { name: "Restore" }));
     await expect.poll(labels).toEqual([["INBOX"]]);
     await click(row("All inboxes"));
     await expect.element(prize).toBeVisible();
+  };
+  const restoreFromTrash = async (trashes: number) => {
+    await click(page.getByRole("button", { name: /^Email/ }));
+    await click(row("Trash"));
+    await expect.element(prize).toBeVisible();
+    expect((await company()).changes.filter((c) => c.receipt.kind === "trash")).toHaveLength(trashes);
+    await restorePrize();
   };
   await provider();
   await opened(/Prize Desk/, "A message for Grace");
@@ -1428,11 +1431,7 @@ it("Delete a message and recover it safely", async () => {
   expect(await labels()).toEqual([["TRASH"]]);
   await expect.element(prize).not.toBeInTheDocument();
   await click(row("Trash"));
-  await opened(/Prize Desk/, "A message for Grace");
-  await click(page.getByRole("button", { name: "Restore" }));
-  await expect.poll(labels).toEqual([["INBOX"]]);
-  await click(row("All inboxes"));
-  await expect.element(prize).toBeVisible();
+  await restorePrize();
 
   await openDeletedMessage();
   await click(page.getByRole("button", { name: "Restore" }));
@@ -1458,10 +1457,7 @@ it('Take a photo for an email on the tablet (spec/app/files.md, "A photo taken o
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true, url: cloud, key: secret,
     files: {
-      open: () => Promise.resolve({ lease }),
-      close: () => Promise.resolve(),
-      list: () => Promise.resolve({ entries }),
-      preview: ({ id, page: shown }) => Promise.resolve({ id, page: shown, image: `data:image/jpeg;base64,${jpeg}` }),
+      ...storedFiles(lease, () => entries, `data:image/jpeg;base64,${jpeg}`),
       content: ({ id }) => Promise.resolve({ id, mimeType: "image/jpeg", data: jpeg }),
       capture: () => cameraAllowed ? Promise.resolve(taken) : Promise.reject(Object.assign(new Error("Camera permission was declined"), { code: "camera_refused" })),
       commit: ({ id }) => { entries = [taken]; return Promise.resolve({ id }); },

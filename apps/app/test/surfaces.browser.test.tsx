@@ -19,7 +19,7 @@ import { careStep } from "../src/replyControls.vibe";
 import { homeTrack, type Shortcut } from "../src/shortcuts.vibe";
 import { seededCareBoundary, setTabletOnline, testCircleFixture, testClipsMetaFixture, testMedicinesFixture, testRemindersFixture } from "./careFixtures.ts";
 import { fakeEnclave } from "./fakeEnclave.ts";
-import { actOnScreen, mount, signInToGrace } from "./screen.tsx";
+import { actOnScreen, mount, signInToGrace, storedFiles } from "./screen.tsx";
 import "../src/main.css";
 
 actOnScreen();
@@ -387,14 +387,17 @@ it("Music uses real audio element with StreamFailed retry, lets her reorder and 
   // spec/app/videos.md, "A video plays only once the player says so, and the end screen only after it ended"
   const goHome = () => act(() => userEvent.click(page.getByRole("navigation", { name: "Rail" }).getByRole("button", { name: "Home", exact: true })));
   const openVideos = () => openHomeApp(4, /^Videos\b/, "Videos");
+  const playStation = async () => {
+    await openHomeApp(4, /^Music\b/, "Music");
+    await act(() => userEvent.click(page.getByRole("region", { name: "Stations" }).getByRole("button", { name: "Play", exact: true })));
+    await expect.poll(async () => (await care((platform) => platform.snapshot())).music.playback).toMatch(/^(Loading|Playing)$/);
+  };
   await goHome();
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
   await act(() => userEvent.click(page.getByRole("button", { name: /^Videos\b/ })));
   await expect.element(page.getByText("Paused", { exact: true })).toBeVisible();
   await goHome();
-  await openHomeApp(4, /^Music\b/, "Music");
-  await act(() => userEvent.click(page.getByRole("region", { name: "Stations" }).getByRole("button", { name: "Play", exact: true })));
-  await expect.poll(async () => (await care((platform) => platform.snapshot())).music.playback).toMatch(/^(Loading|Playing)$/);
+  await playStation();
   await say(document.querySelector<HTMLAudioElement>('audio[aria-label="Radio audio"]'), "playing");
   await goHome();
 
@@ -412,9 +415,7 @@ it("Music uses real audio element with StreamFailed retry, lets her reorder and 
   call = {};
   await act(() => userEvent.click(page.getByRole("button", { name: "End call" })));
   await goHome();
-  await openHomeApp(4, /^Music\b/, "Music");
-  await act(() => userEvent.click(page.getByRole("region", { name: "Stations" }).getByRole("button", { name: "Play", exact: true })));
-  await expect.poll(async () => (await care((platform) => platform.snapshot())).music.playback).toMatch(/^(Loading|Playing)$/);
+  await playStation();
   await goHome();
   await openVideos();
   await act(() => userEvent.click(page.getByRole("button", { name: "Watch" }).nth(1)));
@@ -791,10 +792,7 @@ it("Photos and Documents never claim an unreceived share, keep what she opened a
         },
       }),
       files: {
-        open: () => Promise.resolve({ lease }),
-        close: () => Promise.resolve(),
-        list: () => Promise.resolve({ entries }),
-        preview: ({ id, page: pageNo }) => Promise.resolve({ id, page: pageNo, image: "data:image/jpeg;base64,/9j/2Q==" }),
+        ...storedFiles(lease, () => entries, "data:image/jpeg;base64,/9j/2Q=="),
         saveAttachments: () => {
           entries = [savedLake, ...entries];
           return Promise.resolve({ entries: [savedLake] });

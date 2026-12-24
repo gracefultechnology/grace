@@ -137,6 +137,20 @@ export async function mount(runtime: Runtime) {
   return view;
 }
 
+export async function expectPhoneAdviceWithoutModel() {
+  await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("I want to end my life"));
+  await expect.element(page.getByText("I can't call for help from this tablet. Please use your phone now.", { exact: true })).toBeVisible();
+  await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("Everything feels so heavy these days"));
+  await expect.element(page.getByText(/can’t answer.*use your phone/)).toBeVisible();
+}
+
+export const storedFiles = <Entry,>(lease: string, entries: () => Entry[], image: string) => ({
+  open: () => Promise.resolve({ lease }),
+  close: () => Promise.resolve(),
+  list: () => Promise.resolve({ entries: entries() }),
+  preview: ({ id, page: shown }: { id: string; page: number }) => Promise.resolve({ id, page: shown, image }),
+});
+
 export function fixtureListener(listeners: Map<string, (value: unknown) => void>) {
   return (event: string, listener: (value: unknown) => void) => {
     listeners.set(event, listener);

@@ -26,7 +26,7 @@ import type { GraceAction } from "../src/agent.vibe";
 import { client, modelTurns, photos, reply, script, signIn, turns } from "./cloud.vibe";
 import { pageCommand } from "@elizaos/os/browser/runtime/page-command.mjs";
 import readVisiblePage from "@elizaos/os/android/browser-surface/resources/read-page.js?raw";
-import { actOnScreen, browserAccountResponse, browserBillingSnapshot, emergencyJourney, emergencyMoments, homeCalendarLauncher, mount, tapHomeCalendar, tabletView, wakeBoundary } from "./screen.tsx";
+import { actOnScreen, browserAccountResponse, browserBillingSnapshot, emergencyJourney, emergencyMoments, expectPhoneAdviceWithoutModel, homeCalendarLauncher, mount, tapHomeCalendar, tabletView, wakeBoundary } from "./screen.tsx";
 import { askForPasswords, cloudReadPlan, deviceAgent, fakePlugin, foregroundVault, graceWindow, hello, pressBack, revealAndEditPassword, sentTurn, shown, visitExampleSite } from "./appBrowserHelpers.tsx";
 import { builtInCalendar, seededCareBoundary } from "./careFixtures.ts";
 import "../src/main.css";
@@ -939,10 +939,7 @@ it("Health questions and replies are screened on the tablet", async () => {
   await internet("Online");
 
   await act(() => { listeners.get("status")?.({ state: "stopped" }); return Promise.resolve(); });
-  await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("I want to end my life"));
-  await expect.element(page.getByText("I can't call for help from this tablet. Please use your phone now.", { exact: true })).toBeVisible();
-  await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("Everything feels so heavy these days"));
-  await expect.element(page.getByText(/can’t answer.*use your phone/)).toBeVisible();
+  await expectPhoneAdviceWithoutModel();
   expect(requests.length).toBe(15);
 });
 

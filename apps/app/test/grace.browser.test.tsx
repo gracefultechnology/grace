@@ -32,7 +32,7 @@ import { healthBoundary } from "../src/healthGuard.vibe";
 import { Conversation } from "../src/conversation.vibe";
 import { application } from "../src/app.vibe";
 import { signedInTablet } from "./tabletAccount.ts";
-import { actOnScreen, allowOutlook, captureSignedOutChat, connected, emergencyJourney, emergencyMoments, mount, mountAccounts } from "./screen.tsx";
+import { actOnScreen, allowOutlook, captureSignedOutChat, connected, emergencyJourney, emergencyMoments, expectPhoneAdviceWithoutModel, mount, mountAccounts } from "./screen.tsx";
 import "../src/main.css";
 
 actOnScreen();
@@ -514,10 +514,7 @@ it('Health questions and replies are screened (spec/platform/nonSamdGuardrails.m
   const workspace = await runtime.runPromise(Workspaces);
   const { observationAllowed, microphoneAllowed } = runtime.runSync(workspace.get()).device;
   await act(() => runtime.runPromise(workspace.send({ type: "setAvailability", availability: { connection: "Offline", reasoning: false, observation: observationAllowed, microphone: microphoneAllowed } }, sentBy("Host"))));
-  await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("I want to end my life"));
-  await expect.element(page.getByText("I can't call for help from this tablet. Please use your phone now.", { exact: true })).toBeVisible();
-  await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("Everything feels so heavy these days"));
-  await expect.element(page.getByText(/can’t answer.*use your phone/)).toBeVisible();
+  await expectPhoneAdviceWithoutModel();
   expect(chatBodies.length).toBe(17);
 });
 

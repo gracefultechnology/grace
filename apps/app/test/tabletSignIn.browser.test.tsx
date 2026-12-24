@@ -1627,21 +1627,19 @@ it("Two members who join at once are each asked about once", async () => {
     const before = reads;
     await expect.poll(() => reads).toBeGreaterThan(before + 2);
   };
-  await expect.element(asks("Susan")).toBeVisible();
-  await notNow();
-  await expect.element(asks("David")).toBeVisible();
-  await notNow();
-  await polledTwice();
-  await expect.element(page.getByRole("heading", { name: /wants to join/ })).not.toBeInTheDocument();
+  const declineBoth = async () => {
+    await expect.element(asks("Susan")).toBeVisible();
+    await notNow();
+    await expect.element(asks("David")).toBeVisible();
+    await notNow();
+    await polledTwice();
+    await expect.element(page.getByRole("heading", { name: /wants to join/ })).not.toBeInTheDocument();
+  };
+  await declineBoth();
   expect(answered).toEqual([["susan", false], ["david", false]]);
 
   revision += 1;
   data = { action: "askAgain", inviteCode: "123456" };
-  await expect.element(asks("Susan")).toBeVisible();
-  await notNow();
-  await expect.element(asks("David")).toBeVisible();
-  await notNow();
-  await polledTwice();
-  await expect.element(page.getByRole("heading", { name: /wants to join/ })).not.toBeInTheDocument();
+  await declineBoth();
   expect(answered).toHaveLength(4);
 });

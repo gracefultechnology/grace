@@ -75,6 +75,15 @@ it('Dim the tablet at night (spec/app/preferences.md, "Night dimming and sound s
   await expect.poll(() => brightness).toBe(30);
 });
 
+async function openOfflineSetup() {
+  localStorage.clear();
+  onTestFinished(() => localStorage.clear());
+  await mockNetworkReach()(false);
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, onboarding: true }));
+  await mount(runtime);
+  return { runtime, setup: page.getByRole("region", { name: "Setting up" }) };
+}
+
 function deferred() {
   let resolve = () => {};
   const promise = new Promise<void>((done) => { resolve = done; });
@@ -375,12 +384,7 @@ it('Adjust Grace without losing my choices: follow the tablet\'s volume keys (sp
 
 // spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Set-up reads its recorded lines offline and Talk practice needs cloud speech"
 it('reads the new tablet’s Wi-Fi and account steps before sign-in, and stops on mute or close', async () => {
-  localStorage.clear();
-  onTestFinished(() => localStorage.clear());
-  await mockNetworkReach()(false);
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, onboarding: true }));
-  await mount(runtime);
-  const setup = page.getByRole("region", { name: "Setting up" });
+  const { runtime, setup } = await openOfflineSetup();
   const read = setup.getByRole("button", { name: "Read aloud" });
   const audio = () => setup.element().querySelector("audio");
   const expectPlayback = (previousSource?: string) => expect.poll(() => {
@@ -433,12 +437,7 @@ it('reads the new tablet’s Wi-Fi and account steps before sign-in, and stops o
 
 // spec/app/setup.md, "Every step but the explanation can be put off, at a stated cost, and is offered again in one place"
 it('Not now on speaking speed or text size puts back the setting she had before trying others (spec/app/setup.md, "Story: Set up my tablet")', async () => {
-  localStorage.clear();
-  onTestFinished(() => localStorage.clear());
-  await mockNetworkReach()(false);
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, onboarding: true }));
-  await mount(runtime);
-  const setup = page.getByRole("region", { name: "Setting up" });
+  const { runtime, setup } = await openOfflineSetup();
   const press = (name: string) => act(() => userEvent.click(setup.getByRole("button", { name, exact: true })));
   const chosen = () => {
     const { pace, textSize } = runtime.runSync(Effect.flatMap(Workspaces, (machine) => machine.get())).preferences.session;
