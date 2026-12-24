@@ -16,12 +16,14 @@ import { site } from "./origin.ts";
 import type { Attached, MailContent } from "./connector.vibe";
 import { Handoffs } from "./handoffs.vibe";
 import { emailSource, offersHelpToPay, visibleOutcome, visibleReceipt } from "../gen/app__handoffs.ts";
+import { mayBePaid, sameBillAs } from "../gen/app__bills.ts";
 import { commitmentForSource, commitmentStatuses } from "./commitmentStatus.ts";
+import { EmailBill, KeptBillActions } from "./EmailBill.tsx";
 import { EmailCompose } from "./EmailCompose.tsx";
 import { chooseMailLink, type LinkChoice } from "./mailLink.vibe";
 import { messageLinkParts } from "./messageLinks.vibe";
 import { headerFor, queuedAt, recipientsOf } from "./mail.vibe";
-import { type MailInstance, type MailWriter, mailAddressParts, mailThumbnail, useAccountIds, useAccounts, useFiles, useMail, useMailContent, useMailFile, useMailHeld, useMinute, useRuntime, useWorkspace, WithMailboxes } from "./useApp.ts";
+import { type MailInstance, type MailWriter, mailAddressParts, mailThumbnail, useAccountIds, useAccounts, useFiles, useMail, useMailContent, useMailFile, useMailHeld, useMinute, useRuntime, useWorkspace, WithMailboxes, useEmailBill } from "./useApp.ts";
 
 type Covered = { inert?: boolean; "aria-hidden"?: boolean };
 type Read = (id: number, ref: string) => MailContent | undefined;
@@ -187,6 +189,12 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
   const openingContent = opening ? read(opening.id, openingRef) : undefined;
   const parsedBody = useMemo(() => (opening ? messageLinkParts(openingContent?.body ?? "") : undefined), [opening, openingContent?.body]);
 
+  // spec/app/bills.md, "Story: See a bill that came by email, and say if it is mine"
+  const billAccount = opening?.state.account;
+  const billMail = useMemo(() => openingContent && billAccount ? { ref: `${billAccount}/${openingContent.ref}`, from: openingContent.from, fromAddress: openingContent.fromAddress,
+    subject: openingContent.subject, body: openingContent.body, spam: false } : undefined, [openingContent, billAccount]);
+  const seenBill = useEmailBill(billMail);
+
   const nowMs = now.getTime();
   const { todayStart, yesterdayStart } = useMemo(() => {
     const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -304,27 +312,37 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
     const saveAll = saver.offer(allPhotos);
     const markUnread = change("UnreadMessage");
     const selection = billSelection(m);
-    const hasBill = ready && !scam && m.bill.ref !== "" && m.bill.sourceRef === ref;
+    const keptBill = seenBill && sameBillAs(seenBill.bills.list, seenBill.mail.mention);
+    const registered = keptBill !== undefined && keptBill.key !== "" ? keptBill : undefined;
+    const notNow = registered !== undefined && !registered.hers && registered.sources.includes(billMail?.ref ?? "");
+    const machineBill = ready && !scam && m.bill.ref !== "" && m.bill.sourceRef === ref;
+    const registerAnswers = seenBill !== undefined && (seenBill.offered === "CautionOnly" || seenBill.offered === "PaysItself" || seenBill.offered === "LookFirst" || !machineBill && seenBill.offered !== "NothingOffered");
+    const hasBill = machineBill && !registerAnswers && !notNow;
     const billConfirmed = hasBill && (showsBillRow(m) || billReady(m));
     const canDecideBill = hasBill && !billConfirmed && canConfirmBill(m, selection, true, "MailUser");
     // spec/app/handoffs.md, "Story: Start paying a bill from the bill itself"
     const source = emailSource(m);
     const commitment = commitmentForSource(source, workspace);
-    const helpPay = billConfirmed && offersHelpToPay(source, commitment);
+    const mayHelpPay = billConfirmed && offersHelpToPay(source, commitment) && !(registered && mayBePaid(registered));
+    const helpPay = mayHelpPay && seenBill?.herAddress !== undefined;
     // spec/app/handoffs.md, "Story: Return to the task and see its actual result"
     const receipt = visibleReceipt(source, commitment);
-    const status = billConfirmed && !helpPay ? <>
-      <PaymentStatusBadge status={commitmentStatuses[visibleOutcome(source, commitment)]} />
-      {receipt && <span>Confirmation {receipt}</span>}
+    const status = billConfirmed ? <>
+      {!mayHelpPay && <PaymentStatusBadge status={commitmentStatuses[visibleOutcome(source, commitment)]} />}
+      {!mayHelpPay && receipt && <span>Confirmation {receipt}</span>}
+      {mayHelpPay && seenBill && registered?.hers && <KeptBillActions kept={registered} bills={seenBill.bills} today={seenBill.today} />}
     </> : undefined;
     const openAction = helpPay ? (
-      <Button variant="prominent" size="pill" data-story='spec/app/handoffs.md, "Story: Start paying a bill from the bill itself"' data-quint="offersHelpToPay"
-        onClick={() => void runtime.runPromise(Effect.flatMap(Handoffs, (h) => h.openFromEmail(m)))}>
+      <Button variant="prominent" size="pill" data-story='spec/app/bills.md, "Story: See a bill that came by email, and say if it is mine"' data-quint="offersHelpWithBill"
+        onClick={() => void runtime.runPromise(Effect.flatMap(Handoffs, (h) => h.openFromEmail(m, seenBill.herAddress ?? "")))}>
         <ExternalLink size={22} strokeWidth={2.2} aria-hidden />
         Help me pay this bill
       </Button>
     ) : undefined;
-    const billDetails = hasBill ? { company: c?.from || (m.bill.origin ? site(m.bill.origin) : "this sender"), site: m.bill.origin ? site(m.bill.origin) : undefined, confirmed: billConfirmed, status, openAction } : undefined;
+    const answerBill = (hers: boolean) => { if (seenBill) void seenBill.bills.answer(seenBill.mail.mention, hers); };
+    const confirmBill = canDecideBill ? offer(opening, { type: "confirmBill", selection, confirmed: true }) : undefined;
+    const billDetails = hasBill ? { company: c?.from || (m.bill.origin ? site(m.bill.origin) : "this sender"), site: m.bill.origin ? site(m.bill.origin) : undefined, confirmed: billConfirmed, status, openAction,
+      note: mayHelpPay && !helpPay && seenBill ? `To pay, ask me to open ${seenBill.mail.mention.payee} by its name.` : undefined } : undefined;
     const inTrash = messageRecord(m, ref).folder === "TrashFolder";
     const showAddToCalendar = ready && !scam && !own && !inTrash && looksLikeAppointment(c);
     const present: Record<Ringed, boolean> = { caution: scam, mbody: ready, saveall: ready && photos.length > 0 && saveAll !== undefined, file: ready && pdfs.length > 0, link: ready && firstLink !== undefined };
@@ -332,17 +350,18 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
     return (
       <>
       <MailMessageView from={contact(c?.from ?? "", c?.fromAddress ?? "")} address={scam ? c?.fromAddress : undefined} time={c ? when(c.receivedAt, nowMs, todayStart, yesterdayStart) : ""} subject={c?.subject ?? ""} body={
+        <>{registerAnswers && ready && !scam && !own && !inTrash && billMail && <EmailBill key={billMail.ref} shown={billMail} />}
         <EmailMessageBody body={body} firstLink={firstLink} linkGuide={pointing.link} onFollow={(href) => follow(href, "open")} showAddToCalendar={showAddToCalendar}
           onAddToCalendar={() => {
             const prompt = `Add "${c?.subject || "this appointment"}" from ${c?.from || "this email"} to my calendar.`;
             if (can({ type: "openGrace" })) openGraceWithPrompt(prompt);
             else askGrace("addToCalendar")?.();
-          }} />
+          }} /></>
       } guide={pointing.message}
         scam={scam} inTrash={inTrash} sent={own}
         bill={billDetails}
-        onConfirmBill={canDecideBill ? offer(opening, { type: "confirmBill", selection, confirmed: true }) : undefined}
-        onDismissBill={canDecideBill ? offer(opening, { type: "confirmBill", selection, confirmed: false }) : undefined}
+        onConfirmBill={confirmBill && (() => { confirmBill(); answerBill(true); })}
+        onDismissBill={canDecideBill ? () => answerBill(false) : undefined}
         photos={ready ? photos.map((p) => picture(p, held(opening.id, p))) : undefined} onOpenPhoto={opener(photos)}
         onSaveAll={saveAll} saveAllStatus={saver.status(photos)} onRetrySaveAll={saver.offer(allPhotos)} labels={{ saveAll: "Save all to Photos" }}
         files={ready ? pdfs.map((a) => ({ name: a.name, detail: pages(a.pages) })) : undefined} onOpenFile={opener(pdfs)}

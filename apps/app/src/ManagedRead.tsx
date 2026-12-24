@@ -10,6 +10,7 @@ import { actionableMailBody, inboxTrashVersion, keepMailDraft, localMailDraft, M
 import { messageLinkParts } from "./messageLinks.vibe";
 import { calendarGrid } from "./calendarDisplay.ts";
 import { CalendarReminderRow } from "./Calendar.tsx";
+import { EmailBill } from "./EmailBill.tsx";
 import { useFamilyCalendar } from "./useFamilyCalendar.tsx";
 import { navigation } from "./calendar.vibe";
 import { createDayStarts, dayOf, instant, shownDays } from "./calendarWindow.vibe";
@@ -519,6 +520,11 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
     () => (selectedMail?.bodyTextAvailable ? messageLinkParts(selectedMail.bodyText) : undefined),
     [selectedMail],
   );
+  const billMail = useMemo(() => {
+    const read = actionableMailBody(selectedMail);
+    return read && { ref: `${read.accountId}/${read.message.externalId}`, from: read.message.from, fromAddress: read.message.fromEmail ?? "", subject: read.message.subject,
+      body: read.bodyText, spam: read.message.labels?.includes("SPAM") === true, authentication: read.authenticationResults };
+  }, [selectedMail]);
   const uniqueAttachments = useMemo(() => dedupeAttachments(selectedMail?.attachments), [selectedMail]);
 
   const person = account?.graceAccount;
@@ -632,6 +638,7 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
         <PageText>{selected.message.from || "Unknown sender"}</PageText>
         <PageText tone="secondary">{day(selected.message.receivedAt)}</PageText>
         {selected.message.labels?.includes("SPAM") && <Alert variant="caution">Gmail marked this message as spam.{selected.message.fromEmail && ` It was sent by ${selected.message.fromEmail}.`}</Alert>}
+        {billMail && snapshot.folder === "inbox" && <EmailBill key={billMail.ref} shown={billMail} />}
         <PageText className="w-full whitespace-pre-wrap">{mailBodyParts ? mailBodyParts.map((part) => {
           if (typeof part === "string") return part;
           const { href } = part;

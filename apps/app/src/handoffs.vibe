@@ -1,6 +1,7 @@
 // spec/app/handoffs.md, "Story: Open the same task from any surface"; spec/app/handoffs.md, "Story: Share the photo I am viewing through my chosen mailbox"
 import { commitmentForSource } from "./commitmentStatus.ts"
 import { sentBy } from "./actors.auth.vibe"
+import { hostBaseDomain } from "./origin.ts"
 import {
   Machine as HandoffRegistry,
   canChooseOwner,
@@ -36,7 +37,7 @@ function ownerOfAccount(account: GraceAccount | undefined): string {
 
 export service Handoffs {
   get(): Registry!!
-  openFromEmail(mailbox: Mailbox): boolean!!
+  openFromEmail(mailbox: Mailbox, herAddress: string): boolean!!
   openFromCalendar(view: CalendarView): boolean!!
   openHomeEvent(view: CalendarView, eventRow: EventRow): EventHandoff!!
   closeApp(calendarView: CalendarView, mailbox: Mailbox, files: Files, app: Surface, draftId?: string): AppClose!!
@@ -57,7 +58,7 @@ export const handoffs = Layer.provide(
     }
 
     // spec/app/handoffs.md, "Story: Start paying a bill from the bill itself"
-    effect function openTask(opening: TaskOpening) {
+    effect function openTask(opening: TaskOpening, address = opening.source.key.origin) {
       if (!validOpening(opening)) return false
       const bill = opening.source.key.kind === "BillPay"
       if (bill && !offersHelpToPay(opening.source, commitmentForSource(opening.source, try workspace.get()))) return false
@@ -76,15 +77,14 @@ export const handoffs = Layer.provide(
       }
       const resolved = registry.send({ type: "resolve", expectedVersion: requested.state.requestVersion, recordRef }, sentBy("RegistryStore")) catch () => undefined
       if (resolved === undefined) return false
-      const origin = opening.source.key.origin
       const latest = try workspace.get()
-      if (!origin || latest.device.contextVersion !== opening.context.deviceVersion ||
+      if (!address || latest.device.contextVersion !== opening.context.deviceVersion ||
           (bill && !offersHelpToPay(opening.source, commitmentForSource(opening.source, latest)))) return false
       if (latest.device.surface !== "Browser") {
         const opened = workspace.send({ type: "visit", destination: "Browser" }, sentBy("Person")) catch () => undefined
         if (!opened) return false
       }
-      return (workspace.send({ type: "changePage", browserInput: { tag: "Navigate", url: origin } }, sentBy("Person")) catch () => undefined) !== undefined
+      return (workspace.send({ type: "changePage", browserInput: { tag: "Navigate", url: address } }, sentBy("Person")) catch () => undefined) !== undefined
     }
 
     try fork.scoped Stream.runForEach(
@@ -96,9 +96,12 @@ export const handoffs = Layer.provide(
 
     return {
       get: () => registry.get(),
-      openFromEmail: effect (mailbox) => {
+      // spec/app/bills.md, "Help me pay opens an address from her own Home shortcuts, never one from the email"
+      openFromEmail: effect (mailbox, herAddress) => {
         const w = try workspace.get()
         const source = emailSource(mailbox)
+        const company = (address: string) => hostBaseDomain(URL.parse(address)?.hostname ?? "")
+        if (company(herAddress) === "" || company(herAddress) !== company(source.key.origin)) return false
         const opening: TaskOpening = {
           source,
           context: {
@@ -106,7 +109,7 @@ export const handoffs = Layer.provide(
             location: { tag: "MailLocation", selection: billSelection(mailbox) },
           },
         }
-        return try openTask(opening)
+        return try openTask(opening, herAddress)
       },
       openFromCalendar: effect (view) => {
         const w = try workspace.get()
