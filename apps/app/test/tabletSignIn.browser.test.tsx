@@ -1597,7 +1597,7 @@ it("Two members who join at once are each asked about once", async () => {
   let reads = 0;
   let data: unknown = { inviteCode: "123456" };
   const reply = (body: unknown) => Promise.resolve({ status: 200, body: JSON.stringify(body) });
-  const member = (memberId: string, name: string) => ({ memberId, role: "FamilyMember", status: "ActiveMember", person: { name, hasCompanion: false } });
+  const member = (memberId: string, name: string) => ({ memberId, role: "FamilyMember", status: "WaitingForHerYes", person: { name, hasCompanion: false } });
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
     enclaveOrigin: "https://enclave.grace.test",
