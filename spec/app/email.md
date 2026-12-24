@@ -530,7 +530,8 @@ Extraction creates a candidate. Only a user-confirmed bill and independently
 verified destination/account become a handoff. Opening another message or attachment, or returning a search result,
 clears that handoff. The caller passes these references to the shared payment
 ledger under the unique provider invoice/cycle identity; calendar occurrence IDs
-do not split the ledger for the same bill. Reading an email supplies neither
+do not split the ledger for the same bill. Her yes also puts the bill on her one
+[list of bills](./bills.md); Not now keeps it off. Reading an email supplies neither
 payment consent nor evidence that the bill is paid.
 
 Discovered by a guarded trace: a verified replacement candidate for the same
@@ -638,8 +639,9 @@ pure def sometimesFlaggedLinkHeld(m: Mailbox): bool = m.link.status == LinkHeld
 ### A confirmed bill never flagged as a scam shows one bill row with Help me pay this bill
 
 Under the subject of a confirmed bill email, one calm row says "A bill from
-Riverside Electric · $84.20 due Dec 12" with the glass pill Help me pay this
-bill, which opens the task from this email ([handoffs](./handoffs.md)). A
+Riverside Electric · $84.20 due Dec 12". Help me pay this bill stands beside it
+only when one of her own Home shortcuts is that company's
+([my bills](./bills.md)). A
 message flagged as a scam shows the warning and never a bill row. An email
 about an appointment shows instead the calendar's row, "In your calendar ·
 Tomorrow at 10 am" or Add to calendar, as [calendars](./calendars.md) decides;

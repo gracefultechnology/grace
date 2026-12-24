@@ -52,6 +52,7 @@ person using Companion can submit a native service request.
 - [The vocabulary of a task: its kind, subject and terms](./task.md)
 - [The task kinds: what each needs, its facts and its fill](./taskKinds.md)
 - [A bill as a task kind: its facts and fitting payment](./billKind.md)
+- [My bills: one record each, the bill in an email, and its reminder](./bills.md)
 - [Cues on the bill payment pages: what Grace rings next](./billCues.md)
 - [Step guides for well-known websites, used only where they match the page](./siteGuides.md)
 - [A visit as a task kind: its facts and fitting booking](./bookingKind.md)
