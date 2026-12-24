@@ -61,7 +61,8 @@ export function billsTold(list: BillList, quoted: (text: string) => string): rea
   return [`Bills the person said are theirs: ${hers.map((bill) => `${quoted(bill.payee)}${bill.amount.known ? ` ${dollars(bill.amount.amount)}` : ""}${bill.dueDay > 0 ? ` due ${dayWords(bill.dueDay)}` : ""}: ${answerWords[payAnswer(bill)](bill)}`).join("; ")}. For any other bill, say you don’t have a record of it.`]
 }
 
-function resultsOf(w: Workspace, list: BillList) {
+// spec/app/bills.md, "The website says how a payment ended, and her own word is kept apart as hers"
+export function resultsOf(w: Workspace, list: BillList) {
   return [w.commitment, ...w.otherCommitments].flatMap(({ key, attempt, dispatched, result, reference }): { billKey: string; result: Outcome; reference: string }[] => {
     const kept = billAt(list, key.ref)
     return key.kind === "BillPay" && key.owner === list.owner && kept.key === key.ref && key.ref !== "" && kept.hers && attempt > 0 && dispatched &&

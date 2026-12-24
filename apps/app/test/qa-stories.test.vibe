@@ -63,7 +63,7 @@ import { Passwords } from "../src/passwords.vibe"
 import { withhold } from "../src/private.ts"
 import { billOffered, initial as noBills, payAnswer, sameBillAs } from "../gen/app__bills.effect.vibe"
 import { billEmailOf } from "../src/billMail.ts"
-import { Bills, billsTold } from "../src/bills.vibe"
+import { Bills, billsTold, resultsOf } from "../src/bills.vibe"
 import { HomeShortcuts } from "../src/shortcuts.vibe"
 import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
 import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
@@ -1052,6 +1052,9 @@ describe("Grace story-driven QA coverage", () => {
       const again = try bills.answer({ ...mention, ref: "acct-1/bill-2" }, true)
       const list = try bills.get()
       const water = sameBillAs(list, mention)
+      const w = try desk.get()
+      const attempted = (change: Partial<Commitment.Commitment>) => resultsOf({ ...w, commitment: { ...w.commitment, attempt: 1, dispatched: true, result: "Completed", reference: "A-771",
+        key: { kind: "BillPay", owner: list.owner, origin: "https://my.utility.example", account: "4471", ref: water.key }, ...change } }, list)
       const reminded = try bills.remind(water.key)
       const twice = try bills.remind(water.key)
       const afterReminder = try care.snapshot()
@@ -1071,6 +1074,8 @@ describe("Grace story-driven QA coverage", () => {
         assert.equal(list.bills.filter((bill) => bill.hers).length, 1)
         assert.deepEqual(water.sources, ["acct-1/bill-1", "acct-1/bill-2"])
         assert.isFalse(sameBillAs(list, notHers).hers)
+        assert.deepEqual(attempted({}), [{ billKey: water.key, result: "Completed", reference: "A-771" }])
+        assert.deepEqual([attempted({ dispatched: false }), attempted({ attempt: 0 }), attempted({ result: "NotSubmitted" }), attempted({ key: { ...w.commitment.key, kind: "BillPay", owner: "someone-else", ref: water.key } })], [[], [], [], []])
         assert.deepEqual([reminded, twice], [true, false])
         assert.equal(afterReminder.reminders.length, start + 1)
         assert.equal(reminder?.startDate, "2026-07-21")
