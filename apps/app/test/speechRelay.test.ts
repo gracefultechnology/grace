@@ -1,15 +1,19 @@
 // @vitest-environment happy-dom
-// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
+// spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
 import { decodeServerFrame, validUplink } from "@elizaos/cloud";
 import { Effect, Latch, ManagedRuntime, SubscriptionRef } from "effect";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { joinLimitMs, speechFailureText, unfinishedWaitMs } from "../gen/app__conversation.ts";
+import { aloudLine } from "../gen/app__files.ts";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
 import { application } from "../src/app.vibe";
 import { Conversation } from "../src/conversation.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
+import type { FilesPort } from "../src/filesPlugin.ts";
+import { FileLibrary } from "../src/fileLibrary.vibe";
 import { SpeechActions } from "../src/graceSpeech.vibe";
+import { PaperReading } from "../src/paperReading.vibe";
 import { fixtureRelay, relayQueueFrames, speechMarks, speechUplink, spokenTurn } from "./speechRelay.ts";
 
 type Socket = InstanceType<ReturnType<typeof fixtureRelay>["Socket"]>;
@@ -17,7 +21,7 @@ const network: { answer: typeof fetch } = { answer: fetch };
 const throughNetwork: typeof fetch = (input, init) => network.answer(input, init);
 const soon = <T>(read: () => T) => expect.poll(read, { timeout: 10_000, interval: 5 });
 
-async function talking(accountId?: string) {
+async function talking(accountId?: string, files?: FilesPort) {
   const speechPath = "/api/v1/voice/speech";
   const sessionId = (session: number) => `a0fe147c-3ee9-4e45-8104-e31cd1a2b6d${session}`;
   const sessions: string[] = [];
@@ -41,6 +45,14 @@ async function talking(accountId?: string) {
     createMediaStreamSource() { return node; }
     createScriptProcessor() { return script; }
     createGain() { return node; }
+    createBuffer(_channels: number, length: number) { return { duration: length / 16_000, getChannelData: () => new Float32Array(length) }; }
+    createBufferSource() {
+      const source: { onended: (() => void) | null } & Record<string, unknown> = {
+        onended: null, buffer: null, playbackRate: { value: 1 }, connect: () => undefined, disconnect: () => undefined, stop: () => undefined,
+        start: () => { void Promise.resolve().then(() => source.onended?.()); },
+      };
+      return source;
+    }
   });
   vi.stubGlobal("WebSocket", class extends relay.Socket {
     constructor(url: string) {
@@ -80,7 +92,7 @@ async function talking(accountId?: string) {
     }
     return Promise.resolve(new Response(null, { status: 404 }));
   };
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, cloud: { url: "https://cloud.example.test", key: "test" } }));
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, files, cloud: { url: "https://cloud.example.test", key: "test" } }));
   onTestFinished(async () => {
     relay.ready?.openUnsafe();
     relay.connected?.openUnsafe();
@@ -636,4 +648,64 @@ it("The test relay hears audio only after connected, in the chunks and the one m
   full.connect();
   expect(Array.from({ length: 600 }, () => full.admit(3200, 59_999)).every((verdict) => verdict === "heard")).toBe(true);
   expect([full.admit(2, 59_999), full.admit(3200, 60_000)]).toEqual(["refused", "heard"]);
+});
+
+it('Read it to me says the words of the page on screen in the cloud voice, stops when she turns the page, and says why a page is not read (spec/app/files.md, "Story: Look at my photos and have my papers read to me")', async () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const pages: Record<number, string> = { 1: "Riverside Electric. Amount due $68.40. Due December 28.", 2: "How to read your meter.", 3: "", 4: "Your diagnosis is type 2 diabetes." };
+  const unused = () => Promise.reject(new Error("unused"));
+  let opened = 0;
+  const { relay, runtime, send, connect } = await talking("margaret", {
+    open: () => Promise.resolve({ lease: `22222222-2222-4222-8222-${String(++opened).padStart(12, "0")}` }),
+    close: () => Promise.resolve(),
+    list: () => Promise.resolve({ entries: [{ id, name: "Bill.pdf", kind: "pdf", pages: 4, savedAt: Date.UTC(2026, 11, 1) }], damaged: 0 }),
+    preview: ({ page }) => Promise.resolve({ id, page, image: "data:image/jpeg;base64,/9j/4Q==" }),
+    pageText: ({ page }) => Promise.resolve({ id, page, text: pages[page] }),
+    content: unused, saveAttachments: unused, remove: unused, restore: unused, forget: unused,
+  });
+  relay.sendAudio = true;
+  await send({ type: "closeGrace" }, "Person");
+  await send({ type: "visit", destination: "Documents" }, "Person");
+  const files = runtime.runSync(Effect.service(FileLibrary));
+  const reader = runtime.runSync(Effect.service(PaperReading));
+  const paper = () => runtime.runSync(SubscriptionRef.get(reader.state));
+  const shown = () => { const now = runtime.runSync(files.get()); return now.kind === "ready" && now.model.contentReady ? now.model.page : now.kind; };
+  const turn = async (page: number) => {
+    await runtime.runPromise(files.run({ kind: "page", direction: 1 }));
+    await soon(shown).toBe(page);
+  };
+  await soon(() => { const now = runtime.runSync(files.get()); return now.kind === "ready" && now.model.loaded; }).toBe(true);
+  await runtime.runPromise(files.run({ kind: "open", id }));
+  await soon(shown).toBe(1);
+  // spec/app/files.md, "Help me pay this bill is offered only when the page she is looking at says an amount to pay"
+  await soon(() => paper().pays).toBe(true);
+  expect(paper().gist).toEqual({ file: id, amounts: ["$68.40"], dates: ["December 28"] });
+  // spec/app/files.md, "Read it to me reads the page on screen, never a paper set aside or kept for Susan only"
+  await runtime.runPromise(reader.readAloud());
+  await soon(() => relay.phrases.join(" ")).toBe(pages[1]);
+  await soon(() => paper().aloud.page).toBe(0);
+  expect(paper().line).toBe("");
+  // spec/app/files.md, "Reading aloud ends with the page, and says plainly when it cannot be done"
+  relay.holdComplete = true;
+  await runtime.runPromise(reader.readAloud());
+  await soon(() => relay.finishes).toBe(2);
+  expect(paper().aloud).toEqual({ file: id, page: 1 });
+  await turn(2);
+  await soon(() => paper().aloud.page).toBe(0);
+  await soon(() => relay.sockets.at(-1)?.readyState).toBe(3);
+  await soon(() => paper().pays).toBe(false);
+  await turn(3);
+  await runtime.runPromise(reader.readAloud());
+  expect(paper().line).toBe(aloudLine("AloudNoWords"));
+  await turn(4);
+  await runtime.runPromise(reader.readAloud());
+  expect(paper().line).toBe(aloudLine("AloudAboutHealth"));
+  await runtime.runPromise(files.run({ kind: "page", direction: -1 }));
+  await soon(shown).toBe(3);
+  await runtime.runPromise(files.run({ kind: "page", direction: -1 }));
+  await soon(shown).toBe(2);
+  await connect("Offline");
+  await runtime.runPromise(reader.readAloud());
+  expect(paper().line).toBe(aloudLine("AloudNoInternet"));
+  expect(relay.sockets.length).toBe(2);
 });

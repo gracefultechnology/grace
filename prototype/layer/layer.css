@@ -115,3 +115,11 @@
 #screen.gx-sheet-ask #rail>:not(#askB){opacity:.4;pointer-events:none}
 #screen.gx-sheet-ask #gwin:not(.exp){z-index:46}
 #screen.gx-sheet-ask:has(#gwin:not([hidden]):not(.exp)) #gxSheet .a-scrim{align-items:flex-start;padding-top:16px}
+
+.dock.gx-hands{flex-wrap:wrap}
+#gxAttached{order:-1;flex:1 0 100%;padding:12px;border-radius:26px;background:var(--gx-panel)}
+#gxAttached[hidden]{display:none}
+#gxAttached p{margin:10px 4px 0}
+.gx-attached-list{display:flex;flex-wrap:wrap;gap:8px}
+.gx-attached-item{display:flex;align-items:center;gap:12px;min-height:56px;max-width:100%;padding:0 16px;border:0;border-radius:20px;background:color-mix(in srgb,var(--gx-lavender) 20%,transparent);color:var(--gx-primary);font:inherit;font-size:20px;cursor:pointer}
+.gx-attached-item b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

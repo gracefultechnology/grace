@@ -286,6 +286,8 @@ const emptyLibrary: Library.Shape = {
   save: () => Effect.succeed(undefined),
   saved: () => Effect.succeed(undefined),
   contents: () => Effect.succeed(new Map()),
+  pageWords: () => Effect.die("This journey reads no page"),
+  sendingCopy: () => Effect.die("This journey sends no picture"),
   capture: () => Effect.die("This journey takes no photo"),
   keepDownload: () => Effect.die("This journey downloads nothing"),
   camera: false,

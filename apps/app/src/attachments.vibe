@@ -38,7 +38,6 @@ const accountNumber = /((?:account|acct|member|policy|customer|invoice)\s*(?:num
 const lastFour = (number: string) => "…" + number.replace(/[^a-z\d]/giu, "").slice(-4)
 
 // spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"
-/** @throws {never} */
 export function withoutLongNumbers(text: string): string {
   return text.replace(accountNumber, (_all, label: string, number: string) => label + lastFour(number)).replace(longNumber, lastFour)
 }
@@ -55,7 +54,7 @@ export effect function attachedLines({ words, pictures, held }: Outgoing, scrub:
   return lines
 }
 
-export const attachments = Layer.effect(Attachments, effect {
+export const attachments = (answered: boolean) => Layer.effect(Attachments, effect {
   const library = try Library
   const { port } = try FileStorage
   const setup = try Setup
@@ -89,6 +88,7 @@ export const attachments = Layer.effect(Attachments, effect {
       try say(line)
       return false
     }
+    if ((try workspace.get()).assistant.presentation === "Closed") return false
     try SubscriptionRef.update(state, (now) => ({ ...now, items: next }))
     return true
   }
@@ -125,7 +125,7 @@ export const attachments = Layer.effect(Attachments, effect {
   ], { concurrency: "unbounded" }), (gone) => gone ? clear : Effect.void)
 
   return {
-    state, offered: port !== undefined, camera: library.camera,
+    state, offered: answered && port !== undefined, camera: library.camera,
     seesPictures: (able) => Ref.set(sees, able),
     mayShowPictures,
     give: (file, page) => serial.withPermit(working(give(file, page))),

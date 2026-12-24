@@ -8,8 +8,10 @@ import { sentBy } from "./actors.auth.vibe";
 import { entryAt, type Event as CalendarEvent, Machine as CalendarMachine } from "../gen/app__calendarView.effect.vibe";
 import { useMachine as useCalendarMachine } from "../gen/app__calendarView.react.ts";
 import type { Event as MailEvent, MessageTarget } from "../gen/app__email.effect.vibe";
-import type { Files as LibraryFiles, SavedFile } from "../gen/app__files.effect.vibe";
+import type { Attachment, Files as LibraryFiles, SavedFile } from "../gen/app__files.effect.vibe";
 import { Library } from "./files.vibe";
+import { type Attached, Attachments } from "./attachments.vibe";
+import { PaperReading, type PaperOnScreen } from "./paperReading.vibe";
 import { GuidedRecovery } from "./guidedRecovery.vibe";
 import { useMachine as useMailMachine } from "../gen/app__email.react.ts";
 import type { Event as ProposalEvent, Machine as Proposal } from "../gen/app__proposal.effect.vibe";
@@ -67,7 +69,7 @@ import type { EntryDetails } from "../gen/app__calendar.ts";
 import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarSays, homeCalendarSignIn, homeCalendarStatus, type HomeCalendarStatus, type ManagedCalendar, plannedStatus, shownReminders, sleepLine, tabletKey, upcoming } from "../gen/app__calendars.ts";
 import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeSignIn, homeStatus, type ManagedInbox, managedHomeEmails, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
 
-export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | SetupOnboarding | SavedDetailsService | Handoffs | AccountActions | ManagedReads | FileLibrary | SpeechActions | LocalPii | Updates | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | PageCues | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices | CarePlatform | HomeShortcuts | ShortcutsMachine, never>;
+export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | SetupOnboarding | SavedDetailsService | Handoffs | AccountActions | ManagedReads | FileLibrary | Attachments | PaperReading | SpeechActions | LocalPii | Updates | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | PageCues | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices | CarePlatform | HomeShortcuts | ShortcutsMachine, never>;
 type RuntimeEnv = Runtime extends ManagedRuntime.ManagedRuntime<infer Env, never> ? Env : never;
 
 export const RuntimeContext = createContext<Runtime | null>(null);
@@ -271,6 +273,10 @@ const managedReadsChanges = Stream.unwrap(Effect.map(ManagedReads, (reads) => re
 const managedHomeChanges = Stream.unwrap(Effect.map(ManagedReads, (reads) => reads.home));
 const autofillSetupChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => SubscriptionRef.changes(passwords.autofillSetupAvailable)));
 const savedPasswordsChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => passwords.saved));
+const attachedChanges = Stream.unwrap(Effect.map(Attachments, (service) => SubscriptionRef.changes(service.state)));
+const paperChanges = Stream.unwrap(Effect.map(PaperReading, (service) => SubscriptionRef.changes(service.state)));
+const attachedStores = new WeakMap<Runtime, ValueStore<Attached>>();
+const paperStores = new WeakMap<Runtime, ValueStore<PaperOnScreen>>();
 const replyOfferChanges = Stream.unwrap(Effect.map(ReplyControls, (controls) => controls.state));
 const graceHandChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.hand));
 const okCheckChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.okChecks));
@@ -353,6 +359,14 @@ function updatesViewStoreFor(runtime: Runtime) {
 
 function heardStoreFor(runtime: Runtime) {
   return createReadStreamStore(heardStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.heard))), heardChanges);
+}
+
+function attachedStoreFor(runtime: Runtime) {
+  return createReadStreamStore(attachedStores, runtime, () => runtime.runSync(Effect.flatMap(Attachments, (service) => SubscriptionRef.get(service.state))), attachedChanges);
+}
+
+function paperStoreFor(runtime: Runtime) {
+  return createReadStreamStore(paperStores, runtime, () => runtime.runSync(Effect.flatMap(PaperReading, (service) => SubscriptionRef.get(service.state))), paperChanges);
 }
 
 function micOpeningStoreFor(runtime: Runtime) {
@@ -1088,6 +1102,51 @@ export function useEarlierAttempts(): readonly Commitment[] {
 export function useWalkthroughPrep(): Prep {
   const store = walkthroughPrepStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function useAttached(): Attached {
+  const store = attachedStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+function makeAttachmentActions(runtime: Runtime) {
+  const service = runtime.runSync(Effect.service(Attachments));
+  return {
+    offered: service.offered,
+    camera: service.camera,
+    mayShowPictures: () => runtime.runPromise(service.mayShowPictures()),
+    give: (file: SavedFile, page: number) => runtime.runPromise(service.give(file, page)),
+    takePhoto: () => runtime.runPromise(service.takePhoto()),
+    takeBack: (item: Attachment) => void runtime.runFork(service.takeBack(item)),
+  };
+}
+
+const attachmentActions = new WeakMap<Runtime, ReturnType<typeof makeAttachmentActions>>();
+
+export function useAttachmentActions(): ReturnType<typeof makeAttachmentActions> {
+  const runtime = useRuntime();
+  const known = attachmentActions.get(runtime);
+  if (known) return known;
+  const made = makeAttachmentActions(runtime);
+  attachmentActions.set(runtime, made);
+  return made;
+}
+
+export function usePaperOnScreen(): PaperOnScreen {
+  const store = paperStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+const paperActions = new WeakMap<Runtime, { readonly readAloud: () => void; readonly stop: () => void }>();
+
+export function usePaperActions() {
+  const runtime = useRuntime();
+  const known = paperActions.get(runtime);
+  if (known) return known;
+  const service = runtime.runSync(Effect.service(PaperReading));
+  const made = { readAloud: () => void runtime.runFork(service.readAloud()), stop: () => void runtime.runFork(service.stop()) };
+  paperActions.set(runtime, made);
+  return made;
 }
 
 export function useReplyControlsSnapshot(): ReplyOffer | undefined {

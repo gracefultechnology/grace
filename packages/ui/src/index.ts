@@ -46,6 +46,7 @@ export * from "./components/FilesApp.tsx";
 export * from "./components/FilesCard.tsx";
 export * from "./components/GraceActionLine.tsx";
 export * from "./components/GraceAttachMenu.tsx";
+export * from "./components/GraceAttached.tsx";
 export * from "./components/GraceBubble.tsx";
 export * from "./components/GraceCursor.tsx";
 export * from "./components/GraceDock.tsx";

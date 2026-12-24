@@ -1,3 +1,4 @@
+// spec/app/files.md, "Story: Show Grace a photo or a paper"
 import type { ReactNode } from "react";
 import { cn } from "../lib/cn.ts";
 import { GracePill } from "./Button.tsx";
@@ -13,6 +14,8 @@ export type AttachOption = {
   id: string;
   label: string;
   icon?: ReactNode;
+  /** The modeled action this option starts, for its `data-quint`. */
+  action?: string;
 };
 
 export type GraceAttachMenuProps = Omit<MenuProps, "trigger" | "children"> & {
@@ -22,14 +25,16 @@ export type GraceAttachMenuProps = Omit<MenuProps, "trigger" | "children"> & {
   onChoose?: (id: string) => void;
   /** The pill's words. */
   label?: string;
+  /** The story the menu belongs to, for its `data-story`. */
+  story?: string;
 };
 
 /**
  * The Attach pill of Grace's answer row and its menu, opening upward (prototype `#addB`, `.addpop`).
- * @model spec/app/conversation.md
+ * @model spec/app/files.md
  * @design packages/design-system/design.md#grace
  */
-export function GraceAttachMenu({ options, onChoose, label = "Attach", side = "top", align = "start", sideOffset = 16, className, ...props }: GraceAttachMenuProps) {
+export function GraceAttachMenu({ options, onChoose, label = "Attach", story, side = "top", align = "start", sideOffset = 16, className, ...props }: GraceAttachMenuProps) {
   return (
     <Menu
       side={side}
@@ -37,7 +42,7 @@ export function GraceAttachMenu({ options, onChoose, label = "Attach", side = "t
       sideOffset={sideOffset}
       className={cn("w-[286px]", className)}
       trigger={
-        <GracePill>
+        <GracePill data-story={story}>
           {paperclip}
           {label}
         </GracePill>
@@ -45,7 +50,7 @@ export function GraceAttachMenu({ options, onChoose, label = "Attach", side = "t
       {...props}
     >
       {options.map((option) => (
-        <MenuOption key={option.id} icon={option.icon} className="min-w-[280px]" onSelect={() => onChoose?.(option.id)}>
+        <MenuOption key={option.id} icon={option.icon} data-story={story} data-quint={option.action} className="min-w-[280px]" onSelect={() => onChoose?.(option.id)}>
           {option.label}
         </MenuOption>
       ))}

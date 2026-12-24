@@ -222,6 +222,7 @@ function phrases(text: string) {
 }
 
 const spokenPart = 4000
+type PageFrame = InputFrame | { kind: "level"; volume: number } | { kind: "ended" }
 
 function pageParts(words: string) {
   const parts: string[] = []
@@ -359,22 +360,22 @@ effect function readPageAloud(native: boolean, workspace: Workspaces.Shape, word
   const parts = pageParts(words)
   const { lease, socket } = try speechConnection(native)
   const speaker = try acquireRelease(Effect.try(gracePlayback), (player) => Effect.ignore(tryPromise(() => player.close())))
-  const drained = try Queue.unbounded<{ kind: "drained" }>()
+  const drained = try Queue.unbounded<PageFrame>()
   const finished = try Deferred.make<void>()
   let part = 0
   let ready = false
   let heard = false
   const speakPart = effect () => {
     if (part < parts.length) try sendTtsPhrases(socket, part + 1, parts[part])
-    else try Effect.try(() => speaker.whenDrained(() => { Queue.offerUnsafe(drained, { kind: "drained" }) }))
+    else try Effect.try(() => speaker.whenDrained(() => { Queue.offerUnsafe(drained, { kind: "ended" }) }))
   }
-  const speaking = Stream.runForEach(Stream.mergeAll([
+  const speaking = Stream.runForEach(Stream.mergeAll<PageFrame, never, never>([
     speechEvents(socket),
     Stream.fromQueue(drained),
-    Stream.map(workspace.changes, (state) => ({ kind: "level" as const, volume: outputVolume(state.preferences.session) })),
+    Stream.map(workspace.changes, (state): PageFrame => ({ kind: "level", volume: outputVolume(state.preferences.session) })),
   ], { concurrency: "unbounded" }), effect (frame) => {
     if (frame.kind === "level") return try Effect.try(() => speaker.volume(frame.volume))
-    if (frame.kind === "drained") {
+    if (frame.kind === "ended") {
       try Deferred.succeed(finished, undefined)
       return
     }

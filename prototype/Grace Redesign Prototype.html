@@ -3035,6 +3035,14 @@ window.GraceCore={S,X,HM,APPS,AXP,PHOTO,PEOPLE,TS,D0,$,esc,axi,av,hdr,addD,sameD
 #screen.gx-sheet-ask #rail>:not(#askB){opacity:.4;pointer-events:none}
 #screen.gx-sheet-ask #gwin:not(.exp){z-index:46}
 #screen.gx-sheet-ask:has(#gwin:not([hidden]):not(.exp)) #gxSheet .a-scrim{align-items:flex-start;padding-top:16px}
+
+.dock.gx-hands{flex-wrap:wrap}
+#gxAttached{order:-1;flex:1 0 100%;padding:12px;border-radius:26px;background:var(--gx-panel)}
+#gxAttached[hidden]{display:none}
+#gxAttached p{margin:10px 4px 0}
+.gx-attached-list{display:flex;flex-wrap:wrap;gap:8px}
+.gx-attached-item{display:flex;align-items:center;gap:12px;min-height:56px;max-width:100%;padding:0 16px;border:0;border-radius:20px;background:color-mix(in srgb,var(--gx-lavender) 20%,transparent);color:var(--gx-primary);font:inherit;font-size:20px;cursor:pointer}
+.gx-attached-item b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>
 <nav id="gx-home-pages" aria-label="Home pages" data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"' data-quint="chooseHomePage"></nav>
 <script id="grace-layer">
@@ -11702,7 +11710,7 @@ LAYER.act('share-retry', () => {
   sendToFamily(sending.name);
 });
 
-LAYER.provide('familyShare', { open: openShare, family: FAMILY, graceBeside, graceEvent, pendingNotice, failNotice, refuseNotice, undoNotice, undoFailNotice, endUndo });
+LAYER.provide('familyShare', { attach: attachForGrace, open: openShare, family: FAMILY, graceBeside, graceEvent, pendingNotice, failNotice, refuseNotice, undoNotice, undoFailNotice, endUndo });
 
 const BILL_DUE = addD(D0, 1);
 const billDueWords = () => {
@@ -11949,6 +11957,49 @@ function spokenOf(doc) {
   return paperMeta.spoken ? paperMeta.spoken() : `This is ${titleOf(doc)}.`;
 }
 
+const lookStory = (quint) => ` data-story='spec/app/files.md, "Story: Look at my photos and have my papers read to me"' data-quint="${quint}"`;
+const SHOW_STORY = 'spec/app/files.md, "Story: Show Grace a photo or a paper"';
+const showStory = (quint) => ` data-story='${SHOW_STORY}' data-quint="${quint}"`;
+const MOST_ATTACHED = 4;
+const PICTURE_GOES = 'The picture goes to Grace’s cloud service just as it is, so please don’t attach one about your health.';
+let attached = [];
+
+function drawAttached() {
+  const dock = $('dock');
+  let tray = $('gxAttached');
+  if (!tray) {
+    tray = document.createElement('div');
+    tray.id = 'gxAttached';
+    dock.prepend(tray);
+  }
+  tray.hidden = attached.length === 0;
+  dock.classList.toggle('gx-hands', attached.length > 0);
+  const chips = attached.map((item, index) => `<button class="gx-attached-item" data-ax="gx-doc-unattach:${index}" aria-label="Take out ${esc(item.name)}"${showStory('detach')}>${axi(item.picture ? 'image' : 'file', 22, 2)}<b>${esc(item.name)}</b>${axi('x', 22, 2.4)}</button>`).join('');
+  const html = `<div class="gx-attached-list" role="group" aria-label="Attached for Grace">${chips}</div>${attached.some((item) => item.picture) ? `<p class="a-s" role="status">${PICTURE_GOES}</p>` : ''}`;
+  if (tray.innerHTML !== html) tray.innerHTML = html;
+}
+
+function attachForGrace(item) {
+  if (attached.some((held) => held.name === item.name)) return true;
+  if (attached.length >= MOST_ATTACHED) {
+    graceBeside('That’s four already. Take one out before you add another.');
+    return false;
+  }
+  attached = [...attached, item];
+  drawAttached();
+  return true;
+}
+
+LAYER.act('doc-unattach', (index) => {
+  attached = attached.filter((_, at) => at !== Number(index));
+  drawAttached();
+});
+
+for (const [kind, quint] of [['camera', 'leavingAs'], ['photo', 'leavingAs'], ['file', 'attach']]) {
+  const option = document.querySelector(`#addPop [data-add="${kind}"]`);
+  if (option) Object.assign(option.dataset, { story: SHOW_STORY, quint });
+}
+
 const EVERYTHING = { from: '', dates: 'all', kind: '' };
 const inThisWeek = (when) => /^(this week|today|yesterday)$/i.test(when);
 const inThisMonth = (when) => inThisWeek(when) || when.replace(/^in /, '') === new Date(D0).toLocaleDateString('en-US', { month: 'long' });
@@ -12137,14 +12188,14 @@ function gistStrip(doc) {
   const paperMeta = meta(doc);
   const reading = isReadingAloud(doc);
   const readButton = reading
-    ? `<button class="a-btn prom" data-ax="gx-doc-read" data-t="readaloud">${axi('stop', 22, 2.4)}Stop</button>`
-    : `<button class="a-btn prom" data-ax="gx-doc-read" data-t="readaloud">${axi('spk', 22, 2.2)}Read it to me</button>`;
+    ? `<button class="a-btn prom" data-ax="gx-doc-read" data-t="readaloud"${lookStory('readAloudPage')}>${axi('stop', 22, 2.4)}Stop</button>`
+    : `<button class="a-btn prom" data-ax="gx-doc-read" data-t="readaloud"${lookStory('readAloudPage')}>${axi('spk', 22, 2.2)}Read it to me</button>`;
   if (paperMeta.scan && !paperMeta.read) {
     const waiting = paperMeta.reading ? `${LAYER.ui.spinner()}<span>Grace is reading this paper…</span>` : `<span style="display:flex;color:var(--gx-muted-foreground)">${axi('wifi', 26, 2)}</span><span>Grace can read this once you’re back online.</span>`;
     return `<div class="a-row" data-t="gist" role="status" style="min-height:88px;gap:14px"><span class="a-s" style="display:flex;align-items:center;gap:14px;color:var(--gx-foreground)">${waiting}</span></div>`;
   }
   if (!gistReady(doc)) return `<div class="a-row" style="min-height:88px"><span style="flex:1"></span>${readButton}</div>`;
-  return `<div class="a-row" data-t="gist" style="min-height:96px"><div style="min-width:0;flex:1"><div class="a-ttl">${esc(paperMeta.gist())}</div><div class="a-sub" style="display:flex;align-items:center;gap:8px"><span style="display:flex;color:var(--gx-lavender)">${axi('sparkle', 20, 2)}</span>Grace’s summary</div></div>${readButton}</div>`;
+  return `<div class="a-row" data-t="gist"${lookStory('showsGist')} style="min-height:96px"><div style="min-width:0;flex:1"><div class="a-ttl">${esc(paperMeta.gist())}</div><div class="a-sub" style="display:flex;align-items:center;gap:8px"><span style="display:flex;color:var(--gx-lavender)">${axi('sparkle', 20, 2)}</span>Grace’s summary</div></div>${readButton}</div>`;
 }
 
 function pager(doc, pages) {
@@ -12158,7 +12209,7 @@ function viewerView(doc) {
   const pages = pagesOf(doc);
   const at = Math.min(state.page, pages.length - 1);
   const bill = paperMeta.bill ? LAYER.need('chaseBill').row('Documents') : '';
-  const offer = `<div class="a-row" role="button" tabindex="0" data-ax="gx-doc-ask" data-t="askgrace" style="min-height:80px;margin-top:18px;cursor:pointer"><span style="display:flex;color:var(--gx-lavender)">${axi('sparkle', 28, 2)}</span><span class="a-b">Not sure what this says? Ask Grace</span><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`;
+  const offer = `<div class="a-row" role="button" tabindex="0" data-ax="gx-doc-ask" data-t="askgrace"${showStory('attach')} style="min-height:80px;margin-top:18px;cursor:pointer"><span style="display:flex;color:var(--gx-lavender)">${axi('sparkle', 28, 2)}</span><span class="a-b">Not sure what this says? Ask Grace</span><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`;
   const print = paperMeta.print ? `<button class="a-btn" data-ax="gx-doc-print" data-t="doc-print">${axi('fwd', 22, 2.2)}Ask Susan to print it</button>` : '';
   const actions = `<div class="a-btns" style="gap:16px;margin-top:18px">${print}<button class="a-btn" data-ax="gx-doc-share" data-t="doc-share">${axi('fwd', 22, 2.2)}Share</button><button class="a-btn warn" data-ax="gx-doc-delete" data-t="doc-delete">${axi('trash', 22, 2.2)}Delete</button></div>`;
   return `${gistStrip(doc)}${bill}<div style="background:var(--gx-panel);border-radius:26px;padding:28px 28px 20px;margin-top:18px"><div style="display:flex;justify-content:center;margin-bottom:18px">${sizeButtons(state.size, 'gx-doc-size')}</div><div style="overflow:auto"><div class="a-pdf" data-t="page" aria-label="Page ${at + 1} of ${pages.length}" style="width:100%;zoom:${state.size / 100}">${pages[at]}</div></div>${pages.length > 1 ? pager(doc, pages) : ''}</div>${offer}${actions}`;
@@ -12285,7 +12336,7 @@ LAYER.act('doc-read', () => {
 });
 LAYER.act('doc-ask', () => {
   const doc = docByName(state.open);
-  if (!doc) return;
+  if (!doc || !attachForGrace({ name: titleOf(doc) })) return;
   graceEvent(`Margaret tapped “Not sure what this says? Ask Grace.” on “${titleOf(doc)}”. The page says: “${spokenOf(doc)}” Explain the paper in two short sentences from what the page says, and say what, if anything, she needs to do.`, 'I need the internet to talk this paper through with you. You can tap Read it to me, and I’ll read it out.', spokenOf(doc));
 });
 
@@ -12534,6 +12585,7 @@ function choosePaper(doc) {
   state.picker = null;
   S.view = picker.returnTo;
   X._key = null;
+  if (!attachForGrace({ name: titleOf(doc) })) return;
   graceEvent(`Margaret chose the paper “${titleOf(doc)}” from Documents to show you. The page says: “${spokenOf(doc)}” Tell her in one sentence what it is, then ask what she would like to do with it.`, `You chose ${titleOf(doc)}. I need the internet to look at it with you.`, `${spokenOf(doc)} What would you like to do with it?`);
 }
 
@@ -12567,6 +12619,8 @@ LAYER.hook('axRender', (original) => () => {
     endUndo('gx-doc-undo');
   }
   lastView = S.view;
+  if (!S.open) attached = [];
+  drawAttached();
   original();
 });
 
@@ -15448,6 +15502,7 @@ function choosePhoto(index) {
   if (!photo) return;
   const sender = senderOf(photo);
   const picture = PICTURES[photo.k] || 'your photo';
+  if (!share().attach({ name: photo.k, picture: true })) return;
   share().graceEvent(`Margaret chose a photo from Photos to show you: ${photo.k} (${picture}), ${photo.when}${sender ? `, from ${sender}` : ', one of her own'}. Say in one sentence which photo it is, then ask what she would like to do with it.`, 'You chose a photo. I need the internet to look at it with you.', `That’s ${picture}${sender ? `, from ${sender}` : ''}. What would you like to do with it?`);
 }
 

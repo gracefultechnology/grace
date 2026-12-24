@@ -414,7 +414,10 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     }
     // spec/app/files.md, "Only what she attached and can still see in Grace's window is sent, and removing it takes it out"
     const given = try attachments.outgoing(words !== undefined)
-    const givenLines = try attachedLines(given, effect (value) => redactLocal(try Effect.orDie(Effect.try(() => withhold({ text: try pii.redactKnownSecrets(value), passwords: [] })))))
+    const givenLines = try attachedLines(given, effect (value) => {
+      const kept = try pii.redactKnownSecrets(value)
+      return redactLocal(try Effect.orDie(Effect.try(() => withhold({ text: kept, passwords: [] }))))
+    })
     const safePage = page === undefined ? undefined : redactLocal(try pii.redactKnownSecrets(page))
     const safeHelp = help === undefined ? undefined : redactLocal(try pii.redactKnownSecrets(help))
     const prompt = safeWords !== undefined ? `${personSays} ${JSON.stringify([...redactedEarlier, safeWords].join("\n"))}` : safePage !== undefined ? `${safePage}\n${hostStarted}` : `${safeHelp}\n${helpAsked}`

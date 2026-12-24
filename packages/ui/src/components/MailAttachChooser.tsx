@@ -16,6 +16,8 @@ export type MailAttachChooserProps = Omit<DialogProps, "children"> & {
   failed?: boolean;
   /** The last chosen one couldn't be added to the email. */
   refused?: boolean;
+  /** What stands there when nothing can be chosen; by default, that nothing from this email is saved. */
+  none?: string;
   /** Called with the chosen one's id. */
   onChoose?: (id: string) => void;
   /** Called by Try again after a failure. */
@@ -42,7 +44,7 @@ const words = {
  * @model spec/app/email.md
  * @design packages/design-system/design.md#windows
  */
-export function MailAttachChooser({ source, items, failed, refused, onChoose, onRetry, onCancel, className, ...props }: MailAttachChooserProps) {
+export function MailAttachChooser({ source, items, failed, refused, none, onChoose, onRetry, onCancel, className, ...props }: MailAttachChooserProps) {
   const l = words[source];
   return (
     <Dialog {...props}>
@@ -52,7 +54,7 @@ export function MailAttachChooser({ source, items, failed, refused, onChoose, on
         <div className="mt-3.5">
           {failed ? <RetryNotice onRetry={onRetry}>{l.failed}</RetryNotice>
             : items === undefined ? <PageText role="status">{l.opening}</PageText>
-            : items.length === 0 ? <PageText tone="secondary">{l.none}</PageText>
+            : items.length === 0 ? <PageText tone="secondary">{none ?? l.none}</PageText>
             : (
               <div className="grid max-h-[60vh] grid-cols-3 gap-3 overflow-y-auto">
                 {items.map((item) => <FileTile key={item.id} src={item.src} label={item.label} className="w-full" onClick={() => onChoose?.(item.id)} />)}
