@@ -77,7 +77,7 @@ pure def canPreview(p: Preferences, settings: DisplayPreferences, by: Preference
 pure def preview(p: Preferences, settings: DisplayPreferences, by: PreferenceActor): Preferences =
   { ...p, previous: p.session, canUndo: true, session: settings, revision: p.revision + 1 }
 pure def stepOnlyPreviewChangesSession(before: Preferences, via: str, after: Preferences): bool =
-  (via != "preview" and via != "undo" and via != "restart") implies after.session == before.session
+  (via != "preview" and via != "undo" and via != "restart" and via != "readStored") implies after.session == before.session
 ```
 
 ### Saving or retrying requests the current choice as one versioned snapshot
@@ -104,7 +104,8 @@ pure def save(p: Preferences, by: PreferenceActor): Preferences =
 ### Only the current storage acknowledgement confirms persistence
 
 Acknowledging a pending snapshot changes the durable options, never the
-possibly newer session preview. A failed save keeps the session's choice,
+possibly newer session preview. Reading back what the store holds is the only
+other thing that changes them. A failed save keeps the session's choice,
 exposes Retry and preserves the previous durable options; Grace also tries a
 failed save again each minute, wherever the choice was made. Callbacks from
 superseded writes or a previous session are refused.
@@ -119,7 +120,7 @@ pure def canSaveFailed(p: Preferences, saveToken: int, by: PreferenceActor): boo
 pure def saveFailed(p: Preferences, saveToken: int, by: PreferenceActor): Preferences =
   { ...p, saving: SaveFailed }
 pure def stepOnlyAcknowledgementChangesDurable(before: Preferences, via: str, after: Preferences): bool =
-  via != "saved" implies after.durable == before.durable
+  (via != "saved" and via != "readStored") implies after.durable == before.durable
 ```
 
 ### Restart restores confirmed preferences and invalidates pending acknowledgements
@@ -141,6 +142,43 @@ pure def alwaysSettingsAreValid(p: Preferences): bool =
   validSettings(p.session) and validSettings(p.durable) and validSettings(p.snapshot) and validSettings(p.previous)
 pure def lawSpeechRatesAreBounded(settings: DisplayPreferences): bool =
   speechRatePercent(settings) >= 80 and speechRatePercent(settings) <= 115
+```
+
+### Settings that could not be read are never replaced
+
+If the tablet cannot read the saved settings when it starts, Grace uses her
+starting settings for now and writes nothing over the saved ones. She tries to
+read them again each minute and before every save. Once they are read they come
+back, with only what the person changed meanwhile on top, and that is saved.
+Undo then still takes back only the last change. Muting keeps the saved volume;
+unmuting or choosing a volume brings the level the person hears. A saved
+record that is damaged and holds no settings counts as nothing saved.
+
+```quint
+pure def withChanges(stored: DisplayPreferences, start: DisplayPreferences, now: DisplayPreferences): DisplayPreferences =
+  val newLevel = now.volume != start.volume
+  val newMute = now.muted != start.muted
+  {
+    voiceOutput: if (now.voiceOutput != start.voiceOutput) now.voiceOutput else stored.voiceOutput,
+    pace: if (now.pace != start.pace) now.pace else stored.pace,
+    textSize: if (now.textSize != start.textSize) now.textSize else stored.textSize,
+    volume: if (newLevel or (newMute and not(now.muted))) now.volume else stored.volume,
+    muted: if (newLevel or newMute) now.muted else stored.muted,
+    brightness: if (now.brightness != start.brightness) now.brightness else stored.brightness,
+    nightDimming: if (now.nightDimming != start.nightDimming) now.nightDimming else stored.nightDimming,
+    wakeEnabled: if (now.wakeEnabled != start.wakeEnabled) now.wakeEnabled else stored.wakeEnabled,
+    localPiiRedaction: if (now.localPiiRedaction != start.localPiiRedaction) now.localPiiRedaction else stored.localPiiRedaction
+  }
+pure def canReadStored(p: Preferences, settings: DisplayPreferences, by: PreferenceActor): bool =
+  by == PreferenceStore and validSettings(settings) and settings != p.durable
+pure def readStored(p: Preferences, settings: DisplayPreferences, by: PreferenceActor): Preferences =
+  { ...p, durable: settings, snapshot: settings, saving: NoSave, revision: p.revision + 1,
+    session: withChanges(settings, p.durable, p.session), previous: withChanges(settings, p.durable, p.previous) }
+pure def lawReadingKeepsStoredSettingsUnderHerChanges(p: Preferences, settings: DisplayPreferences): bool =
+  val after = readStored(p, settings, PreferenceStore)
+  after.durable == settings and (p.session == p.durable implies after.session == settings) and
+    after.session.textSize == (if (p.session.textSize != p.durable.textSize) p.session.textSize else settings.textSize) and
+    after.session.brightness == (if (p.session.brightness != p.durable.brightness) p.session.brightness else settings.brightness)
 ```
 
 ### Undo restores the last setting choice without changing the microphone
