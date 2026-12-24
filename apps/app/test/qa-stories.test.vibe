@@ -903,6 +903,8 @@ describe("Grace story-driven QA coverage", () => {
       try desk.send({ type: "openGrace" }, sentBy("Person"))
       const { device, browser } = try desk.get()
       try desk.send({ type: "askAboutPage", pageQuestion: { deviceVersion: device.contextVersion, browserRevision: browser.revision } }, sentBy("Person"))
+      try guide.begin({ kind: "WebWalkthrough", goal: "Help me with this page", owner: "person" })
+      try guide.observe()
       try guide.begin({ kind: "PayBill", goal: "Pay my water bill", owner: "person" })
       try guide.observe()
       const review = buildWalkthroughReview({ workspace: try desk.get(), summaryPage: try guide.currentSummary(), owner: "person", target: "e-pay", summary: "Pay Now" })
@@ -1576,6 +1578,33 @@ describe("Grace story-driven QA coverage", () => {
     }
   })
 
+  // spec/app/commitment.md, "Leaving the review through Edit before any submit tap returns the commitment to a draft"
+  it.live("An order she tapped herself is kept, and not prepared again, while the website waits for her code over the same page", () => effect {
+    const cardCode = stubField("e-cvv", "Security code", { sensitive: "payment-card" })
+    const kept = { checked: false, again: false, stage: "Guarded", result: "Unknown" }
+    for (const { text, expected } of [
+      { text: "Your order\nTotal $84.20\nWe sent a code to your phone.", expected: kept },
+      { text: "Your order\nTotal $84.20\nApprove it in your bank app.", expected: kept },
+      { text: "Your order\nTotal $84.20\nSecurity code\nCheck the card details.", expected: { checked: true, again: true, stage: "Draft", result: "NotSubmitted" } },
+    ]) {
+      provide Layer.fresh(KeyValueStore.layerMemory) {
+        const { url, shown, website } = try storedShopOrder()
+        shown.elements = [cardCode, placeOrder]
+        provide website {
+          const { desk, guide, staged } = try stageShopOrder(url, "person")
+          shown.text = text
+          const checked = try guide.checkCommitmentOutcome()
+          const { stage, result } = (try desk.get()).commitment
+          const again = try stageOrder(guide, url, "person", "order-1")
+          try Effect.try(() => {
+            assert.isTrue(staged, text)
+            assert.deepStrictEqual({ checked, again, stage, result }, expected, text)
+          })
+        }
+      }
+    }
+  })
+
   // spec/app/workspace.md, "Her tap is seen when the reviewed page gives way after Grace pointed"
   it.effect("After her tap Grace looks for the result by herself, stops when the page never answers, and offers no second payment", () => effect {
     const url = "https://shop.example/checkout"
@@ -2202,10 +2231,12 @@ describe("Grace story-driven QA coverage", () => {
     ]
     const help = [
       "Any payment scheduled for a weekend or holiday posts the next business day", "A payment scheduled on a holiday posts the next day",
+      "A payment scheduled for Saturday or Sunday posts on Monday", "Any payment scheduled for Saturday posts the next business day", "Payments are not taken. No payment is scheduled for Friday",
       "Our payment system is scheduled for maintenance on December 23", "No payment is scheduled for December 23", "There is no pending payment of $84.12",
     ]
     const set = [
       "Payment of $84.20 scheduled for December 23", "Payment of $84.20 is scheduled for Friday", "Your payment is scheduled for 12/23", "Your payment is scheduled for tomorrow",
+      "Payment scheduled for: December 23", "Your payment is scheduled for Friday", "Your payment is scheduled for Friday.",
       "Payment no. 4481 of $84.12 is scheduled for December 23", "Confirmation No. 4481: payment of $84.12 is scheduled for December 23", "Confirmation no. RP-20419. Payment pending on December 23",
     ]
     assert.deepStrictEqual(help.filter((text) => reading(text)), [])
@@ -2436,19 +2467,36 @@ describe("Grace story-driven QA coverage", () => {
     const unknown = { recorded: false, stage: "Checking", result: "Unknown" }
     const paid = { recorded: true, stage: "Resolved", result: "Completed" }
     const code = stubField("e-code", "Code", { sensitive: "one-time-code", hasInput: false })
+    const notSent = { recorded: true, stage: "Draft", result: "NotSubmitted" }
+    const cardNumber = stubField("e-card", "Card number", { sensitive: "payment-card" })
+    const cardCode = stubField("e-cvv", "Security code", { sensitive: "payment-card" })
+    const payNow = stubField("e-again", "Pay now", { tag: "button", type: "submit", role: "button", consequence: "commit", actionTier: "commit" })
     const password = stubField("e-new", "Choose a password", { type: "password", sensitive: "password" })
     const pages = [
       { text: "Payment received.", elements: [code], expected: unknown },
       { text: "Payment received.", elements: [password], expected: paid },
       { text: "We sent a message to your phone.", elements: [], expected: unknown },
+      { text: "Card details\nCard number\nSecurity code", elements: [cardNumber, cardCode, payNow], expected: notSent },
+      { text: "Card details\nCard number\nSecurity code", elements: [cardNumber, { ...cardCode, sensitive: null }, payNow], expected: notSent },
+      { text: "Card number\nSecurity code\nWe sent a code to your phone.", elements: [cardNumber, cardCode, payNow], expected: unknown },
+      { text: "Card number\nWe need to check it is you.", elements: [cardNumber, code, payNow], expected: unknown },
       { text: "Your payment has been sent.", elements: [], expected: paid },
+      { text: "Your payment to City Water was sent.", elements: [], expected: paid },
+      { text: "Your payment of $84.20 to City Water has been sent.", elements: [], expected: paid },
+      { text: "Your transfer to John was sent.", elements: [], expected: paid },
+      { text: "Su pago a City Water fue enviado.", elements: [], expected: paid },
+      { text: "The code for your payment to City Water was sent to your phone.", elements: [], expected: unknown },
+      { text: "Your request for approval was sent to your phone.", elements: [], expected: unknown },
+      { text: "To finish your payment we need the code that was sent.", elements: [], expected: unknown },
+      { text: "Your payment to City Water has not been sent.", elements: [], expected: unknown },
+      { text: "Your payment to City Water will be sent on Friday.", elements: [], expected: unknown },
     ]
     for (const { text, elements, expected } of pages) {
       provide Layer.fresh(KeyValueStore.layerMemory) {
         const { url, shown, website } = try storedShopOrder()
         provide website {
           const { desk, guide } = try tappedPlaceOrder(url, () => {
-            Object.assign(shown, { url: `${url}/result`, documentId: "doc-2", text: `${text}\nTransaction ID: RP-20419`, elements })
+            Object.assign(shown, { url: `${url}/result`, documentId: "doc-2", text: expected === notSent ? text : `${text}\nTransaction ID: RP-20419`, elements })
           })
           const recorded = try guide.checkCommitmentOutcome()
           const { commitment } = try desk.get()

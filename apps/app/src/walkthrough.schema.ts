@@ -73,6 +73,7 @@ export interface RedactedPageSummary {
   readonly hasPrivateInputs: boolean
   readonly hasAuthInputs: boolean
   readonly asksForCode: boolean
+  readonly cardCodeLabels: readonly string[]
   readonly hasUnfilledRequiredPrivateInputs: boolean
   readonly hasSavedPaymentMethod: boolean
 }
@@ -715,6 +716,15 @@ const takesCode = (item: PageElement) => item.tag === "input" &&
   (item.sensitive === "one-time-code" || item.sensitive === "otp" || item.sensitive === "verification-code" ||
     /\b(?:one[- ]time|verification|sign[- ]in|security) code\b/iu.test(item.label ?? ""))
 
+const isCardNumber = (item: PageElement) => item.tag === "input" && /\bcard\s*(?:number|no\b|#)/iu.test(item.label ?? "")
+
+// spec/app/billKind.md, "A page proves a payment only by saying so beside a number read from it, and a possible failure is not a failure"
+const isCardCode = (item: PageElement, elements: readonly PageElement[]) => takesCode(item) &&
+  item.sensitive !== "one-time-code" && item.sensitive !== "otp" && item.sensitive !== "verification-code" &&
+  (item.sensitive === "payment-card" || /cvv|cvc|csc/iu.test(`${item.fieldName ?? ""} ${item.label ?? ""}`) ||
+    (/\b(?:security|verification) code\b/iu.test(item.label ?? "") &&
+      elements.some((other) => isCardNumber(other) && frameScopeKey(other) === frameScopeKey(item) && formScopeKey(other) === formScopeKey(item))))
+
 // spec/app/browserControls.md, "Story: Find a sign-in code"
 /** @throws {never} */
 export function websiteCodeHelp(seen: LinkObservation, mailbox: boolean) {
@@ -897,7 +907,8 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
     hasPrivateInputs,
     hasAuthInputs,
     asksForCode: result.structuredRegions?.forms?.some((form) => form.hasOtp === true) === true ||
-      result.elements.some((item) => item.disabled !== true && takesCode(item)),
+      result.elements.some((item) => item.disabled !== true && takesCode(item) && !isCardCode(item, result.elements)),
+    cardCodeLabels: result.elements.filter((item) => isCardCode(item, result.elements)).map((item) => (item.label ?? "").replace(/[\s:*.]+$/u, "").trim().toLowerCase()),
     hasUnfilledRequiredPrivateInputs,
     hasSavedPaymentMethod,
   }
