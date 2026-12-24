@@ -851,7 +851,6 @@ test("Susan's OK for a bill covers only the amount she saw", async () => {
       await site.locator('[data-act="continue"]').click();
       await site.locator('[data-act="submit"]').waitFor();
     };
-    await onSusansPhone(page, "cp-new-payee");
     await page.evaluate(() => {
       const { S, render } = (window as unknown as PrototypeWindow).GraceCore;
       Object.assign(S, { view: "browser", page: "pay", browserClosed: false });
@@ -870,6 +869,30 @@ test("Susan's OK for a bill covers only the amount she saw", async () => {
     await site.locator('[data-act="edit"]').click();
     await reviewed("minimum");
     await expect.poll(approval).toBe("asked Chase bill · $35.00 · new payee");
+    await onSusansPhone(page, "cp-tab", "people");
+    await onSusansPhone(page, "cp-page", "limits");
+    await susansPhone(page).getByText("Grace always asks you before paying someone new.").waitFor();
+  });
+}, 120_000);
+
+// spec/app/files.md, "Story: Save, share and remove the chosen file"
+test("Sharing a photo or a paper offers email and no family phone", async () => {
+  await inPrototype(morning, async (page) => {
+    const app = page.locator("#apg");
+    const onlyEmail = async () => {
+      await page.getByText("Grace can’t send photos or papers to a family phone yet.").waitFor();
+      await page.getByRole("button", { name: "Email it to someone else" }).waitFor();
+      expect(await page.locator('[data-t^="share-"]').count()).toBe(0);
+      await page.locator('[data-ax="gx-share-cancel"]').click();
+    };
+    await openApp(page, "photos");
+    await app.getByRole("button", { name: /^Photo from Susan/ }).first().click();
+    await page.locator('[data-t="photo-share"]').click();
+    await onlyEmail();
+    await openApp(page, "documents");
+    await onSusansPhone(page, "doc-open", "0");
+    await page.locator('[data-t="doc-share"]').click();
+    await onlyEmail();
   });
 }, 120_000);
 

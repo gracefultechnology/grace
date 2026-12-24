@@ -1317,7 +1317,8 @@ function limitsPage() {
   const steppers = limitKindsOn().map(([kind, label]) => row({ title: label, side: stepper(label, money(phone.limits[kind]), `cp-limit:${kind}`, { disabled: every }) })).join('');
   return `${backButton(her(), 'cp-page:mom')}<h1 class="gx-cp-title">Ask me before ${esc(her())} spends more than</h1>${every ? '<p class="gx-cp-note">You OK every purchase</p>' : limitKindsOn().length ? '' : `<p class="gx-cp-note">${esc(`Set up Rides, Delivery or Services for ${her()} first.`)}</p>`}
 <section class="gx-cp-section${every ? ' gx-cp-dim' : ''}">${steppers}</section>
-${section('', row({ lead: tile('shield'), title: 'Ask me every time', side: toggle(phone.limits.everyTime, 'cp-every-time', 'Ask me every time') }) + (LAYER.need('chaseCoSign') ? row({ lead: tile('file'), title: `Ask me before ${her()} pays a new payee`, side: toggle(LAYER.need('chaseCoSign').askFirst(), 'cp-new-payee', `Ask me before ${her()} pays a new payee`) }) : ''))}`;
+${section('', row({ lead: tile('shield'), title: 'Ask me every time', side: toggle(phone.limits.everyTime, 'cp-every-time', 'Ask me every time') }))}
+<p class="gx-cp-note">Grace always asks you before paying someone new.</p>`;
 }
 
 function peopleTab() {
@@ -2634,10 +2635,6 @@ LAYER.act('cp-limit', (rest) => {
   const [kind, step] = rest.split(':');
   if (phone.limits.everyTime) return;
   phone.limits[kind] = Math.max(10, phone.limits[kind] + 10 * Number(step));
-});
-LAYER.act('cp-new-payee', () => {
-  const chase = LAYER.need('chaseCoSign');
-  if (chase) chase.setAskFirst(!chase.askFirst());
 });
 LAYER.act('cp-every-time', () => {
   phone.limits.everyTime = !phone.limits.everyTime;

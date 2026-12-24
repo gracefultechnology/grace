@@ -286,7 +286,6 @@ LAYER.act('photo-share', () => {
   const photo = photos()[index];
   share().open({
     title: 'Share this photo',
-    what: 'a photo',
     email: () => {
       X.files.view = null;
       S.view = 'email';
