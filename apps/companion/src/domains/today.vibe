@@ -68,7 +68,7 @@ function dayOnTablet(atMs: number, timeZone: string | undefined): string {
   return at === undefined ? formatDateIso(new Date(atMs)) : DateTime.formatIsoDate(at)
 }
 
-function minuteOnTablet(atMs: number, timeZone: string | undefined): number | undefined {
+export function minuteOnTablet(atMs: number, timeZone: string | undefined): number | undefined {
   const at = onTablet(atMs, timeZone)
   if (at === undefined) return undefined
   const parts = DateTime.toParts(at)

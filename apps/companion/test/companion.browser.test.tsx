@@ -860,14 +860,18 @@ it("Default-OFF videoCallingEnabled hides all video calling and screen control U
   await expect.element(page.getByRole("switch", { name: "Can control screen" })).not.toBeInTheDocument();
 });
 
-// spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"
+// spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"
 it("Tell family is offered only while an alert can reach a phone, and one already on can be turned off", async () => {
   let revision = 1;
   let familyAlerts: EnclaveRemindersSnapshot["familyAlerts"] = "AlertsNotOpen";
   const runtime = await mountCompanion({
     bridge: permissiveNativeBridge(),
     session: connectedAs("PrimaryCaregiver"),
-    enclaveLayer: makeCompanionTestEnclave({ seniorName: "Margaret", reminders: () => ({ ...herDay(revision, [MORNING_WALK]), familyAlerts }) }),
+    enclaveLayer: makeCompanionTestEnclave({ seniorName: "Margaret", reminders: () => ({
+      ...herDay(revision, [{ ...MORNING_WALK, outcomeDate: "2026-12-07", snoozes: 1, snoozedUntilIso: "2026-12-07T14:20:00Z" }]),
+      tabletZone: "Pacific/Honolulu",
+      familyAlerts,
+    }) }),
   });
   const refresh = () => {
     revision += 1;
@@ -876,6 +880,7 @@ it("Tell family is offered only while an alert can reach a phone, and one alread
   await refresh();
   await page.getByRole("button", { name: /^Calendar/ }).click();
   const tell = page.getByRole("checkbox", { name: "Tell family if missed" });
+  await expect.element(page.getByText(/· Until 4:20 AM/)).toBeVisible();
   await expect.element(page.getByText(/Can’t tell family right now/)).toBeVisible();
   await page.getByRole("button", { name: "Add reminder" }).click();
   await expect.element(tell).toBeDisabled();
