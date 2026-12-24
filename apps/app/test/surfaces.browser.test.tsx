@@ -743,13 +743,17 @@ it("Photos and Documents never claim an unreceived share, keep what she opened a
   const letter = { id: "66666666-6666-4666-8666-666666666666", kind: "pdf" as const, name: "Clinic letter.pdf", savedAt: 30, pages: 1, from: "Clinic" };
   const emailed = { id: "77777777-7777-4777-8777-777777777777", kind: "photo" as const, name: "Garden.jpg", savedAt: 20, pages: 0, from: "Joanne Smith" };
   const shared = { id: "88888888-8888-4888-8888-888888888888", kind: "photo" as const, name: "Birthday.jpg", savedAt: 10, pages: 0, source: {
-    id: "88888888-8888-4888-8888-888888888888", kind: "Photo" as const, name: "Birthday.jpg", origin: "companion", account: "ann",
+    id: "88888888-8888-4888-8888-888888888888", kind: "Photo" as const, name: "Birthday.jpg", origin: "companion", account: "member-2",
     container: "share", sourceRef: "share-birthday", contentRef: "blob-birthday", group: "", savedAt: 10, pages: 0,
+  } };
+  const recipe = { id: "55555555-5555-4555-8555-555555555555", kind: "pdf" as const, name: "Soup recipe.pdf", savedAt: 5, pages: 1, source: {
+    id: "55555555-5555-4555-8555-555555555555", kind: "Pdf" as const, name: "Soup recipe.pdf", origin: "companion", account: "member-2",
+    container: "share", sourceRef: "share-recipe", contentRef: "blob-recipe", group: "", savedAt: 5, pages: 1,
   } };
   const lake = { id: "mail-lake", kind: "Photo" as const, name: "Lake.jpg", origin: "google", account: "margaret@grace.test",
     container: "message-lake", sourceRef: "part-lake", contentRef: "blob-lake", group: "", savedAt: 40, pages: 0 };
   const savedLake = { id: "99999999-9999-4999-8999-999999999999", kind: "photo" as const, name: lake.name, savedAt: 40, pages: 0, source: lake, version: "1", from: "Ruth", subject: "The lake" };
-  let entries: (typeof letter | typeof emailed | typeof shared | typeof savedLake)[] = [letter, emailed, shared];
+  let entries: (typeof letter | typeof emailed | typeof shared | typeof recipe | typeof savedLake)[] = [letter, emailed, shared];
   const unused = () => Promise.reject(new Error("unused"));
   const enclave = fakeEnclave();
   const circle = testCircleFixture();
@@ -760,10 +764,10 @@ it("Photos and Documents never claim an unreceived share, keep what she opened a
         videoCallingEnabled: true,
         circle: {
           ...circle,
-          knownIds: [...circle.knownIds, "ann"],
-          roles: { ...circle.roles, ann: "FamilyMember" },
-          statuses: { ...circle.statuses, ann: "ActiveMember" },
-          people: { ...circle.people, ann: { name: "Ann", photo: { tag: "NoPhoto" }, hasCompanion: true, canViewScreen: false, canControlScreen: false, callsHer: "" } },
+          knownIds: [...circle.knownIds, "member-2"],
+          roles: { ...circle.roles, "member-2": "FamilyMember" },
+          statuses: { ...circle.statuses, "member-2": "ActiveMember" },
+          people: { ...circle.people, "member-2": { name: "Ann", photo: { tag: "NoPhoto" }, hasCompanion: true, canViewScreen: false, canControlScreen: false, callsHer: "" } },
         },
       }),
       files: {
@@ -855,6 +859,21 @@ it("Photos and Documents never claim an unreceived share, keep what she opened a
   await press("Delete photo");
   await expect.element(page.getByText("Photo deleted.")).toBeVisible();
   await expect.poll(isSaved).toBe(false);
+
+  // spec/app/files.md, "Story: Find and open something I saved"
+  await act(() => userEvent.fill(page.getByRole("textbox", { name: "Find a file" }), "photo"));
+  await press("Find");
+  await expect.element(page.getByRole("button", { name: "Birthday.jpg · From Ann", exact: true })).toBeVisible();
+  await press("Sent by: From anyone");
+  await act(() => userEvent.click(page.getByRole("menuitemradio", { name: "From Ann", exact: true })));
+  await expect.element(page.getByRole("button", { name: "Sent by: From Ann", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Birthday.jpg", exact: true })).toBeVisible();
+  expect(page.getByRole("button", { name: "Garden.jpg", exact: true }).query()).toBeNull();
+  entries = [...entries, recipe];
+  await second.visit("Home");
+  await second.visit("Documents");
+  await expect.element(page.getByText(/^From Ann · Saved in /)).toBeVisible();
+  expect(page.getByText(/member-2/).query()).toBeNull();
 });
 
 // spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Story: Check delivery status"
