@@ -407,6 +407,8 @@ it("pollCallingWhileActive polls enclave.fetchCalling while Ringing/Live, mirror
   await expect.poll(() => fetchCount).toBeGreaterThanOrEqual(beforeAnotherRings + 3);
   expect((await runtime.runPromise(Effect.flatMap(CallingMachine, (m) => m.get()))).phase).toBe("NoCall");
 
+  await page.getByRole("button", { name: /^Calendar/ }).click();
+  await page.getByRole("button", { name: /^People/ }).click();
   remoteSnapshot = ringing("member-7");
   await expect.element(page.getByRole("button", { name: "Answer" })).toBeVisible();
   await page.getByRole("button", { name: "Decline" }).click();
