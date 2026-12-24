@@ -307,8 +307,10 @@ it.each([
   await send({ type: "interact", input: { tag: "Respond", token: conversation().generation, text: ask, isQuestion: true, answers: chips, audible: false } }, "Host");
   relay.turns = spokenTurn(cry);
   await soon(() => { speak(1); return said().slice(2); }).toEqual([cry, expect.stringMatching(/use your phone now\. I'm letting Susan know\./)]);
-  const { circle } = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
-  expect([alertOf(circle, "HelpAsked").tag, asks.length]).toEqual(["AlertSent", 1]);
+  await expect.poll(async () => {
+    const { circle } = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+    return [alertOf(circle, "HelpAsked").tag, asks.length];
+  }).toEqual(["AlertSent", 1]);
 });
 
 // spec/app/conversation.md, "Unusable speech gets one repeat request and then stops listening"

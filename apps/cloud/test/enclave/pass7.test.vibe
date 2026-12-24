@@ -926,6 +926,7 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
 
       // spec/companion/notifications.md, "Each source has one push kind, and only a problem at home, her ask and her missed call come through in quiet hours"
       refusal = "None"
+      try TestClock.setTime(Date.parse("2024-12-22T14:30:00Z"))
       try expectDeep((try register("acc_p7_family", "family-phone")).status, 200)
       try expectDeep((try register("acc_p7_helper", "helper-phone")).status, 200)
       try expectDeep((try register(primary, "primary-voip", "apns_voip")).status, 200)

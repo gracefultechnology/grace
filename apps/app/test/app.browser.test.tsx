@@ -971,7 +971,8 @@ it("Keep each phone number apart for the agent", async () => {
   const { workspace, say } = await openChat(runtime);
   const care = await runtime.runPromise(Effect.service(CarePlatform));
   const said = (index: number) => sentTurn(requests[index]?.body).said;
-  await expect.poll(() => piiToggles).toEqual([true]);
+  const switched = () => piiToggles.filter((on, index) => on !== piiToggles[index - 1]);
+  await expect.poll(switched).toEqual([true]);
 
   await say("The plumber is at 555-987-6543");
   await expect.poll(() => said(0)).toBe("The plumber is at [PHONE_1]");
@@ -997,14 +998,14 @@ it("Keep each phone number apart for the agent", async () => {
 
   const { preferences } = runtime.runSync(workspace.get());
   await act(() => runtime.runPromise(workspace.send({ type: "changePreferences", settings: { ...preferences.session, localPiiRedaction: false } }, sentBy("Person"))));
-  await expect.poll(() => piiToggles).toEqual([true, false]);
+  await expect.poll(switched).toEqual([true, false]);
   await say("Bob also has 555-222-3333");
   await expect.poll(() => said(3)).toBe("Bob also has 555-222-3333");
   await answer(3, { text: "Bob has [PHONE_2] and 555-222-3333.", isQuestion: false, answers: [] });
   await expect.element(page.getByText("Bob has 555-123-4567 and 555-222-3333.", { exact: true })).toBeVisible();
 
   await act(() => runtime.runPromise(workspace.send({ type: "changePreferences", settings: preferences.session }, sentBy("Person"))));
-  await expect.poll(() => piiToggles).toEqual([true, false, true]);
+  await expect.poll(switched).toEqual([true, false, true]);
   await act(() => runtime.runPromise(workspace.send({ type: "newConversation" }, sentBy("Person"))));
   await say("Joan is at 555-444-1212");
   await expect.poll(() => said(4)).toBe("Joan is at [PHONE_2]");

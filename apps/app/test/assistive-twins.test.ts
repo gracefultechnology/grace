@@ -1146,7 +1146,7 @@ describe("Browser guidance through the eight local website emulators", () => {
         }
         await finishSong();
         await expect.poll(player).toMatchObject({ trackId: next, playing: true, repeat: mode });
-        expect(await position()).toBeLessThan(5);
+        await expect.poll(position).toBeLessThan(5);
         await press("Pause");
         await shown("Play");
       }

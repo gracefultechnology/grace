@@ -2470,7 +2470,11 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       await fetch(vendorTrips, {
         method: "POST",
         headers: inA,
-        body: JSON.stringify({ guest: { first_name: "Margaret", phone_number: "+15550100200" } }),
+        body: JSON.stringify({
+          guest: { first_name: "Margaret", phone_number: "+15550100200" },
+          pickup: { latitude: 39.1, longitude: -84.5 },
+          dropoff: { latitude: 39.2, longitude: -84.4 },
+        }),
       })
     ).json()) as { readonly request_id: string };
     const inB = await fetch(vendorTrips, { headers: { ...auth, [NAMESPACE_HEADER]: "uber-b" } });
@@ -4844,6 +4848,13 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       body: JSON.stringify({ action: "accept", memberId: "elena", inviteToken: SEED_PHASE2.careCircle.pendingInvite.code }),
     });
     expect(acceptSeedInvite.status).toBe(200);
+    expect(await elena()).toBe("WaitingForHerYes");
+    const letIn = await fetch(`${enc}/api/product/enclave/companion/pairing`, {
+      method: "POST",
+      headers: defaultHeaders,
+      body: JSON.stringify({ action: "seniorAnswerJoin", data: { memberId: "elena", yes: true } }),
+    });
+    expect(letIn.status).toBe(200);
     expect(await elena()).toBe("ActiveMember");
     for (const [body, status] of [
       [{ action: "accept", memberId: "elena", inviteToken: SEED_PHASE2.careCircle.pendingInvite.code }, 403],

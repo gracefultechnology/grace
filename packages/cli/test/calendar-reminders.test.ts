@@ -618,26 +618,24 @@ test("Grace names the days her calendar shows", async () => {
 }, 120_000);
 
 // spec/app/preferences.md, "Story: Adjust Grace without losing my choices"
-test("Turning the tablet's sound down from Susan's phone stops at silent, and up brings it back", async () => {
+test("Turning the tablet's sound down stops at silent, and up brings it back", async () => {
   await inPrototype(morning, async (page) => {
     const sound = () => page.evaluate(() => {
       const { vol, muted } = (window as unknown as PrototypeWindow).GraceCore.X;
       return { vol, muted };
     });
-    const phone = susansPhone(page);
-    const press = (which: "less" | "more") => phone.getByRole("button", { name: `Volume: ${which}`, exact: true }).click();
-    await onSusansPhone(page, "cp-tab", "people");
-    await onSusansPhone(page, "cp-page", "tablet-settings");
-    for (let step = 0; step < 6; step++) await press("less");
-    expect(await sound()).toEqual({ vol: 0, muted: true });
-    await press("less");
-    expect(await sound()).toEqual({ vol: 0, muted: true });
-    await press("more");
-    expect(await sound()).toEqual({ vol: 10, muted: false });
-    await press("more");
     await page.locator('#rail [data-rail="Volume"]').click();
-    await page.locator("#axPop").getByRole("button", { name: "Mute", exact: true }).click();
-    await press("less");
+    const press = (which: "Quieter" | "Louder" | "Mute" | "Unmute") => page.locator("#axPop").getByRole("button", { name: which, exact: true }).click();
+    const { vol } = await sound();
+    for (let step = 0; step < vol / 10; step++) await press("Quieter");
+    expect(await sound()).toEqual({ vol: 0, muted: true });
+    await press("Quieter");
+    expect(await sound()).toEqual({ vol: 0, muted: true });
+    await press("Louder");
+    expect(await sound()).toEqual({ vol: 10, muted: false });
+    await press("Mute");
+    expect(await sound()).toEqual({ vol: 10, muted: true });
+    await press("Quieter");
     expect(await sound()).toEqual({ vol: 0, muted: true });
   });
 }, 120_000);
@@ -879,12 +877,14 @@ test("In the family app a fading message leaves the open form alone, and a missi
     await page.reload();
     const scroller = phone.locator("#phoneScroll");
     const scrolled = () => scroller.evaluate((area) => area.scrollTop);
-    const louder = phone.locator('[data-act="tablet-vol"][data-delta="10"]');
-    await louder.scrollIntoViewIfNeeded();
+    const quiet = phone.locator('[data-act="toggle-quiet"]');
+    const quietState = () => quiet.locator('[role="switch"]').getAttribute("aria-checked");
+    await quiet.scrollIntoViewIfNeeded();
     const place = await scrolled();
     expect(place).toBeGreaterThan(0);
-    await louder.click();
-    await phone.getByText("80%", { exact: true }).waitFor();
+    const before = await quietState();
+    await quiet.click();
+    await expect.poll(quietState).not.toBe(before);
     expect(await scrolled()).toBe(place);
     await phone.locator('[data-tab="calendar"]').click();
     expect(await scrolled()).toBe(0);
