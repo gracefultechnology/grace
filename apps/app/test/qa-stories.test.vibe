@@ -2385,6 +2385,15 @@ describe("Grace story-driven QA coverage", () => {
       { text: "Payment received.", elements: [password], expected: paid },
       { text: "We sent a message to your phone.", elements: [], expected: unknown },
       { text: "Your payment has been sent.", elements: [], expected: paid },
+      { text: "Your payment to City Water was sent.", elements: [], expected: paid },
+      { text: "Your payment of $84.20 to City Water has been sent.", elements: [], expected: paid },
+      { text: "Your transfer to John was sent.", elements: [], expected: paid },
+      { text: "Su pago a City Water fue enviado.", elements: [], expected: paid },
+      { text: "The code for your payment to City Water was sent to your phone.", elements: [], expected: unknown },
+      { text: "Your request for approval was sent to your phone.", elements: [], expected: unknown },
+      { text: "To finish your payment we need the code that was sent.", elements: [], expected: unknown },
+      { text: "Your payment to City Water has not been sent.", elements: [], expected: unknown },
+      { text: "Your payment to City Water will be sent on Friday.", elements: [], expected: unknown },
     ]
     for (const { text, elements, expected } of pages) {
       provide Layer.fresh(KeyValueStore.layerMemory) {
