@@ -503,14 +503,14 @@ pure def alwaysDeclineLeavesTheRideUnbooked(rs: Rides): bool =
 
 ### The ride service's reports alone move a booked ride through booking, the car coming, the car here, the trip and the arrival
 
-After the person's tap the ride shows "Booking your ride…" until the ride service accepts the request with its own reference, or refuses it ("Ride not booked"). Then only its reports move the ride: a driver assigned (with first name, car and plate), the car at the door, picked up, dropped off, or no car (no driver found, or the driver cancelled). Grace never infers any of these from a time or an estimate. The time a ride got there, or found no car, is kept so the card can show it for that day only.
+After the person's tap the ride shows "Booking your ride…" until the ride service accepts the request with its own reference, or refuses it ("Ride not booked"). Then only its reports move the ride: a driver assigned (with first name, car and plate), the car at the door, picked up, dropped off, or no car (no driver found, or the driver cancelled). A report that the trip is finished is the arrival, also when an earlier report, such as the pickup, never came. Grace never infers any of these from a time or an estimate. The time a ride got there, or found no car, is kept so the card can show it for that day only.
 
 ```quint
 pure def vendorNextPhase(p: RidePhase, vendorEvent: VendorRideEvent): RidePhase =
   match vendorEvent {
     | CarArrived => if (p == DriverAssigned) CarHere else p
     | PickedUp => if (p == DriverAssigned or p == CarHere) OnTrip else p
-    | DroppedOff => if (p == OnTrip) Arrived else p
+    | DroppedOff => if (p == Requested or p == DriverAssigned or p == CarHere or p == OnTrip) Arrived else p
     | NoDriverFound => if (p == Requested or p == DriverAssigned or p == CarHere) NoCarCame else p
     | DriverCancelled => if (p == Requested or p == DriverAssigned or p == CarHere) NoCarCame else p
     | RequestRefused => if (p == Requested) NoCarCame else p

@@ -429,7 +429,7 @@ effect function projectObservedOutcomeToVertical(
         if (bound !== undefined) next = bound
       }
       const driver = extractDriverFromEvidence(evidence)
-      if (driver !== undefined && target.phase === "Requested") {
+      if (driver !== undefined && (target.phase === "Requested" || target.phase === "DriverAssigned")) {
         const assigned = rides.assignDriver({ id: op.subjectId, ...driver }) catch effect () => undefined
         if (assigned !== undefined) next = assigned
       }
@@ -508,9 +508,10 @@ export effect function applyObservedStatus(
     ...(applied ? { lastError: "" } : {}),
   })
   // spec/concierge/ridePlanning.md, "Story: Ride day"
-  const pickup = op.vertical === "rides" && op.action === "bookRide" && op.phase === "OpConfirmed" &&
-    op.providerRef === input.providerRef && input.observedStatus === "SawConfirmed" && rideEventForStatus(input.rawStatus) === "PickedUp"
-  if (applied || pickup) {
+  const sameBooking = op.vertical === "rides" && op.action === "bookRide" && op.providerRef === input.providerRef
+  const pickup = op.phase === "OpConfirmed" && input.observedStatus === "SawConfirmed" && rideEventForStatus(input.rawStatus) === "PickedUp"
+  const driverNamed = op.phase === "OpAccepted" && input.observedStatus === "SawAccepted" && extractDriverFromEvidence(input.evidence) !== undefined
+  if (applied || (sameBooking && (pickup || driverNamed))) {
     try projectObservedOutcomeToVertical(
       tx,
       householdId,

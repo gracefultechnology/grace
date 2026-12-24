@@ -1026,10 +1026,11 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
   it.effect("follows the ride home by its own booking, also when only its reply was lost", () =>
     runWithFulfillmentStore((upstream) => effect {
       const handler = try buildHandler(makeEnv(upstream.origin))
+      let reports = 0
       const book = (id: string) => callHandler(handler, { method: "POST", path: ridesPath, body: { action: "bookRide", id } })
       const report = effect (providerRef: string, status: string, evidence?: Record<string, unknown>) => {
         const raw = JSON.stringify({
-          provider: "UberHealth", eventId: `${providerRef}-${status}`, providerRef, eventType: "trip.status", status,
+          provider: "UberHealth", eventId: `${providerRef}-${String(reports += 1)}`, providerRef, eventType: "trip.status", status,
           occurredAt: "2026-01-01T00:00:00Z", ...(evidence === undefined ? {} : { evidence }),
         })
         const sent = try callHandler(handler, {
@@ -1073,6 +1074,32 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
       try expectDeep((try cancel()).status, 200)
       try expectDeep([try readRide(handler, "ride-both-home"), try readRide(handler, "ride-both")], [["Cancelled", "uh-trip-2"], ["Cancelled", "uh-trip-1"]])
       try expectDeep(cancelCalls(), ["/v1/trips/uh-trip-2/cancel", "/v1/trips/uh-trip-1/cancel", "/v1/trips/uh-trip-1/cancel"])
+
+      // spec/concierge/ridePlanning.md, "Story: Ride day"
+      const driverOf = effect (id: string) => {
+        const { rides } = (try callHandler(handler, { method: "GET", path: ridesPath })).body.state as { rides: readonly { id: string; driver: unknown; liveEtaMin: number }[] }
+        const ride = rides.find((row) => row.id === id)
+        return [ride?.driver, ride?.liveEtaMin]
+      }
+      try prepareAndQuoteRide(handler, "ride-seen", "Clinic", { fareCents: 1800, quoteRef: "q-seen" })
+      try expectDeep((try book("ride-seen")).status, 200)
+      try expectDeep(try report("uh-trip-5", "accepted"), 200)
+      try expectDeep(try readRide(handler, "ride-seen"), ["Requested", "uh-trip-5"])
+      try expectDeep(try report("uh-trip-5", "accepted", { driver, etaMin: 9 }), 200)
+      try expectDeep([try readRide(handler, "ride-seen"), try driverOf("ride-seen")], [["DriverAssigned", "uh-trip-5"], [driver, 9]])
+      const relief = { firstName: "Omar", carModel: "Blue Civic", plate: "4XYZ881" }
+      try expectDeep(try report("uh-trip-5", "accepted", { driver: relief, etaMin: 6 }), 200)
+      try expectDeep([try readRide(handler, "ride-seen"), try driverOf("ride-seen")], [["DriverAssigned", "uh-trip-5"], [relief, 6]])
+      try expectDeep(try report("uh-trip-5", "arriving", { driver: relief, etaMin: 0 }), 200)
+      try expectDeep(try report("uh-trip-5", "accepted", { driver, etaMin: 9 }), 200)
+      try expectDeep([try readRide(handler, "ride-seen"), try driverOf("ride-seen")], [["CarHere", "uh-trip-5"], [relief, 0]])
+      try expectDeep(try report("uh-trip-5", "completed"), 200)
+      try expectDeep(try readRide(handler, "ride-seen"), ["Arrived", "uh-trip-5"])
+
+      try prepareAndQuoteRide(handler, "ride-unseen", "Library", { fareCents: 1800, quoteRef: "q-unseen" })
+      try expectDeep((try book("ride-unseen")).status, 200)
+      try expectDeep(try report("uh-trip-6", "completed"), 200)
+      try expectDeep(try readRide(handler, "ride-unseen"), ["Arrived", "uh-trip-6"])
     }),
   )
 
@@ -1190,6 +1217,7 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
             try expectDeep(ride?.vendorRef, rideOp.providerRef)
             try expectDeep(ride?.phase, expectedPhase)
           }
+          try observeRide("accepted", "uber-e2e-accepted", "DriverAssigned")
           try observeRide("arriving", "uber-e2e-arriving", "CarHere")
           const mismatched = effect (providerRef: unknown, operationKey: unknown) => {
             const raw = JSON.stringify({

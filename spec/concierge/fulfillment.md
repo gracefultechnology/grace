@@ -164,7 +164,9 @@ status (`SawAccepted`, `SawConfirmed`, `SawCompleted`, `SawFailed`,
 provider adapter or the reconcile worker. A status that arrives before the
 dispatch acknowledgment is applied and the later acknowledgment is ignored. A
 status ranked at or below the operation's current status, or arriving after a
-terminal outcome, is counted as ignored and changes nothing else. Confirmed and
+terminal outcome, is counted as ignored and changes nothing else on the
+operation, though one of the same rank for a booked ride still brings that ride
+its news: the driver and car, or the pickup. Confirmed and
 completed statuses carry evidence. Open phases before acceptance carry no
 provider reference and rank `0`, while `OpAccepted` stays at rank `1` and
 `OpConfirmed` at rank `2`. The provider reference, once known, never changes.

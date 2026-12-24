@@ -462,7 +462,8 @@ effect function handleWebhookRoute(
   }
   // spec/concierge/ridePlanning.md, "Story: Ride day"
   let event = reported
-  if (event.provider === "UberHealth" && (event.status === "arriving" || event.status === "in_progress") && isUberHealthConfigured(ctx.env)) {
+  const tellsOfDriver = event.status === "accepted" || event.status === "arriving" || event.status === "in_progress"
+  if (event.provider === "UberHealth" && tellsOfDriver && isUberHealthConfigured(ctx.env)) {
     const summary = try promise(() => getUberTrip(uberCallCtx(ctx), reported.providerRef))
     if (summary.ok && summary.data.tripRef === event.providerRef && summary.data.status === event.status && summary.data.driver !== undefined) {
       event = {
