@@ -10,7 +10,7 @@ import type { Folder, MessageChange } from "../gen/app__emailItem.ts";
 import { type Files, hasFile, type SavedFile } from "../gen/app__files.ts";
 import { type MailBanner, type MailSource, type Row, accountRows, banners, draftsIn, folderRows, fromChoices, openSource, outboxCount, outboxRows, showsConnect, showsMail, showsOutbox, startFrom, undoable, unreadIn } from "../gen/app__mailboxes.ts";
 import type { Event as WorkspaceEvent } from "../gen/app__workspace.ts";
-import { useLeaveAfterLifetime, WindowNotice } from "./Notices.tsx";
+import { WindowNotice } from "./Notices.tsx";
 import { networkStepEvent } from "./noInternet.ts";
 import { site } from "./origin.ts";
 import type { Attached, MailContent } from "./connector.vibe";
@@ -21,7 +21,7 @@ import { EmailCompose } from "./EmailCompose.tsx";
 import { chooseMailLink, type LinkChoice } from "./mailLink.vibe";
 import { messageLinkParts } from "./messageLinks.vibe";
 import { headerFor, queuedAt, recipientsOf } from "./mail.vibe";
-import { type MailInstance, type MailWriter, mailAddressParts, mailThumbnail, useAccountIds, useAccounts, useBillPayments, useFiles, useMail, useMailContent, useMailFile, useMailHeld, useMinute, useRuntime, useWorkspace, WithMailboxes } from "./useApp.ts";
+import { type MailInstance, type MailWriter, mailAddressParts, mailThumbnail, useAccountIds, useAccounts, useBillPayments, useFiles, useLeaveAfterLifetime, useMail, useMailContent, useMailFile, useMailHeld, useMinute, useRuntime, useWorkspace, WithMailboxes } from "./useApp.ts";
 
 type Covered = { inert?: boolean; "aria-hidden"?: boolean };
 type Read = (id: number, ref: string) => MailContent | undefined;

@@ -56,7 +56,8 @@ import type { Commitment, PriorReport } from "../gen/app__commitment.ts";
 import type { ClashConsent, FillBy, Prep } from "../gen/app__prep.ts";
 import { PageCues } from "./pageCues.vibe";
 import { type GraceHand, type ObservedPage, type OkCheck, type ValidatedTerms, Walkthrough } from "./walkthrough.vibe";
-import type { NoticeServices } from "./notices.vibe";
+import type { Offer } from "../gen/app__notices.ts";
+import { NoticeHost, type NoticeServices } from "./notices.vibe";
 import { SavedDetailsService } from "./savedDetails.vibe";
 import type { SavedDetails } from "../gen/app__savedDetails.ts";
 import type { SetupOnboarding } from "./setupOnboarding.vibe";
@@ -1300,6 +1301,12 @@ export function useDraft(value: string, typing: boolean, resetKey?: string | num
     if (typed !== null) setTyped(null);
   }
   return [typed ?? value, setTyped];
+}
+
+// spec/app/notices.md, "A notice stays its whole lifetime unless the person closes it or acts"
+export function useLeaveAfterLifetime() {
+  const runtime = useRuntime();
+  return (offer: Offer, leave: () => void) => void runtime.runPromise(Effect.flatMap(Effect.service(NoticeHost), (host) => host.leaveAfterLifetime(offer, leave)));
 }
 
 export function useKeyboardHeight(): number {

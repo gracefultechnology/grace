@@ -24,12 +24,12 @@ import { EmailAccounts } from "./EmailAccounts.tsx";
 import { GoogleConnection, GraceAccountSettings } from "./GraceAccountSettings.tsx";
 import { SpeechActions } from "./graceSpeech.vibe";
 import { surfaceOwner } from "./managedReads.vibe";
-import { useLeaveAfterLifetime, WindowNotice } from "./Notices.tsx";
+import { WindowNotice } from "./Notices.tsx";
 import { retryPreferences } from "./preferences.vibe";
 import { SavedDetailsService } from "./savedDetails.vibe";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
 import { Updates, type UpdateView } from "./updates.vibe";
-import { homeEvents, shallowEqual, useAccounts, useCalendarKeys, useCarePlatform, useCarePlatformActions, useHomeShortcuts, useLocalPii, useRuntime, useSavedDetails, useSetupSelector, useUpdates, useWakeStatus, useWebsiteRequests, useWorkspace, WithCalendars } from "./useApp.ts";
+import { homeEvents, shallowEqual, useAccounts, useCalendarKeys, useCarePlatform, useCarePlatformActions, useHomeShortcuts, useLeaveAfterLifetime, useLocalPii, useRuntime, useSavedDetails, useSetupSelector, useUpdates, useWakeStatus, useWebsiteRequests, useWorkspace, WithCalendars } from "./useApp.ts";
 import { Wifi, WifiHelp } from "./Wifi.tsx";
 
 // spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
@@ -319,7 +319,7 @@ function SpendingLimitsSection({ helperName }: { helperName: string }) {
       <PageHeading level="section">Spending limits</PageHeading>
       {refusal ? <Alert variant="caution">{refusal}</Alert> : null}
       <Panel className="flex flex-col gap-4">
-        <PageText>Rides: ${dollarsOf(care.rides.fareCapCents)}. Only {helperName} can change this, in the Grace Companion app.</PageText>
+        <PageText>{`Rides: $${dollarsOf(care.rides.fareCapCents)}. Only ${helperName} can change this, in the Grace Companion app.`}</PageText>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="flex flex-col gap-1.5">
             <label htmlFor="delivery-limit-input" className="text-body font-bold text-foreground">Delivery ($)</label>

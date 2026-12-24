@@ -22,8 +22,8 @@ import {
   type ReminderRecurrence,
   type TabletReminder,
 } from "./care/reminders.ts";
-import { useLeaveAfterLifetime, WindowNotice } from "./Notices.tsx";
-import { useCarePlatform, useCarePlatformActions, useMinute, useRuntime, useToday } from "./useApp.ts";
+import { WindowNotice } from "./Notices.tsx";
+import { useCarePlatform, useCarePlatformActions, useLeaveAfterLifetime, useMinute, useRuntime, useToday } from "./useApp.ts";
 
 type Covered = Pick<ComponentProps<"div">, "inert" | "aria-hidden">;
 

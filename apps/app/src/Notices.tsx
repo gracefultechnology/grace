@@ -4,7 +4,7 @@ import { Effect, Exit } from "effect";
 import { Check, CircleAlert } from "lucide-react";
 import { type ComponentProps, use, useState } from "react";
 import { createPortal } from "react-dom";
-import { type HerAsk, type Notice as Told, type Offer, type SusanAlertLine, type Waiting, isBackOnline, onScreen, openAppointments } from "../gen/app__notices.ts";
+import { type HerAsk, type Notice as Told, type SusanAlertLine, type Waiting, isBackOnline, onScreen, openAppointments } from "../gen/app__notices.ts";
 import { useMachine } from "../gen/app__notices.react.ts";
 import { enabled, type Workspace } from "../gen/app__workspace.ts";
 import { sentBy } from "./actors.auth.vibe";
@@ -37,12 +37,6 @@ function useNotices() {
   const { state, can, send } = useMachine(runtime);
   const host = (useHost: (host: NoticeHost["Service"]) => Effect.Effect<void>) => () => void runtime.runPromise(Effect.flatMap(Effect.service(NoticeHost), useHost));
   return { state, can, host, send };
-}
-
-// spec/app/notices.md, "A notice stays its whole lifetime unless the person closes it or acts"
-export function useLeaveAfterLifetime() {
-  const runtime = useRuntime();
-  return (offer: Offer, leave: () => void) => void runtime.runPromise(Effect.flatMap(Effect.service(NoticeHost), (host) => host.leaveAfterLifetime(offer, leave)));
 }
 
 // spec/app/notices.md, "One notice shows at a time and the others wait their turn in order"
