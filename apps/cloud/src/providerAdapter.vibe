@@ -447,10 +447,23 @@ effect function handleWebhookRoute(
     const accepted = try sendAdapterEvent({ type: "acceptUberHealthWebhook" }, adapterCalledBy("UberHealthWebhook"))
     receipts.push(fileReceipt("cloud__providerAdapters", "uber-health-webhook-verified", accepted))
   }
+  const reported = verified.event
+  if (reported === undefined) {
+    try emitAdapterLog(ctx.deps, {
+      event: "provider_webhook_unknown_status",
+      correlationId: ctx.correlationId,
+      provider,
+      method: ctx.method,
+      path: ctx.pathname,
+      status: 200,
+      outcome: "not_forwarded",
+    })
+    return { response: adapterJsonResponse(200, { accepted: true }, ctx.correlationId), receipts }
+  }
   // spec/concierge/ridePlanning.md, "Story: Ride day"
-  let event = verified.event
+  let event = reported
   if (event.provider === "UberHealth" && (event.status === "arriving" || event.status === "in_progress") && isUberHealthConfigured(ctx.env)) {
-    const summary = try promise(() => getUberTrip(uberCallCtx(ctx), verified.event.providerRef))
+    const summary = try promise(() => getUberTrip(uberCallCtx(ctx), reported.providerRef))
     if (summary.ok && summary.data.tripRef === event.providerRef && summary.data.status === event.status && summary.data.driver !== undefined) {
       event = {
         ...event,
@@ -478,7 +491,7 @@ effect function handleWebhookRoute(
       path: ctx.pathname,
       status: forwarded.status,
       outcome: forwarded.error,
-      detail: { eventId: verified.event.eventId, attempts: forwarded.attempts },
+      detail: { eventId: reported.eventId, attempts: forwarded.attempts },
     })
     return {
       response: adapterJsonResponse(
@@ -498,10 +511,10 @@ effect function handleWebhookRoute(
     path: ctx.pathname,
     status: 200,
     outcome: "forwarded",
-    detail: { eventId: verified.event.eventId, providerRef: verified.event.providerRef, status: verified.event.status },
+    detail: { eventId: reported.eventId, providerRef: reported.providerRef, status: reported.status },
   })
   return {
-    response: adapterJsonResponse(200, { accepted: true, eventId: verified.event.eventId }, ctx.correlationId),
+    response: adapterJsonResponse(200, { accepted: true, eventId: reported.eventId }, ctx.correlationId),
     receipts,
   }
 }

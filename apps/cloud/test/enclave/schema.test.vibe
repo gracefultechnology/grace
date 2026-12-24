@@ -84,7 +84,11 @@ module node {
         )
         return
       }
-      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ KeyState: "PendingDeletion" }))
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(
+        req.headers["x-amz-target"] === "TrentService.DescribeKey"
+          ? { KeyMetadata: { Arn: "arn:aws:kms:us-east-1:000000000000:key/1f0c2d9e", KeyState: "Enabled" } }
+          : { KeyState: "PendingDeletion" },
+      ))
     })
     const bound = await listenLoopback(server)
     return { ...bound, seenRequests }
@@ -455,16 +459,19 @@ describe('Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret b
         S3_API_KEY: "AKIAS3FIXTURE:s3-secret-fixture",
       })
       assert.isDefined(port)
-      const receipt = try promise(() => port.shredHousehold({ householdId: "hh_egress", kmsKeyArn: "arn:aws:kms:us-east-1:000000000000:key/hdek-hh_egress" }))
+      const receipt = try promise(() => port.shredHousehold({ householdId: "hh_egress", kmsKeyArn: "alias/grace-hdek-hh_egress" }))
       assert.deepStrictEqual(receipt, { kmsScheduledDeletion: true, s3ObjectsPurged: true })
-      assert.strictEqual(awsServer.seenRequests.length, 3)
+      assert.strictEqual(awsServer.seenRequests.length, 4)
       assert.isTrue(awsServer.seenRequests.every((r) => r.auth.startsWith("AWS4-HMAC-SHA256 ") && r.amzDate.length === 16))
-      assert.isTrue((awsServer.seenRequests[0]?.auth ?? "").includes("/kms/aws4_request"))
-      assert.isFalse((awsServer.seenRequests[0]?.body ?? "").includes("householdId"))
-      assert.isTrue((awsServer.seenRequests[1]?.url ?? "").includes("list-type=2"))
-      assert.isTrue((awsServer.seenRequests[1]?.auth ?? "").includes("/s3/aws4_request"))
-      assert.isTrue((awsServer.seenRequests[2]?.url ?? "").includes("?delete"))
-      assert.isTrue((awsServer.seenRequests[2]?.body ?? "").includes("<Key>households/hh_egress/doc-1.bin</Key>"))
+      assert.isTrue((awsServer.seenRequests[0]?.url ?? "").includes("list-type=2"))
+      assert.isTrue((awsServer.seenRequests[0]?.auth ?? "").includes("/s3/aws4_request"))
+      assert.isTrue((awsServer.seenRequests[1]?.url ?? "").includes("?delete"))
+      assert.isTrue((awsServer.seenRequests[1]?.body ?? "").includes("<Key>households/hh_egress/doc-1.bin</Key>"))
+      assert.isTrue((awsServer.seenRequests[2]?.auth ?? "").includes("/kms/aws4_request"))
+      assert.deepStrictEqual(awsServer.seenRequests.slice(2).map((r) => r.body), [
+        JSON.stringify({ KeyId: "alias/grace-hdek-hh_egress" }),
+        JSON.stringify({ KeyId: "arn:aws:kms:us-east-1:000000000000:key/1f0c2d9e", PendingWindowInDays: 7 }),
+      ])
     }, Effect.sync(() => awsServer.close()))
 
     const echo = try promise(() => startEgressEchoServer())

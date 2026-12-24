@@ -1,16 +1,26 @@
 // spec/companion/notifications.md, "Story: Tell Susan when a reminder isn't answered"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
+import { CallingService, callingLive } from "@repo/shared"
+import { callServerSender } from "./callers.auth.vibe"
 import { dispatchHouseholdPushBatch, pushRelayConfigured } from "./enclave/push.egress.vibe"
 import { generateRequestId } from "./enclaveRequest.ts"
 import { isZoneOneBaaConfigured } from "./enclaveRoutesShared.vibe"
+import { okPhones, waitsForOk } from "./enclaveRoutesVerticals.vibe"
 import type { EnclaveDbClient, EnclaveDbQueryable, EnclaveEnv, ReminderItem } from "./enclaveSchemas.ts"
 import {
   appendPersistedAudit,
+  caregiverPhones,
   dbQuery,
+  loadCallingState,
   loadCompanionSync,
+  loadHeldOks,
   loadPushTokens,
   loadRemindersState,
+  loadRingSeconds,
+  persistCallingState,
   removeUnregisteredPushToken,
+  saveHeldOks,
   scheduleReminderWake,
+  wakeNoLaterThan,
   withDueReminderWake,
   withReminderHousehold,
 } from "./enclaveStore.vibe"
@@ -104,9 +114,8 @@ export function tabletWatches(plans: readonly ReminderItem[], timeZone: string, 
     }))
 }
 
-effect function alertPhones(tx: EnclaveDbQueryable, householdId: string) {
-  const members = (try dbQuery(tx, "SELECT member_id FROM grace_care_circle_members WHERE household_id = $1 AND actor_role = 'PrimaryCaregiver' AND member_status = 'ActiveMember' AND has_companion", [householdId])).rows
-  return (try loadPushTokens(tx, householdId)).filter((t) => t.platform !== "apns_voip" && members.some((m) => m.member_id === t.memberId))
+function alertPhones(tx: EnclaveDbQueryable, householdId: string) {
+  return caregiverPhones(tx, householdId, ["PrimaryCaregiver"])
 }
 
 // spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"
@@ -121,12 +130,66 @@ export effect function familyAlerts(tx: EnclaveDbQueryable, householdId: string,
 
 export effect function recheckReminders(tx: EnclaveDbQueryable, householdId: string, now: number) {
   const plans = try loadRemindersState(tx, householdId)
-  if (plans.timeZone && plans.reminders.some((p) => p.tellFamily)) {
+  if ((plans.timeZone && plans.reminders.some((p) => p.tellFamily)) || (try loadHeldOks(tx, householdId)).length > 0 ||
+      (try loadCallingState(tx, householdId)).phase === "Ringing") {
     try scheduleReminderWake(tx, householdId, now)
   }
 }
 
+// spec/companion/notifications.md, "Each source has one push kind, and only a problem at home, her ask and her missed call come through in quiet hours"
+effect function releaseHeldOk(tx: EnclaveDbQueryable, householdId: string, env: EnclaveEnv) {
+  const held = try loadHeldOks(tx, householdId)
+  if (held.length === 0 || (try loadCompanionSync(tx, householdId, "notifications")).data.quiet === true) return undefined
+  const tokens = (try okPhones(tx, householdId)).filter((t) => pushRelayConfigured(env, t.platform))
+  if (tokens.length === 0) return undefined
+  for (const [index, ask] of held.entries()) {
+    if (!(try waitsForOk(tx, householdId, ask))) continue
+    try saveHeldOks(tx, householdId, held.slice(index + 1))
+    return { householdId, tokens, eventId: generateRequestId(), category: "needs_ok" }
+  }
+  try saveHeldOks(tx, householdId, [])
+  return undefined
+}
+
+// spec/shared/calling.md, "An unanswered ring ends as missed after 60 seconds, and Grace says she let them know only once the push is confirmed"
+export effect function rungOut(tx: EnclaveDbQueryable, householdId: string) {
+  const call = try loadCallingState(tx, householdId)
+  const rang = call.phase === "Ringing" ? try loadRingSeconds(tx, householdId) : 0
+  if (rang <= 0) return { ended: undefined, leftSec: call.phase === "Ringing" ? 60 : undefined }
+  provide callingLive(call) {
+    const calls = try CallingService
+    const ticked = try calls.send({ type: "tickRing", elapsedSec: rang }, callServerSender)
+    return ticked.state.phase === "Ringing"
+      ? { ended: undefined, leftSec: Math.max(1, 60 - ticked.state.ringSec) }
+      : { ended: { call, ticked }, leftSec: undefined }
+  }
+}
+
+export effect function endRungOutCall(tx: EnclaveDbQueryable, householdId: string) {
+  const { ended, leftSec } = try rungOut(tx, householdId)
+  if (ended === undefined) return { leftSec, missed: undefined }
+  try persistCallingState(tx, householdId, ended.ticked.state)
+  try appendPersistedAudit(tx, householdId, {
+    category: "RemoteControl", resultKind: "AllowAudit", actionCode: "calling.rang_out", by: "AuditEnclaveService",
+  })
+  if (!ended.ticked.out.some((item) => item.tag === "MissedCallPushSent")) return { leftSec, missed: undefined }
+  const tokens = (try loadPushTokens(tx, householdId)).filter((t) => t.platform !== "apns_voip" && ended.call.people.includes(t.memberId))
+  return { leftSec, missed: { householdId, tokens, eventId: generateRequestId(), category: "missed_call" } }
+}
+
 effect function prepare(tx: EnclaveDbQueryable, householdId: string, now: number, env: EnclaveEnv) {
+  const { leftSec, missed } = try endRungOutCall(tx, householdId)
+  const released = missed ?? try releaseHeldOk(tx, householdId, env)
+  if (released !== undefined) {
+    try scheduleReminderWake(tx, householdId, now)
+    return released
+  }
+  const reminder = try prepareReminder(tx, householdId, now, env)
+  if (leftSec !== undefined) try wakeNoLaterThan(tx, householdId, now + leftSec * 1000)
+  return reminder
+}
+
+effect function prepareReminder(tx: EnclaveDbQueryable, householdId: string, now: number, env: EnclaveEnv) {
   const plans = try loadRemindersState(tx, householdId)
   if (!plans.timeZone) return undefined
   const items = occurrences(plans.reminders, plans.timeZone, now)

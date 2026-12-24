@@ -76,6 +76,12 @@ function createVendorState(): UberVendorState {
   };
 }
 
+const hasPlaces = (body: Readonly<Record<string, unknown>>): boolean =>
+  [body.pickup, body.dropoff].every((place) => {
+    const point = asRecord(place);
+    return asNumber(point?.latitude) !== undefined && asNumber(point?.longitude) !== undefined;
+  });
+
 export async function createUberHealthEmulator(
   options: UberHealthEmulatorOptions = {},
 ): Promise<RunningEmulator<UberHealthEmulatorState>> {
@@ -190,31 +196,27 @@ export async function createUberHealthEmulator(
 
         if (req.method === "POST" && req.pathname === "/v1/health/trips/estimates") {
           const body = asRecord(req.body) ?? {};
-          const pickup = asRecord(body.pickup);
-          const dropoff = asRecord(body.dropoff);
-          if (
-            asNumber(pickup?.latitude) === undefined ||
-            asNumber(pickup?.longitude) === undefined ||
-            asNumber(dropoff?.latitude) === undefined ||
-            asNumber(dropoff?.longitude) === undefined
-          ) {
+          if (!hasPlaces(body)) {
             sendJson(res, 400, { code: "invalid_location", message: "pickup and dropoff coordinates required" });
             return true;
           }
-          vendor.seq += 1;
-          const fareId = `uber-fare-${String(vendor.seq)}`;
-          const estimate: UberVendorEstimate = {
-            product_id: "uberx-health-standard",
-            fare_id: fareId,
-            fare_value: 24.5,
-            fare_low: 22.0,
-            fare_high: 28.5,
-            currency_code: "USD",
-            pickup_estimate: 6,
-            expires_at: new Date(Date.now() + 300_000).toISOString(),
-          };
-          vendor.estimates[fareId] = estimate;
-          sendJson(res, 200, { trip_estimates: [estimate] });
+          const estimates = ["uberx-health-standard", "uberwav-health"].map((productId): UberVendorEstimate => {
+            vendor.seq += 1;
+            const fareId = `uber-fare-${String(vendor.seq)}`;
+            const estimate = {
+              product_id: productId,
+              fare_id: fareId,
+              fare_value: 24.5,
+              fare_low: 22.0,
+              fare_high: 28.5,
+              currency_code: "USD",
+              pickup_estimate: 6,
+              expires_at: new Date(Date.now() + 300_000).toISOString(),
+            };
+            vendor.estimates[fareId] = estimate;
+            return estimate;
+          });
+          sendJson(res, 200, { trip_estimates: estimates });
           return true;
         }
 
@@ -232,6 +234,10 @@ export async function createUberHealthEmulator(
           const idempotencyKey = readIdempotencyKey(req);
           const fingerprint = idempotencyFingerprint("uber-health-vendor:POST:/v1/health/trips", body);
           if (replayIdempotentRecord(res, idempotencyKey, fingerprint, vendor.byIdempotencyKey, vendor.trips)) {
+            return true;
+          }
+          if (!hasPlaces(body)) {
+            sendJson(res, 400, { code: "invalid_location", message: "pickup and dropoff coordinates required" });
             return true;
           }
           const guest = asRecord(body.guest);

@@ -209,7 +209,6 @@ export const ZoneTwoDispatchBodySchema = Schema.Struct({
   payload: Schema.Unknown,
   attachedPhi: Schema.optionalKey(Schema.String),
   zoneOnePhi: Schema.optionalKey(Schema.String),
-  targetPath: Schema.optionalKey(NonBlankText),
   pushToken: Schema.optionalKey(NonBlankText),
   pushPlatform: Schema.optionalKey(PushPlatformSchema),
 })

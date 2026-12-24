@@ -28,7 +28,7 @@ import {
 import { dispatchHouseholdPushBatch } from "./enclave/push.egress.vibe"
 import { sha256HexUtf8 } from "./enclaveCrypto.ts"
 import { generateRequestId, readBoundedBytes } from "./enclaveRequest.ts"
-import { recheckReminders } from "./reminderClock.vibe"
+import { endRungOutCall, recheckReminders, rungOut } from "./reminderClock.vibe"
 import {
   InvalidRequestBody,
   PayloadTooLarge,
@@ -67,6 +67,7 @@ import {
   persistCompanionSync,
   removePhonePushTokens,
   upsertPushToken,
+  wakeNoLaterThan,
   withCarrierHouseholdTransaction,
   withHouseholdTransaction,
 } from "./enclaveStore.vibe"
@@ -238,16 +239,44 @@ effect function provisionCallingLiveKitGrant(
   }) catch (reason) => ({ ok: false as const, reason })
 }
 
-export effect function handleCallingGet(env: EnclaveEnv, db: EnclaveDbClient, account: string) {
+// spec/shared/calling.md, "An unanswered ring ends as missed after 60 seconds, and Grace says she let them know only once the push is confirmed"
+effect function settleRing(env: EnclaveEnv, db: EnclaveDbClient, account: string) {
+  if (!isVideoCallingEnabled(env.GRACE_ENABLE_VIDEO_CALLING)) return
+  const { missed } = try withHouseholdTransaction(db, account, (caller, tx) => endRungOutCall(tx, caller.householdId))
+  if (missed !== undefined) try promise(() => dispatchHouseholdPushBatch({ env, ...missed }))
+}
+
+effect function endCallThatCouldNotStart(db: EnclaveDbClient, account: string, callId: number) {
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const current = try loadCallingState(tx, caller.householdId)
+    if (current.phase !== "Ringing" || current.callId !== callId) return current
+    provide callingLive(current) {
+      const calls = try CallingService
+      const { state } = try calls.send({ type: "cancelCall", who: current.caller }, callingSender(caller))
+      try persistCallingState(tx, caller.householdId, state)
+      try appendPersistedAudit(tx, caller.householdId, {
+        category: "RemoteControl", resultKind: "AllowAudit", actionCode: "calling.could_not_start", by: "AuditEnclaveService",
+      })
+      return state
+    }
+  })
+}
+
+export effect function handleCallingGet(env: EnclaveEnv, db: EnclaveDbClient, account: string): Response!unknown {
   const read = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
     if (!isVideoCallingEnabled(env.GRACE_ENABLE_VIDEO_CALLING)) {
       return { kind: "disabled" as const, response: enclaveJson(403, { error: "feature_disabled" }) }
     }
+    if ((try rungOut(tx, caller.householdId)).ended !== undefined) return { kind: "rungOut" as const }
     const state = try loadCallingState(tx, caller.householdId)
     const who = callingParticipantFor(caller)
     return { kind: "ok" as const, householdId: caller.householdId, who, state, inCall: isCallInProgress(state) && state.people.includes(who) }
   })
   if (read.kind === "disabled") return read.response
+  if (read.kind === "rungOut") {
+    try settleRing(env, db, account)
+    return try handleCallingGet(env, db, account)
+  }
   const payload = {
     householdId: read.householdId,
     glance: callingGlance(read.state, ""),
@@ -359,6 +388,8 @@ export effect function handleCallingPost(
   account: string,
 ) {
   const body = try decodeBodyWith(request, decodeCallingBody)
+  const now = try Clock.currentTimeMillis
+  try settleRing(env, db, account)
   if ("action" in body && body.action === "joinCall") {
     return try handleCallingJoinPost(env, db, account)
   }
@@ -409,19 +440,28 @@ export effect function handleCallingPost(
         const who = callingParticipantFor(caller)
         const needsLiveKit = isCallInProgress(stepped.state) && stepped.state.people.includes(who)
         const becameRinging = current.phase !== "Ringing" && stepped.state.phase === "Ringing"
+        if (becameRinging) try wakeNoLaterThan(tx, caller.householdId, now + 60_000)
+        // spec/shared/calling.md, "At most four people are ever in or ringing on one call"
+        const rings = stepped.out.some((item) => item.tag === "RingPushSent")
         const becameMissed =
           stepped.out.some((item) => item.tag === "MissedCallPushSent") ||
           ("action" in body && body.action === "confirmMissedPush")
-        const pushTokens =
-          becameRinging || becameMissed
-            ? (try loadPushTokens(tx, caller.householdId)).filter((t) => t.memberId !== caller.memberId)
-            : []
+        const reached = rings
+          ? stepped.state.people.filter((person) => person !== who && !current.people.includes(person))
+          : becameMissed ? [stepped.state.withWhom] : []
+        const pushTokens = reached.length === 0
+          ? []
+          : (try loadPushTokens(tx, caller.householdId)).filter((t) => {
+              const actorRole = circle.roles[t.memberId]
+              return actorRole !== undefined && reached.includes(callingParticipantFor({ actorRole, memberId: t.memberId })) &&
+                (rings || t.platform !== "apns_voip")
+            })
         return {
           kind: "ok" as const,
           householdId: caller.householdId,
           who,
           needsLiveKit,
-          pushCategory: becameRinging ? "incoming_call" : becameMissed ? "missed_call" : undefined,
+          pushCategory: rings ? "incoming_call" : becameMissed ? "missed_call" : undefined,
           pushEventId: `call-${caller.householdId}-${String(audit.record.seq)}`,
           pushTokens,
           payload: {
@@ -455,8 +495,12 @@ export effect function handleCallingPost(
   if (committed.needsLiveKit) {
     const provisioned = try provisionCallingLiveKitGrant(env, committed.householdId, committed.who)
     if (!provisioned.ok) {
+      const state = committed.pushCategory === "incoming_call"
+        ? try endCallThatCouldNotStart(db, account, committed.payload.state.callId) : committed.payload.state
       return enclaveJson(503, {
         ...committed.payload,
+        glance: callingGlance(state, ""),
+        state,
         error: "livekit_unavailable",
         detail: provisioned.reason,
       })

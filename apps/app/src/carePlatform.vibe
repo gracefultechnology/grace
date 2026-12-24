@@ -1475,9 +1475,10 @@ export const carePlatform = (
 
     const run: RunCareEffect = (action, refusalNotice = "That action isn’t available right now") =>
       gate.withPermits(1)(effect {
-        const notice = Effect.as(action(), null) catch (error) =>
-          error instanceof ReminderTooLate ? "That time has passed. Choose a later one." : refusalNotice
-        return try refresh(notice)
+        const refused = Effect.as(action(), null) catch (error) =>
+          error instanceof ReminderTooLate ? "That time has passed. Choose a later one."
+            : typeof refusalNotice === "string" ? refusalNotice : refusalNotice(error)
+        return try refresh(refused)
       })
 
     const runConcierge: RunCareEffect = (action, refusalNotice) =>

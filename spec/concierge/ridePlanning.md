@@ -354,7 +354,7 @@ pure def alwaysRequestedFareWasShown(rs: Rides): bool =
 
 ### Only the person's own tap, or a caregiver's in the Companion, books a ride, and the ride home with it
 
-`bookRide` is the tap on Book ride. It needs a quoted ride whose quote has not expired and still fits its appointment. Grace and the ride service can never book it. When the caregiver's OK is needed, the person's tap ("Ask Susan to OK it") asks her instead, and the caregiver's own tap on Approve books it, because the person already chose. A ride home at a set time is booked with the ride service by the same tap, as its own ride picked up at that time from the appointment, at the fare home that was shown; a ride home "When I call for it" is agreed to by that tap and booked later. Changed by the owner's decision of 2026-11-30 (DEC 21): before it, Grace's ride orchestrator could dispatch a ride at or under the fare limit with no tap at all. Changed by the plan of 2026-12-03 (RI-2): before it, Grace sent the ride home at a set time herself when that time came, at the old price.
+`bookRide` is the tap on Book ride. It needs a quoted ride whose quote has not expired and still fits its appointment. Grace and the ride service can never book it. A booking the ride service has not answered yet may be sent again only on such a tap, and only once the service says it never received it. When the caregiver's OK is needed, the person's tap ("Ask Susan to OK it") asks her instead, and the caregiver's own tap on Approve books it, because the person already chose. A ride home at a set time is booked with the ride service by the same tap, as its own ride picked up at that time from the appointment, at the fare home that was shown; a ride home "When I call for it" is agreed to by that tap and booked later. Changed by the owner's decision of 2026-11-30 (DEC 21): before it, Grace's ride orchestrator could dispatch a ride at or under the fare limit with no tap at all. Changed by the plan of 2026-12-03 (RI-2): before it, Grace sent the ride home at a set time herself when that time came, at the old price.
 
 ```quint
 pure def bookableNow(r: Ride, clock: int): bool =
@@ -452,7 +452,7 @@ pure def alwaysOnlyATapBooksARide(rs: Rides): bool =
 
 ### A ride is cancelled only by a person's tap, never automatically, and cancelling the ride there cancels the ride home
 
-The person or a caregiver can cancel a ride that has not picked her up yet, and a ride whose car never came; cancelling the ride there also cancels its ride home if that has not picked her up. Nothing else cancels a ride: a moved appointment or an expired quote waits for a decision, because cancelling can cost a fee. The fee is shown ("Cancel ride? Uber may charge $5.") only when the ride service reports one.
+The person or a caregiver can cancel a ride that has not picked her up yet, and a ride whose car never came; cancelling the ride there also cancels its ride home if that has not picked her up. The ride home is cancelled with the ride service first, and each of the two reads cancelled as soon as the service confirms it, so when only one can be cancelled the next tap finishes the other. Nothing else cancels a ride: a moved appointment or an expired quote waits for a decision, because cancelling can cost a fee. The fee is shown ("Cancel ride? Uber may charge $5.") only when the ride service reports one.
 
 ```quint
 pure def isCancellable(p: RidePhase): bool =

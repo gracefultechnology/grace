@@ -3350,7 +3350,7 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       await control.armFault({ method: "POST", path: "/v1/trips", status, remaining: 1 });
       const response = await ride("bookRide", id);
       const result: unknown = await response.json();
-      expect(response.status).toBe(status === 400 ? 503 : 202);
+      expect(response.status).toBe(status === 400 ? 422 : 202);
       expect(result).not.toHaveProperty("result");
       expect(result).not.toHaveProperty("tripRef");
       if (status === 400) {

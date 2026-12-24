@@ -868,6 +868,10 @@ it.live('Tablet stops sharing while another request is still waiting, ends a ses
 
       try care.snoozeMorningCheckIn()
       const refusedCheckIn = try care.completeMorningCheckIn("Feeling Well")
+      const clock = try Clock.Clock
+      const tomorrow = () => clock.currentTimeMillisUnsafe() + 86_400_000
+      const answeredNextDay = try care.completeMorningCheckIn("Feeling Well").pipe(Effect.provideService(Clock.Clock,
+        Object.assign(Object.create(clock) as typeof clock, { currentTimeMillisUnsafe: tomorrow, currentTimeMillis: Effect.sync(tomorrow) })))
 
       try Effect.try(() => assert.deepStrictEqual({
         killedPhase: killed.remote.sharePhase,
@@ -879,6 +883,7 @@ it.live('Tablet stops sharing while another request is still waiting, ends a ses
         slaErrorLogged: errorLogs.some((entry) => entry.includes("SLA breach") && entry.includes("250ms")),
         snoozedMood: refusedCheckIn.morningMood,
         snoozedStatus: refusedCheckIn.wellness.checkInStatus,
+        nextDay: [answeredNextDay.morningMood, answeredNextDay.wellness.checkInStatus, answeredNextDay.wellness.checkInsToday],
       }, {
         killedPhase: "NotSharing",
         killedCount: 1,
@@ -889,6 +894,7 @@ it.live('Tablet stops sharing while another request is still waiting, ends a ses
         slaErrorLogged: true,
         snoozedMood: null,
         snoozedStatus: "CheckInSnoozed",
+        nextDay: ["Feeling Well", "CheckInCompleted", 1],
       }))
     }
   }, Effect.promise(() => server.close()))

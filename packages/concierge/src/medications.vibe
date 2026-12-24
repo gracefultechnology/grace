@@ -27,10 +27,11 @@ import {
   Schemas,
   type SecretPatientIdentity,
   allowedNonSamdAction,
+  canCountSupplyDays,
   canLookupDrugInfo,
   canRequestPharmacyRefill,
   decodeEvent,
-  decodeState as decodeMedicationsState,
+  decodeState,
   fulfilmentFits,
   initial as medicationsInitial,
   machine,
@@ -58,7 +59,7 @@ import {
   isValidRxCui,
 } from "./providers.vibe"
 
-export { MedicationsRejected, allowedNonSamdAction, decodeMedicationsState, fulfilmentFits, mayRequestRefill, medicationsInitial, medicinesToRefill }
+export { MedicationsRejected, allowedNonSamdAction, canCountSupplyDays, fulfilmentFits, mayRequestRefill, medicationsInitial, medicinesToRefill }
 export type {
   ClinicalAction,
   EscalationReason,
@@ -70,6 +71,11 @@ export type {
   Medicines,
   RefillStatus,
   SecretPatientIdentity,
+}
+
+export effect function decodeMedicationsState(input: unknown) {
+  const savedBeforeCounting = typeof input === "object" && input !== null && !Array.isArray(input) && !("countedDay" in input)
+  return try decodeState(savedBeforeCounting ? { ...input, countedDay: medicationsInitial.countedDay } : input)
 }
 
 export error MedicationNonSamdBlocked {
@@ -156,6 +162,7 @@ export service MedicationsService {
     req: EvaluateMedicationGuidanceRequest,
   ): EvaluateHealthOutputResult!(MedicationNonSamdBlocked | NonSamdRejected | AuditLogRejected)
   lookupDrugInfo(req: LookupDrugRequest): LookupDrugResult!(MedicationsRejected | ProviderBoundaryError | NonSamdRejected | AuditLogRejected)
+  countSupplyDays(householdId: string, today: number, by: Sender<MedActor>): MedStep!(MedicationsRejected | AuditLogRejected)
   advanceDaysSupply(householdId: string, medId: string, daysElapsed: number, by: Sender<MedActor>): MedStep!(MedicationsRejected | AuditLogRejected)
   correctSupply(householdId: string, medId: string, daysSupply: number, by: Sender<MedActor>): MedStep!(MedicationsRejected | AuditLogRejected)
   setPharmacyDelivers(householdId: string, delivers: boolean, by: Sender<MedActor>): MedStep!(MedicationsRejected | AuditLogRejected)
@@ -280,6 +287,8 @@ export const medicationsFromMachine = Layer.effect(
           },
         )
       },
+      countSupplyDays: (householdId, today, by) =>
+        sendAudited(householdId, { type: "countSupplyDays", today }, by, "med_supply_days_counted"),
       advanceDaysSupply: (householdId, medId, daysElapsed, by) =>
         sendAudited(householdId, { type: "advanceDaysSupply", medId, daysElapsed }, by, "med_days_supply_advanced"),
       correctSupply: (householdId, medId, daysSupply, by) =>

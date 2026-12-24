@@ -94,7 +94,7 @@ function decodeCheckDetail(raw: unknown): CheckbookPaymentDetail | undefined {
   return Option.getOrUndefined(
     Schema.decodeUnknownOption(CheckbookPaymentDetailSchema)({
       paymentRef: vendor.id,
-      status: normalizeCheckbookStatus(vendor.status),
+      status: normalizeCheckbookStatus(vendor.status) ?? "in_process",
       amountCents,
     }),
   )
@@ -251,7 +251,7 @@ function parseCheckbookSignatureHeader(header: string | null): { readonly nonce:
 }
 
 export type WebhookVerifyResult =
-  | { readonly ok: true; readonly event: ForwardedProviderEvent }
+  | { readonly ok: true; readonly event: ForwardedProviderEvent | undefined }
   | { readonly ok: false; readonly status: number; readonly error: string }
 
 export function verifyAndParseCheckbookWebhook(input: {
@@ -288,6 +288,7 @@ export function verifyAndParseCheckbookWebhook(input: {
     return { ok: false, status: 401, error: "stale_webhook_timestamp" }
   }
   const normalizedStatus = normalizeCheckbookStatus(payload.status)
+  if (normalizedStatus === undefined) return { ok: true, event: undefined }
   const eventType = "check.update"
   const occurredAt = new Date(tsMs).toISOString()
   const evidence: Record<string, string | number | boolean> = {

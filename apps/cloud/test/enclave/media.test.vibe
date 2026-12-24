@@ -1,4 +1,4 @@
-// spec/cloud/enclave.md, "Story: Keep a household's photos and papers in one place"; spec/cloud/enclave.md, "Every household file is its own record, and sending one never changes another"; spec/cloud/enclave.md, "A file is available only after all its bytes arrived and matched its hash"; spec/cloud/enclave.md, "A file is reported received only by the device that has it"
+// spec/cloud/enclave.md, "Story: Keep a household's photos and papers in one place"; spec/cloud/enclave.md, "Every household file is its own record, and sending one never changes another"; spec/cloud/enclave.md, "A file is available only after all its bytes arrived and matched its hash"; spec/cloud/enclave.md, "A file is reported received only by the device that has it"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"
 import { assert, describe, it } from "@effect/vitest"
 import { NodeFileSystem } from "@effect/platform-node"
 import { Store, storeLayer } from "@elizaos/cloud-worker"
@@ -14,10 +14,19 @@ module node {
   import path from "node:path"
   import { pathToFileURL } from "node:url"
 
+  export const MARGARETS_KEY = "arn:aws:kms:us-east-1:000000000000:key/1f0c2d9e-hh-margaret"
+
   export interface RunningBucket {
     readonly origin: string
     /** @throws {never} */
-    getState(): { readonly objects: Readonly<Record<string, string>> }
+    getState(): {
+      readonly objects: Readonly<Record<string, string>>
+      readonly keys: Record<string, { readonly keyId: string; readonly alias?: string; readonly keyState: "Enabled" | "PendingDeletion" }>
+    }
+    readonly faults: {
+      /** @throws {never} */
+      arm(rule: { readonly method: string; readonly path: string; readonly status: number }): unknown
+    }
     stop(): Promise<void>
   }
 
@@ -33,7 +42,9 @@ module node {
     const mod = (await import(pathToFileURL(path.join(testDir, "../../../../emulators/aws-kms-s3.ts")).href)) as {
       readonly createAwsKmsS3Emulator: () => Promise<RunningBucket>
     }
-    return await mod.createAwsKmsS3Emulator()
+    const bucket = await mod.createAwsKmsS3Emulator()
+    bucket.getState().keys[MARGARETS_KEY] = { keyId: MARGARETS_KEY, alias: "alias/grace-hdek-hh_margaret", keyState: "Enabled" }
+    return bucket
   }
 
   export interface HeldAnswer {
@@ -116,7 +127,7 @@ module node {
   }
 }
 
-import { requestTo, startBucket, startSlowBucket, unreadUpload, type RunningBucket, type SlowBucket } from node
+import { MARGARETS_KEY, requestTo, startBucket, startSlowBucket, unreadUpload, type RunningBucket, type SlowBucket } from node
 
 const MEDIA = "/api/product/enclave/media"
 const CONTENT = `${MEDIA}/content`
@@ -261,7 +272,20 @@ effect function walkTheStore(bucket: RunningBucket) {
     [503, [503, ""]],
   )
 
-  assert.strictEqual((try answer(env, "acc_susan", "POST", "/api/product/enclave/privacy/shred", {})).status, 200)
+  const deleteEverything = effect () => (try answer(env, "acc_susan", "POST", "/api/product/enclave/privacy/shred", {})).status
+  const margaretsKey = () => bucket.getState().keys[MARGARETS_KEY]?.keyState
+  bucket.faults.arm({ method: "GET", path: "/grace-phi-enclave", status: 503 })
+  assert.strictEqual(try deleteEverything(), 503)
+  assert.deepStrictEqual([margaretsKey(), Object.keys(bucket.getState().objects).filter(household).length], ["Enabled", 3])
+  try rows("SET SESSION AUTHORIZATION postgres")
+  try rows("ALTER TABLE grace_push_tokens RENAME TO grace_push_tokens_away")
+  try rows("SET SESSION AUTHORIZATION grace_app")
+  assert.notStrictEqual(try deleteEverything(), 200)
+  assert.strictEqual(margaretsKey(), "PendingDeletion")
+  try rows("SET SESSION AUTHORIZATION postgres")
+  try rows("ALTER TABLE grace_push_tokens_away RENAME TO grace_push_tokens")
+  try rows("SET SESSION AUTHORIZATION grace_app")
+  assert.strictEqual(try deleteEverything(), 200)
   assert.deepStrictEqual(Object.keys(bucket.getState().objects).filter(household), [])
   try rows("SET SESSION AUTHORIZATION postgres")
   assert.deepStrictEqual(try rows("SELECT media_id FROM grace_household_media WHERE household_id = 'hh_margaret' UNION ALL SELECT media_id FROM grace_household_media_receipts WHERE household_id = 'hh_margaret'"), [])
