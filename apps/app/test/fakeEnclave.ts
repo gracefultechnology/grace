@@ -184,7 +184,7 @@ export function fakeEnclave(
             coSignedBy: "NoTap", coSignedPro: "", coSignedRevision: 0, caregiverDeclined: false, tappedBy: "NoTap", hireTaps: 0, addressReleased: false,
             bookedEvidence: "", completedBy: "NoTap", invoiceRef: "", cancelling: false,
           }],
-          asks: plumber ? [...homeServices.asks, {
+          asks: plumber && homeServices.trustedPros.includes("Mike's Plumbing") ? [...homeServices.asks, {
             jobId, proId: "Mike's Plumbing", businessName: "Mike's Plumbing", source: "TrustedPro", status: "Calling",
             priceKind: "FixedPrice", priceCents: 0, priceHiCents: 0, slot: 0, revision: 0, evidenceRef: "",
           }] : homeServices.asks,
