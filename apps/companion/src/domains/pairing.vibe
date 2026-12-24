@@ -37,7 +37,6 @@ import {
   ALL_CAREGIVER_ROLES,
   ALL_HOUSEHOLD_AREAS,
   areaConnected,
-  callerIdForRole,
   memberIdForRole,
   resolveMemberId,
   type CaregiverRole,
@@ -214,7 +213,6 @@ effect function applySessionHealthAndRestore(
         : ALL_HOUSEHOLD_AREAS,
       ...(accountId !== undefined && accountId !== "" ? { accountId } : {}),
       memberId,
-      callerId: callerIdForRole(role),
       householdId: health.householdId,
       ...(current.kind === "Connected" && current.accountId === accountId && current.householdId === health.householdId &&
         current.memberId === memberId && current.pushDeviceId ? { pushDeviceId: current.pushDeviceId } : {}),
@@ -450,7 +448,6 @@ effect function finalizeConnectedPairing(
       areas: areasForGrants(draft.pendingMeta.grants ?? draft.activeInvite?.grants, draft.pendingMeta.role),
       ...(signedInAccountId !== undefined ? { accountId: signedInAccountId } : {}),
       memberId: resolvedMemberId,
-      callerId: callerIdForRole(draft.pendingMeta.role),
       ...(resolvedHouseholdId !== undefined && resolvedHouseholdId !== "" ? { householdId: resolvedHouseholdId } : {}),
       ...(token !== undefined && token !== "" ? { sessionToken: token } : {}),
     }

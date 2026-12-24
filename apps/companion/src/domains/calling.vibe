@@ -32,6 +32,7 @@ import {
   canStartSharing,
   canStopSeeing,
   canStopSharing,
+  canSyncCircle,
   canTakeControl,
   canTickRing,
   canTickShare,
@@ -44,12 +45,20 @@ import {
   type ScreenMsgKind,
   type ScreenTarget,
 } from "../../gen/shared__calling.effect.vibe"
-import type { Machine as CareCircleMachine } from "../../gen/shared__careCircle.effect.vibe"
-import { callServerAckSender, phoneCallDeviceSender, tabletRelayAckSender } from "../actors.auth.vibe"
+import {
+  callable,
+  effectiveCanControlScreen,
+  isActiveMember,
+  personOf,
+  roleOf,
+  type Machine as CareCircleMachine,
+} from "../../gen/shared__careCircle.effect.vibe"
+import { callServerAckSender, phoneCallDeviceSender, tabletRelayAckSender, videoCallingConfigSenders } from "../actors.auth.vibe"
 import {
   ALL_CAREGIVER_ROLES,
+  areaConnected,
   newId,
-  resolveCallerId,
+  resolveMemberId,
   type CompanionCallMediaState,
   type LiveKitConnection,
 } from "../companionTypes.ts"
@@ -97,14 +106,36 @@ function sameGrant(a: LiveKitConnection | null, b: LiveKitConnection): boolean {
   return a !== null && a.url === b.url && a.roomName === b.roomName && a.token === b.token
 }
 
-effect function mirrorRemoteCalling(calling: CallingMachine.Shape, remote: unknown, enclaveAck: EnclaveAck) {
+function sameIds(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((id) => right.includes(id))
+}
+
+// spec/shared/calling.md, "Only callable circle members ring or join a call, and the senior is in every call"
+effect function syncCallingCircle(calling: CallingMachine.Shape, circle: CareCircleMachine.Shape) {
+  const people = try circle.get()
+  const call = try calling.get()
+  const callableIds = people.knownIds.filter((id) => callable(people, id))
+  const seeIds = callableIds.filter((id) => personOf(people, id).canViewScreen)
+  const helpIds = seeIds.filter((id) => effectiveCanControlScreen(people, id))
+  const primaryCaregiverId = people.knownIds.find((id) => isActiveMember(people, id) && roleOf(people, id) === "PrimaryCaregiver") ?? ""
+  const primaryId = people.carePlan === "ManagedMemorySupport" && helpIds.includes(primaryCaregiverId) ? primaryCaregiverId : ""
+  const { server } = videoCallingConfigSenders()
+  if (
+    (sameIds(call.callable, callableIds) && sameIds(call.seeScreen, seeIds) && sameIds(call.helpOnScreen, helpIds) &&
+      call.managedPrimary === primaryId && call.primaryCaregiver === primaryCaregiverId) ||
+    !canSyncCircle(call, callableIds, seeIds, helpIds, primaryId, primaryCaregiverId, server)
+  ) return
+  calling.send({ type: "syncCircle", callableIds, seeIds, helpIds, primaryId, primaryCaregiverId }, server) catch effect () => undefined
+}
+
+effect function mirrorRemoteCalling(calling: CallingMachine.Shape, me: string, remote: unknown, enclaveAck: EnclaveAck) {
   const server = callServerAckSender(enclaveAck)
   const tablet = tabletRelayAckSender(enclaveAck)
   if (!isRecord(remote) || server === undefined || tablet === undefined) return
   const remotePhase = textOf(remote.phase)
   if (remotePhase === "Ringing" && textOf(remote.caller) === seniorId) {
     const callee = textOf(remote.withWhom)
-    if (callee !== "" && canPlaceCall(try calling.get(), callee, tablet)) {
+    if (callee === me && canPlaceCall(try calling.get(), callee, tablet)) {
       const privateContext = Schema.decodeUnknownSync(CallingSchemas.SecretCallContext)("")
       calling.send(
         { type: "placeCall", callee, wantsScreen: remote.wantsScreen === true, privateContext },
@@ -166,25 +197,31 @@ effect function reconcileCallMedia(
 ) {
   const call = try calling.get()
   const session = try sessionSvc.get()
-  const me = resolveCallerId(session, try circle.get())
+  const me = resolveMemberId(session, try circle.get())
   const grant = try sync(() => callMediaStore.get().livekit)
   const wanted = session.kind === "Connected" && call.videoCallingEnabled && isCallActive(call) ? grant : null
   try sync(() => syncCallMedia(wanted, !call.micOff.includes(me), !call.camOff.includes(me)))
 }
 
+// spec/shared/calling.md, "Story: Answer a call"
 effect function pollCallingOnce(
+  sessionSvc: CompanionSession.Shape,
   calling: CallingMachine.Shape,
+  circle: CareCircleMachine.Shape,
   callMediaStore: ReactiveStore<CompanionCallMediaState>,
   enclave: EnclaveClient.Shape,
 ) {
-  const current = try calling.get()
-  if (!current.videoCallingEnabled || !isCallActive(current)) return
+  const session = try sessionSvc.get()
+  if (!areaConnected(session, "calling") || !(try calling.get()).videoCallingEnabled) return
+  try syncCallingCircle(calling, circle)
+  const before = try calling.get()
   const snap = try enclave.fetchCalling()
+  if ((try sessionSvc.get()) !== session || (try calling.get()) !== before) return
   if (snap.livekit !== undefined) {
     const lk = snap.livekit
     try sync(() => callMediaStore.update((prev) => (sameGrant(prev.livekit, lk) ? prev : { ...prev, livekit: lk })))
   }
-  try mirrorRemoteCalling(calling, snap.state, snap.enclaveAck)
+  try mirrorRemoteCalling(calling, resolveMemberId(session, try circle.get()), snap.state, snap.enclaveAck)
 }
 
 export effect function pollCallingWhileActive(
@@ -201,7 +238,7 @@ export effect function pollCallingWhileActive(
   )
   try fork.scoped Effect.repeat(
     Effect.ignore(effect {
-      try Effect.ignore(pollCallingOnce(calling, callMediaStore, enclave))
+      try Effect.ignore(pollCallingOnce(sessionSvc, calling, circle, callMediaStore, enclave))
       try reconcileCallMedia(sessionSvc, calling, circle, callMediaStore)
     }),
     Schedule.spaced(Duration.millis(pollIntervalMs)),
@@ -223,7 +260,7 @@ export function makeCallingActions(
     const session = try sessionSvc.get()
     const device = phoneCallDeviceSender(session)
     if (device === undefined) throw new ActionRefused({ reason: "Not connected to a household yet." })
-    return { me: resolveCallerId(session, try circle.get()), device }
+    return { me: resolveMemberId(session, try circle.get()), device }
   }
 
   return {

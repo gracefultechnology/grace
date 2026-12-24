@@ -7,12 +7,13 @@ import { ALL_HOUSEHOLD_AREAS } from "../src/companionTypes.ts";
 import { createCompanionNativeBridge, type CompanionNativeBridge } from "../src/nativePlugins.ts";
 
 /** @throws {never} */
-export function connectedAs(role: CaregiverRole): HouseholdSession {
+export function connectedAs(role: CaregiverRole, memberId?: string): HouseholdSession {
   return {
     kind: "Connected",
     role,
     areas: ALL_HOUSEHOLD_AREAS,
     accountId: "acc_test_caregiver",
+    ...(memberId !== undefined ? { memberId } : {}),
     householdId: "household-1",
     sessionToken: "eliza_session_test_token_12345",
   };

@@ -398,7 +398,7 @@ function connected(
 ) {
   return companionApplication({
     bridge,
-    session: connectedAs("PrimaryCaregiver"),
+    session: connectedAs("PrimaryCaregiver", videoCallingEnabled ? "susan" : undefined),
     enclaveLayer: respondingEnclave(fixture),
     videoCallingEnabled,
   })
@@ -2364,7 +2364,7 @@ it.effect(
 
       const appLayer = companionApplication({
         bridge: permissiveNativeBridge(),
-        session: connectedAs("PrimaryCaregiver"),
+        session: connectedAs("PrimaryCaregiver", "susan"),
         videoCallingEnabled: true,
         enclaveLayer: Layer.provide(
           enclaveClientFromHttp("https://enclave.grace.example", () => "eliza_session_parity_token"),
