@@ -58,7 +58,7 @@ const tileLabel = (photo) => `${senderOf(photo) ? `Photo from ${senderOf(photo)}
 const share = () => LAYER.need('familyShare');
 const callablePeople = () => {
   const calling = LAYER.need('calling');
-  return calling ? calling.helpers() : [];
+  return calling ? calling.helpers().filter(calling.offers) : [];
 };
 
 function markSeen(index) {

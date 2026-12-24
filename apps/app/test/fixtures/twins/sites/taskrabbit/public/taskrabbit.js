@@ -18,6 +18,7 @@ const ui = {
   times: [],
   searchText: "",
   searchOpen: false,
+  searchError: "",
   servicesOpen: false,
   accountOpen: false,
   detailsSubStep: 1,
@@ -83,6 +84,8 @@ function navigate(url) {
   ui.servicesOpen = false;
   ui.accountOpen = false;
   ui.searchOpen = false;
+  ui.searchError = "";
+  ui.confirmError = "";
   render();
 }
 
@@ -91,7 +94,7 @@ function findCategory(skillId) {
 }
 
 function findTasker(id) {
-  return ui.taskers.find((t) => t.id === id) || ui.taskers[0];
+  return ui.taskers.find((t) => t.id === id);
 }
 
 function renderTopHeader() {
@@ -199,6 +202,7 @@ function renderHome() {
               </ul>`
             : ""
         }
+        ${ui.searchError ? `<div class="tr-alert" role="alert" style="margin:12px 0 0;">${esc(ui.searchError)}</div>` : ""}
       </div>
       <div class="tr-chip-row" data-testid="category-button-row">
         ${ui.categories
@@ -457,7 +461,7 @@ function renderStep4Confirm(skillId) {
           <h2>${esc(cat.fullTitle)}</h2>
           <div style="font-weight:700;margin-bottom:8px;">Tasker: ${esc(tasker.name)}</div>
           <div style="font-size:14px;color:#5C6662;margin-bottom:6px;">📅 ${esc(d.dateLabel)} at ${esc(d.timeLabel)}</div>
-          <div style="font-size:14px;color:#5C6662;margin-bottom:6px;">📍 ${esc(d.streetAddress || "350 5th Ave, New York, NY 10118")}</div>
+          <div style="font-size:14px;color:#5C6662;margin-bottom:6px;">📍 ${esc(d.streetAddress)}</div>
           <div style="font-size:14px;color:#5C6662;margin-bottom:14px;">📏 ${esc(d.taskSize)}</div>
           <a class="tr-btn-outline" href="/book/${esc(cat.id)}/details" data-nav="/book/${esc(cat.id)}/details" style="height:36px;font-size:13px;margin-bottom:18px;">Edit Task</a>
           <h3 style="margin-top:0;">Price Details</h3>
@@ -569,8 +573,20 @@ function renderLoginPage() {
   `;
 }
 
+function missingBookingStep(route) {
+  if (route.kind !== "book-schedule" && route.kind !== "book-confirm") return "";
+  const { skillId, streetAddress, taskerId } = ui.state.draft;
+  if (skillId !== findCategory(route.skillId).id || !streetAddress) return "details";
+  return taskerId ? "" : "recommendations";
+}
+
 function render() {
   if (!ui.state) return;
+  const missing = missingBookingStep(currentRoute());
+  if (missing) {
+    ui.detailsSubStep = 1;
+    window.history.replaceState({}, "", `/book/${currentRoute().skillId}/${missing}`);
+  }
   const route = currentRoute();
   if (route.kind === "login") root.innerHTML = renderLoginPage();
   else if (route.kind === "tasks") root.innerHTML = renderTasksPage();
@@ -628,6 +644,7 @@ function bindEvents(route) {
     });
     homeSearch.addEventListener("input", () => {
       ui.searchText = homeSearch.value;
+      ui.searchError = "";
       ui.searchOpen = true;
       render();
       const el = document.getElementById("home-search-bar");
@@ -640,7 +657,13 @@ function bindEvents(route) {
     homeSearchForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       const q = ui.searchText.trim().toLowerCase();
-      const hit = ui.categories.find((c) => c.name.toLowerCase().includes(q) || c.fullTitle.toLowerCase().includes(q)) || ui.categories[0];
+      const hit = q ? ui.categories.find((c) => c.name.toLowerCase().includes(q) || c.fullTitle.toLowerCase().includes(q)) : undefined;
+      if (!hit) {
+        ui.searchError = q ? `No services match “${ui.searchText.trim()}”.` : "Enter a service to search for.";
+        ui.searchOpen = false;
+        render();
+        return;
+      }
       const res = await apiPost("/api/taskrabbit/draft", { skillId: hit.id });
       ui.state = res.state;
       ui.detailsSubStep = 1;
@@ -815,7 +838,12 @@ function bindEvents(route) {
   }
 
   const togglePw = document.getElementById("tr-toggle-pw");
-  if (togglePw) togglePw.addEventListener("click", () => { ui.showPassword = !ui.showPassword; render(); });
+  if (togglePw) {
+    togglePw.addEventListener("click", () => {
+      ui.showPassword = !ui.showPassword;
+      document.getElementById("tr-password").type = ui.showPassword ? "text" : "password";
+    });
+  }
 
   const loginForm = document.getElementById("tr-login-form");
   if (loginForm) {
@@ -846,7 +874,10 @@ async function init() {
   ui.taskers = data.taskers;
   ui.dates = data.dates;
   ui.times = data.times;
-  window.addEventListener("popstate", render);
+  window.addEventListener("popstate", () => {
+    ui.confirmError = "";
+    render();
+  });
   render();
 }
 

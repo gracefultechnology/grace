@@ -331,7 +331,6 @@ export async function createRideDispatchEmulator(
       res: ServerResponse,
       state: RideDispatchEmulatorState,
     ) => Promise<boolean> | boolean;
-    readonly onResetExtra?: () => void;
   },
   options: RideDispatchEmulatorOptions = {},
 ): Promise<RunningEmulator<RideDispatchEmulatorState>> {
@@ -341,7 +340,6 @@ export async function createRideDispatchEmulator(
   return createEmulatorServer<RideDispatchEmulatorState>({
     options,
     createInitial: () => {
-      config.onResetExtra?.();
       const driver = RIDE_DRIVER_ROSTER[0];
       return {
         seq: 0,

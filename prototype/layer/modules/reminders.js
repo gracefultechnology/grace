@@ -1015,9 +1015,16 @@ LAYER.apply('reminder', (value) => {
 
 const NUMBER_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, noon: 12 };
 
+const HOUR_WORDS = '(\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon)(?::(\\d{2}))?';
+const HALF_OF_DAY = "\\s*(a\\.?m\\.?|p\\.?m\\.?|o['’]?clock)";
+const SAID_WITH_HALF = new RegExp(`\\b${HOUR_WORDS}${HALF_OF_DAY}\\b`, 'i');
+const SAID_AFTER_AT = new RegExp(`\\b(?:at|by|around)\\s+${HOUR_WORDS}\\b`, 'i');
+const SAID_BARE = new RegExp(`\\b${HOUR_WORDS}\\b`, 'i');
+
 function spokenTime(text) {
-  const match = /\b(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon)(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?|o['’]?clock)?\b/i.exec(text);
-  if (!match || (!match[3] && !/\bat\b|time/i.test(text) && !/^\s*\S+\s*$/.test(text))) return null;
+  const bare = /\bat\b|time/i.test(text) || /^\s*\S+\s*$/.test(text);
+  const match = SAID_WITH_HALF.exec(text) || SAID_AFTER_AT.exec(text) || (bare ? SAID_BARE.exec(text) : null);
+  if (!match) return null;
   let hour = NUMBER_WORDS[match[1].toLowerCase()] || Number(match[1]);
   if (hour < 1 || hour > 12) return null;
   const half = String(match[3] || '').toLowerCase();
@@ -1231,7 +1238,7 @@ LAYER.canned((lower, text) => {
 
 LAYER.provide('reminders', {
   today: () => today(removalHeld() ? [...R.plans, R.family.plan] : R.plans).map((occurrence) => ({ id: occurrence.id, planId: occurrence.plan.id, title: occurrence.plan.title, at: occurrence.at, due: occurrence.due, state: occurrence.state, tablet: tabletWord(occurrence), companion: companionWord(occurrence, X.online), receipt: familyReceipt(occurrence), tellCaregiver: !!occurrence.plan.tellCaregiver })),
-  plans: () => R.plans.map((plan) => ({ ...plan, schedule: scheduleWords(plan) })),
+  plans: () => R.plans.map((plan) => ({ ...plan, schedule: scheduleWords(plan), repeats: repeatWords(plan), timeWords: listWords(plan.times.map(tLab)) })),
   addFromCaregiver: susanAddsReminder,
   editByCaregiver: (planId, spec) => {
     const plan = planOf(planId);

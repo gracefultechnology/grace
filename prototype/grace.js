@@ -658,7 +658,11 @@ function dedupe(say,working){
     return true;});
   return out.join('').trim();
 }
-function canned(t){if(t.includes('\n'))return [...new Set(t.split('\n').filter(x=>x.trim()&&!/^\[/.test(x)).map(x=>canned(x)))].filter((x,i,a)=>a.length<2||x!=='Hello, Margaret.'||i===0).join(' ');t=t.toLowerCase();return /^(hi|hello|hey)\b/.test(t.trim())?'Hello, Margaret.':/^i paid it|^i'll do it later/.test(t.trim())?'Okay, I’ll stop helping with the bill.':/no confirmation number/.test(t)?'The page says thank you, but I don\'t see a confirmation number.':/remind|glasses/.test(t)?'I’ll remind you Thursday at 9 AM to bring your glasses to Dr. Patel.':/calendar|today|appointment|doctor/.test(t)?'You have Dr. Patel Thursday at 10 AM, at the Main Street clinic. Nothing else until Saturday, when Susan picks you up for lunch at noon.':/email|susan|mail/.test(t)?'You have two new emails. Susan sent photos from Lily’s recital, and Main St Clinic sent a reminder about your appointment.':/bill|pay|chase/.test(t)?'Your Chase bill is $84.20, due tomorrow. I can walk you through paying it whenever you’re ready.':/weather/.test(t)?'It will be sunny this afternoon, about 52 degrees. A light coat should be enough.':/thank/.test(t)?'You’re welcome, Margaret.':'Of course. Tell me a little more, and I’ll help you with it.';}
+const dayOfEv=e=>dLong(e.day).split(',')[0];
+function calSay(){const doc=X.cal.events.find(e=>e.id===1),lunch=X.cal.events.find(e=>e.id===2);
+ return [doc&&`You have Dr. Patel ${dayOfEv(doc)} at ${tLab(doc.start)}, at the Main Street clinic.`,lunch&&`Nothing ${doc?'else ':''}until ${dayOfEv(lunch)}, when Susan picks you up for lunch at ${lunch.start===720?'noon':tLab(lunch.start)}.`].filter(Boolean).join(' ')||'I don’t see Dr. Patel or lunch with Susan on your calendar.';}
+function remindSay(){const doc=X.cal.events.find(e=>e.id===1);return `I’ll remind you ${doc?dayOfEv(doc)+' at 9 AM ':''}to bring your glasses to Dr. Patel.`;}
+function canned(t){if(t.includes('\n'))return [...new Set(t.split('\n').filter(x=>x.trim()&&!/^\[/.test(x)).map(x=>canned(x)))].filter((x,i,a)=>a.length<2||x!=='Hello, Margaret.'||i===0).join(' ');t=t.toLowerCase();return /^(hi|hello|hey)\b/.test(t.trim())?'Hello, Margaret.':/^i paid it|^i'll do it later/.test(t.trim())?'Okay, I’ll stop helping with the bill.':/no confirmation number/.test(t)?'The page says thank you, but I don\'t see a confirmation number.':/remind|glasses/.test(t)?remindSay():/calendar|today|appointment|doctor/.test(t)?calSay():/email|susan|mail/.test(t)?'You have two new emails. Susan sent photos from Lily’s recital, and Main St Clinic sent a reminder about your appointment.':/bill|pay|chase/.test(t)?'Your Chase bill is $84.20, due tomorrow. I can walk you through paying it whenever you’re ready.':/weather/.test(t)?'It will be sunny this afternoon, about 52 degrees. A light coat should be enough.':/thank/.test(t)?'You’re welcome, Margaret.':'Of course. Tell me a little more, and I’ll help you with it.';}
 async function ask(text,isEvent){
   if(!X.online){S.history.push({role:'user',content:text});return;}
   const retry=S._retry;S._retry=false;S.pend=isEvent?S.pend:text;
@@ -922,7 +926,7 @@ const dRel=d=>{const n=Math.round((d-D0)/864e5);return n===0?'Today':n===1?'Tomo
 const monday=d=>addD(d,-((d.getDay()+6)%7));
 let axId=10;
 const X={view:null,ts:'Normal',vol:60,muted:false,bright:100,wake:true,saving:false,wakeWait:'',online:true,sleep:false,fix:false,banner:null,listenT:null,wakeFrom:null,
- cal:{mode:'week',anchor:D0,sel:D0,detail:null,form:null,dlg:null,pick:null,
+ cal:{mode:'week',anchor:D0,sel:D0,detail:null,occ:null,form:null,dlg:null,pick:null,
   events:[{id:1,acct:'gmail',title:'Doctor’s appointment',day:addD(D0,1),start:600,end:660,where:'Main St clinic · 214 Main Street',who:'Dr. Patel',remind:'Day before',repeat:'Never',red:true,note:'From the clinic’s email · Visit form attached'},
           {id:2,acct:'gmail',title:'Lunch with Susan',day:addD(D0,3),start:720,end:810,where:'She’ll pick you up',remind:'1 hour before',repeat:'Never'},
           {id:3,title:'Hair appointment',day:addD(D0,5),start:900,end:960,where:'Linda’s salon',remind:'1 hour before',repeat:'Never'}],draft:null},
@@ -1062,21 +1066,24 @@ function hdr(title,o){o=o||{};const left=o.back?`<button class="pill main" data-
  $('ahdr').innerHTML=`${left?`<div class="hgrp">${left}</div>`:''}${tl}<span style="flex:1"></span>${lg?`<span class="ctitle" aria-hidden="true">${esc(title)}</span>`:''}<div class="hgrp">${right}<button class="winx apx" data-ax="close" aria-label="Close ${esc(title)}">${axi('x',24,1.75)}</button></div>`;}
 
 /* ---------- CALENDAR ---------- */
-function evOn(d){return vEv().filter(e=>sameD(e.day,d)||(e.repeat==='Every week'&&e.day<=d&&e.day.getDay()===d.getDay())||(e.repeat==='Every month'&&e.day<=d&&e.day.getDate()===d.getDate())).sort((a,b)=>a.start-b.start);}
-function calRow(e,d,extra){return `<div class="a-row${extra||''}" data-ax="ev:${e.id}" data-t="ev${e.id}"><div class="a-when"><b>${sameD(d,D0)?'Today':WK[d.getDay()]}</b><span>${tLab(e.start)}</span></div><span class="a-bar${e.red?' red':''}"></span><div><div class="a-ttl">${esc(e.title)}</div><div class="a-sub">${esc(e.draft?'Not added yet · Grace is asking you':[e.who,e.where,e.repeat!=='Never'?e.repeat.charAt(0)+e.repeat.slice(1).toLowerCase():''].filter(Boolean).join(' · '))}${e.draft?'':evTag(e)}</div></div><span class="chev">${axi('chevR',26,2.4)}</span></div>`;}
+const occursOn=(e,d)=>!(e.skip||[]).some(t=>sameD(new Date(t),d))&&(sameD(e.day,d)||(e.repeat==='Every week'&&e.day<=d&&e.day.getDay()===d.getDay())||(e.repeat==='Every month'&&e.day<=d&&e.day.getDate()===d.getDate()));
+const shownDay=e=>X.cal.occ&&X.cal.occ.id===e.id?X.cal.occ.day:e.day;
+function deleteOne(e){e.skip=(e.skip||[]).concat([+shownDay(e)]);let d=e.day;while(!occursOn(e,d))d=addD(d,1);e.day=d;}
+function evOn(d){return vEv().filter(e=>occursOn(e,d)).sort((a,b)=>a.start-b.start);}
+function calRow(e,d,extra){return `<div class="a-row${extra||''}" data-ax="ev:${e.id}:${+d}" data-t="ev${e.id}"><div class="a-when"><b>${sameD(d,D0)?'Today':WK[d.getDay()]}</b><span>${tLab(e.start)}</span></div><span class="a-bar${e.red?' red':''}"></span><div><div class="a-ttl">${esc(e.title)}</div><div class="a-sub">${esc(e.draft?'Not added yet · Grace is asking you':[e.who,e.where,e.repeat!=='Never'?e.repeat.charAt(0)+e.repeat.slice(1).toLowerCase():''].filter(Boolean).join(' · '))}${e.draft?'':evTag(e)}</div></div><span class="chev">${axi('chevR',26,2.4)}</span></div>`;}
 function calView(){const C=X.cal;
  if(C.form)return calForm();
  if(C.detail){const e=C.events.find(x=>x.id===C.detail);if(!e){C.detail=null;return calView();}
   hdr(e.title,{back:['Calendar','calback']});
   return `<div class="a-panel" data-proto-id="calendar-detail" style="max-width:880px;padding-top:8px">`+
-   [['clock',dLong(e.day)+' · '+tLab(e.start)+' to '+tLab(e.end)],['pin',e.where],e.who?['users',e.who]:null,['bell',e.remind==='No'?'No reminder':'Reminder '+e.remind.toLowerCase()],['repeat',e.repeat==='Never'?'Doesn’t repeat':'Repeats '+e.repeat.toLowerCase()],e.note?['mail',e.note]:null].filter(Boolean)
+   [['clock',dLong(shownDay(e))+' · '+tLab(e.start)+' to '+tLab(e.end)],['pin',e.where],e.who?['users',e.who]:null,['bell',e.remind==='No'?'No reminder':'Reminder '+e.remind.toLowerCase()],['repeat',e.repeat==='Never'?'Doesn’t repeat':'Repeats '+e.repeat.toLowerCase()],e.note?['mail',e.note]:null].filter(Boolean)
     .map(([i,t])=>`<div style="display:flex;align-items:center;gap:16px;margin-top:16px" class="a-b"><span style="color:var(--primary);display:flex">${axi(i,28,2)}</span>${esc(t)}</div>`).join('')+`</div>
    <div class="a-btns" style="margin-top:22px"><button class="a-btn" data-ax="evedit:${e.id}">${axi('pencil',22,2.2)}Edit</button><button class="a-btn warn" data-ax="evdel:${e.id}">${axi('trash',22,2.2)}Delete</button></div>`;}
  hdr('Calendar',{icon:'cal',actions:[{t:'Today',k:'caltoday'},{t:'Add',ic:'plus',prom:1,k:'caladd'}]});
  const seg=`<div class="a-seg" style="width:320px;padding:6px"><button class="spdo${C.mode==='week'?' sel':''}" style="height:52px" data-ax="calmode:week">Week</button><button class="spdo${C.mode==='month'?' sel':''}" style="height:52px" data-ax="calmode:month">Month</button></div>`;
- if(C.mode==='month'){const first=new Date(C.anchor.getFullYear(),C.anchor.getMonth(),1),start=monday(first);
+ if(C.mode==='month'){const first=new Date(C.anchor.getFullYear(),C.anchor.getMonth(),1),start=monday(first),cells=Math.ceil(((first.getDay()+6)%7+new Date(first.getFullYear(),first.getMonth()+1,0).getDate())/7)*7;
   let h=calBanner()+`<div class="a-mhead"><button class="a-rb" data-ax="calprev" aria-label="Previous month">${axi('chevL',28,2.4)}</button><span class="ttl">${MO[first.getMonth()]} ${first.getFullYear()}</span><button class="a-rb" data-ax="calnext" aria-label="Next month">${axi('chevR',28,2.4)}</button><span style="flex:1"></span>${seg}</div><div class="a-month" data-proto-id="calendar-month">`+['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d=>`<div class="h">${d}</div>`).join('');
-  for(let i=0;i<35;i++){const d=addD(start,i),o=d.getMonth()!==first.getMonth(),ev=evOn(d)[0];h+=`<div class="d${o?' o':''}${sameD(d,D0)?' today':''}${sameD(d,C.sel)?' sel':''}" data-ax="calday:${+d}">${d.getDate()}${ev&&!o?`<em class="${ev.red?'red':''}">${esc(ev.title.replace('’s appointment','').replace(' appointment',''))}</em>`:''}</div>`;}
+  for(let i=0;i<cells;i++){const d=addD(start,i),o=d.getMonth()!==first.getMonth(),ev=evOn(d)[0];h+=`<div class="d${o?' o':''}${sameD(d,D0)?' today':''}${sameD(d,C.sel)?' sel':''}" data-ax="calday:${+d}">${d.getDate()}${ev&&!o?`<em class="${ev.red?'red':''}">${esc(ev.title.replace('’s appointment','').replace(' appointment',''))}</em>`:''}</div>`;}
   return h+'</div>';}
  const m=monday(C.anchor),e6=addD(m,6),rng=m.getMonth()===e6.getMonth()?`${MO[m.getMonth()]} ${m.getDate()} – ${e6.getDate()}`:`${MO[m.getMonth()].slice(0,3)} ${m.getDate()} – ${MO[e6.getMonth()].slice(0,3)} ${e6.getDate()}`;
  let h=calBanner()+`<div class="a-mhead"><button class="a-rb" data-ax="calprev" aria-label="Previous week">${axi('chevL',28,2.4)}</button><span class="ttl">${rng}</span><button class="a-rb" data-ax="calnext" aria-label="Next week">${axi('chevR',28,2.4)}</button><span style="flex:1"></span>${seg}</div><div class="a-week" data-proto-id="calendar-week">`;
@@ -1086,6 +1093,7 @@ function calView(){const C=X.cal;
  h+=`<div style="display:flex;align-items:baseline;gap:14px;margin:26px 0 14px"><h3 class="a-h">${esc(dRel(C.sel))}</h3><span class="a-s">${selEv.length?'':'Nothing planned'}</span></div>`+selEv.map(e=>calRow(e,C.sel,e.draft?' a-new':'')).join('');
  if(up.length)h+=`<h3 class="a-h" style="margin:24px 0 14px">Coming up</h3>`+up.map(([e,d])=>calRow(e,d,e.draft?' a-new':'')).join('');
  return h;}
+const lenOf=id=>{const e=X.cal.events.find(x=>x.id===id);return e?e.end-e.start:60;};
 function calForm(){const f=X.cal.form;hdr(f.id?'Edit appointment':'New appointment',{back:['Calendar','formcancel'],actions:[{t:'Save',ic:'check',prom:1,k:'formsave',dis:!f.title.trim()}]});
  const seg=(k,opts)=>`<div class="a-seg">${opts.map(t=>`<button class="spdo${f[k]===t?' sel':''}" data-ax="f:${k}:${t}">${t}</button>`).join('')}</div>`;
  const pick=X.cal.pick;let pk='';
@@ -1098,12 +1106,12 @@ function calForm(){const f=X.cal.form;hdr(f.id?'Edit appointment':'New appointme
   <div class="frow"><span class="l">Where (optional)</span><input class="axin" data-axin="where" value="${esc(f.where||'')}" placeholder="Add a place"></div></div>
  <div class="fgrp">
   <div class="frow"><span class="l">Day</span><span class="fv">${axi('cal',24,2)}${esc(dLong(f.day))}<button class="a-btn" data-ax="pick:day">Change</button></span>${pick==='day'?pk:''}</div>
-  <div class="frow"><span class="l">Time</span><span class="fv">${axi('clock',24,2)}${tLab(f.start)} to ${tLab(f.start+60)}<button class="a-btn" data-ax="pick:time">Change</button></span>${pick==='time'?pk:''}</div></div>
+  <div class="frow"><span class="l">Time</span><span class="fv">${axi('clock',24,2)}${tLab(f.start)} to ${tLab(f.start+lenOf(f.id))}<button class="a-btn" data-ax="pick:time">Change</button></span>${pick==='time'?pk:''}</div></div>
  <div class="fgrp">
   <div class="frow"><span class="l">Repeats</span>${seg('repeat',['Never','Every week','Every month'])}</div>
   <div class="frow"><span class="l">Remind me</span>${seg('remind',['No','Day before','1 hour before'])}</div></div></div>`;}
 function calDlg(){const d=X.cal.dlg;if(!d)return '';const e=X.cal.events.find(x=>x.id===d);if(!e)return '';const rep=e.repeat!=='Never';
- return `<div class="a-scrim"><div class="a-dlg"><h3 class="a-h" style="font-size:30px;line-height:38px">Delete ${esc(e.title)}?</h3><div class="a-b" style="margin-top:8px;color:var(--muted-foreground)">${rep?'It repeats '+e.repeat.toLowerCase()+'.':dLong(e.day)+' at '+tLab(e.start)+'.'}</div><div class="a-btns">${rep?`<button class="a-btn warn" data-ax="delone:${e.id}">${axi('trash',22,2.2)}Delete only this one</button><button class="a-btn warn" data-ax="delall:${e.id}">${axi('trash',22,2.2)}Delete every one</button>`:`<button class="a-btn warn" data-ax="delall:${e.id}">${axi('trash',22,2.2)}Delete it</button>`}<button class="a-btn" data-ax="keep">Keep it</button></div></div></div>`;}
+ return `<div class="a-scrim"><div class="a-dlg"><h3 class="a-h" style="font-size:30px;line-height:38px">Delete ${esc(e.title)}?</h3><div class="a-b" style="margin-top:8px;color:var(--muted-foreground)">${dLong(shownDay(e))+' at '+tLab(e.start)+'.'+(rep?' It repeats '+e.repeat.toLowerCase()+'.':'')}</div><div class="a-btns">${rep?`<button class="a-btn warn" data-ax="delone:${e.id}">${axi('trash',22,2.2)}Delete only this one</button><button class="a-btn warn" data-ax="delall:${e.id}">${axi('trash',22,2.2)}Delete every one</button>`:`<button class="a-btn warn" data-ax="delall:${e.id}">${axi('trash',22,2.2)}Delete it</button>`}<button class="a-btn" data-ax="keep">Keep it</button></div></div></div>`;}
 
 /* ---------- EMAIL ---------- */
 const mailOf=id=>X.mail.items.find(m=>m.id===id);
@@ -1121,7 +1129,8 @@ function mailView(){const M=X.mail;
   if(c.picker){hdr('New email',{back:[c.pickFor?'New email':'Inbox',c.pickFor?'pickback':'cdiscard']});
    return `<h3 class="a-h">${c.pickFor==='cc'?'Who should get a copy?':c.pickFor==='bcc'?'Who should get a hidden copy?':'Who is it to?'}</h3><div class="a-search" style="margin:16px 0 20px">${axi('search',26,2.2)}<input class="axin" data-axin="pickq" value="${esc(c.pickq||'')}" placeholder="Type a name or email address" style="flex:1;border:0;outline:none;background:transparent;font:inherit;color:var(--foreground)"></div><div class="a-people">`+
     PEOPLE.filter(([n])=>!c.pickq||n.toLowerCase().includes(c.pickq.toLowerCase())).map(([n,a])=>`<div class="a-person" data-ax="to:${esc(n)}">${av(a,88)}${esc(n)}</div>`).join('')+'</div>';}
-  hdr(c.replyTo?'Reply':'New email',{back:[c.replyTo?mailOf(c.replyTo).from+'’s email':'Inbox','cback'],actions:[{t:'Discard',ic:'trash',k:'cdiscard'}]});
+  const original=c.replyTo&&mailOf(c.replyTo);
+  hdr(c.replyTo?'Reply':'New email',{back:[original?original.from+'’s email':'Inbox','cback'],actions:[{t:'Discard',ic:'trash',k:'cdiscard'}]});
   const chip=(n,f,i)=>{const w=PEOPLE.find(p=>p[0]===n);return `<span class="a-chipc">${w?av(w[1],46):''}${esc(n)}<button class="rcx" data-ax="rmrcp:${f}:${i}" aria-label="Remove ${esc(n)}">${axi('x',18,2.4)}</button></span>`;};
   const row=(f,lab)=>`<div class="a-frow"><span class="a-flabel">${lab}</span><span style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;flex:1;padding:6px 0">${(f==='to'?[c.to].filter(Boolean):c[f]).map((n,i)=>chip(n,f,i)).join('')}<button class="a-btn rcadd" data-ax="addrcp:${f}" aria-label="Add to ${lab}">${axi('plus',20,2.4)}</button></span></div>`;
   const fromRow=mailAccs().length>1?(()=>{const fid=c.from||fromFor(c.to),fa=accOf(fid);return `<div class="a-frow" style="position:relative"><span class="a-flabel">From</span><button class="a-btn" data-ax="frommenu" data-t="from" style="height:56px">${esc(fa?fa.addr:'')}${axi('chevR',20,2.2).replace('<svg','<svg style="transform:rotate(90deg)"')}</button>${c.fromMenu?`<div class="rpop acmenu" style="position:absolute;left:150px;top:66px;z-index:5"><div style="display:flex;align-items:center;justify-content:space-between;gap:20px"><div class="a-h2">Send from</div><button class="rpx" data-ax="frommenu" aria-label="Close">${axi('x',22,2)}</button></div>${mailAccs().map(a=>`<div class="a-row${a.id===fid?' sel':''}" data-ax="from:${a.id}" style="margin-top:8px;min-height:76px"><div><div class="a-ttl">${esc(a.addr)}</div><div class="a-sub">${esc(a.name)}</div></div>${a.id===fid?`<span style="margin-left:auto;color:var(--primary);display:flex">${axi('check',26,2.6)}</span>`:''}</div>`).join('')}</div>`:''}</div>`;})():'';
@@ -1374,7 +1383,7 @@ function setView(){const P=X.set.page,PIC={'Account':'users','Text size':'type',
  return `<div class="a-split">${nav}<div>${r}</div></div>`;}
 
 /* ---------- render hook (called from renderSite) ---------- */
-function axRender(){const on=APPS.includes(S.view);$('awin').hidden=!on;
+function axRender(){if(S.view!=='calendar'||!X.cal.detail)X.cal.occ=null;const on=APPS.includes(S.view);$('awin').hidden=!on;
  if(X.online){const ob=X.mail.items.filter(m=>m.folder==='outbox');if(ob.length){ob.forEach(m=>m.folder='sent');setTimeout(()=>axToast(ob.length>1?'Your waiting emails were sent':'Your email to '+esc(ob[0].from)+' was sent'),300);}}
  if(on){const pg=$('apg'),st=pg.scrollTop,key=S.view+JSON.stringify([X.cal.mode,X.cal.detail,!!X.cal.form,X.mail.read,X.mail.folder,!!X.mail.compose,X.mail.viewer,X.mail.pdf,X.set.page,X.files.tab,X.files.view,X.files.pdf]);
   const focus=document.activeElement&&document.activeElement.dataset&&document.activeElement.dataset.axin,selS=focus?document.activeElement.selectionStart:0;
@@ -1482,7 +1491,7 @@ function axClick(e){const t=e.target.closest('[data-ax]');if(!t)return;const [k,
   case 'calprev':C.anchor=C.mode==='week'?addD(C.anchor,-7):new Date(C.anchor.getFullYear(),C.anchor.getMonth()-1,1);if(C.mode==='week')C.sel=addD(C.sel,-7);break;
   case 'calnext':C.anchor=C.mode==='week'?addD(C.anchor,7):new Date(C.anchor.getFullYear(),C.anchor.getMonth()+1,1);if(C.mode==='week')C.sel=addD(C.sel,7);break;
   case 'calday':C.sel=new Date(+val);C.anchor=C.sel;if(C.mode==='month')C.mode='week';break;
-  case 'ev':{const ev=C.events.find(x=>x.id===+val);if(ev&&!ev.draft)C.detail=+val;break;}
+  case 'ev':{const [id,at]=val.split(':').map(Number),ev=C.events.find(x=>x.id===id);if(ev&&!ev.draft){C.detail=id;C.occ={id,day:new Date(at)};}break;}
   case 'calback':C.detail=null;break;
   case 'caladd':C.form={title:'',day:C.sel<D0?D0:C.sel,start:600,where:'',repeat:'Never',remind:'1 hour before'};C.pick=null;break;
   case 'evedit':{const ev=C.events.find(x=>x.id===+val);C.form={id:ev.id,title:ev.title,day:ev.day,start:ev.start,where:ev.where,repeat:ev.repeat,remind:ev.remind};C.pick=null;break;}
@@ -1491,12 +1500,12 @@ function axClick(e){const t=e.target.closest('[data-ax]');if(!t)return;const [k,
   case 'fday':C.form.day=new Date(+val);C.pick=null;break;
   case 'ftime':C.form.start=+val;C.pick=null;break;
   case 'f':{const [fk,fv]=val.split(/:(.*)/);C.form[fk]=fv;break;}
-  case 'formsave':{const f=C.form;if(!f.title.trim())return;if(f.id){Object.assign(C.events.find(x=>x.id===f.id),{title:f.title,day:f.day,start:f.start,end:f.start+60,where:f.where,repeat:f.repeat,remind:f.remind});C.detail=f.id;axTell(`Margaret changed the appointment “${f.title}”.`,'You changed '+f.title+'.');}
+  case 'formsave':{const f=C.form;if(!f.title.trim())return;if(f.id){Object.assign(C.events.find(x=>x.id===f.id),{title:f.title,day:f.day,start:f.start,end:f.start+lenOf(f.id),where:f.where,repeat:f.repeat,remind:f.remind});C.detail=f.id;C.occ=null;axTell(`Margaret changed the appointment “${f.title}”.`,'You changed '+f.title+'.');}
    else{const ev={id:++axId,title:f.title.trim(),day:f.day,start:f.start,end:f.start+60,where:f.where,repeat:f.repeat,remind:f.remind};C.events.push(ev);C.sel=f.day;C.anchor=f.day;axTell(`Margaret added “${ev.title}” on ${dLong(ev.day)} at ${tLab(ev.start)} to her calendar herself.`,'You added '+ev.title+'.');X.guide={target:'ev'+ev.id,kind:'confirm',scroll:true};}
    C.form=null;C.pick=null;axToast('Saved to your calendar');break;}
   case 'evdel':C.dlg=+val;break;
   case 'keep':C.dlg=null;break;
-  case 'delall':case 'delone':{const ev=C.events.find(x=>x.id===+val);if(k==='delone'&&ev.repeat!=='Never'){ev.skip=(ev.skip||[]).concat([+C.sel]);ev.day=addD(ev.day,ev.repeat==='Every week'?7:30);}else C.events=C.events.filter(x=>x.id!==+val);C.dlg=null;C.detail=null;axToast('Deleted '+ev.title);axTell(`Margaret deleted “${ev.title}” from her calendar.`,'You deleted '+ev.title+'.');break;}
+  case 'delall':case 'delone':{const ev=C.events.find(x=>x.id===+val);if(k==='delone'&&ev.repeat!=='Never')deleteOne(ev);else C.events=C.events.filter(x=>x.id!==+val);C.dlg=null;C.detail=null;axToast('Deleted '+ev.title);axTell(`Margaret deleted “${ev.title}” from her calendar.`,'You deleted '+ev.title+'.');break;}
   case 'call':axToast('In the full version this calls the clinic');return;
   case 'dir':axToast('In the full version this shows the way on a map');return;
   case 'folder':M.folder=val==='draft'?'drafts':val;M.acct=null;M.q='';break;
@@ -1524,11 +1533,11 @@ function axClick(e){const t=e.target.closest('[data-ax]');if(!t)return;const [k,
   case 'attach':M.compose.menu=!M.compose.menu;break;
   case 'att':M.compose.att.push(val==='file'?'program':'garden');M.compose.menu=false;break;
   case 'rmatt':M.compose.att.splice(+val,1);break;
-  case 'send':{const c=M.compose;if(!c.to)return;if(c.draftId)M.items=M.items.filter(m=>m.id!==c.draftId);const fid=c.from||fromFor(c.to)||'gmail';X.acc.last[c.to]=fid;M.items.push({id:'s'+(++axId),acct:fid,from:c.to,av:'D:var(--avatar-2)',subj:c.subj||'(no subject)',time:'Just now',folder:X.online?'sent':'outbox',body:c.body});if(c.replyTo){mailOf(c.replyTo).replied=c.body;M.read=null;}M.compose=null;axToast(X.online?'Sent to '+esc(c.to):'Waiting in Outbox until you’re back online');axTell(`Margaret tapped Send: her email to ${c.to} is sent.`,'You sent your email to '+c.to+'.');break;}
+  case 'send':{const c=M.compose;if(!c.to)return;if(c.draftId)M.items=M.items.filter(m=>m.id!==c.draftId);const fid=c.from||fromFor(c.to)||'gmail';X.acc.last[c.to]=fid;M.items.push({id:'s'+(++axId),acct:fid,from:c.to,av:'D:var(--avatar-2)',subj:c.subj||'(no subject)',time:'Just now',folder:X.online?'sent':'outbox',body:c.body});if(c.replyTo){const original=mailOf(c.replyTo);if(original)original.replied=c.body;M.read=null;}M.compose=null;axToast(X.online?'Sent to '+esc(c.to):'Waiting in Outbox until you’re back online');axTell(`Margaret tapped Send: her email to ${c.to} is sent.`,'You sent your email to '+c.to+'.');break;}
   case 'mrestore':{const m=mailOf(M.read);m.folder=m.prevFolder||'inbox';M.read=null;axToast('Moved back to '+(m.folder==='sent'?'Sent':'Inbox'));break;}
   case 'mkill':{const m=mailOf(M.read);M.items=M.items.filter(x=>x!==m);M.read=null;axToast('Deleted for good');break;}
   case 'mdel':{const m=mailOf(M.read);m.prevFolder=m.folder;M.undo={id:m.id,folder:m.folder};m.folder='trash';M.read=null;axToast('Moved to Trash',true);axTell(`Margaret deleted ${m.from}’s email.`,'You deleted '+m.from+'’s email.');break;}
-  case 'undo':if(M.undo){mailOf(M.undo.id).folder=M.undo.folder;M.undo=null;$('axToast').classList.remove('on');}break;
+  case 'undo':if(M.undo){const m=mailOf(M.undo.id);if(m)m.folder=M.undo.folder;M.undo=null;$('axToast').classList.remove('on');}break;
   case 'spage':X.set.page=val;X.acc.page=null;break;
   case 'acgo':S.view='settings';X.set.page='Email & calendar';X.acc.page=null;break;
   case 'mesend':{const M=X.me,d=M.input.replace(/\D/g,'');M.err='';if(!d.length){M.err='Type your mobile number first.';break;}if(d.length!==10){M.err='That’s '+d.length+' numbers. A mobile number has 10, with the area code.';break;}M.num=meFmt(d);M.step='code';M.code='';M.old=false;M.resent=false;axToast('Code texted to '+esc(M.num));break;}

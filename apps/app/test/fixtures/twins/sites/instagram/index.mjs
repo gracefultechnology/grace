@@ -94,6 +94,14 @@ export async function handleRequest(req, res, state, ctx) {
     return true;
   }
 
+  if (req.method === 'POST' && pathname === '/api/instagram/search/recent') {
+    requireSignedIn(state, cookies);
+    const result = state.openFromSearch((await readJsonBody(req)).handle);
+    if (!result.ok) throw new HttpFault(result.error, 404);
+    sendJson(res, result);
+    return true;
+  }
+
   if (req.method === 'POST' && pathname === '/api/instagram/login') {
     const body = await readJsonBody(req);
     const result = state.login(body.username ?? body.email, body.password);

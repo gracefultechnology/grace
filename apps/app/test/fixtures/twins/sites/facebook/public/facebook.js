@@ -59,7 +59,7 @@ function showToast(msg) {
   render();
   app.toastTimer = setTimeout(() => {
     app.toast = '';
-    render();
+    document.querySelector('.fb-toast')?.remove();
   }, 3500);
 }
 
@@ -290,7 +290,7 @@ function renderPostCard(post) {
             </div>
           </div>
         </div>
-        <div class="fb-circle-btn" role="button" tabindex="0" aria-label="Actions for this post" style="background:transparent;width:36px;height:36px;">•••</div>
+        <a class="fb-circle-btn" href="/stub/post-actions" aria-label="Actions for this post" style="background:transparent;width:36px;height:36px;">•••</a>
       </div>
 
       <div class="fb-post-body">${esc(post.body)}</div>

@@ -307,12 +307,24 @@
     });
   }
 
+  function toastHtml() {
+    return S.toast ? `<div class="c-toast" role="status" data-proto-id="companion-toast">${esc(S.toast)}</div>` : "";
+  }
+
+  function paintToast() {
+    const screen = document.getElementById("phoneScreen");
+    if (!screen) return;
+    screen.querySelector(".c-toast")?.remove();
+    screen.insertAdjacentHTML("beforeend", toastHtml());
+  }
+
   function showToast(message) {
     S.toast = message;
+    paintToast();
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       S.toast = null;
-      render();
+      paintToast();
     }, 3200);
   }
 
@@ -1072,6 +1084,8 @@
     }).join("");
   }
 
+  let renderedPage = "";
+
   function render() {
     const htmlEl = document.documentElement;
     htmlEl.classList.toggle("dark", S.dark);
@@ -1094,6 +1108,10 @@
       S.tab === "home" ? renderHomeTab()
       : S.tab === "calendar" ? renderCalendarTab()
       : renderVaultTab();
+
+    const page = [S.tab, S.homeSub, S.servicesSub, S.vaultSub].join();
+    const scrollTop = page === renderedPage ? document.getElementById("phoneScroll")?.scrollTop ?? 0 : 0;
+    renderedPage = page;
 
     screen.innerHTML = `
       <div class="c-status-bar" aria-hidden="true">
@@ -1125,8 +1143,9 @@
       ${renderSafeZone()}
       ${renderTabBar()}
       ${renderSheet()}
-      ${S.toast ? `<div class="c-toast" role="status" data-proto-id="companion-toast">${esc(S.toast)}</div>` : ""}
+      ${toastHtml()}
     `;
+    document.getElementById("phoneScroll").scrollTop = scrollTop;
   }
 
   function handleAction(target, event) {
@@ -1661,11 +1680,8 @@
     if (el.id === "calSearchInput") {
       const selStart = el.selectionStart ?? el.value.length;
       const selEnd = el.selectionEnd ?? el.value.length;
-      const scrollTop = document.getElementById("phoneScroll")?.scrollTop ?? 0;
       S.calSearch = el.value;
       render();
-      const restoredScroll = document.getElementById("phoneScroll");
-      if (restoredScroll) restoredScroll.scrollTop = scrollTop;
       const restored = document.getElementById("calSearchInput");
       if (restored) {
         restored.focus();

@@ -1,4 +1,5 @@
 const { S, X, esc, axi, tLab } = G;
+const callingEnabled = () => !!(LAYER.flags && LAYER.flags.videoCalling);
 
 Object.assign(G.AXP, {
   wind: '<path d="M12.8 19.6A2 2 0 1 0 14 16H2"/><path d="M17.5 8a2.5 2.5 0 1 1 2 4H2"/><path d="M9.8 4.4A2 2 0 1 1 11 8H2"/>',
@@ -30,16 +31,19 @@ const WHICH_HELP = 'Are you hurt, or do you need help with the tablet?';
 const HURT = 'I’m hurt';
 const WITH_TABLET = 'Help with the tablet';
 const TABLET_REPLY = 'Someone can see your screen on a video call. Who would you like to call?';
+const TABLET_REPLY_NO_CALLING = 'I can help you right here on this tablet, or you can call or text Susan from your phone.';
 const SAYS_TABLET = /\b(the )?tablet\b|screen|computer/i;
 const SAYS_HURT = /\b(hurt|fell|yes|i am|i['’]m)\b/i;
-const ASKS_SAFE = /\b(safe|go (back )?in|back inside|okay now|ok now|all clear|can i (go|come))\b/i;
-const GOT_OUT = /\b(i(['’]m| am) (now )?(outside|out|safe)\b|i (just )?(left|got out|went out)\b|i(['’]ve| have) (left|got out|gone out)\b)/i;
+const ASKS_SAFE = /\b(safe(?! to (?!go|come|get|be|return|stay|use|turn))|go (back )?in|back inside|okay now|ok now|all clear)\b|\bcan i (go|come)( now)?( (back|home)\b|\s*[.?!]*$)/i;
+const GOT_OUT = /\b(i(['’]m| am) (now )?(outside|out(?! of (?!(the|my) (house|home)|here|there))|safe)\b|i (just )?(left|got out|went out)\b|i(['’]ve| have) (left|got out|gone out)\b)/i;
 const WATER_OFF = /\b(turned (it|the water) off|turned off the (water|valve)|water is off|it(['’]s| is) off)\b/i;
-const ASKS_SUSAN = /\b(susan|message|told|tell)\b/i;
+const ASKS_SUSAN = /\b(did|has|does|have) susan\b.*\b(know( yet| about (it|this|that))?\s*[.?!]*$|(get|got|see|seen|read) (it|that|((my|the|your) )?message)\b)|\b(did|have) you (tell|told|let|message|messaged) (susan|her)\b|\bdid (it|(my|the|your) message) (go|get|reach|send)\b/i;
+const FOLLOW_UP_MINUTES = 30;
 
-const hazard = { kind: null, words: null, at: null, relay: null, choosing: false, handled: false, attempt: 0, confirming: false };
+const hazard = { kind: null, words: null, at: null, relay: null, choosing: false, handled: false, attempt: 0, confirming: false, handledAt: null };
 const minutesNow = () => { const now = new Date(); return now.getHours() * 60 + now.getMinutes(); };
 const isActive = () => !!hazard.kind && !hazard.handled;
+const followUpsOver = () => hazard.handled && (minutesNow() - hazard.handledAt + 1440) % 1440 >= FOLLOW_UP_MINUTES;
 const atHome = () => isActive() && KINDS[hazard.kind].atHome;
 const askedWhich = () => {
   const last = S.history[S.history.length - 1];
@@ -68,8 +72,16 @@ function susanAnswer() {
 
 function fixedAnswer(text) {
   if (BARE_HELP.test(text)) return [WHICH_HELP, [HURT, WITH_TABLET]];
-  if (X.online && (TABLET_HELP.test(text) || text.trim().replace(/[.!]$/, '').toLowerCase() === WITH_TABLET.toLowerCase() || (askedWhich() && SAYS_TABLET.test(text)))) return [TABLET_REPLY, ['Video call Grace Help', 'Video call Susan']];
-  if (!hazard.kind || !KINDS[hazard.kind].atHome) return null;
+  const cleaned = text.trim().replace(/[.!]$/, '').toLowerCase();
+  if (cleaned === 'help me here') return ['Tell me what you’d like to do on the tablet and I’ll walk you through it step by step.'];
+  if (cleaned === 'call susan from my phone') return ['Please use your phone to call Susan.'];
+  if (cleaned === 'text susan') return ['Please use your phone to send Susan a text message.'];
+  if (X.online && (TABLET_HELP.test(text) || cleaned === WITH_TABLET.toLowerCase() || (askedWhich() && SAYS_TABLET.test(text)))) {
+    return callingEnabled()
+      ? [TABLET_REPLY, ['Video call Grace Help', 'Video call Susan']]
+      : [TABLET_REPLY_NO_CALLING, ['Help me here', 'Call Susan from my phone', 'Text Susan']];
+  }
+  if (!hazard.kind || !KINDS[hazard.kind].atHome || followUpsOver()) return null;
   if (GOT_OUT.test(text) || (hazard.kind === 'water' && WATER_OFF.test(text))) return [gotOutAnswer(text)];
   if (ASKS_SAFE.test(text)) return [safetyAnswer()];
   if (ASKS_SUSAN.test(text)) return [susanAnswer()];
@@ -90,9 +102,12 @@ function graceSays(text, chips, user) {
 
 const canCallSusan = () => {
   const calling = LAYER.need('calling');
-  return !!calling && X.online && calling.state().setUp && calling.family().includes('Susan');
+  return callingEnabled() && !!calling && X.online && calling.state().setUp && calling.family().includes('Susan');
 };
-const chipsOf = (kind) => (canCallSusan() ? KINDS[kind].chips || null : null);
+const chipsOf = (kind) => {
+  if (kind === 'urgent' && !callingEnabled()) return ['Call Susan from my phone', 'Text Susan'];
+  return canCallSusan() ? KINDS[kind].chips || null : null;
+};
 const wordsOf = (words) => (words ? String(words).trim().replace(/[.!]+$/, '') : null);
 const isRepeat = (kind) => isActive() && hazard.kind === kind && hazard.relay !== 'failed';
 const ALREADY = { delivered: 'Susan’s phone already has your message.', sending: 'I’m still sending it to Susan.' };
@@ -198,7 +213,7 @@ document.head.append(hazardStyle);
 
 LAYER.dialog('hz-choose', () => {
   if (!hazard.choosing) return '';
-  const choice = (kind) => `<button class="a-btn" data-ax="gx-hz-report:${kind}" data-t="hz-${kind}">${axi(KINDS[kind].icon, 24, 2.2)}${esc(KINDS[kind].label)}</button>`;
+  const choice = (kind) => `<button class="a-btn" data-ax="gx-hz-report:${kind}" data-t="hz-${kind}" data-story='spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"' data-quint="reportHomeHazard">${axi(KINDS[kind].icon, 24, 2.2)}${esc(KINDS[kind].label)}</button>`;
   const leave = X.online ? '' : `<div class="a-caution" data-t="hz-leave" style="margin-bottom:16px">${axi('alert', 28, 2.2)}<span>${esc(LEAVE_NOW)}</span></div>`;
   return `${leave}<h3 class="a-h" style="font-size:30px;line-height:38px">Report a problem at home</h3><div class="a-b" style="margin-top:8px;color:var(${X.online ? '--gx-muted-foreground' : '--gx-destructive'})">${esc(X.online ? CHOOSE_ONLINE : CHOOSE_OFFLINE)}</div><div class="a-btns">${choice('gas')}${choice('water')}${choice('smoke')}</div><div class="a-btns gx-hz-close-row"><button class="a-btn gx-hz-close" data-ax="gx-hz-cancel">Close</button></div>`;
 });
@@ -241,6 +256,7 @@ LAYER.act('cmp-hz-handled', () => {
   }
   const kind = KINDS[hazard.kind];
   hazard.handled = true;
+  hazard.handledAt = minutesNow();
   hazard.confirming = false;
   const companion = LAYER.need('companion');
   if (companion) companion.log('check', kind.atHome ? `You marked ${kind.handled} handled` : 'You marked her ask for help handled');
@@ -258,7 +274,7 @@ LAYER.provide('needs:hazard', () => {
     ? [['Yes, mark handled', 'gx-cmp-hz-handled', 0], ['Keep it', 'gx-cmp-hz-keep', 0]]
     : [['Mark handled', 'gx-cmp-hz-handled', 0]];
   const detail = hazard.confirming && kind.atHome ? 'Only do this once someone has checked the house.' : hazard.earlier ? `${tLab(hazard.at)} · Earlier: “${hazard.earlier.words}” · ${tLab(hazard.earlier.at)}` : `${tLab(hazard.at)} · ${hazard.resent ? `sent at ${tLab(hazard.sentAt)} when ${LAYER.herPossessive()} tablet came back online · ` : ''}${kind.said}`;
-  return [{ id: 'hazard', kind: 'hazard', icon: kind.icon, action: hazard.confirming ? null : [`Video call ${LAYER.her()}`, 'cp-call'], urgent: true, buttons, title: kind.title(LAYER.her(), hazard.kind === 'urgent' ? hazard.words : null), at: hazard.at, detail, art: axi(kind.icon, 24, 2) }];
+  return [{ id: 'hazard', kind: 'hazard', icon: kind.icon, action: hazard.confirming ? null : callingEnabled() ? [`Video call ${LAYER.her()}`, 'cp-call'] : [`Call ${LAYER.herPossessive()} phone`, 'cp-her-phone'], urgent: true, buttons, title: kind.title(LAYER.her(), hazard.kind === 'urgent' ? hazard.words : null), at: hazard.at, detail, art: axi(kind.icon, 24, 2) }];
 });
 
 LAYER.provide('hazard', {
@@ -309,7 +325,7 @@ LAYER.sheet('hazard-safety', {
       : hazard.relay === 'delivered'
         ? `<div class="lwait" role="status"><span style="display:flex;color:var(--gx-ok)">${axi('check', 26, 2.6)}</span><span>${esc(RECEIPT)}</span></div>`
         : `<div class="lwait" role="alert"><span style="display:flex;color:var(--gx-destructive)">${axi('alert', 26, 2.2)}</span><span>${esc(NOT_REACHED)}</span></div>`;
-    return `<h3 class="a-h" style="font-size:36px;line-height:44px">${esc(leave ? 'Leave the house now' : kind.act)}</h3>${hazard.kind === 'gas' ? '<div class="a-b" style="margin-top:10px;font-size:26px;line-height:34px">Don’t switch lights on or off.</div>' : ''}<div style="margin-top:18px">${relay}</div>${findNow ? `<div class="a-btns"><button class="a-btn prom" data-ax="gx-hz-find-now" data-t="hz-find-now">${axi('wrench', 24, 2.2)}${esc(findNow)}</button></div>` : ''}<div class="a-btns${findNow ? ' gx-hz-close-row' : ''}"><button class="a-btn${findNow ? ' gx-hz-close' : ''}" data-ax="gx-hz-safety-close" data-t="hz-close">Close</button></div>`;
+    return `<h3 class="a-h" style="font-size:36px;line-height:44px" data-story='spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"' data-quint="escalationOutputFor">${esc(leave ? 'Leave the house now' : kind.act)}</h3>${hazard.kind === 'gas' ? '<div class="a-b" style="margin-top:10px;font-size:26px;line-height:34px">Don’t switch lights on or off.</div>' : ''}<div style="margin-top:18px">${relay}</div>${findNow ? `<div class="a-btns"><button class="a-btn prom" data-ax="gx-hz-find-now" data-t="hz-find-now" data-story='spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"' data-quint="fixingTrade">${axi('wrench', 24, 2.2)}${esc(findNow)}</button></div>` : ''}<div class="a-btns${findNow ? ' gx-hz-close-row' : ''}"><button class="a-btn${findNow ? ' gx-hz-close' : ''}" data-ax="gx-hz-safety-close" data-t="hz-close">Close</button></div>`;
   },
 });
 LAYER.act('hz-safety-close', () => {

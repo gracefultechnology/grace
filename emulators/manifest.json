@@ -12,7 +12,7 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "contractHash": "7d2accce4ac328c6dccdb25dc6b6b9d316f148d3429c62f4952a1a84f5add201",
+      "contractHash": "be30260b946f70ce2fd42a74b72b0a4b3f0f42dbc963b6ede13290037974db38",
       "notes": "AWS S3 XML namespace alias covered by the AWS S3 PHI bucket emulator."
     },
     {
@@ -99,7 +99,7 @@
         "emulators/shared.ts"
       ],
       "status": "verified",
-      "contractHash": "83a543c7221798f1fb4c4223ba4c206a2d80f1d1d8789adf2f08e64ca5b0370f",
+      "contractHash": "9bd1d94386db5130ca834720551ec88a1f5ce6e75bf749a22336605fbe9ec3b4",
       "verifiedAt": "2026-12-14T07:58:33.167Z",
       "verifiedEndpoints": [
         "GET /v1/models",
@@ -121,7 +121,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "8706f8ef31bf90911948c629621f55645d6c1236eff0f3c3b52ce087a30aface",
+      "contractHash": "8b207bf2f9d5118f5b797afdf5da06ff4e298898ab62c785a83f2084015263e3",
       "notes": "Stateful Checkbook Grace-contract and vendor-shaped sandbox emulator (/v3/check/digital, /v3/check/physical, /v3/check/:id, /v3/payments, /v3/payments/:ref/void, /__control/send-webhook)."
     },
     {
@@ -136,7 +136,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "3f80c25f8732387dca19dad7a2566e2b4b13412ffaa98cce88875113dda7fc2c",
+      "contractHash": "10080a15f075745b7a2ce40b025eb2c96062174e8fb0700ac8079393f3900c0d",
       "notes": "Stateful Cloudflare Workers AI REST emulator (accounts, embeddings, Clairic extraction, Clef decisions, and Qwen chat completions)."
     },
     {
@@ -151,7 +151,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "e5f49cfd71310a4c58f5c7a580525793a23c86fdae77fcf6283ce9eca58ca106",
+      "contractHash": "bfd90e79f88606f817d57807e94cf99117e56d09384bf5da818b0f43bf012d40",
       "notes": "Stateful captive-portal and /generate_204 connectivity probe emulator with portal reset on mode changes."
     },
     {
@@ -276,7 +276,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "b18b42d598d04fa9b96e5c733ea86ea03dd5e6e9f01f51ce14824800011e2128",
+      "contractHash": "7cbaf06a63172ef16f57ca5831755687eff3501453af7ce835d027258771a746",
       "notes": "Stateful Google OAuth2/OIDC (PKCE, /v1/userinfo), full Gmail v1 (profile, history, labels, threads, messages, suspicion, attachments, drafts, /__control/inject), and Calendar v3 (If-Match/etag, RRULE) emulator."
     },
     {
@@ -308,7 +308,7 @@
         "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "fde2ba15d0dd3640d435b60a6846505d9ee12d26fbc4c898d00b1455114957dd",
+      "contractHash": "e952fb87b83448ed3260391a9c1e685f7627586ebe41a54e04a6c8fc1986405a",
       "notes": "Stateful Grace Cloud Zone-1 HIPAA Enclave emulator covering all /api/product/enclave/* routes, Grace Cloud auth, Cloudflare edge rejection, WORM audit chain, Pass 6 circle, calling, LiveKit webhooks, concierge verticals, companion sync, and KMS/S3 crypto-shredding."
     },
     {
@@ -332,7 +332,7 @@
         "emulators/speech-turns.ts"
       ],
       "status": "unverified",
-      "contractHash": "f11e99aee51bd94628ff23eedeb89c4dd0689bfd855b0bd114b4a745dde9263a",
+      "contractHash": "ff3238d1fcd586ce953862595a87c350a88a2e65d15088082ff33b752f105ec1",
       "notes": "Stateful HTTP + binary WebSocket Grace Cloud Worker emulator (also exposes VITE_GRACE_CLOUD_WEB_ORIGIN) with email OTP, 2FA/SMS OTP, password backup, refresh cookies, Stripe webhooks, Gmail/Calendar/non-Google CRUD, and speech/LLM presets. Speech relay limits follow Eliza's speechRelay contract; /__control/speech-turns scripts turns."
     },
     {
@@ -348,7 +348,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "3d96b30f3c2d7f01b1b9d312b9e332e7d61eadb8bd8aacfa8b9380453301b686",
+      "contractHash": "aa4b8d978a05c67c258918e1a735b598252993e83856d190570a15458dccbe12",
       "notes": "Stateful Grocery & Instacart emulator (/v1/shopping-list-links, /v1/orders, and vendor /idp/v1/products/products_link with Bearer auth and Idempotency-Key replay)."
     },
     {
@@ -364,7 +364,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "3d96b30f3c2d7f01b1b9d312b9e332e7d61eadb8bd8aacfa8b9380453301b686",
+      "contractHash": "aa4b8d978a05c67c258918e1a735b598252993e83856d190570a15458dccbe12",
       "notes": "Vendor-shaped Instacart Developer Platform sandbox emulator (/idp/v1/products/products_link)."
     },
     {
@@ -423,7 +423,7 @@
         "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "db3916b1ef7bbbf306af3ec29e0232b940c633b1aa38254643293279c4913eca",
+      "contractHash": "ef900d181a6b6bad0ec56746bbdf881c57cb9a05215266ddcc1ff80bb93f187e",
       "notes": "Stateful AWS KMS emulator (TrentService.ScheduleKeyDeletion, DescribeKey, CreateKey) for H-DEK crypto-shredding."
     },
     {
@@ -480,7 +480,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "895945da60e41b61d716d7bfe18e780fa5590d420b342a381cdccaa3acc1c629",
+      "contractHash": "25c8a84559d1c8beeb941fdb01a5657926a2e56ef349e893b4e407cd96f60202",
       "notes": "Stateful Lyft Healthcare /v1/trips dispatch and cancellation emulator with Bearer auth."
     },
     {
@@ -497,7 +497,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "7710240657d33da70aefdd6ac5eafa0b7489bd2e9329832e8f728f91fe4231b9",
+      "contractHash": "c2a5b57c8e3d2c165fcc93a3523aa8a7f932c5c5f034775ab5e7cc08e65d71fb",
       "notes": "Stateful Outlook/Graph, Yahoo, iCloud, AOL, and generic IMAP/SMTP/CalDAV provider emulator with OAuth consent pages, drafts, calendar CRUD, and 2FA/app-password fixtures."
     },
     {
@@ -526,7 +526,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "bb6f8344e5ad16f60a4c2d89c7281bfc9d57a70961e5755a362023b1e15fb3b8",
+      "contractHash": "4d905aba8b1c940ac77c08866cdbc9a0734be1d6d6a1db29be13dd9573eaa360",
       "notes": "OpenAI-compatible Ollama local LLM emulator (/v1/chat/completions, /v1/models, /api/tags)."
     },
     {
@@ -541,7 +541,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "bb6f8344e5ad16f60a4c2d89c7281bfc9d57a70961e5755a362023b1e15fb3b8",
+      "contractHash": "4d905aba8b1c940ac77c08866cdbc9a0734be1d6d6a1db29be13dd9573eaa360",
       "notes": "Stateful OpenAI chat completions (JSON + json_object + SSE), responses, embeddings, and models emulator."
     },
     {
@@ -571,7 +571,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "8706f8ef31bf90911948c629621f55645d6c1236eff0f3c3b52ce087a30aface",
+      "contractHash": "8b207bf2f9d5118f5b797afdf5da06ff4e298898ab62c785a83f2084015263e3",
       "notes": "Stateful Plaid Grace-contract and vendor-shaped sandbox emulator (/v1/link/token, /v1/item/exchange, /v1/transactions/sync, /v1/rolling-average, /link/token/create, /item/public_token/exchange, /transactions/sync)."
     },
     {
@@ -627,7 +627,7 @@
         "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "db3916b1ef7bbbf306af3ec29e0232b940c633b1aa38254643293279c4913eca",
+      "contractHash": "ef900d181a6b6bad0ec56746bbdf881c57cb9a05215266ddcc1ff80bb93f187e",
       "notes": "Stateful AWS S3 PHI bucket emulator (PUT/GET/DELETE objects and household prefix purge)."
     },
     {
@@ -705,7 +705,7 @@
         "emulators/stripe.ts"
       ],
       "status": "unverified",
-      "contractHash": "c0e9f9749b5dcad069ff1d680c3f571e3f055e834491d2a149df1ad8de113c92",
+      "contractHash": "7dae0f70aaa24dd650b11a25fb48fa87cfb0d193a2fc09990bc042d496f4c90e",
       "notes": "Stateful Stripe customers, prices, checkout (/c/pay and /checkout/pay), billing portal (/p/session and /billing/portal), seeded subscriptions, and signed webhook delivery via /__control/webhook."
     },
     {
@@ -756,7 +756,7 @@
         "emulators/uber-health.ts"
       ],
       "status": "unverified",
-      "contractHash": "6ac4d266b7bf06acef460750c4d3d820bc5cecb6e1659ab6dd1f93138d953795",
+      "contractHash": "7e784175e58d9a40ba1c618b13add4ac7c731fd41463ced51353b988b3ef19d0",
       "notes": "Vendor-shaped Uber OAuth and Health sandbox emulator (/oauth/v2/token, /v1/health/trips/estimates, /v1/health/trips, signed webhook)."
     },
     {
@@ -771,7 +771,7 @@
         "emulators/uber-health.ts"
       ],
       "status": "unverified",
-      "contractHash": "6ac4d266b7bf06acef460750c4d3d820bc5cecb6e1659ab6dd1f93138d953795",
+      "contractHash": "7e784175e58d9a40ba1c618b13add4ac7c731fd41463ced51353b988b3ef19d0",
       "notes": "Stateful Uber Health Grace-contract and vendor-shaped sandbox emulator (/v1/quotes, /v1/trips, /oauth/v2/token, /v1/health/trips/estimates, /v1/health/trips, /__control/send-webhook)."
     },
     {

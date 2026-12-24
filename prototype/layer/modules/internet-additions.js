@@ -223,7 +223,7 @@ function tellCoSign(said) {
 function trackPayment() {
   const arrived = S.page !== coSign.lastPage;
   coSign.lastPage = S.page;
-  if (arrived && S.page === 'review' && coSign.askFirst && coSign.state !== 'asked' && coSign.state !== 'approved') raiseCoSign();
+  if (arrived && S.page === 'review' && coSign.askFirst && !(['asked', 'approved'].includes(coSign.state) && coSign.amount === amountNow())) raiseCoSign();
   if (S.page !== 'done') return;
   if (arrived && S.paid) tellCompanionPaid();
   if (coSign.state === 'asked') coSign.state = 'paidWithoutOk';

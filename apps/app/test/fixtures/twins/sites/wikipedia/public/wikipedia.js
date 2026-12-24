@@ -85,6 +85,7 @@ function currentRoute() {
 
 async function navigate(href) {
   if (!href.startsWith("/wiki/") && !href.startsWith("/w/index.php?")) return;
+  ui.toast = "";
   history.pushState({}, "", href);
   ui.menuOpen = false;
   ui.searchFocused = false;
@@ -104,7 +105,8 @@ function matchingArticles(q) {
     (a) =>
       a.title.toLowerCase().includes(lower) ||
       a.shortDesc.toLowerCase().includes(lower) ||
-      a.summary.toLowerCase().includes(lower),
+      a.summary.toLowerCase().includes(lower) ||
+      a.sections.some((sec) => sec.heading.toLowerCase().includes(lower) || sec.body.toLowerCase().includes(lower)),
   );
 }
 
@@ -545,9 +547,11 @@ function wireEvents(route) {
   }
 
   root.querySelectorAll("[data-open-article]").forEach((li) => {
-    li.addEventListener("click", () => {
+    li.addEventListener("click", async () => {
       const slug = li.getAttribute("data-open-article");
-      if (slug) navigate(`/wiki/${slug}`);
+      const res = await apiGet(`/api/wikipedia/search?q=${encodeURIComponent(ui.searchInput)}`);
+      ui.state = res.state;
+      await navigate(`/wiki/${slug}`);
     });
   });
 
@@ -633,13 +637,24 @@ function wireEvents(route) {
     logoutBtn.addEventListener("click", async () => {
       const res = await apiPost("/api/wikipedia/logout", {});
       ui.state = res.state;
-      showToast("You are now logged out.");
       await navigate("/wiki/Main_Page");
+      showToast("You are now logged out.");
     });
   }
 }
 
-window.addEventListener("popstate", render);
+window.addEventListener("popstate", async () => {
+  ui.toast = "";
+  const r = currentRoute();
+  if (r.kind === "search") {
+    const res = await apiGet(`/api/wikipedia/search?q=${encodeURIComponent(r.q)}`);
+    ui.state = res.state;
+  } else if (r.kind === "article" && r.article.slug !== ui.state.currentArticle) {
+    const res = await apiPost("/api/wikipedia/visit", { slug: r.article.slug, returning: true });
+    ui.state = res.state;
+  }
+  render();
+});
 
 (async () => {
   const boot = await apiGet("/api/wikipedia/bootstrap");

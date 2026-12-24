@@ -338,7 +338,6 @@ export function replyInviteLookup(code: string, state: GraceEnclaveEmulatorState
   });
 }
 
-const COMPANION_AREAS = new Set(["digest", "calendar", "services", "notifications", "pairing", "media", "stations"]);
 const SELF_PAIRING_ACTIONS = new Set(["joinCircle", "removeThisPhone", "photoStored", "skipPhoto", "notificationsAnswered", "skipNotifications", "askAgain", "cancelPairing"]);
 
 export function resolveAuditActor(role: EnclaveCallerRole): AuditActor | undefined {
@@ -811,6 +810,7 @@ export function initialCompanionSync(): EnclaveHouseholdState["companion"] {
     notifications: { revision: 0, data: {} },
     pairing: { revision: 0, data: {} },
     media: { revision: 0, data: {} },
+    stations: { revision: 0, data: {} },
   };
 }
 
@@ -1183,6 +1183,11 @@ function applyCircleMutation(ctx: RouteContext, body: ReturnType<typeof decodeCa
     if (body.on && !serverVideoCallingEnabled(options)) return { ok: false, error: "feature_disabled" };
     if (body.on === hh.videoCallingEnabled) return { ok: false };
   }
+  if (body.action === "accept") {
+    const inv = Object.hasOwn(state.invites, body.inviteToken) ? state.invites[body.inviteToken] : undefined;
+    if (hh.circleMembers[body.memberId]?.status !== "InvitedMember" || !inv || inv.used ||
+        inv.householdId !== hh.householdId || inv.memberId !== body.memberId) return { ok: false };
+  }
 
   hh.circleRevision += 1;
   switch (body.action) {
@@ -1225,6 +1230,9 @@ function applyCircleMutation(ctx: RouteContext, body: ReturnType<typeof decodeCa
     case "revokeMember": {
       const member = hh.circleMembers[body.memberId];
       if (member) member.status = "RevokedMember";
+      for (const inv of Object.values(state.invites)) {
+        if (inv.householdId === hh.householdId && inv.memberId === body.memberId) inv.used = true;
+      }
       hh.vaultEpoch += 1;
       return { ok: true };
     }
@@ -1925,6 +1933,13 @@ export function handleDocumentsRoutes(ctx: RouteContext): boolean {
         reply(404, { error: "document_not_found", documentId: body.documentId });
         return true;
       }
+      // spec/shared/documentVault.md, "Quarantined secret documents are never indexed and only verified documents enter agent retrieval"
+      const refused = () =>
+        auditedDeny(ctx, "Phi", `documents.${body.action}.rejected`, 403, {
+          error: "document_transition_denied",
+          action: body.action,
+          documentId: body.documentId,
+        });
       if (body.action === "verify") {
         if (session.actorRole !== "PrimaryCaregiver" && session.actorRole !== "CaregiverEditor" && session.actorRole !== "SystemService") {
           return auditedDeny(ctx, "Phi", `documents.verify.role_denied.${session.actorRole}`, 403, {
@@ -1933,6 +1948,7 @@ export function handleDocumentsRoutes(ctx: RouteContext): boolean {
             actorRole: session.actorRole,
           });
         }
+        if (existing.quarantineStatus !== "ExtractedUnverified" || (body.allowExternalCall && !body.allowAgentContext)) return refused();
         existing.quarantineStatus = "VerifiedDoc";
         existing.agentContextAllowed = body.allowAgentContext;
         existing.externalCallShareable = body.allowExternalCall;
@@ -1944,10 +1960,17 @@ export function handleDocumentsRoutes(ctx: RouteContext): boolean {
             action: "updateScopes",
           });
         }
+        const allowExternalCall = body.allowExternalCall ?? existing.externalCallShareable;
+        if (existing.quarantineStatus !== "VerifiedDoc" || (allowExternalCall && !body.allowAgentContext)) return refused();
         existing.visibilityScope = body.visibilityScope;
         existing.agentContextAllowed = body.allowAgentContext;
-        existing.externalCallShareable = body.allowExternalCall ?? existing.externalCallShareable;
+        existing.externalCallShareable = allowExternalCall;
+        existing.indexedForRag = body.allowAgentContext;
         existing.highSensitivity = body.highSensitivity ?? existing.highSensitivity;
+        if (!existing.highSensitivity) {
+          existing.stepUpLeaseRemainingMin = 0;
+          existing.stepUpLeaseUntil = null;
+        }
       } else if (body.action === "grantStepUpLease") {
         if (session.actorRole !== "PrimaryCaregiver" && session.actorRole !== "SystemService") {
           return auditedDeny(ctx, "Phi", `documents.grantStepUpLease.role_denied.${session.actorRole}`, 403, {
@@ -1955,10 +1978,17 @@ export function handleDocumentsRoutes(ctx: RouteContext): boolean {
             action: "grantStepUpLease",
           });
         }
+        if (existing.quarantineStatus !== "VerifiedDoc" || !existing.highSensitivity) return refused();
         existing.stepUpLeaseRemainingMin = Math.min(15, body.durationMin);
         existing.stepUpLeaseUntil = new Date(1764000000000 + existing.stepUpLeaseRemainingMin * 60_000).toISOString();
       } else {
+        if (existing.quarantineStatus === "ArchivedDoc") return refused();
         existing.quarantineStatus = "ArchivedDoc";
+        existing.indexedForRag = false;
+        existing.agentContextAllowed = false;
+        existing.externalCallShareable = false;
+        existing.stepUpLeaseRemainingMin = 0;
+        existing.stepUpLeaseUntil = null;
       }
       const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `documents.${body.action}`);
       reply(200, documentPayload(hh, existing, body.action, record.seq));
@@ -2605,10 +2635,29 @@ async function dispatchRide(ctx: RouteContext, data: RideRequest, state: Record<
 }
 
 type VerticalExtraResult = {
+  readonly pending?: true;
   readonly errorStatus?: number;
   readonly errorBody?: Record<string, unknown>;
   readonly extra: Record<string, unknown>;
 };
+
+async function askVendor(url: string, init: RequestInit): Promise<Record<string, unknown> | "refused" | "uncertain"> {
+  try {
+    const response = await fetch(url, init);
+    if (response.status >= 400 && response.status < 500) return "refused";
+    if (!response.ok) return "uncertain";
+    return asRecord((await response.json()) as unknown) ?? "uncertain";
+  } catch {
+    return "uncertain";
+  }
+}
+
+const vendorRefused: VerticalExtraResult = {
+  errorStatus: 503,
+  errorBody: { error: "concierge_provider_error", reason: "The provider did not accept the request" },
+  extra: {},
+};
+const vendorUncertain: VerticalExtraResult = { pending: true, extra: {} };
 
 async function buildMedicationLookupExtra(
   decoded: { readonly action: string; readonly raw: Record<string, unknown> },
@@ -2674,10 +2723,16 @@ async function buildBillPayVerticalExtra(
   vState: Record<string, unknown>,
   ctx: RouteContext,
 ): Promise<VerticalExtraResult> {
-  const { options, hh, namespace } = ctx;
+  const { options, hh, namespace, session } = ctx;
   const ns = nsHeaders(namespace);
   const extra: Record<string, unknown> = {};
+  const rejected = {
+    errorStatus: 409,
+    errorBody: { error: "concierge_vertical_rejected", vertical: "bill-pay", action: decoded.action },
+    extra,
+  };
   if (decoded.action === "evaluateBill") {
+    if (vState.phase !== "BillIdle") return rejected;
     let rollingAvgCents =
       typeof decoded.raw.rollingAvgCents === "number"
         ? decoded.raw.rollingAvgCents
@@ -2702,11 +2757,17 @@ async function buildBillPayVerticalExtra(
     return { extra };
   }
   const pending = asRecord(vState.pendingBill);
-  const payeeRef = asString(pending?.payeeRef) ?? "Pacific Power";
-  const amountCents = typeof pending?.amountCents === "number" ? pending.amountCents : 8420;
-  const portalSupported = pending?.portalSupported !== false;
-  const preferDigitalCheck = pending?.preferDigitalCheck === true;
-  const fundingTokenRef = asString(pending?.fundingTokenRef) ?? "fund-emu-1";
+  const payeeRef = asString(pending?.payeeRef);
+  if (!pending || payeeRef === undefined || typeof pending.amountCents !== "number") return rejected;
+  const { amountCents } = pending;
+  const portalSupported = pending.portalSupported !== false;
+  const isCaregiver = session.actorRole === "PrimaryCaregiver" || session.actorRole === "CaregiverEditor";
+  if (session.actorRole !== "SeniorOwner" && (portalSupported || !isCaregiver)) {
+    return { errorStatus: 403, errorBody: { error: "concierge_bill_pay_denied", action: decoded.action }, extra };
+  }
+  if (pending.uncertain === true) return vendorUncertain;
+  const preferDigitalCheck = pending.preferDigitalCheck === true;
+  const fundingTokenRef = asString(pending.fundingTokenRef) ?? "fund-emu-1";
   const railPath = portalSupported
     ? "/v3/payment/portal"
     : preferDigitalCheck
@@ -2716,26 +2777,27 @@ async function buildBillPayVerticalExtra(
   let paymentRef = `cb-portal-${String((Array.isArray(vState.payments) ? vState.payments.length : 0) + 1)}`;
   let status = "dispatched";
   if (options.checkbookPlaidOrigin) {
-    try {
-      const upRes = await fetch(`${options.checkbookPlaidOrigin}${railPath}`, {
-        method: "POST",
-        headers: { authorization: "Bearer emu-checkbook-key", "content-type": "application/json", ...ns },
-        body: JSON.stringify({ payeeRef, amountCents, fundingTokenRef }),
-      });
-      if (upRes.ok) {
-        const upJson = asRecord((await upRes.json()) as unknown);
-        const ref = asString(upJson?.paymentRef) ?? asString(upJson?.id) ?? asString(upJson?.check_id);
-        if (ref) paymentRef = ref;
-        const upStatus = asString(upJson?.status);
-        if (upStatus) status = upStatus;
-      }
-    } catch {
-      extra.upstreamFallback = true;
+    vState.pendingBill = { ...pending, uncertain: true };
+    const upJson = await askVendor(`${options.checkbookPlaidOrigin}${railPath}`, {
+      method: "POST",
+      headers: { authorization: "Bearer emu-checkbook-key", "content-type": "application/json", ...ns },
+      body: JSON.stringify({ payeeRef, amountCents, fundingTokenRef }),
+    });
+    if (upJson === "refused") {
+      vState.pendingBill = pending;
+      return vendorRefused;
     }
+    const ref = upJson === "uncertain" ? undefined : asString(upJson.paymentRef) ?? asString(upJson.id) ?? asString(upJson.check_id);
+    if (upJson === "uncertain" || !ref) return vendorUncertain;
+    paymentRef = ref;
+    status = asString(upJson.status) ?? status;
   }
   const receipt = { paymentRef, payeeRef, amountCents, rail, status };
   const payments = Array.isArray(vState.payments) ? [...(vState.payments as unknown[]), receipt] : [receipt];
   vState.payments = payments;
+  vState.phase = "BillDispatched";
+  vState.paidBy = isCaregiver ? "CaregiverInCompanion" : "PersonOnTablet";
+  delete vState.pendingBill;
   extra.receipt = receipt;
   extra.paymentRef = paymentRef;
   extra.confirmationRef = paymentRef;
@@ -2771,25 +2833,20 @@ async function buildConciergeVerticalExtra(
       : ["sku-milk-2pct"];
     let orderRef = `groc-ord-${cartId}`;
     if (options.groceryOrigin) {
-      try {
-        const upstream = await fetch(`${options.groceryOrigin}/v1/orders`, {
-          method: "POST",
-          headers: { authorization: "Bearer emu-grocery-key", "content-type": "application/json", ...ns },
-          body: JSON.stringify({
-            householdId: hh.householdId,
-            channel: "InstacartList",
-            deliveryAddress,
-            itemSkus,
-          }),
-        });
-        if (upstream.ok) {
-          const upJson = asRecord((await upstream.json()) as unknown);
-          const ref = asString(upJson?.orderRef) ?? asString(upJson?.order_id) ?? asString(upJson?.id);
-          if (ref) orderRef = ref;
-        }
-      } catch {
-        extra.upstreamFallback = true;
-      }
+      const upJson = await askVendor(`${options.groceryOrigin}/v1/orders`, {
+        method: "POST",
+        headers: { authorization: "Bearer emu-grocery-key", "content-type": "application/json", ...ns },
+        body: JSON.stringify({
+          householdId: hh.householdId,
+          channel: "InstacartList",
+          deliveryAddress,
+          itemSkus,
+        }),
+      });
+      if (upJson === "refused") return vendorRefused;
+      const ref = upJson === "uncertain" ? undefined : asString(upJson.orderRef) ?? asString(upJson.order_id) ?? asString(upJson.id);
+      if (!ref) return vendorUncertain;
+      orderRef = ref;
     }
     const orders = Array.isArray(vState.orders)
       ? [...(vState.orders as unknown[]), { id: cartId, orderRef, deliveryAddress, itemSkus, status: "placed" }]
@@ -2997,26 +3054,24 @@ async function handleConciergeVoiceRoute(ctx: RouteContext): Promise<boolean> {
   if (options.telnyxOrigin) {
     const telnyxHeaders = { authorization: "Bearer emu-telnyx-baa-key", "content-type": "application/json", ...ns };
     if (body.action === "dial") {
-      try {
-        const dialRes = await fetch(`${options.telnyxOrigin}/v2/calls`, {
-          method: "POST",
-          headers: telnyxHeaders,
-          body: JSON.stringify({
-            connection_id: "conn-emu-1",
-            from: body.poolDid,
-            to: body.destinationRef,
-            record: "none",
-          }),
+      const dialJson = await askVendor(`${options.telnyxOrigin}/v2/calls`, {
+        method: "POST",
+        headers: telnyxHeaders,
+        body: JSON.stringify({
+          connection_id: "conn-emu-1",
+          from: body.poolDid,
+          to: body.destinationRef,
+          record: "none",
+        }),
+      });
+      const dialed = typeof dialJson === "string" ? undefined : asString(asRecord(dialJson.data)?.call_control_id);
+      if (!dialed) {
+        return auditedDeny(ctx, "VoiceCall", "concierge.voice.provider_boundary_blocked", 503, {
+          error: "outbound_voice_provider_error",
+          reason: "The carrier did not place the call",
         });
-        if (dialRes.ok) {
-          const dialJson = asRecord((await dialRes.json()) as unknown);
-          const dataRec = asRecord(dialJson?.data);
-          const ccid = asString(dataRec?.call_control_id);
-          if (ccid) callRef = ccid;
-        }
-      } catch {
-        callRef = undefined;
       }
+      callRef = dialed;
     } else if (callRef && (body.action === "disclose" || body.action === "voicemail")) {
       const text =
         body.action === "disclose"
@@ -3233,6 +3288,12 @@ export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean>
       vState.lastAction = decoded.action;
       vState.lastPayload = decoded.raw;
       const outcome = await buildConciergeVerticalExtra(vertical, decoded, vState, ctx);
+      if (outcome.pending) {
+        reply(202, {
+          householdId, vertical, action: decoded.action, status: "uncertain_pending", pending: true, reconciliationRequired: true, state: vState,
+        });
+        return true;
+      }
       if (outcome.errorStatus !== undefined && outcome.errorBody !== undefined) {
         return auditedDeny(ctx, "Phi", `concierge.${vertical}.${decoded.action}.failed`, outcome.errorStatus, outcome.errorBody);
       }
@@ -3477,8 +3538,7 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
   const companionPrefix = "/api/product/enclave/companion/";
   if (req.pathname.startsWith(companionPrefix)) {
     const area = req.pathname.slice(companionPrefix.length);
-    if (!COMPANION_AREAS.has(area)) return false;
-    const recordArea = hh.companion[area];
+    const recordArea = Object.hasOwn(hh.companion, area) ? hh.companion[area] : undefined;
     if (!recordArea) return false;
     const admin = session.actorRole === "SeniorOwner" || session.actorRole === "PrimaryCaregiver";
     const editor = session.actorRole === "CaregiverEditor";

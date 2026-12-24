@@ -107,13 +107,17 @@ async function forwardStreamingResponse(
   const reader = upstreamRes.body?.getReader();
   const decoder = new TextDecoder();
   if (reader) {
-    while (true) {
-      const next = await reader.read();
-      if (next.done) break;
-      if (!res.writableEnded && !res.destroyed) {
-        res.write(Buffer.from(next.value));
+    try {
+      while (true) {
+        const next = await reader.read();
+        if (next.done) break;
+        if (!res.writableEnded && !res.destroyed) {
+          res.write(Buffer.from(next.value));
+        }
+        inspectChunkText(decoder.decode(next.value, { stream: true }));
       }
-      inspectChunkText(decoder.decode(next.value, { stream: true }));
+    } catch {
+      res.destroy();
     }
     const tail = decoder.decode();
     if (tail) inspectChunkText(tail);

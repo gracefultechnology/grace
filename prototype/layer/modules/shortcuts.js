@@ -406,7 +406,7 @@ function renderTaskRabbit(site) {
       </div>
       <div class="gx-ws-card">
         ${filtered.length ? filtered.map((tasker) => `<div class="gx-ws-row"><div><b>${esc(tasker.name)} · ${esc(tasker.trade)}</b><div class="gx-ws-sub">${esc(tasker.rating)} · ${esc(tasker.slot)} · ${esc(tasker.rate)}</div></div><button class="gx-ws-btn sm" aria-pressed="${selected.id === tasker.id}" data-ax="gx-tr-select:${esc(tasker.id)}">${selected.id === tasker.id ? 'Selected' : 'Select'}</button></div>`).join('') : '<div class="gx-ws-sub" style="margin-bottom:10px">No taskers match that search. Tap All to see everyone.</div>'}
-        ${filtered.length ? `<button class="gx-ws-btn prom" style="margin-top:8px" data-ax="gx-tr-book" data-t="tr-book" data-final="1">Confirm booking with ${esc(selected.name)}</button>` : ''}
+        ${filtered.length ? `<button class="gx-ws-btn prom" style="margin-top:8px" data-ax="gx-tr-book:${esc(selected.id)}" data-t="tr-book" data-final="1">Confirm booking with ${esc(selected.name)}</button>` : ''}
       </div>
     `}
   </div>`;
@@ -978,7 +978,8 @@ LAYER.act('ub-cancel', () => {
 LAYER.act('tr-search', () => { resetPageScroll(); });
 LAYER.act('tr-query', (trade) => { webState.taskrabbit.query = trade; resetPageScroll(); });
 LAYER.act('tr-select', (id) => { webState.taskrabbit.selectedId = id; });
-LAYER.act('tr-book', () => {
+LAYER.act('tr-book', (id) => {
+  webState.taskrabbit.selectedId = id;
   const chosen = TR_TASKERS.find((t) => t.id === webState.taskrabbit.selectedId) || TR_TASKERS[0];
   webState.taskrabbit.phase = 'booked';
   webState.taskrabbit.bookingId = 'TR-904';
@@ -1021,8 +1022,8 @@ LAYER.act('soc-draft', (value) => {
   const post = st && st.posts.find((p) => p.id === postId);
   if (!st) return;
   if (post && post.id === 'fb-2') st.commentDraft = 'Sounds wonderful, I will plan to be there!';
-  else if (post && post.id === 'fb-3') st.commentDraft = 'Those tomatoes look delicious, Robert!';
-  else if (post && post.id === 'ig-2') st.commentDraft = 'What a beautiful sunrise, Sarah!';
+  else if (post && post.id === 'fb-3') st.commentDraft = 'What a beautiful lake, David!';
+  else if (post && post.id === 'ig-2') st.commentDraft = 'Those tulips are beautiful!';
   else if (post && post.id === 'ig-3') st.commentDraft = 'That loaf looks crisp and warm, thank you!';
   else st.commentDraft = key === 'facebook' ? 'These roses look lovely, Susan!' : 'You sound wonderful, Lily!';
 });

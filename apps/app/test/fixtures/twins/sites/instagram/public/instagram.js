@@ -45,6 +45,7 @@ const app = {
   shareMessage: '',
   commentDrafts: {},
   profileTab: 'posts',
+  profileTabOf: null,
   loginError: '',
   toast: '',
   toastTimer: null,
@@ -82,7 +83,7 @@ function showToast(msg) {
   render();
   app.toastTimer = setTimeout(() => {
     app.toast = '';
-    render();
+    document.querySelector('.ig-toast')?.remove();
   }, 3500);
 }
 
@@ -269,7 +270,7 @@ function renderSearchDrawer() {
           accounts.length > 0
             ? accounts
                 .map(
-                  (p) => `<a class="ig-search-row" href="/${esc(p.handle)}/" data-nav="/${esc(p.handle)}/">
+                  (p) => `<a class="ig-search-row" href="/${esc(p.handle)}/" data-nav="/${esc(p.handle)}/" data-recent="${esc(p.handle)}">
                     <img src="${esc(p.avatar)}" alt="${esc(p.handle)}">
                     <div>
                       <div style="font-weight:600;display:flex;align-items:center;gap:4px;">
@@ -323,9 +324,9 @@ function renderArticle(post) {
             ${post.location ? `<div class="ig-post-location">${esc(post.location)}</div>` : ''}
           </div>
         </div>
-        <div class="ig-icon-btn" role="button" tabindex="0" aria-label="More options">
+        <a class="ig-icon-btn" href="/stub/post-options" aria-label="More options">
           ${SVG_MORE_OPTIONS}
-        </div>
+        </a>
       </header>
 
       <div class="ig-media-frame">
@@ -436,7 +437,8 @@ function renderProfile(handle) {
   const profile = app.state.profiles.find((p) => p.handle === handle) || app.state.currentUser;
   const userPosts = app.state.posts.filter((p) => p.authorHandle === profile.handle);
   const savedPosts = profile.isSelf ? app.state.posts.filter((p) => p.saved) : [];
-  const visiblePosts = app.profileTab === 'saved' ? savedPosts : userPosts;
+  const tab = app.profileTabOf === handle ? app.profileTab : 'posts';
+  const visiblePosts = tab === 'saved' ? savedPosts : userPosts;
   document.title = `${profile.fullName} (@${profile.handle}) • Instagram`;
 
   return `
@@ -466,15 +468,15 @@ function renderProfile(handle) {
       </header>
 
       <div class="ig-profile-tabs" role="tablist">
-        <div class="ig-profile-tab" role="tab" tabindex="0" aria-selected="${app.profileTab === 'posts' ? 'true' : 'false'}" data-action="profile-tab" data-tab="posts">
+        <div class="ig-profile-tab" role="tab" tabindex="0" aria-selected="${tab === 'posts' ? 'true' : 'false'}" data-action="profile-tab" data-tab="posts">
           ${SVG_POSTS}<span>Posts</span>
         </div>
         ${
           profile.isSelf
-            ? `<div class="ig-profile-tab" role="tab" tabindex="0" aria-selected="${app.profileTab === 'saved' ? 'true' : 'false'}" data-action="profile-tab" data-tab="saved">
+            ? `<div class="ig-profile-tab" role="tab" tabindex="0" aria-selected="${tab === 'saved' ? 'true' : 'false'}" data-action="profile-tab" data-tab="saved">
                 ${SVG_SAVE}<span>Saved</span>
               </div>`
-            : `<div class="ig-profile-tab" role="tab" tabindex="0" aria-selected="${app.profileTab === 'tagged' ? 'true' : 'false'}" data-action="profile-tab" data-tab="tagged">
+            : `<div class="ig-profile-tab" role="tab" tabindex="0" aria-selected="${tab === 'tagged' ? 'true' : 'false'}" data-action="profile-tab" data-tab="tagged">
                 ${SVG_TAGGED}<span>Tagged</span>
               </div>`
         }
@@ -648,9 +650,13 @@ function bindEvents() {
   }
 
   document.querySelectorAll('[data-nav]').forEach((el) => {
-    el.addEventListener('click', (e) => {
+    el.addEventListener('click', async (e) => {
       e.preventDefault();
       navigate(el.getAttribute('data-nav'));
+      const handle = el.getAttribute('data-recent');
+      if (!handle) return;
+      const { recentSearches } = await api('/api/instagram/search/recent', { method: 'POST', body: JSON.stringify({ handle }) });
+      app.state.recentSearches = recentSearches;
     });
   });
 
@@ -774,6 +780,7 @@ function bindEvents() {
         await refreshState();
       } else if (act === 'profile-tab') {
         app.profileTab = el.getAttribute('data-tab') || 'posts';
+        app.profileTabOf = app.route.handle;
         render();
       }
     };
