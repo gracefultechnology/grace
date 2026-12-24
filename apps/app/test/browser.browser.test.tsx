@@ -1,7 +1,7 @@
 // spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/browser.md, "Story: Enter a website and understand loading or failure"; spec/app/browser.md, "A load that ends at another address records where the page really is"; spec/app/browser.md, "A load that never starts or never ends becomes the failure view with Reload"; spec/app/browser.md, "The padlock shows only on a page that loaded over a secure connection"; spec/app/websiteRequests.md, "When the app or browser I confirmed does not open, I am told"; spec/app/browser.md, "A page that moves by itself keeps the address the person is typing"; spec/app/browser.md, "Load results must match the tab and request that produced them"; spec/app/browser.md, "Back and Forward move through the selected tab's history"; spec/app/browser.md, "Overflow retains the selected tab and the most recently used other tabs in opening order"; spec/app/browser.md, "Address entry preserves a draft and empty Go gives a visible explanation"; spec/app/browser.md, "Recent websites can be removed individually or cleared after one confirmation"; spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"; spec/app/browser.md, "Stay on a leave-page warning keeps the page she was on"; spec/app/websiteRequests.md, "A website message is answered once with OK, Cancel or typed text"; spec/app/websiteRequests.md, "Story: Save a file a website offers"; spec/app/websiteRequests.md, "Story: Choose a file to send to a website"; spec/app/websiteRequests.md, "Story: Sign in with Google or Facebook on a website"
 import { Effect, Schema } from "effect";
 import { TestClock } from "effect/testing";
-import { expect, inject, it, onTestFinished } from "vitest";
+import { expect, inject, it, onTestFinished, vi } from "vitest";
 import { commands, page, userEvent } from "vitest/browser";
 import { loadWaitSeconds } from "../gen/app__browser.ts";
 import { Machine as PageLayers } from "../gen/app__surface.effect.vibe";
@@ -12,9 +12,10 @@ import { Machine as WebsiteRequests } from "../gen/app__websiteRequests.effect.v
 import { sentBy } from "../src/actors.auth.vibe";
 import { Instances } from "../src/instances.vibe";
 import type { FilesPort } from "../src/filesPlugin.ts";
+import { localMailDraft } from "../src/managedReads.vibe";
 import { client, script, signIn } from "./cloud.vibe";
 import { androidPagePluginAtItsBoundary, BrowserControl, decisionCloud, launch, SelectorRead, startBrowserReadPlan, typedAddress } from "./journey.tsx";
-import { connected, signInToGrace, startQaProbes } from "./screen.tsx";
+import { browserBillingSnapshot, connected, signInToGrace, startQaProbes } from "./screen.tsx";
 
 const topmost = (element: Element) => {
   const { left, top, width, height } = element.getBoundingClientRect();
@@ -448,6 +449,64 @@ it(`Write to an address I tapped on a website (spec/app/websiteRequests.md, "Ano
   await tap("mailto:other@power.localhost");
   await expect.poll(() => openings().map((o) => o.failed)).toEqual([true]);
   expect({ to: (await mailbox()).draft.to, surface: workspace().device.surface }).toEqual({ to: "billing@power.localhost", surface: "Browser" });
+}, 120_000);
+
+// spec/app/setup.md, "A managed draft can be sent only through the current owner grant"
+it.each([true, false])(`Write to a tapped address from my Google mail, may send: %s (spec/app/websiteRequests.md, "Another app opens only after my tap and my confirmation")`, async (maySend) => {
+  const person = { id: "mail-owner", email: "margaret@example.test" };
+  const browserFetch = window.fetch.bind(window);
+  const network = vi.spyOn(window, "fetch").mockImplementation((input, init) => {
+    const { pathname } = new URL(input instanceof Request ? input.url : input, window.location.origin);
+    const respond = (body: unknown) => Promise.resolve(Response.json(body));
+    switch (pathname) {
+      case "/api/auth/session": return respond({ account: person });
+      case "/api/v1/billing/limits": return respond(browserBillingSnapshot());
+      case "/api/v1/eliza/google/status": return respond({
+        accountId: person.id, provider: "google", side: "owner", mode: "cloud_managed", configured: true, connected: true,
+        identity: { email: person.email }, connectionId: "grant-1",
+        grantedCapabilities: ["google.gmail.triage", ...maySend ? ["google.gmail.send"] : []],
+      });
+      case "/api/v1/eliza/google/gmail/triage": return respond({ accountId: person.id, messages: [], nextPageToken: null });
+      default: return browserFetch(input, init);
+    }
+  });
+  localStorage.clear();
+  sessionStorage.clear();
+  localStorage.setItem("accounts", JSON.stringify(connected(noAccounts, "Gmail", "old@grace.test", "Gmail")));
+  onTestFinished(() => {
+    network.mockRestore();
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+  const device = androidPagePluginAtItsBoundary();
+  const { runtime, workspace } = await launch(device.plugin, { native: false });
+  await expect.poll(() => runtime.runSync(Effect.flatMap(Effect.service(Setup), (m) => m.get())).googleLink.tag, { timeout: 30_000 }).toBe("GoogleLinkConnected");
+  await openPortal(device, workspace);
+
+  const question = page.getByRole("alertdialog");
+  const tap = async (url: string, asked: string) => {
+    device.ask("externalLinkRequested", { url, handoff: "send-to", fallbackUrl: null });
+    await expect.element(question.getByText(asked)).toBeVisible();
+    await userEvent.click(question.getByRole("button", { name: "Continue" }));
+  };
+  if (!maySend) {
+    await tap("mailto:billing@power.localhost", "Open an app to send a message?");
+    await expect.poll(() => device.called("openExternalLink").at(-1)?.url).toBe("mailto:billing@power.localhost");
+    expect(workspace().device.surface).toBe("Browser");
+    return;
+  }
+  await tap("mailto:billing@power.localhost?subject=Pay%20now", "Open Email to write to this address?");
+  await expect.poll(() => workspace().device.surface).toBe("Email");
+  await userEvent.click(page.getByRole("button", { name: "Continue draft" }));
+  await expect.element(page.getByRole("textbox", { name: "To" })).toHaveValue("billing@power.localhost");
+  await expect.element(page.getByRole("textbox", { name: "Subject" })).toHaveValue("");
+  expect(device.called("openExternalLink")).toEqual([]);
+
+  await runtime.runPromise(Effect.flatMap(Effect.service(Workspaces), (m) => m.send({ type: "visit", destination: "Browser" }, sentBy("Person"))));
+  await tap("mailto:other@power.localhost", "Open Email to write to this address?");
+  await expect.poll(() => runtime.runSync(Effect.flatMap(Effect.service(WebsiteRequests), (m) => m.get())).openings.map((o) => o.failed)).toEqual([true]);
+  expect(workspace().device.surface).toBe("Browser");
+  expect(await runtime.runPromise(localMailDraft(person.id, person.email))).toMatchObject({ recipient: "billing@power.localhost" });
 }, 120_000);
 
 it(`Websites follow my text size (spec/app/browser.md, "Manual page changes and zoom invalidate observations without restyling the website")`, async () => {
