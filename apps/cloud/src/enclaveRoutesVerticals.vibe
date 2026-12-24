@@ -588,8 +588,8 @@ export function okPhones(tx: Parameters<typeof caregiverPhones>[0], householdId:
 }
 
 // spec/companion/notifications.md, "Each source has one push kind, and only a problem at home, her ask and her missed call come through in quiet hours"
-effect function phonesToAskForOk(tx: Parameters<typeof caregiverPhones>[0], householdId: string, ask: HeldOk) {
-  const until = try quietUntil(tx, householdId, try Clock.currentTimeMillis)
+effect function phonesToAskForOk(tx: Parameters<typeof caregiverPhones>[0], householdId: string, ask: HeldOk, now: number) {
+  const until = try quietUntil(tx, householdId, now)
   if (until === undefined) return try okPhones(tx, householdId)
   const held = (try loadHeldOks(tx, householdId)).filter((item) => item.vertical !== ask.vertical || item.id !== ask.id)
   try saveHeldOks(tx, householdId, [...held, ask])
@@ -1475,7 +1475,7 @@ export effect function handleConciergeRidesPost(
           when { action: "riderSaidReady", let id, let homeId, let vendorRef }: try rides.riderSaidReady(id, homeId, vendorRef);
         }
         const auditSeq = try persistAndAuditVertical(tx, caller, "rides", `concierge.rides.${body.action}`, next)
-        const coSignTokens = body.action === "askCaregiverToBook" ? try phonesToAskForOk(tx, caller.householdId, { vertical: "rides", id: body.id }) : []
+        const coSignTokens = body.action === "askCaregiverToBook" ? try phonesToAskForOk(tx, caller.householdId, { vertical: "rides", id: body.id }, now) : []
         return { kind: "ok" as const, householdId: caller.householdId, next, auditSeq, coSignTokens }
       } catch effect (err) => {
         if (err instanceof RidePhiBlocked) {
@@ -1693,6 +1693,7 @@ export effect function handleConciergeGroceryPost(
     return try handleGroceryCartSubmitPost(body, request, env, db, account, deps)
   }
 
+  const now = try Clock.currentTimeMillis
   const committed = try withHouseholdTransaction(db, account, (caller, tx) => effect {
     if (GROCERY_OBSERVER_ACTIONS.has(body.action) && !trustedSystem) {
       const response = try forbiddenActorDeny(tx, caller.householdId, "Phi", `concierge.grocery.${body.action}.role_denied`, body.action, "MerchantObserver")
@@ -1766,7 +1767,7 @@ export effect function handleConciergeGroceryPost(
           when { action: "advanceDeliveryClock", let minutes }: try grocery.advanceDeliveryClock(minutes);
         }
         const auditSeq = try persistAndAuditVertical(tx, caller, "grocery", `concierge.grocery.${body.action}`, next)
-        const coSignTokens = body.action === "requestCoSign" ? try phonesToAskForOk(tx, caller.householdId, { vertical: "grocery", id: body.id }) : []
+        const coSignTokens = body.action === "requestCoSign" ? try phonesToAskForOk(tx, caller.householdId, { vertical: "grocery", id: body.id }, now) : []
         return { kind: "ok" as const, householdId: caller.householdId, next, auditSeq, coSignTokens }
       } catch effect (err) => {
         return try respondedOrThrow(try denyGroceryBoundaryOrCommon(tx, caller.householdId, body.action, err), err)
@@ -2212,6 +2213,7 @@ effect function handleWebsiteBill(
   db: EnclaveDbClient,
   account: string,
 ) {
+  const now = try Clock.currentTimeMillis
   const committed = try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const { householdId, actorRole } = caller
     const by = billSender(caller)
@@ -2263,7 +2265,7 @@ effect function handleWebsiteBill(
         try persistConciergeVerticalState(tx, householdId, "bill-pay", { ...state, websiteReview: web })
         const caregiver = body.action === "evaluateWebsiteBill"
           ? try householdCaregiver(tx, householdId, result.state.coSignRequired) : undefined
-        const tokens = caregiver?.answer === "OkNeeded" ? try phonesToAskForOk(tx, householdId, { vertical: "bill-pay", id: requestId }) : []
+        const tokens = caregiver?.answer === "OkNeeded" ? try phonesToAskForOk(tx, householdId, { vertical: "bill-pay", id: requestId }, now) : []
         return { kind: "ok" as const, householdId, state, caregiver, websiteReview: publicWebsiteReview(web), tokens, auditSeq: auditSink.lastAuditSeq }
       } catch effect (err) => {
         if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
@@ -2947,6 +2949,7 @@ export effect function handleConciergeHomeServicesPost(
     return try handleHomeServicesExternalPost(body, trustedSystem, env, db, account, deps)
   }
 
+  const now = try Clock.currentTimeMillis
   const committed = try withHouseholdTransaction(db, account, (caller, tx) => effect {
     if (body.action === "observeHomeProblem" && !trustedSystem) {
       const response = try forbiddenActorDeny(tx, caller.householdId, "Phi", "concierge.home_services.observeHomeProblem.role_denied", "observeHomeProblem", "CareCircleRelay")
@@ -3017,7 +3020,7 @@ export effect function handleConciergeHomeServicesPost(
           try persistConciergeVoiceState(tx, caller.householdId, nextVoice, voiceLoaded.callRef, voiceLoaded.callSeq)
         }
         const auditSeq = try persistAndAuditVertical(tx, caller, "home-services", `concierge.home_services.${body.action}`, next)
-        const coSignTokens = body.action === "requestHireCoSign" ? try phonesToAskForOk(tx, caller.householdId, { vertical: "home-services", id: body.jobId }) : []
+        const coSignTokens = body.action === "requestHireCoSign" ? try phonesToAskForOk(tx, caller.householdId, { vertical: "home-services", id: body.jobId }, now) : []
         return { kind: "ok" as const, householdId: caller.householdId, next, auditSeq, coSignTokens }
       } catch effect (err) => {
         const failure = auditSink.dbFailure
