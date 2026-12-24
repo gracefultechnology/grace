@@ -51,7 +51,7 @@ import { updaterPlugin, type GraceUpdaterPlugin } from "./updaterPlugin.ts"
 import { updates } from "./updates.vibe"
 import { notices } from "./notices.vibe"
 import { savedDetails } from "./savedDetails.vibe"
-import { setupOnboarding, SetupOnboarding } from "./setupOnboarding.vibe"
+import { setupOnboarding, SetupOnboarding, storedSetup } from "./setupOnboarding.vibe"
 import { homeShortcuts } from "./shortcuts.vibe"
 import { handoffs } from "./handoffs.vibe"
 import { elizaWifiStateCall } from "../gen/app__network.effect.vibe"
@@ -170,7 +170,7 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const kept = Layer.orDie(Layer.provide(Layer.provideMerge(instances, accounts), tabletStorage))
   const records = platform.native ? platform.preferences ?? preferenceRecords : undefined
   const workspaceAndRequests = Layer.provide(websiteTask, Layer.merge(preferenceWorkspace(records, videoCallingFlag(platform.care?.videoCallingEnabled)), websiteRequests()))
-  const machines = Layer.provideMerge(library, Layer.mergeAll(storage, workspaceAndRequests, pageLayers(), nativePage(plugin, platform.display ?? preferenceDevice), kept, setup(), localPiiMachine(), updatesMachine(), passwordViews(), mailChoices(), Layer.provide(savedDetails, tabletStorage)))
+  const machines = Layer.provideMerge(library, Layer.mergeAll(storage, workspaceAndRequests, pageLayers(), nativePage(plugin, platform.display ?? preferenceDevice), kept, platform.onboarding === true ? Layer.provide(storedSetup, tabletStorage) : setup(), localPiiMachine(), updatesMachine(), passwordViews(), mailChoices(), Layer.provide(savedDetails, tabletStorage)))
   const withShortcuts = Layer.provideMerge(Layer.provide(homeShortcuts, tabletStorage), machines)
   const onboarded = Layer.provideMerge(Layer.mergeAll(Layer.provide(setupOnboarding, tabletStorage), handoffs), withShortcuts)
   const recoverable = Layer.provideMerge(guidedRecovery(platform.native, host.guidedTasks ?? (platform.native ? guidedTaskRecords : undefined)), onboarded)

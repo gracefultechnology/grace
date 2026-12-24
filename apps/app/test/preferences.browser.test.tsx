@@ -352,6 +352,8 @@ it('Adjust Grace without losing my choices: follow the tablet\'s volume keys (sp
 
 // spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Set-up reads its recorded lines offline and Talk practice needs cloud speech"
 it('reads the new tablet’s Wi-Fi and account steps before sign-in, and stops on mute or close', async () => {
+  localStorage.clear();
+  onTestFinished(() => localStorage.clear());
   await mockNetworkReach()(false);
   const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, onboarding: true }));
   await mount(runtime);
@@ -389,6 +391,37 @@ it('reads the new tablet’s Wi-Fi and account steps before sign-in, and stops o
   await expect.element(setup).not.toBeInTheDocument();
   expect(last?.paused).toBe(true);
   expect(last?.getAttribute("src")).toBeNull();
+});
+
+// spec/app/setup.md, "Every step but the explanation can be put off, at a stated cost, and is offered again in one place"
+it('Not now on speaking speed or text size puts back the setting she had before trying others (spec/app/setup.md, "Story: Set up my tablet")', async () => {
+  localStorage.clear();
+  onTestFinished(() => localStorage.clear());
+  await mockNetworkReach()(false);
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, onboarding: true }));
+  await mount(runtime);
+  const setup = page.getByRole("region", { name: "Setting up" });
+  const press = (name: string) => act(() => userEvent.click(setup.getByRole("button", { name, exact: true })));
+  const chosen = () => {
+    const { pace, textSize } = runtime.runSync(Effect.flatMap(Workspaces, (machine) => machine.get())).preferences.session;
+    return [pace, textSize];
+  };
+  for (const step of ["WifiStep", "AccountStep", "NameStep"] as const) {
+    await expect.element(setup.getByText(setupPrompts[step])).toBeVisible();
+    await press("Not now");
+  }
+  await expect.element(setup.getByText(setupPrompts.PaceStep)).toBeVisible();
+  await press("Slower");
+  await press("Faster");
+  await expect.poll(chosen).toEqual(["Faster", "StandardText"]);
+  await press("Not now");
+  await expect.element(setup.getByText(setupPrompts.TextSizeStep)).toBeVisible();
+  await expect.poll(chosen).toEqual(["Normal", "StandardText"]);
+  await press("Largest");
+  await expect.poll(chosen).toEqual(["Normal", "Largest"]);
+  await press("Not now");
+  await expect.element(setup.getByText(setupPrompts.ExplainStep)).toBeVisible();
+  await expect.poll(chosen).toEqual(["Normal", "StandardText"]);
 });
 
 // spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"

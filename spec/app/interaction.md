@@ -38,7 +38,7 @@ type Interaction = TypeIntoChat | StopVoice | ReadLatest | ShowChat | DismissKey
   | BargeIn({ token: int, spoken: int, owner: C::AudioOwner })
   | Respond({ token: int, text: str, isQuestion: bool, answers: List[str], audible: bool }) | FinishSpeech({ token: int, played: bool })
   | ServiceFailure({ token: int, text: str }) | SpeechFailure({ token: int, failure: C::SpeechFailure }) | Silence({ token: int })
-  | UnusableSpeech({ token: int, text: str, owner: C::AudioOwner })
+  | UnusableSpeech({ token: int, text: str, owner: C::AudioOwner, audible: bool })
   | DismissGuidance({ revision: int }) | ShowGuidance({ revision: int })
   | HostTurn({ turnOrigin: C::TurnOrigin })
   | KeepHeard({ token: int, text: str }) | AnswerAgain({ token: int })
@@ -100,7 +100,7 @@ pure def interact(a: A::Assistant, input: Interaction, by: C::ConversationActor)
   | ServiceFailure(data) => A::serviceFailure(a, data.token, data.text, by)
   | SpeechFailure(data) => A::speechFailure(a, data.token, data.failure, by)
   | Silence(data) => A::silence(a, data.token, by)
-  | UnusableSpeech(data) => A::unusableSpeech(a, data.token, data.text, data.owner, by)
+  | UnusableSpeech(data) => A::unusableSpeech(a, data.token, data.text, data.owner, data.audible, by)
   | HostTurn(data) => A::hostTurn(a, data.turnOrigin, by)
   | KeepHeard(data) => A::keepHeard(a, data.token, data.text, by)
   | AnswerAgain(data) => A::answerAgain(a, data.token, by)
@@ -122,7 +122,7 @@ speech, or ends listening, without a turn of hers. Type and stopping voice must 
 submitted response while muting it; stopping voice is distinct from stopping
 the entire website task. Whether a reply is spoken follows the person's voice
 output setting, never the host's word: `withAudible` puts that setting into a
-Respond or Repeat before it is applied.
+Respond, Repeat or UnusableSpeech before it is applied.
 
 ```quint
 pure def needsCurrentGuidance(input: Interaction): bool = match input {
@@ -174,6 +174,7 @@ pure def targetsWebsite(input: Interaction): bool = match input {
 pure def withAudible(input: Interaction, audible: bool): Interaction = match input {
   | Respond(data) => Respond({ token: data.token, text: data.text, isQuestion: data.isQuestion, answers: data.answers, audible: audible })
   | RepeatReply(data) => RepeatReply({ audible: audible })
+  | UnusableSpeech(data) => UnusableSpeech({ token: data.token, text: data.text, owner: data.owner, audible: audible })
   | _ => input
 }
 pure val aValues = {
@@ -199,7 +200,7 @@ pure val inputValues = Set(DismissGuidance({ revision: 1 }), ShowGuidance({ revi
   FinishSpeech({ token: 1, played: true }), FinishSpeech({ token: 2, played: false }),
   ServiceFailure({ token: 1, text: "Voice is unavailable." }), SpeechFailure({ token: 1, failure: C::ServiceBusy }),
   SpeechFailure({ token: 0, failure: C::MicrophoneProblem }), Silence({ token: 1 }),
-  UnusableSpeech({ token: 1, text: "Maybe", owner: C::HumanAudio }), UnusableSpeech({ token: 2, text: "Call Anne", owner: C::HumanAudio }),
+  UnusableSpeech({ token: 1, text: "Maybe", owner: C::HumanAudio, audible: true }), UnusableSpeech({ token: 2, text: "Call Anne", owner: C::HumanAudio, audible: false }),
   HostTurn({ turnOrigin: C::PageEvent }), HostTurn({ turnOrigin: C::HerRequest }),
   KeepHeard({ token: 0, text: "And remind me" }), AnswerAgain({ token: 0 }),
   WaitToSend({ revision: 1 }), RemoveWaiting({ position: 0, text: "Hello" }), ForgetOutage({ token: 0 }))

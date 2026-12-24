@@ -61,7 +61,7 @@ import { Passwords } from "../src/passwords.vibe"
 import { withhold } from "../src/private.ts"
 import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
 import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
-import { webView } from "../src/surfacePlugin.ts"
+import { webView, type WiFiPlugin } from "../src/surfacePlugin.ts"
 import { buildBillReview, buildBookingReview, observedOnActiveTab, spokenCommitmentApproval, Walkthrough, walkthrough, walkthroughOwner } from "../src/walkthrough.vibe"
 import { websiteTask } from "../src/websiteTask.vibe"
 
@@ -1627,6 +1627,67 @@ describe("Grace story-driven QA coverage", () => {
         assert.isTrue(resumed)
         assert.equal(afterResume.phase, "Answering")
       })
+    }
+  })
+
+  // spec/app/setup.md, "The host's report starts set-up, and a restart keeps the step"; spec/app/setup.md, "Each run of set-up ends exactly once, on the store's current acknowledgement"
+  it.live("a restart keeps the set-up step she reached, and Run set-up again once set-up has ended", () => effect {
+    try Effect.sync(() => webView.window.localStorage.clear())
+    try addFinalizer(() => Effect.sync(() => webView.window.localStorage.clear()))
+    const wifi: Pick<WiFiPlugin, "getConnectivity"> = { getConnectivity: () => Promise.resolve({ online: true, validated: true, captivePortal: false, ssid: null }) }
+    const tablet = () => application(undefined, wifi as WiFiPlugin, { native: false, onboarding: true, cloud: { url: "https://cloud.example.test", key: "test" } })
+    const skipped: boolean[] = []
+    provide tablet() {
+      const onboarding = try SetupOnboarding
+      const setup = try Setup.Machine
+      try Stream.runHead(Stream.filter(setup.changes, ({ progress }) => progress.step === "AccountStep"))
+      skipped.push(try onboarding.skip("AccountStep"), try onboarding.skip("NameStep"), try onboarding.answer("PaceStep"), try onboarding.leave())
+    }
+    provide tablet() {
+      const onboarding = try SetupOnboarding
+      const setup = try Setup.Machine
+      const kept = try setup.get()
+      try Effect.try(() => {
+        assert.isTrue(skipped.every(Boolean))
+        assert.deepStrictEqual([kept.phase, kept.progress.step], ["Away", "TextSizeStep"])
+        assert.deepStrictEqual([Setup.outcomeOf(kept.progress, "AccountStep"), Setup.outcomeOf(kept.progress, "PaceStep")], ["PutOff", "Done"])
+      })
+      const resumed = try onboarding.resume()
+      try Stream.runHead(Stream.filter(setup.changes, ({ facts }) => Setup.graceThinks(facts)))
+      for (const step of ["TextSizeStep", "ExplainStep", "TalkStep", "TypeStep", "CloseStep", "ReopenStep"] as const) {
+        if (step === "ExplainStep") try onboarding.answer(step)
+        else try onboarding.skip(step)
+      }
+      const ended = try setup.get()
+      try Effect.try(() => {
+        assert.isTrue(resumed)
+        assert.equal(ended.phase, "Ended")
+      })
+    }
+    const stored = try Effect.sync(() => Object.values({ ...webView.window.localStorage }).join(" "))
+    provide tablet() {
+      const onboarding = try SetupOnboarding
+      const setup = try Setup.Machine
+      const restarted = try setup.get()
+      const again = try onboarding.runAgain()
+      const running = try setup.get()
+      try Effect.try(() => {
+        assert.notInclude(stored, "graceAccount")
+        assert.isTrue(Setup.canRunAgain(restarted))
+        assert.isTrue(again)
+        assert.equal(running.phase, "Answering")
+      })
+    }
+    for (const unreadable of [undefined, "not a record"]) {
+      try Effect.sync(() => {
+        webView.window.localStorage.clear()
+        webView.window.localStorage.setItem("grace:setup:completed:v1", "1")
+        if (unreadable !== undefined) webView.window.localStorage.setItem("grace:setup:record:v1", unreadable)
+      })
+      provide tablet() {
+        const before = try (try Setup.Machine).get()
+        try Effect.try(() => { assert.isTrue(Setup.canRunAgain(before)) })
+      }
     }
   })
 

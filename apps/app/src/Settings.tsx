@@ -25,7 +25,7 @@ import { GoogleConnection, GraceAccountSettings } from "./GraceAccountSettings.t
 import { SpeechActions } from "./graceSpeech.vibe";
 import { surfaceOwner } from "./managedReads.vibe";
 import { WindowNotice } from "./Notices.tsx";
-import { retryPreferences, sampleVoice } from "./preferences.vibe";
+import { retryPreferences } from "./preferences.vibe";
 import { SavedDetailsService } from "./savedDetails.vibe";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
 import { Updates, type UpdateView } from "./updates.vibe";
@@ -1037,7 +1037,7 @@ function VoiceSettings({ preferences, preview, personName, sampleAllowed }: {
   const allowMicrophone = () => runtime.runFork(Effect.flatMap(SpeechActions, (speech) => speech.allowWakeMicrophone()));
   return <>
     <SettingsVoice data-story='spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"' data-quint="mayArmWake" speeds={speedOptions} speed={preferences.pace}
-      onPlaySample={sampleAllowed ? () => void runtime.runPromise(sampleVoice(personName)) : undefined}
+      onPlaySample={sampleAllowed ? () => void runtime.runPromise(Effect.flatMap(SpeechActions, (speech) => speech.sample(personName))) : undefined}
       onSpeedChange={(pace) => {
         if (pace === "Slower" || pace === "Normal" || pace === "Faster") preview({ ...preferences, pace });
       }}
