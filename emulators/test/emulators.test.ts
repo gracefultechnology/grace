@@ -3152,6 +3152,47 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     expect((await read()).rides).toContainEqual(expect.objectContaining({ id: failed.tap.id, phase: "NoCarCame" }));
   });
 
+  // spec/concierge/homeServices.md, "Story: Margaret sets up Services"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Story: Visit day"
+  test("the tablet reads the household's own Services record, and a request, set-up or cancel it accepted is there on the next look", async () => {
+    const { decodeHomeServicesState } = (await import(conciergeDist)) as {
+      readonly decodeHomeServicesState: (state: unknown) => Effect.Effect<unknown, unknown>;
+    };
+    const path = `${emulators.graceEnclave.origin}/api/product/enclave/concierge/home-services`;
+    const session = await issueEnclaveSession("services@example.invalid");
+    const send = (data: unknown) => fetch(path, {
+      method: "POST", headers: { authorization: `Bearer ${session.token}`, "content-type": "application/json" }, body: JSON.stringify(data),
+    });
+    const read = async (token = session.token) => {
+      const { state } = (await (await fetch(path, { headers: { authorization: `Bearer ${token}` } })).json()) as { readonly state: unknown };
+      expect(await Effect.runPromise(decodeHomeServicesState(state))).toEqual(state);
+      return state;
+    };
+    expect(await read(emulators.defaultSessionToken)).toMatchObject({
+      setUp: true, trustedPros: [SEED_PHASE2.homeServices.trustedProId], jobs: [{ id: SEED_PHASE2.homeServices.jobId, category: "Plumber", phase: "Asking" }],
+    });
+    expect(await read()).toMatchObject({ setUp: false, jobs: [], asks: [], trustedPros: [], proPhones: [] });
+
+    const address = { action: "setUpServices", homeAddress: "412 Maple Street, Oakridge, OH 45202" };
+    expect((await send(address)).status).toBe(200);
+    expect((await send(address)).status).toBe(403);
+    expect((await send({ action: "setServiceCap", serviceCapCents: 25000, askEveryTime: true })).status).toBe(200);
+    expect((await send({ action: "addTrustedPro", proId: "Mike's Plumbing", phone: "+15135550112" })).status).toBe(200);
+    const sink = { action: "requestQuotes", jobId: "job-sink", category: "Plumber", summary: "Kitchen tap drips" };
+    const asked = await send(sink);
+    expect(asked.status).toBe(200);
+    const kept = await read();
+    expect(((await asked.json()) as { readonly state: unknown }).state).toEqual(kept);
+    expect(kept).toMatchObject({
+      setUp: true, homeAddress: address.homeAddress, serviceCapCents: 25000, askEveryTime: true,
+      trustedPros: ["Mike's Plumbing"], proPhones: [{ proId: "Mike's Plumbing", phone: "+15135550112" }],
+      jobs: [{ id: "job-sink", category: "Plumber", summary: "Kitchen tap drips", phase: "Asking" }],
+    });
+    expect((await send({ ...sink, jobId: "job-sink-again" })).status).toBe(403);
+    expect(await read()).toEqual(kept);
+    expect((await send({ action: "cancelService", jobId: "job-sink" })).status).toBe(200);
+    expect(await read()).toMatchObject({ jobs: [{ id: "job-sink", phase: "Cancelled" }] });
+  });
+
   test("Grace Enclave enforces exact Circle, Calling default-off, Documents, Vault, and Companion contracts", async () => {
     const session = await issueEnclaveSession();
     const seniorHeaders = { authorization: `Bearer ${session.token}`, "content-type": "application/json" };

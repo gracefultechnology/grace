@@ -58,6 +58,7 @@ import {
   type AuditCategory,
   type AuditResultKind,
   type CarePlanMode,
+  type ConciergeHomeServicesBodySchema,
   type ConciergeOperationsBodySchema,
   type ConciergeRidesBodySchema,
   type ChainedAuditRecord,
@@ -205,7 +206,7 @@ export interface EnclaveHouseholdState {
   conciergeTasks: Record<string, Record<string, unknown>>;
   conciergeVoice: Record<string, unknown>;
   conciergeVoiceHistory: Record<string, unknown>[];
-  conciergeVerticals: Record<string, Record<string, unknown>>;
+  conciergeVerticals: Record<string, Record<string, unknown>> & { "home-services": HomeServicesState };
   rideDispatch: EnclaveRide[];
   rideState?: RideState;
   providerOperations: RideOperation[];
@@ -798,7 +799,7 @@ export function initialConciergeVerticals(): EnclaveHouseholdState["conciergeVer
     grocery: { orders: [] },
     medications: { meds: [] },
     "bill-pay": initialBillPolicy(),
-    "home-services": { searches: [], jobs: [] },
+    "home-services": initialHomeServices(),
     "human-desk": { tickets: [], verified: false },
   };
 }
@@ -2004,7 +2005,65 @@ const CONCIERGE_ONLY_VERTICAL_ACTIONS: Readonly<Record<string, ReadonlySet<strin
   "home-services": new Set(["checkTrustedPros", "searchGooglePlaces", "placeVendorQuoteCall", "recordVendorQuote", "markNoneFound"]),
 };
 
-function decodeVerticalBody(vertical: string, ctx: RouteContext): { readonly action: string; readonly raw: Record<string, unknown>; readonly ride?: RideRequest } | undefined {
+type HomeServicesRequest = typeof ConciergeHomeServicesBodySchema.Type;
+type HomeServicesState = {
+  jobs: ReturnType<typeof askedHomeJob>[];
+  asks: unknown[];
+  setUp: boolean;
+  serviceCapCents: number;
+  askEveryTime: boolean;
+  trustedPros: string[];
+  proPhones: { proId: string; phone: string }[];
+  openProblems: string[];
+  homeAddress: string;
+};
+
+export function askedHomeJob(id: string, category: string, summary: string) {
+  return {
+    id, category, summary, phase: "Asking", legwork: "GraceCalls", urgent: false, trustedChecked: true, searchedPlaces: false,
+    pickedPro: "", pickedSlot: 0, pickedRevision: 0, pickedPriceCents: 0, coSignNeeded: false, coSignedBy: "NoTap", coSignedPro: "",
+    coSignedRevision: 0, caregiverDeclined: false, tappedBy: "NoTap", hireTaps: 0, addressReleased: false, bookedEvidence: "",
+    completedBy: "NoTap", invoiceRef: "", cancelling: false,
+  };
+}
+
+export function initialHomeServices(): HomeServicesState {
+  return {
+    jobs: [], asks: [], setUp: false, serviceCapCents: 15000, askEveryTime: false, trustedPros: [], proPhones: [], openProblems: [], homeAddress: "",
+  };
+}
+
+// spec/concierge/homeServices.md, "Story: Margaret sets up Services"; spec/concierge/homeServices.md, "Story: Find and hire help"
+function projectHomeServices(state: HomeServicesState, req: HomeServicesRequest): boolean {
+  if (req.action === "setUpServices") {
+    if (state.setUp) return false;
+    Object.assign(state, { setUp: true, homeAddress: req.homeAddress });
+  } else if (req.action === "setServiceCap") {
+    if (req.serviceCapCents <= 0) return false;
+    Object.assign(state, { serviceCapCents: req.serviceCapCents, askEveryTime: req.askEveryTime });
+  } else if (req.action === "addTrustedPro") {
+    if (state.proPhones.some((pro) => pro.proId === req.proId)) return false;
+    if (!state.trustedPros.includes(req.proId)) state.trustedPros.push(req.proId);
+    state.proPhones.push({ proId: req.proId, phone: req.phone });
+  } else if (req.action === "requestQuotes" || req.action === "askForHelp") {
+    if (state.jobs.some((job) => job.id === req.jobId || (job.category === req.category && job.phase === "Asking"))) return false;
+    state.jobs.push({ ...askedHomeJob(req.jobId, req.category, req.summary), trustedChecked: req.action === "requestQuotes" });
+  } else if (req.action === "cancelService") {
+    const job = state.jobs.find((item) => item.id === req.jobId && item.phase === "Asking");
+    if (!job) return false;
+    job.phase = "Cancelled";
+  }
+  return true;
+}
+
+type VerticalBody = {
+  readonly action: string;
+  readonly raw: Record<string, unknown>;
+  readonly ride?: RideRequest;
+  readonly home?: HomeServicesRequest;
+};
+
+function decodeVerticalBody(vertical: string, ctx: RouteContext): VerticalBody | undefined {
   switch (vertical) {
     case "rides": {
       const v = parseBodyOrReject(ctx, decodeConciergeRidesBody);
@@ -2024,7 +2083,7 @@ function decodeVerticalBody(vertical: string, ctx: RouteContext): { readonly act
     }
     case "home-services": {
       const v = parseBodyOrReject(ctx, decodeConciergeHomeServicesBody);
-      return v ? { action: v.action, raw: v as unknown as Record<string, unknown> } : undefined;
+      return v ? { action: v.action, raw: v, home: v } : undefined;
     }
     case "human-desk": {
       const v = parseBodyOrReject(ctx, decodeConciergeHumanDeskBody);
@@ -2837,10 +2896,8 @@ async function buildConciergeVerticalExtra(
         candidates = [];
       }
     }
-    const jobs = Array.isArray(vState.jobs) && vState.jobs.length > 0 ? vState.jobs : [{ jobId: asString(decoded.raw.jobId) ?? "job-1", status: "open" }];
-    vState.jobs = jobs;
     extra.candidates = candidates;
-    extra.glance = { openJobCount: jobs.length };
+    extra.glance = { openJobCount: hh.conciergeVerticals["home-services"].jobs.filter((job) => job.phase === "Asking").length };
     return { extra };
   }
   if (vertical === "home-services" && decoded.action === "requestQuotes") {
@@ -3230,8 +3287,15 @@ export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean>
       }
       if (decoded.ride && await dispatchRide(ctx, decoded.ride, vState)) return true;
       if (vertical === "bill-pay" && reviewWebsiteBill(ctx, decoded.action, decoded.raw, vState)) return true;
-      vState.lastAction = decoded.action;
-      vState.lastPayload = decoded.raw;
+      if (!decoded.home) {
+        vState.lastAction = decoded.action;
+        vState.lastPayload = decoded.raw;
+      } else if (!projectHomeServices(hh.conciergeVerticals["home-services"], decoded.home)) {
+        return auditedDeny(ctx, "Phi", `concierge.home_services.${decoded.action}.rejected`, 403, {
+          error: "concierge_home_services_rejected",
+          action: decoded.action,
+        });
+      }
       const outcome = await buildConciergeVerticalExtra(vertical, decoded, vState, ctx);
       if (outcome.errorStatus !== undefined && outcome.errorBody !== undefined) {
         return auditedDeny(ctx, "Phi", `concierge.${vertical}.${decoded.action}.failed`, outcome.errorStatus, outcome.errorBody);
