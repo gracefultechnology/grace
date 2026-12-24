@@ -202,15 +202,21 @@ export type PasswordBackupPlugin = {
   passwordBackupStatus(): Promise<{ ready: boolean }>;
   openBackupRecovery(): Promise<{ status: "opened" | "unavailable" }>;
   dismissPasswordRecovery?(): Promise<void>;
+  unlinkedPasswords?(): Promise<boolean>;
+  linkPasswords?(): Promise<"opened" | "signInNeeded">;
 };
 
 const backupReady = Schema.decodeUnknownSync(Schema.Struct({ ready: Schema.Boolean }));
+const passwordLink = Schema.decodeUnknownSync(Schema.Struct({ unlinked: Schema.Boolean }));
+const passwordLinking = Schema.decodeUnknownSync(Schema.Struct({ status: Schema.Literals(["opened", "signInNeeded"]) }));
 const recoveryAccount = accountPlugin;
 export const passwordBackupPlugin: PasswordBackupPlugin | undefined = recoveryAccount && {
   addListener: (_event, changed) => recoveryAccount.addListener("sessionChanged", changed),
   passwordBackupStatus: async () => backupReady(await recoveryAccount.passwordRecoveryStatus()),
   openBackupRecovery: async () => { await recoveryAccount.showPasswordRecovery(); return { status: "opened" }; },
   dismissPasswordRecovery: () => recoveryAccount.dismissPasswordRecovery(),
+  unlinkedPasswords: async () => passwordLink(await recoveryAccount.passwordLinkStatus()).unlinked,
+  linkPasswords: async () => passwordLinking(await recoveryAccount.linkPasswords()).status,
 };
 
 /** The Wi-Fi plugin, which only the launcher registers; elsewhere the WebView's own online state is all there is. */

@@ -111,6 +111,10 @@ public final class GracePasswordCustodyInstrumentedTest {
   owners.write("password-owner", identity.put("issuer", "https://other.example").toString());
   completeVerifiedSignIn(context);
   assertFalse(GracePasswordsOwner.admitted(context));
+  // spec/app/setup.md, "Linking local passwords requires account verification and the person's approval"
+  assertFalse(GracePasswordsOwner.unlinked(context));
+  assertThrows(IllegalStateException.class, () -> GracePasswordsOwner.linkFreshSignIn(context));
+  assertFalse(GracePasswordsOwner.admitted(context));
   owners.write("password-owner", identity.put("issuer", BuildConfig.CLOUD_API_ORIGIN).toString());
   sessions.write("credential", credential.put("organizationId", UUID.randomUUID().toString()).toString());
   completeVerifiedSignIn(context);

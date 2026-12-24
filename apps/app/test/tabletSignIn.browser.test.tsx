@@ -1192,6 +1192,10 @@ it("Password backup recovery and account-switch custody", async () => {
   let ownerAdmitted = true;
   let lockCount = 0;
   let backupOpened = 0;
+  let backupReady = true;
+  let unlinked = false;
+  const linking = ["signInNeeded", "opened"] as const;
+  let links = 0;
   const cards: string[] = [];
   let onOwnerChanged: (() => void) | undefined;
   const vault = tabletVault(() => ownerAdmitted, () => { lockCount += 1; });
@@ -1200,7 +1204,9 @@ it("Password backup recovery and account-switch custody", async () => {
       onOwnerChanged = listener;
       return Promise.resolve({ remove: () => { onOwnerChanged = undefined; return Promise.resolve(); } });
     },
-    passwordBackupStatus: () => Promise.resolve({ ready: ownerAdmitted }),
+    passwordBackupStatus: () => Promise.resolve({ ready: ownerAdmitted && backupReady }),
+    unlinkedPasswords: () => Promise.resolve(unlinked),
+    linkPasswords: () => Promise.resolve(linking[links++]),
     openBackupRecovery: () => {
       backupOpened += 1;
       return Promise.resolve({ status: "opened" });
@@ -1233,6 +1239,10 @@ it("Password backup recovery and account-switch custody", async () => {
   await act(() => userEvent.click(paymentCards));
   await expect.poll(() => cards.at(-1)).toBe("show");
   await expect.element(page.getByRole("button", { name: "Backup and recovery", exact: true })).toBeVisible();
+  const backupStory = 'spec/app/setup.md, "Story: Back up and recover my saved passwords"';
+  await expect.element(page.getByRole("button", { name: "Backup and recovery", exact: true })).toHaveAttribute("data-story", backupStory);
+  const noBackup = page.getByText("Grace can’t back up these passwords right now. They are saved on this tablet.", { exact: true });
+  await expect.element(noBackup).not.toBeInTheDocument();
   await act(() => userEvent.click(page.getByRole("button", { name: "Backup and recovery", exact: true })));
   await expect.poll(() => cards.at(-1)).toBe("dismiss");
   await expect.poll(() => ({ backupOpened, lockCount })).toEqual({ backupOpened: 1, lockCount: 1 });
@@ -1248,6 +1258,29 @@ it("Password backup recovery and account-switch custody", async () => {
 
   await expect.element(paymentCards).not.toBeInTheDocument();
   expect(cards.filter((action) => action === "show")).toHaveLength(1);
+
+  // spec/app/setup.md, "Linking local passwords requires account verification and the person's approval"
+  const link = page.getByRole("button", { name: "Link saved passwords", exact: true });
+  const ownerChanged = () => act(() => { onOwnerChanged?.(); return Promise.resolve(); });
+  await expect.element(link).not.toBeInTheDocument();
+  unlinked = true;
+  await ownerChanged();
+  await expect.element(page.getByText(/saved on this tablet before you signed in to Grace/)).toBeVisible();
+  await expect.element(link).toHaveAttribute("data-story", 'spec/app/setup.md, "Story: Keep my passwords private when the tablet account changes"');
+  await expect.element(link).toHaveAttribute("data-quint", "mayBindPasswords");
+  await act(() => userEvent.click(link));
+  await expect.element(page.getByText("To link these passwords, sign out of Grace in Settings and sign in again.", { exact: true })).toBeVisible();
+  await act(() => userEvent.click(link));
+  await expect.poll(() => links).toBe(2);
+  await expect.element(link).toBeVisible();
+  unlinked = false;
+  ownerAdmitted = true;
+  backupReady = false;
+  await ownerChanged();
+  await expect.element(page.getByRole("button", { name: /Community Bank/ })).toBeVisible();
+  await expect.element(link).not.toBeInTheDocument();
+  await expect.element(noBackup).toHaveAttribute("data-story", backupStory);
+  await expect.element(page.getByRole("button", { name: "Backup and recovery", exact: true })).not.toBeInTheDocument();
   await verifyQa();
 });
 

@@ -23,11 +23,13 @@ const SAVED = [
 ];
 const VAULT_WORDS = {
   vaultClosed: { title: 'These passwords were saved by someone else', text: 'Susan can sort this out.', button: LAYER.flags && LAYER.flags.videoCalling ? 'Video call Susan' : 'Ask Susan for help', icon: LAYER.flags && LAYER.flags.videoCalling ? 'video' : 'users', key: LAYER.flags && LAYER.flags.videoCalling ? 'gx-ds-call-susan' : 'gx-ask-setup:passwords:lock', target: 'pw-call-susan' },
+  unlinked: { title: 'Saved before you signed in', text: 'Link these passwords to your Grace account to open them.', button: 'Link saved passwords', icon: 'key', key: 'gx-pw-link', target: 'pw-link', story: 'spec/app/setup.md, "Story: Keep my passwords private when the tablet account changes"', quint: 'mayBindPasswords' },
   legacy: { title: 'Passwords from your old tablet', text: 'Move them to this tablet to keep using them.', button: 'Move them here', key: 'gx-pw-unlock', target: 'pw-open' },
   lostKey: { title: 'Can’t open these passwords', text: 'Grace can help you make a new one for each website.', button: 'Ask Grace to help', icon: 'sparkle', key: 'gx-pw-ask-grace', target: 'pw-ask-grace', tone: 'warn' },
 };
 const CLOSED_ANSWERS = {
   vaultClosed: 'These passwords were saved by someone else, so I can’t open them. Susan can sort this out.',
+  unlinked: 'These passwords were saved before you signed in. Tap Link saved passwords to open them.',
   legacy: 'Your passwords from your old tablet aren’t on this one yet. Tap Move them here to keep using them.',
   lostKey: 'These passwords can’t be opened. I can help you make a new one for each website. Which website?',
   opening: 'Passwords is opening. One moment.',
@@ -35,7 +37,7 @@ const CLOSED_ANSWERS = {
 const SITE_COLORS = ['--gx-avatar-2', '--gx-avatar-1', '--gx-avatar-3', '--gx-avatar-6', '--gx-avatar-5', '--gx-avatar-4'];
 
 const paymentCards = [{ last: '4242', expires: '09/30' }];
-const vault = { phase: 'ready', problem: null, items: SAVED.map((item) => ({ ...item })), page: { kind: 'list' }, confirmDelete: null, fill: true, backedUp: true, active: false, nextId: 1 };
+const vault = { phase: 'ready', problem: null, items: SAVED.map((item) => ({ ...item })), page: { kind: 'list' }, confirmDelete: null, confirmLink: false, fill: true, backedUp: true, backupDown: false, active: false, nextId: 1 };
 let openTimer = null;
 
 const itemById = (id) => vault.items.find((item) => item.id === id) || null;
@@ -86,6 +88,7 @@ const homeLock = () => `<span aria-hidden="true" class="gx-pw-home-lock">${lockA
 
 const PROBLEM_GLANCE = {
   vaultClosed: ['Saved by someone else', 'Susan can sort this out.'],
+  unlinked: ['Saved before you signed in', 'Open Passwords to link them.'],
   legacy: ['From your old tablet', 'Move them here to keep using them.'],
   lostKey: ['Can’t be opened', 'Grace can help you make new ones.'],
 };
@@ -139,7 +142,7 @@ LAYER.hook('axRender', (original) => () => {
 
 function vaultMessage() {
   const words = VAULT_WORDS[vault.phase];
-  return `<div class="gx-pw">${LAYER.ui.empty({ icon: 'lock', tone: words.tone, title: words.title, line: words.text, action: `<button class="a-btn prom" data-ax="${words.key}" data-t="${words.target}">${words.icon ? axi(words.icon, 24, 2.2) : ''}${esc(words.button)}</button>` })}</div>`;
+  return `<div class="gx-pw">${LAYER.ui.empty({ icon: 'lock', tone: words.tone, title: words.title, line: words.text, action: `<button class="a-btn prom" data-ax="${words.key}" data-t="${words.target}"${words.story ? ` data-story='${words.story}' data-quint="${words.quint}"` : ''}>${words.icon ? axi(words.icon, 24, 2.2) : ''}${esc(words.button)}</button>` })}</div>`;
 }
 
 const paymentEntry = `<button class="a-btn" data-ax="gx-pw-page:cards" data-story='spec/app/index.md, "Story: Manage my saved passwords privately"' data-quint="mayManagePaymentCards">Payment cards</button>`;
@@ -195,8 +198,13 @@ function listPage() {
   return `<div class="gx-pw"><div class="gx-pw-list">${paymentEntry}${rows}</div>${footRows()}</div>`;
 }
 
+const BACKUP_STORY = `data-story='spec/app/setup.md, "Story: Back up and recover my saved passwords"' data-quint="passwordRecoveryOffered"`;
+
 function footRows() {
-  return `<div class="gx-pw-foot gx-pw"><div class="a-row" role="button" tabindex="0" data-ax="gx-pw-page:autofill" data-t="pw-autofill"><span class="gx-pw-mark">${axi('key', 28, 2)}</span><div class="a-ttl">Let Grace fill passwords</div><span class="chev">${axi('chevR', 28, 2.2)}</span></div><div class="a-row" role="button" tabindex="0" data-ax="gx-pw-page:backup" data-t="pw-backup"><span class="gx-pw-mark">${axi('cloud', 28, 2)}</span><div style="min-width:0"><div class="a-ttl">${esc(backupTitle())}</div><div class="a-sub">${esc(backupWords())}</div></div><span class="chev">${axi('chevR', 28, 2.2)}</span></div></div>`;
+  const backup = vault.backupDown
+    ? `<p class="a-s" ${BACKUP_STORY}>Grace can’t back up these passwords right now. They are saved on this tablet.</p>`
+    : `<div class="a-row" role="button" tabindex="0" ${BACKUP_STORY} data-ax="gx-pw-page:backup" data-t="pw-backup"><span class="gx-pw-mark">${axi('cloud', 28, 2)}</span><div style="min-width:0"><div class="a-ttl">${esc(backupTitle())}</div><div class="a-sub">${esc(backupWords())}</div></div><span class="chev">${axi('chevR', 28, 2.2)}</span></div>`;
+  return `<div class="gx-pw-foot gx-pw"><div class="a-row" role="button" tabindex="0" data-ax="gx-pw-page:autofill" data-t="pw-autofill"><span class="gx-pw-mark">${axi('key', 28, 2)}</span><div class="a-ttl">Let Grace fill passwords</div><span class="chev">${axi('chevR', 28, 2.2)}</span></div>${backup}</div>`;
 }
 
 function detailPage(item, shown) {
@@ -241,7 +249,7 @@ const backupWords = () => {
 };
 
 function backupPage() {
-  return `<div class="gx-pw" style="max-width:760px"><div class="a-row"><span class="gx-pw-mark">${axi(backedUp() ? 'check' : 'cloud', 30, 2.6)}</span><div><div class="a-ttl">${esc(backupWords())}</div><div class="a-sub">So your passwords are safe if this tablet breaks.</div></div></div></div>`;
+  return `<div class="gx-pw" style="max-width:760px"><div class="a-row"><span class="gx-pw-mark">${axi(backedUp() ? 'check' : 'cloud', 30, 2.6)}</span><div><div class="a-ttl">${esc(backupWords())}</div><div class="a-sub">So your passwords are safe if this tablet breaks. Payment cards are not in the backup. They stay only on this tablet.</div></div></div></div>`;
 }
 
 LAYER.view('passwords', {
@@ -290,6 +298,10 @@ LAYER.dialog('passwords-delete', () => {
   if (!item) return '';
   return `<div class="a-h">Delete your ${esc(item.site)} password?</div><div class="a-b" style="margin-top:12px">You’ll need to type it the next time you sign in to ${esc(item.site)}.</div><div class="a-btns"><button class="a-btn warn" data-ax="gx-pw-delete-yes" data-t="pw-delete-yes">Delete it</button><button class="a-btn" data-ax="gx-pw-delete-no">Keep it</button></div>`;
 });
+
+LAYER.dialog('passwords-link', () => vault.confirmLink && S.view === 'passwords'
+  ? '<div class="a-h">Link saved passwords to your account?</div><div class="a-b" style="margin-top:12px">This tablet already has saved passwords. Link them to the Grace account you just confirmed.</div><div class="a-btns"><button class="a-btn prom" data-ax="gx-pw-link-yes" data-t="pw-link-yes">Link saved passwords</button><button class="a-btn" data-ax="gx-pw-link-no">Cancel</button></div>'
+  : '');
 
 function setDisabled(disabled) {
   const save = $('ahdr').querySelector('[data-ax="gx-pw-save"]');
@@ -395,6 +407,21 @@ LAYER.act('pw-fill', () => {
 });
 LAYER.act('pw-ask-grace', () => {
   LAYER.grace('Tell me which website it’s for, and I’ll help you reset that password there.');
+});
+
+LAYER.act('pw-link', () => {
+  vault.confirmLink = true;
+});
+LAYER.act('pw-link-no', () => {
+  vault.confirmLink = false;
+  $('axScrim').innerHTML = '';
+});
+LAYER.act('pw-link-yes', () => {
+  vault.confirmLink = false;
+  $('axScrim').innerHTML = '';
+  vault.problem = null;
+  startOpening();
+  LAYER.tell({ t: 'Your saved passwords are linked' });
 });
 
 LAYER.act('pw-unlock', () => {
@@ -524,7 +551,8 @@ LAYER.rule('browser', 'Chase sign-in: when Passwords has Chase and “Let Grace 
 
 LAYER.states('Passwords', () => [
   ...(vault.items.length ? [{ label: 'No passwords yet', run: () => { vault.items = []; } }] : []),
-  ...Object.entries({ vaultClosed: 'Another account’s passwords', legacy: 'Passwords from the old tablet', lostKey: 'Passwords can’t be opened' }).filter(([problem]) => vault.problem !== problem).map(([problem, label]) => ({
+  { label: vault.backupDown ? 'Password backup works' : 'Password backup is unavailable', run: () => { vault.backupDown = !vault.backupDown; } },
+  ...Object.entries({ vaultClosed: 'Another account’s passwords', unlinked: 'Passwords saved before signing in', legacy: 'Passwords from the old tablet', lostKey: 'Passwords can’t be opened' }).filter(([problem]) => vault.problem !== problem).map(([problem, label]) => ({
     label,
     run: () => {
       vault.problem = problem;

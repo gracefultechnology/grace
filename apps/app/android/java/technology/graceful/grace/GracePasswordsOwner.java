@@ -4,6 +4,7 @@ import ai.eliza.plugins.passwords.PasswordVaultAccess;
 import ai.eliza.plugins.securestore.nativeonly.JsonCredentialSlots;
 import ai.eliza.plugins.securestore.nativeonly.CloudDeviceAccount;
 import android.content.Context;
+import android.os.SystemClock;
 import com.getcapacitor.JSObject;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -12,10 +13,14 @@ import java.nio.file.LinkOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
 
 final class GracePasswordsOwner {
  private static final String OWNER = "password-owner";
+ private static final long FRESH_SIGN_IN_MS = TimeUnit.MINUTES.toMillis(10);
+ private record SignIn(CloudDeviceAccount.Session owner, long at) {}
+ private static SignIn signIn;
  private static volatile boolean changingAccount;
  private static volatile long generation;
  private static Enrollment enrollment;
@@ -33,6 +38,7 @@ final class GracePasswordsOwner {
 
  private static void invalidateOwner() {
   generation++;
+  signIn = null;
   GraceKnownSecretRedactor.invalidate();
   if (closeCards != null) closeCards.run();
  }
@@ -151,6 +157,30 @@ final class GracePasswordsOwner {
   }
  }
 
+ // spec/app/setup.md, "Linking local passwords requires account verification and the person's approval"
+ static synchronized boolean unlinked(Context context) {
+  if (changingAccount || enrollment != null || !hasNoPriorOwner(context)) return false;
+  try {
+   return custody(context).read(OWNER) == null && stableSession(context) != null && PasswordVaultAccess.get(context).exists();
+  } catch (Exception unavailable) {
+   return false;
+  }
+ }
+
+ static synchronized boolean freshlySignedIn(Context context) {
+  try {
+   return signIn != null && SystemClock.elapsedRealtime() - signIn.at() < FRESH_SIGN_IN_MS && signIn.owner().equals(stableSession(context));
+  } catch (Exception unavailable) {
+   return false;
+  }
+ }
+
+ static synchronized void linkFreshSignIn(Context context) throws Exception {
+  if (!unlinked(context) || !freshlySignedIn(context)) throw new IllegalStateException("Account verification changed");
+  custody(context).write(OWNER, ownerRecord(context, signIn.owner()).toString());
+  signIn = null;
+ }
+
  static synchronized void bindVerified(Context context, GracePasswordRecovery.Approval approval, boolean linkExisting) throws Exception {
   if (changingAccount || !hasNoPriorOwner(context) || !approval.current()) throw new IllegalStateException("Account verification changed");
   var current = stableSession(context);
@@ -193,6 +223,7 @@ final class GracePasswordsOwner {
   String stored = store.read(OWNER);
   if (stored == null) {
    if (!PasswordVaultAccess.get(context).exists()) store.write(OWNER, ownerRecord(context, verified).toString());
+   else signIn = new SignIn(verified, SystemClock.elapsedRealtime());
    return;
   }
   var owner = new JSONObject(stored);

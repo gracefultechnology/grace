@@ -574,6 +574,7 @@ public final class GraceAccount extends ElizaSignInPlugin {
  private void closeEnrollment(Enrollment lease) {
   if (enrollment == lease) enrollment = null;
   lease.owner().close();
+  recovery.offerLink();
   if (lease.mailUpgrade()) publishSession();
  }
 
@@ -652,6 +653,34 @@ public final class GraceAccount extends ElizaSignInPlugin {
     call.reject("Password recovery is unavailable");
    }
   });
+ }
+
+ // spec/app/setup.md, "Linking local passwords requires account verification and the person's approval"
+ @PluginMethod public void passwordLinkStatus(PluginCall call) {
+  RECOVERY.execute(() -> call.resolve(new JSObject().put("unlinked", GracePasswordsOwner.unlinked(getContext()))));
+ }
+
+ @PluginMethod public void linkPasswords(PluginCall call) {
+  RECOVERY.execute(() -> {
+   var context = getContext();
+   boolean fresh = GracePasswordsOwner.freshlySignedIn(context);
+   if (!GracePasswordsOwner.unlinked(context) || !fresh && !(passwordRecoveryReady())) {
+    call.resolve(new JSObject().put("status", "signInNeeded"));
+    return;
+   }
+   Activity activity = getActivity();
+   if (activity == null) { call.reject("Linking passwords is unavailable"); return; }
+   activity.runOnUiThread(() -> {
+    if (fresh ? recovery.linkAfterSignIn() : recovery.linkWithApproval()) call.resolve(new JSObject().put("status", "opened"));
+    else call.reject("Linking passwords is unavailable");
+   });
+  });
+ }
+
+ void recoveryWork(Runnable work) { RECOVERY.execute(work); }
+
+ void passwordsLinked() {
+  ACCOUNT.execute(this::publishSession);
  }
 
  @PluginMethod public void dismissPasswordRecovery(PluginCall call) {

@@ -84,7 +84,10 @@ view for showing a password. Copy uses Android’s sensitive clipboard with
 best-effort expiration. Opening Passwords in the foreground shows sign-in
 names for the admitted tablet owner. Leaving Passwords, backgrounding Grace
 or changing owners clears those details. An older vault encrypted with a
-credential-bound key requires its owner's authorization to migrate. Web
+credential-bound key requires its owner's authorization to migrate. After
+she signs in, passwords saved before it stay closed until she links them to
+her account, and Passwords shows a Link saved passwords button. Passwords that
+belong to another account stay closed with no such button. Web
 previews describe unavailability. Vault summaries stay out of transcripts,
 agent tools and cloud requests.
 
@@ -92,24 +95,24 @@ agent tools and cloud requests.
 type VaultActor = PasswordsPerson | PasswordsHost
 type LoginBinding = { kind: str, facet: str, display: str }
 type LoginSummary = { id: str, label: str, username: str, bindings: List[LoginBinding], revision: int }
-type VaultIssue = LegacyAuthorization | UnsupportedVault | LostVaultKey | VaultClosed
-type VaultNotice = QuietVault | CancelledVaultAction | FailedVaultAction | SavedLogin | DeletedLogin | ChangedLogin | BackupUnavailable
+type VaultIssue = LegacyAuthorization | UnsupportedVault | LostVaultKey | VaultClosed | UnlinkedPasswords
+type VaultNotice = QuietVault | CancelledVaultAction | FailedVaultAction | SavedLogin | DeletedLogin | ChangedLogin | BackupUnavailable | SignInToLink
 type VaultMode = ClosedPasswords | CheckingVault | LockedVault | UnavailableVault({ reason: VaultIssue })
   | OpenVault({ entries: List[LoginSummary], selected: str })
 type PasswordGuide = NoPasswordGuide | OpenPasswordGuide | FindPasswordGuide | ShowPasswordGuide | CopyPasswordGuide | FillPasswordGuide
 type GuideMic = GuideMicIdle | GuideMicListening | GuideMicUnavailable | GuideMicNoMatch
-type PasswordView = { vault: VaultMode, generation: int, notice: VaultNotice, guide: PasswordGuide, backupReady: bool, guideMic: GuideMic, guideMicEpoch: int }
+type PasswordView = { vault: VaultMode, generation: int, notice: VaultNotice, guide: PasswordGuide, backupReady: bool, backupChecked: bool, guideMic: GuideMic, guideMicEpoch: int }
 
-pure val initial: PasswordView = { vault: ClosedPasswords, generation: 0, notice: QuietVault, guide: NoPasswordGuide, backupReady: false, guideMic: GuideMicIdle, guideMicEpoch: 0 }
+pure val initial: PasswordView = { vault: ClosedPasswords, generation: 0, notice: QuietVault, guide: NoPasswordGuide, backupReady: false, backupChecked: false, guideMic: GuideMicIdle, guideMicEpoch: 0 }
 pure def canOpenPasswords(v: PasswordView, by: VaultActor): bool =
   by == PasswordsHost and not(isCheckingVault(v.vault)) and not(isOpenVault(v.vault))
 pure def openPasswords(v: PasswordView, by: VaultActor): PasswordView =
-  { ...v, vault: CheckingVault, generation: v.generation + 1, notice: QuietVault,
+  { ...v, vault: CheckingVault, generation: v.generation + 1, notice: QuietVault, backupChecked: false,
     guideMic: GuideMicIdle, guideMicEpoch: v.guideMicEpoch + 1 }
 pure def canClosePasswords(v: PasswordView, by: VaultActor): bool =
   by == PasswordsHost and not(isClosedVault(v.vault))
 pure def closePasswords(v: PasswordView, by: VaultActor): PasswordView =
-  { ...v, vault: ClosedPasswords, generation: v.generation + 1, notice: QuietVault, guide: NoPasswordGuide, backupReady: false,
+  { ...v, vault: ClosedPasswords, generation: v.generation + 1, notice: QuietVault, guide: NoPasswordGuide, backupReady: false, backupChecked: false,
     guideMic: GuideMicIdle, guideMicEpoch: v.guideMicEpoch + 1 }
 pure def canLockPasswords(v: PasswordView, by: VaultActor): bool =
   by == PasswordsHost and not(isClosedVault(v.vault)) and not(isLockedVault(v.vault))
@@ -122,6 +125,8 @@ pure def reportUnavailable(v: PasswordView, generation: int, reason: VaultIssue,
   { ...v, vault: UnavailableVault({ reason: reason }), notice: QuietVault }
 pure def needsLegacyAuthorization(reason: VaultIssue): bool =
   match reason { | LegacyAuthorization => true | _ => false }
+pure def offersPasswordLink(v: PasswordView, by: VaultActor): bool =
+  by == PasswordsPerson and v.vault == UnavailableVault({ reason: UnlinkedPasswords })
 pure def canUnlockPasswords(v: PasswordView, by: VaultActor): bool =
   val vault = v.vault
   by == PasswordsPerson and (match vault {
@@ -176,6 +181,8 @@ pure def lawForegroundHostCanOpenPasswords(entries: List[LoginSummary]): bool = 
   canOpenPasswords(initial, PasswordsHost) and canReportLogins(checking, checking.generation, PasswordsHost) and
     isOpenVault(reportLogins(checking, checking.generation, entries, QuietVault, PasswordsHost).vault)
 }
+pure def lawOnlyUnlinkedPasswordsOfferALink(v: PasswordView, by: VaultActor): bool =
+  offersPasswordLink(v, by) implies (by == PasswordsPerson and not(isOpenVault(v.vault)) and v.vault != UnavailableVault({ reason: VaultClosed }))
 pure def sometimesPasswordsUnlock(v: PasswordView): bool = isOpenVault(v.vault)
 pure def sometimesSavedLoginIsSelected(v: PasswordView): bool = selectedLogin(v.vault) == "saved"
 pure val exampleLogin: LoginSummary = {
@@ -183,7 +190,7 @@ pure val exampleLogin: LoginSummary = {
   bindings: List({ kind: "web", facet: "https://utility.example", display: "utility.example" })
 }
 pure val entriesValues = Set(List(), List(exampleLogin))
-pure val reasonValues = Set(LegacyAuthorization, UnsupportedVault, LostVaultKey, VaultClosed)
+pure val reasonValues = Set(LegacyAuthorization, UnsupportedVault, LostVaultKey, VaultClosed, UnlinkedPasswords)
 pure val idValues = Set("", "saved", "unknown")
 ~~~
 
@@ -302,7 +309,7 @@ pure def passwordOwnerChanged(v: PasswordView, by: VaultActor): PasswordView =
   { ...v,
     vault: if (isClosedVault(v.vault)) ClosedPasswords else CheckingVault,
     generation: v.generation + 1, guide: NoPasswordGuide, notice: QuietVault,
-    guideMic: GuideMicIdle, guideMicEpoch: v.guideMicEpoch + 1, backupReady: false }
+    guideMic: GuideMicIdle, guideMicEpoch: v.guideMicEpoch + 1, backupReady: false, backupChecked: false }
 pure def stepAccountChangeDiscardsPriorPasswordView(before: PasswordView, via: str, after: PasswordView): bool =
   via == "passwordOwnerChanged" implies not(isOpenVault(after.vault)) and after.guide == NoPasswordGuide and not(after.backupReady)
 ```
@@ -312,17 +319,24 @@ pure def stepAccountChangeDiscardsPriorPasswordView(before: PasswordView, via: s
 
 The host reports whether Backup and recovery is ready for the current
 Passwords screen. A report for an earlier screen, or while Passwords is
-closed, is refused, and closing Passwords withdraws the offer. Who is offered
+closed, is refused, and closing Passwords withdraws the offer. Once the host
+has answered that it is not ready, Passwords says under her sign-ins that Grace
+can’t back them up right now and that they are saved on this tablet. Each time
+Passwords opens, it waits for a new answer before it says so. Who is offered
 Backup and recovery, its fresh approval and restoring only into an empty
 vault are [set-up's backup rules](./setup.md#story-back-up-and-recover-my-saved-passwords).
 
 ```quint
 pure def canReportBackupReady(v: PasswordView, generation: int, ready: bool, by: VaultActor): bool =
-  by == PasswordsHost and generation == v.generation and not(isClosedVault(v.vault)) and ready != v.backupReady
+  by == PasswordsHost and generation == v.generation and not(isClosedVault(v.vault)) and (ready != v.backupReady or not(v.backupChecked))
 pure def reportBackupReady(v: PasswordView, generation: int, ready: bool, by: VaultActor): PasswordView =
-  { ...v, backupReady: ready }
+  { ...v, backupReady: ready, backupChecked: true }
+pure def passwordsHaveNoBackup(v: PasswordView): bool =
+  isOpenVault(v.vault) and v.backupChecked and not(v.backupReady)
 pure def alwaysClosedVaultHasNoBackupAction(v: PasswordView): bool =
   isClosedVault(v.vault) implies not(v.backupReady)
+pure def stepReopenedPasswordsWaitForANewBackupAnswer(before: PasswordView, via: str, after: PasswordView): bool =
+  via == "openPasswords" implies not(after.backupChecked)
 ```
 
 ### Passwords offers cloud recovery only after the native host confirms readiness

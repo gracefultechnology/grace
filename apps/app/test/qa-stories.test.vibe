@@ -1772,12 +1772,19 @@ describe("Grace story-driven QA coverage", () => {
       const otherScope = Setup.passwordAdmission(bound, { tag: "ActivePasswordAccount", scope: "scope-b", credentialId: "gen-1" })
       const signedOut = Setup.passwordAdmission(bound, { tag: "InactivePasswordAccount" })
       const sameScope = Setup.passwordAdmission(bound, { tag: "ActivePasswordAccount", scope: "scope-a", credentialId: "gen-1" })
+      const links = (yes: boolean, screenLock: boolean, presence: Setup.RecoveryPresence) =>
+        Setup.mayBindPasswords({ tag: "DevicePasswordCustody" }, "scope-a", "gen-1", true, yes, screenLock, presence)
+      const restores = (screenLock: boolean, presence: Setup.RecoveryPresence, key: boolean) => Setup.passwordRestoreAdmitted(true, screenLock, presence, key, true)
       try Effect.try(() => {
         assert.isTrue(locked)
         assert.notEqual(afterSwitch.vault.tag, "ClosedPasswords")
         assert.isFalse(otherScope)
         assert.isFalse(signedOut)
         assert.isTrue(sameScope)
+        assert.deepEqual([links(true, false, "FreshRecoverySignIn"), links(true, true, "ConfirmedRecoveryUnlock")], [true, true])
+        assert.deepEqual([links(false, false, "FreshRecoverySignIn"), links(true, true, "FreshRecoverySignIn"), links(true, false, "ForegroundVaultAccess")], [false, false, false])
+        assert.deepEqual([restores(false, "FreshRecoverySignIn", true), restores(true, "ConfirmedRecoveryUnlock", true)], [true, true])
+        assert.deepEqual([restores(true, "FreshRecoverySignIn", true), restores(false, "FreshRecoverySignIn", false), restores(false, "ForegroundVaultAccess", true)], [false, false, false])
       })
     }
   })
