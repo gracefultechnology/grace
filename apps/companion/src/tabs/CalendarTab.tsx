@@ -361,7 +361,7 @@ function SharedEventComposer({
   const [repeats, setRepeats] = useState<Recurrence>("Daily");
   const [days, setDays] = useState<number[]>([1, 3, 5]);
   const [tellFamily, setTellFamily] = useState(false);
-  const [graceTellsChosen, setGraceTells] = useState(true);
+  const [graceTellsChosen, setGraceTellsChosen] = useState(true);
 
   const selectedDays = repeats === "OnDays" ? days : [];
   const parsedWhenMin = parseTimeInput(eventTime);
@@ -485,7 +485,7 @@ function SharedEventComposer({
             <Checkbox
               aria-label={`Grace tells ${seniorLabel}`}
               checked={graceTells}
-              onCheckedChange={(checked) => setGraceTells(checked === true)}
+              onCheckedChange={(checked) => setGraceTellsChosen(checked === true)}
             />
             <span>Grace tells {seniorLabel}</span>
           </label>
