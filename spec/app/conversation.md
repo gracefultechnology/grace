@@ -7,8 +7,9 @@ events are reachable. Sources: INT 08–11, VOICE 01–05, RESP 02/06 and the ne
 prototype's composer and Expand/Collapse controls. Hearing her and Grace's
 voice are both Grace's cloud speech service (Cartesia, through her Eliza Cloud
 account): nothing is recognised or synthesised on the tablet, so speech needs
-the internet and the signed-in account. Attaching a photo or file to a chat
-message is not part of the MVP.
+the internet and the signed-in account. What she attaches to a message, a photo
+or a page of a paper, is in [files](./files.md), "Story: Show Grace a photo or
+a paper"; it travels beside her words and never becomes part of them.
 
 ## Story: Talk or type without losing the conversation
 

@@ -5,16 +5,22 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.pdf.PdfDocument;
+import android.media.ExifInterface;
 import android.net.Uri;
+import android.os.Build;
 import android.provider.MediaStore;
 import android.util.Base64;
 import androidx.activity.result.ActivityResult;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.util.Arrays;
@@ -28,6 +34,7 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 // spec/app/files.md, "Story: Save, share and remove the chosen file"
@@ -41,11 +48,13 @@ public final class GraceFilesInstrumentedTest {
   tablet.signIn(UUID.randomUUID().toString());
  }
 
- private JSObject taken(String lease) throws Exception {
+ private JSObject taken(String lease) throws Exception { return taken(lease, 600, 800); }
+
+ private JSObject taken(String lease, int width, int height) throws Exception {
   File folder = new File(target.getCacheDir(), "grace-capture");
   assertTrue(folder.isDirectory() || folder.mkdir());
   File photo = File.createTempFile("capture-", ".jpg", folder);
-  Bitmap picture = Bitmap.createBitmap(600, 800, Bitmap.Config.ARGB_8888);
+  Bitmap picture = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
   Canvas canvas = new Canvas(picture);
   canvas.drawColor(Color.DKGRAY);
   Paint paint = new Paint();
@@ -163,5 +172,54 @@ public final class GraceFilesInstrumentedTest {
   File[] libraries = new File(storage.getRoot(), "grace-files").listFiles();
   assertNotNull(libraries);
   for (File library : libraries) assertEquals(0, library.list().length);
+ }
+
+ private byte[] bytes(String lease, String id) {
+  return Base64.decode(SignedInTablet.done(tablet.files::content, on(lease, id)).getString("data"), Base64.DEFAULT);
+ }
+
+ // spec/app/files.md, "A picture leaves the tablet only as a smaller copy without its location"
+ @Test public void aPhotosSendingCopyIsSmallerAndLeavesItsLocationBehind() throws Exception {
+  String lease = tablet.open();
+  JSObject taking = taken(lease, 3000, 4000);
+  var place = new ExifInterface(new File(target.getCacheDir(), "grace-capture/" + taking.getString("capture")));
+  place.setAttribute(ExifInterface.TAG_GPS_LATITUDE, "40/1,26/1,46/1");
+  place.setAttribute(ExifInterface.TAG_GPS_LATITUDE_REF, "N");
+  place.saveAttributes();
+  String id = SignedInTablet.done(call -> tablet.files.captured(call, new ActivityResult(Activity.RESULT_OK, null)), taking).getString("id");
+  SignedInTablet.done(tablet.files::commit, on(lease, id));
+  byte[] kept = bytes(lease, id);
+  byte[] copy = Base64.decode(SignedInTablet.done(tablet.files::sendingCopy, on(lease, id).put("page", 0)).getString("data"), Base64.DEFAULT);
+  assertTrue(copy.length <= 1_400_000);
+  var size = new BitmapFactory.Options();
+  size.inJustDecodeBounds = true;
+  BitmapFactory.decodeByteArray(copy, 0, copy.length, size);
+  assertEquals("image/jpeg", size.outMimeType);
+  assertEquals(2048, Math.max(size.outWidth, size.outHeight));
+  assertNull(new ExifInterface(new ByteArrayInputStream(copy)).getAttribute(ExifInterface.TAG_GPS_LATITUDE));
+  assertArrayEquals(kept, bytes(lease, id));
+ }
+
+ // spec/app/files.md, "The words of a page come only from that page, and a page without words says so"
+ @Test public void aPageGivesOnlyItsOwnWordsAndAScanGivesNone() throws Exception {
+  var paper = new PdfDocument();
+  for (int page = 1; page <= 2; page++) {
+   var sheet = paper.startPage(new PdfDocument.PageInfo.Builder(400, 200, page).create());
+   sheet.getCanvas().drawText(page == 1 ? "Riverside Electric" : "Amount due $68.40", 20, 60, new Paint());
+   paper.finishPage(sheet);
+  }
+  var written = new ByteArrayOutputStream();
+  paper.writeTo(written);
+  paper.close();
+  String lease = tablet.open();
+  String bill = SignedInTablet.done(tablet.files::save, new JSObject().put("lease", lease).put("name", "Bill.pdf")
+    .put("data", Base64.encodeToString(written.toByteArray(), Base64.NO_WRAP))).getString("id");
+  assertEquals(Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM ? "" : "Amount due $68.40",
+    SignedInTablet.done(tablet.files::pageText, on(lease, bill).put("page", 2)).getString("text"));
+  assertEquals("files_unavailable", SignedInTablet.answer(tablet.files::pageText, on(lease, bill).put("page", 3)).getString("refused"));
+  String page = scanned(lease);
+  String scan = SignedInTablet.done(tablet.files::finishScan, new JSObject().put("lease", lease).put("pages", new JSArray(Arrays.asList(page)))).getString("id");
+  SignedInTablet.done(tablet.files::commit, on(lease, scan));
+  assertEquals("", SignedInTablet.done(tablet.files::pageText, on(lease, scan).put("page", 1)).getString("text"));
  }
 }

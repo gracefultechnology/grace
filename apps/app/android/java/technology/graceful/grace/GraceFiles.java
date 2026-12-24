@@ -11,10 +11,13 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ImageDecoder;
 import android.graphics.pdf.PdfRenderer;
+import android.graphics.pdf.content.PdfPageTextContent;
 import android.net.Uri;
+import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.provider.DocumentsContract;
@@ -77,6 +80,9 @@ public class GraceFiles extends Plugin {
  private static final int LARGEST_WIDTH = 2600;
  private static final int MAX_THUMB_BYTES = 750_000;
  private static final int MAX_PREVIEW_BYTES = 6_000_000;
+ private static final int COPY_SIDE = 2048;
+ private static final int MAX_COPY_BYTES = 1_400_000;
+ private static final int MAX_PAGE_CHARS = 20_000;
  private static final DateTimeFormatter TAKEN = DateTimeFormatter.ofPattern("MMMM d, yyyy 'at' h.mm a", Locale.US);
  private static final Pattern ID = Pattern.compile("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}");
  private static final ExecutorService disk = Executors.newSingleThreadExecutor();
@@ -428,6 +434,50 @@ public class GraceFiles extends Plugin {
   }
  }
 
+ private interface PageWork<T> { T with(PdfRenderer.Page page) throws IOException; }
+
+ private static <T> T onPage(File file, int page, PageWork<T> work) throws IOException {
+  try (PdfRenderer pdf = openPdf(file)) {
+   if (page < 1 || page > pdf.getPageCount()) throw new IllegalArgumentException();
+   try (PdfRenderer.Page selected = pdf.openPage(page - 1)) { return work.with(selected); }
+  }
+ }
+
+ private static Bitmap drawnPage(File file, int page, int width, int side) throws IOException {
+  return onPage(file, page, selected -> {
+   int longest = Math.max(selected.getWidth(), selected.getHeight());
+   float scale = Math.min((float) width / selected.getWidth(), (float) side / longest);
+   Bitmap bitmap = Bitmap.createBitmap(Math.max(1, Math.round(scale * selected.getWidth())), Math.max(1, Math.round(scale * selected.getHeight())), Bitmap.Config.ARGB_8888);
+   bitmap.eraseColor(Color.WHITE);
+   selected.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+   return bitmap;
+  });
+ }
+
+ private File chosen(Lease lease, String id) throws IOException {
+  if (!ID.matcher(id).matches()) throw new IllegalArgumentException();
+  File folder = folder(lease, id);
+  if (folder == null) throw new IOException("File unavailable");
+  return item(folder);
+ }
+
+ private static byte[] smallerCopy(Bitmap picture) throws IOException {
+  Bitmap flat = picture;
+  if (picture.hasAlpha()) {
+   flat = Bitmap.createBitmap(picture.getWidth(), picture.getHeight(), Bitmap.Config.ARGB_8888);
+   flat.eraseColor(Color.WHITE);
+   new Canvas(flat).drawBitmap(picture, 0, 0, null);
+  }
+  try {
+   for (int quality = 85; quality >= 40; quality -= 15) {
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    if (!flat.compress(Bitmap.CompressFormat.JPEG, quality, bytes)) throw new IOException("Copy unavailable");
+    if (bytes.size() <= MAX_COPY_BYTES) return bytes.toByteArray();
+   }
+   throw new Refusal("The picture is too large to send", "too_large");
+  } finally { if (flat != picture) flat.recycle(); }
+ }
+
  private static File item(File directory) throws IOException {
   File[] children = directory.listFiles(file -> file.isFile() && !kind(file.getName()).isEmpty());
   if (children == null || children.length != 1) throw new IOException("File unavailable");
@@ -582,10 +632,7 @@ public class GraceFiles extends Plugin {
   performOn(previews, call, () -> {
    Lease lease = current(call);
    String id = call.getString("id", "");
-   if (!ID.matcher(id).matches()) throw new IllegalArgumentException();
-   File folder = folder(lease, id);
-   if (folder == null) throw new IOException("File unavailable");
-   File file = item(folder);
+   File file = chosen(lease, id);
    int page = call.getInt("page", 0);
    boolean small = Boolean.TRUE.equals(call.getBoolean("small"));
    int size = small ? THUMB_SIDE : Math.max(WHOLE_WIDTH, Math.min(call.getInt("width", WHOLE_WIDTH), LARGEST_WIDTH));
@@ -603,16 +650,7 @@ public class GraceFiles extends Plugin {
    }
    Bitmap bitmap;
    if (isPdf) {
-    try (PdfRenderer pdf = openPdf(file)) {
-     if (page < 1 || page > pdf.getPageCount()) throw new IllegalArgumentException();
-     try (PdfRenderer.Page selected = pdf.openPage(page - 1)) {
-      int longest = Math.max(selected.getWidth(), selected.getHeight());
-      float scale = small ? (float) size / longest : Math.min((float) size / selected.getWidth(), (float) MAX_SIDE / longest);
-      bitmap = Bitmap.createBitmap(Math.max(1, Math.round(scale * selected.getWidth())), Math.max(1, Math.round(scale * selected.getHeight())), Bitmap.Config.ARGB_8888);
-      bitmap.eraseColor(Color.WHITE);
-      selected.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-     }
-    }
+    bitmap = small ? drawnPage(file, page, size, size) : drawnPage(file, page, size, MAX_SIDE);
    } else {
     if (page != 0) throw new IllegalArgumentException();
     bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file), new Fit(size));
@@ -638,14 +676,48 @@ public class GraceFiles extends Plugin {
   });
  }
 
+ // spec/app/files.md, "A picture leaves the tablet only as a smaller copy without its location"
+ @PluginMethod public void sendingCopy(PluginCall call) {
+  performOn(previews, call, () -> {
+   Lease lease = current(call);
+   String id = call.getString("id", "");
+   File file = chosen(lease, id);
+   int page = call.getInt("page", 0);
+   boolean isPdf = "pdf".equals(kind(file.getName()));
+   if (!isPdf && page != 0) throw new IllegalArgumentException();
+   Bitmap picture = isPdf ? drawnPage(file, page, COPY_SIDE, COPY_SIDE) : ImageDecoder.decodeBitmap(ImageDecoder.createSource(file), new Fit(COPY_SIDE));
+   try {
+    byte[] copy = smallerCopy(picture);
+    current(call);
+    call.resolve(new JSObject().put("id", id).put("page", page).put("longest", Math.max(picture.getWidth(), picture.getHeight()))
+      .put("data", Base64.encodeToString(copy, Base64.NO_WRAP)));
+   } finally { picture.recycle(); }
+  });
+ }
+
+ // spec/app/files.md, "The words of a page come only from that page, and a page without words says so"
+ @PluginMethod public void pageText(PluginCall call) {
+  performOn(previews, call, () -> {
+   Lease lease = current(call);
+   String id = call.getString("id", "");
+   File file = chosen(lease, id);
+   int page = call.getInt("page", 0);
+   String words = onPage(file, page, selected -> {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return "";
+    StringBuilder read = new StringBuilder();
+    for (PdfPageTextContent part : selected.getTextContents()) read.append(part.getText()).append('\n');
+    return read.substring(0, Math.min(read.length(), MAX_PAGE_CHARS)).trim();
+   });
+   current(call);
+   call.resolve(new JSObject().put("id", id).put("page", page).put("text", words));
+  });
+ }
+
  @PluginMethod public void content(PluginCall call) {
   perform(call, () -> {
    Lease lease = current(call);
    String id = call.getString("id", "");
-   if (!ID.matcher(id).matches()) throw new IllegalArgumentException();
-   File folder = folder(lease, id);
-   if (folder == null) throw new IOException("File unavailable");
-   File file = item(folder);
+   File file = chosen(lease, id);
    String data = Base64.encodeToString(Files.readAllBytes(file.toPath()), Base64.NO_WRAP);
    current(call);
    call.resolve(new JSObject().put("id", id).put("mimeType", mimeType(file.getName())).put("data", data));

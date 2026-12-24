@@ -331,8 +331,9 @@ otherwise.
     listed in Settings with delete, used for the greeting and booking forms.
 24. Unused components and the prototype's rejected try-outs are deleted, the
     list shown in the PR first.
-25. The chat's Attach button is left out, a listed departure from the
-    prototype.
+25. The chat's Attach button takes a photo, a saved photo or a page of a
+    saved paper. Papers go as redacted words. Pictures go once Grace's
+    cloud model can read them, and until then Grace says she cannot.
 26. No comments applies to Grace's own code, tests, scripts and proofs, not to
     `vibestack/` or `vendor/`. Click-only story tests are removed only with
     the owner's word.

@@ -497,7 +497,7 @@ pure def sometimesNewestDocuments(f: Files): bool =
 > As Margaret, I want to call the person who sent me a photo, to watch my
 > photos as a slideshow I can stop with a tap, to see what a paper asks of me
 > only when Grace really read it, and to have the page in front of me read
-> out loud.
+> out loud in Grace's own voice, or be told plainly why it can't be.
 
 ### A photo offers Video call only to the family member who sent it, while she can call them
 
@@ -566,12 +566,44 @@ pure val readingValues = Set({ file: "document", page: 1, amounts: List("$68.40"
   { file: "document", page: 1, amounts: List("$68.40"), dates: List("Dec 15"), quarantined: true })
 ```
 
+### The words of a page come only from that page, and a page without words says so
+
+A digital paper carries its own words, and Grace uses those, one page at a
+time. Nothing on the tablet recognises writing in a picture, so a photo, a
+scan and a page that is only a picture have no words, and a page that will
+not open was not read. Grace says so plainly and never fills it in with a
+guess.
+
+```quint
+type PageState = PageHasWords | PageHasNoWords | PageNotRead
+pure def pageStateOf(paper: bool, readable: bool, worded: bool): PageState =
+  if (not(paper)) PageHasNoWords else if (not(readable)) PageNotRead else if (worded) PageHasWords else PageHasNoWords
+pure def lawWordsComeOnlyFromAPaperThatOpened(paper: bool, readable: bool, worded: bool): bool =
+  pageStateOf(paper, readable, worded) == PageHasWords implies (paper and readable and worded)
+```
+
+### Help me pay this bill is offered only when the page she is looking at says an amount to pay
+
+Under an open paper, Help me pay this bill shows only with the strip above
+and only when that strip holds an amount. A letter, a scan Grace has not
+read and a page with no amount due offer no such button. It opens Grace with
+this page attached and the request written for her to send; it pays nothing
+by itself.
+
+```quint
+pure def offersToPay(f: Files, gist: Gist, reading: PageReading): bool =
+  showsGist(f, gist, reading) and gist.amounts.length() > 0
+pure def lawPayingNeedsAnAmountOnThePage(f: Files, gist: Gist, reading: PageReading): bool =
+  offersToPay(f, gist, reading) implies
+    (reading.amounts.length() > 0 and gist.amounts.every(a => reading.amounts.includes(a)))
+```
+
 ### Read it to me reads the page on screen, never a paper set aside or kept for Susan only
 
-Read it to me, the paper viewer's prominent button, reads aloud the page she
-is looking at, and Stop ends it. Grace never reads aloud a paper set aside
-as suspicious, nor one Susan keeps for herself; Margaret can still open and
-look at every paper of her own.
+Read it to me, the paper viewer's prominent button, reads aloud the words of
+the page she is looking at, in Grace's own cloud voice, and Stop ends it.
+Grace never reads aloud a paper set aside as suspicious, nor one Susan keeps
+for herself; Margaret can still open and look at every paper of her own.
 
 ```quint
 pure def readAloudPage(f: Files, quarantined: bool, susanOnly: bool): int =
@@ -579,6 +611,36 @@ pure def readAloudPage(f: Files, quarantined: bool, susanOnly: bool): int =
 pure def lawReadsOnlyThePageOnScreen(f: Files, quarantined: bool, susanOnly: bool): bool =
   readAloudPage(f, quarantined, susanOnly) != 0 implies
     (readAloudPage(f, quarantined, susanOnly) == f.page and f.contentReady and not(quarantined) and not(susanOnly))
+```
+
+### Reading aloud ends with the page, and says plainly when it cannot be done
+
+The tablet makes no speech of its own, so reading aloud needs the internet.
+It ends at the last word, on Stop, when she turns the page or leaves the
+paper, when the connection drops, and when she or Grace talks or a call
+comes in; the button is then Read it to me again. When it cannot be done one
+plain line says why: the page has no words, it may be about her health, the
+sound is off, there is no internet, or the voice did not answer. A page
+without words is offered to Grace instead.
+
+```quint
+type ReadingAloud = { file: str, page: int }
+type AloudEnd = AloudDone | AloudNoWords | AloudAboutHealth | AloudSoundOff | AloudNoInternet | AloudFailed
+pure val nothingAloud: ReadingAloud = { file: "", page: 0 }
+pure def keepsReading(f: Files, aloud: ReadingAloud, interrupted: bool): bool =
+  aloud != nothingAloud and not(interrupted) and aloud.file == f.selected and aloud.page == readAloudPage(f, false, false)
+pure def lawReadingEndsWithThePage(f: Files, aloud: ReadingAloud, interrupted: bool): bool =
+  keepsReading(f, aloud, interrupted) implies
+    (not(interrupted) and aloud.file == f.selected and (aloud.page == f.page or aloud.page == 0))
+pure def aloudLine(ending: AloudEnd): str = match ending {
+  | AloudDone => ""
+  | AloudNoWords => "I can’t find words on this page to read out loud."
+  | AloudAboutHealth => "This page may be about your health, so it stays on your tablet and I can’t read it out loud."
+  | AloudSoundOff => "The sound is off. Turn it up to hear this page."
+  | AloudNoInternet => "Reading out loud needs the internet, and it isn’t connected right now."
+  | AloudFailed => "I couldn’t read this page out loud just now. Please try again."
+}
+pure val aloudValues = Set(nothingAloud, { file: "document", page: 1 }, { file: "document", page: 2 })
 ```
 
 ### A page can be made larger and stays sharp
@@ -608,6 +670,95 @@ pure def lawSizeStaysBetweenWholeAndLargest(percent: int): bool =
 pure def lawALargerPageIsDrawnWithNoLessDetail(percent: int): bool =
   drawnWidth(percent) >= wholeWidth and drawnWidth(percent) <= largestWidth and drawnWidth(biggerSize(percent)) >= drawnWidth(percent)
 pure val percentValues = Set(0, 100, 150, 200, 300, 500)
+```
+
+## Story: Show Grace a photo or a paper
+
+> As a person with a letter in front of me, I want to hand it to Grace with
+> one tap, see that she has it, ask about it and take it back, and I want
+> nothing of mine to leave the tablet that I did not hand over myself.
+
+### Only what she attached and can still see in Grace's window is sent, and removing it takes it out
+
+Attach, in Grace's window, takes a photo with the camera, a saved photo or a
+saved paper; Ask Grace on an open paper attaches the page on screen. A paper
+goes one page at a time: the page she was looking at, or its first. Each
+shows in Grace's window with its name and Remove, up to four, and goes with
+her own requests while it shows there, so that a second question about it
+works too. It goes with nothing Grace starts by herself. Closing Grace, a new
+conversation and signing out take everything out. A request that fails leaves
+what she attached where it is, to try again.
+
+```quint
+type Attachment = { file: str, page: int, kind: FileKind, name: str, pages: int }
+pure val mostAttached: int = 4
+pure def attachmentOf(file: SavedFile, page: int): Attachment =
+  { file: file.id, page: if (not(isPaged(file.kind))) 0 else if (page < 1) 1 else page, kind: file.kind, name: file.name, pages: file.pages }
+pure def attach(attached: List[Attachment], attachment: Attachment): List[Attachment] =
+  if (attached.includes(attachment) or attached.length() >= mostAttached) attached else attached.concat(List(attachment))
+pure def detach(attached: List[Attachment], attachment: Attachment): List[Attachment] = attached.select(a => a != attachment)
+pure def sentWith(attached: List[Attachment], herRequest: bool): List[Attachment] = if (herRequest) attached else List()
+pure def lawAtMostFourAreAttached(attached: List[Attachment], attachment: Attachment): bool =
+  attached.length() <= mostAttached implies attach(attached, attachment).length() <= mostAttached
+pure def lawRemovingTakesItOut(attached: List[Attachment], attachment: Attachment, herRequest: bool): bool =
+  not(sentWith(detach(attached, attachment), herRequest).includes(attachment))
+pure def lawNothingGoesWithATurnGraceStarted(attached: List[Attachment], herRequest: bool): bool =
+  sentWith(attached, herRequest).length() > 0 implies herRequest
+pure val sampleAttachment: Attachment = { file: "document", page: 1, kind: Pdf, name: "Letter", pages: 2 }
+pure val attachmentValues = Set(sampleAttachment, { ...sampleAttachment, page: 2 })
+pure val attachedValues = Set(List(), List(sampleAttachment), List(sampleAttachment, { ...sampleAttachment, page: 2 }))
+```
+
+### Words about her health stay on the tablet, and a picture goes only to a Grace who can see pictures
+
+A page with words of its own goes as those words, with private details
+hidden as [the redaction rules](./localPii.md) say. A page whose words may be
+about her health does not go: health details belong to the enclave, not to
+Grace's chat. A photo, a scan or a page without words goes as a picture, and
+only when Grace's cloud model can read pictures; until it says it can, the
+answer is no. Anything that stays is not shown as attached, and Grace says in
+one plain line why.
+
+```quint
+type Leaving = GoesAsWords | GoesAsPicture | StaysAboutHealth | StaysPicture | StaysUnread
+pure def leavingAs(kind: FileKind, pageState: PageState, aboutHealth: bool, seesPictures: bool): Leaving =
+  if (kind == Video or pageState == PageNotRead) StaysUnread
+  else if (aboutHealth) StaysAboutHealth
+  else if (pageState == PageHasWords) GoesAsWords
+  else if (seesPictures) GoesAsPicture
+  else StaysPicture
+pure def leaves(way: Leaving): bool = way == GoesAsWords or way == GoesAsPicture
+pure def lawHealthWordsNeverLeave(kind: FileKind, pageState: PageState, aboutHealth: bool, seesPictures: bool): bool =
+  aboutHealth implies not(leaves(leavingAs(kind, pageState, aboutHealth, seesPictures)))
+pure def lawAPictureNeedsAGraceWhoSees(kind: FileKind, pageState: PageState, aboutHealth: bool, seesPictures: bool): bool =
+  leavingAs(kind, pageState, aboutHealth, seesPictures) == GoesAsPicture implies (seesPictures and pageState == PageHasNoWords)
+pure def stayLine(way: Leaving, kind: FileKind): str = match way {
+  | GoesAsWords => ""
+  | GoesAsPicture => ""
+  | StaysAboutHealth => "That page may be about your health, so it stays on your tablet."
+  | StaysPicture => if (isPaged(kind)) "I can’t find words on that page, and I can’t look at pictures yet. It stays on your tablet."
+      else "I can’t look at pictures yet. Your photos stay on your tablet."
+  | StaysUnread => "I couldn’t open that one, so it stays on your tablet. Please try again."
+}
+```
+
+### A picture leaves the tablet only as a smaller copy without its location
+
+What is sent is a copy drawn again from the picture: upright, a JPEG no
+longer than 2048 pixels on its longer side and no larger than 1.4 million
+bytes, so that four fit in one message. Drawing it again leaves behind
+everything the camera wrote beside the picture, the place it was taken
+included. The photo in her library is not changed.
+
+```quint
+pure val copyLongestSide: int = 2048
+pure val largestCopyBytes: int = 1400000
+pure def copyMayLeave(longestSide: int, copyBytes: int): bool =
+  longestSide > 0 and longestSide <= copyLongestSide and copyBytes > 0 and copyBytes <= largestCopyBytes
+pure def lawALargePictureNeverLeavesWhole(longestSide: int, copyBytes: int): bool =
+  copyMayLeave(longestSide, copyBytes) implies (longestSide <= copyLongestSide and copyBytes <= largestCopyBytes)
+pure val longestSideValues = Set(0, 1200, 2048, 4032)
+pure val copyBytesValues = Set(0, 400000, 1400000, 3000000)
 ```
 
 ## Story: Save, share and remove the chosen file
@@ -1154,4 +1305,6 @@ pure val graceFilesScanPageCall: NB::NativeCall = { plugin: "GraceFiles", method
 pure val graceFilesFinishScanCall: NB::NativeCall = { plugin: "GraceFiles", method: "finishScan", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Filesystem), machine: reflected }
 pure val graceFilesCancelScanCall: NB::NativeCall = { plugin: "GraceFiles", method: "cancelScan", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Filesystem), machine: reflected }
 pure val graceFilesCaptureCall: NB::NativeCall = { plugin: "GraceFiles", method: "capture", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Camera, NB::Filesystem), machine: reflected }
+pure val graceFilesPageTextCall: NB::NativeCall = { plugin: "GraceFiles", method: "pageText", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Filesystem), machine: reflected }
+pure val graceFilesSendingCopyCall: NB::NativeCall = { plugin: "GraceFiles", method: "sendingCopy", does: "", as: "", platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
 ```
