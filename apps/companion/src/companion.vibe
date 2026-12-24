@@ -431,10 +431,7 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
         ...makeServicesHubActions(
           sessionSvc,
           bridge,
-          rides,
-          deliveries,
-          services,
-          billPay,
+          { rides, deliveries, services, billPay },
           calendar,
           calendarMetaStore,
           today,

@@ -189,13 +189,17 @@ effect function requireBiometricFaceId(bridge: CompanionNativeBridge, reason: st
   try ensureAllowed(auth.verified, "Face ID verification was cancelled or failed.")
 }
 
+interface ServiceMachines {
+  readonly rides: RidesMachine.Shape
+  readonly deliveries: DeliveriesMachine.Shape
+  readonly services: ServicesMachine.Shape
+  readonly billPay: BillPayMachine.Shape
+}
+
 function makeBillCoSignActions(
   sessionSvc: CompanionSession.Shape,
   bridge: CompanionNativeBridge,
-  rides: RidesMachine.Shape,
-  deliveries: DeliveriesMachine.Shape,
-  services: ServicesMachine.Shape,
-  billPay: BillPayMachine.Shape,
+  { rides, deliveries, services, billPay }: ServiceMachines,
   today: TodayDigestMachine.Shape,
   billStore: ReactiveStore<CompanionBillState>,
   enclave: EnclaveClient.Shape,
@@ -291,10 +295,7 @@ function makeBillCoSignActions(
 function makeCoSignActions(
   sessionSvc: CompanionSession.Shape,
   bridge: CompanionNativeBridge,
-  rides: RidesMachine.Shape,
-  deliveries: DeliveriesMachine.Shape,
-  services: ServicesMachine.Shape,
-  billPay: BillPayMachine.Shape,
+  { rides, deliveries, services, billPay }: ServiceMachines,
   calendar: SharedCalendarMachine.Shape,
   calendarMetaStore: ReactiveStore<CompanionCalendarMeta>,
   today: TodayDigestMachine.Shape,
@@ -465,10 +466,7 @@ function makeCoSignActions(
     ...makeBillCoSignActions(
       sessionSvc,
       bridge,
-      rides,
-      deliveries,
-      services,
-      billPay,
+      { rides, deliveries, services, billPay },
       today,
       billStore,
       enclave,
@@ -478,10 +476,7 @@ function makeCoSignActions(
 
 function makeServiceSetupActions(
   sessionSvc: CompanionSession.Shape,
-  rides: RidesMachine.Shape,
-  deliveries: DeliveriesMachine.Shape,
-  services: ServicesMachine.Shape,
-  billPay: BillPayMachine.Shape,
+  { rides, deliveries, services, billPay }: ServiceMachines,
   circle: CareCircleMachine.Shape,
   uiMetaStore: ReactiveStore<CompanionUiMetaState>,
   billStore: ReactiveStore<CompanionBillState>,
@@ -665,10 +660,7 @@ function makeServiceSetupActions(
 export function makeServicesHubActions(
   sessionSvc: CompanionSession.Shape,
   bridge: CompanionNativeBridge,
-  rides: RidesMachine.Shape,
-  deliveries: DeliveriesMachine.Shape,
-  services: ServicesMachine.Shape,
-  billPay: BillPayMachine.Shape,
+  machines: ServiceMachines,
   calendar: SharedCalendarMachine.Shape,
   calendarMetaStore: ReactiveStore<CompanionCalendarMeta>,
   today: TodayDigestMachine.Shape,
@@ -678,7 +670,7 @@ export function makeServicesHubActions(
   enclave: EnclaveClient.Shape,
 ) {
   return {
-    ...makeCoSignActions(sessionSvc, bridge, rides, deliveries, services, billPay, calendar, calendarMetaStore, today, billStore, enclave),
-    ...makeServiceSetupActions(sessionSvc, rides, deliveries, services, billPay, circle, uiMetaStore, billStore, enclave),
+    ...makeCoSignActions(sessionSvc, bridge, machines, calendar, calendarMetaStore, today, billStore, enclave),
+    ...makeServiceSetupActions(sessionSvc, machines, circle, uiMetaStore, billStore, enclave),
   }
 }
