@@ -1,7 +1,7 @@
 // spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/files.md, "A file that cannot be added says why in one plain line"
 import { sentBy } from "./actors.auth.vibe"
 import { type Setup as SetupState, Machine as Setup, erasesGoogleCopy, showsGoogleCopy, isSelectedVersion, isTheSelectedSeries, isAReviewableAppointment, isTheReviewedAppointment, trashableVersion, undoesTheTrashReceipt, changeReceiptMatches, managedReadMatches, managedMailLinkCurrent, managedReadAccountId, mayReadManaged, maySendManagedMail, mayChangeManaged, showsMailLeaseUpgrade, tabletSignInRejected } from "../gen/app__setup.effect.vibe"
-import { guidedDetails, Machine as Workspaces, type GuidedStep, type ReleasedEmailLink } from "../gen/app__workspace.effect.vibe"
+import { guidedDetails, Machine as Workspaces, type GuidedStep, type ReleasedEmailLink, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { graceRemindersEnableCall, initial as initialCalendarView, type Navigation, type ViewWindow } from "../gen/app__calendarView.effect.vibe"
 import { nativePlatformFor, queryNativeCall } from "./kinds/nativeBridge.vibe"
 import { day, dayOf, midnight, navigation } from "./calendarWindow.vibe"
@@ -15,6 +15,9 @@ import { type GoogleChange, type GoogleRead, isTabletGoogleRead, googleRoute } f
 import { messageLinkParts } from "./messageLinks.vibe"
 import { webView } from "./surfacePlugin.ts"
 import { Walkthrough, observedOnActiveTab, type ObservedPage } from "./walkthrough.vibe"
+import { getDomainWithoutSuffix } from "tldts"
+import { type CodeLetter, codeSearch } from "../gen/app__browserControls.effect.vibe"
+import { hostBaseDomain } from "./origin.ts"
 import { websiteCodeHelp } from "./walkthrough.schema.ts"
 import { Machine as Accounts, mailAccounts } from "../gen/app__accounts.effect.vibe"
 import { type MailSource, mailContext } from "../gen/app__mailboxes.effect.vibe"
@@ -31,7 +34,7 @@ const dateField = Schema.String.check(Schema.makeFilter((text) => Number.isFinit
 schema Intent { view: "Email" | "Calendar"; returning: boolean; owner?: string; occurrence?: string }
 const nullableText = Schema.NullOr(Schema.String)
 schema MailMetadata { historyId?: nullableText }
-export schema MailRow { metadata?: MailMetadata; labels?: readonly string[]; fromEmail?: nullableText; externalId: idField; from: string; subject: string; receivedAt: dateField; isUnread: boolean }
+export schema MailRow { metadata?: MailMetadata; labels?: readonly string[]; fromEmail?: nullableText; snippet?: string; externalId: idField; from: string; subject: string; receivedAt: dateField; isUnread: boolean }
 export schema EventRow { etag?: nullableText; editable?: boolean; seriesId?: nullableText; timezone?: nullableText; externalId: idField; title: string; description: string; location: string; startAt: dateField; endAt: dateField; isAllDay: boolean }
 const Folder = Schema.Literals(["inbox", "sent", "drafts", "trash"])
 export type ManagedFolder = typeof Folder.Type
@@ -53,8 +56,9 @@ const partIdField = Schema.String.check(Schema.isPattern(/^[0-9.]{1,32}$/))
 const historyField = Schema.String.check(Schema.isPattern(/^[0-9]{1,20}$/))
 const supportedMedia = Schema.Literals(["application/pdf", "text/plain", "image/png", "image/jpeg", "image/webp"])
 schema AttachmentDescriptor { partId: string; name: attachmentName; mimeType: idField; size: Schema.Int; supported: boolean }
-const MailBody = Schema.Struct({ accountId: idField, message: Schema.Struct({ ...MailRow.fields, snippet: Schema.optionalKey(Schema.String) }), historyId: Schema.NullOr(historyField),
-  attachments: Schema.Array(AttachmentDescriptor), reply: Schema.optional(Schema.NullOr(MailReply)), bodyText: Schema.String, bodyTextAvailable: Schema.Boolean })
+const MailBody = Schema.Struct({ accountId: idField, message: MailRow, historyId: Schema.NullOr(historyField),
+  attachments: Schema.Array(AttachmentDescriptor), reply: Schema.optional(Schema.NullOr(MailReply)), bodyText: Schema.String, bodyTextAvailable: Schema.Boolean,
+  authenticationResults: Schema.optional(nullableText) })
 export function actionableMailBody(selected: typeof MailBody.Type | undefined) {
   return selected?.bodyTextAvailable && selected.historyId && selected.message.labels &&
     (selected.message.metadata?.historyId === undefined || selected.message.metadata.historyId === selected.historyId) ? selected : undefined
@@ -242,32 +246,102 @@ export effect function openWebsiteEmail(previous: ObservedPage) {
       seen.result.url !== previous.result.url || websiteCodeHelp(seen, hasMail) !== "CheckMyEmail" || hosted !== (try managed.ownsSurfaces())) return
   const visited = desk.send({ type: "visit", destination: "Email" }, sentBy("Person")) catch () => undefined
   if (!visited) return
-  const version = visited.state.device.contextVersion
-  if (hosted) {
-    const next = try Stream.runHead(Stream.filter(Stream.zipLatest(managed.state, desk.changes),
-      ([item, w]) => w.device.contextVersion !== version || item.kind === "mail" || item.kind === "failed" || item.kind === "waiting"))
-    const mail = Option.isSome(next) ? next.value[0] : undefined
-    if (mail?.kind !== "mail" || mail.folder !== "inbox" || mail.search || mail.accountId !== managedReadAccountId(setup.graceAccount) ||
-        setup.googleLink.tag !== "GoogleLinkConnected" || mail.grant !== setup.googleLink.grant || (try desk.get()).device.contextVersion !== version) return version
-    const newest = mail.rows.toSorted((a, b) => Date.parse(b.receivedAt) - Date.parse(a.receivedAt))[0]
-    if (newest) try managed.send({ kind: "open", id: newest.externalId })
-    return version
+  return visited.state.device.contextVersion
+}
+
+const codePause = 5000
+export type CodeLook = "Opened" | "NotHere" | "Ended"
+
+// spec/app/browserControls.md, "Grace opens only the website's own new code email, and says so when it has not come"
+function codeLetterFor(site: string) {
+  const brand = getDomainWithoutSuffix(site)?.toLowerCase().replace(/[^a-z0-9]/gu, "") ?? ""
+  return (ref: string, sender: string, address: string, subject: string, snippet: string, receivedAt: number): CodeLetter => {
+    const shown = `${sender}\n${subject}\n${snippet}`
+    const ownAddress = hostBaseDomain(address.slice(address.lastIndexOf("@") + 1).replace(/>.*$/u, "")) === site
+    return {
+      ref, receivedAt, namesCode: namesCode(`${subject}\n${snippet}`),
+      forSite: ownAddress || shown.toLowerCase().includes(site) || (brand.length >= 4 && shown.toLowerCase().replace(/[^a-z0-9]/gu, "").includes(brand)),
+    }
   }
+}
+
+const herMessages = (w: Workspace) => w.assistant.conversation.messages.filter((message) => message.author === "HumanMessage").length
+
+export effect function findWebsiteCode(page: ObservedPage, version: number) {
+  const desk = try Workspaces
+  const managed = try ManagedReads
   const shelf = try Instances
-  const sources: MailSource[] = []
-  for (const account of mailAccounts(registry)) {
-    const box = shelf.mail(account.id) catch () => undefined
-    if (box) sources.push({ account: account.id, mailbox: try box.get() })
+  const accounts = try Accounts
+  const site = hostBaseDomain(URL.parse(page.result.url)?.hostname ?? "")
+  const letter = codeLetterFor(site)
+  const askedAt = try Clock.currentTimeMillis
+  const heard = herMessages(try desk.get())
+  const hosted = try managed.ownsSurfaces()
+
+  effect function boxes() {
+    const found: MailSource[] = []
+    for (const account of mailAccounts(try accounts.get())) {
+      const box = shelf.mail(account.id) catch () => undefined
+      if (box) found.push({ account: account.id, mailbox: try box.get() })
+    }
+    return found
   }
-  const first = mailContext(registry, sources).filter((row) => row.record.folder === "InboxFolder")
-    .toSorted((a, b) => (shelf.content(b.account, b.record.identity.ref)?.receivedAt ?? 0) - (shelf.content(a.account, a.record.identity.ref)?.receivedAt ?? 0))[0]
-  if (!first || (try desk.get()).device.contextVersion !== version) return version
-  const box = shelf.mail(first.account) catch () => undefined
-  if (!box) return version
-  const now = try box.get()
-  if (now.owner !== first.record.identity.owner || now.account !== first.record.identity.account || now.provider !== first.record.identity.provider) return version
-  box.send({ type: "readMail", kind: "OpenMessage", ref: first.record.identity.ref, approved: true }, sentBy("MailUser")) catch () => undefined
-  return version
+
+  effect function inbox() {
+    if (hosted) {
+      const mail = try managed.get()
+      return mail.kind !== "mail" ? { letters: [], waiting: mail.kind === "loading" || mail.kind === "closed", shown: "" }
+        : { letters: mail.folder === "inbox" ? mail.rows.map((row) => letter(row.externalId, row.from, row.fromEmail ?? row.from, row.subject, row.snippet ?? "", Date.parse(row.receivedAt))) : [],
+          waiting: false, shown: mail.selected?.message.externalId ?? (mail.folder === "inbox" ? mail.search : mail.folder) }
+    }
+    const sources = try boxes()
+    const rows = mailContext(try accounts.get(), sources).filter((row) => row.record.folder === "InboxFolder")
+    return {
+      letters: rows.flatMap((row) => {
+        const content = shelf.content(row.account, row.record.identity.ref)
+        return content ? [letter(`${row.account}/${row.record.identity.ref}`, content.from, content.fromAddress, content.subject, content.snippet, content.receivedAt)] : []
+      }),
+      waiting: false, shown: sources.filter(({ mailbox }) => mailbox.view !== "Inbox").map(({ account, mailbox }) => `${account}/${mailbox.messageRef}`).join(),
+    }
+  }
+
+  effect function look() {
+    if (hosted) {
+      const mail = try managed.get()
+      if (mail.kind === "mail") try managed.send({ kind: "mailFolder", folder: "inbox", search: "", accountId: mail.accountId, grant: mail.grant })
+      return
+    }
+    for (const { account } of try boxes()) {
+      const box = shelf.mail(account) catch () => undefined
+      if (box) box.send({ type: "readMail", kind: "Search", ref: "", approved: true }, sentBy("MailUser")) catch () => undefined
+    }
+  }
+
+  effect function open(ref: string) {
+    if (hosted) return try managed.send({ kind: "open", id: ref })
+    const [account, ...rest] = ref.split("/")
+    const box = shelf.mail(Number(account)) catch () => undefined
+    if (!box) return false
+    const opened = box.send({ type: "readMail", kind: "OpenMessage", ref: rest.join("/"), approved: true }, sentBy("MailUser")) catch () => undefined
+    return opened !== undefined
+  }
+
+  const before = hosted ? "" : (try inbox()).shown
+  const looks = { next: askedAt }
+  for (;;) {
+    const w = try desk.get()
+    const { letters, waiting, shown } = try inbox()
+    const now = try Clock.currentTimeMillis
+    const next = codeSearch(letters, askedAt, Math.floor((now - askedAt) / 1000), w.device.contextVersion === version && herMessages(w) === heard && shown === before)
+    if (next.tag === "LookEnded") return "Ended"
+    if (next.tag === "CodeNotHere") return "NotHere"
+    if (next.tag === "OpenCodeLetter" && (try open(next.ref))) return "Opened"
+    if (!waiting && now >= looks.next) {
+      try look()
+      looks.next = now + codePause
+    }
+    try sleep("1 second")
+  }
 }
 
 export service ManagedReads {
