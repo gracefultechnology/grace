@@ -83,7 +83,7 @@ function deferred() {
 
 function tablet(stored: { revision: number; value: string | null }, wake?: WakePort) {
   const demands: { agent: boolean; idle: boolean }[] = [];
-  const store = { acceptsWrites: true, refused: 0 };
+  const store = { readable: true, acceptsWrites: true, refused: 0 };
   const audio = { step: 9, min: 0, max: 15, muted: false };
   const screen = { brightness: 100 };
   const device = () => ({ volume: { ...audio }, brightness: { percent: screen.brightness } });
@@ -112,7 +112,7 @@ function tablet(stored: { revision: number; value: string | null }, wake?: WakeP
       },
     },
     preferences: {
-      read: () => Promise.resolve({ ...stored }),
+      read: () => store.readable ? Promise.resolve({ ...stored }) : Promise.reject(new Error("unreadable")),
       write: ({ revision, value }) => {
         if (!store.acceptsWrites || revision !== stored.revision) return Promise.reject(new Error(`refused ${++store.refused}`));
         Object.assign(stored, { revision: revision + 1, value });
@@ -157,6 +157,29 @@ it('Keep mute after a failed save and restart (spec/app/preferences.md, "Only th
   await expect.element(page.getByRole("slider", { name: "Volume" })).toHaveAttribute("aria-valuenow", "20");
   await expect.poll(saved).toMatchObject({ muted: false, volume: 20 });
   await expect.poll(() => audio.step).toBe(3);
+});
+
+// spec/app/preferences.md, "Settings that could not be read are never replaced"
+it("Keep every setting when the tablet cannot read them at first", async () => {
+  const kept = { ...defaults, textSize: "Largest", pace: "Slower", volume: 40 };
+  const { store, audio, start, saved } = tablet({ revision: 1, value: JSON.stringify(kept) });
+  store.readable = false;
+  const runtime = start();
+  await mount(runtime);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Volume", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Mute", exact: true })));
+  await expect.element(page.getByText("Muted")).toBeVisible();
+  const workspace = await runtime.runPromise(Workspaces);
+  const preferences = async () => (await runtime.runPromise(workspace.get())).preferences;
+  await expect.poll(async () => (await preferences()).saving).toBe("SaveFailed");
+  expect(saved()).toEqual(kept);
+  store.readable = true;
+  await act(() => runtime.runPromise(TestClock.adjust("1 minute")));
+  await expect.poll(saved).toEqual({ ...kept, muted: true });
+  expect((await preferences()).session).toEqual({ ...kept, muted: true });
+  await act(() => runtime.runPromise(workspace.send({ type: "undoPreferences" }, sentBy("Person"))));
+  await expect.poll(saved).toEqual(kept);
+  await expect.poll(() => audio.step).toBe(6);
 });
 
 // spec/app/shell.md, "Story: Keep control through interruptions"; spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"

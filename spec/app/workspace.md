@@ -1256,8 +1256,8 @@ The workspace contains the actual settings aggregate, including the wake
 choice. Changing settings cancels a pending silence-return timer so it cannot
 close a newly opened Settings explanation. Disabling wake immediately stops
 its detector; it does not grant or remove OS microphone permission. Save and
-acknowledgment use the existing versioned preference storage contract. Preview
-and Undo recheck browser geometry when text size changes, while sound-only
+acknowledgment use the existing versioned preference storage contract. Preview,
+Undo and settings read back late recheck browser geometry when text size changes, while sound-only
 changes preserve current targets. The brightness and volume buttons apply their
 steps to the session when the workspace handles each press. Both Sample voice and Test sound use the
 same guarded sample action. Its audio effect carries the preference revision;
@@ -1297,6 +1297,10 @@ pure def canPreferencesSaved(w: Workspace, saveToken: int, by: WorkspaceActor): 
 pure def preferencesSaved(w: Workspace, saveToken: int, succeeded: bool, by: WorkspaceActor): Workspace =
   { ...w, preferences: if (succeeded) R::saved(w.preferences, saveToken, R::PreferenceStore)
     else R::saveFailed(w.preferences, saveToken, R::PreferenceStore) }
+pure def canPreferencesRead(w: Workspace, settings: R::DisplayPreferences, by: WorkspaceActor): bool =
+  by == Store and w.device.readiness == S::Ready and R::canReadStored(w.preferences, settings, R::PreferenceStore)
+pure def preferencesRead(w: Workspace, settings: R::DisplayPreferences, by: WorkspaceActor): Workspace =
+  withPreferences(R::readStored(w.preferences, settings, R::PreferenceStore), w)
 
 pure val eval_witness_canPreferencesSaved = (
   ("changeLifecycle", StartupSucceeded, Host),

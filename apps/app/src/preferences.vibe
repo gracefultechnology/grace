@@ -1,4 +1,4 @@
-// spec/app/workspace.md, "Preference changes invalidate wake timers and use the same durable settings"; spec/app/preferences.md, "Only the current storage acknowledgement confirms persistence"; spec/app/preferences.md, "Restart restores confirmed preferences and invalidates pending acknowledgements"; spec/app/preferences.md, "Night dimming and sound samples use the current preference without rewriting it"; spec/app/preferences.md, "Story: Adjust Grace without losing my choices"
+// spec/app/workspace.md, "Preference changes invalidate wake timers and use the same durable settings"; spec/app/preferences.md, "Only the current storage acknowledgement confirms persistence"; spec/app/preferences.md, "Restart restores confirmed preferences and invalidates pending acknowledgements"; spec/app/preferences.md, "Settings that could not be read are never replaced"; spec/app/preferences.md, "Night dimming and sound samples use the current preference without rewriting it"; spec/app/preferences.md, "Story: Adjust Grace without losing my choices"
 import type { Bare, SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
 import { initial, machine, Machine as Workspaces, canSavePreferences, type admits as workspaceAdmits, type Event as WorkspaceEvent, type Workspace } from "../gen/app__workspace.effect.vibe"
@@ -62,18 +62,31 @@ const samePreferences = (a: Workspace["preferences"], b: Workspace["preferences"
   a.saving === b.saving && a.requestedRevision === b.requestedRevision &&
   sameSettings(a.session, b.session) && sameSettings(a.snapshot, b.snapshot) && sameSettings(a.durable, b.durable)
 
+effect function readBack(port: PreferenceRecords) {
+  const workspace = try Workspaces
+  const { value } = try record(port)
+  if (!value) return true
+  const settings = decodeStoredSettings(value) catch () => undefined
+  if (settings === undefined || sameSettings(settings, (try workspace.get()).preferences.durable)) return true
+  try workspace.send({ type: "preferencesRead", settings }, sentBy("Store"))
+  return true
+}
+
 export const persistPreferences = (port: PreferenceRecords | undefined) => Layer.effectDiscard(effect {
   if (!port) return
   const workspace = try Workspaces
   const choices = Stream.changesWith(Stream.map(workspace.changes, ({ preferences }) => preferences), samePreferences)
   const requests = Stream.merge(Stream.map(choices, () => false), Stream.map(Stream.filter(Stream.tick("1 minute"), () => !webView.hidden()), () => true))
+  let storedRead = false
   try fork.scoped Stream.runForEach(requests, effect (retrying) => {
+    if (!storedRead) storedRead = readBack(port) catch () => false
     const current = try workspace.get()
     const { saving, session, snapshot } = current.preferences
     if (saving !== "Saving" && (retrying || saving !== "SaveFailed" || !sameSettings(session, snapshot)) && canSavePreferences(current, "Host")) try retryPreferences()
     const { preferences } = try workspace.get()
     if (preferences.saving !== "Saving") return
     const succeeded = effect {
+      if (!storedRead) return false
       const { revision } = try record(port)
       const request = { name: "preferences" as const, revision, value: JSON.stringify(preferences.snapshot) }
       const rawReceipt = try runNativeCall(graceRecordsWriteCall.instance, nativePlatformFor(graceRecordsWriteCall.instance), () => timeout(tryPromise(() => port.write(request)), "4 seconds"))
