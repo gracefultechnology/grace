@@ -1,6 +1,7 @@
 // spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/mailboxes.md, "Story: Send from the right address"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"
 import { sentBy } from "../src/actors.auth.vibe";
-import { Effect, Fiber, Latch, Layer, ManagedRuntime, Schema } from "effect";
+import { Effect, Fiber, Latch, Layer, ManagedRuntime, Schema, Stream } from "effect";
+import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import { FetchHttpClient } from "effect/http";
 import { act } from "react";
 import { expect, inject, it, onTestFinished, vi } from "vitest";
@@ -11,16 +12,18 @@ import { tabUrl } from "../gen/app__browser.ts";
 import { approveSave, create, initial as emptyOccurrence, noDetails, noIdentity, save } from "../gen/app__calendar.ts";
 import { bindCalendar, initial as emptyCalendar, publishOccurrence, type CalendarView } from "../gen/app__calendarView.ts";
 import { parseStoredState as parseMail } from "../gen/app__email.ts";
+import { Schemas as EmailItemSchemas } from "../gen/app__emailItem.effect.vibe";
 import { Machine as Setup } from "../gen/app__setup.effect.vibe";
 import { type Event as WorkspaceEvent, Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { Email } from "../src/Email.tsx";
 import { RuntimeContext } from "../src/useApp.ts";
 import { application } from "../src/app.vibe";
+import { browserCalendarLocks, Connector, connector, SignInPage } from "../src/connector.vibe";
 import { FileEntry } from "../src/files.vibe";
 import { Instances } from "../src/instances.vibe";
 import { chooseMailLink } from "../src/mailLink.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
-import { client, expire, outage, script, signIn } from "./cloud.vibe";
+import { client, expire, outage, script, signIn, visiting } from "./cloud.vibe";
 import { actOnScreen, allowOutlook, browserAccountResponse, connected, tabletView } from "./screen.tsx";
 import "../src/main.css";
 
@@ -171,6 +174,20 @@ async function start(withAccounts = true, tabletCalendar?: CalendarView) {
     company: async () => Schema.decodeUnknownSync(Kept)(await (await fetch(new URL("/fake/account", cloud), { headers: { authorization: `Bearer ${secret}` } })).json()),
   };
 }
+
+const deletedOnAnotherDevice = (secret: string, ref: string) => Effect.gen(function*() {
+  const account = { owner: outlook, provider: "Outlook", account: outlook } as const;
+  const mail = (yield* Connector).mail({ provider: "Outlook", address: outlook });
+  const listed = yield* Stream.runCollect(mail.list({ ...account, folder: "InboxFolder", query: "", generation: 1 }, () => 0));
+  const version = listed.find((m) => m.content.ref === ref)?.content.version ?? "";
+  const identity = yield* Schema.decodeUnknownEffect(EmailItemSchemas.ValidIdentity)({ ...account, ref });
+  return (yield* mail.change({ identity, change: "TrashMessage", revision: 0, version })).result;
+}).pipe(
+  Effect.provide(connector({ url: cloud, key: secret }, browserCalendarLocks(navigator)).pipe(
+    Layer.provide(Layer.effect(SignInPage, visiting([]))), Layer.provide(KeyValueStore.layerMemory),
+  )),
+  Effect.provide(client), Effect.runPromise,
+);
 
 const click = (target: Parameters<typeof userEvent.click>[0]) => act(() => userEvent.click(target));
 const folders = () => page.getByRole("navigation", { name: "Folders" });
@@ -682,6 +699,44 @@ it("See all my email in one place", async () => {
   await expect.poll(async () => (await company()).boxes.flatMap((b) => b.mail.filter((m) => m.subject === "Re: Reminder: your appointment tomorrow at 10 am" && m.labels.includes("SENT")).map((m) => m.attachments)), { timeout: 60_000 })
     .toEqual([[{ filename: "Visit form.pdf" }]]);
 }, 600_000);
+
+// spec/app/email.md, "Switching folders clears the old query and starts a scoped listing"; spec/app/mailboxes.md, "The Home Email card says No email added yet, who needs to sign in, Last updated only while it can’t update, or how many are new"
+it("An email deleted on another device leaves the unread count and Home", async () => {
+  const { secret, company } = await start();
+  const card = page.getByRole("button", { name: /^Email/ });
+  const church = email(/St\. Mark’s Church Office/);
+  const search = page.getByRole("searchbox", { name: "Search email" });
+  await expect.element(card).toHaveAccessibleName(/5 new/);
+  await click(card);
+  await expect.element(row("Outlook 1")).toBeVisible();
+  await click(row("Sent"));
+  await expect.element(church).not.toBeInTheDocument();
+  const letter = (await company()).boxes.find((b) => b.address === outlook)?.mail.find((m) => m.labels.includes("INBOX"))?.externalId ?? "";
+  expect(await deletedOnAnotherDevice(secret, letter)).toBe("ChangeIdle");
+  await expect.element(row("All inboxes 5")).toBeVisible();
+  await click(row("All inboxes"));
+  await expect.element(email(/Main St Clinic/)).toBeVisible();
+  await expect.element(church).not.toBeInTheDocument();
+  await expect.element(row("All inboxes 4")).toBeVisible();
+  await expect.element(row("Outlook 1")).not.toBeInTheDocument();
+  await act(() => userEvent.fill(search, "clinic"));
+  await expect.element(email(/Ruth/)).not.toBeInTheDocument();
+  await expect.element(row("All inboxes 4")).toBeVisible();
+  await act(() => userEvent.fill(search, ""));
+  await expect.element(email(/Ruth/)).toBeVisible();
+  await click(page.getByRole("button", { name: "Close Email", exact: true }));
+  await expect.element(card).toHaveAccessibleName(/4 new/);
+
+  // spec/app/email.md, "Each search or content read needs current access and the user's choice"
+  await click(card);
+  await Effect.runPromise(Effect.provide(expire(cloud, secret, outlook), client));
+  await click(row("Sent"));
+  await expect.element(page.getByText("Outlook needs you to sign in again")).toBeVisible();
+  await click(row("All inboxes"));
+  await expect.element(email(/Main St Clinic/)).toBeVisible();
+  await expect.element(church).not.toBeInTheDocument();
+  await expect.element(row("All inboxes 4")).toBeVisible();
+});
 
 it("Write or reply and confirm before sending", async () => {
   const { secret, host, person, company, waitingTargets } = await start();

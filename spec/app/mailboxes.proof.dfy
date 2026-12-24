@@ -8,7 +8,7 @@ lemma SourceRowsFilter(registry: app__accounts_Accounts, source: MailSource, fol
 
 lemma ContextRowsFilter(registry: app__accounts_Accounts, source: MailSource)
   ensures contextRows(registry, source) == if showsMail(registry, source.account) then
-    (var s_map := ProofLib.Filter((r: app__emailItem_MessageRecord) => seen(r), (ProofLib.Filter((r: app__emailItem_MessageRecord) => r.folder.InboxFolder?, source.mailbox.messages) + openRecords(source.mailbox))); seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var r := s_map[i_map]; Row(source.account, r)))
+    (var s_map := ProofLib.Filter((r: app__emailItem_MessageRecord) => seen(r), (ProofLib.Filter((r: app__emailItem_MessageRecord) => r.folder.InboxFolder?, app__email_currentMessages(source.mailbox)) + openRecords(source.mailbox))); seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var r := s_map[i_map]; Row(source.account, r)))
   else
     []
 {
@@ -139,7 +139,7 @@ lemma ContextRow(registry: app__accounts_Accounts, sources: seq<MailSource>, r: 
   var rows := contextRows(registry, source);
   var j :| 0 <= j < |rows| && rows[j] == r;
   assert showsMail(registry, source.account);
-  var visible := ProofLib.Filter((r: app__emailItem_MessageRecord) => r.folder.InboxFolder?, source.mailbox.messages) + openRecords(source.mailbox);
+  var visible := ProofLib.Filter((r: app__emailItem_MessageRecord) => r.folder.InboxFolder?, app__email_currentMessages(source.mailbox)) + openRecords(source.mailbox);
   var s_map := ProofLib.Filter((r: app__emailItem_MessageRecord) => seen(r), visible);
   var k := j;
   assert r == Row(source.account, s_map[k]);

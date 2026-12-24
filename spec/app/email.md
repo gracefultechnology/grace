@@ -62,7 +62,7 @@ type Mailbox = {
   connection: Connection, canRead: bool, canSend: bool,
   view: MailView, folder: I::Folder, query: str, readStatus: ReadStatus, readKind: ReadKind,
   requestedRef: str, messageRef: str, attachmentRef: str,
-  messages: List[I::MessageRecord], messageRefs: Set[str], assets: List[F::SavedFile],
+  messages: List[I::MessageRecord], messageRefs: Set[str], goneFromInbox: List[str], assets: List[F::SavedFile],
   draft: DraftContent, autoSubject: str, replyTo: str,
   draftAttachments: List[F::SavedFile], draftId: str, draftVersion: int, retiredDrafts: str -> int, composeVisible: bool, draftStorage: DraftStorage, storedRevision: int, draftRequest: int,
   choosing: ComposeChoice, ccOpen: bool, sentDrafts: Set[str],
@@ -81,7 +81,7 @@ pure val initial: Mailbox = {
   connection: Disconnected, canRead: false, canSend: false,
   view: Inbox, folder: I::InboxFolder, query: "", readStatus: ReadIdle, readKind: Search,
   requestedRef: "", messageRef: "", attachmentRef: "",
-  messages: List(), messageRefs: Set(), assets: List(),
+  messages: List(), messageRefs: Set(), goneFromInbox: List(), assets: List(),
   draft: emptyContent, autoSubject: "", replyTo: "",
   draftAttachments: List(), draftId: "", draftVersion: 0, retiredDrafts: Map(), composeVisible: false, draftStorage: DraftUnstored, storedRevision: -1, draftRequest: 0,
   choosing: NoChoice, ccOpen: false, sentDrafts: Set(),
@@ -222,6 +222,7 @@ pure def canReceiveMessage(m: Mailbox, scope: ListingScope, listing: I::Metadata
 pure def receiveMessage(m: Mailbox, scope: ListingScope, listing: I::MetadataReceipt, by: MailActor): Mailbox =
   val record = messageRecord(m, listing.seed.identity.ref)
   { ...m, messageRefs: m.messageRefs.union(Set(listing.seed.identity.ref)),
+    goneFromInbox: m.goneFromInbox.select(ref => ref != listing.seed.identity.ref),
     messages: if (not(hasMessage(m, listing.seed.identity.ref))) putMessage(m.messages, I::loadMessage(I::initial, listing.seed, I::MessageProvider))
       else if (I::canRefreshMetadata(record, listing, I::MessageProvider)) putMessage(m.messages, I::refreshMetadata(record, listing, I::MessageProvider))
       else m.messages }
@@ -234,6 +235,7 @@ pure def canReadResult(m: Mailbox, readReceipt: ReadReceipt, by: MailActor): boo
     else readReceipt.assets == List())
 pure def readResult(m: Mailbox, readReceipt: ReadReceipt, by: MailActor): Mailbox =
   { ...m, readStatus: if (readReceipt.succeeded) ReadIdle else ReadFailed,
+    goneFromInbox: if (listsTheInbox(m, readReceipt)) unlistedInInbox(m) else m.goneFromInbox,
     messages: if (readReceipt.succeeded and m.readKind == OpenMessage and
       I::canChangeMessage(messageRecord(m, m.requestedRef), I::ReadMessage, I::MessageUser))
       putMessage(m.messages, I::changeMessage(messageRecord(m, m.requestedRef), I::ReadMessage, I::MessageUser)) else m.messages,
@@ -381,6 +383,15 @@ returned, and nothing else, so a search result is always the current query's.
 A folder's unread badge is `folderUnread`, emailItem's `unreadCount` over this
 mailbox's records in that folder.
 
+An email she or a relative deletes or moves on another device leaves the
+Inbox here too. Each time the whole Inbox has been listed (Inbox open, no
+search, and the listing succeeded), `goneFromInbox` names the Inbox records it
+no longer returned. `currentMessages` leaves those out, so the unread badge,
+Home and what Grace is shown are the emails the Inbox list shows. Nothing is
+erased: the record stays, and counts again as soon as a listing or a search
+returns it, or the provider confirms it was moved back to Inbox. A failed
+listing, a search and a listing of another folder take nothing off the count.
+
 ```quint
 pure def canChooseFolder(m: Mailbox, folder: I::Folder, by: MailActor): bool =
   by == MailUser and readable(m) and
@@ -393,7 +404,21 @@ pure def chooseFolder(m: Mailbox, folder: I::Folder, by: MailActor): Mailbox = {
 pure def listedMessages(m: Mailbox): List[I::MessageRecord] =
   m.messages.select(record => m.messageRefs.contains(record.identity.ref))
 pure def folderUnread(m: Mailbox, folder: I::Folder): int =
-  I::unreadCount(m.messages, messageIdentity(m, ""), folder)
+  I::unreadCount(currentMessages(m), messageIdentity(m, ""), folder)
+pure def listsTheInbox(m: Mailbox, readReceipt: ReadReceipt): bool =
+  readReceipt.succeeded and m.readKind == Search and m.folder == I::InboxFolder and m.query == ""
+pure def missingFromInbox(m: Mailbox, record: I::MessageRecord): bool =
+  record.folder == I::InboxFolder and not(m.messageRefs.contains(record.identity.ref))
+pure def unlistedInInbox(m: Mailbox): List[str] =
+  m.messages.select(record => missingFromInbox(m, record)).listMap(record => record.identity.ref)
+pure def stillInFolder(m: Mailbox, record: I::MessageRecord): bool =
+  record.folder != I::InboxFolder or not(m.goneFromInbox.includes(record.identity.ref))
+pure def currentMessages(m: Mailbox): List[I::MessageRecord] =
+  m.messages.select(record => stillInFolder(m, record))
+pure def lawAnEmailTheInboxNoLongerListsIsNotCounted(m: Mailbox, readReceipt: ReadReceipt, by: MailActor): bool =
+  (canReadResult(m, readReceipt, by) and listsTheInbox(m, readReceipt)) implies
+    currentMessages(readResult(m, readReceipt, by)).every(record =>
+      record.folder == I::InboxFolder implies m.messageRefs.contains(record.identity.ref))
 pure def alwaysMessageRegistry(m: Mailbox): bool =
   m.messages.every(record => record.loaded and record.identity == messageIdentity(m, record.identity.ref) and
     I::validMessageRecord(record) and m.messages.select(other => other.identity.ref == record.identity.ref).length() == 1)
@@ -503,7 +528,8 @@ pure def completeMessageChange(m: Mailbox, messageReceipt: I::ChangeReceipt, by:
   val folderChange = changingFolder(record)
   val affected = folderChange and (m.messageRef == ref or (m.readStatus == Reading and m.readKind == OpenMessage and m.requestedRef == ref))
   clearSelection(affected, { ...m, messages: putMessage(m.messages, I::completeChange(record, messageReceipt, I::MessageProvider)),
-    messageRefs: if (folderChange) m.messageRefs.exclude(Set(ref)) else m.messageRefs })
+    messageRefs: if (folderChange) m.messageRefs.exclude(Set(ref)) else m.messageRefs,
+    goneFromInbox: if (folderChange) m.goneFromInbox.select(gone => gone != ref) else m.goneFromInbox })
 pure def stepMessageRecordsAreRetained(before: Mailbox, after: Mailbox): bool =
   before.messages.every(prior => after.messages.some(record => record.identity == prior.identity and
     record.revision >= prior.revision and (prior.folder == I::PurgedFolder implies record.folder == I::PurgedFolder)))

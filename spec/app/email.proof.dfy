@@ -1759,3 +1759,36 @@ lemma forgetSentDraft_ensures(m: Mailbox, draftId: string, by_: MailActor)
     }
   }
 }
+
+lemma CurrentMessagesFilter(m: Mailbox)
+  ensures currentMessages(m) == ProofLib.Filter((record: app__emailItem_MessageRecord) => stillInFolder(m, record), m.messages)
+{
+}
+
+lemma UnlistedInInboxView(m: Mailbox)
+  ensures unlistedInInbox(m) == (var s_map := ProofLib.Filter((record: app__emailItem_MessageRecord) => missingFromInbox(m, record), m.messages); seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var record := s_map[i_map]; record.identity.ref))
+{
+}
+
+lemma lawAnEmailTheInboxNoLongerListsIsNotCounted_ensures(m: Mailbox, readReceipt: ReadReceipt, by_: MailActor)
+  ensures (lawAnEmailTheInboxNoLongerListsIsNotCounted(m, readReceipt, by_) == true)
+{
+  if canReadResult(m, readReceipt, by_) && listsTheInbox(m, readReceipt) {
+    var after := readResult(m, readReceipt, by_);
+    assert after.messages == m.messages;
+    assert after.goneFromInbox == unlistedInInbox(m);
+    CurrentMessagesFilter(after);
+    UnlistedInInboxView(m);
+    forall record | record in currentMessages(after) && record.folder.InboxFolder?
+      ensures record.identity.ref in m.messageRefs
+    {
+      ProofLib.FilterMember((record: app__emailItem_MessageRecord) => stillInFolder(after, record), after.messages, record);
+      if !(record.identity.ref in m.messageRefs) {
+        ProofLib.FilterMember((record: app__emailItem_MessageRecord) => missingFromInbox(m, record), m.messages, record);
+        var unlisted := ProofLib.Filter((record: app__emailItem_MessageRecord) => missingFromInbox(m, record), m.messages);
+        var k :| 0 <= k < |unlisted| && unlisted[k] == record;
+        assert unlistedInInbox(m)[k] == record.identity.ref;
+      }
+    }
+  }
+}
