@@ -2141,10 +2141,12 @@ describe("Grace story-driven QA coverage", () => {
     ]
     const help = [
       "Any payment scheduled for a weekend or holiday posts the next business day", "A payment scheduled on a holiday posts the next day",
+      "A payment scheduled for Saturday or Sunday posts on Monday", "Any payment scheduled for Saturday posts the next business day", "Payments are not taken. No payment is scheduled for Friday",
       "Our payment system is scheduled for maintenance on December 23", "No payment is scheduled for December 23", "There is no pending payment of $84.12",
     ]
     const set = [
       "Payment of $84.20 scheduled for December 23", "Payment of $84.20 is scheduled for Friday", "Your payment is scheduled for 12/23", "Your payment is scheduled for tomorrow",
+      "Payment scheduled for: December 23", "Your payment is scheduled for Friday", "Your payment is scheduled for Friday.",
       "Payment no. 4481 of $84.12 is scheduled for December 23", "Confirmation No. 4481: payment of $84.12 is scheduled for December 23", "Confirmation no. RP-20419. Payment pending on December 23",
     ]
     assert.deepStrictEqual(help.filter((text) => reading(text)), [])

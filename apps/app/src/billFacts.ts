@@ -30,7 +30,8 @@ const noFee = /\bno\s+(?:(?:convenience|service|processing|payment|extra|additio
 const dueDate = new RegExp(String.raw`(?<!past\s)\b(?:due\s+date|due\s+(?:on|by)|payment\s+due|due)\s*:?\s*(${dateWords})(?!\d)`, "giu");
 const uncertain = /\b(?:if|when|once|unless|until|not|no(?![.:]?\s*#?\s*(?:[a-z]{1,4}-?)?\d)|never|isn['’]t|aren['’]t|will\s+be|can\s+be|to\s+be|last|previous|cancell?ed)\b/iu;
 const setFor = String.raw`(?:scheduled|pending)\s+(?:for|on)\b`;
-const scheduledPayment = new RegExp(String.raw`\bscheduled\s+payments?\b.*(?:${moneyWords}|${dateWords})|\bpayment\b.*\b${setFor}\s*(?:${dateWords}|today\b|tomorrow\b)|\bpayment\b.*\bof\s+${moneyWords}.*\b${setFor}|\b[1-9]\d*\s+(?:scheduled|pending)\s+payments?\b|\bpending\s+payments?\b.*${moneyWords}`, "iu");
+const weekday = String.raw`(?:mon|tues|wednes|thurs|fri|satur|sun)day\b(?=\W*$|\s+(?:at|from|by)\b)`;
+const scheduledPayment = new RegExp(String.raw`\bscheduled\s+payments?\b.*(?:${moneyWords}|${dateWords})|\bpayment\b.*\b${setFor}\s*:?\s*(?:${dateWords}|today\b|tomorrow\b|${weekday})|\bpayment\b.*\bof\s+${moneyWords}.*\b${setFor}|\b[1-9]\d*\s+(?:scheduled|pending)\s+payments?\b|\bpending\s+payments?\b.*${moneyWords}`, "iu");
 const automatic = /^(?:(?:your\s+)?(?:auto\s?-?pay(?:ments?)?|automatic\s+payments?)\s*(?::|is|are)?\s*(?:currently\s+|now\s+)?(?:on|enrolled|active|enabled)|you(?:['’]re|\s+are)\s+(?:currently\s+|now\s+)?enrolled\s+in\s+(?:auto\s?-?pay|automatic\s+payments?))[.!]?$/iu;
 const nothing = /\bno\s+(?:minimum\s+)?(?:payment|balance|amount)\s+(?:is\s+)?(?:currently\s+)?(?:due|required)\b(?!\s+(?:until|if|unless))|\bnothing\s+(?:is\s+)?due\b/iu;
 const offersAccount = /\b(?:pay\s+from|from\s+account|payment\s+(?:account|method)|checking|savings)\b/iu;
