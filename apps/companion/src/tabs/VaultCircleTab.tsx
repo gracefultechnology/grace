@@ -268,9 +268,7 @@ export function VaultCircleTab() {
   const [pairingOpen, setPairingOpen] = useState(false);
   const [removePhoneConfirmOpen, setRemovePhoneConfirmOpen] = useState(false);
 
-  const connected = areaConnected(session, "vault");
-
-  if (!connected) {
+  if (!areaConnected(session, "circle")) {
     return (
       <div data-companion-tab="vault-circle" className="flex flex-col gap-4">
         <h1 className="m-0 text-title-sm font-bold text-foreground">People</h1>
@@ -281,6 +279,7 @@ export function VaultCircleTab() {
     );
   }
 
+  const seesVault = areaConnected(session, "vault");
   const herPageLabel = seniorLabel ? `${seniorLabel}'s page` : "Her page";
   const myMemberId = resolveMemberId(session, circle);
   const me = personOf(circle, myMemberId);
@@ -315,7 +314,9 @@ export function VaultCircleTab() {
             <ChevronRight aria-hidden size={18} className="text-muted-foreground" />
           </button>
 
-          <AboutHerSection seniorLabel={seniorLabel} canEdit={roleIn(session, "vault", EDITOR_ROLES) !== undefined} run={run} busy={busy} />
+          {seesVault ? (
+            <AboutHerSection seniorLabel={seniorLabel} canEdit={roleIn(session, "vault", EDITOR_ROLES) !== undefined} run={run} busy={busy} />
+          ) : null}
           <CircleSection seniorLabel={seniorLabel} />
 
           <section aria-label="Her things" className="flex flex-col gap-4 rounded-card border border-border bg-card p-5 shadow-float">
@@ -368,8 +369,12 @@ export function VaultCircleTab() {
               )
             ) : null}
 
-            <HouseholdParitySection seniorLabel={seniorLabel} />
-            <ActivitySection />
+            {seesVault ? (
+              <>
+                <HouseholdParitySection seniorLabel={seniorLabel} />
+                <ActivitySection />
+              </>
+            ) : null}
           </section>
         </div>
       ) : (
@@ -395,7 +400,7 @@ export function VaultCircleTab() {
           />
 
           <ServicesSettingsSection seniorLabel={seniorLabel} />
-          <NotificationsSection />
+          {areaConnected(session, "notifications") ? <NotificationsSection /> : null}
 
           <section aria-label="This phone" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
             <h2 className="m-0 text-body font-bold text-foreground">This phone</h2>

@@ -808,12 +808,31 @@ it("Tell family is offered only while an alert can reach a phone, and one alread
 it("Nurse caregiver (CareHelper) cannot see or open the admin-only Passwords section", async () => {
   await mountCompanion({
     bridge: permissiveNativeBridge(),
-    session: connectedAs("CareHelper"),
+    session: {
+      kind: "Connected",
+      role: "CareHelper",
+      areas: ["today", "circle", "calling", "media"],
+      accountId: "acc_nurse",
+      memberId: "nurse1",
+      householdId: "household-1",
+    },
+    identity: { auth: { tag: "IdentitySignedIn", accountId: "acc_nurse" }, email: "nurse@example.com", providers: { google: true, email: true } },
     enclaveLayer: acceptingEnclave,
   });
   await page.getByRole("button", { name: /^People/ }).click();
+  await expect.element(page.getByRole("region", { name: "How her gets help" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Join a circle" })).not.toBeInTheDocument();
   await expect.element(page.getByRole("region", { name: "Passwords" })).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Unlock passwords" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Unlock with Face ID" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("region", { name: /^About/ })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("region", { name: "Activity log" })).not.toBeInTheDocument();
+  await expect.element(page.getByText("Saved details")).not.toBeInTheDocument();
+
+  // spec/companion/index.md, "Story: Join Margaret's circle"
+  await page.getByRole("button", { name: "You — My page" }).click();
+  await expect.element(page.getByRole("button", { name: "Turn on notifications" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Sign out" })).toBeVisible();
 });
 
 // spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"
