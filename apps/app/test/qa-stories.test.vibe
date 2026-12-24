@@ -1741,7 +1741,7 @@ describe("Grace story-driven QA coverage", () => {
       codeChallengeMethod: "S256" as const,
       purpose: "save" as const,
     }
-    const missingOrg = try Effect.promise(() => confirmPasswordApproval(approval, "owner-1", ""))
+    const missingOwner = try Effect.promise(() => confirmPasswordApproval(approval, ""))
     let openedRecovery = false
     const vault = makeStubVault({
       getLocked: () => false,
@@ -1761,7 +1761,7 @@ describe("Grace story-driven QA coverage", () => {
       if (!(try view.get()).backupReady) try Stream.runHead(Stream.filter(view.changes, (s) => s.backupReady))
       try pw.act({ kind: "Backup" })
       try Effect.try(() => {
-        assert.equal(missingOrg.kind, "unavailable")
+        assert.equal(missingOwner.kind, "unavailable")
         assert.isTrue(openedRecovery)
       })
     }

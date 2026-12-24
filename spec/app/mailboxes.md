@@ -485,7 +485,9 @@ of hers that can send and has its composer free. The shell applies it as the
 events of the person’s own taps: Discard in the old mailbox, then a new
 email, its content and each attachment in the chosen one. A reply moved this
 way becomes a new email, because the reply belongs to the account that
-received the message. Nothing moved is approved: she taps Send again. A draft
+received the message. The letter she had open stays open, even with no one in
+To yet: only a draft still at its first recipient picker moves to that picker.
+Nothing moved is approved: she taps Send again. A draft
 already saved belongs to its account’s provider and stays where it is.
 
 ```quint
@@ -499,14 +501,21 @@ pure def draftMovable(drafting: E::Mailbox, chosen: E::Mailbox): bool =
   chosen.owner == drafting.owner and chosen.account != drafting.account and sendsFrom(chosen)
 pure def moveDraft(drafting: E::Mailbox, chosen: E::Mailbox): DraftMove =
   val written = E::editDraft(E::startDraft(chosen, false, E::MailUser), drafting.draft, E::MailUser)
+  val placed = drafting.draftAttachments.foldl(written, (m, f) => E::attachAsset(m, m.owner, f, m.revision, true, E::MailHost))
   if (not(draftMovable(drafting, chosen))) DraftStays
   else MovedDraft({ emptied: E::discardDraft(drafting, true, E::MailUser),
-    opened: drafting.draftAttachments.foldl(written, (m, f) => E::attachAsset(m, m.owner, f, m.revision, true, E::MailHost)) })
+    opened: if (pickerBack(drafting) == DiscardToInbox) placed else E::closeChooser(placed, E::MailUser) })
 pure def lawMovedDraftKeepsContent(drafting: E::Mailbox, chosen: E::Mailbox): bool =
   val draftMove = moveDraft(drafting, chosen)
   match draftMove {
     | MovedDraft(x) => sameContent(x.opened.draft, drafting.draft) and x.opened.draftAttachments == drafting.draftAttachments and
         x.opened.replyTo == "" and x.opened.composeVisible and not(x.emptied.composeVisible) and x.emptied.sendStatus == E::NoDraft
+    | DraftStays => true
+  }
+pure def lawMovedLetterStaysOpen(drafting: E::Mailbox, chosen: E::Mailbox): bool =
+  val draftMove = moveDraft(drafting, chosen)
+  match draftMove {
+    | MovedDraft(x) => pickerBack(drafting) == BackToComposer implies x.opened.choosing == E::NoChoice
     | DraftStays => true
   }
 pure def lawMovedDraftIsUnapproved(drafting: E::Mailbox, chosen: E::Mailbox): bool =
@@ -555,6 +564,8 @@ pure val gmailTrashed: E::Mailbox =
   E::completeMessageChange(gmailTrashing, { identity: E::messageIdentity(gmailTrashing, "clinic"), revision: 2, result: I::ChangeIdle, evidence: "provider" }, E::MailConnector)
 pure val sampleContent: E::DraftContent = { to: "susan@example.com", cc: Set(), bcc: Set(), subject: "Sunday", body: "See you on Sunday." }
 pure val gmailComposing: E::Mailbox = E::editDraft(E::startDraft(gmailListed, false, E::MailUser), sampleContent, E::MailUser)
+pure val gmailUnaddressed: E::Mailbox =
+  E::closeChooser(E::editDraft(E::startDraft(gmailListed, false, E::MailUser), { ...sampleContent, to: "" }, E::MailUser), E::MailUser)
 pure val gmailAttached: E::Mailbox = E::attachAsset(gmailComposing, "margaret", sampleAttachment, gmailComposing.revision, true, E::MailHost)
 pure val gmailSaving: E::Mailbox = E::preserveDraft(gmailComposing, "draft1", E::MailUser)
 pure val gmailQueued: E::Mailbox =
@@ -584,7 +595,7 @@ pure val mailboxValues = Set(E::initial, gmailSyncing, gmailListed, gmailOpen, g
   outlookSyncing, outlookListed, outlookExpired)
 pure val beforeValues = Set(gmailListed, gmailOpen, gmailRead, gmailComposing, gmailQueued)
 pure val afterValues = Set(gmailOpen, gmailTrashed, gmailQueued, gmailOutboxSent, gmailSent, gmailRead)
-pure val draftingValues = Set(gmailComposing, gmailAttached, gmailSaving, gmailQueued, gmailListed)
+pure val draftingValues = Set(gmailComposing, gmailUnaddressed, gmailAttached, gmailSaving, gmailQueued, gmailListed)
 pure val chosenValues = Set(outlookListed, outlookSyncing, outlookExpired, gmailListed)
 pure val sourcesValues = Set(List(),
   List({ account: 1, mailbox: gmailListed }),

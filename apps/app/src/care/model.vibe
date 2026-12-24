@@ -86,14 +86,16 @@ export function primaryHelperNameOf(circle: CareCircle): string {
   return name !== "" ? name : "your family"
 }
 
+const nameWords = (text: string) => text.toLowerCase().split(/[^\p{L}\p{M}\p{N}-]+/u).filter((word) => word !== "").join(" ")
+
 export function resolveCircleMemberId(circle: CareCircle, nameOrId: string): string | undefined {
   const clean = nameOrId.trim().toLowerCase()
   if (clean === "") return undefined
   for (const id of circle.knownIds) {
     if (id === "senior" || statusOf(circle, id) !== "ActiveMember") continue
     if (id.toLowerCase() === clean) return id
-    const display = personOf(circle, id).name.trim().toLowerCase()
-    if (display !== "" && (display === clean || clean.startsWith(display + " ") || clean.includes(display))) {
+    const display = nameWords(personOf(circle, id).name)
+    if (display !== "" && ` ${nameWords(clean)} `.includes(` ${display} `)) {
       return id
     }
   }

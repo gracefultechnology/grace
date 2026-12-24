@@ -73,7 +73,7 @@ export function PasswordBackupConsent({ approval, account: originalAccount, prov
           {approval && account && offersApproval && status?.kind !== "returning" && (
             <Button variant="prominent" size="pill" disabled={pending} onClick={() => run(async () => {
               if (!mayApprovePasswordBackup(...gate, true)) return;
-              setStatus(await confirmPasswordApproval(approval, account.id, account.organizationId));
+              setStatus(await confirmPasswordApproval(approval, account.id));
             })}>Approve</Button>
           )}
           {status?.kind === "returning" && (

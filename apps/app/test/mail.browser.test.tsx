@@ -489,28 +489,32 @@ it("See all my email in one place", async () => {
   await expect.poll(async () => (await company()).boxes.flatMap((b) => b.mail.filter((m) => m.subject === "Re: Thanksgiving dinner sign-up" && m.labels.includes("SENT")).map(() => b.address)), { timeout: 60_000 })
     .toEqual([outlook]);
   // spec/app/email.md, "Only the current approved draft may dispatch and an unknown send cannot retry"; spec/app/accounts.md, "Signing in again renews the same account"
-  await opened(/St\. Mark’s Church Office/, "Thanksgiving dinner sign-up");
-  await click(page.getByRole("button", { name: "Reply" }));
-  await act(() => userEvent.type(words(), "We will bring a pie."));
-  await Effect.runPromise(Effect.provide(expire(cloud, secret, outlook), client));
-  await click(page.getByRole("button", { name: "Send" }));
-  await expect.element(page.getByText("The email wasn’t sent. Check it and press Send again.")).toBeVisible();
-  await click(page.getByRole("button", { name: "Settings", exact: true }));
-  await click(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Email & calendar" }));
-  await click(page.getByRole("button", { name: /margaret@outlook\.com/ }));
-  await click(page.getByRole("button", { name: "Sign in again" }));
-  await expect.element(sheet).toBeVisible();
-  await expect.poll(() => outlookPage.mock.calls.length).toBe(2);
-  const renewed = await fetch(String(outlookPage.mock.calls[1][0]), { method: "POST", body: new URLSearchParams({ address: outlook, choice: "allow" }) });
-  expect(renewed.ok).toBe(true);
-  await expect.element(sheet).not.toBeInTheDocument();
-  await click(page.getByRole("button", { name: "Close Settings" }));
-  await expect.element(words()).toHaveValue("We will bring a pie.");
-  await act(() => userEvent.type(words(), " And a salad."));
-  await click(page.getByRole("button", { name: "Send" }));
-  await expect.element(page.getByText(/^Sent to St\. Mark/)).toBeVisible();
-  await expect.poll(async () => (await company()).boxes.flatMap((b) => b.mail.filter((m) => m.subject === "Re: Thanksgiving dinner sign-up" && m.labels.includes("SENT")).map(() => b.address)), { timeout: 60_000 })
-    .toEqual([outlook, outlook]);
+  const sent = [outlook];
+  for (const [written, added] of [["We will bring a pie.", ""], ["We will bring rolls.", " And a salad."]]) {
+    await opened(/St\. Mark’s Church Office/, "Thanksgiving dinner sign-up");
+    await click(page.getByRole("button", { name: "Reply" }));
+    await act(() => userEvent.type(words(), written));
+    await Effect.runPromise(Effect.provide(expire(cloud, secret, outlook), client));
+    await click(page.getByRole("button", { name: "Send" }));
+    await expect.element(page.getByText("The email wasn’t sent. Check it and press Send again.")).toBeVisible();
+    await click(page.getByRole("button", { name: "Settings", exact: true }));
+    await click(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Email & calendar" }));
+    await click(page.getByRole("button", { name: /margaret@outlook\.com/ }));
+    await click(page.getByRole("button", { name: "Sign in again" }));
+    await expect.element(sheet).toBeVisible();
+    await expect.poll(() => outlookPage.mock.calls.length).toBe(sent.length + 1);
+    const renewed = await fetch(String(outlookPage.mock.calls[sent.length][0]), { method: "POST", body: new URLSearchParams({ address: outlook, choice: "allow" }) });
+    expect(renewed.ok).toBe(true);
+    await expect.element(sheet).not.toBeInTheDocument();
+    await click(page.getByRole("button", { name: "Close Settings" }));
+    await expect.element(words()).toHaveValue(written);
+    if (added) await act(() => userEvent.type(words(), added));
+    await click(page.getByRole("button", { name: "Send" }));
+    await expect.element(page.getByText(/^Sent to St\. Mark/)).toBeVisible();
+    await expect.poll(async () => (await company()).boxes.flatMap((b) => b.mail.filter((m) => m.subject === "Re: Thanksgiving dinner sign-up" && m.labels.includes("SENT")).map(() => b.address)), { timeout: 60_000 })
+      .toEqual([...sent, outlook]);
+    sent.push(outlook);
+  }
   await expect.element(page.getByText("Outlook needs you to sign in again")).not.toBeInTheDocument();
 
   // spec/app/mailboxes.md, "A switched-off or removed account shows nothing anywhere"
@@ -732,6 +736,20 @@ it("Write or reply and confirm before sending", async () => {
   // spec/app/accounts.md, "A new email comes from the account last used with that person, else the most used"
   await expect.poll(() => parseAccounts(JSON.parse(localStorage.getItem("accounts") ?? "null"))?.accounts.map((a) => [a.address, a.sent])).toEqual([[gmail, 1], [outlook, 1]]);
 
+  await writeTo("Susan");
+  await expect.element(page.getByRole("button", { name: outlook })).toBeVisible();
+  await click(page.getByRole("button", { name: "Remove Susan" }));
+  await act(() => userEvent.fill(subject(), "Not yet addressed"));
+  await act(() => userEvent.fill(words(), "Who shall I send this to?"));
+  await click(page.getByRole("button", { name: outlook }));
+  await click(page.getByRole("menuitemradio", { name: new RegExp(gmail) }));
+  await expect.element(page.getByRole("button", { name: gmail })).toBeVisible();
+  await expect.element(subject()).toHaveValue("Not yet addressed");
+  await expect.element(words()).toHaveValue("Who shall I send this to?");
+  await expect.element(page.getByRole("heading", { name: "Who is it to?" })).not.toBeInTheDocument();
+  await click(page.getByRole("button", { name: "Discard" }));
+  await expect.element(page.getByText("Email discarded")).toBeVisible();
+
   // spec/app/email.md, "Attachment actions preserve exact asset and message identity"
   await opened(/Main St Clinic/, "Reminder: your appointment tomorrow at 10 am");
   await click(page.getByRole("button", { name: "Forward" }));
@@ -945,12 +963,13 @@ it(`Keep the latest draft count (spec/app/email.md, "Drafts shows the provider's
   const latches = () => ({ captured: Latch.makeUnsafe(), release: Latch.makeUnsafe(), settled: Latch.makeUnsafe() });
   let { captured, release, settled } = latches();
   const fetch = window.fetch.bind(window);
-  let hold = false;
+  let hold: "count" | "save" | undefined;
   const delayed: typeof fetch = async (input, init) => {
     const path = new URL(input instanceof Request ? input.url : input, location.href).pathname;
     const method = init?.method ?? (input instanceof Request ? input.method : "GET");
-    if (!hold || method !== "GET" || !path.endsWith("/inbox-v1/drafts")) return fetch(input, init);
-    hold = false;
+    const asked = method === "GET" && path.endsWith("/inbox-v1/drafts") ? "count" : method === "POST" && path.endsWith("/drafts") ? "save" : undefined;
+    if (hold === undefined || asked !== hold) return fetch(input, init);
+    hold = undefined;
     const held = { captured, release, settled };
     const reader = Fiber.getCurrent();
     if (!reader) throw new Error("The draft count has no active reader");
@@ -964,33 +983,42 @@ it(`Keep the latest draft count (spec/app/email.md, "Drafts shows the provider's
   localStorage.setItem("accounts", JSON.stringify(connected(initial, "Gmail", gmail, "Gmail")));
   const app = application(undefined, undefined, { url: cloud, key: secret });
   const view = tabletView(ManagedRuntime.make(Layer.provide(app, Layer.succeed(FetchHttpClient.Fetch, delayed))));
-  const save = async (title: string, delayCount: boolean) => {
+  const save = async (title: string, delay?: "count" | "save") => {
     await click(page.getByRole("button", { name: "Write" }));
     const susan = page.getByRole("button", { name: "Susan", exact: true });
     await expect.element(susan).toBeVisible();
     await click(susan);
     await act(() => userEvent.fill(subject(), title));
-    hold = delayCount;
+    hold = delay;
     await click(page.getByRole("button", { name: "Back to Inbox" }));
   };
   try {
     await view.render();
     await click(page.getByRole("button", { name: /^Email/ }));
     await expect.element(email(/Main St Clinic/)).toBeVisible();
-    await save("Lunch tomorrow", true);
+    await save("Lunch tomorrow", "count");
     await Effect.runPromise(captured.await);
-    await save("Tea next week", false);
+    await save("Tea next week");
     await expect.element(row("Drafts 2")).toBeVisible();
     await act(async () => { release.openUnsafe(); await Effect.runPromise(settled.await); });
     await expect.element(row("Drafts 2")).toBeVisible();
 
     ({ captured, release, settled } = latches());
-    await save("Coffee on Monday", true);
+    await save("Coffee on Monday", "count");
     await Effect.runPromise(captured.await);
     await opened(/Main St Clinic/, "Reminder: your appointment tomorrow at 10 am");
     await act(async () => { release.openUnsafe(); await Effect.runPromise(settled.await); });
     await click(page.getByRole("button", { name: "Back to Inbox" }));
     await expect.element(row("Drafts 3")).toBeVisible();
+
+    // spec/app/email.md, "A reply is addressed to the selected message's verified reply-to"
+    ({ captured, release, settled } = latches());
+    await save("Cards on Friday", "save");
+    await Effect.runPromise(captured.await);
+    await opened(/Ruth/, "Lunch on Sunday?");
+    await expect.element(page.getByRole("button", { name: "Reply" })).not.toBeInTheDocument();
+    await act(() => { release.openUnsafe(); });
+    await expect.element(page.getByRole("button", { name: "Reply" })).toBeVisible();
   } finally {
     release.openUnsafe();
     await view.dispose();
@@ -1171,7 +1199,7 @@ it('Review an unsent reply (spec/app/email.md, "Only the current approved draft 
 
 it('Open a link from the email I chose (spec/app/handoffs.md, "A link Email released opens in a new Browser tab, and no other link does")', async () => {
   // spec/app/email.md, "A scam warning needs current evidence and holds that message's links"
-  const { person, company, browserTabs, pendingLink, workspaceEvent } = await start();
+  const { secret, network, person, company, browserTabs, pendingLink, workspaceEvent } = await start();
   const before = await browserTabs();
   const sent = async () => (await company()).boxes.flatMap((box) => box.mail.filter((message) => message.labels.includes("SENT")).map((message) => message.externalId));
   const priorMail = await sent();
@@ -1225,6 +1253,23 @@ it('Open a link from the email I chose (spec/app/handoffs.md, "A link Email rele
   expect(after.slice(0, -1)).toEqual(first);
   expect(after.at(-1)).toEqual([expect.any(Number), destination, false]);
   expect(await sent()).toEqual(priorMail);
+
+  // spec/app/email.md, "A bill handoff retains verified source identity and never starts a payment"
+  const billOffer = page.getByRole("group", { name: "This looks like a bill from Riverside Power" });
+  network((url, method) => method === "GET" && url.pathname.endsWith("/read")
+    ? fetch(url, { headers: { authorization: `Bearer ${secret}` } }).then(async (answer) => new Response((await answer.text()).replaceAll(/https?:\/\/[\w.]+:\d+/g, "https://riverside-power.test"), { headers: { "content-type": "application/json" } }))
+    : undefined);
+  await workspaceEvent({ type: "visit", destination: "Home" });
+  await openEmail();
+  await click(page.getByRole("button", { name: "Back to Inbox" }));
+  await opened(/Riverside Power/, "Your Riverside Power bill is ready");
+  await expect.element(billOffer).toBeVisible();
+  await click(billOffer.getByRole("button", { name: "Not now" }));
+  await expect.element(billOffer).not.toBeInTheDocument();
+  await expect.element(page.getByText(/Your bill of \$84\.12 is due in two weeks/)).toBeVisible();
+  await click(page.getByRole("button", { name: "Back to Inbox" }));
+  await opened(/Riverside Power/, "Your Riverside Power bill is ready");
+  await expect.element(billOffer).toBeVisible();
 });
 
 it("Delete a message and recover it safely", async () => {
@@ -1287,6 +1332,27 @@ it("Delete a message and recover it safely", async () => {
   await expect.element(prize).not.toBeInTheDocument();
   await click(undo);
   await expect.poll(labels).toEqual([["INBOX"]]);
+  await expect.element(prize).toBeVisible();
+
+  // spec/app/email.md, "Selected-message changes update the same canonical record and invalidate stale actions"
+  const billLabels = async () => (await company()).boxes.flatMap((b) => b.mail.filter((m) => m.externalId === "bill").map((m) => m.labels.filter((l) => l !== "UNREAD")));
+  const bill = email(/Riverside Power/);
+  await opened(/Prize Desk/, "A message for Grace");
+  await click(page.getByRole("button", { name: "Delete" }));
+  await expect.element(undo).toBeVisible();
+  await opened(/Riverside Power/, "Your Riverside Power bill is ready");
+  await click(page.getByRole("button", { name: "Delete" }));
+  await expect.poll(() => parseMail(JSON.parse(localStorage.getItem("mail/1") ?? "null"))?.messages.filter((r) => r.undoRevision !== -1).map((r) => r.identity.ref)).toEqual(["bill"]);
+  await click(undo);
+  await expect.element(bill).toBeVisible();
+  await expect.poll(billLabels).toEqual([["INBOX"]]);
+  expect(await labels()).toEqual([["TRASH"]]);
+  await expect.element(prize).not.toBeInTheDocument();
+  await click(row("Trash"));
+  await opened(/Prize Desk/, "A message for Grace");
+  await click(page.getByRole("button", { name: "Restore" }));
+  await expect.poll(labels).toEqual([["INBOX"]]);
+  await click(row("All inboxes"));
   await expect.element(prize).toBeVisible();
 
   await openDeletedMessage();

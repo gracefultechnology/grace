@@ -140,6 +140,8 @@ Home’s calendar card and the sleep screen show the appointments of the shown
 calendars that are saved and start at or after the time given, never an
 appointment earlier today, a draft, Grace’s unanswered question or a
 reminder: with five reminders a day, Dr. Patel would otherwise fall off.
+Leaving Home keeps the last Google appointments read for the same account and
+grant, so the sleep screen still shows the next one that has not ended.
 
 ```quint
 pure def upcoming(registry: A::Accounts, calendars: List[CalendarSource], fromTime: int, untilTime: int): List[CalRow] =

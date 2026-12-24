@@ -39,6 +39,11 @@ Disabling while loaded or loading moves to `PiiUnloading` and emits
 `UnloadPiiModel`. Only a callback matching the current `generation` may finish
 a warm or unload transition.
 
+A running agent is available only once it answers that it has a recognizer. One
+that has none, or gives no answer, counts as unavailable until it runs again.
+Settings then says this tablet cannot hide these details, and the switch cannot
+be turned.
+
 ```quint
 type PiiActor = PiiPerson | PiiHost
 type PiiModelStatus = PiiUnloaded | PiiLoading | PiiLoaded | PiiUnloading | PiiUnavailable

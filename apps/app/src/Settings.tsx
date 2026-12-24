@@ -141,9 +141,9 @@ function dollarsOf(cents: number): string {
   return String(Math.max(1, Math.round(cents / 100)));
 }
 
-function parseDollarsToCents(raw: string, fallbackCents: number): number {
-  const parsed = Number.parseInt(raw.trim(), 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed * 100 : fallbackCents;
+function parseDollarsToCents(raw: string): number | undefined {
+  const whole = /^\$?\s*([1-9]\d{0,2}(?:,\d{3}){1,2}|[1-9]\d{0,6})(?:\.0{0,2})?$/.exec(raw.trim())?.[1];
+  return whole === undefined ? undefined : Number(whole.replaceAll(",", "")) * 100;
 }
 
 const knownFactLabels: Readonly<Record<string, string>> = {
@@ -293,6 +293,9 @@ function SpendingLimitsSection({ helperName }: { helperName: string }) {
   const ridesDollars = ridesLimitDraft ?? dollarsOf(care.rides.fareCapCents);
   const deliveryDollars = deliveryLimitDraft ?? dollarsOf(care.deliveries.spendCapCents);
   const servicesDollars = servicesLimitDraft ?? dollarsOf(care.services.serviceCapCents);
+  const ridesCents = parseDollarsToCents(ridesDollars);
+  const deliveryCents = parseDollarsToCents(deliveryDollars);
+  const servicesCents = parseDollarsToCents(servicesDollars);
   const askEveryTime = askEveryTimeDraft ?? (care.rides.askEveryTime && care.deliveries.askEveryTime && care.services.askEveryTime);
   return (
     <section aria-label="Spending limits" className="flex flex-col gap-3">
@@ -337,13 +340,10 @@ function SpendingLimitsSection({ helperName }: { helperName: string }) {
           <Button
             variant="prominent"
             size="pill"
+            disabled={ridesCents === undefined || deliveryCents === undefined || servicesCents === undefined}
             onClick={() => {
-              void run((service) => service.updateSpendingLimits({
-                ridesCents: parseDollarsToCents(ridesDollars, care.rides.fareCapCents),
-                deliveryCents: parseDollarsToCents(deliveryDollars, care.deliveries.spendCapCents),
-                servicesCents: parseDollarsToCents(servicesDollars, care.services.serviceCapCents),
-                askEveryTime,
-              }));
+              if (ridesCents === undefined || deliveryCents === undefined || servicesCents === undefined) return;
+              void run((service) => service.updateSpendingLimits({ ridesCents, deliveryCents, servicesCents, askEveryTime }));
               setRidesLimitDraft(null);
               setDeliveryLimitDraft(null);
               setServicesLimitDraft(null);
@@ -610,7 +610,9 @@ function RememberedSettingsPage({ preferences, preview }: { preferences: Display
   const { run } = useCarePlatformActions();
   const website = useWebsiteRequests();
   const { workspace, send } = useWorkspace();
-  const piiStatus = localPiiBadge[piiRow(localPiiState)];
+  const piiShown = piiRow(localPiiState);
+  const piiStatus = localPiiBadge[piiShown];
+  const canHideDetails = piiShown !== "PiiRowUnavailable";
   const [nameInput, setNameInput] = useState("");
   const [confirmForgetAll, setConfirmForgetAll] = useState(false);
   const [confirmForgetFact, setConfirmForgetFact] = useState<PersonalFact | null>(null);
@@ -773,8 +775,11 @@ function RememberedSettingsPage({ preferences, preview }: { preferences: Display
         </div>
         <SettingsSwitchRow
           title="Local PII redaction"
-          subtitle="Runs a small model on this tablet to hide names, emails, and addresses before asking Grace Cloud, then restores them in replies. Turn off to unload the model and free memory."
-          checked={preferences.localPiiRedaction}
+          subtitle={canHideDetails
+            ? "Runs a small model on this tablet to hide names, emails, and addresses before asking Grace Cloud, then restores them in replies. Turn off to unload the model and free memory."
+            : "This tablet can’t hide names, emails, and addresses, so Grace Cloud receives them as you say them."}
+          checked={canHideDetails && preferences.localPiiRedaction}
+          disabled={!canHideDetails}
           onCheckedChange={(localPiiRedaction) => preview({ ...preferences, localPiiRedaction })}
         />
         <PageText tone="secondary">

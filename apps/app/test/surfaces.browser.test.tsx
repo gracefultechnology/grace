@@ -4,16 +4,18 @@ import { HomeScreen } from "@repo/ui";
 import { Effect, ManagedRuntime } from "effect";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
 import { Agent } from "../src/agent.vibe";
 import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
+import { FileLibrary } from "../src/fileLibrary.vibe";
+import { Library } from "../src/files.vibe";
 import { careStep } from "../src/replyControls.vibe";
 import { homeTrack, type Shortcut } from "../src/shortcuts.vibe";
-import { seededCareBoundary, setTabletOnline, testMedicinesFixture } from "./careFixtures.ts";
+import { seededCareBoundary, setTabletOnline, testCircleFixture, testMedicinesFixture } from "./careFixtures.ts";
 import { fakeEnclave } from "./fakeEnclave.ts";
 import { actOnScreen, mount, signInToGrace } from "./screen.tsx";
 import "../src/main.css";
@@ -325,18 +327,20 @@ it("Music uses real audio element with StreamFailed retry, lets her reorder and 
 it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/delete-undo work end to end", async () => {
   const enclave = fakeEnclave();
   const lease = "7a1d88d0-0a4a-4cf8-91c2-51e2b7000001";
-  const photo1 = { id: "11111111-1111-4111-8111-111111111111", kind: "photo" as const, name: "Roses.jpg", savedAt: 10, pages: 0, from: "Susan" };
+  const photo1 = { id: "11111111-1111-4111-8111-111111111111", kind: "photo" as const, name: "Roses.jpg", savedAt: 25, pages: 0, from: "Susan" };
   const photo2 = { id: "22222222-2222-4222-8222-222222222222", kind: "photo" as const, name: "Recital.jpg", savedAt: 20, pages: 0, from: "David" };
+  const photo3 = { id: "99999999-9999-4999-8999-999999999999", kind: "photo" as const, name: "Lake.jpg", savedAt: 10, pages: 0, from: "Ann" };
   const doc1 = { id: "33333333-3333-4333-8333-333333333333", kind: "pdf" as const, name: "Clinic Summary.pdf", savedAt: 30, pages: 2, from: "Clinic" };
   const paper = { id: "44444444-4444-4444-8444-444444444444", kind: "scan" as const, name: "Scan December 22, 2026 at 9.05 AM.pdf", savedAt: 40, pages: 2 };
-  const library = [photo1, photo2, doc1];
-  const bytes = new Map([[photo1.id, "/9j/2Q=="], [photo2.id, "/9j/3Q=="], [doc1.id, "/9j/4Q=="], [paper.id, "/9j/5Q=="]]);
+  const library = [doc1, photo1, photo2, photo3];
+  const bytes = new Map([[photo1.id, "/9j/2Q=="], [photo2.id, "/9j/3Q=="], [photo3.id, "/9j/7Q=="], [doc1.id, "/9j/4Q=="], [paper.id, "/9j/5Q=="]]);
   let entries: (typeof photo1 | typeof doc1 | typeof paper)[] = library;
   let photographed: string[] = [];
   let finished: readonly string[] = [];
   let paperKept = false;
   let held: string | undefined;
   let restoreRefused = true;
+  let removeRefused = false;
   let intake = "too_large";
   const refuse = () => Promise.reject(Object.assign(new Error("The file was refused"), { code: intake }));
   const widths: (number | undefined)[] = [];
@@ -380,6 +384,7 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
       },
       content: async ({ id }) => ({ id, mimeType: "image/jpeg", data: await stored(id) }),
       remove: ({ id }) => {
+        if (removeRefused) return Promise.reject(new Error("Device storage unavailable"));
         held = id;
         entries = entries.filter((e) => e.id !== id);
         return Promise.resolve();
@@ -436,7 +441,7 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await expect.element(noCameraYet).not.toBeInTheDocument();
 
   await act(() => userEvent.click(roses));
-  await expect.element(page.getByText("Photo 1 of 2")).toBeVisible();
+  await expect.element(page.getByText("Photo 1 of 3")).toBeVisible();
   // spec/app/files.md, "A page can be made larger and stays sharp"
   const bigger = page.getByRole("button", { name: "Bigger" });
   const smaller = page.getByRole("button", { name: "Smaller" });
@@ -455,7 +460,7 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await expect.element(bigger).toBeDisabled();
   expect(widths).toEqual([1950, 2600]);
   await act(() => userEvent.click(page.getByRole("button", { name: "Next photo" })));
-  await expect.element(page.getByText("Photo 2 of 2")).toBeVisible();
+  await expect.element(page.getByText("Photo 2 of 3")).toBeVisible();
   await expect.element(smaller).toBeDisabled();
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Slideshow" })));
@@ -463,9 +468,14 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await act(() => userEvent.click(page.getByRole("button", { name: "Stop slideshow" })));
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Recital.jpg" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Share" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Send to Susan" })));
-  await expect.poll(() => enclave.requests.some((r) => r.path === "/api/product/enclave/companion/media" && r.method === "POST")).toBe(true);
+  // spec/app/files.md, "Sending a photo or a paper to family says Sent only once their phone has it"
+  const notYet = page.getByText("Grace can’t send photos or papers to a family phone yet.");
+  const sendTo = page.getByRole("button", { name: /^Send to / });
+  await press("Share");
+  await expect.element(notYet).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Email it to someone else" })).toBeVisible();
+  expect(sendTo.query()).toBeNull();
+  await press("Cancel");
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Delete" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Delete photo" })));
@@ -484,6 +494,7 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   const recital = page.getByRole("button", { name: "Recital.jpg" });
   await act(() => userEvent.click(recital));
   await expect.element(page.getByRole("img", { name: "Recital.jpg" })).toHaveAttribute("src", "data:image/jpeg;base64,/9j/3Q==");
+  await expect.element(page.getByText("Photo 2 of 3")).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Photos" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Photos" })));
   await openHomeApp(3, /^Photos\b/, "Photos");
@@ -505,8 +516,16 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await expect.element(line("This paper can’t be added because it is locked with a password.")).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Documents" })));
 
+  // spec/app/files.md, "Read it to me reads the page on screen, never a paper set aside or kept for Susan only"
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  vi.stubGlobal("speechSynthesis", undefined);
   await openHomeApp(6, /^Documents\b/, "Documents");
   await act(() => userEvent.click(page.getByRole("button", { name: /Clinic Summary\.pdf/ })));
+  await expect.element(page.getByRole("img", { name: "Page 1 of Clinic Summary.pdf" })).toBeVisible();
+  const readIt = page.getByRole("button", { name: "Read it to me" });
+  expect(readIt.query()).toBeNull();
+  const said: SpeechSynthesisUtterance[] = [];
+  vi.stubGlobal("speechSynthesis", { cancel: () => undefined, getVoices: () => [], speak: (utterance: SpeechSynthesisUtterance) => { said.push(utterance); } });
   await press("Bigger");
   await press("Next page");
   await expect.element(page.getByRole("img", { name: "Page 2 of Clinic Summary.pdf" })).toBeVisible();
@@ -514,18 +533,37 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await expect.element(smaller).toBeDisabled();
   await press("Previous page");
   await expect.poll(() => widths.slice(-5)).toEqual([1300, 1950, 1950, 1300, 1300]);
-  await expect.element(page.getByRole("button", { name: "Read it to me" })).toHaveAttribute("aria-pressed", "false");
-  await act(() => userEvent.click(page.getByRole("button", { name: "Read it to me" })));
+  const reading = page.getByText("Reading the summary of Clinic Summary.pdf out loud…");
+  const voice = (event: "start" | "end") => act(() => Promise.resolve(said.at(-1)?.dispatchEvent(new Event(event))));
+  await press("Read it to me");
+  expect(said.at(-1)?.text).toBe("From Clinic. Clinic Summary.pdf, 2 pages.");
+  await expect.element(readIt).toHaveAttribute("aria-pressed", "false");
+  expect(reading.query()).toBeNull();
+  await voice("start");
   await expect.element(page.getByRole("button", { name: "Stop reading" })).toHaveAttribute("aria-pressed", "true");
-  await act(() => userEvent.click(page.getByRole("button", { name: "Stop reading" })));
+  await expect.element(reading).toBeVisible();
+  await voice("end");
+  await expect.element(readIt).toHaveAttribute("aria-pressed", "false");
+  expect(reading.query()).toBeNull();
+  await press("Read it to me");
+  await voice("start");
+  await press("Stop reading");
+  await expect.element(readIt).toHaveAttribute("aria-pressed", "false");
 
-  await act(() => userEvent.click(page.getByRole("button", { name: "Share with family" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Send to Susan" })));
-  await expect.poll(() => enclave.requests.some((r) => r.path === "/api/product/enclave/documents" && r.method === "POST")).toBe(true);
+  await press("Share with family");
+  await expect.element(notYet).toBeVisible();
+  expect(sendTo.query()).toBeNull();
+  await press("Cancel");
 
+  const notDeleted = page.getByText("This document wasn’t deleted.");
+  removeRefused = true;
   await act(() => userEvent.click(page.getByRole("button", { name: "Delete" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Delete document" })));
+  await expect.element(notDeleted).toBeVisible();
+  removeRefused = false;
+  await press("Try again");
   await expect.element(page.getByText("Document deleted.")).toBeVisible();
+  expect(notDeleted.query()).toBeNull();
   await act(() => userEvent.click(undo));
   const clinicSummary = page.getByRole("button", { name: /Clinic Summary\.pdf/ });
   await expect.element(clinicSummary).toBeVisible();
@@ -598,6 +636,126 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   expect(photographed).toEqual([]);
   await act(() => userEvent.click(page.getByRole("button", { name: "Open Scan December 22, 2026 at 9.05 AM.pdf" })));
   await expect.element(page.getByRole("img", { name: "Page 1 of Scan December 22, 2026 at 9.05 AM.pdf" })).toHaveAttribute("src", "data:image/jpeg;base64,/9j/5Q==");
+});
+
+// spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Story: Save, share and remove the chosen file"
+it("Photos and Documents never claim an unreceived share, keep what she opened after a restart, and offer a call only to a photo's sender", async () => {
+  const lease = "7a1d88d0-0a4a-4cf8-91c2-51e2b7000002";
+  const letter = { id: "66666666-6666-4666-8666-666666666666", kind: "pdf" as const, name: "Clinic letter.pdf", savedAt: 30, pages: 1, from: "Clinic" };
+  const emailed = { id: "77777777-7777-4777-8777-777777777777", kind: "photo" as const, name: "Garden.jpg", savedAt: 20, pages: 0, from: "Joanne Smith" };
+  const shared = { id: "88888888-8888-4888-8888-888888888888", kind: "photo" as const, name: "Birthday.jpg", savedAt: 10, pages: 0, source: {
+    id: "88888888-8888-4888-8888-888888888888", kind: "Photo" as const, name: "Birthday.jpg", origin: "companion", account: "ann",
+    container: "share", sourceRef: "share-birthday", contentRef: "blob-birthday", group: "", savedAt: 10, pages: 0,
+  } };
+  const lake = { id: "mail-lake", kind: "Photo" as const, name: "Lake.jpg", origin: "google", account: "margaret@grace.test",
+    container: "message-lake", sourceRef: "part-lake", contentRef: "blob-lake", group: "", savedAt: 40, pages: 0 };
+  const savedLake = { id: "99999999-9999-4999-8999-999999999999", kind: "photo" as const, name: lake.name, savedAt: 40, pages: 0, source: lake, version: "1", from: "Ruth", subject: "The lake" };
+  let entries: (typeof letter | typeof emailed | typeof shared | typeof savedLake)[] = [letter, emailed, shared];
+  const unused = () => Promise.reject(new Error("unused"));
+  const enclave = fakeEnclave();
+  const circle = testCircleFixture();
+  const start = async () => {
+    const runtime = ManagedRuntime.make(application(undefined, undefined, {
+      native: true,
+      care: seededCareBoundary(enclave.client, {
+        videoCallingEnabled: true,
+        circle: {
+          ...circle,
+          knownIds: [...circle.knownIds, "ann"],
+          roles: { ...circle.roles, ann: "FamilyMember" },
+          statuses: { ...circle.statuses, ann: "ActiveMember" },
+          people: { ...circle.people, ann: { name: "Ann", photo: { tag: "NoPhoto" }, hasCompanion: true, canViewScreen: false, canControlScreen: false, callsHer: "" } },
+        },
+      }),
+      files: {
+        open: () => Promise.resolve({ lease }),
+        close: () => Promise.resolve(),
+        list: () => Promise.resolve({ entries }),
+        preview: ({ id, page: pageNo }) => Promise.resolve({ id, page: pageNo, image: "data:image/jpeg;base64,/9j/2Q==" }),
+        saveAttachments: () => {
+          entries = [savedLake, ...entries];
+          return Promise.resolve({ entries: [savedLake] });
+        },
+        remove: ({ id }) => {
+          entries = entries.filter((entry) => entry.id !== id);
+          return Promise.resolve();
+        },
+        forget: () => Promise.resolve(),
+        content: unused, restore: unused,
+      },
+    }));
+    const view = await mount(runtime);
+    await setTabletOnline(runtime, true);
+    await signInToGrace(runtime);
+    const visit = (destination: "Home" | "Photos" | "Documents") => act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
+      machine.send({ type: "visit", destination }, sentBy("Person")))));
+    return { runtime, view, visit };
+  };
+  const press = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
+  const letterRow = page.getByRole("button", { name: /Clinic letter\.pdf/ });
+  const unread = page.getByRole("region", { name: "Documents", exact: true }).getByRole("img", { name: "Unread" });
+
+  const first = await start();
+  await first.visit("Documents");
+  await expect.element(letterRow).toBeVisible();
+  await expect.element(unread).toBeInTheDocument();
+  await act(() => userEvent.click(letterRow));
+  await expect.element(page.getByRole("img", { name: "Page 1 of Clinic letter.pdf" })).toBeVisible();
+
+  // spec/app/files.md, "Sending a photo or a paper to family says Sent only once their phone has it"
+  const sent = await act(() => first.runtime.runPromise(Effect.flatMap(FileLibrary, (files) => Effect.flatMap(files.get(), (snapshot) =>
+    snapshot.kind === "ready"
+      ? files.run({ kind: "sendToFamily", id: letter.id, lease, generation: snapshot.model.generation, member: "primary" })
+      : Effect.die(new Error("The library is not open"))))));
+  expect(sent).toBe(false);
+  await expect.element(page.getByText("Couldn’t send to Susan.")).toBeVisible();
+  expect(page.getByText(/primary|Sent to/).query()).toBeNull();
+  expect(enclave.requests.filter((r) => r.method === "POST" && /\/(documents|companion\/media)$/u.test(r.path))).toEqual([]);
+
+  // spec/app/files.md, "Close and restart stop previews without inventing a storage result"
+  await first.visit("Home");
+  await first.visit("Documents");
+  await expect.element(letterRow).toBeVisible();
+  expect(unread.query()).toBeNull();
+
+  // spec/app/files.md, "A slideshow shows her photos newest first, one each tick, and a tap or a call stops it"
+  await first.visit("Home");
+  await first.visit("Photos");
+  await expect.element(page.getByRole("button", { name: "Garden.jpg" })).toBeVisible();
+  await press("Slideshow");
+  await press("Stop slideshow");
+
+  // spec/app/files.md, "A photo offers Video call only to the family member who sent it, while she can call them"
+  const family = await first.runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+  expect(["Joanne Smith", "Ann"].map((who) => careStep({ kind: "callFamily", who }, family).available)).toEqual([false, true]);
+  await press("Garden.jpg");
+  await expect.element(page.getByText("From Joanne Smith")).toBeVisible();
+  expect(page.getByRole("button", { name: /^Video call / }).query()).toBeNull();
+  await press("Next photo");
+  await expect.element(page.getByText("From Ann")).toBeVisible();
+  await press("Video call Ann");
+  await expect.element(page.getByText(/Calling Ann|Ringing Ann/)).toBeVisible();
+  await first.view.dispose();
+
+  const second = await start();
+  await second.visit("Documents");
+  await expect.element(letterRow).toBeVisible();
+  expect(unread.query()).toBeNull();
+
+  // spec/app/files.md, "Saving one attachment or all selected photos is one acknowledged local transaction"
+  const mailLibrary = await second.runtime.runPromise(Library);
+  const isSaved = () => second.runtime.runPromise(Effect.map(mailLibrary.get(), (files) => files.loaded && files.entries.some((file) => file.id === lake.id)));
+  await second.visit("Home");
+  expect(await act(() => second.runtime.runPromise(mailLibrary.save([lake], () => Effect.succeed({ mimeType: "image/jpeg", data: "/9j/2Q==" }), "save-choice", "1", { from: "Ruth", subject: "The lake" })))).toBe("FilesSaved");
+  expect(await isSaved()).toBe(true);
+  await second.visit("Photos");
+  await expect.element(page.getByRole("button", { name: "Lake.jpg" })).toBeVisible();
+  expect(await isSaved()).toBe(true);
+  await press("Lake.jpg");
+  await press("Delete");
+  await press("Delete photo");
+  await expect.element(page.getByText("Photo deleted.")).toBeVisible();
+  await expect.poll(isSaved).toBe(false);
 });
 
 // spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Story: Check delivery status"
@@ -757,7 +915,7 @@ async function expectShortcut(name: string) {
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: See video calling on Home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
 it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen control while exposing tablet parity settings", async () => {
   const enclave = fakeEnclave();
-  await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
+  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 2", exact: true })));
   await expect.element(page.getByRole("button", { name: /^Reminders\b/ })).toBeVisible();
@@ -780,6 +938,15 @@ it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen co
   expect(page.getByText("Can control my screen").query()).toBeNull();
   await expect.element(page.getByText("Invite someone to help")).toBeVisible();
   await expect.element(page.getByText("Spending limits")).toBeVisible();
+  const saveLimits = page.getByRole("button", { name: "Save spending limits" });
+  const servicesCap = () => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => Effect.map(care.snapshot(), (snap) => snap.services.serviceCapCents)));
+  for (const unreadable of ["abc", "", "0", "1,50", "75.50"]) {
+    await act(() => userEvent.fill(page.getByLabelText("Home services ($)"), unreadable));
+    await expect.element(saveLimits).toBeDisabled();
+  }
+  await act(() => userEvent.fill(page.getByLabelText("Home services ($)"), "1,500"));
+  await act(() => userEvent.click(saveLimits));
+  await expect.poll(servicesCap).toBe(150000);
   await expect.element(page.getByText("Activity log")).toBeVisible();
 
   await act(() => userEvent.type(page.getByLabelText("Name"), "Claire"));

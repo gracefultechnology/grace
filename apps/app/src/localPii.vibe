@@ -46,6 +46,7 @@ const ToggleResponse = Schema.Struct({
   data: Schema.optionalKey(Schema.Struct({
     enabled: Schema.optionalKey(Schema.Boolean),
     loaded: Schema.optionalKey(Schema.Boolean),
+    available: Schema.optionalKey(Schema.Boolean),
   })),
 })
 const KnownSecretResponse = Schema.Struct({
@@ -63,7 +64,7 @@ export service LocalPii {
   redactKnownSecrets(text: string): string!!
 }
 
-effect function requestAgentPii(agent: EmbeddedAgent, enabled: boolean): boolean!! {
+effect function requestAgentPii(agent: EmbeddedAgent, enabled: boolean): { succeeded: boolean; available: boolean }!! {
   const raw = timeout(
     runNativeCall(
       embeddedAgentRequestCall.instance,
@@ -72,12 +73,13 @@ effect function requestAgentPii(agent: EmbeddedAgent, enabled: boolean): boolean
     ),
     enabled ? WARM_TIMEOUT : UNLOAD_TIMEOUT,
   ) catch () => undefined
-  if (raw === undefined) return false
   const decoded = Schema.decodeUnknownOption(ToggleResponse)(raw)
-  return Option.isSome(decoded) &&
-    decoded.value.status >= 200 &&
-    decoded.value.status < 300 &&
-    (!enabled || decoded.value.data?.loaded === true)
+  if (Option.isNone(decoded)) return { succeeded: false, available: false }
+  const { status, data } = decoded.value
+  return {
+    succeeded: status >= 200 && status < 300 && (!enabled || data?.loaded === true),
+    available: data?.available === true,
+  }
 }
 
 effect function requestAgentKnownRedaction(agent: EmbeddedAgent, text: string): string!! {
@@ -104,7 +106,7 @@ effect function runWarm(agent: EmbeddedAgent | undefined, port: LocalPiiPort | u
     ? true
     : (timeout(tryPromise(() => port.warmPii()), WARM_TIMEOUT) catch () => null) !== null
   if (!portOk) return false
-  return agent === undefined ? true : try requestAgentPii(agent, true)
+  return agent === undefined ? true : (try requestAgentPii(agent, true)).succeeded
 }
 
 effect function runUnload(agent: EmbeddedAgent | undefined, port: LocalPiiPort | undefined): void!! {
@@ -161,6 +163,11 @@ export const localPii = (
     }
   }
 
+  effect function hasRecognizer(asked: EmbeddedAgent) {
+    const on = (try workspace.get()).preferences.session.localPiiRedaction
+    return (try requestAgentPii(asked, on)).available
+  }
+
   effect function syncEnabled(on: boolean) {
     const step = machine.send({ type: "setEnabled", on }, sentBy("PiiPerson")) catch () => undefined
     if (step !== undefined) {
@@ -184,10 +191,10 @@ export const localPii = (
       ) catch () => undefined
       Queue.offerUnsafe(queue, initial)
     })
-    try fork.scoped Stream.runForEach(statuses, effect (raw) => {
-      const parsed = Schema.decodeUnknownEffect(AgentStatus)(raw) catch () => undefined
-      try syncAvailability(parsed?.state === "running")
-    })
+    const running = Stream.changes(Stream.map(statuses, (raw) =>
+      Option.match(Schema.decodeUnknownOption(AgentStatus)(raw), { onNone: () => false, onSome: ({ state }) => state === "running" })))
+    const recognizing = Stream.switchMap(running, (up) => Stream.fromEffect(up ? hasRecognizer(agent) : Effect.succeed(false)))
+    try fork.scoped Stream.runForEach(recognizing, syncAvailability)
   } else {
     try publish()
   }

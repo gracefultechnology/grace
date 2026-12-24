@@ -1,15 +1,16 @@
 // spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/files.md, "Delete takes the photo or paper away at once, with Undo, and does not delete its source email"; spec/app/files.md, "Email it to someone else opens a draft without sending it"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "She can narrow the list on screen by who sent it, when it was saved and what it is"; spec/app/files.md, "A file that cannot be added says why in one plain line"; spec/app/files.md, "A scan is one paper made of the pages she photographed, in order"
-import { personOf, statusOf } from "@repo/shared";
+import { personOf } from "@repo/shared";
 import { AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, FilePhotoViewer, FilesApp, type FilesPhotoGroup, Input, Menu, MenuOption, PageHeading, PageText, Panel, PdfViewer, RetryNotice, SizeButtons, type SizeControl, SizeFrame } from "@repo/ui";
 import { Effect } from "effect";
 import { Camera, ChevronDown, ChevronRight, FileText, Folder, Image as ImageIcon, MessageCircle, Play, Receipt, Search, Share2, Square, Upload, Video, Volume2 } from "lucide-react";
 import { type ComponentProps, useMemo, useState, useTransition } from "react";
-import { answersNeed, anyFile, biggerSize, type DateChoice, enabled, type Event, familyMark, fileAt, type FileDays, type Files as Library, highlightedFile, isPaged, isRefusal, largestSize, narrowedTo, photos as libraryPhotos, refusalLine, type SavedFile, savesScan, scanOpen, shareLine, shortList, smallerSize, takesPage, wholeSize } from "../gen/app__files.ts";
+import { answersNeed, anyFile, biggerSize, type DateChoice, enabled, type Event, familyMark, fileAt, type FileDays, type Files as Library, highlightedFile, isPaged, isRefusal, largestSize, narrowedTo, offersVideoCall, photos as libraryPhotos, refusalLine, type SavedFile, savesScan, scanOpen, shareLine, shortList, smallerSize, takesPage, wholeSize } from "../gen/app__files.ts";
 import type { Setup } from "../gen/app__setup.ts";
-import { primaryHelperNameOf, resolveCircleMemberId } from "./carePlatform.vibe";
+import { primaryHelperNameOf } from "./carePlatform.vibe";
 import { WindowNotice } from "./Notices.tsx";
 import { canImport, fileDays, FileLibrary, type FileSnapshot, senderOf } from "./fileLibrary.vibe";
 import { filesAccount, type Origin } from "./files.vibe";
+import { canSpeakFiles } from "./filesPlugin.ts";
 import { selectOnline, useCarePlatform, useCarePlatformActions, useFileLibrarySnapshot, useRuntime, useSetupSelector, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
 
 const month = new Intl.DateTimeFormat(undefined, { month: "long" });
@@ -65,12 +66,14 @@ function photoGroups(
   return result;
 }
 
-function shareStatusText(model: Library): string | undefined {
+const memberName = (circle: CareCircle, id: string) => personOf(circle, id).name.trim() || "your family";
+
+function shareStatusText(model: Library, circle: CareCircle): string | undefined {
   const line = shareLine(model);
   switch (line.tag) {
-    case "SendingTo": return `Sending to ${line.member}…`;
-    case "SentTo": return `Sent to ${line.member}.`;
-    case "CouldNotSendTo": return `Couldn’t send to ${line.member}.`;
+    case "SendingTo": return `Sending to ${memberName(circle, line.member)}…`;
+    case "SentTo": return `Sent to ${memberName(circle, line.member)}.`;
+    case "CouldNotSendTo": return `Couldn’t send to ${memberName(circle, line.member)}.`;
     case "NoShareLine": return undefined;
     default: {
       const _exhaustive: never = line;
@@ -97,65 +100,37 @@ const emptyDocuments: { id: string; name: string; detail: string; unread: boolea
 
 type Covered = Pick<ComponentProps<"div">, "inert" | "aria-hidden">;
 type ReadySnapshot = Extract<FileSnapshot, { kind: "ready" }>;
+type CareCircle = ReturnType<typeof useCarePlatform>["circle"];
 type RunCommand = (command: Parameters<FileLibrary.Shape["run"]>[0]) => void;
 
 function FamilyShareDialog({
   open,
   onOpenChange,
   itemName,
-  online,
-  recipients,
-  onSendToMember,
   onEmail,
 }: {
   open: boolean;
   onOpenChange: (next: boolean) => void;
   itemName: string;
-  online: boolean;
-  recipients: readonly { readonly id: string; readonly name: string }[];
-  onSendToMember: (memberId: string, memberName: string) => void;
   onEmail?: () => void;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="gap-4">
         <DialogTitle>Share {itemName}</DialogTitle>
-        {!online ? (
-          <PageText tone="secondary">Sharing with family needs the internet.</PageText>
-        ) : recipients.length === 0 ? (
-          <PageText tone="secondary">No family members are connected yet.</PageText>
-        ) : (
-          <PageText tone="secondary">Choose who you want to share this with.</PageText>
-        )}
-        <div className="flex flex-col gap-3">
-          {recipients.map((member, index) => (
-            <Button
-              key={member.id}
-              variant={index === 0 ? "prominent" : "tinted"}
-              size="pill"
-              disabled={!online}
-              onClick={() => {
-                onOpenChange(false);
-                onSendToMember(member.id, member.name);
-              }}
-            >
-              <Share2 size={20} aria-hidden />
-              Send to {member.name}
-            </Button>
-          ))}
-          {onEmail ? (
-            <Button
-              variant="tinted"
-              size="pill"
-              onClick={() => {
-                onOpenChange(false);
-                onEmail();
-              }}
-            >
-              Email it to someone else
-            </Button>
-          ) : null}
-        </div>
+        <PageText tone="secondary">Grace can’t send photos or papers to a family phone yet.</PageText>
+        {onEmail ? (
+          <Button
+            variant="tinted"
+            size="pill"
+            onClick={() => {
+              onOpenChange(false);
+              onEmail();
+            }}
+          >
+            Email it to someone else
+          </Button>
+        ) : null}
         <DialogActions>
           <Button variant="plain" size="pill" onClick={() => onOpenChange(false)}>Cancel</Button>
         </DialogActions>
@@ -164,37 +139,24 @@ function FamilyShareDialog({
   );
 }
 
-function activeFamilyRecipients(circle: ReturnType<typeof useCarePlatform>["circle"]) {
-  return circle.knownIds
-    .filter((id) => id !== "senior" && statusOf(circle, id) === "ActiveMember")
-    .map((id) => ({ id, name: personOf(circle, id).name || id }))
-    .filter((m) => m.name !== "");
-}
-
 function FileItemDialogs({
   fileKind,
   itemName,
-  online,
-  recipients,
   shareOpen,
   onShareOpenChange,
   confirmDeleteOpen,
   onConfirmDeleteOpenChange,
   onEmail,
   onDelete,
-  onSend,
 }: {
   fileKind: "photo" | "document";
   itemName: string;
-  online: boolean;
-  recipients: readonly { readonly id: string; readonly name: string }[];
   shareOpen: boolean;
   onShareOpenChange: (open: boolean) => void;
   confirmDeleteOpen: boolean;
   onConfirmDeleteOpenChange: (open: boolean) => void;
   onEmail?: () => void;
   onDelete?: () => void;
-  onSend: (memberId: string, memberName: string) => void;
 }) {
   return (
     <>
@@ -202,10 +164,7 @@ function FileItemDialogs({
         open={shareOpen}
         onOpenChange={onShareOpenChange}
         itemName={itemName}
-        online={online}
-        recipients={recipients}
         onEmail={onEmail}
-        onSendToMember={onSend}
       />
       <Dialog open={confirmDeleteOpen} onOpenChange={onConfirmDeleteOpenChange}>
         <DialogContent className="gap-4">
@@ -253,7 +212,6 @@ type SelectedItemProps = {
   run: RunCommand;
   onBack: () => void;
   onRetry: () => void;
-  onToast: (toast: { message: string } | null) => void;
 };
 
 function useSelectedFileDialogs(
@@ -262,15 +220,16 @@ function useSelectedFileDialogs(
   selected: SavedFile,
   waiting: boolean,
   run: RunCommand,
-  onToast: (toast: { message: string } | null) => void,
 ) {
   const care = useCarePlatform();
   const online = useWorkspaceSelector(selectOnline);
   const [shareOpen, setShareOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleteAsked, setDeleteAsked] = useState(false);
   const target = { id: selected.id, lease: readySnapshot.lease, generation: readySnapshot.model.generation };
   const deleteAction = waiting ? undefined : offered(readySnapshot.model, { type: "deleteFile", ...target }, () => {
     setConfirmDeleteOpen(false);
+    setDeleteAsked(true);
     run({ kind: "deletePhoto", ...target });
   });
   return {
@@ -278,22 +237,17 @@ function useSelectedFileDialogs(
     online,
     target,
     deleteAction,
+    deleteFailed: deleteAsked && readySnapshot.model.feedback === "WriteFailed",
     openShare: () => setShareOpen(true),
     openDelete: () => setConfirmDeleteOpen(true),
     props: {
       fileKind,
       itemName: selected.name,
-      online,
-      recipients: activeFamilyRecipients(care.circle),
       shareOpen,
       onShareOpenChange: setShareOpen,
       confirmDeleteOpen,
       onConfirmDeleteOpenChange: setConfirmDeleteOpen,
       onDelete: deleteAction,
-      onSend: (memberId: string, memberName: string) => {
-        onToast({ message: `Sending ${selected.name} to ${memberName}…` });
-        run({ kind: "sendToFamily", ...target, member: memberId, name: selected.name, fileKind });
-      },
     },
   };
 }
@@ -309,11 +263,10 @@ function SelectedPhotoView({
   run,
   onBack,
   onRetry,
-  onToast,
 }: SelectedItemProps & { unshared: string | undefined }) {
   const { send } = useWorkspaceActions();
   const careActions = useCarePlatformActions();
-  const dialogs = useSelectedFileDialogs("photo", readySnapshot, selected, waiting, run, onToast);
+  const dialogs = useSelectedFileDialogs("photo", readySnapshot, selected, waiting, run);
 
   const { model } = readySnapshot;
   const origin = readySnapshot.origins[selected.id];
@@ -329,15 +282,13 @@ function SelectedPhotoView({
     );
   }
   const idle = (event: Event, act: () => void) => (waiting ? undefined : offered(model, event, act));
-  const canShareFamily = !waiting && enabled(model, { type: "sendToFamily", ...dialogs.target, member: "primary" }, "FileUser");
   const emailShare = idle({ type: "sharePhoto", ...dialogs.target }, () => run({ kind: "sharePhoto", ...dialogs.target }));
-  const share = canShareFamily || emailShare !== undefined ? dialogs.openShare : undefined;
+  const share = emailShare ? dialogs.openShare : undefined;
   const previous = idle({ type: "movePhoto", direction: -1 }, () => run({ kind: "photo", direction: -1 }));
   const next = idle({ type: "movePhoto", direction: 1 }, () => run({ kind: "photo", direction: 1 }));
-  const deleteFailed = model.feedback === "WriteFailed";
-  const sender = origin?.from ?? (selected.origin === "companion" ? selected.account : undefined);
-  const resolvedSenderId = sender ? resolveCircleMemberId(dialogs.care.circle, sender) : undefined;
-  const shareText = shareStatusText(model);
+  const { circle, remote } = dialogs.care;
+  const sender = origin?.from ?? (selected.origin === "companion" ? memberName(circle, selected.account) : undefined);
+  const shareText = shareStatusText(model, circle);
 
   return (
     <>
@@ -368,18 +319,18 @@ function SelectedPhotoView({
               {model.slideshow ? <Square size={20} aria-hidden /> : <Play size={20} aria-hidden />}
               {model.slideshow ? "Stop slideshow" : "Slideshow"}
             </Button>
-            {dialogs.care.remote.videoCallingEnabled && sender && resolvedSenderId ? (
+            {remote.videoCallingEnabled && offersVideoCall(model, remote.callable) ? (
               <Button
                 variant="plain"
                 size="compact"
                 disabled={!dialogs.online}
                 onClick={() => {
-                  void careActions.run((service) => service.placeCall(resolvedSenderId));
+                  void careActions.run((service) => service.placeCall(selected.account));
                   void send({ type: "visit", destination: "VideoCalling" });
                 }}
               >
                 <Video size={20} aria-hidden />
-                Video call {sender}
+                Video call {memberName(circle, selected.account)}
               </Button>
             ) : null}
           </>
@@ -396,8 +347,8 @@ function SelectedPhotoView({
             </div>
           ) : undefined
         }
-        deleteError={deleteFailed ? "This photo wasn’t deleted." : unshared === selected.id ? "This photo couldn’t be shared." : undefined}
-        onRetryDelete={deleteFailed ? dialogs.deleteAction : share}
+        deleteError={dialogs.deleteFailed ? "This photo wasn’t deleted." : unshared === selected.id ? "This photo couldn’t be shared." : undefined}
+        onRetryDelete={dialogs.deleteFailed ? dialogs.deleteAction : share}
       />
       <FileItemDialogs {...dialogs.props} onEmail={emailShare} />
     </>
@@ -405,13 +356,13 @@ function SelectedPhotoView({
 }
 
 function SelectedDocumentView(props: SelectedItemProps) {
-  const { cover, readySnapshot, selected, standaloneTitle, waiting, previewStatus, run, onBack, onRetry, onToast } = props;
+  const { cover, readySnapshot, selected, standaloneTitle, waiting, previewStatus, run, onBack, onRetry } = props;
   const { send } = useWorkspaceActions();
-  const dialogs = useSelectedFileDialogs("document", readySnapshot, selected, waiting, run, onToast);
+  const dialogs = useSelectedFileDialogs("document", readySnapshot, selected, waiting, run);
   const { model } = readySnapshot;
   const origin = readySnapshot.origins[selected.id];
   const readingDoc = readySnapshot.readingId === selected.id;
-  const shareText = shareStatusText(model);
+  const shareText = shareStatusText(model, dialogs.care.circle);
   const summaryText = `${origin?.from ? `From ${origin.from}. ` : ""}${selected.name}, ${selected.pages} page${selected.pages === 1 ? "" : "s"}.`;
 
   return (
@@ -432,21 +383,24 @@ function SelectedDocumentView(props: SelectedItemProps) {
         sized={sizedBy(readySnapshot, run)}
         intro={
           <div className="flex w-full flex-col items-center gap-4">
+            {dialogs.deleteFailed && <RetryNotice className="w-full" onRetry={dialogs.deleteAction}>This document wasn’t deleted.</RetryNotice>}
             <Panel className="flex w-full flex-col gap-3">
               <PageHeading level="section">Summary</PageHeading>
               <PageText>{summaryText}</PageText>
-              {readingDoc ? <PageText role="status" tone="secondary">Reading {selected.name} out loud…</PageText> : null}
+              {readingDoc ? <PageText role="status" tone="secondary">Reading the summary of {selected.name} out loud…</PageText> : null}
               {shareText ? <PageText role="status" tone="secondary">{shareText}</PageText> : null}
               <div className="flex flex-wrap gap-3">
-                <Button
-                  variant="tinted"
-                  size="pill"
-                  aria-pressed={readingDoc}
-                  onClick={() => run(readingDoc ? { kind: "stopReading" } : { kind: "readAloud", id: selected.id, text: summaryText })}
-                >
-                  <Volume2 size={20} aria-hidden />
-                  {readingDoc ? "Stop reading" : "Read it to me"}
-                </Button>
+                {canSpeakFiles() && (
+                  <Button
+                    variant="tinted"
+                    size="pill"
+                    aria-pressed={readingDoc}
+                    onClick={() => run(readingDoc ? { kind: "stopReading" } : { kind: "readAloud", id: selected.id, text: summaryText })}
+                  >
+                    <Volume2 size={20} aria-hidden />
+                    {readingDoc ? "Stop reading" : "Read it to me"}
+                  </Button>
+                )}
                 <Button
                   variant="prominent"
                   size="pill"
@@ -621,7 +575,6 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
   const [narrowed, setNarrowed] = useState(everything);
   const [failed, setFailed] = useState(false);
   const [unshared, setUnshared] = useState<string>();
-  const [toastState, setToastState] = useState<{ message: string } | null>(null);
   const [pending, startTransition] = useTransition();
   const snapshot = useFileLibrarySnapshot();
   const helperName = primaryHelperNameOf(care.circle);
@@ -672,16 +625,9 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
   const run: RunCommand = (command) => startTransition(async () => {
     setFailed(false);
     setUnshared(undefined);
-    if (command.kind !== "sendToFamily") setToastState(null);
     const accepted = await runtime.runPromise(Effect.flatMap(FileLibrary, (files) => files.run(command)));
-    if (accepted) {
-      if (command.kind === "sendToFamily") {
-        setToastState({ message: `Sent ${command.name ?? "file"} to family.` });
-      }
-      return;
-    }
-    if (command.kind === "sharePhoto" || command.kind === "sendToFamily") {
-      setToastState(null);
+    if (accepted) return;
+    if (command.kind === "sharePhoto") {
       setUnshared(command.id);
     } else if (command.kind !== "forgetDeleted" && command.kind !== "undoDelete") {
       setFailed(true);
@@ -735,7 +681,6 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
           run={run}
           onBack={back}
           onRetry={retry}
-          onToast={setToastState}
         />
       );
     }
@@ -750,7 +695,6 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
         run={run}
         onBack={back}
         onRetry={retry}
-        onToast={setToastState}
       />
     );
   }
@@ -765,11 +709,11 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
   const pick = importing ? () => run({ kind: "pick", file: currentTab === "Photos" ? "photo" : "pdf" }) : undefined;
   const capture = importing && currentTab === "Photos" ? () => run({ kind: "capture" }) : undefined;
   const scan = importing && readySnapshot.scanner && currentTab === "Documents" ? () => run({ kind: "scanPage" }) : undefined;
-  const canStartSlideshow = currentTab === "Photos" && !waiting && enabled(model, { type: "startSlideshow" }, "FileUser");
+  const canStartSlideshow = currentTab === "Photos" && !waiting && enabled({ ...model, tab: currentTab }, { type: "startSlideshow" }, "FileUser");
   const tab = (next: "Photos" | "Documents") => idle({ type: "openFiles", owner: readySnapshot.lease, tab: next }, () => run({ kind: "tab", tab: next }));
   const undo = idle({ type: "undoDelete" }, () => run({ kind: "undoDelete" }));
   const undoOpen = model.feedback === "FileDeleted" || model.feedback === "UndoFailed";
-  const statusNote = toastState?.message ?? shareStatusText(model) ?? savedNote(model, standaloneTitle, failed);
+  const statusNote = shareStatusText(model, care.circle) ?? savedNote(model, standaloneTitle, failed);
   const browse = (model.loaded || model.pending === "ReadingCatalog") && (
     <FilesBrowseActions
       currentTab={currentTab}
@@ -835,7 +779,6 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
           onClose={() => {
             if (undoOpen) run({ kind: "forgetDeleted" });
             else if (isRefusal(model.feedback)) run({ kind: "dismissRefusal" });
-            else setToastState(null);
           }}
         >
           {statusNote}

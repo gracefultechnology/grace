@@ -68,11 +68,11 @@ async function resolveKnownSecretRedactorService(runtime: LocalPiiRuntime | unde
   return undefined
 }
 
-export async function applyLocalPiiSetting(runtime: LocalPiiRuntime | undefined, enabled: boolean): Promise<{ readonly enabled: boolean; readonly loaded: boolean }> {
+export async function applyLocalPiiSetting(runtime: LocalPiiRuntime | undefined, enabled: boolean): Promise<{ readonly enabled: boolean; readonly loaded: boolean; readonly available: boolean }> {
   runtime?.setSetting?.(LOCAL_PII_ENABLED_SETTING, enabled ? "true" : "false")
   const service = await resolveLocalPiiService(runtime)
   if (service === undefined) {
-    return { enabled, loaded: false }
+    return { enabled, loaded: false, available: false }
   }
   try {
     if (typeof service.setEnabled === "function") {
@@ -84,17 +84,17 @@ export async function applyLocalPiiSetting(runtime: LocalPiiRuntime | undefined,
     } else if (!enabled && typeof service.unloadPii === "function") {
       await service.unloadPii()
     } else {
-      return { enabled, loaded: false }
+      return { enabled, loaded: false, available: true }
     }
   } catch {
-    return { enabled, loaded: false }
+    return { enabled, loaded: false, available: true }
   }
   const confirmed = typeof service.isLoaded === "function"
     ? Boolean(service.isLoaded())
     : typeof service.isEnabled === "function"
       ? Boolean(service.isEnabled())
       : enabled
-  return { enabled, loaded: enabled && confirmed }
+  return { enabled, loaded: enabled && confirmed, available: true }
 }
 
 export async function applyKnownSecretRedaction(

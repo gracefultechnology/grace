@@ -177,6 +177,8 @@ A metadata search is distinct from opening a body or attachment. Search text may
 be empty to show the inbox. An attachment read retains its parent message. An
 error preserves the previous view and can be retried explicitly. Returning to
 the inbox is a local navigation action and does not read the provider again.
+While the inbox shows no search, it is listed again when the internet comes
+back and every five minutes, so new mail appears by itself.
 
 Discovered by the proof: a pending content read retains the validated selection
 that started it. Without that fact, a successful result could open an empty
@@ -457,7 +459,9 @@ it is pending, and stays available until the toast closes (ten seconds in
 `prototype/index.html:1826`), the next listing refresh, or another
 change to that message, whichever comes first. The host reports the toast
 closing, by its timer or the person's dismissal, through `closeUndoToast`,
-which withdraws that Undo and nothing else.
+which withdraws that Undo and nothing else. Only the newest move to Trash
+keeps its Undo: when another email reaches Trash, in this mailbox or another
+of hers, the host closes the earlier toast.
 
 Successful moves and purges cannot leave a stale Reply, Forward, attachment,
 link or bill-source action. The affected selection and any content read are invalidated
@@ -861,7 +865,8 @@ send that email again instead of waiting on one that never left.
 Timeout, disconnect or crash leaves SendUnknown. Reconciliation must inspect the
 same operation and produce actual provider evidence; it cannot treat a missing
 confirmation as proof of failure. A failed draft requires edit/review/approval
-again. The operation identifier is fresh across persisted sends; `issuedSends` retains
+again. Pressing Send again on a failed email makes a new revision with the same
+words and approves that one. The operation identifier is fresh across persisted sends; `issuedSends` retains
 used identifiers even after a draft is discarded. `operationId` identifies the
 current attempt. A provider-confirmed Sent/SendFailed result remains visible
 when saving its evidence fails; `sendResultSaved == false` then reports a local

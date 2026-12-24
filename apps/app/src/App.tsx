@@ -21,7 +21,7 @@ import { canChangeLifecycle, enabled, privateSurfaceActive, type Event as Worksp
 import { Browser } from "./Browser.tsx";
 import { Calendar } from "./Calendar.tsx";
 import { useFamilyCalendar } from "./useFamilyCalendar.tsx";
-import { appointmentWeekday, hostedAppointmentDate, hostedAppointmentDisplay } from "./calendarDisplay.ts";
+import { appointmentWeekday, type HostedAppointment, hostedAppointmentDate, hostedAppointmentDisplay, nextHostedAppointment } from "./calendarDisplay.ts";
 import { dayOf, horizon, relative, timeLabel } from "./calendar.vibe";
 import { remindersOn } from "./care/reminders.ts";
 import { builtInStationStreams } from "./care/stations.ts";
@@ -139,9 +139,7 @@ const railClock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: 
 const railDate = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" });
 const sleepDate = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" });
 
-const managedNext = (cards: HomeCards | undefined, now: Date) => {
-  const next = cards?.events?.[0];
-  if (!next) return undefined;
+const managedNext = (next: HostedAppointment, now: Date) => {
   const at = hostedAppointmentDate(next).getTime();
   return `${relative(dayOf(at), dayOf(now.getTime()))}: ${next.title || "Untitled appointment"}, ${next.isAllDay ? "All day" : timeLabel(at)}`;
 };
@@ -892,7 +890,8 @@ function CalendarSurface({ covered, tabletOnly }: { covered: boolean; tabletOnly
 function SettingsSurface({ covered }: { covered: boolean }) {
   const owner = useSetupSelector(selectOwner);
   const cards = useHomeCards();
-  return <Settings {...under(covered)} hostedAppointment={owner === "Hosted" ? cards?.events?.[0] : undefined} />;
+  const now = useMinute();
+  return <Settings {...under(covered)} hostedAppointment={owner === "Hosted" ? nextHostedAppointment(cards, now) : undefined} />;
 }
 
 function ManagedSurface({ surface, covered }: { surface: "Email" | "Calendar"; covered: boolean }) {
@@ -1207,8 +1206,8 @@ function SleepOverlay() {
   const due = remindersOn(care.reminders, today, today).find((r) => r.outcome === "Reminded" || r.outcome === "Snoozed" || r.outcome === "Missed");
   if (due) return renderSleep(`${due.title} · not done yet`);
   const shared = family.find((event) => event.at >= at && event.at < at + horizon);
-  const google = !ours && cards?.events?.[0];
-  const hosted = google ? { at: hostedAppointmentDate(google).getTime(), text: managedNext(cards, now) } : undefined;
+  const google = !ours && nextHostedAppointment(cards, now);
+  const hosted = google ? { at: hostedAppointmentDate(google).getTime(), text: managedNext(google, now) } : undefined;
   const external = shared && (!hosted || shared.at < hosted.at)
     ? { at: shared.at, text: `${relative(dayOf(shared.at), today)}: ${shared.title}, ${timeLabel(shared.at)}` } : hosted;
   if (!accounts) return renderSleep(external?.text);

@@ -35,6 +35,9 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -43,7 +46,8 @@ import javax.crypto.SecretKey;
 final class GracePasswordRecovery implements Application.ActivityLifecycleCallbacks {
  private static final String CONFIRM_KEY_ALIAS = "technology.graceful.grace.password.recovery-confirm.v1";
  private final ComponentActivity activity;
- private final GraceAccount signIn;
+ private final BiConsumer<GracePasswordRecovery, Operation> authorize;
+ private final Runnable cancelAuthorization;
  private AlertDialog active;
  private volatile Operation operation;
  private volatile boolean destroyed;
@@ -66,12 +70,15 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
   final PasswordBackupApproval.Purpose purpose;
   volatile CompletableFuture<?> pending;
   volatile boolean awaitingApproval = true;
+  final AtomicReference<byte[]> recoveryKey = new AtomicReference<>();
   Operation(PasswordBackupApproval.Purpose purpose) { this.purpose = purpose; }
+  void forgetKey() { forget(recoveryKey.getAndSet(null)); }
  }
 
- GracePasswordRecovery(ComponentActivity activity, GraceAccount signIn) {
+ GracePasswordRecovery(ComponentActivity activity, BiConsumer<GracePasswordRecovery, Operation> authorize, Runnable cancelAuthorization) {
   this.activity = activity;
-  this.signIn = signIn;
+  this.authorize = authorize;
+  this.cancelAuthorization = cancelAuthorization;
   activity.getApplication().registerActivityLifecycleCallbacks(this);
  }
 
@@ -98,11 +105,28 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
   }
  }
 
- private void begin(PasswordBackupApproval.Purpose purpose) {
+ // spec/app/setup.md, "A grant can be used once for the current request"
+ void begin(PasswordBackupApproval.Purpose purpose) {
   Operation started = new Operation(purpose);
   operation = started;
-  signIn.authorizePasswordBackup(this, started);
+  Consumer<byte[]> withKey = key -> {
+   if (key == null || !isCurrent(started)) { forget(key); failed(started, null); return; }
+   started.recoveryKey.set(key);
+   if (isCurrent(started)) authorize.accept(this, started);
+   else started.forgetKey();
+  };
+  try {
+   switch (purpose) {
+    case SAVE -> showNewRecoveryKey(withKey);
+    case READ -> askForRecoveryKey(withKey);
+    default -> authorize.accept(this, started);
+   }
+  } catch (Exception unavailable) {
+   failed(started, "Grace could not show the recovery key. Try again.");
+  }
  }
+
+ private static void forget(byte[] key) { if (key != null) Arrays.fill(key, (byte) 0); }
 
  Operation pending() { return operation; }
 
@@ -114,7 +138,7 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
    if (!isCurrent(expected) || !approval.current()) throw new IllegalStateException("Password backup approval expired");
   };
   PasswordBackupApproval.Purpose purpose = expected.purpose;
-  byte[] recoveryKey = null;
+  byte[] key = expected.recoveryKey.getAndSet(null);
   try {
    account.run();
    if ((purpose == PasswordBackupApproval.Purpose.READ || purpose == PasswordBackupApproval.Purpose.DELETE) && !approval.present()) {
@@ -127,13 +151,7 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
     failed(expected, removed.status() == 204 ? "Cloud backup removed. Your passwords are still on this tablet." : cloudMessage(removed.status()));
     return;
    }
-   recoveryKey = switch (purpose) {
-    case SAVE -> showNewRecoveryKey(expected, approval.present());
-    case READ -> askForRecoveryKey(expected);
-    default -> null;
-   };
-   if (recoveryKey == null && purpose != PasswordBackupApproval.Purpose.VERIFY) { failed(expected, null); return; }
-   final byte[] key = recoveryKey;
+   if (key == null && purpose != PasswordBackupApproval.Purpose.VERIFY) { failed(expected, null); return; }
    Long visit = confirmDevice(expected);
    if (visit == null) { failed(expected, null); return; }
    account.run();
@@ -193,7 +211,7 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
   } catch (Exception unavailable) {
    failed(expected, "Grace could not finish. Check your account and connection, then try again.");
   } finally {
-   if (recoveryKey != null) Arrays.fill(recoveryKey, (byte) 0);
+   forget(key);
   }
  }
 
@@ -205,70 +223,53 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
   return "Grace could not finish. Check your connection and try again.";
  }
 
- private byte[] showNewRecoveryKey(Operation expected, boolean replacesBackup) throws Exception {
+ private void showNewRecoveryKey(Consumer<byte[]> answer) throws Exception {
   byte[] key = PasswordVaultStore.newBackupRecoveryKey();
-  boolean confirmed = false;
-  try {
-   CompletableFuture<Boolean> answer = new CompletableFuture<>();
-   activity.runOnUiThread(() -> {
-    if (!isCurrent(expected) || activity.isFinishing() || activity.isDestroyed()) { answer.complete(false); return; }
-    TextView recovery = new TextView(activity);
-    recovery.setSaveEnabled(false);
-    recovery.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-    recovery.setTextSize(24);
-    recovery.setTypeface(android.graphics.Typeface.MONOSPACE);
-    int margin = (int) (24 * activity.getResources().getDisplayMetrics().density);
-    recovery.setPadding(margin, margin, margin, margin);
-    recovery.setText(Base64.getUrlEncoder().withoutPadding().encodeToString(key).replaceAll("(.{5})(?!$)", "$1 "));
-    String message = replacesBackup
-     ? "This will replace your previous cloud backup. Write down the new key first. You will need it to restore your passwords."
-     : "Write down this key. You will need it to restore your passwords on another tablet.";
-    try {
-     show(new AlertDialog.Builder(activity).setTitle("Your recovery key").setMessage(message).setView(recovery)
-       .setPositiveButton("I wrote it down", (dialog, which) -> answer.complete(true))
-       .setNegativeButton("Cancel", null),
-      () -> { recovery.setText(""); answer.complete(false); });
-    } catch (RuntimeException unavailable) {
-     recovery.setText("");
-     answer.complete(false);
-    }
+  AtomicReference<byte[]> written = new AtomicReference<>(key);
+  TextView recovery = new TextView(activity);
+  recovery.setSaveEnabled(false);
+  recovery.setKeepScreenOn(true);
+  recovery.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+  recovery.setTextSize(24);
+  recovery.setTypeface(android.graphics.Typeface.MONOSPACE);
+  int margin = (int) (24 * activity.getResources().getDisplayMetrics().density);
+  recovery.setPadding(margin, margin, margin, margin);
+  recovery.setText(Base64.getUrlEncoder().withoutPadding().encodeToString(key).replaceAll("(.{5})(?!$)", "$1 "));
+  show(new AlertDialog.Builder(activity).setTitle("Your recovery key")
+    .setMessage("Write down this key. You will need it to restore your passwords on another tablet. If you already have a cloud backup, this replaces it.")
+    .setView(recovery)
+    .setPositiveButton("I wrote it down", (dialog, which) -> answer.accept(written.getAndSet(null)))
+    .setNegativeButton("Cancel", null),
+   () -> {
+    recovery.setText("");
+    byte[] unused = written.getAndSet(null);
+    if (unused != null) { forget(unused); answer.accept(null); }
    });
-   confirmed = await(expected, answer);
-   return confirmed ? key : null;
-  } finally {
-   if (!confirmed) Arrays.fill(key, (byte) 0);
-  }
  }
 
- private byte[] askForRecoveryKey(Operation expected) throws Exception {
-  CompletableFuture<byte[]> answer = new CompletableFuture<>();
-  activity.runOnUiThread(() -> {
-   if (!isCurrent(expected) || activity.isFinishing() || activity.isDestroyed()) { answer.complete(null); return; }
-   EditText recovery = new EditText(activity);
-   recovery.setSaveEnabled(false);
-   recovery.setLongClickable(false);
-   recovery.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
-   recovery.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-   recovery.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-   recovery.setTextSize(22);
-   recovery.setFilters(new InputFilter[]{new InputFilter.LengthFilter(100)});
-   recovery.setHint("Recovery key");
-   try {
-    AlertDialog prompt = show(new AlertDialog.Builder(activity).setTitle("Enter your recovery key").setView(recovery)
-     .setPositiveButton("Continue", null).setNegativeButton("Cancel", null),
-     () -> { recovery.setText(""); answer.complete(null); });
-    prompt.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
-     byte[] key = parseRecoveryKey(recovery.getText().toString());
-     if (key == null) { recovery.setError("Enter the full key as written down."); return; }
-     if (!answer.complete(key)) Arrays.fill(key, (byte) 0);
-     prompt.dismiss();
-    });
-   } catch (RuntimeException unavailable) {
-    recovery.setText("");
-    answer.complete(null);
-   }
+ private void askForRecoveryKey(Consumer<byte[]> answer) {
+  EditText recovery = new EditText(activity);
+  recovery.setSaveEnabled(false);
+  recovery.setKeepScreenOn(true);
+  recovery.setLongClickable(false);
+  recovery.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+  recovery.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+  recovery.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+  recovery.setTextSize(22);
+  recovery.setFilters(new InputFilter[]{new InputFilter.LengthFilter(100)});
+  recovery.setHint("Recovery key");
+  boolean[] entered = {false};
+  AlertDialog prompt = show(new AlertDialog.Builder(activity).setTitle("Enter your recovery key").setView(recovery)
+    .setPositiveButton("Continue", null).setNegativeButton("Cancel", null),
+   () -> { recovery.setText(""); if (!entered[0]) answer.accept(null); });
+  prompt.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+   if (entered[0]) return;
+   byte[] key = parseRecoveryKey(recovery.getText().toString());
+   if (key == null) { recovery.setError("Enter the full key as written down."); return; }
+   entered[0] = true;
+   prompt.dismiss();
+   answer.accept(key);
   });
-  return await(expected, answer);
  }
 
  private static byte[] parseRecoveryKey(String input) {
@@ -433,6 +434,7 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
   activity.runOnUiThread(() -> {
    if (!isCurrent(expected)) return;
    operation = null;
+   expected.forgetKey();
    if (activity.isFinishing() || activity.isDestroyed() || message == null) return;
    dismiss();
    try {
@@ -445,9 +447,10 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
  void accountChanged() {
   Operation pending = operation;
   operation = null;
+  if (pending != null) pending.forgetKey();
   CompletableFuture<?> answer = pending == null ? null : pending.pending;
   if (answer != null) answer.cancel(false);
-  signIn.cancelPasswordBackup();
+  cancelAuthorization.run();
   activity.runOnUiThread(this::dismiss);
  }
 

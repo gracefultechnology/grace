@@ -4,7 +4,7 @@ import { sentBy } from "./actors.auth.vibe"
 import {
   canLoadForSave, canSaveFiles, captureFile, type Event as FileEvent, type FileFeedback, type Files as FileState, isRefusal,
   graceFilesCaptureCall, graceFilesCloseCall, graceFilesContentCall, graceFilesImportDownloadCall, graceFilesListCall, graceFilesOpenCall, graceFilesPreviewCall, graceFilesSaveAttachmentsCall,
-  initial, Machine as Files, machine, sameAsset, type SavedFile, validCatalog, type ValidCatalog, validFile, type ValidFile, websiteFile,
+  initial, Machine as Files, machine, sameSource, type SavedFile, validCatalog, type ValidCatalog, validFile, type ValidFile, websiteFile,
 } from "../gen/app__files.effect.vibe"
 import { invokeNativeCall, nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
 import { recordFilesReceipt } from "./receipts.vibe"
@@ -248,7 +248,7 @@ export const library = Layer.effect(Library, effect {
     sync: (next) => SubscriptionRef.update(status, (current) => ({
       ...current,
       loaded: current.loaded || next.loaded,
-      entries: current.entries.filter((held) => next.entries.some((live) => sameAsset(held, live))),
+      entries: current.entries.filter((held) => next.entries.some((live) => sameSource(held, live) && held.contentRef === live.contentRef)),
     })),
     save: effect (chosen, content, authorization, version, about, expectedOwner) => serial.withPermit(scoped(save(chosen, content, authorization, version, about, expectedOwner))) catch () => "WriteFailed" as const,
     saved: effect (keep) => serial.withPermit(scoped(saved(keep))) catch () => undefined,

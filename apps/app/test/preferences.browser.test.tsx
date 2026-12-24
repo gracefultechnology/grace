@@ -520,10 +520,12 @@ it('Enable or disable local PII redaction and load or unload its model', async (
   await click("Send");
   await expect.poll(() => device.requests.length).toBe(3);
   expect(sentTurn(device.requests[2].body).said).toBe(`Use ${KNOWN_SECRET_PLACEHOLDER} and reference ${KNOWN_SECRET_PLACEHOLDER}`);
-  await act(() => userEvent.type(page.getByRole("textbox", { name: "Message to Grace" }), "My SSN is 123-45-6789"));
-  await click("Send");
-  await expect.element(page.getByText(privateNotice)).toBeVisible();
-  expect(device.requests.length).toBe(3);
+  for (const [at, said] of ["My SSN is 123-45-6789", "My social is 123456789"].entries()) {
+    await act(() => userEvent.type(page.getByRole("textbox", { name: "Message to Grace" }), said));
+    await click("Send");
+    await expect.poll(() => page.getByText(privateNotice).elements().length).toBe(at + 1);
+    expect(device.requests.length).toBe(3);
+  }
 
   await click("Close Grace");
   await click("Settings");
@@ -532,4 +534,21 @@ it('Enable or disable local PII redaction and load or unload its model', async (
   await expect.poll(() => warmCalls).toBe(2);
   await expect.poll(() => device.piiToggles).toEqual([true, false, true]);
   await expect.element(page.getByText("Model loaded")).toBeVisible();
+});
+
+// spec/app/localPii.md, "Toggling local PII redaction loads the model when enabled and unloads it when disabled"
+it("Say plainly when this tablet has no recognizer to hide names and addresses", async () => {
+  const device = deviceAgent(undefined, false);
+  await mount(ManagedRuntime.make(application(undefined, undefined, { native: true, agent: device.agent })));
+  const click = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
+  await click("Settings");
+  await click("What Grace remembers");
+  await expect.poll(() => device.piiToggles).toEqual([true]);
+  await expect.element(page.getByText("Unavailable on this device")).toBeVisible();
+  const toggle = page.getByRole("switch", { name: "Local PII redaction" });
+  await expect.element(toggle).toBeDisabled();
+  await expect.element(toggle).toHaveAttribute("aria-checked", "false");
+  await expect.element(page.getByText("This tablet can’t hide names, emails, and addresses, so Grace Cloud receives them as you say them.")).toBeVisible();
+  expect(page.getByText(/Runs a small model on this tablet to hide names/).query()).toBeNull();
+  await expect.element(page.getByText(/Passwords, payment cards, and verification codes are always kept off Grace Cloud/)).toBeVisible();
 });

@@ -1261,6 +1261,7 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
   const ownerHint = Array.from(new Uint8Array(hint), (byte) => byte.toString(16).padStart(2, "0")).join("");
   const url = new URL(oldURL);
   url.hash = "email";
+  url.searchParams.set("authError", "google_failed");
   url.searchParams.set("owner_hint", ownerHint);
   window.history.replaceState(undefined, "", url);
   onTestFinished(() => window.history.replaceState(undefined, "", oldURL));
@@ -1272,6 +1273,9 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
   const sentReceipt = { ...mail, externalId: "sent-2", labels: ["SENT"], subject: "Sent receipt" };
   let replyFromOwner = false;
   let unconfirmed: string | undefined;
+  let refuseSend = true;
+  let statusUnknown = true;
+  const refusedSends: string[] = [];
   const fetch = window.fetch.bind(window);
   let events = [{ externalId: "event-1", title: "Dentist", description: "Bring your glasses.", location: "Main Street", startAt: time, endAt: end, isAllDay: false, etag: '"one"', editable: true, seriesId: null as string | null }];
   const pagedVisit = { ...events[0], externalId: "paged-visit", title: "Lab visit" };
@@ -1375,6 +1379,11 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
         if (outbound.replyTo)
           expect(outbound).toMatchObject({ replyTo: mail.externalId, subject: "Your receipt", text: "Thank you." });
         else expect(outbound).toMatchObject({ subject: "Hello", text: "See you soon." });
+        if (!outbound.replyTo && refuseSend) {
+          refuseSend = false;
+          refusedSends.push(outbound.operationId);
+          return reply({ error: "invalid_request" }, 400);
+        }
         sent.push(outbound.replyTo ? "reply" : "new");
         if (!outbound.replyTo) {
           unconfirmed = outbound.operationId;
@@ -1384,6 +1393,7 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
       }
       case "/api/v1/eliza/google/gmail/send/status":
         expect(Object.fromEntries(api.searchParams)).toEqual({ grantId: grant, operationId: unconfirmed });
+        if (statusUnknown) return reply({ error: "google_action_outcome_unknown" }, 409);
         return reply({ accountId: person.id, operationId: unconfirmed, messageId: "sent-2" });
       case "/api/v1/eliza/google/gmail/trash": {
         trashRequests++;
@@ -1462,6 +1472,9 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
   try {
     await view.render();
     await tap("Go to Account");
+    // spec/app/setup.md, "Google sign-in stays with the surface that started it"
+    const googleFailed = page.getByText("Google sign-in didn’t finish.", { exact: true });
+    await expect.element(googleFailed).toBeVisible();
     await act(() => page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Email & calendar" }).click());
     await expect.element(page.getByText("First, set up Grace. Then your email and calendar can come here.", { exact: true })).toBeVisible();
     // spec/app/accounts.md, "Only a provider this tablet can finish is offered"
@@ -1596,17 +1609,64 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
     await expect.element(page.getByText("Message restored.")).toBeVisible();
     await expect.element(page.getByText("Lunch invitation", { exact: true })).toBeVisible();
     await act(() => folders.getByRole("button", { name: "Inbox 1", exact: true }).click());
-    await tap("New email");
-    await act(() => userEvent.fill(page.getByRole("textbox", { name: "To", exact: true }), "robin@example.test"));
-    await act(() => userEvent.fill(page.getByRole("textbox", { name: "Subject", exact: true }), "Hello"));
-    await act(() => userEvent.fill(page.getByRole("textbox", { name: "Message", exact: true }), "See you soon."));
-    await tap("Review email");
+    const recipient = page.getByRole("textbox", { name: "To", exact: true });
+    const writeHello = async () => {
+      await tap("New email");
+      await expect.element(recipient).toHaveValue("");
+      await act(() => userEvent.fill(recipient, "robin@example.test"));
+      await act(() => userEvent.fill(page.getByRole("textbox", { name: "Subject", exact: true }), "Hello"));
+      await act(() => userEvent.fill(page.getByRole("textbox", { name: "Message", exact: true }), "See you soon."));
+      await tap("Review email");
+    };
+    await writeHello();
     await expect.element(page.getByText("To robin@example.test")).toBeVisible();
     expect(sent).toEqual(["reply"]);
+    // spec/app/setup.md, "A managed draft can be sent only through the current owner grant"
+    await tap("Confirm and send");
+    await expect.element(page.getByText("This email wasn’t sent.")).toBeVisible();
+    await expect.element(recipient).toBeEnabled();
+    await expect.element(recipient).toHaveValue("robin@example.test");
+    expect(refusedSends).toHaveLength(1);
+    expect(sent).toEqual(["reply"]);
+    await tap("Review email");
     await tap("Confirm and send");
     await tap("Check send status");
-    await expect.element(page.getByText("Gmail accepted your email.")).toBeVisible();
+    await expect.element(page.getByRole("heading", { name: "Check Sent in Gmail" })).toBeVisible();
     expect(sent).toEqual(["reply", "new"]);
+    expect(refusedSends).not.toContain(unconfirmed);
+    statusUnknown = false;
+    await tap("Check send status");
+    await expect.element(page.getByText("Gmail accepted your email.")).toBeVisible();
+    statusUnknown = true;
+    await writeHello();
+    await tap("Confirm and send");
+    await tap("Check send status");
+    await tap("I checked Sent. Clear this draft");
+    await expect.element(page.getByRole("button", { name: "New email", exact: true })).toBeVisible();
+    await tap("New email");
+    await expect.element(recipient).toHaveValue("");
+    // spec/app/email.md, "Back preserves the exact draft and storage failure leaves it recoverable"
+    const keepLocal = localStorage.setItem.bind(localStorage);
+    const fullStorage = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (this === sessionStorage) throw new DOMException("No space left", "QuotaExceededError");
+      keepLocal(key, value);
+    });
+    onTestFinished(() => { fullStorage.mockRestore(); });
+    const draftSubject = page.getByRole("textbox", { name: "Subject", exact: true });
+    const draftWords = page.getByRole("textbox", { name: "Message", exact: true });
+    await act(() => userEvent.fill(recipient, "ruth@example.test"));
+    await act(() => userEvent.fill(draftSubject, "Garden"));
+    await act(() => userEvent.fill(draftWords, "The roses are out."));
+    await expect.element(page.getByText("This browser couldn’t keep the draft.")).toBeVisible();
+    await tap("Close draft");
+    await tap("Continue draft");
+    await expect.element(recipient).toHaveValue("ruth@example.test");
+    await expect.element(draftSubject).toHaveValue("Garden");
+    await expect.element(draftWords).toHaveValue("The roses are out.");
+    fullStorage.mockRestore();
+    for (const field of [recipient, draftSubject, draftWords]) await act(() => userEvent.fill(field, ""));
+    await tap("Close draft");
+    expect(sent).toEqual(["reply", "new", "new"]);
     await tap("Close Email");
     const browser = () => runtime.runSync(Effect.flatMap(Workspaces, (m) => m.get())).browser;
     const initialTabs = browser().tabs;
@@ -1747,6 +1807,25 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
     await expect.element(page.getByText(person.email, { exact: true })).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Manage connections in Grace account" })).not.toBeInTheDocument();
     await expect.element(page.getByText("previous@example.test", { exact: true })).not.toBeInTheDocument();
+    await act(() => page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Account", exact: true }).click());
+    await expect.element(page.getByText("Signed in", { exact: true })).toBeVisible();
+    await expect.element(googleFailed).not.toBeInTheDocument();
+
+    // spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"
+    await tap("Grace’s voice");
+    await tap("Show sleep screen");
+    const sleepScreen = page.getByRole("button", { name: "Wake Grace", exact: true });
+    await expect.element(sleepScreen).toMatchTextContent(/Lunch/);
+    const checkAccount = () => act(async () => {
+      await runtime.runPromise(Effect.flatMap(AccountActions, (account) => account.run({ kind: "refresh" })));
+    });
+    signedIn = false;
+    await checkAccount();
+    await expect.element(sleepScreen).not.toMatchTextContent(/Lunch/);
+    expect(await runtime.runPromise(managed.homeCards())).toBeUndefined();
+    signedIn = true;
+    await checkAccount();
+    await tap("Wake Grace");
 
     // spec/app/calendars.md, "Story: See every calendar together and know where each appointment lives"
     // spec/app/calendars.md, "A signed-in tablet’s Home calendar card says what is planned from its Google calendar"

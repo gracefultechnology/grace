@@ -6,7 +6,7 @@ import { type admits as mailAdmits, canEditDraft, canPersistSendResult, canRecei
 import { recordMailSendReceipt } from "./receipts.vibe"
 import { isRefusal, refusalLine, type SavedFile } from "../gen/app__files.effect.vibe"
 import { validMessageRecord, type MessageChange, type MessageRecord, type ValidMessageRecord } from "../gen/app__emailItem.effect.vibe"
-import { contactAccounts, Machine as MailChoices, moveDraft as movedDraft, sendsFrom, told, undoable } from "../gen/app__mailboxes.effect.vibe"
+import { contactAccounts, Machine as MailChoices, moveDraft as movedDraft, pickerBack, sendsFrom, told, undoable } from "../gen/app__mailboxes.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { Connector, sendableAttachment, sendableAttachments, type Contact, type MailConnection, type NeedsSignIn, type SendOutcome, type Unsendable } from "./connector.vibe"
 import { Library } from "./files.vibe"
@@ -99,11 +99,21 @@ effect function expired(box: MailMachine.Shape) {
 
 effect function relist(box: MailMachine.Shape) {
   const m = try box.get()
-  if (m.view === "Inbox" && m.readStatus === "ReadIdle") box.send({ type: "readMail", kind: "Search", ref: m.query, approved: true }, sentBy("MailUser")) catch () => undefined
+  if (m.view === "Inbox" && (m.readStatus === "ReadIdle" || (m.readStatus === "ReadFailed" && m.readKind === "Search"))) box.send({ type: "readMail", kind: "Search", ref: m.query, approved: true }, sentBy("MailUser")) catch () => undefined
 }
 
 effect function closeUndo(box: MailMachine.Shape, record: MessageRecord) {
   box.send({ type: "closeUndoToast", target: { ref: record.identity.ref, revision: record.undoRevision } }, sentBy("MailHost")) catch () => undefined
+}
+
+effect function closeEarlierUndos(registry: Accounts.Shape, shelf: Instances.Shape, id: number, newest: MessageRecord) {
+  const isNewest = (account: number, record: MessageRecord) => account === id && record.identity.ref === newest.identity.ref
+  const open = (try Effect.forEach((try registry.get()).accounts.filter((account) => account.use.mail), effect (account) => {
+    const box = shelf.mail(account.id) catch () => undefined
+    return box === undefined ? [] : undoable(try box.get()).map((record) => ({ account: account.id, box, record }))
+  })).flat()
+  if (!open.some(({ account, record }) => isNewest(account, record))) return
+  for (const { account, box, record } of open) if (!isNewest(account, record)) try closeUndo(box, record)
 }
 
 const sentDraftGone = (before: Mailbox, after: Mailbox) => after.sentDrafts.length < before.sentDrafts.length
@@ -182,6 +192,10 @@ type Reach = {
   readonly tries: Map<string, number>
   readonly refusals: Map<string, number>
 }
+
+type Refresh = { online: boolean; at: number }
+
+const refreshEvery = 5 * 60_000
 
 const maxRefusals = 10
 
@@ -343,17 +357,23 @@ effect function prepareReplyHeader(
   rememberHeader(header)
 }
 
-effect function confirmed(shelf: Instances.Shape, id: number, revision: number) {
+// spec/app/email.md, "Only the current approved draft may dispatch and an unknown send cannot retry"
+effect function unkeptApproval(shelf: Instances.Shape, id: number, revision: number) {
   const box = shelf.mail(id) catch () => undefined
-  if (box === undefined) return true
+  if (box === undefined) return undefined
   const m = try box.get()
-  if (m.revision !== revision || !recipientsValid(m.draft) || !sendableAttachments(m.draftAttachments)) return true
-  const approval = { type: "confirmVisibleSend" as const, revision }
+  if (m.revision !== revision || !recipientsValid(m.draft) || !sendableAttachments(m.draftAttachments)) return undefined
+  if (m.sendStatus === "SendFailed") {
+    const again = { type: "editDraft" as const, content: m.draft }
+    const revised = box.send(again, sentBy("MailUser")) catch () => undefined
+    if (revised === undefined) return enabled(try box.get(), again, "MailUser") ? revision : undefined
+  }
+  const approval = { type: "confirmVisibleSend" as const, revision: (try box.get()).revision }
   const approved = box.send(approval, sentBy("MailUser")) catch () => undefined
-  if (approved === undefined) return !enabled(try box.get(), approval, "MailUser")
+  if (approved === undefined) return enabled(try box.get(), approval, "MailUser") ? approval.revision : undefined
   const inboxAction: BareUserMailAction = "showInbox"
   if (m.view !== "Inbox") box.send({ type: inboxAction }, sentBy("MailUser")) catch () => undefined
-  return true
+  return undefined
 }
 
 effect function closeUndoOf(shelf: Instances.Shape, id: number, target: MessageTarget) {
@@ -392,7 +412,7 @@ function withUnkept(known: ReadonlyMap<number, number>, id: number, revision: nu
 
 effect function confirmSend(shelf: Instances.Shape, id: number, revision: number, unkept: Unkept) {
   unkept(id, undefined)
-  if (!(try confirmed(shelf, id, revision))) unkept(id, revision)
+  unkept(id, try unkeptApproval(shelf, id, revision))
 }
 
 const billMessagePattern = /\b(?:bill|invoice|statement|amount\s+due|payment\s+due|balance\s+due|pay\s+(?:your\s+)?bill)\b/iu
@@ -517,7 +537,7 @@ export const mailing = Layer.effect(Mail, effect {
   effect function heard(account: Account, mail: MailConnection, box: MailMachine.Shape, before: Mailbox, after: Mailbox) {
     if (after.composeVisible && !before.composeVisible) try fork.in(scope) people()
     const opened = after.view === "Message" && (before.view !== "Message" || before.messageRef !== after.messageRef || before.generation !== after.generation)
-    if (opened && replyable(after) && headerFor(board, shelf.held(account.id, after.messageRef), account.id, after) === undefined) try fork.in(scope) prepareReply(account.id, mail, box, after)
+    if ((opened || !replyable(before)) && after.view === "Message" && replyable(after) && headerFor(board, shelf.held(account.id, after.messageRef), account.id, after) === undefined) try fork.in(scope) prepareReply(account.id, mail, box, after)
     if (opened && after.folder === "DraftsFolder") try fork.in(scope) reopen(mail, box, after)
     try detectAndReceiveBill(shelf, account, box, after)
     const changes = settled(before, after)
@@ -532,10 +552,12 @@ export const mailing = Layer.effect(Mail, effect {
     for (const q of gone) try noteSent(registry, account.id, q.snapshot.content.to)
     if (gone.length === 1) try show(source, `Your email to ${nameOf(gone[0].snapshot.content.to, { id: account.id, ref: gone[0].snapshot.replyTo })} was sent`)
     if (gone.length > 1) try show(source, "Your waiting emails were sent")
-    for (const record of undoable(after).filter((r) => !undoable(before).some((o) => o.identity.ref === r.identity.ref))) {
+    const trashed = undoable(after).filter((r) => !undoable(before).some((o) => o.identity.ref === r.identity.ref)).at(-1)
+    if (trashed !== undefined) {
+      try closeEarlierUndos(registry, shelf, account.id, trashed)
       try fork.in(scope) effect {
         try sleep(undoFor)
-        try closeUndo(box, record)
+        try closeUndo(box, trashed)
       }
     }
     const savedDraft = before.draftStorage === "DraftSaving" && after.draftStorage === "DraftSaved"
@@ -610,6 +632,18 @@ export const mailing = Layer.effect(Mail, effect {
     if (!reach.failed && m.outbox.some((q) => q.status !== "DispatchFailed")) try flush(box, mail, library, m, reach, nudged, canPersist)
   }
 
+  // spec/app/email.md, "Each search or content read needs current access and the user's choice"
+  effect function refreshed(box: MailMachine.Shape, last: Refresh) {
+    const online = try reachable()
+    const now = try Clock.currentTimeMillis
+    if (online && !last.online) last.at = 0
+    last.online = online
+    const m = try box.get()
+    if (!online || now - last.at < refreshEvery || m.view !== "Inbox" || m.connection !== "Connected" || m.folder !== "InboxFolder" || m.query !== "") return
+    last.at = now
+    try relist(box)
+  }
+
   effect function watch(account: Account, box: MailMachine.Shape) {
     const mail = connectionOf(account)
     const first = try box.get()
@@ -617,11 +651,15 @@ export const mailing = Layer.effect(Mail, effect {
     for (const record of undoable(first)) try closeUndo(box, record)
     const seen = try Ref.make(first)
     const reach: Reach = { failed: false, attempt: undefined, tries: new Map(), refusals: new Map() }
+    const last: Refresh = { online: try reachable(), at: try Clock.currentTimeMillis }
     const states = Stream.map(box.changes, (m): Mailbox | undefined => m)
     const nudged = Stream.map(nudges(workspace, () => webView.hidden()), (): Mailbox | undefined => undefined)
     const work = Stream.mapEffect(Stream.merge(states, nudged), effect (emitted) => {
       if (emitted !== undefined) try heard(account, mail, box, try Ref.getAndSet(seen, emitted), emitted)
-      else reach.failed = false
+      else {
+        reach.failed = false
+        try refreshed(box, last)
+      }
       try drive(account, mail, box, reach, emitted === undefined)
     })
     return try fork.in(scope) Stream.runDrain(Stream.merge(work, draftCounts(mail, box)))
@@ -659,6 +697,7 @@ export const mailing = Layer.effect(Mail, effect {
     }
     const moved = place(chosen, before.draft, before.draftAttachments) catch () => false
     if (!moved) place(drafting, before.draft, before.draftAttachments) catch () => false
+    if (pickerBack(before) === "BackToComposer") (moved ? chosen : drafting).send({ type: "closeChooser" }, sentBy("MailUser")) catch () => undefined
   }
 
   effect function attach(id: number, asset: SavedFile) {
