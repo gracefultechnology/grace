@@ -18,6 +18,7 @@ import * as HandoffsModel from "../gen/app__handoffs.effect.vibe"
 import * as Mailboxes from "../gen/app__mailboxes.effect.vibe"
 import * as Music from "../gen/app__music.effect.vibe"
 import * as Notices from "../gen/app__notices.effect.vibe"
+import * as ProposalModel from "../gen/app__proposal.effect.vibe"
 import * as SavedDetailsModel from "../gen/app__savedDetails.effect.vibe"
 import * as Setup from "../gen/app__setup.effect.vibe"
 import * as Shell from "../gen/app__shell.effect.vibe"
@@ -35,7 +36,7 @@ import { startLoopbackEnclave } from "./loopbackEnclave.ts"
 import { signedOutTablet } from "./tabletAccount.ts"
 import { accounts } from "../src/accounts.vibe"
 import { sentBy } from "../src/actors.auth.vibe"
-import { Agent, settingSteps, visitSteps } from "../src/agent.vibe"
+import { Agent, type GraceAction, settingSteps, visitSteps } from "../src/agent.vibe"
 import { application } from "../src/app.vibe"
 import { billChoices, billLines, billWords, fillOffer, readBill } from "../src/billFacts.ts"
 import { billTargets, targetNames } from "../src/billPage.ts"
@@ -1658,6 +1659,52 @@ describe("Grace story-driven QA coverage", () => {
         assert.equal(confirmed[0]?.outcome, "Applied")
         assert.equal(reused[0]?.outcome, "NothingAsked")
         assert.equal(stale[0]?.outcome, "NotHerTurn")
+      })
+    }
+  })
+
+  // spec/app/agentActions.md, "Story: Ask Grace about my calendar"
+  it.live("an appointment asked for by name is the one still to come, and a finished one only when no other is left or it is alerting", () => effect {
+    try Effect.sync(() => webView.window.localStorage.clear())
+    provide application(undefined) {
+      const desk = try Workspace.Machine
+      const acts = try Agent
+      const question = try ProposalModel.Machine
+      const view = try (try Instances).calendar(tablet)
+      const { owner, calendarId } = try view.get()
+      const hour = 3_600_000
+      const week = 7 * 24 * hour
+      const ended = Date.now() - 2 * hour
+      const saved = (occurrenceId: string, title: string, startAt: number) => {
+        const entry = Calendar.create(Calendar.initial, { ...Calendar.noIdentity, owner, calendarId, occurrenceId },
+          { ...Calendar.noDetails, title, timezone: "UTC", startAt, endAt: startAt + hour, reminderEnabled: true, leadTime: hour }, "CalendarUser")
+        return Calendar.save(Calendar.approveSave(entry, entry.revision, "CalendarUser"), entry.revision, true, "CalendarStore")
+      }
+      for (const incoming of [saved("class-today", "Water class", ended), saved("class-next", "Water class", ended + week), saved("lunch", "Lunch with Ann", ended)])
+        try view.send({ type: "publishOccurrence", incoming, seriesVersion: 0, scheduleVerified: true }, sentBy("ViewStore"))
+      const asked = effect (action: GraceAction) => {
+        const [applied] = try acts.apply([action], try currentTypedRequest(desk))
+        const { ask } = try question.get()
+        question.send({ type: "withdraw", interruption: "Cancellation" }, sentBy("Host")) catch () => undefined
+        return { outcome: applied?.outcome, ask }
+      }
+      const cancelled = try asked({ kind: "proposeDeletion", entry: "water class", scope: "ThisOccurrence" })
+      const moved = try asked({ kind: "proposeChange", entry: "water class", time: "15:00" })
+      const past = try asked({ kind: "proposeDeletion", entry: "lunch", scope: "ThisOccurrence" })
+      view.send({ type: "changeOccurrence", id: "class-today", command: { tag: "AdvanceClock", now: Date.now() } }, sentBy("ViewClock")) catch () => undefined
+      view.send({ type: "changeOccurrence", id: "class-today", command: { tag: "ShowDueReminder" } }, sentBy("ViewClock")) catch () => undefined
+      const alerting = (try view.get()).entries.find((c) => c.identity.occurrenceId === "class-today")?.reminder
+      const [dismissed] = try acts.apply([{ kind: "dismissReminder", entry: "water class" }], try currentTypedRequest(desk))
+      const reminders = (try view.get()).entries.filter((c) => c.committed.title === "Water class").map((c) => [c.identity.occurrenceId, c.reminder])
+      try Effect.try(() => {
+        assert.equal(cancelled.outcome, "Applied")
+        assert.equal(cancelled.ask.tag === "DeleteAsk" ? cancelled.ask.review.id : "", "class-next")
+        assert.equal(moved.ask.tag === "ChangeAsk" ? moved.ask.review.id : "", "class-next")
+        assert.equal(moved.ask.tag === "ChangeAsk" ? dayOf(moved.ask.review.details.startAt) : 0, dayOf(ended + week))
+        assert.equal(past.ask.tag === "DeleteAsk" ? past.ask.review.id : "", "lunch")
+        assert.equal(alerting, "ReminderShown")
+        assert.equal(dismissed?.outcome, "Applied")
+        assert.deepEqual(reminders.toSorted(), [["class-next", "ReminderWaiting"], ["class-today", "ReminderDismissed"]])
       })
     }
   })
