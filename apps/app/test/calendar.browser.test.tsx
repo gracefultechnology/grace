@@ -926,7 +926,12 @@ it("Grace offers a dated reminder for review and keeps only a confirmed weekday 
   await click("Save reminder");
   await expect.element(others.getByText(/^Every day at 7:00 am/)).toBeVisible();
   expect(await read("Feed the cat")).toMatchObject({ timeLabel: "7:00 am", outcome: "Upcoming" });
-  expect(await ask({ timeLabel: "7:00 am" })).toMatchObject([{ outcome: "OwnerRefused" }]);
+  const plannedDay = (days: number) => new Date((dayOf(now) + days) * day).toISOString().slice(0, 10);
+  expect(await ask({ timeLabel: "7:00 am", startDate: plannedDay(0) })).toMatchObject([{ outcome: "OwnerRefused" }]);
+  await ask({ timeLabel: "7:00 am" });
+  await expect.element(page.getByText(`Once at 7:00 am · ${plannedDay(1)}`)).toBeVisible();
+  await click("No");
+  expect((await runtime.runPromise(care.snapshot())).reminderDraft).toBeNull();
 
   const nap = { title: "Rest a while", recurrence: "Daily" as const, tellFamily: false };
   await act(() => runtime.runPromise(care.addTabletReminder({ ...nap, timeLabel: "8:01 am" })));
@@ -1569,6 +1574,13 @@ it("An appointment offers an optional ride and its delete warning waits for the 
   expect((await runtime.runPromise(care.snapshot())).rides.rides.map((ride) => ride.phase)).toEqual(["Cancelled", "Cancelled"]);
 }, journey);
 
+async function rideTablet(client: Parameters<typeof seededCareBoundary>[0], seed: Parameters<typeof seededCareBoundary>[1]) {
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, care: seededCareBoundary(client, seed) }));
+  await mount(runtime);
+  await setTabletOnline(runtime);
+  return runtime;
+}
+
 // spec/concierge/ridePlanning.md, "Story: Book a ride"
 // spec/concierge/ridePlanning.md, "Story: See my ride on Home and on my calendar"
 it.each([
@@ -1578,11 +1590,7 @@ it.each([
   let observed: Record<string, unknown> = {};
   let turnedDown = true;
   const enclave = fakeEnclave((r) => turnedDown && r.body.includes('"bookRide"') ? 422 : 200, { rideBooking: response, rideStatus: () => observed });
-  const runtime = ManagedRuntime.make(application(undefined, undefined, {
-    native: false, care: seededCareBoundary(enclave.client, { reminders: [], householdId: "household-1" }),
-  }));
-  await mount(runtime);
-  await setTabletOnline(runtime);
+  const runtime = await rideTablet(enclave.client, { reminders: [], householdId: "household-1" });
   await expect.element(page.getByRole("button", { name: "Page 6", exact: true }), atCloud).toBeEnabled();
   await click("Page 6");
   const launch = page.getByRole("button", { name: /^Rides\b/ });
@@ -1642,11 +1650,7 @@ it("A ride the service never got can be booked again or cancelled, and so can th
   const enclave = fakeEnclave((r) => checking && r.body.includes('"cancelRide"') ? 409 : 200, {
     rideBooking: { pending: true, reconciliationRequired: true }, rideStatus: () => look,
   });
-  const runtime = ManagedRuntime.make(application(undefined, undefined, {
-    native: false, care: seededCareBoundary(enclave.client, { reminders: [], householdId: "household-1" }),
-  }));
-  await mount(runtime);
-  await setTabletOnline(runtime);
+  const runtime = await rideTablet(enclave.client, { reminders: [], householdId: "household-1" });
   const care = await runtime.runPromise(Effect.service(CarePlatform));
   const read = async () => (await runtime.runPromise(care.snapshot())).rides;
   const posts = (action: string) => enclave.requests.filter((r) => r.path.endsWith("/rides") && r.body.includes(`"${action}"`)).map((r) => (JSON.parse(r.body) as { id: string }).id);
@@ -1727,11 +1731,7 @@ it("A ride home requires a new confirmed estimate and a separate tap, even after
     ridePrice: (quote) => ({ ...quote, fareCents: accepted ? 2100 : 0, fareMaxCents: accepted ? 2300 : 0 }),
     rideBooking: { result: { receipt: { tripRef: "return-trip" } } },
   });
-  const runtime = ManagedRuntime.make(application(undefined, undefined, {
-    native: false, care: seededCareBoundary(enclave.client, { rides: undefined, reminders: [] }),
-  }));
-  await mount(runtime);
-  await setTabletOnline(runtime);
+  const runtime = await rideTablet(enclave.client, { rides: undefined, reminders: [] });
   const care = await runtime.runPromise(Effect.service(CarePlatform));
   const read = async () => (await runtime.runPromise(care.snapshot())).rides.rides;
   const requests = (action: string) => enclave.requests.filter((r) => r.path.endsWith("/rides") && r.body.includes(`"action":"${action}"`));

@@ -3796,10 +3796,7 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
           : data;
       const { record } = appendAudit(hh, "Auth", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `companion.${area}.${body.action ?? "sync"}`);
       if (area === "media") {
-        const mediaId =
-          typeof body.data.id === "string" && body.data.id.trim().length > 0
-            ? body.data.id
-            : `media-${String(record.seq)}`;
+        const mediaId = typeof body.data.id === "string" && body.data.id.trim() ? body.data.id : `media-${String(record.seq)}`;
         const tabletReported = typeof body.data.tabletReported === "boolean" ? body.data.tabletReported : false;
         reply(200, { id: mediaId, tabletReported, householdId, area, revision: recordArea.revision, data: recordArea.data, auditSeq: record.seq });
         return true;

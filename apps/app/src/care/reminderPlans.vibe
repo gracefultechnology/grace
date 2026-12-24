@@ -111,9 +111,11 @@ export function reminderPlans(
 
   effect function prepare(input: NewReminderInput, proposedId?: string) {
     const now = try Clock.currentTimeMillis
-    const fields = try sync(() => checked(input, reminderDate(dayOf(now))))
-    if (!fields) throw new InvalidReminder()
-    if (try sync(() => reminderTooLate(fields, now))) throw new ReminderTooLate()
+    const today = try sync(() => checked(input, reminderDate(dayOf(now))))
+    if (!today) throw new InvalidReminder()
+    const passed = try sync(() => reminderTooLate(today, now))
+    if (passed && input.startDate !== undefined) throw new ReminderTooLate()
+    const fields = passed ? { ...today, startDate: try sync(() => reminderDate(dayOf(now) + 1)) } : today
     const id = proposedId ?? `rem-${now.toString(36)}-${(try Random.nextInt).toString(36)}`
     return { ...fields, ...clearedAnswer, id, planId: `plan-${id}`, countsFrom: try sync(() => wholeMinute(now)) }
   }
