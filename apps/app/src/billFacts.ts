@@ -1,6 +1,7 @@
-// spec/app/billKind.md, "Story: Read a bill and judge a payment against it"; spec/app/prep.md, "Current bill facts distinguish payment choices, no payment due and an existing payment"
+// spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/billKind.md, "Story: Read a bill and judge a payment against it"; spec/app/prep.md, "Current bill facts distinguish payment choices, no payment due and an existing payment"
 import { nothingDue, owed, payable, payChoices, underWay, type Balance, type BillFacts } from "../gen/app__billKind.ts";
 import { billUnderWay, type BillField, type Prep } from "../gen/app__prep.ts";
+import type { Gist, PageReading } from "../gen/app__files.ts";
 import type { Proposal } from "../gen/app__task.ts";
 import { billTargets } from "./billPage.ts";
 import type { LinkObservation } from "./nativePage.schema.ts";
@@ -60,6 +61,26 @@ export function dayWritten(text: string, today: number): number {
   const { year } = civilOf(today);
   return [year - 1, year, year + 1].map((near) => dayIn(near, month, day)).filter((near) => near > 0)
     .reduce((nearest, near) => nearest === 0 || Math.abs(near - today) < Math.abs(nearest - today) ? near : nearest, 0);
+}
+
+const moneyAnywhere = new RegExp(moneyWords, "gu");
+const dateAnywhere = new RegExp(String.raw`(?<![\d/-])(?:${dateWords})(?!\d)`, "giu");
+
+function onlyWritten(text: string, labels: readonly RegExp[]): string[] {
+  const written = [...new Set(labels.flatMap((label) => [...text.matchAll(label)].map((match) => match[1])))];
+  return written.length === 1 ? written : [];
+}
+
+// spec/app/files.md, "What a paper asks of her shows only when every amount and date in it is on the page Grace read"
+/** @throws {never} */
+export function paperAsks(file: string, page: number, words: string): { reading: PageReading; gist: Gist } {
+  const text = oneLine(words);
+  const all = (pattern: RegExp) => [...text.matchAll(pattern)].map(([found]) => found);
+  const settled = nothing.test(text);
+  return {
+    reading: { file, page, amounts: all(moneyAnywhere), dates: all(dateAnywhere), quarantined: false },
+    gist: { file, amounts: settled ? [] : onlyWritten(text, [statementBalance, amountDue]), dates: settled ? [] : onlyWritten(text, [dueDate]) },
+  };
 }
 
 function linesOf({ result }: LinkObservation) {

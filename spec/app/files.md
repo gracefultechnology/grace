@@ -595,7 +595,7 @@ pure def offersToPay(f: Files, gist: Gist, reading: PageReading): bool =
   showsGist(f, gist, reading) and gist.amounts.length() > 0
 pure def lawPayingNeedsAnAmountOnThePage(f: Files, gist: Gist, reading: PageReading): bool =
   offersToPay(f, gist, reading) implies
-    (reading.amounts.length() > 0 and gist.amounts.every(a => reading.amounts.includes(a)))
+    (gist.amounts.length() > 0 and gist.amounts.every(a => reading.amounts.includes(a)))
 ```
 
 ### Read it to me reads the page on screen, never a paper set aside or kept for Susan only
@@ -687,11 +687,13 @@ shows in Grace's window with its name and Remove, up to four, and goes with
 her own requests while it shows there, so that a second question about it
 works too. It goes with nothing Grace starts by herself. Closing Grace, a new
 conversation and signing out take everything out. A request that fails leaves
-what she attached where it is, to try again.
+what she attached where it is, to try again. A fifth one is not taken, and
+she is told to take one out first.
 
 ```quint
 type Attachment = { file: str, page: int, kind: FileKind, name: str, pages: int }
 pure val mostAttached: int = 4
+pure val attachedFullLine: str = "That’s four already. Take one out before you add another."
 pure def attachmentOf(file: SavedFile, page: int): Attachment =
   { file: file.id, page: if (not(isPaged(file.kind))) 0 else if (page < 1) 1 else page, kind: file.kind, name: file.name, pages: file.pages }
 pure def attach(attached: List[Attachment], attachment: Attachment): List[Attachment] =
@@ -716,7 +718,9 @@ hidden as [the redaction rules](./localPii.md) say. A page whose words may be
 about her health does not go: health details belong to the enclave, not to
 Grace's chat. A photo, a scan or a page without words goes as a picture, and
 only when Grace's cloud model can read pictures; until it says it can, the
-answer is no. Anything that stays is not shown as attached, and Grace says in
+answer is no. Private details in a picture cannot be hidden, so while one is
+attached Grace's window says that the picture itself goes to her cloud
+service. Anything that stays is not shown as attached, and Grace says in
 one plain line why.
 
 ```quint
@@ -732,6 +736,7 @@ pure def lawHealthWordsNeverLeave(kind: FileKind, pageState: PageState, aboutHea
   aboutHealth implies not(leaves(leavingAs(kind, pageState, aboutHealth, seesPictures)))
 pure def lawAPictureNeedsAGraceWhoSees(kind: FileKind, pageState: PageState, aboutHealth: bool, seesPictures: bool): bool =
   leavingAs(kind, pageState, aboutHealth, seesPictures) == GoesAsPicture implies (seesPictures and pageState == PageHasNoWords)
+pure val pictureGoesLine: str = "The picture goes to Grace’s cloud service just as it is, so please don’t attach one about your health."
 pure def stayLine(way: Leaving, kind: FileKind): str = match way {
   | GoesAsWords => ""
   | GoesAsPicture => ""

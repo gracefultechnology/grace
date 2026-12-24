@@ -14,6 +14,7 @@ import { divertedWords, looker, render, requestWords, sendable } from "./context
 import { answersNow, Conversation, helpAsked, hostStarted, makeOpeningOffers, noInternetText, purgePrivateMessages } from "./conversation.vibe"
 import { HealthGuard, healthBoundary } from "./healthGuard.vibe"
 import { SpeechActions } from "./graceSpeech.vibe"
+import { attachedLines, Attachments, type Outgoing } from "./attachments.vibe"
 import { LocalPii } from "./localPii.vibe"
 import { withhold } from "./private.ts"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
@@ -29,7 +30,7 @@ import { sentBy } from "./actors.auth.vibe"
 
 const ConversationId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9-]{1,80}$/))
 const Creation = Schema.Struct({ status: Schema.Int, data: Schema.Struct({ conversation: Schema.Struct({ id: ConversationId, roomId: ConversationId }) }) })
-schema Status { state: "unavailable" | "stopped" | "starting" | "running" | "failed" }
+schema Status { state: "unavailable" | "stopped" | "starting" | "running" | "failed"; readsPictures?: Schema.Boolean }
 const agentRuns = { unavailable: "AgentFailed", stopped: "AgentStopped", starting: "AgentStarting", running: "AgentRunning", failed: "AgentFailed" } as const satisfies Record<typeof Status.Type["state"], AgentRun>
 schema StreamData { id: string; data: string }
 const StreamEnd = Schema.Struct({ id: Schema.String, status: Schema.optionalKey(Schema.Int), aborted: Schema.optionalKey(Schema.Boolean), error: Schema.optionalKey(Schema.String) })
@@ -110,6 +111,7 @@ effect function finalReply(
   plugin: EmbeddedAgent,
   conversation: typeof Creation.Type.data.conversation,
   text: string,
+  pictures: Outgoing["pictures"],
   onStream: (update: StreamUpdate) => void!!,
   accepted: Effect.Effect<void>,
 ) {
@@ -125,7 +127,8 @@ effect function finalReply(
     )
     try acquireRelease(
       runNativeCall(embeddedAgentStreamCall.instance, nativePlatformFor(embeddedAgentStreamCall.instance), () => tryPromise(() => plugin.requestStream({
-        id, method: "POST", path: `/api/conversations/${conversation.id}/messages/stream`, body: { text },
+        id, method: "POST", path: `/api/conversations/${conversation.id}/messages/stream`,
+        body: pictures.length === 0 ? { text } : { text, images: pictures.map(({ data }, at) => ({ data, mimeType: "image/jpeg", name: `picture-${at + 1}.jpg` })) },
       }))),
       () => Effect.ignore(queryNativeCall(embeddedAgentAbortCall.instance, nativePlatformFor(embeddedAgentAbortCall.instance), () => tryPromise(() => plugin.abort({ id })))),
     )
@@ -290,6 +293,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
   const setup = try Setup
   const agent = try Agent
   const managed = try ManagedReads
+  const attachments = try Attachments
   const look = try looker()
   const room = try Ref.make<AgentRoom>({ lost: false, from: 0 })
   const lastReply = try Ref.make<TrackedReply | undefined>(undefined)
@@ -322,6 +326,8 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
   effect function setReady(raw: unknown) {
     const status = Schema.decodeUnknownEffect(Status)(raw) catch () => undefined
     const ready = status?.state === "running"
+    // spec/app/files.md, "Words about her health stay on the tablet, and a picture goes only to a Grace who can see pictures"
+    try attachments.seesPictures(ready && status?.readsPictures === true)
     if (!ready) {
       try SubscriptionRef.set(agentRun, status === undefined ? "AgentFailed" : agentRuns[status.state])
       try loseRoom()
@@ -406,6 +412,9 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     for (const item of earlier) {
       redactedEarlier.push(redactLocal(try pii.redactKnownSecrets(item)))
     }
+    // spec/app/files.md, "Only what she attached and can still see in Grace's window is sent, and removing it takes it out"
+    const given = try attachments.outgoing(words !== undefined)
+    const givenLines = try attachedLines(given, effect (value) => redactLocal(try Effect.orDie(Effect.try(() => withhold({ text: try pii.redactKnownSecrets(value), passwords: [] })))))
     const safePage = page === undefined ? undefined : redactLocal(try pii.redactKnownSecrets(page))
     const safeHelp = help === undefined ? undefined : redactLocal(try pii.redactKnownSecrets(help))
     const prompt = safeWords !== undefined ? `${personSays} ${JSON.stringify([...redactedEarlier, safeWords].join("\n"))}` : safePage !== undefined ? `${safePage}\n${hostStarted}` : `${safeHelp}\n${helpAsked}`
@@ -426,14 +435,14 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
       const ask = effect () => {
         const held = try Ref.get(room)
         const conversation = held.conversation ?? (try timeout(createConversation(embedded), turnTimeout))
-        const always = [tabletShows, healthBoundary, ...shownText.split("\n")]
+        const always = [tabletShows, healthBoundary, ...givenLines, ...shownText.split("\n")]
         const earlier = held.lost ? try earlierExchange(held.from) : []
         const first = try Effect.orDie(Effect.try(() => firstToldAgain(earlier, [saidEarlier, ...always], prompt, agentTextLimit)))
         const told = first === earlier.length ? [] : [saidEarlier, ...earlier.slice(first)]
         const { text } = try Effect.orDie(Effect.try(() => turnText([...told, ...always], prompt, agentTextLimit)))
         if ((try Ref.get(room)) === held) try Ref.set(room, { ...held, conversation })
         const accepted = Ref.update(room, (now) => now.conversation === conversation ? { ...now, lost: false } : now)
-        return { conversation, done: try finalReply(embedded, conversation, text.trim(), showReply, accepted) }
+        return { conversation, done: try finalReply(embedded, conversation, text.trim(), given.pictures, showReply, accepted) }
       }
       const { conversation, done } = ask() catch effect (cause) => {
         if (!(cause instanceof TurnRefused) || (cause.status !== 404 && cause.status !== 429)) throw cause

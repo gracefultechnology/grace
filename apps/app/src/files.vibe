@@ -2,8 +2,8 @@
 import type { Accepted } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
 import {
-  canLoadForSave, canSaveFiles, captureFile, type Event as FileEvent, type FileFeedback, type Files as FileState, isRefusal,
-  graceFilesCaptureCall, graceFilesCloseCall, graceFilesContentCall, graceFilesImportDownloadCall, graceFilesListCall, graceFilesOpenCall, graceFilesPreviewCall, graceFilesSaveAttachmentsCall,
+  canLoadForSave, canSaveFiles, captureFile, copyMayLeave, isPaged, pageStateOf, type FileKind, type PageState, type Event as FileEvent, type FileFeedback, type Files as FileState, isRefusal,
+  graceFilesCaptureCall, graceFilesCloseCall, graceFilesContentCall, graceFilesImportDownloadCall, graceFilesListCall, graceFilesOpenCall, graceFilesPageTextCall, graceFilesPreviewCall, graceFilesSaveAttachmentsCall, graceFilesSendingCopyCall,
   initial, Machine as Files, machine, sameAsset, type SavedFile, validCatalog, type ValidCatalog, validFile, type ValidFile, websiteFile,
 } from "../gen/app__files.effect.vibe"
 import { invokeNativeCall, nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
@@ -74,6 +74,8 @@ const picture = Schema.String.check(Schema.isMaxLength(encodedFileLimit + 32), S
 export schema Preview { id: fileId; page: Schema.Int; image: picture }
 export schema ScannedPage { id: fileId; cut: Schema.Boolean; image: picture }
 schema Content { id: fileId; mimeType: Schema.NonEmptyString; data: Schema.NonEmptyString }
+schema PageText { id: fileId; page: Schema.Int; text: Schema.String }
+schema SendingCopy { id: fileId; page: Schema.Int; longest: Schema.Int; data: Schema.NonEmptyString }
 export const completion = Schema.decodeUnknownEffect(Schema.Struct({ id: fileId }))
 
 export service FileStorage {
@@ -86,6 +88,20 @@ export const fileStorage = (native: boolean, port: FilesPort | undefined) => Lay
 // spec/app/updates.md, "Busy activity defers installation and system updates appear only on Grace OS"
 export const whileAdding = <A, E, R>(additions: FileStorage.Shape["additions"], work: A!E!R) =>
   Effect.acquireUseRelease(SubscriptionRef.update(additions, (open) => open + 1), () => work, () => SubscriptionRef.update(additions, (open) => open - 1))
+
+export type PageAt = { readonly file: string; readonly kind: FileKind; readonly page: number }
+export type PageRead = { readonly state: PageState; readonly words: string }
+
+// spec/app/files.md, "The words of a page come only from that page, and a page without words says so"
+export effect function readPageWords(port: FilesPort, lease: string, { file: id, kind, page }: PageAt): PageRead!! {
+  const { pageText } = port
+  if (!pageText || !isPaged(kind)) return { state: pageStateOf(isPaged(kind), true, false), words: "" }
+  const read = effect {
+    const got = try Schema.decodeUnknownEffect(PageText)(try queryNativeCall(graceFilesPageTextCall.instance, nativePlatformFor(graceFilesPageTextCall.instance), () => tryPromise(() => pageText({ lease, id, page }))))
+    return got.id === id && got.page === page ? got.text.trim() : undefined
+  } catch () => undefined
+  return { state: pageStateOf(true, read !== undefined, read !== undefined && read !== ""), words: read ?? "" }
+}
 
 export type Origin = { readonly from: string; readonly subject: string }
 export type Downloaded = { readonly name: string; readonly type: string; readonly website: string; readonly since: number }
@@ -107,6 +123,8 @@ export service Library {
   save(chosen: readonly SavedFile[], content: (file: SavedFile) => Attached!unknown, authorization: string, version: string, about: Origin, expectedOwner?: string): (FileFeedback | undefined)!!
   saved(keep: (file: SavedFile) => boolean): (readonly SavedPreview[] | undefined)!!
   contents(files: readonly SavedFile[]): ReadonlyMap<string, Attached>!!
+  pageWords(at: PageAt): PageRead!!
+  sendingCopy(at: PageAt): (string | undefined)!!
   capture(): Taken!!
   keepDownload(download: Downloaded): Taken!!
   readonly camera: boolean
@@ -252,6 +270,20 @@ export const library = Layer.effect(Library, effect {
     return new Map<string, Attached>(held)
   }
 
+  effect function pageWords(at: PageAt) {
+    const { port: actual, lease } = try leased()
+    return try readPageWords(actual, lease, at)
+  }
+
+  // spec/app/files.md, "A picture leaves the tablet only as a smaller copy without its location"
+  effect function sendingCopy({ file: id, page }: PageAt) {
+    const { port: actual, lease } = try leased()
+    const { sendingCopy: copy } = actual
+    if (!copy) return undefined
+    const made = try Schema.decodeUnknownEffect(SendingCopy)(try queryNativeCall(graceFilesSendingCopyCall.instance, nativePlatformFor(graceFilesSendingCopyCall.instance), () => tryPromise(() => copy({ lease, id, page }))))
+    return made.id === id && made.page === page && copyMayLeave(made.longest, Math.floor(made.data.replace(/=+$/u, "").length * 3 / 4)) ? made.data : undefined
+  }
+
   return { changes: SubscriptionRef.changes(status), get: () => SubscriptionRef.get(status),
     sync: (next) => SubscriptionRef.update(status, (current) => ({
       ...current,
@@ -264,6 +296,8 @@ export const library = Layer.effect(Library, effect {
       if (files.length === 0) return new Map<string, Attached>()
       return serial.withPermit(scoped(contents(files))) catch () => new Map<string, Attached>()
     },
+    pageWords: effect (at) => serial.withPermit(scoped(pageWords(at))) catch () => ({ state: "PageNotRead" as const, words: "" }),
+    sendingCopy: effect (at) => serial.withPermit(scoped(sendingCopy(at))) catch () => undefined,
     capture: effect () => serial.withPermit(whileAdding(additions, scoped(capture()))) catch (cause) => ({ refused: refusedAs(cause) }),
     keepDownload: effect (download) => serial.withPermit(whileAdding(additions, scoped(keepDownload(download)))) catch (cause) => ({ refused: refusedAs(cause) }),
     camera: Boolean(port?.capture && port.commit) }
