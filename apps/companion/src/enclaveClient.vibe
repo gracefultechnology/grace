@@ -5,10 +5,9 @@ import type {
   CarePlanMode,
 } from "@repo/shared"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
-import {
-  Schemas as CompanionSchemas,
-  type SecretEnclaveSessionToken,
-  type ValidGrants,
+import type {
+  SecretEnclaveSessionToken,
+  ValidGrants,
 } from "../gen/companion.effect.vibe"
 import type { FamilyAlerts } from "../gen/app__calendar.ts"
 import {
