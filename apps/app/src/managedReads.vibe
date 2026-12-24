@@ -191,9 +191,10 @@ export function surfaceOwner(setup: Pick<SetupState, "graceAccount" | "googleLin
   return account.tag === "GraceDeviceSignedIn" || account.tag === "GraceSignedIn" && setup.googleLink.tag !== "GoogleLinkUnknown" ? "Hosted" : "Ours"
 }
 
-export function managedMailMissing(setup: Pick<SetupState, "graceAccount" | "googleLink">): boolean {
+export function managedMailMissing(setup: Pick<SetupState, "graceAccount" | "googleLink">): boolean | undefined {
   const link = setup.googleLink
-  return (link.tag === "GoogleLinkReady" || link.tag === "GoogleLinkConnected") && !mayReadManaged(setup.graceAccount, link, "ManagedEmail")
+  if (link.tag === "GoogleLinkUnknown" || link.tag === "GoogleLinkUnavailable") return undefined
+  return !mayReadManaged(setup.graceAccount, link, "ManagedEmail")
 }
 
 export type GuidedAuthority = { device: string; connected: string | undefined }
