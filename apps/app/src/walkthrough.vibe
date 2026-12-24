@@ -1017,7 +1017,8 @@ effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
   const samePage = !opening && w.execution.phase !== "Idle" && originPermitted(parsed.href, w.execution.origin, extraOrigins)
   const { kind, another } = samePage ? try taskAsked(deps, request.kind) : { kind: specTaskKind(request.kind), another: false }
   const opened = Option.isSome(deps.handoffs) ? try Ref.get(deps.handoffs.value.opened) : undefined
-  const paying = opened && sameSiteOrigin(parsed.origin, opened.key.origin) ? opened : samePage && !another ? try Ref.get(deps.paying) : undefined
+  const helped = (try deps.prep.get()).key.kind === "WebWalkthrough" && kind === "BillPay"
+  const paying = opened && sameSiteOrigin(parsed.origin, opened.key.origin) ? opened : samePage && (!another || helped) ? try Ref.get(deps.paying) : undefined
   if (samePage && !another && w.execution.phase !== "Paused" && !reviewIsOpen(w)) {
     try payFor(deps, paying)
     try observeCurrent(deps)

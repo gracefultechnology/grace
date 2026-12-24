@@ -903,6 +903,8 @@ describe("Grace story-driven QA coverage", () => {
       try desk.send({ type: "openGrace" }, sentBy("Person"))
       const { device, browser } = try desk.get()
       try desk.send({ type: "askAboutPage", pageQuestion: { deviceVersion: device.contextVersion, browserRevision: browser.revision } }, sentBy("Person"))
+      try guide.begin({ kind: "WebWalkthrough", goal: "Help me with this page", owner: "person" })
+      try guide.observe()
       try guide.begin({ kind: "PayBill", goal: "Pay my water bill", owner: "person" })
       try guide.observe()
       const review = buildWalkthroughReview({ workspace: try desk.get(), summaryPage: try guide.currentSummary(), owner: "person", target: "e-pay", summary: "Pay Now" })
