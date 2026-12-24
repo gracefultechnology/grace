@@ -72,6 +72,7 @@ export interface RedactedPageSummary {
   readonly checkout?: { readonly total?: string; readonly method?: string; readonly rate?: string }
   readonly hasPrivateInputs: boolean
   readonly hasAuthInputs: boolean
+  readonly asksForCode: boolean
   readonly hasUnfilledRequiredPrivateInputs: boolean
   readonly hasSavedPaymentMethod: boolean
 }
@@ -116,7 +117,7 @@ const confirmshamePattern = /\b(?:no\s+thanks.*full\s+price|keep\s+my\s+benefits
 const feePattern = /\b(?:convenience\s+fee|processing\s+fee|surcharge|express\s+shipping)\b/iu
 const authCodeInputPattern = /\b(?:password|passcode|verification\s+code|one[- ]time\s+code|otp|security\s+code|(?:auth(?:entication)?|sms|text|email|\d[- ]?digit|enter(?:\s+(?:your|the))?)\s+code)\b/iu
 const paymentInputPattern = /\b(?:cc[-_ ]?(?:name|num(?:ber)?|exp(?:[-_ ]?(?:year|month))?|csc)|card[-_ ]?(?:num(?:ber)?|holder|expiry|exp(?:iration)?|cvc|cvv)|name on card|expiry|expiration|exp(?:iry)?\.?[-_ ]?(?:date|month|year)|mm\s*\/\s*yy(?:yy)?|cvv2?|cvc2?|csc|iban|pin)\b/iu
-const loginIdentifierPattern = /\b(?:username|user[-_ ]?id|email|e-mail|phone|mobile)\b/iu
+const loginIdentifierPattern = /\b(?:user[-_ ]?(?:name|id)|email|e-mail|phone|mobile)\b/iu
 const loginPagePattern = /(?:^|\W)(?:sign[- ]?in|log[- ]?in|authenticate)(?:$|\W)/iu
 const personOnlyLabelPattern = /\b(?:password|passcode|verification\s+code|one[- ]time\s+code|otp|security\s+code|(?:auth(?:entication)?|sms|text|email|\d[- ]?digit|enter(?:\s+(?:your|the))?)\s+code|cvv|cvc|ssn|social\s+security|routing\s+number|account\s+number|card\s+number|sign\s+in|log\s+in|sign\s+out|log\s+out|continue\s+with\s+(?:google|apple|facebook))\b/iu
 const logoutActionPattern = /\b(?:(?:sign|log)[- ]?out|continue\s+with\s+(?:google|apple|facebook))\b/iu
@@ -210,18 +211,25 @@ function optionTokens(normalized: string): readonly string[] {
   return normalized.match(/\$?\d+(?:\.\d+)?|[a-z0-9]{2,}/gu) ?? []
 }
 
+function holdsOption(text: string, part: string): boolean {
+  const words = part.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
+  return new RegExp(`${/^\d/u.test(part) ? "(?<!\\d[.:]?)" : ""}${words}${/\d$/u.test(part) ? "(?!\\d)" : ""}`, "u").test(text)
+}
+
+// spec/app/execution.md, "Story: Get help on the website I chose"
 /** @throws {never} */
 export function resolveSelectOption(
   requested: string,
   element: PageElement | undefined,
-): { readonly kind: "matched"; readonly label: string } | { readonly kind: "none"; readonly available: readonly string[] } | undefined {
+): { readonly kind: "matched"; readonly label: string } | { readonly kind: "taken"; readonly label: string; readonly available: readonly string[] } | { readonly kind: "none"; readonly available: readonly string[] } | undefined {
   if (element === undefined || element.options === undefined || element.options.length === 0) return undefined
-  const enabled = element.options.filter((option) => !option.disabled)
-  const candidates = enabled.map((option) => ({
+  const entries = element.options.map((option) => ({
     label: (option.label ?? option.value ?? "").trim(),
     value: (option.value ?? "").trim(),
+    disabled: option.disabled === true,
   })).filter((entry) => entry.label !== "" || entry.value !== "")
-  if (candidates.length === 0) return undefined
+  const candidates = entries.filter((entry) => !entry.disabled)
+  const available = candidates.map((entry) => cleanText(entry.label || entry.value, 64)).filter(Boolean).slice(0, 10)
   const trimmed = requested.trim()
   const lowerReq = trimmed.toLowerCase()
   const exact = candidates.filter((entry) =>
@@ -229,12 +237,14 @@ export function resolveSelectOption(
   if (exact.length === 1) return { kind: "matched", label: exact[0].label || exact[0].value }
   const normReq = normalizeOptionText(trimmed)
   if (normReq !== "") {
-    const normExact = candidates.filter((entry) =>
+    const same = entries.filter((entry) =>
       normalizeOptionText(entry.label) === normReq || (entry.value !== "" && normalizeOptionText(entry.value) === normReq))
+    const normExact = same.filter((entry) => !entry.disabled)
     if (normExact.length === 1) return { kind: "matched", label: normExact[0].label || normExact[0].value }
+    if (normExact.length === 0 && same.length > 0) return { kind: "taken", label: cleanText(same[0].label || same[0].value, 64), available }
     const substring = candidates.filter((entry) => {
       const normLabel = normalizeOptionText(entry.label)
-      return normLabel !== "" && (normLabel.startsWith(normReq) || normReq.startsWith(normLabel) || normLabel.includes(normReq) || normReq.includes(normLabel))
+      return normLabel !== "" && (holdsOption(normLabel, normReq) || holdsOption(normReq, normLabel))
     })
     if (substring.length === 1) return { kind: "matched", label: substring[0].label || substring[0].value }
     const reqTokens = optionTokens(normReq)
@@ -249,7 +259,7 @@ export function resolveSelectOption(
       if (tokenMatches.length === 1) return { kind: "matched", label: tokenMatches[0].label || tokenMatches[0].value }
     }
   }
-  return { kind: "none", available: candidates.map((entry) => cleanText(entry.label || entry.value, 64)).filter(Boolean).slice(0, 10) }
+  return candidates.length === 0 ? undefined : { kind: "none", available }
 }
 
 function isAncestorCategoryLink(element: PageElement, currentUrl: string | undefined): boolean {
@@ -409,10 +419,14 @@ function isUnfilledPrivateInput(element: PageElement): boolean {
     !(element.value && element.value.trim() !== "")
 }
 
-export function hasLoginIdentifier(result: LinkObservation["result"]): boolean {
+export function loginIdentifiers(result: LinkObservation["result"]): readonly PageElement[] {
   const loginPage = [URL.parse(result.url)?.pathname, result.title, result.structuredRegions?.pageHeading].some((text) => text && loginPagePattern.test(text))
-  return loginPage && result.elements.some((item) => !item.disabled && isEditableControl(item) &&
-    (item.type === "email" || loginIdentifierPattern.test(item.label ?? item.fieldName ?? "")))
+  return loginPage ? result.elements.filter((item) => !item.disabled && isEditableControl(item) &&
+    (item.type === "email" || loginIdentifierPattern.test(item.label ?? item.fieldName ?? ""))) : []
+}
+
+export function hasLoginIdentifier(result: LinkObservation["result"]): boolean {
+  return loginIdentifiers(result).length > 0
 }
 
 export function collectPrivateFormContext(result: LinkObservation["result"]): PrivateFormContext {
@@ -697,13 +711,15 @@ function privateFieldValues(result: LinkObservation["result"], context: PrivateF
 
 const fixedPageKeys = new Set(["documentId", "frameScope", "snapshotId", "readyState", "id", "tag", "role", "type", "kind", "consequence", "actionTier", "sensitive"])
 
+const takesCode = (item: PageElement) => item.tag === "input" &&
+  (item.sensitive === "one-time-code" || item.sensitive === "otp" || item.sensitive === "verification-code" ||
+    /\b(?:one[- ]time|verification|sign[- ]in|security) code\b/iu.test(item.label ?? ""))
+
 // spec/app/browserControls.md, "Story: Find a sign-in code"
 /** @throws {never} */
 export function websiteCodeHelp(seen: LinkObservation, mailbox: boolean) {
   const page = seen.result
-  const field = page.elements.find((item) => item.tag === "input" && item.inViewport && !item.disabled && !item.frame &&
-    (item.sensitive === "one-time-code" || item.sensitive === "otp" || item.sensitive === "verification-code" ||
-      /\b(?:one[- ]time|verification|sign[- ]in|security) code\b/iu.test(item.label ?? "")))
+  const field = page.elements.find((item) => item.tag === "input" && item.inViewport && !item.disabled && !item.frame && takesCode(item))
   if (!field || field.hasInput) return "NoCodeHelp"
   const text = [page.text, page.structuredRegions?.pageHeading, field.nearbyText, field.heading,
     ...page.structuredRegions?.cards?.flatMap((card) => card.textLines ?? []) ?? []].join(" ").replace(/\s+/gu, " ")
@@ -880,6 +896,8 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
     darkPatternWarnings: [...warnings],
     hasPrivateInputs,
     hasAuthInputs,
+    asksForCode: result.structuredRegions?.forms?.some((form) => form.hasOtp === true) === true ||
+      result.elements.some((item) => item.disabled !== true && takesCode(item)),
     hasUnfilledRequiredPrivateInputs,
     hasSavedPaymentMethod,
   }

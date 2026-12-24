@@ -1405,6 +1405,10 @@ result is settled. A review is open while it belongs to the task in hand, or
 while nobody knows whether it was sent. One left by an earlier task, either
 unsent or settled, never holds back the task in hand.
 
+While a review of the task in hand is open, Grace opens no other website for
+her. When she asks for one, Grace says that it was not opened and why, and the
+page stays as it is.
+
 ```quint
 pure def canBeginOnCurrentPage(w: Workspace, taskRequest: TaskRequest, by: WorkspaceActor): bool =
   by == Person and mayAssist(w) and taskRequest.origin != "" and

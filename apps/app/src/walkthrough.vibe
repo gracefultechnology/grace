@@ -24,6 +24,7 @@ import {
   canDisputeFacts,
   canInspectAccess,
   canLearnFunding,
+  canNoteHerTyping,
   canReadFacts,
   graceMayTypeOnBill,
   kindAfterAsking,
@@ -33,7 +34,7 @@ import {
   startsAnotherTask,
 } from "../gen/app__prep.effect.vibe"
 import { siteGraceMayFill, siteGraceMayTap } from "../gen/app__billCues.ts"
-import { billFieldOf, payShown, picksAValue, readBill, typedOnBill } from "./billFacts.ts"
+import { billFieldOf, hidesHerTyping, payShown, picksAValue, readBill, typedOnBill } from "./billFacts.ts"
 import { personOnlyPress, siteElementsOf } from "./billPage.ts"
 import { dayOf } from "./calendarWindow.vibe"
 import {
@@ -106,7 +107,7 @@ import { dispatchAgentAction } from "./kinds/agentAction.vibe"
 import { NativePage, walkthroughPageState } from "./nativePage.vibe"
 import { PageId, type LinkObservation, type PageActionCommand } from "./nativePage.schema.ts"
 import { isSecureOrLoopbackUrl, sameLoadedSite, websiteAddress } from "./origin.ts"
-import { outcomeWords, referenceNumbers, statesFailure } from "./outcomeWords.ts"
+import { listsSeveral, outcomeWords, referenceNumbers, statesFailure } from "./outcomeWords.ts"
 import { withhold } from "./private.ts"
 import { recordWorkspaceReceipt } from "./receipts.vibe"
 import { SavedDetailsService } from "./savedDetails.vibe"
@@ -269,6 +270,7 @@ type PendingCommitTarget = {
   readonly origin: string
   readonly priorText: string
   readonly label: string
+  readonly shownLabel: string
   readonly heading: string
   readonly url: string
   readonly saidYes: boolean
@@ -808,8 +810,26 @@ effect function beginTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
     return try startTask(deps, request, undefined)
   }
   if ((try SubscriptionRef.get(deps.hand)) !== undefined) return false
+  if (w0.execution.phase !== "Idle" && reviewIsOpen(w0)) {
+    try tellNotOpened(deps, companyOf(request, site))
+    return false
+  }
   try Queue.offer(deps.opens, { ...request, site: site.href })
   return true
+}
+
+const companyOf = (request: BeginWalkthroughRequest, site: URL) => request.name?.trim() || site.hostname.replace(/^www\./u, "")
+
+// spec/app/workspace.md, "Starting a task on the already-loaded page keeps that page open"
+effect function tellNotOpened(deps: WalkthroughDeps, company: string) {
+  const w = try deps.workspace.get()
+  if (w.assistant.presentation === "Closed" || privateSurfaceActive(w)) return
+  const why = !reviewIsOpen(w)
+    ? "the tablet couldn’t start it just now. Ask whether to try again."
+    : `the payment or order already on the screen is still open. ${mayLeaveForAnotherTask(w)
+      ? "They can tap Cancel on it to leave it first."
+      : "They can tap Check again to see how it ended, or tell you to cancel it."}`
+  try PubSub.publish(deps.opened, `You did not open ${company}’s website. Tell the person it isn’t open and why: ${why}`)
 }
 
 const glide = "1500 millis"
@@ -821,7 +841,7 @@ effect function openSite(deps: WalkthroughDeps, request: BeginWalkthroughRequest
   if (site === undefined) return
   const said = (w: Workspace) => w.assistant.conversation.messages.filter((message) => message.author === "HumanMessage").length
   const heard = said(try deps.workspace.get())
-  const company = request.name?.trim() || site.hostname.replace(/^www\./u, "")
+  const company = companyOf(request, site)
   const steps: Record<GraceHand["target"], { readonly did: string; readonly todo: string }> = {
     collapse: { did: "made my window smaller", todo: "make my window smaller" },
     internet: { did: "opened the internet", todo: "open the internet" },
@@ -829,7 +849,12 @@ effect function openSite(deps: WalkthroughDeps, request: BeginWalkthroughRequest
     go: { did: `gone to ${company}`, todo: "gone to the site" },
   }
   const done: GraceHand["target"][] = []
-  const at: { started?: GraceHand["target"]; next?: GraceHand["target"] } = {}
+  const at: { started?: GraceHand["target"]; next?: GraceHand["target"]; refused?: boolean } = {}
+  const start = effect () => {
+    const begun = try startTask(deps, request, site)
+    at.refused = !begun
+    return begun
+  }
   const current = effect () => {
     const w = try deps.workspace.get()
     return w.assistant.presentation !== "Closed" && said(w) === heard && !privateSurfaceActive(w)
@@ -846,14 +871,14 @@ effect function openSite(deps: WalkthroughDeps, request: BeginWalkthroughRequest
   }
   const finished = (target: GraceHand["target"]) => { done.push(target); at.started = undefined; at.next = undefined }
   const opened = effect {
-    const start = try deps.workspace.get()
+    const before = try deps.workspace.get()
     if (request.watch === false) {
-      if (start.device.surface !== "Browser") {
+      if (before.device.surface !== "Browser") {
         if ((deps.workspace.send({ type: "visit", destination: "Browser" }, sentBy("Person")) catch () => undefined) === undefined) return false
       }
-      return try startTask(deps, request, site)
+      return try start()
     }
-    if (start.assistant.presentation === "Expanded") {
+    if (before.assistant.presentation === "Expanded") {
       if (!(try tap("collapse"))) return false
       try ensureCompact(deps)
       finished("collapse")
@@ -877,12 +902,15 @@ effect function openSite(deps: WalkthroughDeps, request: BeginWalkthroughRequest
     if (!(try current())) return false
     try SubscriptionRef.set(deps.hand, { target: "go", pressed: true, typed: name })
     try sleep(press)
-    return try startTask(deps, request, site)
+    return try start()
   }
   const went = try Effect.ensuring(opened, SubscriptionRef.set(deps.hand, undefined))
   if (!went) {
     // spec/app/assistant.md, "Close hides Grace and fences unfinished work without reporting completion"
-    if ((try deps.workspace.get()).assistant.presentation !== "Closed") return
+    if ((try deps.workspace.get()).assistant.presentation !== "Closed") {
+      if (at.refused) try tellNotOpened(deps, company)
+      return
+    }
     const parts = done.map((target) => steps[target].did)
     const { started, next } = at
     if (started !== undefined) parts.push(`started to ${steps[started].todo}`)
@@ -932,6 +960,10 @@ effect function followBill(deps: WalkthroughDeps, seen: ObservedPage | undefined
     if (prep.phase !== "NeedsAccess") try report(prep, "SignedOut")
     return
   }
+  // spec/app/prep.md, "A choice the person makes on the page itself becomes the choice to check"
+  const typedByGrace = new Set((try Ref.get(deps.trace)).filter((step) => step.action === "fill" && step.gateVerdict === "allowed").map((step) => step.targetRef))
+  if (canNoteHerTyping(prep, prep.version, "Host") && hidesHerTyping(seen.result.elements, typedByGrace))
+    deps.prep.send({ type: "noteHerTyping", expectedVersion: prep.version }, sentBy("Host")) catch () => undefined
   if (!reading.shown) return
   try Ref.set(deps.billRead, { task: seen.taskId, facts: reading.facts })
   if (prep.phase === "NeedsAccess" || prep.phase === "Blocked") try report(prep, "SignedIn")
@@ -1328,6 +1360,9 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
   if (normalizedRequest.operation === "select") {
     const requestedChoice = request.option ?? request.value ?? ""
     const optionMatch = resolveSelectOption(requestedChoice, element)
+    if (optionMatch?.kind === "taken") {
+      return try refuseStep(deps, baseTrace, startedAt, `“${optionMatch.label}” is not available on the website. Choose nothing in its place: tell the person, and ask which of these they want: ${optionMatch.available.join(", ")}.`)
+    }
     if (optionMatch?.kind === "none") {
       const optionReason = `Option "${requestedChoice}" did not uniquely match [${resolvedId}]; choose one exact option from: ${optionMatch.available.join(", ")}.`
       return try refuseStep(deps, baseTrace, startedAt, optionReason)
@@ -1479,7 +1514,9 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
 const cancellationActionPattern = /\b(?:cancel(?:lation)?|cancelar|anular)\b/iu
 const cancelledOutcomePattern = /\b(?:cancelled|canceled|cancellation\s+(?:confirmed|successful|complete[sd]?)|cancelad[oa]|anulad[oa])\b/iu
 const scheduledOutcomePattern = /\b(?:scheduled|booked|appointment\s+confirmed|programad[oa]|reservad[oa]|cita\s+confirmada)\b/iu
-const positiveOutcomePattern = /\b(?:confirmed|confirmation|thank\s+you|submitted|received|completed|paid|order\s+placed|payment\s+scheduled|payment\s+submitted|payment\s+received|payment\s+receipt|order\s+receipt|receipt\s*(?:#|no\.?|number|id)|enrolled|cancelled|canceled|sent|address\s+saved|changes\s+saved|successfully\s+(?:saved|posted|published|updated)|comment\s+posted|review\s+submitted|submission\s+created|gracias|recibid[oa]|confirmad[oa]|confirmaci[oó]n|completad[oa]|pagad[oa]|realizad[oa]|aceptad[oa]|enviad[oa]|cancelad[oa])\b/iu
+const sentThings = String.raw`(?:payment|order|message|request|application|transfer|money|email|form|\$[\d.,]*\d)`
+const sentThingsEs = String.raw`(?:pago|pedido|mensaje|solicitud|transferencia|dinero|correo|formulario|\$[\d.,]*\d)`
+const positiveOutcomePattern = new RegExp(String.raw`(?:\b|(?=\$))(?:confirmed|confirmation|thank\s+you|submitted|received|completed|paid|order\s+placed|payment\s+scheduled|payment\s+submitted|payment\s+received|payment\s+receipt|order\s+receipt|receipt\s*(?:#|no\.?|number|id)|enrolled|cancelled|canceled|${sentThings}\s+(?:(?:was|were|is|has|have|been|successfully)\s+)*sent|sent\s+(?:(?:your|the|this)\s+)?${sentThings}|address\s+saved|changes\s+saved|successfully\s+(?:saved|posted|published|updated)|comment\s+posted|review\s+submitted|submission\s+created|gracias|recibid[oa]|confirmad[oa]|confirmaci[oó]n|completad[oa]|pagad[oa]|realizad[oa]|aceptad[oa]|${sentThingsEs}\s+(?:(?:fue|ha|han|sido|est[aá]|se)\s+)*enviad[oa]|enviad[oa]\s+(?:(?:su|tu|el|la)\s+)?${sentThingsEs}|cancelad[oa])\b`, "iu")
 const thanksPattern = /\b(?:thank\s+you|thanks|gracias)\b/iu
 const reviewStepHeadingPattern = /^(?:review\b|confirm\s+(?:your\s+)?(?:payment|order|details|booking)\b)/iu
 const wizardStepPattern = /\bstep\s+(\d+)\s+of\s+(\d+)\b/iu
@@ -1604,6 +1641,8 @@ function classifyObservedOutcome(
     : hasScheduled || words.saysInWork || positiveOutcomePattern.test(fresh)
   const proof: PageProof = {
     ...words,
+    asksToVerify: words.asksToVerify || after.asksForCode,
+    severalShown: listsSeveral(rawText || visible, pending.priorText),
     saysDone,
     saysThanks: thanksPattern.test(fresh),
     saysScheduled: hasScheduled,
@@ -1615,8 +1654,9 @@ function classifyObservedOutcome(
   const unknown = { proof, outcome: undefined }
   const said = pageOutcome(commitment.key.kind, proof)
   if (said === "VerifiedFailure") return read(said)
+  if (proof.severalShown || proof.asksToVerify) return unknown
   if (isPreSubmitQuestion(after, pending.heading) && reference === "") return unknown
-  if (!saysDone && (commitment.dispatched || after.documentId === pending.documentId) && after.controls.some((control) => control.inReach && control.label === pending.label)) return unknown
+  if (!saysDone && (commitment.dispatched || after.documentId === pending.documentId) && after.controls.some((control) => control.inReach && control.label === pending.shownLabel)) return unknown
   if (proof.sameSite && isUnsubmittedIntermediatePage(after, visible, reference !== "", saysDone || words.saysPending)) {
     const navigated = after.url !== pending.url ||
       after.documentId !== pending.documentId ||
@@ -1647,7 +1687,7 @@ effect function nothingWasSent(deps: WalkthroughDeps, sheAsked: boolean): boolea
   if (outcome?.result === "NotSubmitted") return sheAsked
   return outcome === undefined && !pending.saidYes && !proof.saysDone && !proof.saysThanks && !proof.saysFailed &&
     after.documentId === pending.documentId && after.url === pending.url &&
-    after.controls.some((control) => control.inReach && control.label === pending.label)
+    after.controls.some((control) => control.inReach && control.label === pending.shownLabel)
 }
 
 // spec/app/workspace.md, "Her tap is seen when the reviewed page gives way after Grace pointed"
@@ -1751,7 +1791,7 @@ effect function lookForResultInPlace(deps: WalkthroughDeps, pointed: string): vo
     const after = try observeCurrent(deps)
     const w = try deps.workspace.get()
     if (pending === undefined || after === undefined || pointedReview(w) !== pointed || after.documentId !== pending.documentId ||
-        after.controls.some((control) => control.inReach && control.label === pending.label)) continue
+        after.controls.some((control) => control.inReach && control.label === pending.shownLabel)) continue
     if (!showsHowItEnded(classifyObservedOutcome(after, try safeOutcomeText(try SubscriptionRef.get(deps.lastObservation)), w.commitment, pending))) continue
     try observeTap(deps)
     return
@@ -2006,6 +2046,7 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
       origin: summary.origin,
       priorText: outcomeVisibleText(summary, try safeOutcomeText(raw)),
       label: matched.label ?? matched.id,
+      shownLabel: summary.controls.find((control) => control.id === matched.id)?.label ?? matched.label ?? matched.id,
       heading: summary.primaryHeading || summary.title || "",
       url: summary.url,
       saidYes: false,

@@ -1484,7 +1484,21 @@ it('Cues on the sample bill pages (spec/app/billCues.md, "Story: See on the page
   // spec/app/billCues.md, "When Grace names nothing, the cue is the obvious next step of the page"
   await turn("Help me pay my bill.", { text: "Tap the account number box, then type your account number.", actions: [{ kind: "beginTask", task: "PayBill", goal: "Pay my Riverside Power bill" }] });
   expect(cue()).toEqual({ at: "account", text: "Tap here, then type", tone: "instruction", detail: undefined, drawn: true });
-  website().document.querySelector<HTMLInputElement>("input[name=account]")!.value = "4417";
+  const signInPage = website().document;
+  const account = signInPage.querySelector<HTMLInputElement>("input[name=account]")!;
+  const password = signInPage.querySelector<HTMLInputElement>("input[name=password]")!.parentElement!;
+  const signInButton = signInPage.querySelector("form button")!;
+  account.previousSibling!.textContent = "User ID ";
+  password.remove();
+  signInButton.textContent = "Continue";
+  await turn("It asks for my user ID.", { text: "Type your user ID in the box.", actions: [] });
+  expect(cue()).toMatchObject({ at: "account", text: "Tap here, then type", tone: "instruction" });
+  account.value = "4417";
+  await turn("I typed my user ID.", { text: "Now go on to the next page.", actions: [] });
+  expect(cue()).toMatchObject({ at: "Continue", text: "Tap Continue", tone: "instruction" });
+  account.previousSibling!.textContent = "Account number ";
+  signInButton.before(password);
+  signInButton.textContent = "Sign in";
   // spec/app/billCues.md, "When Grace names nothing, the cue is the obvious next step of the page"
   await turn("Done.", { text: "Tap the password box, then type your password. I won't see it.", actions: [{ kind: "guide", target: "signin", emphasis: "instruction", title: "Tap Sign in" }] });
   expect(cue()).toMatchObject({ at: "password", text: "Tap here, then type", tone: "instruction" });

@@ -38,6 +38,7 @@ import { sentBy } from "../src/actors.auth.vibe"
 import { Agent, settingSteps, visitSteps } from "../src/agent.vibe"
 import { application } from "../src/app.vibe"
 import { billChoices, billLines, billWords, fillOffer, readBill } from "../src/billFacts.ts"
+import { billTargets, targetNames } from "../src/billPage.ts"
 import { detectBillInMessage } from "../src/mail.vibe"
 import { CalendarNews } from "../src/calendar.vibe"
 import { dayOf, instant, shownDays, startDay } from "../src/calendarWindow.vibe"
@@ -400,8 +401,8 @@ describe("Grace story-driven QA coverage", () => {
       walkthrough,
       Layer.mergeAll(Workspace.machine(), makeStubPage(url, heading, targetId, label, outcomeText, isSubmitted, outcomeUrl), storage),
     )
-  const tabletKeeping = (storage: KeyValueStore.KeyValueStore, url = "https://shop.example/checkout") =>
-    Layer.fresh(walkthroughLayer(url, "Your order", "e-pay", "Place order", undefined, undefined, undefined, Layer.succeed(KeyValueStore.KeyValueStore, storage)))
+  const tabletKeeping = (storage: KeyValueStore.KeyValueStore, url = "https://shop.example/checkout", button = "Place order") =>
+    Layer.fresh(walkthroughLayer(url, "Your order", "e-pay", button, undefined, undefined, undefined, Layer.succeed(KeyValueStore.KeyValueStore, storage)))
 
   const householdWalkthrough = (origin: string, url: string) => {
     const client = createEnclaveClient(origin)
@@ -1173,6 +1174,14 @@ describe("Grace story-driven QA coverage", () => {
     return { paying, onBill, after }
   }
 
+  effect function askForAnotherWebsite() {
+    const guide = try Walkthrough
+    const heard = try Effect.forkChild(Stream.runHead(guide.opened), { startImmediately: true })
+    const begun = try guide.begin({ kind: "WebWalkthrough", goal: "Look at my water bill", owner: "owner-1", site: "https://utility.example/pay", name: "City Water" })
+    const told = Effect.timeout(Fiber.join(heard), "10 seconds") catch () => Option.none<string>()
+    return { begun, told: Option.getOrElse(told, () => "") }
+  }
+
   // spec/app/workspace.md, "Starting a task on the already-loaded page keeps that page open"
   it.live("Asking to pay a bill sets an unsent review aside, and waits while her tap has no known result", () => effect {
     const url = "https://shop.example/checkout"
@@ -1193,11 +1202,18 @@ describe("Grace story-driven QA coverage", () => {
       })
     }
     provide walkthroughLayer(url, "Your order", "e-pay", "Place order") {
-      const { guide } = try stageShopOrder(url)
+      const { desk, guide } = try stageShopOrder(url)
+      const page = Browser.activeTab((try desk.get()).browser)
+      const toldUnsent = try askForAnotherWebsite()
       try guide.approveCommitment()
       const tapped = try guide.observeCommitmentTap()
+      const toldUnsettled = try askForAnotherWebsite()
       const { paying, onBill, after } = try askToPayBill()
       try Effect.try(() => {
+        for (const { told } of [toldUnsent, toldUnsettled]) assert.match(told, /did not open City Water’s website.*still open/u)
+        assert.match(toldUnsettled.told, /Check again/u)
+        assert.deepStrictEqual([toldUnsent.begun, toldUnsettled.begun], [false, false])
+        assert.deepEqual(Browser.activeTab(after.browser), page)
         assert.isTrue(tapped)
         assert.isFalse(paying)
         assert.isFalse(onBill)
@@ -1475,18 +1491,20 @@ describe("Grace story-driven QA coverage", () => {
   // spec/app/commitment.md, "Leaving the review through Edit before any submit tap returns the commitment to a draft"
   it.live("Cancel before her yes on an unchanged review leaves nothing to look at after a restart, and Cancel after it does", () => effect {
     const url = "https://shop.example/checkout"
-    for (const saidYes of [false, true]) {
+    for (const { saidYes, button } of [{ saidYes: false, button: "Place order" }, { saidYes: false, button: "Pay \n$84.20" }, { saidYes: true, button: "Place order" }]) {
       provide Layer.fresh(KeyValueStore.layerMemory) {
         const storage = try KeyValueStore.KeyValueStore
-        provide tabletKeeping(storage) {
+        provide tabletKeeping(storage, url, button) {
           const { guide } = try stageShopOrder(url, "person")
+          const held = try guide.stagingRefusal()
           if (saidYes) try guide.approveCommitment()
           const declined = try guide.declineCommitment()
           const journal = try commitmentJournal()
           const { records } = try journal.restore("person")
           try Effect.try(() => {
+            assert.isUndefined(held, button)
             assert.isTrue(declined)
-            assert.deepStrictEqual(records.map((p) => p.result), saidYes ? ["Unknown"] : [])
+            assert.deepStrictEqual(records.map((p) => p.result), saidYes ? ["Unknown"] : [], button)
           })
         }
       }
@@ -1919,6 +1937,71 @@ describe("Grace story-driven QA coverage", () => {
         assert.equal(phase, "Preparing")
       })
     }
+    for (const [label, group, amount, fillBy] of [
+      ["Checking ...9012 ($2,310.45 available)", "Pay from", 8420, "NotAsked"], ["Savings ...4410 (available amount $900.00)", "", 8420, "NotAsked"],
+      ["Half of it now $42.10", "Payment amount", 4210, "PersonFills"],
+    ] as const) {
+      const choices = { text: "Statement balance $84.20", elements: [...paymentForm] }
+      provide billWebsite(url, choices, []) {
+        const bill = try prepareWaterBill(url, "confirmed")
+        if (!bill) return
+        const { guide } = bill
+        choices.elements = [...paymentForm, stubField("e-choice", label, { type: "radio", role: "radio", group, checked: true, edited: true })]
+        try guide.observe()
+        for (let turn = 0; turn < 20; turn += 1) try Effect.yieldNow
+        const tapped = try guide.prepState()
+        try Effect.try(() => {
+          assert.equal(tapped.choice.tag === "PayTerms" && tapped.choice.pay.amount, amount, label)
+          assert.equal(tapped.fillBy, fillBy, label)
+        })
+      }
+    }
+    for (const [id, text] of [["e-amount", "Statement balance $84.20"], ["e-amount", "City Water"], ["e-date", "Statement balance $84.20"]]) {
+      const hidden = { text, elements: [...paymentForm] }
+      provide billWebsite(url, hidden, []) {
+        const bill = try prepareWaterBill(url, "confirmed")
+        if (!bill) return
+        const { guide } = bill
+        const asked = fillOffer(try guide.prepState(), 10)
+        hidden.elements = paymentForm.map((element) => ({ ...element, edited: element.id === id, hasInput: element.id === id }))
+        try guide.observe()
+        for (let turn = 0; turn < 20; turn += 1) try Effect.yieldNow
+        const typing = try guide.prepState()
+        try Effect.try(() => {
+          assert.isDefined(asked, id)
+          assert.equal(typing.fillBy, "PersonFills", id)
+          assert.isUndefined(fillOffer(typing, 10), id)
+          assert.isTrue(typing.choice.tag === "PayTerms" && typing.choice.pay.amount === 8420, id)
+        })
+      }
+    }
+  })
+
+  // spec/app/prep.md, "A choice the person makes on the page itself becomes the choice to check"
+  it.effect("What Grace typed for one choice is not taken for hers when she chooses another", () => effect {
+    const url = "https://utility.example/pay"
+    try TestClock.setTime(Date.UTC(2026, 11, 22, 18))
+    const page = { text: "Statement balance $84.20\nMinimum payment due $35.00", elements: [...paymentForm] }
+    provide billWebsite(url, page, []) {
+      const guide = try readingBill(url)
+      try prepReaches(guide, "Choosing")
+      try guide.confirmPrepFacts()
+      const today = dayOf(Date.UTC(2026, 11, 22, 18))
+      const [first, second] = billChoices(try guide.prepState(), today).map(({ pay }) => pay)
+      if (!first || !second || !validProposal(first) || !validProposal(second)) return assert.fail("Two amounts are offered")
+      try guide.choosePrepTerms({ tag: "PayTerms", pay: first })
+      try guide.decidePrepFill("GraceFills")
+      const filled = try guide.step({ operation: "fill", target: "e-amount", value: "84.20" })
+      try guide.choosePrepTerms({ tag: "PayTerms", pay: second })
+      page.elements = paymentForm.map((element) => ({ ...element, edited: element.id === "e-amount", hasInput: element.id === "e-amount" }))
+      try guide.observe()
+      for (let turn = 0; turn < 20; turn += 1) try Effect.yieldNow
+      const offer = fillOffer(try guide.prepState(), today)
+      try Effect.try(() => {
+        assert.equal(filled.kind, "Applied")
+        assert.match(offer ?? "", /\$35\.00/u)
+      })
+    }
   })
 
   // spec/app/prep.md, "Grace guides to no new payment while the bill is already being paid or nothing is due"
@@ -1946,16 +2029,76 @@ describe("Grace story-driven QA coverage", () => {
     }
   })
 
+  const pageWith = (text: string, elements: readonly StubElement[] = [], title = "City Water"): LinkObservation => ({
+    documentId: "doc-1", frameScope: "main",
+    result: { snapshotId: "snap-1", url: "https://utility.example/pay", complete: true, readyState: "complete", title, text, domRevision: 1, blockers: [], elements },
+  })
+  const factsOn = (text: string, elements: readonly StubElement[] = []) => readBill(pageWith(text, elements), 20000, undefined).facts
+
+  // spec/app/billCues.md, "When Grace names nothing, the cue is the obvious next step of the page"
+  it("A sign-in page that asks for the user name alone has a user name box to mark, and a newsletter box is not one", () => {
+    const next = stubField("e-next", "Continue", { tag: "button", type: "submit" })
+    const targets = (title: string, box: StubElement) => [...billTargets(pageWith("", [box, next], title))].map(([target, { nodeId, done }]) => [targetNames[target], nodeId, done])
+    for (const label of ["User ID", "User name", "Email or phone"]) {
+      assert.deepStrictEqual(targets("City Water: sign in", stubField("e-user", label)), [["username", "e-user", false], ["continue", "e-next", false]], label)
+      assert.deepStrictEqual(targets("City Water: sign in", stubField("e-user", label, { hasInput: true })), [["username", "e-user", true], ["continue", "e-next", false]], label)
+    }
+    assert.deepStrictEqual(targets("City Water newsletter", stubField("e-news", "Email")), [["continue", "e-next", false]])
+  })
+
+  // spec/app/billKind.md, "A bill's facts keep unknown amounts apart from zero, and whole facts never hold a negative fee"
+  it("A fee for paying late or for a returned payment is not a fee for paying now", () => {
+    const fee = (text: string) => factsOn(`Statement balance $84.20\n${text}`).fee
+    const penalties = ["Late payment fee $29.00", "Returned payment fee: $29.00", "You may be charged a late payment fee of $40.00", "Missed payment fee $15.00"]
+    assert.deepStrictEqual(penalties.map(fee), penalties.map(() => ({ known: false, amount: 0 })))
+    assert.deepStrictEqual(fee("Payment fee $2.00\nLate payment fee $29.00"), { known: true, amount: 200 })
+  })
+
+  // spec/app/billKind.md, "Story: Read a bill and judge a payment against it"
+  it("A bill whose title says the account is past due is read, and a page of past bills is not", () => {
+    const shown = (title: string) => readBill(pageWith("Statement balance $84.20", [], title), 20000, undefined).shown
+    assert.deepStrictEqual(["Your account is past due | City Water", "Past-due balance", "City Water"].map(shown), [true, true, true])
+    assert.deepStrictEqual(["Past bills", "Previous statements", "Payment history"].map(shown), [false, false, false])
+  })
+
+  // spec/app/billKind.md, "Story: Read a bill and judge a payment against it"
+  it("An account whose bank's name starts with New or Add is offered, and an option that adds an account is not", () => {
+    const accounts = ["New York Community Checking 1234", "Addition Financial Savings 9912"]
+    const placeholders = ["Select an account", "Choose one", "Add a new account", "Add bank account", "Add checking account", "New card", "New checking account", "New", "Other", "Other payment method", "-- Select --"]
+    const options = [...placeholders, ...accounts].map((label) => ({ label, value: label, disabled: false, selected: false }))
+    assert.deepStrictEqual(factsOn("Statement balance $84.20", [stubField("e-from", "Pay from", { tag: "select", type: null, options })]).funding, accounts)
+  })
+
+  // spec/app/billKind.md, "A bill's facts keep unknown amounts apart from zero, and whole facts never hold a negative fee"
+  it("The balance of an earlier bill is never read as what is owed now", () => {
+    const bills = [
+      "Previous statement balance $500.00\nPayments received -$500.00\nAmount due $84.12",
+      "Previous statement balance $1,102.13\nNew balance $84.12",
+      "Prior balance $500.00\nPrior statement balance $500.00\nAmount due $84.12",
+      "Past statement balance: $500.00\nTotal amount due $84.12",
+      "Last statement balance $84.12",
+      "Statement balance $84.12",
+    ]
+    assert.deepStrictEqual(bills.map((text) => factsOn(text).statement), bills.map(() => ({ known: true, amount: 8412 })))
+  })
+
   // spec/app/billKind.md, "A bill is already being paid, has nothing due, can be paid, or cannot be paid online for a stated reason"
   it("Only a plain statement that automatic payments are on counts as a payment already set", () => {
-    const reading = (text: string, elements: readonly StubElement[] = []) => readBill({
-      documentId: "doc-1", frameScope: "main",
-      result: { snapshotId: "snap-1", url: "https://utility.example/pay", complete: true, readyState: "complete", title: "City Water", text: `Statement balance $84.20\n${text}`, domRevision: 1, blockers: [], elements },
-    }, 20000, undefined).facts.scheduled
+    const reading = (text: string, elements: readonly StubElement[] = []) => factsOn(`Statement balance $84.20\n${text}`, elements).scheduled
     const offers = [
       "Turn AutoPay on", "Set up AutoPay on your account", "Save $5 a month with AutoPay on your bill", "Enroll in AutoPay on the next page",
       "Customers enrolled in AutoPay save $5", "Get AutoPay on us", "Is AutoPay on?", "AutoPay: Off", "AutoPay is not on", "AutoPay on your bill saves $5",
     ]
+    const help = [
+      "Any payment scheduled for a weekend or holiday posts the next business day", "A payment scheduled on a holiday posts the next day",
+      "Our payment system is scheduled for maintenance on December 23", "No payment is scheduled for December 23", "There is no pending payment of $84.12",
+    ]
+    const set = [
+      "Payment of $84.20 scheduled for December 23", "Payment of $84.20 is scheduled for Friday", "Your payment is scheduled for 12/23", "Your payment is scheduled for tomorrow",
+      "Payment no. 4481 of $84.12 is scheduled for December 23", "Confirmation No. 4481: payment of $84.12 is scheduled for December 23", "Confirmation no. RP-20419. Payment pending on December 23",
+    ]
+    assert.deepStrictEqual(help.filter((text) => reading(text)), [])
+    assert.deepStrictEqual(set.filter((text) => !reading(text)), [])
     const statements = ["AutoPay: On", "AutoPay is on", "AutoPay is active.", "Automatic payments are enrolled", "You’re enrolled in AutoPay", "AutoPay is on. We take the payment on the due day."]
     assert.deepStrictEqual(offers.filter((text) => reading(text)), [])
     assert.deepStrictEqual(statements.filter((text) => !reading(text)), [])
@@ -2141,6 +2284,19 @@ describe("Grace story-driven QA coverage", () => {
       { text: "Payment received. You paid $48.20. Your confirmation number is RP-20419.", at: elsewhere, expected: unknown },
       { text: "Payment received. Your confirmation number is RP-20419.", at: elsewhere, expected: unknown },
       { text: "Your payment of $84.20 was declined.", at: elsewhere, expected: unknown },
+      { text: "We sent a code to your phone.\nEnter the code to continue.\nTransaction ID: RP-20419", expected: unknown },
+      { text: "Payment received by your bank.\nEnter the 6-digit code we texted you.\nTransaction ID: RP-20419", expected: unknown },
+      { text: "Pago recibido por su banco.\nIngrese el código que le enviamos.\nNúmero de transacción: RP-20419", expected: unknown },
+      { text: "We sent a code to your phone.\nEnter the code to pay $84.20.\nTransaction ID: RP-20419", at: elsewhere, expected: unknown },
+      { text: "We sent a notification. Approve it in your bank app. Transaction ID: RP-20419", expected: unknown },
+      { text: "Your payment is pending.\nEnter the verification code we sent you.", expected: unknown },
+      { text: "Payment sent. Your confirmation number is RP-20419. Create an account: choose a password.", expected: paid },
+      { text: "Payment received. Your confirmation number is RP-20419. Enter the code SAVE10 at checkout next time.", expected: paid },
+      { text: "Payment activity\nDec 22, 2026\n$84.20\nProcessing\nNov 22, 2026\n$84.20\nDeclined", expected: unknown },
+      { text: "Payment activity\nDec 22, 2026\n$84.20\nProcessing\nNov 22, 2026\n$91.10\nPaid\nConfirmation number AB-77120", expected: unknown },
+      { text: "Payment activity\nDec 22, 2026\tCity Water\t$84.20\tPayment pending\nNov 22, 2026\tCity Water\t$91.10\tPayment received\tConfirmation number AB-77120", expected: unknown },
+      { text: "Payment received\nConfirmation number AB-77120\nPayment received\nConfirmation number AB-66010", expected: unknown },
+      { text: "Payment received\nPaid\nConfirmation number RP-20419\nOrder number WB-5510\nPayment date\nDecember 22, 2026\nAmount\n$84.20\nFee\n$0.00\nNext bill due\nJanuary 22, 2027\nBalance\n$0.00", expected: paid },
     ]
     for (const item of pages) {
       const label = `${item.text} ${item.at ?? ""}`
@@ -2160,6 +2316,33 @@ describe("Grace story-driven QA coverage", () => {
           assert.deepStrictEqual({ recorded, stage: commitment.stage, result: commitment.result, reference: commitment.reference, noNumber }, item.expected, label)
           assert.equal(commitment.key.origin, "https://shop.example", label)
         })
+      }
+    }
+  })
+
+  // spec/app/billKind.md, "A page proves a payment only by saying so beside a number read from it, and a possible failure is not a failure"
+  it.live("A box for a security code or a message sent to her phone is not taken for a receipt, and one that offers an account is", () => effect {
+    const unknown = { recorded: false, stage: "Checking", result: "Unknown" }
+    const paid = { recorded: true, stage: "Resolved", result: "Completed" }
+    const code = stubField("e-code", "Code", { sensitive: "one-time-code", hasInput: false })
+    const password = stubField("e-new", "Choose a password", { type: "password", sensitive: "password" })
+    const pages = [
+      { text: "Payment received.", elements: [code], expected: unknown },
+      { text: "Payment received.", elements: [password], expected: paid },
+      { text: "We sent a message to your phone.", elements: [], expected: unknown },
+      { text: "Your payment has been sent.", elements: [], expected: paid },
+    ]
+    for (const { text, elements, expected } of pages) {
+      provide Layer.fresh(KeyValueStore.layerMemory) {
+        const { url, shown, website } = try storedShopOrder()
+        provide website {
+          const { desk, guide } = try tappedPlaceOrder(url, () => {
+            Object.assign(shown, { url: `${url}/result`, documentId: "doc-2", text: `${text}\nTransaction ID: RP-20419`, elements })
+          })
+          const recorded = try guide.checkCommitmentOutcome()
+          const { commitment } = try desk.get()
+          try Effect.try(() => assert.deepStrictEqual({ recorded, stage: commitment.stage, result: commitment.result }, expected, `${text} ${elements.length}`))
+        }
       }
     }
   })
