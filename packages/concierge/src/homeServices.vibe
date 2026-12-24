@@ -29,6 +29,7 @@ import {
   canSelectGooglePlacesVendor,
   decodeEvent,
   decodeState,
+  declassifyForSummaryCheck,
   approvedAhead,
   initial as homeServicesInitial,
   isHomeCaregiver,
@@ -210,7 +211,6 @@ export const homeServicesFromMachine = Layer.effect(
     const voicePool = try OutboundVoicePoolService
     const scrubber = try ZoneTwoScrubberService
     const gate = try Semaphore.make(1)
-    let lastAddressLower = ""
 
     effect function send(event: HomeServiceEvent, by: Sender<HomeActor>) {
       return try gate.withPermits(1)(effect {
@@ -234,12 +234,10 @@ export const homeServicesFromMachine = Layer.effect(
       },
       // spec/concierge/homeServices.md, "Story: Margaret sets up Services"
       effect setUpServices(homeAddress: string, by: Sender<HomeActor>) {
-        const next = try send(
+        return try send(
           { type: "setUpServices", homeAddress: Schema.decodeUnknownSync(Schemas.SecretHomeAddress)(homeAddress) },
           by,
         )
-        lastAddressLower = homeAddress.trim().toLowerCase()
-        return next
       },
       effect setServiceCap(serviceCapCents: number, askEveryTime: boolean, by: Sender<HomeActor>) {
         return try send({ type: "setServiceCap", serviceCapCents, askEveryTime }, by)
@@ -257,7 +255,8 @@ export const homeServicesFromMachine = Layer.effect(
                 detail: "The job summary must contain zero PHI",
               })
             }
-            if (lastAddressLower !== "" && summary.toLowerCase().includes(lastAddressLower)) {
+            const address = declassifyForSummaryCheck((try homeMachine.get()).homeAddress).trim().toLowerCase()
+            if (address !== "" && summary.toLowerCase().includes(address)) {
               throw new HomeServiceBoundaryBlocked({
                 reason: "AddressLeakInQuoteSummary",
                 detail: "The street address stays withheld until a hire",

@@ -1351,6 +1351,11 @@ it.effect(
           try assertDeep(try recovered.state(), restored)
           try assertDeep(try captureErrorTag(recovered.releaseAddressAndDispatch("job-1", pro, sentBy("SeniorOwner"))), "Rejected")
           try assertDeep((try recovered.state()).jobs[0]?.addressReleased, false)
+          try assertDeep(
+            try captureErrorTag(recovered.askForHelp({ jobId: "job-9", category: "Cleaner", summary: "Clean the windows at 412 maple grove lane apt 3b", by: sentBy("SeniorOwner") })),
+            "HomeServiceBoundaryBlocked",
+          )
+          try assertDeep(try recovered.state(), restored)
         }
         try assertDeep(try captureErrorTag(home.requestHireCoSign("job-1", pro, sentBy("SeniorOwner"))), "Rejected")
         const hired = try home.releaseAddressAndDispatch("job-1", pro, sentBy("SeniorOwner"))

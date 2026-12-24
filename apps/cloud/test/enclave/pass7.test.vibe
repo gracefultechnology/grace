@@ -1072,6 +1072,8 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         try TestClock.setTime(0)
 
         try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "setUpServices", homeAddress: "123 Oak St" } })).status, 200, "setUpServices")
+        const addressInRequest = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "askForHelp", jobId: "j-p7", category: "Plumber", summary: "Leaky sink at 123 oak st" }, account: "acc_p7_senior" })
+        try expectDeep([addressInRequest.status, addressInRequest.body.reason], [422, "AddressLeakInQuoteSummary"], "her address is kept out of the request")
         try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "askForHelp", jobId: "j-p7", category: "Plumber", summary: "Leaky sink" }, account: "acc_p7_senior" })).status, 200, "askForHelp")
         try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "checkTrustedPros", jobId: "j-p7" }, account: "acc_p7_concierge" })).status, 200, "checkTrustedPros")
         const placesRes = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "searchGooglePlaces", jobId: "j-p7", categoryQuery: "plumber" }, account: "acc_p7_concierge", env: voiceEnv, dbOverride: trackedDb })
