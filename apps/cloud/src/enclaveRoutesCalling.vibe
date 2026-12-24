@@ -182,7 +182,7 @@ function circleCallingIds(circle: CareCircle) {
   const primaryCaregiverId = circle.knownIds.find(
     (id) => circle.roles[id] === "PrimaryCaregiver" && circle.statuses[id] === "ActiveMember",
   ) ?? ""
-  const primaryId = helpIds.includes(primaryCaregiverId) ? primaryCaregiverId : ""
+  const primaryId = circle.carePlan === "ManagedMemorySupport" && helpIds.includes(primaryCaregiverId) ? primaryCaregiverId : ""
   return { callableIds, seeIds, helpIds, primaryId, primaryCaregiverId }
 }
 

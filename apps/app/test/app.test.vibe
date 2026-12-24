@@ -1,7 +1,10 @@
 // spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/emailItem.md, "Story: Find and open the email I intend"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"; spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendar.md, "Story: Add and correct an appointment or bill reminder"; spec/app/email.md, "A scam warning needs current evidence and holds that message's links"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"; spec/kinds/nativeBridge.md, "Every native call targets one of Grace's 17 registered Capacitor plugins"
+import { homeServicesInitial, ridePlanningInitial, type Ride, type Services } from "@repo/concierge"
+import { alertLine, alertOf, initialCareCircle, managedCountdownSec, type AlertConcern, type AlertLine, type Call, type CareCircle, type Delivery, type LiveKitSessionState } from "@repo/shared"
 import { sentBy } from "../src/actors.auth.vibe"
 import { assert, it } from "@effect/vitest"
 import { Digest } from "effect/crypto"
+import { TestClock } from "effect/testing"
 import { ExperimentalNodeLocks } from "vibelang-runtime/experimental/platform-node"
 import { inject } from "vitest"
 import { Client } from "pg"
@@ -9,15 +12,16 @@ import { googleRequest } from "../../../vendor/eliza/packages/cloud-worker/src/g
 import { approveSave, beginEdit, create, edit, initial as noEntry, noReminder, save, saveFailed, type Calendar } from "../gen/app__calendar.effect.vibe"
 import { canStoreCreated, initial as noView, storeCreated } from "../gen/app__calendarView.effect.vibe"
 import { Machine as AccountsMachine, machine as accountsMachine } from "../gen/app__accounts.effect.vibe"
+import { initial as musicInitial, type Music } from "../gen/app__music.effect.vibe"
 import { Machine as ProposalMachine } from "../gen/app__proposal.effect.vibe"
 import { Machine as SetupMachine, machine as setupMachine, tabletAccount } from "../gen/app__setup.effect.vibe"
-import { machine as workspacesMachine } from "../gen/app__workspace.effect.vibe"
+import { Machine as WorkspacesMachine, machine as workspacesMachine } from "../gen/app__workspace.effect.vibe"
 import { exampleDetection, graceWakeConfigureCall, graceWakeStatusCall, Machine as WakeMachine, machine as wakeMachine } from "../gen/app__wake.effect.vibe"
 import { type AccountBridge, type TabletEnclaveRequest } from "../src/accountPlugin.ts"
 import { signedOutTablet } from "./tabletAccount.ts"
 import { accounts } from "../src/accounts.vibe"
 import { createLiveCall } from "../src/care/liveCall.ts"
-import { CarePlatform, carePlatform, type RemoteHelpRequest } from "../src/carePlatform.vibe"
+import { CarePlatform, carePlatform, type CarePlatformSnapshot, type RemoteHelpRequest } from "../src/carePlatform.vibe"
 import { createEnclaveClient, householdEnclave, resolveTabletEnclaveOrigin } from "../src/enclaveClient.vibe"
 import { managePaymentCardsCall } from "../gen/app__setup.effect.vibe"
 import { mayManagePaymentCards, closePasswords, initial as closedPasswordView, lockPasswords, openPasswords, passwordOwnerChanged, reportLogins } from "../gen/app.effect.vibe"
@@ -29,6 +33,7 @@ import { accountRequests, googleChanges, googleReads, googleRoute } from "../src
 import { type AccountRef, Connector, connector, NeedsSignIn, type Published, secretPassword, SignInPage } from "../src/connector.vibe"
 import { Stored } from "../src/connector.schema.ts"
 import { savedState } from "./fixtures/savedState.ts"
+import { testCircleFixture, testMedicinesFixture } from "./careFixtures.ts"
 import { liveCallWithAnna } from "./liveCall.ts"
 import { startLoopbackEnclave } from "./loopbackEnclave.ts"
 import { client, expire, otherPassword, outage, parts, reply, script, sendBy, sentMail, sessions, signIn, turns, unending, type Visit, visiting } from "./cloud.vibe"
@@ -808,7 +813,7 @@ effect function requestAndAwait(care: CarePlatform.Shape, requests: Queue.Queue<
   try Stream.runHead(Stream.filter(care.changes, (snap) => snap.remote.sharePhase === "ShareAsked"))
 }
 
-it.live('Tablet ends a session whose kill switch breaches its SLA, audits it, and refuses a snoozed check-in (spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out")', () => effect {
+it.live('Tablet stops sharing while another request is still waiting, ends a session whose kill switch breaches its SLA, audits it, and refuses a snoozed check-in (spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out")', () => effect {
   const listenerReady = try Deferred.make<(event: RemoteKillSwitchEvent) => void>()
   const slowPrivacy: PrivateViewPlugin = {
     protect: () => Promise.resolve(),
@@ -826,10 +831,15 @@ it.live('Tablet ends a session whose kill switch breaches its SLA, audits it, an
   })
 
   const breachAudited = try Deferred.make<string>()
+  const micAsked = try Deferred.make<void>()
+  const micAnswered = try Deferred.make<void>()
   const server = try tryPromise(() => startLoopbackEnclave((entry) => {
     if (entry.body.includes("tablet_remote_kill_sla_breach_HardwareVolumeChord1s")) {
       Deferred.doneUnsafe(breachAudited, Effect.succeed(entry.body))
     }
+    if (!entry.body.includes("setMic")) return undefined
+    Deferred.doneUnsafe(micAsked, Effect.void)
+    return { after: runPromise(Deferred.await(micAnswered)) }
   }))
   const enclave = createEnclaveClient(server.origin, "test-enclave-token")
   const requests = try Queue.unbounded<RemoteHelpRequest>()
@@ -839,7 +849,13 @@ it.live('Tablet ends a session whose kill switch breaches its SLA, audits it, an
       const emitKill = try Deferred.await(listenerReady)
       try requestAndAwait(care, requests)
       try care.approveRemoteHelp()
-      const killed = try care.killRemoteSession("StopSafeZonePill")
+      const muting = try fork.scoped care.setCallMic(false)
+      try Deferred.await(micAsked)
+      const stopped = try Effect.timeoutOption(care.killRemoteSession("StopSafeZonePill"), "2 seconds")
+      Deferred.doneUnsafe(micAnswered, Effect.void)
+      try Fiber.join(muting)
+      try Effect.try(() => assert.strictEqual(Option.isSome(stopped), true, "Stop sharing waited for another request"))
+      const killed = try care.snapshot()
 
       try requestAndAwait(care, requests)
       try care.approveRemoteHelp()
@@ -1079,6 +1095,509 @@ it.live('LiveKit calling uses single capture, setMediaEnabled without reconnect,
         pointerWho: "anna",
         controllerAfterTouch: "senior",
         phaseAfterHangUp: "Ended",
+      }))
+    }
+  }, Effect.promise(() => server.close()))
+})
+
+it.live('A call that connects and ends from the other side reaches the tablet by itself: Music and Videos wait while it is on and play again after it, and an answered call joins its room once and stays in it (spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent")', () => effect {
+  let calling: Record<string, unknown> = { phase: "Ringing", caller: "senior" }
+  let grants = 0
+  const server = try tryPromise(() => startLoopbackEnclave((entry) => {
+    if (entry.url !== "/api/product/enclave/calling") return undefined
+    grants += 1
+    return { payload: { ok: true, state: calling, livekit: { url: "wss://lk.grace.test", roomName: "grace-call-1", token: `tok-${grants}` } } }
+  }))
+  const room = { joined: 0, left: 0, drop: () => {} }
+  const roomCall = createLiveCall((options) => {
+    let state: LiveKitSessionState = "connected"
+    room.joined += 1
+    room.drop = () => {
+      state = "disconnected"
+      options.onStateChange?.(state)
+    }
+    return {
+      url: options.connection.url, wsUrl: options.connection.url, roomName: options.connection.roomName, state: () => state, attachElements: () => undefined,
+      setScreenShareEnabled: () => Promise.resolve(), publishControlData: () => Promise.resolve(true), getRemoteTracks: () => [],
+      disconnect: () => { room.left += 1 },
+    }
+  })
+  const enclave = createEnclaveClient(server.origin, "test-enclave-token")
+  const outgoing: Call = { ...liveCallWithAnna, phase: "Ringing", joined: ["senior"] }
+  const music: Music = { ...musicInitial, radioList: "Reached", playback: "Playing", station: musicInitial.stations[0].id }
+  try Effect.ensuring(effect {
+    provide Layer.provide(carePlatform(undefined, { videoCallingEnabled: true, enclave, call: outgoing, music, pollIntervalMs: 50 }), workspacesMachine()) {
+      const care = try CarePlatform
+      const heard = effect (wanted: Call["phase"]) => {
+        const seen = try Stream.runHead(Stream.filter(care.changes, (s) => s.remote.phase === wanted))
+        const { music: radio, videos } = Option.getOrThrow(seen)
+        return { radio: radio.playback, ringing: radio.ringing, radioInCall: radio.inCall, videosInCall: videos.inCall }
+      }
+      calling = { phase: "Live", caller: "senior", joined: ["senior", "anna"] }
+      const connected = try heard("Live")
+      calling = { phase: "Ended", endReason: "HungUp" }
+      const over = try heard("Ended")
+      try Effect.try(() => assert.deepStrictEqual({ connected, over }, {
+        connected: { radio: "PausedForCall", ringing: false, radioInCall: true, videosInCall: true },
+        over: { radio: "Loading", ringing: false, radioInCall: false, videosInCall: false },
+      }))
+    }
+    const incoming: Call = { ...liveCallWithAnna, phase: "Ringing", caller: "anna", joined: ["anna"], seniorAnswered: false }
+    const polls = effect (count: number) => {
+      const until = grants + count
+      while (grants < until) try sleep("20 millis")
+    }
+    calling = { phase: "Ringing", caller: "anna", joined: ["anna"] }
+    provide Layer.provide(carePlatform(undefined, { videoCallingEnabled: true, enclave, call: incoming, liveCall: roomCall, pollIntervalMs: 50 }), workspacesMachine()) {
+      const care = try CarePlatform
+      try polls(4)
+      const unanswered = room.joined
+      const answered = try care.answerCall()
+      const joinedOnAnswer = room.joined
+      calling = { phase: "Live", caller: "anna", joined: ["anna", "senior"] }
+      try Stream.runHead(Stream.filter(care.changes, (s) => s.remote.phase === "Live"))
+      try polls(4)
+      const steady = { joined: room.joined, left: room.left }
+      room.drop()
+      try polls(4)
+      try Effect.try(() => assert.deepStrictEqual({ unanswered, phase: answered.remote.phase, joinedOnAnswer, steady, afterDrop: room.joined }, {
+        unanswered: 0, phase: "Ringing", joinedOnAnswer: 1, steady: { joined: 1, left: 0 }, afterDrop: 2,
+      }))
+    }
+  }, Effect.promise(() => server.close()))
+})
+
+it.live('A screen ask from the other side shows on the tablet, counts down only for the Managed primary, and ends on both sides (spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking")', () => effect {
+  const live = { phase: "Live", caller: "senior", joined: ["senior", "anna"], viewers: [] }
+  const nobodyAsks = { ...live, sharePhase: "NotSharing", shareAskedBy: "" }
+  const counting = { ...live, sharePhase: "ShareCountdown", shareAskedBy: "anna" }
+  const asking = { ...live, sharePhase: "ShareAsked", shareAskedBy: "anna" }
+  let calling: Record<string, unknown> = counting
+  const told: string[] = []
+  const server = try tryPromise(() => startLoopbackEnclave((entry) => {
+    if (entry.url === "/api/product/enclave/circle") return { payload: { householdId: 1, carePlan: "ManagedMemorySupport", members: [] } }
+    if (entry.url !== "/api/product/enclave/calling") return undefined
+    if (entry.method === "POST") {
+      told.push(entry.body)
+      calling = entry.body.includes("tickShare") && calling === counting ? { ...live, sharePhase: "Sharing", shareAskedBy: "", viewers: ["anna"], controller: "senior" } : nobodyAsks
+    }
+    return { payload: { ok: true, state: calling } }
+  }))
+  const enclave = createEnclaveClient(server.origin, "test-enclave-token")
+  const managedCall: Call = { ...liveCallWithAnna, managedPrimary: "anna", primaryCaregiver: "anna" }
+  const askedCall: Call = { ...liveCallWithAnna, sharePhase: "ShareAsked", shareAskedBy: "anna", shareWaitSec: 58 }
+  const shown = effect (care: CarePlatform.Shape, wanted: Call["sharePhase"]) => {
+    const seen = try Stream.runHead(Stream.filter(care.changes, (s) => s.remote.sharePhase === wanted))
+    const { sharePhase, shareAskedBy, viewers } = Option.getOrThrow(seen).remote
+    return { sharePhase, shareAskedBy, viewers }
+  }
+  const quiet = { sharePhase: "NotSharing", shareAskedBy: "", viewers: [] }
+  try Effect.ensuring(effect {
+    provide Layer.provide(carePlatform(undefined, { videoCallingEnabled: true, enclave, call: managedCall, pollIntervalMs: 50 }), workspacesMachine()) {
+      const care = try CarePlatform
+      const counted = try shown(care, "ShareCountdown")
+      try care.killRemoteSession("StopSafeZonePill")
+      while (told.length === 0) try sleep("20 millis")
+      try sleep("300 millis")
+      const stopped = try shown(care, "NotSharing")
+      calling = counting
+      const shared = try shown(care, "Sharing")
+      try Effect.try(() => assert.deepStrictEqual({ counted, stopped, shared, told: told.map((body): unknown => JSON.parse(body)) }, {
+        counted: { sharePhase: "ShareCountdown", shareAskedBy: "anna", viewers: [] },
+        stopped: quiet,
+        shared: { sharePhase: "Sharing", shareAskedBy: "", viewers: ["anna"] },
+        told: [{ event: { type: "stopSharing" } }, { event: { type: "tickShare", elapsedSec: managedCountdownSec } }],
+      }))
+    }
+    told.length = 0
+    calling = asking
+    provide Layer.provide(carePlatform(undefined, { videoCallingEnabled: true, enclave, call: askedCall, pollIntervalMs: 50 }), workspacesMachine()) {
+      const care = try CarePlatform
+      const lapsed = try shown(care, "NotSharing")
+      const lapseTold = [...told]
+      calling = asking
+      const askedAgain = try shown(care, "ShareAsked")
+      calling = nobodyAsks
+      const withdrawn = try shown(care, "NotSharing")
+      calling = { phase: "Ended", endReason: "HungUp" }
+      const { circle } = Option.getOrThrow(try Stream.runHead(Stream.filter(care.changes, (s) => s.circle.carePlan === "ManagedMemorySupport")))
+      try Effect.try(() => assert.deepStrictEqual({ lapsed, lapseTold: lapseTold.map((body): unknown => JSON.parse(body)), askedAgain, withdrawn, plan: circle.carePlan }, {
+        lapsed: quiet,
+        lapseTold: [{ event: { type: "tickShare", elapsedSec: 60 } }],
+        askedAgain: { sharePhase: "ShareAsked", shareAskedBy: "anna", viewers: [] },
+        withdrawn: quiet,
+        plan: "ManagedMemorySupport",
+      }))
+    }
+  }, Effect.promise(() => server.close()))
+})
+
+it.effect('Grace says Susan has the message only once her phone confirms it, says so when the wait runs out, and sends an offline report once when the internet is back (spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home")', () => effect {
+  let household: CareCircle = initialCareCircle
+  const alertsWith = (concern: AlertConcern, delivery: Delivery, number: number) => {
+    household = { ...household, openProblems: concern === "HomeProblem" ? ["GasSmell"] : household.openProblems, alertsSent: number, alerts: { ...household.alerts, [concern]: { tag: "AlertSent", delivery, number } } }
+  }
+  const reports: string[] = []
+  let lastNumber = 6
+  const server = try tryPromise(() => startLoopbackEnclave((entry) => {
+    if (entry.url !== "/api/product/enclave/circle") return undefined
+    if (entry.method === "POST") {
+      reports.push(entry.body)
+      lastNumber += 1
+      alertsWith(entry.body.includes("askSusanForHelp") ? "HelpAsked" : "HomeProblem", "AlertSending", lastNumber)
+    }
+    return { payload: { householdId: 1, members: [], state: household } }
+  }))
+  const enclave = createEnclaveClient(server.origin, "test-enclave-token")
+  const words = ({ circle }: { readonly circle: CareCircle }) => ({
+    help: alertLine("HelpAsked", alertOf(circle, "HelpAsked")),
+    home: alertLine("HomeProblem", alertOf(circle, "HomeProblem")),
+  })
+  try Effect.ensuring(effect {
+    provide Layer.provideMerge(carePlatform(undefined, { enclave, pollIntervalMs: 5000 }), workspacesMachine()) {
+      const care = try CarePlatform
+      const workspace = try WorkspacesMachine
+      const passesUntil = (concern: "help" | "home", line: AlertLine) => Effect.raceFirst(
+        Effect.map(Stream.runHead(Stream.filter(care.changes, (s) => words(s)[concern] === line)), (seen) => words(Option.getOrThrow(seen))),
+        Effect.forever(Effect.andThen(TestClock.adjust("1 second"), TestClock.withLive(Effect.sleep("50 millis")))),
+      )
+      const asked = words(try care.askSusanForHelp(true))
+      try TestClock.adjust("20 seconds")
+      const stillAsking = words(try care.snapshot())
+      alertsWith("HelpAsked", "AlertDelivered", 7)
+      const confirmed = try passesUntil("help", "SusanHasYourMessage")
+
+      const reported = words(try care.reportHomeHazard("GasSmell", true))
+      const unanswered = try passesUntil("home", "CouldNotReachSusan")
+      alertsWith("HomeProblem", "AlertDelivered", 8)
+      const late = try passesUntil("home", "SusanHasYourMessage")
+
+      const offline = words(try care.reportHomeHazard("WaterWontStop", false))
+      const sentOffline = reports.length
+      try workspace.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: true, observation: false } }, sentBy("Host"))
+      const back = try passesUntil("home", "LeaveNowTellingSusan")
+      const unansweredAgain = try passesUntil("home", "CouldNotReachSusan")
+      try Effect.try(() => assert.deepStrictEqual({ asked, stillAsking, confirmed, reported, unanswered, late, offline, sentOffline, back, unansweredAgain, reports: reports.map((body): unknown => JSON.parse(body)) }, {
+        asked: { help: "UseYourPhoneTellingSusan", home: "NoAlertLine" },
+        stillAsking: { help: "UseYourPhoneTellingSusan", home: "NoAlertLine" },
+        confirmed: { help: "SusanHasYourMessage", home: "NoAlertLine" },
+        reported: { help: "SusanHasYourMessage", home: "LeaveNowTellingSusan" },
+        unanswered: { help: "SusanHasYourMessage", home: "CouldNotReachSusan" },
+        late: { help: "SusanHasYourMessage", home: "SusanHasYourMessage" },
+        offline: { help: "SusanHasYourMessage", home: "NoInternetCallSusan" },
+        sentOffline: 2,
+        back: { help: "SusanHasYourMessage", home: "LeaveNowTellingSusan" },
+        unansweredAgain: { help: "SusanHasYourMessage", home: "CouldNotReachSusan" },
+        reports: [{ action: "askSusanForHelp" }, { action: "reportHomeHazard", kind: "GasSmell" }, { action: "reportHomeHazard", kind: "WaterWontStop" }],
+      }))
+    }
+  }, Effect.promise(() => server.close()))
+})
+
+it.live('Someone removed, or no longer allowed to see the screen, loses it for the whole household: when the household can’t be told the tablet says so and changes nothing, and a second try counts (spec/shared/careCircle.md, "Story: Invite and verify members of the senior\'s care circle"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently")', () => effect {
+  let reachable = false
+  let lostReply = false
+  const told: string[] = []
+  const david = { memberId: "david", role: "CaregiverEditor", status: "ActiveMember", person: { name: "David", hasCompanion: true, canViewScreen: true, canControlScreen: false } }
+  let members = [david]
+  const server = try tryPromise(() => startLoopbackEnclave((entry) => {
+    if (entry.url !== "/api/product/enclave/circle") return undefined
+    if (entry.method === "GET") return { payload: { householdId: 1, members } }
+    told.push(entry.body)
+    if (!reachable) return { status: 503, payload: { error: "enclave_unavailable" } }
+    if (members[0]?.status === "RevokedMember") return { status: 403, payload: { error: "care_circle_rejected" } }
+    members = entry.body.includes("revokeMember")
+      ? [{ ...david, status: "RevokedMember" }]
+      : [{ ...david, person: { ...david.person, canViewScreen: false } }]
+    return lostReply ? { status: 503, payload: { error: "enclave_unavailable" } } : { payload: { householdId: 1, ok: true } }
+  }))
+  const enclave = createEnclaveClient(server.origin, "test-enclave-token")
+  const circle = try Effect.try(() => testCircleFixture())
+  try Effect.ensuring(effect {
+    provide Layer.provide(carePlatform(undefined, { videoCallingEnabled: true, enclave, circle, pollIntervalMs: 0 }), workspacesMachine()) {
+      const care = try CarePlatform
+      const seen = ({ circle, remote, lastNotice }: CarePlatformSnapshot) => ({
+        status: circle.statuses.david, sees: circle.people.david?.canViewScreen, callable: remote.callable.includes("david"), notice: lastNotice,
+      })
+      try Stream.runHead(Stream.filter(care.changes, (s) => s.remote.callable.includes("david")))
+      const keptView = seen(try care.setCircleScreenView("david", false))
+      const keptDavid = seen(try care.revokeCircleMember("david"))
+      reachable = true
+      const viewOff = seen(try care.setCircleScreenView("david", false))
+      lostReply = true
+      const removed = seen(try care.revokeCircleMember("david"))
+      try Effect.try(() => assert.deepStrictEqual({ keptView, keptDavid, viewOff, removed, told: told.map((body): unknown => JSON.parse(body)) }, {
+        keptView: { status: "ActiveMember", sees: true, callable: true, notice: "Couldn’t update who can see your screen" },
+        keptDavid: { status: "ActiveMember", sees: true, callable: true, notice: "Couldn’t remove that person" },
+        viewOff: { status: "ActiveMember", sees: false, callable: true, notice: null },
+        removed: { status: "RevokedMember", sees: false, callable: false, notice: null },
+        told: [
+          { action: "setScreenView", memberId: "david", allowed: false },
+          { action: "revokeMember", memberId: "david" },
+          { action: "setScreenView", memberId: "david", allowed: false },
+          { action: "revokeMember", memberId: "david" },
+        ],
+      }))
+    }
+  }, Effect.promise(() => server.close()))
+})
+
+it.live('Spending limits change only once the household has them, a refused save says so, and the ride limit stays Susan’s to set (spec/concierge/groceryAndErrands.md, "Story: Set up stores and the spending limit"; spec/concierge/homeServices.md, "Story: Margaret sets up Services")', () => effect {
+  let refused = "configureGroceryPolicy"
+  const server = try tryPromise(() => startLoopbackEnclave((entry) =>
+    refused !== "" && entry.body.includes(refused) ? { status: 503, payload: { error: "enclave_unavailable" } } : undefined))
+  const enclave = createEnclaveClient(server.origin, "test-enclave-token")
+  try Effect.ensuring(effect {
+    provide Layer.provide(carePlatform(undefined, { enclave, pollIntervalMs: 0 }), workspacesMachine()) {
+      const care = try CarePlatform
+      const limits = ({ rides, deliveries, services, lastNotice }: CarePlatformSnapshot) => ({
+        rides: rides.fareCapCents, deliveries: deliveries.spendCapCents, services: services.serviceCapCents, asks: [deliveries.askEveryTime, services.askEveryTime], notice: lastNotice,
+      })
+      const before = limits(try care.snapshot())
+      const wanted = { deliveryCents: 7000, servicesCents: 9000, askEveryTime: !before.asks[0] }
+      const neither = limits(try care.updateSpendingLimits(wanted))
+      refused = "setServiceCap"
+      const deliveriesOnly = limits(try care.updateSpendingLimits(wanted))
+      refused = ""
+      const both = limits(try care.updateSpendingLimits(wanted))
+      const notice = "Couldn’t update spending limits"
+      const deliveriesSaved = { ...before, deliveries: 7000, asks: [wanted.askEveryTime, before.asks[1]], notice }
+      try Effect.try(() => assert.deepStrictEqual({ neither, deliveriesOnly, both, told: server.requests.filter((r) => r.method === "POST" && r.url.startsWith("/api/product/enclave/concierge/")).map((r) => r.url.split("/").at(-1)) }, {
+        neither: { ...before, notice },
+        deliveriesOnly: deliveriesSaved,
+        both: { ...deliveriesSaved, services: 9000, asks: [wanted.askEveryTime, wanted.askEveryTime], notice: null },
+        told: ["grocery", "grocery", "home-services", "grocery", "home-services"],
+      }))
+    }
+  }, Effect.promise(() => server.close()))
+})
+
+const electricianJob = {
+  id: "job-electrician-1", category: "Electrician", summary: "Hall light flickers", phase: "PricesReady", legwork: "GraceCalls", urgent: false,
+  trustedChecked: true, searchedPlaces: false, pickedPro: "", pickedSlot: 0, pickedRevision: 0, pickedPriceCents: 0, coSignNeeded: false,
+  coSignedBy: "NoTap", coSignedPro: "", coSignedRevision: 0, caregiverDeclined: false, tappedBy: "NoTap", hireTaps: 0, addressReleased: false,
+  bookedEvidence: "", completedBy: "NoTap", invoiceRef: "", cancelling: false,
+} satisfies Services["jobs"][number]
+const householdServices = {
+  ...homeServicesInitial, setUp: true, serviceCapCents: 20000, homeAddress: "",
+  trustedPros: ["Bright Electric", "Mike's Plumbing"],
+  proPhones: [{ proId: "Bright Electric", phone: "+15135550111" }, { proId: "Mike's Plumbing", phone: "+15135550112" }],
+} satisfies Omit<Services, "homeAddress"> & { readonly homeAddress: string }
+
+it.live('Hiring or cancelling a service counts only once the household has it: a try that fails leaves the visit where it was, says so, and can be made again (spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Story: Visit day")', () => effect {
+  let reachable = false
+  const told: string[] = []
+  const priced = {
+    ...householdServices, jobs: [electricianJob],
+    asks: [{
+      jobId: electricianJob.id, proId: "Bright Electric", businessName: "Bright Electric", source: "TrustedPro", status: "Priced",
+      priceKind: "FixedPrice", priceCents: 14500, priceHiCents: 14500, slot: 600, revision: 1, evidenceRef: "transcript-1",
+    }],
+  }
+  const server = try tryPromise(() => startLoopbackEnclave((entry) => {
+    if (entry.url !== "/api/product/enclave/concierge/home-services") return undefined
+    if (entry.method === "GET") return { payload: { householdId: 1, vertical: "home-services", state: priced } }
+    told.push(entry.body)
+    return reachable ? { payload: { ok: true, householdId: 1 } } : { status: 503, payload: { error: "enclave_unavailable" } }
+  }))
+  const enclave = createEnclaveClient(server.origin, "test-enclave-token")
+  try Effect.ensuring(effect {
+    provide Layer.provide(carePlatform(undefined, { enclave, pollIntervalMs: 0 }), workspacesMachine()) {
+      const care = try CarePlatform
+      try Stream.runHead(Stream.filter(care.changes, (s) => s.services.jobs.length > 0))
+      const visit = ({ services, lastNotice }: CarePlatformSnapshot) => ({ phase: services.jobs[0]?.phase, notice: lastNotice })
+      const hired = visit(try care.hireHomeService(electricianJob.id, "Bright Electric", false))
+      const kept = visit(try care.cancelHomeService(electricianJob.id))
+      reachable = true
+      const cancelled = visit(try care.cancelHomeService(electricianJob.id))
+      try Effect.try(() => assert.deepStrictEqual({ hired, kept, cancelled, told: told.map((body): unknown => JSON.parse(body)) }, {
+        hired: { phase: "PricesReady", notice: "Couldn’t hire that service" },
+        kept: { phase: "PricesReady", notice: "Couldn’t cancel that service" },
+        cancelled: { phase: "Cancelled", notice: null },
+        told: [
+          { action: "releaseAddressAndDispatch", jobId: electricianJob.id, proId: "Bright Electric" },
+          { action: "cancelService", jobId: electricianJob.id },
+          { action: "cancelService", jobId: electricianJob.id },
+        ],
+      }))
+    }
+  }, Effect.promise(() => server.close()))
+})
+
+it.live('Two service requests in a row are both shown as Grace asking around, because the tablet shows the household’s own record of a request it accepted (spec/concierge/homeServices.md, "Story: Find and hire help")', () => effect {
+  let state: { readonly jobs: readonly unknown[]; readonly asks: readonly unknown[] } = householdServices
+  let looks = 0
+  const server = try tryPromise(() => startLoopbackEnclave((entry) => {
+    if (entry.url !== "/api/product/enclave/concierge/home-services") return undefined
+    if (entry.method === "GET") {
+      looks += 1
+      return { payload: { householdId: 1, vertical: "home-services", state } }
+    }
+    const plumber = entry.body.includes("Plumber")
+    const jobId = plumber ? "job-plumber-1" : "job-electrician-1"
+    const proId = plumber ? "Mike's Plumbing" : "Bright Electric"
+    state = {
+      ...state,
+      jobs: [...state.jobs, { ...electricianJob, id: jobId, category: plumber ? "Plumber" : "Electrician", phase: "Asking" }],
+      asks: [...state.asks, {
+        jobId, proId, businessName: proId, source: "TrustedPro", status: "Calling", priceKind: "FixedPrice", priceCents: 0, priceHiCents: 0, slot: 0, revision: 0, evidenceRef: "",
+      }],
+    }
+    const call = { receipt: { callRef: `voice-${jobId}`, poolDid: "+15135550100" }, proId, businessName: proId, source: "TrustedPro" }
+    return { payload: { ok: true, householdId: 1, candidates: [], searchedPlaces: false, call, ...(plumber ? {} : { state }) } }
+  }))
+  const enclave = createEnclaveClient(server.origin, "test-enclave-token")
+  try Effect.ensuring(effect {
+    provide Layer.provide(carePlatform(undefined, { enclave, householdId: "test-household-1", pollIntervalMs: 0 }), workspacesMachine()) {
+      const care = try CarePlatform
+      try Stream.runHead(Stream.filter(care.changes, (s) => s.services.setUp))
+      const looksBefore = looks
+      const shown = ({ services, lastNotice }: CarePlatformSnapshot) => ({ jobs: services.jobs.map((j) => [j.id, j.phase]), calling: services.asks.map((a) => a.proId), notice: lastNotice })
+      const first = shown(try care.askForHomeService({ jobId: "job-electrician-1", category: "Electrician", summary: "Hall light flickers" }))
+      const second = shown(try care.askForHomeService({ jobId: "job-plumber-1", category: "Plumber", summary: "Kitchen tap drips" }))
+      try Effect.try(() => assert.deepStrictEqual({ first, second, looked: looks - looksBefore, dialled: server.requests.filter((r) => r.url === "/api/product/enclave/concierge/voice").length }, {
+        first: { jobs: [["job-electrician-1", "Asking"]], calling: ["Bright Electric"], notice: null },
+        second: { jobs: [["job-electrician-1", "Asking"], ["job-plumber-1", "Asking"]], calling: ["Bright Electric", "Mike's Plumbing"], notice: null },
+        looked: 1,
+        dialled: 0,
+      }))
+    }
+  }, Effect.promise(() => server.close()))
+})
+
+it.live('A family member who joins, changes what they may see, or is removed elsewhere shows on the tablet by itself, and an older look never undoes what she just did (spec/shared/careCircle.md, "Story: Invite and verify members of the senior\'s care circle"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently")', () => effect {
+  const susan = { memberId: "primary", role: "PrimaryCaregiver", status: "ActiveMember", person: { name: "Susan", hasCompanion: true, canViewScreen: true, canControlScreen: true } }
+  const david = { memberId: "david", role: "FamilyMember", status: "ActiveMember", person: { name: "David", hasCompanion: true, canViewScreen: true, canControlScreen: false } }
+  let members = [susan]
+  let holdLook = false
+  const lookAsked = try Deferred.make<void>()
+  const lookAnswered = try Deferred.make<void>()
+  const server = try tryPromise(() => startLoopbackEnclave((entry) => {
+    if (entry.url !== "/api/product/enclave/circle") return undefined
+    if (entry.method === "POST") {
+      members = [susan, { ...david, person: { ...david.person, canViewScreen: false } }]
+      return { payload: { householdId: 1, ok: true } }
+    }
+    const payload = { householdId: 1, members }
+    if (!holdLook) return { payload }
+    holdLook = false
+    Deferred.doneUnsafe(lookAsked, Effect.void)
+    return { payload, after: runPromise(Deferred.await(lookAnswered)) }
+  }))
+  const enclave = createEnclaveClient(server.origin, "test-enclave-token")
+  const looks = () => server.requests.filter((r) => r.method === "GET" && r.url === "/api/product/enclave/circle").length
+  try Effect.ensuring(effect {
+    provide Layer.provide(carePlatform(undefined, { videoCallingEnabled: true, enclave, pollIntervalMs: 50 }), workspacesMachine()) {
+      const care = try CarePlatform
+      const seen = ({ circle, remote }: CarePlatformSnapshot) => ({ status: circle.statuses.david, sees: circle.people.david?.canViewScreen, callable: remote.callable.includes("david"), maySee: remote.seeScreen.includes("david") })
+      const until = effect (reached: (s: CarePlatformSnapshot) => boolean) => {
+        const reachedAt = try Stream.runHead(Stream.filter(care.changes, reached))
+        return seen(Option.getOrThrow(reachedAt))
+      }
+      const alone = try until((s) => s.remote.callable.includes("primary"))
+      members = [susan, david]
+      const joined = try until((s) => s.remote.callable.includes("david"))
+      holdLook = true
+      try Deferred.await(lookAsked)
+      const viewOff = seen(try care.setCircleScreenView("david", false))
+      const asked = looks()
+      Deferred.doneUnsafe(lookAnswered, Effect.void)
+      const views = new Set<boolean | undefined>()
+      while (looks() < asked + 3) {
+        views.add((try care.snapshot()).circle.people.david?.canViewScreen)
+        try sleep("10 millis")
+      }
+      members = [susan, { ...david, status: "RevokedMember" }]
+      const removed = try until((s) => s.circle.statuses.david === "RevokedMember")
+      try Effect.try(() => assert.deepStrictEqual({ alone, joined, viewOff, views: [...views], removed }, {
+        alone: { status: undefined, sees: undefined, callable: false, maySee: false },
+        joined: { status: "ActiveMember", sees: true, callable: true, maySee: true },
+        viewOff: { status: "ActiveMember", sees: false, callable: true, maySee: false },
+        views: [false],
+        removed: { status: "RevokedMember", sees: false, callable: false, maySee: false },
+      }))
+    }
+  }, Effect.promise(() => server.close()))
+})
+
+// spec/concierge/ridePlanning.md, "Story: Ride day"; spec/concierge/ridePlanning.md, "The tablet follows the household's record of her rides, and never takes back a request still waiting for its answer"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"
+it.effect('Ride day: the car outside, her medicines and her Services limit reach the tablet by themselves, a list that failed to load says so until it loads, and an older look never undoes what she just did', () => effect {
+  const booked = {
+    id: "ride-1", leg: "Outbound", returnOf: "", purpose: "Errand", calendarRef: "", pickup: "Home", destination: "Bridge club", mobility: "Standard",
+    whenMode: "Now", whenMin: 600, travelMin: 20, checkInLeadMin: 0, boardingBufferMin: 5, pickupMin: 600, returnMode: "NoReturn", returnAtMin: 720,
+    phase: "DriverAssigned", quote: { provider: "UberHealth", fareCents: 1800, fareMaxCents: 2100, returnFareCents: 0, pickupEtaMin: 6, quoteRef: "quote-1", expiresAt: 900 },
+    driver: { firstName: "Elena", carModel: "Blue Honda CR-V", plate: "8AB-209" }, liveEtaMin: 6, preparedByGrace: false, coSignNeeded: false, caregiverDeclined: false,
+    requestedBy: "PersonOnTablet", returnAuthorizedBy: "NoTap", cancelledBy: "NoTap", vendorRef: "trip-1", noCarCause: "NotMissed", noLongerFits: false,
+    rideHomeId: "", attempts: 1, endedAt: 0, cancelFeeCents: 0, driverNote: "",
+  } satisfies Omit<Ride, "privateMedicalNote">
+  let phase: Ride["phase"] = "DriverAssigned"
+  let medicinesReachable = false
+  let serviceCapCents = 15000
+  let holdServices = false
+  const servicesAsked = try Deferred.make<void>()
+  const servicesAnswered = try Deferred.make<void>()
+  const server = try tryPromise(() => startLoopbackEnclave((entry) => {
+    if (entry.url === "/api/product/enclave/health") return { payload: { status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb", householdId: 1 } }
+    if (entry.url === "/api/product/enclave/concierge/rides") return { payload: { householdId: 1, vertical: "rides", state: { ...ridePlanningInitial, vendors: ["UberHealth"], riderPhone: "MobilePhone", clock: 590, rides: [{ ...booked, phase, privateMedicalNote: "" }] } } }
+    if (entry.url === "/api/product/enclave/concierge/medications") return medicinesReachable
+      ? { payload: { householdId: 1, vertical: "medications", state: testMedicinesFixture() } }
+      : { status: 503, payload: { error: "enclave_unavailable" } }
+    if (entry.url !== "/api/product/enclave/concierge/home-services") return undefined
+    if (entry.method === "POST") {
+      serviceCapCents = 25000
+      return { payload: { ok: true, householdId: 1 } }
+    }
+    const payload = { householdId: 1, vertical: "home-services", state: { ...homeServicesInitial, setUp: true, serviceCapCents } }
+    if (!holdServices) return { payload }
+    holdServices = false
+    Deferred.doneUnsafe(servicesAsked, Effect.void)
+    return { payload, after: runPromise(Deferred.await(servicesAnswered)) }
+  }))
+  const enclave = createEnclaveClient(server.origin, "test-enclave-token")
+  const callingPolls = () => server.requests.filter((r) => r.url === "/api/product/enclave/calling").length
+  const servicesLooks = () => server.requests.filter((r) => r.method === "GET" && r.url === "/api/product/enclave/concierge/home-services").length
+  try Effect.ensuring(effect {
+    provide Layer.provide(carePlatform(undefined, { videoCallingEnabled: true, enclave, pollIntervalMs: 5000 }), workspacesMachine()) {
+      const care = try CarePlatform
+      const passesUntil = effect (reached: (s: CarePlatformSnapshot) => boolean) => {
+        for (let round = 0; round < 200 && !reached(try care.snapshot()); round++) {
+          try TestClock.adjust("1 second")
+          try TestClock.withLive(sleep("20 millis"))
+        }
+        const { rides, medicines, services, syncDegraded } = try care.snapshot()
+        return { ride: rides.rides[0]?.phase, medicines: medicines.meds.length, limit: services.serviceCapCents, warned: syncDegraded }
+      }
+      const loaded = try passesUntil((s) => s.rides.rides.length > 0 && s.syncDegraded)
+      const pollsBefore = callingPolls()
+      const stillFailing = try passesUntil(() => callingPolls() >= pollsBefore + 3)
+      phase = "CarHere"
+      medicinesReachable = true
+      const outside = try passesUntil((s) => s.rides.rides[0]?.phase === "CarHere" && s.medicines.meds.length > 0)
+
+      try Effect.try(() => assert.deepStrictEqual({ loaded, stillFailing, outside }, {
+        loaded: { ride: "DriverAssigned", medicines: 0, limit: 15000, warned: true },
+        stillFailing: { ride: "DriverAssigned", medicines: 0, limit: 15000, warned: true },
+        outside: { ride: "CarHere", medicines: 2, limit: 15000, warned: false },
+      }))
+
+      try care.reportRideHereAck("ride-1", "comingOut")
+      holdServices = true
+      const waited = servicesLooks()
+      try passesUntil(() => servicesLooks() > waited)
+      try Deferred.await(servicesAsked)
+      try care.setHomeServiceLimit(25000)
+      Deferred.doneUnsafe(servicesAnswered, Effect.void)
+      const limits = new Set<number>()
+      const comingOut = try passesUntil((s) => {
+        limits.add(s.services.serviceCapCents)
+        return servicesLooks() > waited + 1
+      })
+      phase = "Arrived"
+      const arrived = try passesUntil((s) => s.rides.rides[0]?.phase === "Arrived")
+      try Effect.try(() => assert.deepStrictEqual({ comingOut, limits: [...limits], arrived }, {
+        comingOut: { ride: "OnTrip", medicines: 2, limit: 25000, warned: false },
+        limits: [25000],
+        arrived: { ride: "Arrived", medicines: 2, limit: 25000, warned: false },
       }))
     }
   }, Effect.promise(() => server.close()))

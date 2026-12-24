@@ -580,6 +580,34 @@ pure def stepLivePhasesOnlyFromTheService(before: Rides, via: str, after: Rides)
   after.rides.every(a => not(isVendorPhase(a.phase)) or before.rides.some(b => b.id == a.id and b.phase == a.phase))
 ```
 
+### The tablet follows the household's record of her rides, and never takes back a request still waiting for its answer
+
+The tablet looks at the household's record again and again and shows what it says. It keeps three things until the record catches up: a ride that was asked for and not yet answered, so it cannot be booked twice; a car she has said she is coming out to; and the flag on a ride whose appointment moved, until the ride has a new time.
+
+```quint
+pure def awaitsAnswer(r: Ride): bool = r.phase == Requested and r.vendorRef == ""
+
+pure def answeredIn(row: Ride): bool = row.vendorRef != "" or row.phase == Cancelled or row.phase == NoCarCame
+
+pure def rideAfterLook(mine: Ride, row: Ride): Ride =
+  if (awaitsAnswer(mine) and not(answeredIn(row))) mine
+  else { ...row,
+    phase: if (mine.phase == OnTrip and row.phase == CarHere) OnTrip else row.phase,
+    noLongerFits: row.noLongerFits or (mine.noLongerFits and mine.whenMin == row.whenMin and mine.calendarRef == row.calendarRef) }
+
+pure def ridesAfterLook(mine: Rides, record: Rides): List[Ride] =
+  record.rides.listMap(row =>
+      mine.rides.foldl(row, (shown, r) => if (r.id == row.id) rideAfterLook(r, row) else shown))
+    .concat(mine.rides.select(r => awaitsAnswer(r) and not(hasRide(record, r.id))))
+
+pure def lawALookAtTheSameRecordChangesNothing(rs: Rides): bool =
+  ridesAfterLook(rs, rs).listMap(r => r.phase) == rs.rides.listMap(r => r.phase)
+
+pure def lawAnUnansweredRequestIsNeverTakenBack(rs: Rides): bool =
+  ridesAfterLook(rs, { ...rs, rides: List() }).listMap(r => r.id) == rs.rides.select(r => awaitsAnswer(r)).listMap(r => r.id) and
+  rs.rides.every(r => awaitsAnswer(r) implies awaitsAnswer(rideAfterLook(r, { ...r, phase: Quoted })))
+```
+
 ## Story: The ride home
 
 > As Margaret, after my appointment I want to get home at the time I chose when I booked, or, if I chose "When I call for it", when I text the ride service or Susan sends it from her phone, and never in a car I did not ask for. The tablet is at home, so nothing about my ride home waits on it.

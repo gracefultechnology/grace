@@ -32,13 +32,6 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 export type ConciergeDispatchContext = {
   nextRide?: { readonly id: string; readonly homeLeg: boolean; homeTripRef?: string; cancelled?: boolean }
-  nextJobId?: string
-  serverHomeQuote?: {
-    readonly jobId: string
-    readonly candidates: readonly PlaceCandidate[]
-    readonly callRef?: string
-    readonly poolDid?: string
-  }
 }
 
 export function tabletConciergeProviders(enclave: EnclaveSyncClient, context: ConciergeDispatchContext = {}) {
@@ -196,13 +189,9 @@ export function tabletConciergeProviders(enclave: EnclaveSyncClient, context: Co
           reason: "Search category is required",
         })
       }
-      const jobId = (context.nextJobId ?? "lookup").trim() || "lookup"
-      if (context.serverHomeQuote !== undefined && context.serverHomeQuote.jobId === jobId) {
-        return context.serverHomeQuote.candidates
-      }
       const response = try postVertical("TabletPlaceSearchProvider", "searchCategory", "home-services", {
         action: "searchGooglePlaces",
-        jobId,
+        jobId: "lookup",
         categoryQuery: clean,
       })
       const rawCandidates = arrayField(response, "candidates")
@@ -261,7 +250,7 @@ export function tabletConciergeProviders(enclave: EnclaveSyncClient, context: Co
     },
   })
 
-  return Layer.mergeAll(rides, grocery, drugs, places, billPay, voiceProviderLayer(postVertical, context))
+  return Layer.mergeAll(rides, grocery, drugs, places, billPay, voiceProviderLayer(postVertical))
 }
 
 type PostVertical = (
@@ -271,18 +260,9 @@ type PostVertical = (
   body: Record<string, unknown>,
 ) => EnclavePayload!ProviderBoundaryError
 
-function voiceProviderLayer(postVertical: PostVertical, context: ConciergeDispatchContext) {
+function voiceProviderLayer(postVertical: PostVertical) {
   return Layer.succeed(OutboundVoiceProvider, {
     effect dialFromSharedPool(req) {
-      const served = context.serverHomeQuote
-      if (served?.callRef !== undefined && served.poolDid !== undefined && served.jobId === context.nextJobId) {
-        return {
-          callRef: served.callRef,
-          poolDid: served.poolDid,
-          attestation: req.attestation,
-          brandedReason: req.brandedReason,
-        }
-      }
       const response = try postVertical("TabletOutboundVoiceProvider", "dialFromSharedPool", "voice", {
         action: "dial",
         poolDid: req.poolDid,

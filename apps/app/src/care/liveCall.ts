@@ -47,12 +47,12 @@ export const noLiveCall: LiveCallView = { roomName: null, state: null, local: nu
 
 const maxRemoteTiles = MAX_LIVEKIT_PARTICIPANTS - 1;
 
-type Applied = { readonly key: string; readonly microphone: boolean; readonly camera: boolean; readonly screen: boolean };
+type Applied = { readonly key: string; readonly token: string; readonly microphone: boolean; readonly camera: boolean; readonly screen: boolean };
 type TrackSlot = { readonly sid: string; readonly stream: MediaStream };
 type Participant = { video: TrackSlot | null; audio: TrackSlot | null };
 
 function keyOf(connection: LiveKitConnection): string {
-  return `${connection.url}\n${connection.roomName}\n${connection.token}`;
+  return `${connection.url}\n${connection.roomName}`;
 }
 
 function slotOf(source: LiveKitTrackSource): "video" | "audio" | undefined {
@@ -120,7 +120,7 @@ export function createLiveCall(connect: ConnectLiveKit = connectLiveKitRoom): Li
   const open = (connection: LiveKitConnection, wanted: LiveCallWanted) => {
     const key = keyOf(connection);
     const token = ++generation;
-    applied = { key, microphone: wanted.microphone, camera: wanted.camera, screen: wanted.screen };
+    applied = { key, token: connection.token, microphone: wanted.microphone, camera: wanted.camera, screen: wanted.screen };
     publish({ ...noLiveCall, roomName: connection.roomName, state: "connecting" });
     const opened = connect({
       connection,
@@ -159,7 +159,9 @@ export function createLiveCall(connect: ConnectLiveKit = connectLiveKitRoom): Li
         if (session !== null) disconnect();
         return;
       }
-      if (session === null || applied?.key !== keyOf(wanted.connection)) {
+      const state = session?.state();
+      const dropped = (state === "disconnected" || state === "failed") && applied?.token !== wanted.connection.token;
+      if (session === null || dropped || applied?.key !== keyOf(wanted.connection)) {
         if (session !== null) disconnect();
         open(wanted.connection, wanted);
         return;

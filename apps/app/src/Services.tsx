@@ -155,7 +155,7 @@ export function Services({ onClose, ...cover }: Covered & { onClose: () => void 
                 size="pill"
                 disabled={!online || (paused && visitPaused(snapshot.circle.openProblems, tradeForCategory(selectedTrade.category)))}
                 onClick={() => {
-                  const jobId = `job-${selectedTrade.category.toLowerCase()}-${snapshot.services.jobs.length + 1}`;
+                  const jobId = `job-${selectedTrade.category.toLowerCase()}-${crypto.randomUUID()}`;
                   void run((care) =>
                     care.askForHomeService({
                       jobId,

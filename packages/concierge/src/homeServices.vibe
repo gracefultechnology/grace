@@ -15,7 +15,6 @@ import {
   type HomeActor,
   type Job,
   type JobPhase,
-  Machine,
   type NotAnEvent,
   type PriceKind,
   type ProAsk,
@@ -34,7 +33,7 @@ import {
   isHomeCaregiver,
   hireNeedsCoSign,
   isHomeHousehold,
-  machine,
+  machineOver,
   phoneOf,
   servicesGlance,
   stillAsking,
@@ -172,6 +171,7 @@ export service HomeServicesService {
   static readonly key = "@repo/concierge/HomeServicesService"
   state(): Services!!
   glance(): ServicesGlance!!
+  adoptRecord(record: Services): Services!!
   setUpServices(homeAddress: string, by: Sender<HomeActor>): Services!HomeServicesRejected
   setServiceCap(serviceCapCents: number, askEveryTime: boolean, by: Sender<HomeActor>): Services!HomeServicesRejected
   addTrustedPro(proId: string, phone: string, by: Sender<HomeActor>): Services!HomeServicesRejected
@@ -202,10 +202,11 @@ function jobOf(s: Services, jobId: string): Job | undefined {
   return s.jobs.find((j) => j.id === jobId)
 }
 
-export const homeServicesFromMachine = Layer.effect(
+export const homeServicesLive = (start: Services = homeServicesInitial) => Layer.effect(
   HomeServicesService,
   effect {
-    const homeMachine = try Machine
+    const kept = try Ref.make(start)
+    const homeMachine = try machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
     const places = try PlaceSearchProvider
     const voicePool = try OutboundVoicePoolService
     const scrubber = try ZoneTwoScrubberService
@@ -231,6 +232,12 @@ export const homeServicesFromMachine = Layer.effect(
       // spec/concierge/homeServices.md, "Story: Check service visit status"
       effect glance() {
         return servicesGlance(try homeMachine.get())
+      },
+      effect adoptRecord(record: Services) {
+        return try gate.withPermits(1)(effect {
+          try Ref.set(kept, record)
+          return try homeMachine.get()
+        })
       },
       // spec/concierge/homeServices.md, "Story: Margaret sets up Services"
       effect setUpServices(homeAddress: string, by: Sender<HomeActor>) {
@@ -420,9 +427,6 @@ export const homeServicesFromMachine = Layer.effect(
     }
   },
 )
-
-export const homeServicesLive = (start: Services = homeServicesInitial) =>
-  Layer.provide(Layer.fresh(homeServicesFromMachine), machine(start))
 
 export effect function readHomeServicesService() {
   return try (try HomeServicesService).state()

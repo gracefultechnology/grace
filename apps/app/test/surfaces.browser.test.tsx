@@ -1,5 +1,5 @@
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Set up stores and the spending limit"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Story: Check delivery status"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Story: Margaret sets up Services"; spec/concierge/homeServices.md, "Story: Visit day"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
-import { groceryInitial, homeServicesInitial, medicationsInitial } from "@repo/concierge";
+import { groceryInitial, homeServicesInitial, medicationsInitial, type Services } from "@repo/concierge";
 import { HomeScreen } from "@repo/ui";
 import { Effect, ManagedRuntime } from "effect";
 import { act } from "react";
@@ -871,6 +871,43 @@ it("Delivery starts from the household's grocery record in the enclave", async (
   expect(page.getByRole("region", { name: "Set up groceries" }).query()).toBeNull();
 });
 
+// spec/concierge/homeServices.md, "Story: Find and hire help"
+it("Services starts from the household's requests and prices in the enclave, and asking again makes a request of its own", async () => {
+  const priced = {
+    id: "job-electrician-1", category: "Electrician", summary: "Hall light flickers", phase: "PricesReady", legwork: "GraceCalls", urgent: false,
+    trustedChecked: true, searchedPlaces: false, pickedPro: "", pickedSlot: 0, pickedRevision: 0, pickedPriceCents: 0, coSignNeeded: false,
+    coSignedBy: "NoTap", coSignedPro: "", coSignedRevision: 0, caregiverDeclined: false, tappedBy: "NoTap", hireTaps: 0, addressReleased: false,
+    bookedEvidence: "", completedBy: "NoTap", invoiceRef: "", cancelling: false,
+  } satisfies Services["jobs"][number];
+  const enclave = fakeEnclave(undefined, {
+    homeServices: {
+      ...homeServicesInitial,
+      setUp: true,
+      serviceCapCents: 20000,
+      trustedPros: ["Bright Electric", "Mike's Plumbing"],
+      proPhones: [{ proId: "Bright Electric", phone: "+15135550111" }, { proId: "Mike's Plumbing", phone: "+15135550112" }],
+      homeAddress: "412 Maple Grove Lane",
+      jobs: [priced, { ...priced, id: "job-plumber-3", category: "Plumber", summary: "Kitchen tap drips", phase: "Cancelled" }],
+      asks: [{
+        jobId: "job-electrician-1", proId: "Bright Electric", businessName: "Bright Electric", source: "TrustedPro", status: "Priced",
+        priceKind: "FixedPrice", priceCents: 14500, priceHiCents: 14500, slot: 600, revision: 1, evidenceRef: "transcript-1",
+      }],
+    } satisfies Omit<Services, "homeAddress"> & { readonly homeAddress: string },
+  });
+  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { services: homeServicesInitial }) });
+
+  await openWithGrace(runtime, "Services");
+  await expect.element(page.getByText("Hall light flickers")).toBeVisible();
+  await expect.element(page.getByText("$145 total · On your trusted list")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Hire" })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Check prices" })));
+  await expect.element(page.getByText("Grace is asking around.")).toBeVisible();
+  await expect.element(page.getByText("Hall light flickers")).toBeVisible();
+  const { services } = await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot())));
+  expect(new Set(services.jobs.map((job) => job.id)).size).toBe(3);
+  expect(services.homeAddress).toBe("");
+});
+
 // spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Set up stores and the spending limit"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Story: Check delivery status"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Story: Margaret sets up Services"; spec/concierge/homeServices.md, "Story: Visit day"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
 it("Rides booking, Delivery item edit/checkout, Services visit-day, HazardSheet, and Remembered", async () => {
   const enclave = fakeEnclave();
@@ -1004,9 +1041,11 @@ async function expectShortcut(name: string) {
   return tile;
 }
 
-// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: See video calling on Home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
+// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: See video calling on Home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"
 it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen control while exposing tablet parity settings", async () => {
-  const enclave = fakeEnclave();
+  let refuseInvite = true;
+  let refuseChange = true;
+  const enclave = fakeEnclave(({ body }) => (refuseInvite && body.includes('"inviteMember"')) || (refuseChange && (body.includes('"setScreenView"') || body.includes('"setServiceCap"'))) ? 503 : 200);
   const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 2", exact: true })));
@@ -1036,14 +1075,49 @@ it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen co
     await act(() => userEvent.fill(page.getByLabelText("Home services ($)"), unreadable));
     await expect.element(saveLimits).toBeDisabled();
   }
+  await expect.element(page.getByText("Activity log")).toBeVisible();
+
+  const susanSees = page.getByRole("switch", { name: /^Can see my screen/ }).first();
+  await act(() => userEvent.click(susanSees));
+  await expect.element(page.getByText("Couldn’t update who can see your screen")).toBeVisible();
+  await expect.element(susanSees).toBeChecked();
+
+  // spec/concierge/ridePlanning.md, "Story: Susan sets up rides"
+  const limits = page.getByRole("region", { name: "Spending limits" });
+  await expect.element(limits.getByText("Rides: $50. Only Susan can change this, in the Grace Companion app.")).toBeVisible();
+  expect(limits.getByRole("textbox").all()).toHaveLength(2);
+  await act(() => userEvent.fill(limits.getByLabelText("Home services ($)"), "90"));
+  await act(() => userEvent.click(limits.getByRole("button", { name: "Save spending limits" })));
+  await expect.element(limits.getByText("Couldn’t update spending limits")).toBeVisible();
+  await expect.element(limits.getByLabelText("Home services ($)")).toHaveValue("90");
+
+  refuseChange = false;
+  await act(() => userEvent.click(limits.getByRole("button", { name: "Save spending limits" })));
+  await expect.element(limits.getByText("Couldn’t update spending limits")).not.toBeInTheDocument();
+  await expect.element(limits.getByLabelText("Home services ($)")).toHaveValue("90");
   await act(() => userEvent.fill(page.getByLabelText("Home services ($)"), "1,500"));
   await act(() => userEvent.click(saveLimits));
   await expect.poll(servicesCap).toBe(150000);
-  await expect.element(page.getByText("Activity log")).toBeVisible();
+
+  await act(() => userEvent.click(susanSees));
+  await expect.element(susanSees).not.toBeChecked();
+  expect(page.getByText("Couldn’t update who can see your screen").query()).toBeNull();
 
   await act(() => userEvent.type(page.getByLabelText("Name"), "Claire"));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Send invite" })));
-  await expect.element(page.getByText("Claire")).toBeVisible();
+  const getCode = page.getByRole("button", { name: "Get an invite code" });
+  await act(() => userEvent.click(getCode));
+  await expect.element(page.getByText("Couldn’t invite that person. Please try again.")).toBeVisible();
+  await expect.element(page.getByLabelText("Name")).toHaveValue("Claire");
+  expect(page.getByText("Claire", { exact: true }).query()).toBeNull();
+  refuseInvite = false;
+  await act(() => userEvent.click(getCode));
+  await expect.element(page.getByText(/^Give this code to Claire\./)).toBeVisible();
+  await expect.element(page.getByText("code-for-claire")).toBeVisible();
+  await expect.element(page.getByLabelText("Name")).toHaveValue("");
+  await act(() => userEvent.click(page.getByRole("button", { name: "Done", exact: true })));
+  await expect.element(page.getByText("code-for-claire")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Claire", { exact: true })).toBeVisible();
+  await expect.element(page.getByText(/Remove and invite again to get a new code$/)).toBeVisible();
   await expect.element(page.getByText("circle member invited")).toBeVisible();
   expect(enclave.requests.some((r) => r.path === "/api/product/enclave/calling")).toBe(false);
 });

@@ -370,7 +370,9 @@ it("pollCallingWhileActive polls enclave.fetchCalling while Ringing/Live, mirror
     enclaveLayer: makeCallingEnclave({
       fetchCalling: () => {
         fetchCount += 1;
-        return remoteSnapshot;
+        return remoteSnapshot.livekit === undefined
+          ? remoteSnapshot
+          : { ...remoteSnapshot, livekit: { ...remoteSnapshot.livekit, token: `tok-${fetchCount}` } };
       },
     }),
   });
@@ -405,7 +407,11 @@ it("pollCallingWhileActive polls enclave.fetchCalling while Ringing/Live, mirror
 
   const mediaState = await runtime.runPromise(Effect.map(CallMediaStore, (s) => s.store.get()));
   expect(mediaState.livekit?.roomName).toBe("room-polled");
-  expect(sessions.some((s) => s.options.connection.roomName === "room-polled")).toBe(true);
+  const polledRooms = () => sessions.filter((s) => s.options.connection.roomName === "room-polled");
+  await expect.poll(() => fetchCount).toBeGreaterThanOrEqual(countBeforePoll + 5);
+  expect(polledRooms().map((s) => s.disconnected)).toEqual([false]);
+  polledRooms()[0]?.setState("disconnected");
+  await expect.poll(() => polledRooms().length).toBe(2);
 
   remoteSnapshot = {
     householdId: "household-1",
