@@ -1,6 +1,7 @@
 // spec/companion/index.md, "Story: Be in a call with Margaret from my phone"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
 import {
   Alert,
+  Avatar,
   Button,
   Input,
   RemoteMirrorFrame,
@@ -78,7 +79,20 @@ function participantName(identity: string, circle: CareCircle, nameForHer: strin
   return identity === seniorId ? nameForHer : personOf(circle, identity).name || identity;
 }
 
-function RemoteTile({ participant, name }: { readonly participant: RemoteCallParticipant; readonly name: string }) {
+function participantPhoto(identity: string, circle: CareCircle): string | undefined {
+  const { photo } = personOf(circle, identity);
+  return photo.tag === "PhotoRef" && photo.hash.startsWith("http") ? photo.hash : undefined;
+}
+
+function RemoteTile({
+  participant,
+  name,
+  photo,
+}: {
+  readonly participant: RemoteCallParticipant;
+  readonly name: string;
+  readonly photo: string | undefined;
+}) {
   return (
     <div className="relative aspect-video w-full overflow-hidden rounded-tile bg-sleep" data-call-tile={participant.identity}>
       {participant.video ? (
@@ -91,8 +105,8 @@ function RemoteTile({ participant, name }: { readonly participant: RemoteCallPar
           ref={mediaStreamRef(participant.video)}
         />
       ) : (
-        <div role="img" aria-label={`${name}'s camera is off`} className="flex size-full items-center justify-center text-sleep-date">
-          <VideoOff aria-hidden size={28} />
+        <div className="flex size-full items-center justify-center">
+          <Avatar name={name} src={photo} aria-label={`${name}'s camera is off`} />
         </div>
       )}
       <span className="absolute bottom-2 left-2 rounded-full bg-sleep/80 px-2.5 py-0.5 text-detail font-bold text-sleep-ink">
@@ -139,8 +153,8 @@ function CallFacesStage({
       <div className="relative w-full">
         <div className={tiles.length > 1 ? "grid grid-cols-2 gap-2" : "grid grid-cols-1 gap-2"} data-call-tiles={tiles.length}>
           {tiles.length === 0 ? (
-            <div className="relative aspect-video w-full overflow-hidden rounded-tile bg-sleep">
-              <video aria-label={`${nameForHer}'s video`} autoPlay muted playsInline className="size-full object-cover" />
+            <div className="flex aspect-video w-full items-center justify-center overflow-hidden rounded-tile bg-sleep">
+              <Avatar name={nameForHer} src={participantPhoto(seniorId, circle)} />
             </div>
           ) : (
             tiles.map((participant) => (
@@ -148,6 +162,7 @@ function CallFacesStage({
                 key={participant.identity}
                 participant={participant}
                 name={participantName(participant.identity, circle, nameForHer)}
+                photo={participantPhoto(participant.identity, circle)}
               />
             ))
           )}
