@@ -3,7 +3,13 @@ import { knownSiteAnswer, type KnownSite, type KnownSiteAnswer } from "../gen/ap
 import { reviewedSites } from "./knownSites/addresses.ts";
 import { hostBaseDomain } from "./origin.ts";
 
-const spokenName = (name: string) => name.toLowerCase()
+// spec/app/execution.md, "On a website whose terms bar automation, Grace only speaks and points"
+const pointOnlyDomains: ReadonlySet<string> = new Set(reviewedSites.flatMap(({ address, barsAutomation }) => barsAutomation === undefined ? [] : [hostBaseDomain(new URL(address).hostname)]));
+
+/** @throws {never} */
+export const termsBarAutomation = (address: string): boolean => pointOnlyDomains.has(hostBaseDomain(URL.parse(address)?.hostname ?? ""));
+
+export const spokenName = (name: string) => name.toLowerCase()
   .replace(/['‘’]/gu, "").replace(/&/gu, " and ").replace(/\+/gu, " plus ").replace(/\bdot\b/gu, ".").replace(/[^a-z0-9]+/gu, " ").trim()
   .replace(/^(?:the )?(?:https? )?(?:www )?/u, "").replace(/ web ?site$/u, "");
 

@@ -1717,6 +1717,32 @@ lemma replaceTask_ensures(w: Workspace, taskRequest: TaskRequest, by_: Workspace
   }
 }
 
+lemma CloseBrowserInvariant(w: Workspace, by_: WorkspaceActor)
+  requires inv(w)
+  requires canCloseBrowser(w, by_)
+  ensures inv(closeBrowser(w, by_))
+{
+  ComponentInvariants(w);
+  app__browser_closeBrowser_ensures(w.browser);
+  app__shell_openSurface_ensures(w.device, app__shell_Surface.Home);
+  InterruptedInvariant(app__shell_openSurface(w.device, app__shell_Surface.Home), app__browser_closeBrowser(w.browser), w);
+}
+
+lemma CloseBrowserTransitionFacts(w: Workspace, by_: WorkspaceActor)
+  requires inv(w)
+  requires canCloseBrowser(w, by_)
+  ensures stepInterruptionsKeepTask(w, "closeBrowser", closeBrowser(w, by_))
+  ensures stepWakeNeverDispatchesWebsite(w, "closeBrowser", closeBrowser(w, by_), [])
+  ensures stepFollowingHerPageSendsNothing(w, "closeBrowser", closeBrowser(w, by_), [])
+  ensures stepEffectsRequireCurrentContext(w, closeBrowser(w, by_), [])
+  ensures stepCommitmentSwitchRetainsRecords(w, "closeBrowser", closeBrowser(w, by_))
+  ensures stepDepartureKeepsCommitmentAttempt(w, "closeBrowser", closeBrowser(w, by_))
+  ensures stepRestoringKeepsEveryRecord(w, "closeBrowser", closeBrowser(w, by_))
+  ensures stepAnotherSitesPageNeverMovesTheTask(w, "closeBrowser", closeBrowser(w, by_))
+  ensures stepAHeldTaskDoesNotAdvance(w, "closeBrowser", closeBrowser(w, by_))
+{
+}
+
 lemma closeBrowser_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canCloseBrowser(w, by_) ==> alwaysDeviceRules(closeBrowser(w, by_)))
   ensures (inv(w) ==> canCloseBrowser(w, by_) ==> alwaysBrowserRules(closeBrowser(w, by_)))
@@ -1750,10 +1776,8 @@ lemma closeBrowser_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canCloseBrowser(w, by_) ==> stepAHeldTaskDoesNotAdvance(w, "closeBrowser", closeBrowser(w, by_)))
 {
   if inv(w) && canCloseBrowser(w, by_) {
-    ComponentInvariants(w);
-    app__browser_closeBrowser_ensures(w.browser);
-    app__shell_openSurface_ensures(w.device, app__shell_Surface.Home);
-    InterruptedInvariant(app__shell_openSurface(w.device, app__shell_Surface.Home), app__browser_closeBrowser(w.browser), w);
+    CloseBrowserInvariant(w, by_);
+    CloseBrowserTransitionFacts(w, by_);
   }
 }
 
@@ -2962,5 +2986,149 @@ lemma lawHerWordThatSheLookedCountsForOneAttempt_ensures(w: Workspace, savedComm
       AttemptsMember(after, p.key.owner, [key], restored);
       assert restored in attemptsToLookAt(after, p.key.owner, [key]);
     }
+  }
+}
+
+lemma VerifyFrame(w: Workspace, currentVerification: CurrentVerification, by_: WorkspaceActor)
+  requires inv(w)
+  requires canVerifyStep(w, currentVerification, by_)
+  ensures alwaysDeviceRules(verifyStep(w, currentVerification, by_))
+  ensures alwaysBrowserRules(verifyStep(w, currentVerification, by_))
+  ensures alwaysEvidenceVersionsAreNonnegative(verifyStep(w, currentVerification, by_))
+  ensures alwaysWakeRules(verifyStep(w, currentVerification, by_))
+  ensures alwaysPreferencesRules(verifyStep(w, currentVerification, by_))
+  ensures alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(verifyStep(w, currentVerification, by_))
+  ensures alwaysTheStepLineCountsWithinThePlan(verifyStep(w, currentVerification, by_))
+  ensures alwaysRecordingHasPermission(verifyStep(w, currentVerification, by_))
+{
+}
+
+lemma VerifyTask(w: Workspace, currentVerification: CurrentVerification, by_: WorkspaceActor)
+  requires inv(w)
+  requires canVerifyStep(w, currentVerification, by_)
+  ensures alwaysOneTask(verifyStep(w, currentVerification, by_))
+  ensures alwaysPausedTogether(verifyStep(w, currentVerification, by_))
+  ensures alwaysCurrentBeforeAction(verifyStep(w, currentVerification, by_))
+  ensures alwaysOperationHasVisibleTask(verifyStep(w, currentVerification, by_))
+  ensures alwaysActiveWakePausesWebsiteWork(verifyStep(w, currentVerification, by_))
+{
+}
+
+lemma VerifyExecution(w: Workspace, currentVerification: CurrentVerification, by_: WorkspaceActor)
+  requires inv(w)
+  requires canVerifyStep(w, currentVerification, by_)
+  ensures alwaysExecutionRules(verifyStep(w, currentVerification, by_))
+{
+  var verified := app__execution_verify(w.execution, currentVerification.website, app__execution_ExecutionActor.BrowserBridge);
+  if app__execution_unclear(currentVerification.website) {
+    app__execution_invalidate_ensures(w.execution, app__execution_ExecutionActor.BrowserBridge);
+  } else if !currentVerification.website.matches {
+    assert app__execution_inv(verified);
+    app__execution_pause_ensures(verified, app__execution_ExecutionActor.BrowserBridge);
+  }
+}
+
+lemma VerifyReview(w: Workspace, currentVerification: CurrentVerification, by_: WorkspaceActor)
+  requires inv(w)
+  requires canVerifyStep(w, currentVerification, by_)
+  ensures alwaysCommitmentAssociation(verifyStep(w, currentVerification, by_))
+  ensures alwaysCommitmentReviewUsesCurrentContext(verifyStep(w, currentVerification, by_))
+  ensures alwaysPausedCommitmentCannotSubmit(verifyStep(w, currentVerification, by_))
+{
+  assert w.execution.phase.InFlight?;
+  assert !w.commitment.fresh_;
+  RegistryQuietCommitment(w.commitment);
+  var after := verifyStep(w, currentVerification, by_);
+  assert !after.commitment.fresh_;
+  assert after.commitment.stage.Empty? == w.commitment.stage.Empty?;
+  assert after.commitmentTask == w.commitmentTask;
+  assert after.assistant.taskId == w.assistant.taskId;
+}
+
+lemma VerifyComponents(w: Workspace, currentVerification: CurrentVerification, by_: WorkspaceActor)
+  requires inv(w)
+  requires canVerifyStep(w, currentVerification, by_)
+  ensures alwaysAssistantRules(verifyStep(w, currentVerification, by_))
+  ensures alwaysCommitmentRules(verifyStep(w, currentVerification, by_))
+  ensures alwaysCommitmentRegistryIsCanonical(verifyStep(w, currentVerification, by_))
+  ensures alwaysCommitmentUsesCanonicalIdentity(verifyStep(w, currentVerification, by_))
+{
+  QuietComponents(w);
+  RegistryQuietCommitment(w.commitment);
+  if currentVerification.website.matches || app__execution_unclear(currentVerification.website) {
+    app__assistant_receiveStep_ensures(w.assistant, w.assistant.taskId, currentVerification.taskVersion, w.assistant.operation, currentVerification.checkpoint, currentVerification.website.matches && currentVerification.needsUser, app__conversation_ConversationActor.ConversationRuntime);
+  }
+  if app__commitment_canInvalidate(w.commitment, app__task_TaskActor.Host) {
+    app__commitment_invalidate_ensures(w.commitment, app__task_TaskActor.Host);
+  }
+  RegistryFilterView(w);
+  RegistryFilterView(verifyStep(w, currentVerification, by_));
+}
+
+lemma VerifyInvariant(w: Workspace, currentVerification: CurrentVerification, by_: WorkspaceActor)
+  requires inv(w)
+  requires canVerifyStep(w, currentVerification, by_)
+  ensures inv(verifyStep(w, currentVerification, by_))
+{
+  hide *;
+  reveal inv;
+  VerifyFrame(w, currentVerification, by_);
+  VerifyReview(w, currentVerification, by_);
+  VerifyTask(w, currentVerification, by_);
+  VerifyComponents(w, currentVerification, by_);
+  VerifyExecution(w, currentVerification, by_);
+}
+
+lemma VerifyTransitionFacts(w: Workspace, currentVerification: CurrentVerification, by_: WorkspaceActor)
+  requires inv(w)
+  requires canVerifyStep(w, currentVerification, by_)
+  ensures stepInterruptionsKeepTask(w, "verifyStep", verifyStep(w, currentVerification, by_))
+  ensures stepWakeNeverDispatchesWebsite(w, "verifyStep", verifyStep(w, currentVerification, by_), [])
+  ensures stepFollowingHerPageSendsNothing(w, "verifyStep", verifyStep(w, currentVerification, by_), [])
+  ensures stepEffectsRequireCurrentContext(w, verifyStep(w, currentVerification, by_), [])
+  ensures stepCommitmentSwitchRetainsRecords(w, "verifyStep", verifyStep(w, currentVerification, by_))
+  ensures stepDepartureKeepsCommitmentAttempt(w, "verifyStep", verifyStep(w, currentVerification, by_))
+  ensures stepRestoringKeepsEveryRecord(w, "verifyStep", verifyStep(w, currentVerification, by_))
+  ensures stepAnotherSitesPageNeverMovesTheTask(w, "verifyStep", verifyStep(w, currentVerification, by_))
+  ensures stepAHeldTaskDoesNotAdvance(w, "verifyStep", verifyStep(w, currentVerification, by_))
+{
+  RegistryQuietCommitment(w.commitment);
+}
+
+lemma verifyStep_ensures(w: Workspace, currentVerification: CurrentVerification, by_: WorkspaceActor)
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> alwaysDeviceRules(verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> alwaysBrowserRules(verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> alwaysAssistantRules(verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> alwaysExecutionRules(verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> alwaysCommitmentRules(verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> alwaysCommitmentRegistryIsCanonical(verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> alwaysCommitmentAssociation(verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> alwaysCommitmentUsesCanonicalIdentity(verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> alwaysCommitmentReviewUsesCurrentContext(verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> alwaysPausedCommitmentCannotSubmit(verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> alwaysOneTask(verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> alwaysPausedTogether(verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> alwaysCurrentBeforeAction(verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> alwaysRecordingHasPermission(verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> alwaysOperationHasVisibleTask(verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> alwaysEvidenceVersionsAreNonnegative(verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> alwaysWakeRules(verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> alwaysActiveWakePausesWebsiteWork(verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> alwaysPreferencesRules(verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> alwaysTheStepLineCountsWithinThePlan(verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> stepInterruptionsKeepTask(w, "verifyStep", verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> stepWakeNeverDispatchesWebsite(w, "verifyStep", verifyStep(w, currentVerification, by_), []))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> stepFollowingHerPageSendsNothing(w, "verifyStep", verifyStep(w, currentVerification, by_), []))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> stepEffectsRequireCurrentContext(w, verifyStep(w, currentVerification, by_), []))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> stepCommitmentSwitchRetainsRecords(w, "verifyStep", verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "verifyStep", verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> stepRestoringKeepsEveryRecord(w, "verifyStep", verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "verifyStep", verifyStep(w, currentVerification, by_)))
+  ensures (inv(w) ==> canVerifyStep(w, currentVerification, by_) ==> stepAHeldTaskDoesNotAdvance(w, "verifyStep", verifyStep(w, currentVerification, by_)))
+{
+  if inv(w) && canVerifyStep(w, currentVerification, by_) {
+    VerifyInvariant(w, currentVerification, by_);
+    VerifyTransitionFacts(w, currentVerification, by_);
   }
 }

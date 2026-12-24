@@ -1,0 +1,210 @@
+// spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Only a provider this tablet can finish is offered"; spec/app/accounts.md, "Other email connects through its own servers, asking for them when the tablet cannot find them"; spec/app/accounts.md, "Removing an email also ends Grace’s access to it at its company"; spec/app/email.md, "Each search or content read needs current access and the user's choice"; spec/app/calendarView.md, "A change at the company names the revision it read and never overwrites a newer one"
+import { Digest } from "effect/crypto"
+import type { OtherReport, Provider, SheetReport, Use } from "../gen/app__accounts.effect.vibe"
+import { Schemas as ConversationSchemas } from "../gen/app__conversation.effect.vibe"
+import type { Folder } from "../gen/app__emailItem.effect.vibe"
+import { AttachmentContent, ContactList, DraftList, DraftRead, DraftSaved, Feed, Grants, Listing, Operation, OtherCheck, OwnerSession, ReadResponse, ReconnectRefusal, Session, SessionOutcome, Stored } from "./connector.schema.ts"
+import { type Abilities, type AccountRef, calendarCreates, type CalendarSource, connectedCalendar, connectedMail, Connector, type ConnectorFailure, type Contact, knownZones, type MailSource, NeedsSignIn, type OtherForm, ProviderRefused, type ShownPage, SignInPage, type SignInRequest, Unreachable } from "./connector.vibe"
+import type { CloudLink } from "./conversation.vibe"
+import { google } from "./google.vibe"
+import { withInferenceBearer } from "./inference.egress.vibe"
+import { sendMailServerCheckRequest } from "./mailAuth.egress.vibe"
+import { providers, type Routes } from "./providers.vibe"
+
+const routes: Record<Provider, Routes> = { Gmail: google, ...providers }
+const offered = Object.keys(routes) as Provider[]
+const everything: Abilities = { read: true, send: true, calendar: true, contacts: true }
+const nothing: Use = { mail: false, calendar: false, contacts: false }
+const searched: Record<Exclude<Folder, "PurgedFolder">, string> = { InboxFolder: "in:inbox", SentFolder: "in:sent", DraftsFolder: "in:drafts", TrashFolder: "in:trash" }
+const checked: Record<typeof OtherCheck.Type["outcome"], OtherReport["outcome"]> = {
+  allowed: "OtherAllowed", passwordRefused: "OtherPasswordRefused", needsServers: "OtherNeedsServers", refused: "OtherRefused"
+}
+const ended: Record<typeof SessionOutcome.Type["status"], SheetReport["outcome"]> = { allowed: "Allowed", cancelled: "Cancelled", refused: "Refused", needsApproval: "NeedsApproval" }
+const passwordRefusals: Readonly<Record<string, OtherReport["outcome"] | undefined>> = { app_password_required: "OtherAppPasswordNeeded", two_factor_required: "OtherTwoStepNeeded" }
+
+function searchOf(folder: string, text: string) {
+  return [folder, ...text.split(/\s+/).map((w) => w.replace(/"/g, "")).filter((w) => w !== "").map((w) => `"${w}"`)].join(" ")
+}
+
+effect function connectorTransport(link: CloudLink, onNeedsSignIn: () => void) {
+  const http = try HttpClient.HttpClient
+  const secretKey = try Effect.orDie(Schema.decodeUnknownEffect(ConversationSchemas.SecretInferenceKey)(link.key))
+
+  effect function reconnects(response: HttpClientResponse.HttpClientResponse) {
+    const body = response.json catch effect () => null
+    return Schema.is(ReconnectRefusal)(body)
+  }
+
+  const defaultTimeout = "30 seconds"
+
+  effect function call(request: HttpClientRequest.HttpClientRequest!ConnectorFailure, limit: Duration.Input | null = defaultTimeout) {
+    const sent = try request
+    const run = Effect.provideService(http.execute(withInferenceBearer(sent, secretKey)), HttpClient.TracerPropagationEnabled, false)
+    const response = (limit === null ? run : timeout(run, limit))
+      catch effect () => { throw new Unreachable({}) }
+    if (response.status === 401 || (response.status === 409 && (try reconnects(response)))) {
+      onNeedsSignIn()
+      throw new NeedsSignIn()
+    }
+    if (response.status >= 500) throw new Unreachable({ status: response.status })
+    if (response.status >= 400) throw new ProviderRefused({ status: response.status })
+    return response
+  }
+
+  effect function fetched<A>(request: HttpClientRequest.HttpClientRequest!ConnectorFailure, schema: Schema.Decoder<A>, limit: Duration.Input | null = defaultTimeout) {
+    const response = try call(request, limit)
+    const body = response.json catch effect () => { throw new Unreachable({}) }
+    return Schema.decodeUnknownEffect(schema)(body) catch effect () => { throw new ProviderRefused({ status: response.status }) }
+  }
+
+  const get = (url: string, params: Record<string, string>) => Effect.succeed(HttpClientRequest.setUrlParams(HttpClientRequest.get(`${link.url}${url}`), params))
+  const post = (url: string, body: object) => Effect.succeed(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(`${link.url}${url}`), body))
+  return { call, fetched, get, post }
+}
+
+type Transport = Effect.Success<ReturnType<typeof connectorTransport>>
+type GrantOf = (account: AccountRef, fresh?: boolean) => string!ConnectorFailure
+
+function cloudMail(link: CloudLink, account: AccountRef, { call, fetched, get, post }: Transport, grantOf: GrantOf): MailSource {
+  const at = routes[account.provider].mail
+  const grant = (fresh?: boolean) => grantOf(account, fresh)
+  const asked = effect (path: string, params: Record<string, string>, grantId?: string) => try get(`${at}${path}`, { ...params, grantId: grantId ?? (try grant()) })
+  const operated = (path: string, body: object) => Effect.map(fetched(post(`${at}/inbox-v1/operations${path}`, body), Operation), ({ receipt }) => receipt)
+  return {
+    grant,
+    list: effect (folder, text) => (try fetched(asked("/search", { query: searchOf(searched[folder], text), maxResults: "50" }), Listing)).messages,
+    read: (ref, grantId) => fetched(asked("/read", { messageId: ref }, grantId), ReadResponse),
+    attachment: (ref, partId, version) => fetched(asked("/inbox-v1/attachment", { messageId: ref, partId, historyId: version }), AttachmentContent),
+    drafts: (grantId, pageToken) => fetched(asked("/inbox-v1/drafts", pageToken === undefined ? {} : { pageToken }, grantId), DraftList),
+    draft: (draftId, grantId) => fetched(asked("/inbox-v1/draft", { draftId, content: "1" }, grantId), DraftRead),
+    contacts: effect (query) => (try fetched(asked("/contacts", { query }), ContactList)).contacts.map((c): Contact => ({ name: c.name, address: c.email })),
+    begin: (requestId, proposal, grantId) => operated("", { grantId, requestId, proposal }),
+    dispatch: (requestId, reviewDigest, proposal, grantId) => operated(`/${requestId}/dispatch`, { grantId, reviewDigest, proposal }),
+    receipt: effect (requestId) => (try fetched(asked(`/inbox-v1/operations/${requestId}`, {}), Operation)).receipt,
+    saveDraft: effect (draft) => (try fetched(post(`${at}/drafts`, { ...draft, grantId: try grant() }), DraftSaved)).draftId,
+    deleteDraft: effect (draftId) => {
+      try call(Effect.succeed(HttpClientRequest.setUrlParams(HttpClientRequest.make("DELETE")(`${link.url}${at}/drafts/${encodeURIComponent(draftId)}`), { grantId: try grant() })))
+    }
+  }
+}
+
+function cloudCalendar(link: CloudLink, account: AccountRef, { call, fetched, get }: Transport, grantOf: GrantOf): CalendarSource {
+  const at = routes[account.provider].calendar
+  const url = (path: string) => `${link.url}${at}${path}`
+  const eventUrl = (id: string) => url(`/events/${encodeURIComponent(id)}`)
+  const stored = (request: HttpClientRequest.HttpClientRequest) => Effect.map(fetched(Effect.succeed(request), Stored), ({ event }) => event)
+  const atRevision = (request: HttpClientRequest.HttpClientRequest, version: string) => HttpClientRequest.setHeader(request, "If-Match", version)
+  return {
+    service: link.url,
+    grant: () => grantOf(account),
+    feed: (range, grantId, pageToken) => fetched(get(`${at}/feed`, pageToken === undefined ? { ...range, grantId } : { ...range, grantId, pageToken }), Feed),
+    event: effect (id, calendarId) => try stored(HttpClientRequest.setUrlParams(HttpClientRequest.get(eventUrl(id)), { grantId: try grantOf(account), calendarId })),
+    repeats: account.provider === "Gmail",
+    create: (body, key) => stored(HttpClientRequest.setHeader(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(url("/events")), body), "Idempotency-Key", key)),
+    change: (id, version, body) => stored(atRevision(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.patch(eventUrl(id)), body), version)),
+    remove: effect (id, calendarId, version) => {
+      try call(Effect.succeed(atRevision(HttpClientRequest.setUrlParams(HttpClientRequest.make("DELETE")(eventUrl(id)), { grantId: try grantOf(account), calendarId }), version)))
+    }
+  }
+}
+
+export const connector = (link: CloudLink, locks: Parameters<typeof calendarCreates>[1]) => Layer.effect(Connector, effect {
+  const creates = try calendarCreates(link.url, locks)
+  const grantCache = new Map<string, string>()
+  const clearGrants = () => { grantCache.clear() }
+  const transport = try connectorTransport(link, clearGrants)
+  const { call, fetched, get, post } = transport
+  const page = try SignInPage
+  const shown = try SubscriptionRef.make<ShownPage | undefined>(undefined)
+  const showing = (url: string, inSheet: boolean) => SubscriptionRef.set(shown, { url, host: URL.parse(url)?.host ?? "", inSheet })
+  const inSheet: SignInPage.Shape = { open: (url) => showing(url, true), close: () => SubscriptionRef.set(shown, undefined) }
+  const handedOff: SignInPage.Shape = {
+    open: (url) => Effect.andThen(showing(url, false), page.open(url)),
+    close: (url) => ensuring(page.close(url), SubscriptionRef.set(shown, undefined))
+  }
+  const framable = (url: string) => {
+    const at = URL.parse(url)
+    return at?.protocol === "https:" || at?.origin === URL.parse(link.url)?.origin
+  }
+  const zones = try knownZones()
+  const grantKey = (account: AccountRef) => `${account.provider}:${account.address.toLowerCase()}`
+
+  effect function grantOf(account: AccountRef, fresh = false) {
+    const key = grantKey(account)
+    if (!fresh) {
+      const cached = grantCache.get(key)
+      if (cached !== undefined) return cached
+    }
+    const address = account.address.toLowerCase()
+    const found = (try fetched(get(routes[account.provider].accounts, { side: "owner" }), Grants)).find((g) => g.connected && g.identity?.email?.toLowerCase() === address)
+    if (found === undefined || found.connectionId === null) {
+      grantCache.delete(key)
+      throw new NeedsSignIn()
+    }
+    grantCache.set(key, found.connectionId)
+    return found.connectionId
+  }
+
+  effect function disconnect(account: AccountRef): boolean!! {
+    clearGrants()
+    const address = account.address.toLowerCase()
+    const { accounts, disconnect: ending } = routes[account.provider]
+    const held = effect () => (try fetched(get(accounts, { side: "owner" }), Grants)).flatMap((g) => g.identity?.email?.toLowerCase() === address && g.connectionId !== null ? [g.connectionId] : [])
+    return (effect {
+      for (const grantId of try held()) call(post(ending, { grantId })) catch effect (e) => {
+        if (!(e instanceof ProviderRefused) || (try held()).includes(grantId)) throw e
+      }
+      clearGrants()
+      return true
+    }) catch () => false
+  }
+
+  effect function visit({ provider, attempt, renewing }: SignInRequest) {
+    clearGrants()
+    const session = try fetched(post(`/api/v1/eliza/connections/${routes[provider].slug}/sessions`, { loginHint: renewing }), Session)
+    const where = session.embeddable === true && framable(session.pageUrl) ? inSheet : handedOff
+    const sessionId = encodeURIComponent(session.sessionId)
+    const waited = ensuring(effect {
+      try where.open(session.pageUrl)
+      return try fetched(get(`/api/v1/eliza/connections/sessions/${sessionId}`, {}), SessionOutcome, null)
+    }, where.close(session.pageUrl))
+    const answer = try onInterrupt(waited, () => Effect.ignore(call(Effect.succeed(HttpClientRequest.make("DELETE")(`${link.url}/api/v1/eliza/connections/sessions/${sessionId}`)))))
+    clearGrants()
+    const address = answer.address ?? ""
+    const result = answer.status === "allowed" && address === "" ? "Refused" : ended[answer.status]
+    return { attempt, outcome: result, address: result === "Allowed" ? address : "", granted: result === "Allowed" ? answer.granted ?? nothing : nothing } satisfies SheetReport
+  }
+
+  const secretKey = try Effect.orDie(Schema.decodeUnknownEffect(ConversationSchemas.SecretInferenceKey)(link.key))
+  const httpClient = try HttpClient.HttpClient
+
+  effect function check(form: OtherForm & { readonly incoming?: string; readonly outgoing?: string }) {
+    clearGrants()
+    const c = effect {
+      const response = try sendMailServerCheckRequest(httpClient, link.url, secretKey, form)
+      if (response.status < 200 || response.status >= 300) throw new Unreachable({ status: response.status })
+      return try Schema.decodeUnknownEffect(OtherCheck)(try response.json)
+    } catch effect () => { throw new Unreachable({}) }
+    clearGrants()
+    return { attempt: form.attempt, outcome: c.outcome === "passwordRefused" ? passwordRefusals[c.reason ?? ""] ?? checked[c.outcome] : checked[c.outcome], address: c.address } satisfies OtherReport
+  }
+
+  return {
+    offered,
+    can: () => Effect.succeed(everything),
+    disconnect,
+    signIn: effect (request) => {
+      const refused: SheetReport = { attempt: request.attempt, outcome: "Refused", address: "", granted: nothing }
+      return request.provider === "OtherEmail" ? refused : (visit(request) catch () => refused)
+    },
+    connectOther: (form) => check(form),
+    connectServers: (form) => check(form),
+    ownerName: effect () => {
+      const { account } = fetched(get("/api/auth/session", {}), OwnerSession) catch effect () => { throw new Unreachable({}) }
+      return account?.name ?? ""
+    },
+    shown: SubscriptionRef.changes(shown),
+    mail: (account) => connectedMail(account, cloudMail(link, account, transport, grantOf)),
+    calendar: (account) => connectedCalendar(account, zones, creates, cloudCalendar(link, account, transport, grantOf))
+  }
+}).pipe(Layer.provide(Layer.merge(FetchHttpClient.layer, Digest.layerWebCrypto)))

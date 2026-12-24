@@ -43,6 +43,7 @@ import { type MailServers, type OtherDetails, SignIns } from "./accounts.vibe";
 import type { Agent } from "./agent.vibe";
 import { Keyboard } from "./app.vibe";
 import { BrowserGuide, type BrowserGuidance } from "./browserGuide.vibe";
+import { hostedAppointmentDate } from "./calendarDisplay.ts";
 import { CalendarNews, dayOf, horizon, laterCommand, longDate, midnight, type Opening, openingPlan, relative, settled, timeLabel } from "./calendar.vibe";
 import { Conversation, type PersonTurn } from "./conversation.vibe";
 import type { StreamingReply } from "./streamText.ts";
@@ -63,7 +64,7 @@ import type { SetupOnboarding } from "./setupOnboarding.vibe";
 import type { Handoffs } from "./handoffs.vibe";
 import type { EventRow } from "../gen/app__handoffs.ts";
 import type { EntryDetails } from "../gen/app__calendar.ts";
-import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarSignIn, homeCalendarStatus, type HomeCalendarStatus, type ManagedCalendar, combinedHomeCalendarStatus, plannedStatus, shownReminders, sleepLine, tabletKey, upcoming } from "../gen/app__calendars.ts";
+import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarSays, homeCalendarSignIn, homeCalendarStatus, type HomeCalendarStatus, type ManagedCalendar, plannedStatus, shownReminders, sleepLine, tabletKey, upcoming } from "../gen/app__calendars.ts";
 import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeSignIn, homeStatus, type ManagedInbox, managedHomeEmails, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
 
 export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | SetupOnboarding | SavedDetailsService | Handoffs | AccountActions | ManagedReads | FileLibrary | SpeechActions | LocalPii | Updates | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | PageCues | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices | CarePlatform | HomeShortcuts | ShortcutsMachine, never>;
@@ -1500,14 +1501,16 @@ export function managedHomeMail(cards: HomeCards | undefined, readable: boolean 
 }
 
 // spec/app/calendars.md, "A signed-in tablet’s Home calendar card says what is planned from its Google calendar"
-export function managedHomeCalendar(starts: readonly number[] | undefined, readable: boolean | undefined, now: number, local: number[] = []): { status?: string; hint?: string } {
+export function managedHomeCalendar(cards: HomeCards | undefined, readable: boolean | undefined, now: number, local: number[] = []): { status?: string; hint?: string } {
+  const starts = cards?.events?.map((event) => hostedAppointmentDate(event).getTime());
+  const stale = cards?.stale === true;
   const calendar: ManagedCalendar = readable === false ? { tag: "CalendarNotAllowed" }
-    : readable && starts ? { tag: "CalendarRead", starts: [...starts] } : { tag: "CalendarNotRead" };
-  const says = combinedHomeCalendarStatus(calendar, local, midnight(dayOf(now) + 1));
+    : starts && (readable || stale) ? { tag: "CalendarRead", starts } : { tag: "CalendarNotRead" };
+  const says = homeCalendarSays(calendar, local, midnight(dayOf(now) + 1), stale);
   if (says.tag === "CalendarSaysNothing") return {};
   const { status } = says;
   return {
-    status: status === "CalendarLastUpdated" || status === "CalendarNeedsSignIn" ? undefined : calendarStatusText[status],
+    status: status === "CalendarLastUpdated" ? lastUpdated(cards?.readAt, now) : status === "CalendarNeedsSignIn" ? undefined : calendarStatusText[status],
     hint: homeCalendarHint(status) ? "Ask Grace to add to your calendar." : undefined,
   };
 }

@@ -277,13 +277,14 @@ it("A tap on Grace's offer counts even after her voice was interrupted, and open
   const { relay, asks, answering, heard, say, talk, speak, said, send, state, conversation } = await talking();
   relay.holdComplete = true;
   const answer = answering();
-  relay.turns = spokenTurn("I want to pay my bill");
+  relay.turns = spokenTurn("I want to pay my bill at example dot com");
   await talk();
   await soon(() => { speak(1); return asks.length; }).toBe(1);
   answer.write('{"text":"I can open it.","isQuestion":false,"answers":[],"actions":[{"kind":"beginTask","task":"WebWalkthrough","goal":"Pay the bill","site":"https://www.example.com","name":"Example"}]}');
   answer.end();
   await soon(() => conversation().turn).toBe("Speaking");
   const [open] = conversation().answers;
+  expect([open, said().at(-1)]).toEqual(["Yes, open example.com", "Shall I open example.com?"]);
   relay.turns = [...beginning("Wait a moment")];
   await soon(() => { speak(1); return heard(); }).toBe("Wait a moment");
   await soon(() => conversation().interrupted.length).toBe(1);
