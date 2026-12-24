@@ -1183,6 +1183,31 @@ function remoteStopControls(wake: WakePort | undefined, care: CarePlatform.Shape
   return { suspend, reset, sync }
 }
 
+effect function voiceSampler(native: boolean, workspace: Workspaces.Shape) {
+  const host = try NoticeHost
+  const sampling = try FiberHandle.make<void>()
+  return effect function sample(name?: string) {
+    const requested = workspace.send({ type: "samplePreferences" }, sentBy("Person")) catch () => undefined
+    const { preferences: { revision, session }, device } = try workspace.get()
+    const chosen = requested?.out.find((item) => item.tag === "PreferenceFeedback" && item.revision === revision)
+    if (chosen?.tag !== "PreferenceFeedback" || chosen.effect.tag !== "PlaySample") return
+    const { muted, volume, pace } = chosen.effect
+    if (muted || session.muted || volume <= 0) return
+    const words = name ? `Hi ${name}, this is how I sound.` : "Hi, this is how I sound."
+    const speaking = effect {
+      if (device.connectivity !== "Online") throw busy()
+      try speakSample(native, words, volume / 100, speechRatePercent({ ...session, pace }) / 100)
+    }
+    try FiberHandle.run(sampling, effect {
+      scoped(speaking) catch effect (cause) => {
+        const { connectivity } = (try workspace.get()).device
+        const failure = failureWhile(connectivity === "Online", connectivity === "WifiOnly", cause instanceof SpeechUnavailable ? cause.failure : "ServiceBusy")
+        host.raise({ source: "Settings", offer: "NoOffer", subject: speechFailureText(failure), told: "WentWrong" }, false) catch () => undefined
+      }
+    })
+  }
+}
+
 export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(SpeechActions, effect {
   const workspace = try Workspaces
   const setup = try Setup
@@ -1413,28 +1438,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
   const notices = try Effect.serviceOption(Notices)
   if (Option.isSome(notices)) try fork.scoped watchReminderSpeech(notices.value, workspace, care, speech)
   try addFinalizer(() => stopReadAloud())
-  const host = try NoticeHost
-  const sampling = try FiberHandle.make<void>()
-  effect function sample(name?: string) {
-    const requested = workspace.send({ type: "samplePreferences" }, sentBy("Person")) catch () => undefined
-    const { preferences: { revision, session }, device } = try workspace.get()
-    const chosen = requested?.out.find((item) => item.tag === "PreferenceFeedback" && item.revision === revision)
-    if (chosen?.tag !== "PreferenceFeedback" || chosen.effect.tag !== "PlaySample") return
-    const { muted, volume, pace } = chosen.effect
-    if (muted || session.muted || volume <= 0) return
-    const words = name ? `Hi ${name}, this is how I sound.` : "Hi, this is how I sound."
-    const speaking = effect {
-      if (device.connectivity !== "Online") throw busy()
-      try speakSample(native, words, volume / 100, speechRatePercent({ ...session, pace }) / 100)
-    }
-    try FiberHandle.run(sampling, effect {
-      scoped(speaking) catch effect (cause) => {
-        const { connectivity } = (try workspace.get()).device
-        const failure = failureWhile(connectivity === "Online", connectivity === "WifiOnly", cause instanceof SpeechUnavailable ? cause.failure : "ServiceBusy")
-        host.raise({ source: "Settings", offer: "NoOffer", subject: speechFailureText(failure), told: "WentWrong" }, false) catch () => undefined
-      }
-    })
-  }
+  const sample = try voiceSampler(native, workspace)
   return {
     wakeStatus, starting, heard, spoken,
     talk,
