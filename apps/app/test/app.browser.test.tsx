@@ -789,14 +789,15 @@ it("Health questions and replies are screened on the tablet", async () => {
   expect(lastSaid()).toBe("If you smell gas or smoke, leave the house now. I'm letting Susan know.");
   expect(JSON.stringify(state().messages)).not.toMatch(/4471|5521/);
   await act(() => userEvent.click(page.getByRole("button", { name: "Everything is okay now" })));
-  for (const [said, problem, steps] of [
-    ["There's a gas leak", "GasSmell", /Do not turn lights or switches on or off/],
-    ["There's smoke coming from the water heater", "SmokeOrSparks", /move to fresh air/],
+  for (const [said, problem, steps, plumbers] of [
+    ["There's a gas leak", "GasSmell", /Do not turn lights or switches on or off/, 0],
+    ["There's smoke coming from the water heater", "SmokeOrSparks", /move to fresh air/, 0],
+    ["The toilet won't stop running", "WaterWontStop", /turn off the water shutoff valve/, 1],
   ] as const) {
     await say(said);
     await expect.poll(() => circle().openProblems).toEqual([problem]);
     await expect.element(page.getByText(steps)).toBeVisible();
-    expect(page.getByRole("button", { name: "Find a plumber now" }).query()).toBeNull();
+    expect(page.getByRole("button", { name: "Find a plumber now" }).elements().length).toBe(plumbers);
     await act(() => userEvent.click(page.getByRole("button", { name: "Everything is okay now" })));
   }
   // spec/app/conversation.md, "Without the internet, only something blocked shows the no-internet message, and typed messages wait"
@@ -923,8 +924,14 @@ it("Health questions and replies are screened on the tablet", async () => {
   await expect.poll(lastSaid).toBe("I can't call for help from this tablet. Please use your phone now. I can't reach Susan without the internet. Please call her from a phone.");
   await expect.poll(helpAlerts).toBe(alerted + 1);
   await internet("Online");
-  await say("My gas bill is high");
+  await say("What can you do for me?");
   await expect.poll(() => requests.length).toBe(14);
+  await answer(13, { text: "You can tap the button to see Susan.", isQuestion: false, answers: [], actions: [{ kind: "placeCall", callee: "Susan" }] });
+  await expect.poll(lastSaid).toBe("You can tap the button to see Susan.");
+  await say("My gas bill is high");
+  await expect.poll(() => requests.length).toBe(15);
+  // spec/app/workspace.md, "A reply offers controls for its current turn and visible context"
+  await expect.element(page.getByRole("button", { name: "Video call Susan", exact: true })).toBeVisible();
   await internet("Offline");
   await say("The kitchen is flooding");
   await expect.poll(() => circle().openProblems).toEqual(["WaterWontStop"]);
@@ -936,7 +943,7 @@ it("Health questions and replies are screened on the tablet", async () => {
   await expect.element(page.getByText("I can't call for help from this tablet. Please use your phone now.", { exact: true })).toBeVisible();
   await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("Everything feels so heavy these days"));
   await expect.element(page.getByText(/can’t answer.*use your phone/)).toBeVisible();
-  expect(requests.length).toBe(14);
+  expect(requests.length).toBe(15);
 });
 
 it('Start a website task from the tablet agent (spec/app/workspace.md, "Grace\'s agent on the tablet is told every action the tablet can offer, and no other")', async () => {

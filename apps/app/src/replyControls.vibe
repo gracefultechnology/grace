@@ -484,7 +484,7 @@ export const replyControls = Layer.effect(ReplyControls, effect {
     const bound = (scope: ReplyScope): Bound => ({ scope, binding: replyOffer(w), messageIndex, messageText: message.text })
     const lasting = ((try SubscriptionRef.get(active))?.offered ?? []).filter((item) => item.bound.scope === "UntilSheMovesOn" && holds(w, item.bound))
     const latest = controls.map((control): Offered => ({ control, bound: bound(control.kind === "care" && urgentHelpActions.has(control.action.kind) ? "UntilSheMovesOn" : scope) }))
-    const offered = [...new Map([...lasting, ...latest].map((item) => [item.control.title, item] as const)).values()]
+    const offered = [...new Map([...lasting, ...latest, ...lasting].map((item) => [item.control.title, item] as const)).values()]
     try keep(offered, blocked ? bound("ForThisExchange") : undefined)
   }
 
