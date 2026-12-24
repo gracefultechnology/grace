@@ -767,6 +767,9 @@ it(`CaregiverEditor sees document switches as plain text rather than checkboxes 
   await expect.element(page.getByText("Family can see it: Yes")).toBeVisible();
   await expect.element(page.getByText("Grace can use it to help Margaret: No")).toBeVisible();
   await expect.element(page.getByRole("checkbox", { name: "Family can see it" })).not.toBeInTheDocument();
+  // spec/companion/vaultManager.md, "Story: Read what happened in the household"
+  await expect.element(page.getByText("Saved details")).toBeVisible();
+  await expect.element(page.getByRole("region", { name: "Activity log" })).not.toBeInTheDocument();
 
   // spec/companion/servicesHub.md, "Story: See Margaret's services and my spending limits on My page"
   await page.getByRole("button", { name: "You — My page" }).click();

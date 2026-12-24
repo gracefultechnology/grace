@@ -266,11 +266,11 @@ pure def stepPasswordsOpenedOnlyByAdmin(before: CompanionVaultManager, via: str,
 
 ### The Activity log opens on a verified phone, and its record only grows
 
-A caregiver opens the Activity log on a phone whose attestation is verified; no biometric unlock is needed. Its entries are only ever added.
+Only the primary caregiver opens the Activity log, as the [Care Circle](../shared/careCircle.md) allows, on a phone whose attestation is verified; no biometric unlock is needed. Nobody else is offered it. Its entries are only ever added.
 
 ```quint
 pure def canInspectAuditLog(v: CompanionVaultManager, by: VaultRole): bool =
-  (by == PrimaryCaregiver or by == CaregiverEditor) and v.attestation == AttestationVerified
+  by == PrimaryCaregiver and v.attestation == AttestationVerified
 
 pure def inspectAuditLog(v: CompanionVaultManager, by: VaultRole): CompanionVaultManager =
   { ...v, auditLogOpen: true, auditInspectionCount: v.auditInspectionCount + 1 }

@@ -890,10 +890,11 @@ it.effect(
         })
       }
 
+      const editorFixture = enclaveFixture()
       provide companionApplication({
         bridge: permissiveNativeBridge(),
         session: connectedAs("CaregiverEditor"),
-        enclaveLayer: respondingEnclave(enclaveFixture()),
+        enclaveLayer: respondingEnclave(editorFixture),
       }) {
         const shell = try CompanionShell
         const vault = try VaultManagerMachine
@@ -903,7 +904,12 @@ it.effect(
         const editorSwitchExit = try exit(
           shell.setDocumentSwitches({ docId: "insurance-card", familyCanSee: true, graceCanUse: true }),
         )
-        try Effect.try(() => assert.strictEqual(Exit.isFailure(editorSwitchExit), true))
+        const editorLogExit = try exit(shell.readActivityLog())
+        try Effect.try(() => {
+          assert.strictEqual(Exit.isFailure(editorSwitchExit), true)
+          assert.strictEqual(Exit.isFailure(editorLogExit), true)
+          assert.strictEqual(editorFixture.requests.some((sent) => sent.includes("/audit/chain")), false)
+        })
       }
     },
 )
