@@ -983,7 +983,7 @@ it("Answers given offline survive a restart, reach the household once and in ord
     { id: "book", title: "Read the new book", outcome: "Skipped", history: { [date]: "Skipped" } },
   ]);
   const shown = (await restarted.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).reminders;
-  expect(shown.map(({ title, outcome }) => [title, outcome])).toEqual([["Walk to the park", "Done"], ["Read the new book", "Skipped"]]);
+  expect(shown.map(({ title, outcome, doneAtLabel }) => [title, outcome, doneAtLabel])).toEqual([["Walk to the park", "Done", "8:05 am"], ["Read the new book", "Skipped", ""]]);
   expect(Object.keys(localStorage).some((key) => key.includes("waiting-reminders"))).toBe(false);
 });
 

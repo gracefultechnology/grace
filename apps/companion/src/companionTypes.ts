@@ -199,6 +199,7 @@ export interface CompanionReminder {
   readonly title: string;
   readonly time: string;
   readonly startDate?: string;
+  readonly countsFrom?: number;
   readonly outcomeDate?: string;
   readonly history?: Readonly<Record<string, "Done" | "Skipped" | "Missed">>;
   readonly repeats: ReminderRepeat;
@@ -274,12 +275,12 @@ export function formatClockTime(raw: string): string {
 
 /** @throws {never} */
 export function parseClockMinute(raw: string): number | undefined {
-  const match = /^(\d{1,2}):(\d{2})\s*(am|pm)?$/i.exec(raw.trim());
+  const match = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(raw.trim());
   if (!match) return undefined;
   const rawHour = Number(match[1]);
-  const minute = Number(match[2]);
+  const minute = Number(match[2] ?? 0);
   const period = match[3]?.toLowerCase();
-  if (minute > 59 || rawHour > 23 || (period !== undefined && (rawHour < 1 || rawHour > 12))) return undefined;
+  if ((period === undefined && match[2] === undefined) || minute > 59 || rawHour > 23 || (period !== undefined && (rawHour < 1 || rawHour > 12))) return undefined;
   const hour = period === undefined ? rawHour : (rawHour % 12) + (period === "pm" ? 12 : 0);
   return hour * 60 + minute;
 }

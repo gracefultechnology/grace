@@ -631,6 +631,7 @@ const ReminderItemFields = {
   title: NonBlankText,
   timeIso: NonBlankText,
   startDate: opt(ReminderDay),
+  countsFrom: opt(NonNegativeInt),
   outcomeDate: opt(ReminderDay),
   recurrence: opt(Schema.Literals(["Daily", "OnDays", "Once"])),
   done: opt(Schema.Boolean),

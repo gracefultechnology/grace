@@ -767,6 +767,20 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep((try register(primary, "primary-phone")).status, 200)
       try expectDeep((try register(primary, "primary-iphone", "apns")).status, 200)
       try expectDeep([try alerts(env), try check(), messages().length], ["AlertsOn", true, 11], "Told once the phone registers again")
+      // spec/companion/notifications.md, "A watched reminder pushes only an hour and two minutes after its time, only if unanswered, and an unreachable tablet is never called a missed reminder"
+      try expectDeep((try replace([{ ...plan, id: "short", timeIso: "8 am", startDate: "2024-12-18" }])).status, 200)
+      try TestClock.setTime(Date.parse("2024-12-18T14:02:00Z"))
+      try expectDeep([try check(), messages().length], [true, 12], "A reminder at 8 am tells her family too")
+      // spec/app/calendar.md, "An occurrence not answered within the hour is missed, and the family hears only of one they asked to"
+      const countsFrom = Date.parse("2024-12-19T19:00:00Z")
+      try TestClock.setTime(countsFrom)
+      try expectDeep((try replace([{ ...plan, id: "afternoon", recurrence: "Daily", startDate: "2024-12-19", countsFrom }])).status, 200)
+      try expectDeep((try caregiver()).body.tabletWatches, [], "A time already past when it was added is not watched")
+      try check()
+      try expectDeep(messages().length, 12, "Nor told to her family")
+      try TestClock.setTime(Date.parse("2024-12-20T14:02:00Z"))
+      try check()
+      try expectDeep(messages().length, 13, "Its next time is")
       try expectDeep((try replace([])).status, 200)
 
       // spec/companion/index.md, "Remove this phone forgets the circle, and the household can end the session"

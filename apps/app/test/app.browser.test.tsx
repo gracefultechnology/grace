@@ -480,6 +480,21 @@ it('Use Home and Settings above Grace (spec/app/shell.md, "Story: Reach everyday
   await expect.element(page.getByRole("button", { name: /^Internet\b/ })).toBeVisible();
   expect(workspace()).toMatchObject({ device: { surface: "Home", homePage: "MainCards" }, assistant: { presentation: "Compact" } });
   expect(await pressBack()).toBe(false);
+
+  // spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"
+  const message = page.getByRole("textbox", { name: "Message to Grace" });
+  const typeMessage = async (text: string) => {
+    await act(() => userEvent.click(message));
+    await act(() => userEvent.keyboard(text));
+  };
+  await typeMessage("Call");
+  await expect.element(message).toHaveValue("Call");
+  expect(await pressBack()).toBe(true);
+  expect(workspace().assistant.keyboard).toBe("NoKeyboard");
+  await expect.element(message).not.toHaveFocus();
+  await expect.element(message).toHaveValue("Call");
+  await typeMessage(" Susan");
+  await expect.element(message).toHaveValue("Call Susan");
 });
 
 it('Manage my saved passwords privately (spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/shell.md, "A pinned tablet starts only Grace and the web browser")', async () => {
@@ -3254,6 +3269,10 @@ it("adds a site once across subdomains, edits and restores shortcuts, and opens 
     expect(addHeight).toBeGreaterThanOrEqual(48);
     await act(() => userEvent.click(save));
     await expect.poll(() => localStorage.getItem(key)).toContain("My news");
+    // spec/app/notices.md, "A notice stays its whole lifetime unless the person closes it or acts"
+    const added = page.getByText("Added My news to Home.");
+    await expect.element(added).toBeVisible();
+    await expect.element(added, { timeout: 15_000 }).not.toBeInTheDocument();
     await expect.element(add).not.toBeInTheDocument();
     await native.started("tab-1", "https://www.example.org/news");
     await native.report("tab-1", "https://www.example.org/news", 100, { pageError: null, securityBlocked: false });

@@ -24,7 +24,7 @@ import { EmailAccounts } from "./EmailAccounts.tsx";
 import { GoogleConnection, GraceAccountSettings } from "./GraceAccountSettings.tsx";
 import { SpeechActions } from "./graceSpeech.vibe";
 import { surfaceOwner } from "./managedReads.vibe";
-import { WindowNotice } from "./Notices.tsx";
+import { useLeaveAfterLifetime, WindowNotice } from "./Notices.tsx";
 import { retryPreferences } from "./preferences.vibe";
 import { SavedDetailsService } from "./savedDetails.vibe";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
@@ -617,6 +617,7 @@ function RememberedSettingsPage({ preferences, preview }: { preferences: Display
   const [confirmForgetAll, setConfirmForgetAll] = useState(false);
   const [confirmForgetFact, setConfirmForgetFact] = useState<PersonalFact | null>(null);
   const [forgottenFact, setForgottenFact] = useState<PersonalFact | null>(null);
+  const leaveAfterLifetime = useLeaveAfterLifetime();
 
   const facts = saved.facts;
   const storedFacts = facts.filter((f) => f.status === "Stored");
@@ -807,9 +808,10 @@ function RememberedSettingsPage({ preferences, preview }: { preferences: Display
               size="pill"
               onClick={() => {
                 if (confirmForgetFact) {
-                  const target = confirmForgetFact;
+                  const target = { ...confirmForgetFact };
                   setConfirmForgetFact(null);
                   setForgottenFact(target);
+                  leaveAfterLifetime("Undo", () => setForgottenFact((shown) => shown === target ? null : shown));
                   void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.forget(target.factKey, target.revision)));
                 }
               }}

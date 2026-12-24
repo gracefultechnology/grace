@@ -65,12 +65,14 @@ export function Videos({ onClose, ...cover }: Covered & { onClose: () => void })
       track.mode = videos.captions ? "showing" : "hidden";
     }
     if (isPlaying) {
-      const p = el.play();
-      if (p !== undefined) void p.catch(() => undefined);
+      if (el.error) el.load();
+      void el.play().catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "NotAllowedError") void run((care) => care.reportVideoFailed());
+      });
     } else {
       el.pause();
     }
-  }, [isPlaying, videos.captions]);
+  }, [isPlaying, videos.captions, run]);
 
   if (videos.playback !== "VideoIdle" && videos.current !== "") {
     const title = videoTitle(videos.current, clipsMeta, videos.shows);
@@ -130,7 +132,6 @@ export function Videos({ onClose, ...cover }: Covered & { onClose: () => void })
                   ref={bindVideo}
                   data-video-id={videos.current}
                   src={src}
-                  controls
                   playsInline
                   aria-label={title}
                   className="h-[320px] w-full rounded-row bg-card object-contain"

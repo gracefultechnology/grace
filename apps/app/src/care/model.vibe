@@ -76,6 +76,9 @@ export type CarePlatformSnapshot = {
 }
 
 export type RefreshCare = (notice?: string | null) => CarePlatformSnapshot!!
+
+export error ReminderTooLate {}
+
 export type RunCareEffect = (action: () => void!unknown, refusalNotice?: string) => CarePlatformSnapshot!!
 
 export function primaryHelperNameOf(circle: CareCircle): string {

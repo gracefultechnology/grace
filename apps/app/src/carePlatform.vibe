@@ -81,6 +81,7 @@ import {
   shouldPromptCompanionJoin,
 } from "../gen/app__setup.effect.vibe"
 import { Machine as VideosMachine, machine as videosMachine, type Show, type Videos } from "../gen/app__videos.effect.vibe"
+import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import type { ReminderPlugin } from "./accountPlugin.ts"
 import type { ReminderRecords } from "./preferencesPlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
@@ -93,6 +94,7 @@ import {
   type LiveKitConnection,
   type RideBookingDraft,
   type RunCareEffect,
+  ReminderTooLate,
   type VideoClipInfo,
   primaryHelperNameOf,
   resolveCircleMemberId,
@@ -569,6 +571,7 @@ function parseHydratedReminders(remindersPayload: Record<string, unknown> | unde
       timeLabel,
       startDate: typeof item.startDate === "string" ? item.startDate : Number.isFinite(instant) ? reminderDate(dayOf(instant)) : date,
       ...(typeof item.startDate === "string" || Number.isFinite(instant) ? {} : { startDateGuessed: true }),
+      ...(typeof item.countsFrom === "number" && Number.isSafeInteger(item.countsFrom) ? { countsFrom: item.countsFrom } : {}),
       outcomeDate: outcome === "Upcoming" ? undefined : typeof item.outcomeDate === "string" ? item.outcomeDate : date,
       notes: typeof item.notes === "string" ? item.notes : "",
       snoozedUntilIso: deadline,
@@ -1407,7 +1410,7 @@ effect function watchCareSchedules(
         const prior = existing.find((p) => p.id === r.id)
         if (!prior) return r
         return { ...r, history: { ...prior.history, ...r.history }, ...prior.outcomeDate && prior.outcomeDate === r.outcomeDate && prior.outcome === r.outcome
-          ? { quiet: prior.quiet, asked: prior.asked } : {} }
+          ? { quiet: prior.quiet, asked: prior.asked, doneAtLabel: r.doneAtLabel || prior.doneAtLabel } : {} }
       })
       const answered = try waiting.receive(listed, received)
       const current = try sync(() => reminderClock(answered, now))
@@ -1468,8 +1471,9 @@ export const carePlatform = (
 
     const run: RunCareEffect = (action, refusalNotice = "That action isn’t available right now") =>
       gate.withPermits(1)(effect {
-        const ok = Effect.as(action(), true) catch () => false
-        return try refresh(ok ? null : refusalNotice)
+        const notice = Effect.as(action(), null) catch (error) =>
+          error instanceof ReminderTooLate ? "That time has passed. Choose a later one." : refusalNotice
+        return try refresh(notice)
       })
 
     function buildHandlers(d: CareDomain) {
@@ -1575,6 +1579,15 @@ export const carePlatform = (
           && householdRequestAllowed(reach, reach.caller, "/api/product/enclave/companion/stations")
       },
     )
+    // spec/app/videos.md, "A video plays only once the player says so, and the end screen only after it ended"
+    const watching = Stream.map((try Workspaces).changes, ({ device }) => device.surface === "Videos" && device.readiness === "Ready")
+    try fork.scoped Stream.runForEach(Stream.changes(watching), (shown) => effect {
+      if (shown) return
+      const { playback } = try (try Ref.get(domainRef)).videos.get()
+      const { methods } = try Ref.get(handlersRef)
+      if (playback === "VideoPlaying") try methods.pauseVideo()
+      else if (playback === "VideoLoading") try methods.closeVideo()
+    })
     try fork.scoped Stream.runForEach(
       Stream.callback<void>((queue) => acquireRelease(
         sync(() => liveCall.subscribe(() => { Queue.offerUnsafe(queue, undefined) })),

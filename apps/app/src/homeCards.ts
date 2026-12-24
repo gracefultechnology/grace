@@ -1,4 +1,4 @@
-// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: See video calling on Home"; spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "Story: See the radio on Home"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/videos.md, "Story: See videos on Home"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
+// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/shell.md, "Offline, a card fed by the internet keeps what it last showed and never shows something happening now"; spec/shared/calling.md, "Story: See video calling on Home"; spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "Story: See the radio on Home"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/videos.md, "Story: See videos on Home"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
 import { rideGlance } from "@repo/concierge";
 import { personOf } from "@repo/shared";
 import type { HomeMusicCardProps, HomeServiceCardProps } from "@repo/ui";
@@ -30,15 +30,7 @@ export function buildVideoCallingCard(
   open: { readonly disabled: boolean; readonly onClick: () => void },
 ): HomeServiceCardProps {
   const { remote, circle } = snapshot;
-  if (!online) {
-    return {
-      title: "Video calling",
-      status: "Last updated a few minutes ago",
-      rows: [],
-      ...open,
-    };
-  }
-  if (remote.phase === "Live") {
+  if (online && remote.phase === "Live") {
     const name = activeCallNameOf(snapshot);
     return {
       title: "Video calling",
@@ -67,7 +59,7 @@ export function buildVideoCallingCard(
   });
   return {
     title: "Video calling",
-    status: names.length > 0 ? `${names.slice(0, 2).join(" & ")} · ready` : "Not set up",
+    status: !online ? "Last updated a few minutes ago" : names.length > 0 ? `${names.slice(0, 2).join(" & ")} · ready` : "Not set up",
     rows: names.slice(0, 2).map((name, idx) => ({
       id: remote.callable[idx] ?? name,
       label: name,

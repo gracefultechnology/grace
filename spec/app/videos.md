@@ -27,7 +27,8 @@ loading until the player says it plays, or that it failed. Grace's end
 screen, with Watch again and Next, shows only after the player says the
 video ended. Pause, Play again, Watch again and Close are hers; playing
 again also waits for the player to say it plays. A clip counts as watched
-once the player said it played.
+once the player said it played. Leaving Videos pauses a video that plays and
+closes one still loading, so the radio can play again.
 
 ```quint
 type VideoActor = Viewer | VideoPlayer | VideoHost

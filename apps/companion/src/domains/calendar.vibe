@@ -1,6 +1,6 @@
 // spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment"; spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"
 import type { Accepted } from "../../gen/_machine.ts"
-import { laterFor, maxSnoozes, mayChooseTellFamily, type GettingThere, type Recurrence } from "../../gen/app__calendar.effect.vibe"
+import { keepsTodaysAnswer, laterFor, maxSnoozes, mayChooseTellFamily, onceIsTooLate, type GettingThere, type Recurrence } from "../../gen/app__calendar.effect.vibe"
 import {
   canCreateReminder,
   canCreateSharedEvent,
@@ -120,6 +120,23 @@ function normalizeDays(repeats: ReminderRepeat, rawDays: readonly number[] | und
   return unique.sort((a, b) => a - b)
 }
 
+// spec/app/calendar.md, "An occurrence not answered within the hour is missed, and the family hears only of one they asked to"
+export function timeOnTablet(day: string, time: string, timeZone: string | undefined): number | undefined {
+  const minute = parseClockMinute(time)
+  const zoned = minute === undefined ? Option.none() : DateTime.makeZoned(Date.parse(day) + minute * 60_000, {
+    timeZone: timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone, adjustForTimeZone: true,
+  })
+  return Option.isSome(zoned) ? DateTime.toEpochMillis(zoned.value) : undefined
+}
+
+effect function countedFrom(store: ReactiveStore<CompanionCalendarMeta>, repeats: ReminderRepeat, startDate: string, time: string) {
+  const now = try Clock.currentTimeMillis
+  const countsFrom = now - now % 60_000
+  const startAt = try sync(() => timeOnTablet(startDate, time, store.get().tabletZone))
+  try ensureAllowed(startAt === undefined || !onceIsTooLate(repeats, startAt, countsFrom), "That time has passed. Choose a later one.")
+  return countsFrom
+}
+
 function toEnclaveReminder(item: CompanionReminder): EnclaveReminderItem {
   const minute = parseClockMinute(item.time)
   const timeIso = minute !== undefined ? tabletTimeLabel(minute) : item.time.trim() || "9:00 am"
@@ -128,6 +145,7 @@ function toEnclaveReminder(item: CompanionReminder): EnclaveReminderItem {
     title: item.title,
     timeIso,
     ...(item.startDate ? { startDate: item.startDate } : {}),
+    ...(item.countsFrom === undefined ? {} : { countsFrom: item.countsFrom }),
     ...(item.outcomeDate ? { outcomeDate: item.outcomeDate } : {}),
     ...(item.history ? { history: item.history } : {}),
     recurrence: item.repeats,
@@ -166,6 +184,7 @@ function fromEnclaveReminder(item: EnclaveReminderItem): CompanionReminder {
     title: item.title,
     time,
     ...(startDate ? { startDate } : {}),
+    ...(item.countsFrom === undefined ? {} : { countsFrom: item.countsFrom }),
     ...(item.outcomeDate ? { outcomeDate: item.outcomeDate } : {}),
     ...(item.history ? { history: item.history } : {}),
     repeats,
@@ -356,6 +375,7 @@ export function makeCalendarActions(
           title,
           time: eventTime || "09:00",
           startDate: eventDate,
+          countsFrom: try countedFrom(calendarMetaStore, repeats, eventDate, eventTime),
           repeats,
           days,
           notes,
@@ -439,10 +459,12 @@ export function makeCalendarActions(
       const graceTells = input.graceTells === true
       const whenMin = parseClockMinute(fields.time)
       const remId = `rem-${newId()}`
+      const startDate = input.startDate?.trim() || formatDateIso(new Date(try Clock.currentTimeMillis))
       const reminder: CompanionReminder = {
         id: remId,
         ...fields,
-        startDate: input.startDate?.trim() || formatDateIso(new Date(try Clock.currentTimeMillis)),
+        startDate,
+        countsFrom: try countedFrom(calendarMetaStore, fields.repeats, startDate, fields.time),
         outcome: "Upcoming",
         snoozes: 0,
         snoozedUntilIso: "",
@@ -545,16 +567,23 @@ function makeReminderLifecycleActions(
       const startDate = input.startDate?.trim() || existing?.startDate || today
       const sameSchedule = existing !== undefined && existing.time === fields.time && existing.repeats === fields.repeats &&
         existing.days.join() === fields.days.join() && (existing.startDate ?? today) === startDate
+      const countsFrom = sameSchedule ? existing.countsFrom : try countedFrom(calendarMetaStore, fields.repeats, startDate, fields.time)
+      const answeredDay = fields.repeats === "Once" ? startDate : existing?.outcomeDate
+      const newTime = answeredDay === undefined ? undefined
+        : try sync(() => timeOnTablet(answeredDay, fields.time, calendarMetaStore.get().tabletZone))
+      const keepsAnswer = existing !== undefined && (sameSchedule || (existing.outcomeDate !== undefined && newTime !== undefined &&
+        countsFrom !== undefined && keepsTodaysAnswer(existing.outcome, newTime, countsFrom)))
       const updated: CompanionReminder = {
         id: existing?.id ?? input.id,
         ...fields,
         startDate,
+        ...(countsFrom === undefined ? {} : { countsFrom }),
         ...(existing?.history ? { history: existing.history } : {}),
         photoRef: input.photoRef === undefined ? existing?.photoRef ?? "" : fields.photoRef,
-        ...(sameSchedule && existing.outcomeDate ? { outcomeDate: existing.outcomeDate } : {}),
-        outcome: sameSchedule ? existing.outcome : "Upcoming",
-        snoozes: sameSchedule ? existing.snoozes : 0,
-        snoozedUntilIso: sameSchedule ? existing.snoozedUntilIso : "",
+        ...(keepsAnswer && existing.outcomeDate ? { outcomeDate: existing.outcomeDate } : {}),
+        outcome: keepsAnswer ? existing.outcome : "Upcoming",
+        snoozes: keepsAnswer ? existing.snoozes : 0,
+        snoozedUntilIso: keepsAnswer ? existing.snoozedUntilIso : "",
       }
       if (isActive) {
         try ensureAllowed(

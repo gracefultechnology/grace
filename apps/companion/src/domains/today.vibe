@@ -1,4 +1,5 @@
 // spec/companion/todayDigest.md, "Story: See Margaret's day: her reminders and appointments, and how each went"; spec/companion/todayDigest.md, "An entry that no longer stands on her tablet leaves Home with its missed row"; spec/companion/todayDigest.md, "Home says nothing is on today only after her day was read"; spec/companion/todayDigest.md, "Tightening the care plan or pausing sharing clears what is out of scope"
+import { timeCounts } from "../../gen/app__calendar.effect.vibe"
 import {
   canEntryLeft,
   canRaiseMissedReminder,
@@ -25,7 +26,7 @@ import {
 } from "../companionTypes.ts"
 import type { EnclaveAck } from "../enclaveAck.ts"
 import type { EnclaveDigestSnapshot } from "../enclaveClient.vibe"
-import type { makeCalendarActions } from "./calendar.vibe"
+import { timeOnTablet, type makeCalendarActions } from "./calendar.vibe"
 import type { ReactiveStore } from "./reactiveStore.ts"
 import { ActionRefused, actorFor, type CompanionSession } from "./session.vibe"
 
@@ -70,6 +71,8 @@ function sourcesFor(meta: CompanionCalendarMeta, day: string): TodaySource[] {
     const minuteOfDay = parseClockMinute(item.time)
     if (minuteOfDay === undefined || !reminderOnDay(item, day)) continue
     const due = reminderForDay(item, day)
+    const startAt = timeOnTablet(day, item.time, meta.tabletZone)
+    if (due.outcome === "Upcoming" && startAt !== undefined && !timeCounts(startAt, item.countsFrom ?? 0)) continue
     sources.push({
       kind: "ReminderItem", id: item.id, day, title: item.title, minuteOfDay, went: due.outcome,
       caregiverMarked: due.markedByCaregiver === true, tellFamily: item.tellFamily,

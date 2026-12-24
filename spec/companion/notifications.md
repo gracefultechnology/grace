@@ -295,7 +295,7 @@ pure val circleValues = Set(
 
 ### A watched reminder pushes only an hour and two minutes after its time, only if unanswered, and an unreachable tablet is never called a missed reminder
 
-The enclave watches each occurrence of a reminder whose plan says to tell the caregiver. The tablet reports when it was last heard from and when a reminder was answered, late or not. An hour and two minutes after the reminder's time (the calendar's hour before Missed, and two minutes for the tablet's record of it to arrive), a watch still unanswered fires once, while Missed reminders is on: as a missed reminder at its time if the tablet was heard from at or after that time, or else as a tablet that can't be reached since its last contact. An answered watch never fires.
+The enclave watches each occurrence of a reminder whose plan says to tell the caregiver. The tablet reports when it was last heard from and when a reminder was answered, late or not. An hour and two minutes after the reminder's time (the calendar's hour before Missed, and two minutes for the tablet's record of it to arrive), a watch still unanswered fires once, while Missed reminders is on: as a missed reminder at its time if the tablet was heard from at or after that time, or else as a tablet that can't be reached since its last contact. An answered watch never fires. A time that had already passed when the reminder was added or changed is not watched, as [the calendar](../app/calendar.md) does not count it.
 
 A watch waits while quiet hours are on, and is looked at again when they end. It never fires twelve hours or more after the reminder's time, so quiet hours that end late, a phone set up late or a relay that comes back late never bring an old alert: Today shows what happened instead.
 

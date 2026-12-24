@@ -13,7 +13,7 @@ import type { Turn } from "../gen/app__conversation.ts";
 import { type BackAction, type CallOrSheet, declineChoice, deviceBack } from "../gen/app__deviceKeys.ts";
 import { muteChoice, textScalePercent, volumeChoice } from "../gen/app__preferences.ts";
 import { greetingName as savedGreetingName } from "../gen/app__savedDetails.ts";
-import { canResume, managedReadAccountId, mayReadManaged, type Setup } from "../gen/app__setup.ts";
+import { canResume, managedReadAccountId, mayReadManaged, showsSetUp, type Setup } from "../gen/app__setup.ts";
 import type { Connectivity, RailPopover as Popover, Surface } from "../gen/app__shell.ts";
 import { sleepHint } from "../gen/app__wake.ts";
 import { type Event as WebsiteEvent, type WebsiteRequests, presented } from "../gen/app__websiteRequests.ts";
@@ -65,6 +65,7 @@ import {
   type Runtime,
   canAskGrace,
   currentPageLayer,
+  currentSetup,
   homeCalendar,
   homeEvents,
   homeMail,
@@ -1098,13 +1099,16 @@ function MusicAudioHost() {
   const shouldPlay = (music.playback === "Loading" || music.playback === "Playing") && activeUrl !== undefined;
   const bindAudio = useCallback((el: HTMLAudioElement | null) => {
     if (!el) return;
+    el.volume = music.ringing ? 0.3 : 1;
     if (shouldPlay) {
-      const p = el.play();
-      if (p !== undefined) void p.catch(() => undefined);
+      if (el.error || el.ended) el.load();
+      void el.play().catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "NotAllowedError") void run((care) => care.reportMusicStreamFailed());
+      });
     } else {
       el.pause();
     }
-  }, [shouldPlay]);
+  }, [shouldPlay, music.ringing, run]);
 
   if (!activeUrl) return null;
   return (
@@ -1116,6 +1120,7 @@ function MusicAudioHost() {
       preload="none"
       aria-label="Radio audio"
       onPlaying={() => void run((care) => care.reportMusicPlaying())}
+      onEnded={() => void run((care) => care.reportMusicStreamFailed())}
       onError={() => void run((care) => care.reportMusicStreamFailed())}
     />
   );
@@ -1236,7 +1241,10 @@ const selectScreenSlice = (workspace: Workspace | undefined) => {
 const selectRemoteApprovalOpen = (snapshot: CarePlatformSnapshot) =>
   snapshot.remote.videoCallingEnabled && snapshot.remote.sharePhase === "ShareAsked";
 
-// spec/app/deviceKeys.md, "Back closes the nearest open thing first and leaves only from a resting Home"; spec/app/deviceKeys.md, "After launcher Home only Grace's own window is left for Back"; spec/app/assistant.md, "Story: Keep control of one task across windows and pauses"
+const setUpShowing = (runtime: Runtime, now: Workspace) =>
+  now.device.readiness === "Ready" && !privateSurfaceActive(now) && showsSetUp(currentSetup(runtime));
+
+// spec/app/deviceKeys.md, "Back closes the nearest open thing first and leaves only from a resting Home"; spec/app/deviceKeys.md, "Back and Home never end a call, answer a sheet or throw away a review"; spec/app/deviceKeys.md, "After launcher Home only Grace's own window is left for Back"; spec/app/assistant.md, "Story: Keep control of one task across windows and pauses"
 function Screen() {
   const runtime = useRuntime();
   const slice = useWorkspaceSelector(selectScreenSlice, sameOptionalSlice);
@@ -1261,7 +1269,9 @@ function Screen() {
   }, []);
   const goHome = useCallback(() => {
     const actions = workspaceActionsFor(runtime);
-    if (enabled(actions.current(), visitHome, "Person")) void actions.send(visitHome);
+    const now = actions.current();
+    if (setUpShowing(runtime, now)) void runtime.runPromise(Effect.flatMap(SetupOnboarding, (onboarding) => onboarding.leave()));
+    if (enabled(now, visitHome, "Person")) void actions.send(visitHome);
   }, [runtime]);
   const bindKeys = useCallback((element: HTMLDivElement | null) => {
     if (!element) return;
@@ -1293,15 +1303,15 @@ function Screen() {
       const layer = currentPageLayer(runtime);
       const held: CallOrSheet = callPhase === "Live" && now.device.surface === "VideoCalling"
         ? "CallOnItsScreen"
-        : "NoCallOrSheet";
+        : setUpShowing(runtime, now) ? "SetUpShowing" : "NoCallOrSheet";
       const outcome = deviceBack(now.device, now.assistant, now.browser, requests, layer, held);
       if (outcome.tag === "BackDoesNothing") {
         event.preventDefault();
         return;
       }
-      if (outcome.tag === "BackLeavesTheCallScreen") {
+      if (outcome.tag === "BackLeavesTheCallScreen" || outcome.tag === "BackLeavesSetUp") {
         event.preventDefault();
-        if (enabled(now, visitHome, "Person")) void actions.send(visitHome);
+        goHome();
         return;
       }
       if (outcome.tag === "LeaveFullscreen") {
@@ -1318,7 +1328,7 @@ function Screen() {
       }
       if (action === "DismissPopover" || action === "DismissAddress" || action === "DismissKeyboard" || action === "CollapseGrace") {
         event.preventDefault();
-        if (action === "DismissAddress" && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        if ((action === "DismissAddress" || action === "DismissKeyboard") && document.activeElement instanceof HTMLElement) document.activeElement.blur();
         void actions.send(backEvents[action]);
         return;
       }

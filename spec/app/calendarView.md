@@ -877,7 +877,10 @@ The calendar adapter expands the changed definition into a complete schedule
 for all materialized live members. Its validated report identifies every such
 member exactly once, including those removed by changed dates or repetition.
 The selected occurrence remains and matches the form's instants. Choosing Never
-retains only that selected occurrence; other repetitions become tombstones.
+retains only that selected occurrence. Later appointments of the series that
+were still live are taken away without a tombstone, so they return if she
+repeats it again. Earlier ones become tombstones, and a repetition she deleted
+on its own stays deleted.
 Real local dates, skipped short months and DST resolution use the same calendar
 rules described in Calendar; they are not calculated by adding fixed seconds.
 Calendar's form never saves a reminder's series, nor a series that any
@@ -933,8 +936,17 @@ pure def canSaveSeries(v: CalendarView, receipt: SeriesReceipt, by: ViewActor): 
   v.entries.every(c => seriesMemberAffected(v, c) implies c.identity.kind != C::Reminder) and
   receipt.definitionVersion == seriesAt(v, seriesTarget(v)).version and
   (not(receipt.persisted) or validSeriesSchedule(v, receipt))
+pure def returnsIfRepeated(v: CalendarView, c: C::Calendar): bool =
+  seriesMemberAffected(v, c) and c.identity.kind == C::Appointment and
+  c.committed.startAt > selectedOccurrence(v).committed.startAt
+pure def stopsRepeating(v: CalendarView, receipt: SeriesReceipt): bool =
+  receipt.persisted and selectedOccurrence(v).hasSaved and selectedOccurrence(v).draft.recurrence == C::Once
+pure def remainingEntries(v: CalendarView, receipt: SeriesReceipt): List[C::Calendar] =
+  if (stopsRepeating(v, receipt)) v.entries.select(c => not(returnsIfRepeated(v, c))) else v.entries
+pure def lawDeletedOnItsOwnStaysDeleted(v: CalendarView, c: C::Calendar): bool =
+  c.phase == C::Deleted implies not(returnsIfRepeated(v, c))
 pure def saveSeries(v: CalendarView, receipt: SeriesReceipt, by: ViewActor): CalendarView = {
-  ...v, entries: v.entries.listMap(c => seriesMemberResult(v, c, receipt)),
+  ...v, entries: remainingEntries(v, receipt).listMap(c => seriesMemberResult(v, c, receipt)),
   selectedId: if (not(v.opened) and receipt.persisted) "" else v.selectedId,
   series: if (receipt.persisted) putSeries(v.series,
     { version: receipt.definitionVersion + 1, details: selectedOccurrence(v).draft }) else v.series

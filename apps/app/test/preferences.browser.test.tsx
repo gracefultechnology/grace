@@ -13,7 +13,7 @@ import setupPrompts from "../src/setupPrompts.json" with { type: "json" };
 import type { WakePort } from "../src/graceSpeechPlatform.ts";
 import type { LocalPiiPort } from "../src/localPii.vibe";
 import { createKnownSecretRedactor, KNOWN_SECRET_PLACEHOLDER } from "../src/localPiiSession.ts";
-import { deviceAgent, sentTurn } from "./appBrowserHelpers.tsx";
+import { deviceAgent, pressBack, sentTurn } from "./appBrowserHelpers.tsx";
 import { liveCallWithAnna } from "./liveCall.ts";
 import { actOnScreen, mockNetworkReach, mount, tabletView, wakeBoundary } from "./screen.tsx";
 import "../src/main.css";
@@ -391,6 +391,21 @@ it('reads the new tablet’s Wi-Fi and account steps before sign-in, and stops o
   await expect.element(setup).not.toBeInTheDocument();
   expect(last?.paused).toBe(true);
   expect(last?.getAttribute("src")).toBeNull();
+
+  // spec/app/deviceKeys.md, "Back and Home never end a call, answer a sheet or throw away a review"; spec/app/setup.md, "Leaving mid-way resumes at the same step"
+  const carryOn = page.getByRole("button", { name: "Carry on setting up" });
+  for (const leave of [
+    async () => { expect(await pressBack()).toBe(true); },
+    () => act(() => { window.dispatchEvent(new Event("launcher-home")); return Promise.resolve(); }),
+  ]) {
+    await act(() => userEvent.click(carryOn));
+    await expect.element(setup.getByText(setupPrompts.AccountStep)).toBeVisible();
+    await act(() => userEvent.click(setup.getByRole("button", { name: "Set up Grace account" })));
+    await leave();
+    await expect.element(setup).not.toBeInTheDocument();
+    await expect.element(carryOn).toBeVisible();
+  }
+  expect(await pressBack()).toBe(false);
 });
 
 // spec/app/setup.md, "Every step but the explanation can be put off, at a stated cost, and is offered again in one place"

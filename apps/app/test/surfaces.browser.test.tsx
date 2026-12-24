@@ -10,12 +10,14 @@ import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
 import { Agent } from "../src/agent.vibe";
 import { application } from "../src/app.vibe";
+import type { TabletReminder } from "../src/care/reminders.ts";
 import { CarePlatform } from "../src/carePlatform.vibe";
 import { FileLibrary } from "../src/fileLibrary.vibe";
 import { Library } from "../src/files.vibe";
+import { NoticeHost } from "../src/notices.vibe";
 import { careStep } from "../src/replyControls.vibe";
 import { homeTrack, type Shortcut } from "../src/shortcuts.vibe";
-import { seededCareBoundary, setTabletOnline, testCircleFixture, testMedicinesFixture } from "./careFixtures.ts";
+import { seededCareBoundary, setTabletOnline, testCircleFixture, testClipsMetaFixture, testMedicinesFixture, testRemindersFixture } from "./careFixtures.ts";
 import { fakeEnclave } from "./fakeEnclave.ts";
 import { actOnScreen, mount, signInToGrace } from "./screen.tsx";
 import "../src/main.css";
@@ -52,6 +54,35 @@ async function openHomeApp(pageNumber: number, cardPattern: RegExp, regionName: 
   await act(() => userEvent.click(page.getByRole("button", { name: cardPattern })));
   await expect.element(page.getByRole("region", { name: regionName, exact: true })).toBeVisible();
 }
+
+// spec/shared/calling.md, "A missed call from someone stays until she calls them back or they reach her"; spec/app/shell.md, "Offline, a card fed by the internet keeps what it last showed and never shows something happening now"
+it("Every missed call from the same person shows its own notice, and offline Home keeps the faces and the missed call", async () => {
+  let server: Record<string, unknown> = {};
+  const enclave = fakeEnclave(undefined, { calling: () => server });
+  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true, pollIntervalMs: 100 }) });
+  const missed = page.getByRole("status").filter({ hasText: "Missed call from Susan" });
+  const ringing = page.getByRole("dialog", { name: "Susan" });
+  const missOneAndCloseItsNotice = async () => {
+    server = { phase: "Ringing", caller: "primary" };
+    await expect.element(ringing).toBeVisible();
+    server = { phase: "Ended", endReason: "Missed" };
+    await expect.element(ringing).not.toBeInTheDocument();
+    await expect.element(missed).toBeVisible();
+    await act(() => userEvent.click(missed.getByRole("button", { name: "Close" })));
+    await expect.element(missed).not.toBeInTheDocument();
+  };
+  const card = (status: string) => page.getByRole("button", { name: `Video calling ${status}` });
+  await expect.element(card("Susan & David · ready")).toBeVisible();
+  await setTabletOnline(runtime, false);
+  const offline = card("Last updated a few minutes ago");
+  await expect.element(offline.getByText("Susan", { exact: true })).toBeVisible();
+  await expect.element(offline.getByText("David", { exact: true })).toBeVisible();
+  await setTabletOnline(runtime, true);
+  await missOneAndCloseItsNotice();
+  await missOneAndCloseItsNotice();
+  await setTabletOnline(runtime, false);
+  await expect.element(card("Missed call from Susan")).toBeVisible();
+}, 30_000);
 
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
 it("Video calling uses real media elements without Answer preview, sends Bearer auth to enclave, and updates People who help", async () => {
@@ -105,13 +136,15 @@ it("Video calling uses real media elements without Answer preview, sends Bearer 
 // spec/app/calendar.md, "Story: Be reminded at the time and say I did it"
 it("Generic reminders support due actions, adding with weekday picker, editing, and delete-confirm/Undo without hardcoded medicines", async () => {
   const enclave = fakeEnclave();
-  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
+  const plants: TabletReminder = { ...testRemindersFixture[0], id: "rem-plants", planId: "plan-plants", title: "Water the plants", outcome: "Done" };
+  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { reminders: [...testRemindersFixture, plants] }) });
 
   await openHomeApp(2, /^Reminders\b/, "Reminders");
   expect(document.querySelector('section[aria-label="Medicines"]')).toBeNull();
+  await expect.element(page.getByRole("region", { name: "Reminders", exact: true }).getByText("Done", { exact: true })).toBeVisible();
 
   await act(() => userEvent.click(page.getByRole("button", { name: "I did it" })));
-  await expect.element(page.getByText(/Done just now/).first()).toBeVisible();
+  await expect.element(page.getByText(/Done \d{1,2}:\d{2} [ap]m/).first()).toBeVisible();
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Add" })));
   expect(page.getByRole("radiogroup", { name: "Kind of reminder" }).query()).toBeNull();
@@ -150,9 +183,19 @@ it("Generic reminders support due actions, adding with weekday picker, editing, 
   await tap("Undo");
   await expect.element(page.getByRole("button", { name: /^Read on the porch/ })).toBeVisible();
   expect((await read()).reminders).toContainEqual(edited);
+  // spec/app/notices.md, "A notice stays its whole lifetime unless the person closes it or acts"
+  await tap(/^Read on the porch/);
+  await tap("Delete");
+  await tap("Delete reminder");
+  await expect.element(page.getByText("Deleted Read on the porch")).toBeVisible();
+  await runtime.runPromise(Effect.flatMap(NoticeHost, (host) => host.remindAppointment("Library visit today at 3 pm", "")));
+  const visit = page.getByRole("status").filter({ hasText: "Library visit" });
+  expect(visit.query()).toBeNull();
+  await expect.element(visit, { timeout: 15_000 }).toBeVisible();
+  await expect.element(page.getByText("Deleted Read on the porch")).not.toBeInTheDocument();
   const requests = enclave.requests.filter((request) => request.path === "/api/product/enclave/reminders" && request.method === "POST");
-  expect(requests.map((request) => (JSON.parse(request.body) as { action: string }).action)).toEqual(["complete", "upsert", "upsert", "remove", "upsert"]);
-});
+  expect(requests.map((request) => (JSON.parse(request.body) as { action: string }).action)).toEqual(["complete", "upsert", "upsert", "remove", "upsert", "remove"]);
+}, 40_000);
 
 // spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/medicationsAndRefills.md, "The household takes a medicine off the list"; spec/concierge/medicationsAndRefills.md, "Every scheduled day that passes lowers the supply, the household can correct it, and the refill offer shows at 7 days or less"
 it("Margaret hydrates her medicines from the enclave and adds, corrects, removes, and sets pharmacy delivery", async () => {
@@ -251,26 +294,47 @@ it("Music uses real audio element with StreamFailed retry, lets her reorder and 
       { id: "wbgo", name: "WBGO Jazz 88.3", genre: "jazz", streamUrl: "https://ais-sa8.cdnstream1.com/3630_128.mp3", addedBy: "" },
     ],
   });
-  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true }) });
+  const clipsMeta = { ...testClipsMetaFixture, "clip-garden-tour": { title: "Backyard roses", sender: "David", senderId: "david", duration: "1 min", url: "https://clips.example/roses.mp4" } };
+  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true, clipsMeta }) });
+  const care = <A,>(use: (platform: CarePlatform["Service"]) => Effect.Effect<A>) => act(() => runtime.runPromise(Effect.flatMap(CarePlatform, use)));
+  const say = (media: HTMLMediaElement | null, event: "playing" | "ended" | "error") => act(() => {
+    media?.dispatchEvent(new Event(event));
+    return Promise.resolve();
+  });
+  const failures = (media: HTMLMediaElement | null) => {
+    let count = 0;
+    media?.addEventListener("error", () => { count++; });
+    return () => count;
+  };
   await expect.poll(() => enclave.savedStations.data.onTablet).toEqual(["npr-news", "station-wfmt", "wbgo"]);
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Play", exact: true })));
   const audio = document.querySelector<HTMLAudioElement>('audio[aria-label="Radio audio"][data-station-id]');
   expect(audio).not.toBeNull();
-  await act(() => {
-    audio?.dispatchEvent(new Event("playing"));
-    return Promise.resolve();
-  });
+  await say(audio, "playing");
   await expect.element(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
 
   await act(() => userEvent.click(page.getByRole("button", { name: /^Music\b/ })));
   await expect.element(page.getByRole("region", { name: "Music", exact: true })).toBeVisible();
   expect(page.getByRole("button", { name: "More stations" }).query()).toBeNull();
-  await act(() => {
-    audio?.dispatchEvent(new Event("error"));
-    return Promise.resolve();
-  });
+
+  // spec/app/music.md, "A ringing call turns the music down, a call pauses it, and its end plays it again"
+  expect(audio?.volume).toBe(1);
+  await care((platform) => platform.receiveIncomingCall("primary"));
+  await expect.poll(() => audio?.volume).toBeCloseTo(0.3);
+  await care((platform) => platform.declineCall());
+  await expect.poll(() => audio?.volume).toBe(1);
+
+  // spec/app/music.md, "Music shows Playing only once the player says sound is playing"
+  await say(audio, "ended");
+  await expect.element(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Play", exact: true }).nth(1)));
+  await expect.poll(() => document.querySelector<HTMLAudioElement>('audio[data-station-id="station-wfmt"]')?.error ?? null, { timeout: 10_000 }).not.toBeNull();
+  const unreachable = document.querySelector<HTMLAudioElement>('audio[data-station-id="station-wfmt"]');
+  const stationFailures = failures(unreachable);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Try again" })));
+  await expect.poll(stationFailures).toBe(1);
   await expect.element(page.getByRole("button", { name: "Try again" })).toBeVisible();
 
   await expect.element(page.getByText("Added by Susan")).toBeVisible();
@@ -301,20 +365,48 @@ it("Music uses real audio element with StreamFailed retry, lets her reorder and 
   await act(() => userEvent.click(page.getByRole("button", { name: "Watch" }).first()));
   expect(page.getByRole("button", { name: "Finish video" }).query()).toBeNull();
 
-  const video = document.querySelector<HTMLVideoElement>('video[aria-label="Leo’s piano recital"][data-video-id]');
-  expect(video).not.toBeNull();
-  await act(() => {
-    video?.dispatchEvent(new Event("playing"));
-    return Promise.resolve();
-  });
+  const recital = () => document.querySelector<HTMLVideoElement>('video[aria-label="Leo’s piano recital"][data-video-id]');
+  expect(recital()?.controls).toBe(false);
+  await say(recital(), "playing");
+  await act(() => userEvent.click(page.getByRole("button", { name: "Pause", exact: true })));
+  await expect.element(page.getByText("Paused", { exact: true })).toBeVisible();
+  expect(recital()?.paused).toBe(true);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Play", exact: true })));
+  await say(recital(), "playing");
+  await expect.element(page.getByText("Playing now")).toBeVisible();
+
+  // spec/app/videos.md, "A video plays only once the player says so, and the end screen only after it ended"
+  const goHome = () => act(() => userEvent.click(page.getByRole("navigation", { name: "Rail" }).getByRole("button", { name: "Home", exact: true })));
+  const openVideos = () => openHomeApp(4, /^Videos\b/, "Videos");
+  await goHome();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Videos\b/ })));
+  await expect.element(page.getByText("Paused", { exact: true })).toBeVisible();
+  await goHome();
+  await openHomeApp(4, /^Music\b/, "Music");
+  await act(() => userEvent.click(page.getByRole("region", { name: "Stations" }).getByRole("button", { name: "Play", exact: true })));
+  await expect.poll(async () => (await care((platform) => platform.snapshot())).music.playback).toMatch(/^(Loading|Playing)$/);
+  await say(document.querySelector<HTMLAudioElement>('audio[aria-label="Radio audio"]'), "playing");
+  await goHome();
+
+  await openVideos();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Watch" }).nth(1)));
+  await expect.element(page.getByText("This video couldn’t play.")).toBeVisible();
+  const roses = document.querySelector<HTMLVideoElement>('video[data-video-id="clip-garden-tour"]');
+  expect(roses?.error).not.toBeNull();
+  const videoFailures = failures(roses);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Try again" })));
+  await expect.poll(videoFailures).toBe(1);
+  await expect.element(page.getByText("This video couldn’t play.")).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close video" })));
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Watch" }).first()));
+  await say(recital(), "playing");
   await expect.element(page.getByRole("button", { name: "Captions on" })).toHaveAttribute("aria-pressed", "true");
   await act(() => userEvent.click(page.getByRole("button", { name: "Captions on" })));
   await expect.element(page.getByRole("button", { name: "Captions off" })).toHaveAttribute("aria-pressed", "false");
 
-  await act(() => {
-    video?.dispatchEvent(new Event("ended"));
-    return Promise.resolve();
-  });
+  await say(recital(), "ended");
   await expect.element(page.getByRole("button", { name: "Watch again" })).toBeVisible();
   await expect.element(page.getByRole("button", { name: /^Next:/ })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Video call Susan" })).toBeVisible();
