@@ -568,6 +568,8 @@ export const mailing = Layer.effect(Mail, effect {
       try noteSent(registry, account.id, after.draft.to)
       try show(source, `Sent to ${nameOf(after.draft.to, { id: account.id, ref: after.replyTo })}`)
     }
+    // spec/app/notices.md, "A notice stays its whole lifetime unless the person closes it or acts"
+    if (before.readStatus === "Reading" && after.readStatus === "ReadFailed" && after.readKind === "OpenAttachment" && after.view === "Message") try show(source, "This attachment couldn’t be shown")
     if (news === "QueuedEmail") try show(source, "Waiting in Outbox until you’re back online")
     const gone = leftOutbox(before, after)
     for (const q of gone) try noteSent(registry, account.id, q.snapshot.content.to)

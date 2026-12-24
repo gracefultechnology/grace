@@ -1199,7 +1199,7 @@ it('Review an unsent reply (spec/app/email.md, "Only the current approved draft 
 
 it('Open a link from the email I chose (spec/app/handoffs.md, "A link Email released opens in a new Browser tab, and no other link does")', async () => {
   // spec/app/email.md, "A scam warning needs current evidence and holds that message's links"
-  const { secret, network, person, company, browserTabs, pendingLink, workspaceEvent } = await start();
+  const { secret, network, person, company, browserTabs, pendingLink, workspaceEvent, providerComponent } = await start();
   const before = await browserTabs();
   const sent = async () => (await company()).boxes.flatMap((box) => box.mail.filter((message) => message.labels.includes("SENT")).map((message) => message.externalId));
   const priorMail = await sent();
@@ -1270,7 +1270,31 @@ it('Open a link from the email I chose (spec/app/handoffs.md, "A link Email rele
   await click(page.getByRole("button", { name: "Back to Inbox" }));
   await opened(/Riverside Power/, "Your Riverside Power bill is ready");
   await expect.element(billOffer).toBeVisible();
-});
+  network();
+
+  await workspaceEvent({ type: "visit", destination: "Home" });
+  await openEmail();
+  await click(page.getByRole("button", { name: "Back to Inbox" }));
+  // spec/app/notices.md, "A notice stays its whole lifetime unless the person closes it or acts"
+  await opened(/Main St Clinic/, "Reminder: your appointment tomorrow at 10 am");
+  await expect.element(page.getByText("Visit form.pdf")).toBeVisible();
+  await Effect.runPromise(Effect.provide(outage(cloud, secret, true), client));
+  await click(page.getByRole("button", { name: "Open" }));
+  const unshown = page.getByText("This attachment couldn’t be shown");
+  await expect.element(unshown).toBeVisible();
+  await expect.element(unshown, { timeout: 15_000 }).not.toBeInTheDocument();
+  await Effect.runPromise(Effect.provide(outage(cloud, secret, false), client));
+  await click(page.getByRole("button", { name: "Back to Inbox" }));
+  await opened(/Riverside Power/, "Your Riverside Power bill is ready");
+  await providerComponent();
+  const ownPage = window.location.href;
+  onTestFinished(() => window.history.replaceState(undefined, "", ownPage));
+  window.history.replaceState(undefined, "", "#email");
+  await click(ordinary);
+  const unfollowed = page.getByText("This link couldn’t open.");
+  await expect.element(unfollowed).toBeVisible();
+  await expect.element(unfollowed, { timeout: 15_000 }).not.toBeInTheDocument();
+}, 90_000);
 
 it("Delete a message and recover it safely", async () => {
   const { secret, company, restart } = await start();

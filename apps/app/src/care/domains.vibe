@@ -534,7 +534,9 @@ export function mediaHandlers(
       if (m.videoPlaying) music.send({ type: "observeVideo", playing: false }, sentBy("MusicHost")) catch () => undefined
     }),
     pauseVideo: () => run(effect () => {
-      try videos.send({ type: "pauseVideo" }, sentBy("Viewer"))
+      // spec/app/videos.md, "Only a show a family member added can play, and a call pauses what plays"
+      const { playback } = try videos.get()
+      if (playback !== "VideoPaused") try videos.send({ type: "pauseVideo" }, sentBy("Viewer"))
       const m = try music.get()
       if (m.videoPlaying) music.send({ type: "observeVideo", playing: false }, sentBy("MusicHost")) catch () => undefined
     }, "Video isn’t playing"),

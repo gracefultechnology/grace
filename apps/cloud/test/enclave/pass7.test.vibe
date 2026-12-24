@@ -901,6 +901,12 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep((try caregiver()).body.tabletWatches, [], "A time already past when it was added is not watched")
       try check()
       try expectDeep(messages().length, 12, "Nor told to her family")
+      const edited = try invokeRoute({
+        method: "POST", path, account: primary, body: { action: "upsert", reminder: { ...plan, id: "afternoon", title: "Afternoon walk", recurrence: "Daily", startDate: "2024-12-19" } },
+      })
+      try expectDeep(edited.status, 200)
+      try check()
+      try expectDeep((try caregiver()).body.tabletWatches, [], "Nor watched after an edit from an older app that leaves out when it was added")
       try TestClock.setTime(Date.parse("2024-12-20T14:02:00Z"))
       try check()
       try expectDeep(messages().length, 13, "Its next time is")

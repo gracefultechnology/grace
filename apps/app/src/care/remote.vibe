@@ -501,6 +501,8 @@ export effect function syncMediaCallState({ remote, music, videos }: CallDomain)
   if (m.inCall !== inCall) music.send({ type: "observeCall", inCall }, sentBy("MusicHost")) catch () => undefined
   const v = try videos.get()
   if (v.inCall !== inCall) videos.send({ type: "observeVideoCall", inCall }, sentBy("VideoHost")) catch () => undefined
+  // spec/app/music.md, "One sound at a time: a video pauses the radio, and the radio stays paused after it"
+  if (inCall && m.videoPlaying) music.send({ type: "observeVideo", playing: false }, sentBy("MusicHost")) catch () => undefined
 }
 
 export function remoteHandlers(
