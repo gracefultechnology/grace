@@ -26,6 +26,7 @@ async function talking(accountId?: string) {
   const levels: number[] = [];
   const microphones: string[] = [];
   const microphone = { answers: true };
+  const speaker = { closing: 0, closes: Latch.makeUnsafe(true) };
   const relay = fixtureRelay({ token, path: speechPath + "/ws", heard: (pcm) => { levels.push(new Int16Array(pcm)[0]); } });
   relay.sendAudio = false;
   const script: { onaudioprocess: ((event: { inputBuffer: { getChannelData: () => Float32Array } }) => void) | null } & Record<string, unknown> =
@@ -37,7 +38,10 @@ async function talking(accountId?: string) {
     readonly destination = node;
     resume() { return Promise.resolve(); }
     suspend() { return Promise.resolve(); }
-    close() { return Promise.resolve(); }
+    close() {
+      speaker.closing++;
+      return Effect.runPromise(speaker.closes.await);
+    }
     createMediaStreamSource() { return node; }
     createScriptProcessor() { return script; }
     createGain() { return node; }
@@ -85,6 +89,7 @@ async function talking(accountId?: string) {
     relay.ready?.openUnsafe();
     relay.connected?.openUnsafe();
     revocations.openUnsafe();
+    speaker.closes.openUnsafe();
     await runtime.dispose();
     if (media) Object.defineProperty(navigator, "mediaDevices", media);
     else Reflect.deleteProperty(navigator, "mediaDevices");
@@ -121,6 +126,7 @@ async function talking(accountId?: string) {
     revocations,
     microphone,
     microphones,
+    speaker,
     runtime,
     send,
     connect,
@@ -512,7 +518,7 @@ it("Listening that starts again when the internet returns is timed from its own 
 
 // spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
 it.each([true, false])("A session lost while Grace thinks about what she said is replaced at once and loses none of it, spoken replies %s", async (audible) => {
-  const { relay, socket, talk, speak, levels, said, conversation, state, send, sessions } = await talking();
+  const { relay, socket, talk, speak, levels, said, conversation, state, send, sessions, speaker } = await talking();
   relay.holdComplete = true;
   if (!audible) await send({ type: "changePreferences", settings: { ...state().preferences.session, voiceOutput: false } }, "Person");
   relay.turns = [...spokenTurn("Call Anna")];
@@ -520,7 +526,13 @@ it.each([true, false])("A session lost while Grace thinks about what she said is
   await soon(() => { speak(1); return conversation().turn; }).toBe("Thinking");
   const before = levels.length;
   relay.connected = Latch.makeUnsafe();
+  speaker.closes.closeUnsafe();
   socket().close();
+  speak(2);
+  await soon(() => speaker.closing).toBe(1);
+  speak(3);
+  expect(relay.sockets.length).toBe(1);
+  speaker.closes.openUnsafe();
   await soon(() => sessions).toContain("revoking 1");
   speak(5);
   await soon(() => relay.sockets.length).toBe(2);
@@ -528,7 +540,7 @@ it.each([true, false])("A session lost while Grace thinks about what she said is
   relay.turns = [...spokenTurn("on her mobile")];
   relay.connected.openUnsafe();
   await soon(() => { speak(1); return said(); }).toEqual(["Call Anna", "on her mobile"]);
-  expect(levels.slice(before, before + 6)).toEqual(Array.from({ length: 6 }, (_, at) => before + at + 1));
+  expect(levels.slice(before, before + 11)).toEqual(Array.from({ length: 11 }, (_, at) => before + at + 1));
   await send({ type: "interact", input: { tag: "Respond", token: conversation().generation, text: "Her mobile or her home?", isQuestion: false, answers: [], audible } }, "Host");
   expect(conversation().turn).toBe(audible ? "Speaking" : "Listening");
   relay.turns = [...spokenTurn("Try the kitchen phone")];
