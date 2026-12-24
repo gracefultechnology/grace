@@ -19,7 +19,7 @@ import { enabled } from "../gen/app__workspace.ts";
 import { useSettingsNeedsYou } from "./needs.ts";
 import { appointmentWeekday, type HostedAppointment, hostedAppointmentDisplay } from "./calendarDisplay.ts";
 import { dayOf, relative } from "./calendar.vibe";
-import { type CarePlatformSnapshot, primaryHelperNameOf } from "./carePlatform.vibe";
+import { type CarePlatform, type CarePlatformSnapshot, primaryHelperNameOf } from "./carePlatform.vibe";
 import { EmailAccounts } from "./EmailAccounts.tsx";
 import { GoogleConnection, GraceAccountSettings } from "./GraceAccountSettings.tsx";
 import { SpeechActions } from "./graceSpeech.vibe";
@@ -404,7 +404,7 @@ function PeopleWhoHelpPage() {
   } | null>(null);
   const [confirmRevoke, setConfirmRevoke] = useState<{ readonly id: string; readonly name: string } | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const changePerson = (change: Parameters<typeof run>[0]) => void run(change).then(({ lastNotice }) => { setRefusal(lastNotice); });
+  const changePerson = (change: (service: CarePlatform["Service"]) => Effect.Effect<CarePlatformSnapshot>) => void run(change).then(({ lastNotice }) => { setRefusal(lastNotice); });
   const { circle } = care;
   const videoCallingEnabled = care.remote.videoCallingEnabled;
   const helperName = primaryHelperNameOf(circle);

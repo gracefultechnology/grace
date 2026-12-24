@@ -176,13 +176,23 @@ export function fakeEnclave(
     if (path === "/api/product/enclave/concierge/home-services") {
       auditSeq += 1;
       const parsedBody = body !== "" ? JSON.parse(body) as Record<string, unknown> : {};
+      if (parsedBody.action === "setUpServices") homeServices = { ...homeServices, setUp: true };
+      if (parsedBody.action === "setServiceCap") homeServices = { ...homeServices, serviceCapCents: Number(parsedBody.serviceCapCents) };
+      if (parsedBody.action === "addTrustedPro") {
+        const proId = str(parsedBody.proId, "pro");
+        homeServices = {
+          ...homeServices,
+          trustedPros: [...homeServices.trustedPros, proId],
+          proPhones: [...homeServices.proPhones, { proId, phone: str(parsedBody.phone, "") }],
+        };
+      }
       if (parsedBody.action === "requestQuotes") {
         const jobId = str(parsedBody.jobId, "job");
-        const plumber = parsedBody.category === "Plumber";
+        const plumber = parsedBody.category === "Plumber" && homeServices.trustedPros.includes("Mike's Plumbing");
         homeServices = {
           ...homeServices,
           jobs: [...homeServices.jobs, {
-            id: jobId, category: plumber ? "Plumber" : "Electrician", summary: str(parsedBody.summary, "Help"), phase: "Asking", legwork: "GraceCalls", urgent: false,
+            id: jobId, category: parsedBody.category === "Plumber" ? "Plumber" : "Electrician", summary: str(parsedBody.summary, "Help"), phase: "Asking", legwork: "GraceCalls", urgent: false,
             trustedChecked: true, searchedPlaces: false, pickedPro: "", pickedSlot: 0, pickedRevision: 0, pickedPriceCents: 0, coSignNeeded: false,
             coSignedBy: "NoTap", coSignedPro: "", coSignedRevision: 0, caregiverDeclined: false, tappedBy: "NoTap", hireTaps: 0, addressReleased: false,
             bookedEvidence: "", completedBy: "NoTap", invoiceRef: "", cancelling: false,

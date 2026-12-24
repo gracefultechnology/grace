@@ -1131,7 +1131,7 @@ it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen co
 
 // spec/concierge/homeServices.md, "Story: Margaret sets up Services"
 it("Services: Margaret asks before set-up, then saves her address, her limit and a trusted pro on the tablet", async () => {
-  const enclave = fakeEnclave();
+  const enclave = fakeEnclave(undefined, { homeServices: homeServicesInitial });
   const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { services: homeServicesInitial }) });
   await expectHomeWithoutServiceButtons();
 
