@@ -67,6 +67,7 @@ function photoGroups(
 }
 
 const memberName = (circle: CareCircle, id: string) => personOf(circle, id).name.trim() || "your family";
+const senderName = (circle: CareCircle, entry: SavedFile, origin: Partial<Origin> | undefined) => senderOf({ ...entry, account: memberName(circle, entry.account) }, origin);
 
 function shareStatusText(model: Library, circle: CareCircle): string | undefined {
   const line = shareLine(model);
@@ -287,7 +288,7 @@ function SelectedPhotoView({
   const previous = idle({ type: "movePhoto", direction: -1 }, () => run({ kind: "photo", direction: -1 }));
   const next = idle({ type: "movePhoto", direction: 1 }, () => run({ kind: "photo", direction: 1 }));
   const { circle, remote } = dialogs.care;
-  const sender = origin?.from ?? (selected.origin === "companion" ? memberName(circle, selected.account) : undefined);
+  const sender = senderName(circle, selected, origin);
   const shareText = shareStatusText(model, circle);
 
   return (
@@ -547,7 +548,7 @@ function FilesBrowseActions({
   );
 }
 
-function documentRows(shown: readonly SavedFile[], origins: Readonly<Record<string, Partial<Origin>>>, model: Library, listedAt: number, helperName: string) {
+function documentRows(shown: readonly SavedFile[], origins: Readonly<Record<string, Partial<Origin>>>, model: Library, listedAt: number, circle: CareCircle, helperName: string) {
   const days = fileDays(listedAt);
   const currentYear = new Date(listedAt).getFullYear();
   return shown.filter((entry) => isPaged(entry.kind)).map((entry) => {
@@ -555,7 +556,7 @@ function documentRows(shown: readonly SavedFile[], origins: Readonly<Record<stri
     const { detail } = savedWhen(entry.savedAt, days, currentYear);
     const mark = familyMark(model, entry);
     const line = mark.tag === "FromFamily"
-      ? `From ${mark.member} · ${detail}`
+      ? `From ${memberName(circle, mark.member)} · ${detail}`
       : mark.tag === "FamilyCanSee"
         ? `${from ? `From ${from} · ` : ""}${detail} · ${helperName} can see this`
         : from
@@ -608,8 +609,8 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
   const shown = useMemo(() => {
     if (!entries || !origins || listedAt === undefined) return undefined;
     const fileNeed = narrowedTo(narrowed.person ? [narrowed.person] : [], narrowed.dates, narrowed.kind ? [narrowed.kind] : [], fileDays(listedAt));
-    return entries.filter((entry) => answersNeed(entry, { id: entry.id, sender: [senderOf(entry, origins[entry.id])], holds: [] }, fileNeed));
-  }, [entries, origins, listedAt, narrowed]);
+    return entries.filter((entry) => answersNeed(entry, { id: entry.id, sender: [senderName(care.circle, entry, origins[entry.id])], holds: [] }, fileNeed));
+  }, [entries, origins, listedAt, narrowed, care.circle]);
 
   const groupedPhotos = useMemo(() => {
     if (!shown || !thumbs || !origins || listedAt === undefined || effectiveTab !== "Photos") return emptyGroups;
@@ -619,8 +620,8 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
 
   const formattedDocuments = useMemo(() => {
     if (!shown || !origins || !readyModel || listedAt === undefined || effectiveTab !== "Documents") return emptyDocuments;
-    return documentRows(shown, origins, readyModel, listedAt, helperName);
-  }, [shown, origins, readyModel, listedAt, effectiveTab, helperName]);
+    return documentRows(shown, origins, readyModel, listedAt, care.circle, helperName);
+  }, [shown, origins, readyModel, listedAt, effectiveTab, care.circle, helperName]);
 
   const run: RunCommand = (command) => startTransition(async () => {
     setFailed(false);
@@ -731,7 +732,7 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
   );
 
   const kept = model.entries.filter((entry) => (currentTab === "Photos" ? entry.kind === "Photo" : isPaged(entry.kind)));
-  const people = [...new Set(kept.map((entry) => senderOf(entry, readySnapshot.origins[entry.id])).filter((name) => name !== ""))];
+  const people = [...new Set(kept.map((entry) => senderName(care.circle, entry, readySnapshot.origins[entry.id])).filter((name) => name !== ""))];
   const bothPapers = kept.some((entry) => entry.kind === "Pdf") && kept.some((entry) => entry.kind === "Scan");
   const nothingFits = kept.length > 0 ? (
     <EmptyState title="Nothing here fits that.">
@@ -740,7 +741,7 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
   ) : undefined;
   const matchLabel = (id: string) => {
     const match = fileAt(model, id);
-    const sender = senderOf(match, readySnapshot.origins[id]);
+    const sender = senderName(care.circle, match, readySnapshot.origins[id]);
     return sender ? `${match.name} · From ${sender}` : match.name;
   };
 
