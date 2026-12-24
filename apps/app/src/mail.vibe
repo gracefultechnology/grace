@@ -7,11 +7,13 @@ import { recordMailSendReceipt } from "./receipts.vibe"
 import { isRefusal, refusalLine, type SavedFile } from "../gen/app__files.effect.vibe"
 import { validMessageRecord, type MessageChange, type MessageRecord, type ValidMessageRecord } from "../gen/app__emailItem.effect.vibe"
 import { contactAccounts, fromChoices, Machine as MailChoices, moveDraft as movedDraft, pickerBack, sendsFrom, startFrom, told, undoable } from "../gen/app__mailboxes.effect.vibe"
+import { Machine as Setup, maySendManagedMail } from "../gen/app__setup.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { Connector, sendableAttachment, sendableAttachments, type Contact, type MailConnection, type NeedsSignIn, type SendOutcome, type Unsendable } from "./connector.vibe"
 import { Library } from "./files.vibe"
 import { type Held, followAccounts, Instances, nudges } from "./instances.vibe"
 import { hostBaseDomain } from "./origin.ts"
+import { keepMailDraft, localMailDraft, surfaceOwner } from "./managedReads.vibe"
 import { messageLinkParts } from "./messageLinks.vibe"
 import { webView } from "./surfacePlugin.ts"
 
@@ -436,6 +438,14 @@ export function detectBillInMessage(content: { readonly ref: string; readonly fr
   return origins.size === 1 ? { billRef: content.ref, origin, billAccount: accountAddress } : undefined
 }
 
+effect function hostedMail(setups: Setup.Shape) {
+  const setup = try setups.get()
+  if (surfaceOwner(setup, webView.window.location.hash) !== "Hosted") return undefined
+  const { graceAccount: account, googleLink: link } = setup
+  return account.tag === "GraceSignedIn" && link.tag === "GoogleLinkConnected" && maySendManagedMail(account, link, account.accountId, link.grant)
+    ? { accountId: account.accountId, email: link.email } : "CannotSend" as const
+}
+
 effect function mailSources(registry: Accounts.Shape, shelf: Instances.Shape) {
   const a = try registry.get()
   const sources = try Effect.forEach(a.accounts.filter((account) => account.use.mail), effect (account) => {
@@ -446,17 +456,28 @@ effect function mailSources(registry: Accounts.Shape, shelf: Instances.Shape) {
 }
 
 // spec/app/websiteRequests.md, "Another app opens only after my tap and my confirmation"
-export effect function sendsEmail(registry: Accounts.Shape, shelf: Instances.Shape) {
+export effect function sendsEmail(setups: Setup.Shape, registry: Accounts.Shape, shelf: Instances.Shape) {
+  const hosted = try hostedMail(setups)
+  if (hosted !== undefined) return hosted !== "CannotSend"
   const { a, sources } = try mailSources(registry, shelf)
   return fromChoices(a, sources).length > 0
 }
 
 // spec/app/websiteRequests.md, "Another app opens only after my tap and my confirmation"
-export effect function startEmailTo(registry: Accounts.Shape, shelf: Instances.Shape, link: string): boolean!! {
+export effect function startEmailTo(setups: Setup.Shape, registry: Accounts.Shape, shelf: Instances.Shape, link: string): boolean!! {
+  const written = Effect.try(() => decodeURIComponent(URL.parse(link)?.pathname ?? "")) catch () => ""
+  const recipients = recipientsOf(written).filter((one) => address.test(one))
+  const hosted = try hostedMail(setups)
+  if (hosted === "CannotSend") return false
+  if (hosted !== undefined) {
+    const { accountId, email } = hosted
+    const kept = try localMailDraft(accountId, email)
+    if (kept.operationId || kept.recipient || kept.subject || kept.text) return false
+    return Effect.as(keepMailDraft(accountId, email, { recipient: recipients[0] ?? "", subject: "", text: "" }), true) catch () => false
+  }
+  const to = recipients.join(", ")
   const { a, sources } = try mailSources(registry, shelf)
   if (sources.some((source) => source.mailbox.composeVisible)) return false
-  const written = Effect.try(() => decodeURIComponent(URL.parse(link)?.pathname ?? "")) catch () => ""
-  const to = recipientsOf(written).filter((one) => address.test(one)).join(", ")
   const box = shelf.mail(startFrom(a, sources, to)) catch () => undefined
   if (box === undefined) return false
   return place(box, { ...emptyContent, to }, []) catch () => false

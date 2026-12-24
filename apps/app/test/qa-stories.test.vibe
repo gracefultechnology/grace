@@ -295,7 +295,7 @@ function withFullscreenSurface(
     const mailboxes = Layer.provideMerge(instances, Layer.provideMerge(accounts, Layer.mergeAll(KeyValueStore.layerMemory, Workspace.machine(), Mailboxes.machine())))
     const layer = Layer.provideMerge(
       pageHost,
-      Layer.mergeAll(mailboxes, Surface.machine(), WebsiteRequests.machine(), Layer.succeed(NativePage, makeBaseNativePage(Stream.fromQueue(events))), Layer.succeed(Library, emptyLibrary)),
+      Layer.mergeAll(mailboxes, Setup.machine(), Surface.machine(), WebsiteRequests.machine(), Layer.succeed(NativePage, makeBaseNativePage(Stream.fromQueue(events))), Layer.succeed(Library, emptyLibrary)),
     )
     provide layer {
       try PageHost

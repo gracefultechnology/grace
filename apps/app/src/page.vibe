@@ -11,6 +11,7 @@ import { gracePrivateViewProtectCall, gracePrivateViewVerificationCall } from ".
 import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
 import { type Downloaded, Library } from "./files.vibe"
 import { Machine as Accounts } from "../gen/app__accounts.effect.vibe"
+import { Machine as Setup } from "../gen/app__setup.effect.vibe"
 import { Instances } from "./instances.vibe"
 import { sendsEmail, startEmailTo } from "./mail.vibe"
 import { type Corners, NativePage, type PageEvent } from "./nativePage.vibe"
@@ -674,6 +675,7 @@ effect function makePageHost() {
   const native = try NativePage
   const requests = try WebsiteRequests
   const library = try Library
+  const setups = try Setup
   const accounts = try Accounts
   const shelf = try Instances
   const scope = try Scope.Scope
@@ -709,7 +711,7 @@ effect function makePageHost() {
     }
     forget(reply.request)
     if (reply.ask.tag === "OtherApp" && reply.ask.handoff === "ComposeEmail" && reply.answer === "OpenOtherApp") {
-      const opened = (try startEmailTo(accounts, shelf, request.key)) &&
+      const opened = (try startEmailTo(setups, accounts, shelf, request.key)) &&
         (Effect.as(workspace.send({ type: "visit", destination: "Email" }, sentBy("Person")), true) catch () => false)
       try website({ type: "finishOpening", id: reply.request, opened }, "WebsiteHost")
       return
@@ -854,7 +856,7 @@ effect function makePageHost() {
     asked.set(id, { page: event.id, key: event.key })
     said.set(id, event.said)
     if (event.suggested !== undefined) suggested.set(id, event.suggested)
-    const unwritable = event.ask.tag === "OtherApp" && event.ask.handoff === "ComposeEmail" && !(try sendsEmail(accounts, shelf))
+    const unwritable = event.ask.tag === "OtherApp" && event.ask.handoff === "ComposeEmail" && !(try sendsEmail(setups, accounts, shelf))
     const ask = event.ask.tag === "FileChoice" ? { ...event.ask, website: websiteOf(pages.get(event.id)) }
       : event.ask.tag === "OtherApp" && unwritable ? { ...event.ask, handoff: event.withoutMailbox ?? "RefusedLink" as const } : event.ask
     const report = { tab, ask, fromTap: true, topFrame: event.topFrame }
