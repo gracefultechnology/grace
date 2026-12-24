@@ -253,14 +253,17 @@ const codePause = 5000
 export type CodeLook = "Opened" | "NotHere" | "Ended"
 
 // spec/app/browserControls.md, "Grace opens only the website's own new code email, and says so when it has not come"
-function codeLetterFor(site: string) {
+export function codeLetterFor(site: string) {
   const brand = getDomainWithoutSuffix(site)?.toLowerCase().replace(/[^a-z0-9]/gu, "") ?? ""
+  const named = (words: string) => new RegExp(String.raw`(?<![\p{L}\p{N}])${words}(?![\p{L}\p{N}])`, "iu")
+  const addressed = named(site.replace(/[.]/gu, "[.]"))
+  const branded = named([...brand].join("[ .&'’-]?"))
   return (ref: string, sender: string, address: string, subject: string, snippet: string, receivedAt: number): CodeLetter => {
     const shown = `${sender}\n${subject}\n${snippet}`
-    const ownAddress = hostBaseDomain(address.slice(address.lastIndexOf("@") + 1).replace(/>.*$/u, "")) === site
     return {
       ref, receivedAt, namesCode: namesCode(`${subject}\n${snippet}`),
-      forSite: ownAddress || shown.toLowerCase().includes(site) || (brand.length >= 4 && shown.toLowerCase().replace(/[^a-z0-9]/gu, "").includes(brand)),
+      fromSite: hostBaseDomain(address.slice(address.lastIndexOf("@") + 1).replace(/>.*$/u, "")) === site,
+      forSite: addressed.test(shown) || (brand.length >= 4 && branded.test(shown)),
     }
   }
 }
@@ -290,9 +293,9 @@ export effect function findWebsiteCode(page: ObservedPage, version: number) {
   effect function inbox() {
     if (hosted) {
       const mail = try managed.get()
-      return mail.kind !== "mail" ? { letters: [], waiting: mail.kind === "loading" || mail.kind === "closed", shown: "" }
+      return mail.kind !== "mail" ? { letters: [], waiting: mail.kind === "loading" || mail.kind === "closed", unread: mail.kind === "failed", shown: "" }
         : { letters: mail.folder === "inbox" ? mail.rows.map((row) => letter(row.externalId, row.from, row.fromEmail ?? row.from, row.subject, row.snippet ?? "", Date.parse(row.receivedAt))) : [],
-          waiting: false, shown: mail.selected?.message.externalId ?? (mail.folder === "inbox" ? mail.search : mail.folder) }
+          waiting: false, unread: false, shown: mail.selected?.message.externalId ?? (mail.folder === "inbox" ? mail.search : mail.folder) }
     }
     const sources = try boxes()
     const rows = mailContext(try accounts.get(), sources).filter((row) => row.record.folder === "InboxFolder")
@@ -301,7 +304,7 @@ export effect function findWebsiteCode(page: ObservedPage, version: number) {
         const content = shelf.content(row.account, row.record.identity.ref)
         return content ? [letter(`${row.account}/${row.record.identity.ref}`, content.from, content.fromAddress, content.subject, content.snippet, content.receivedAt)] : []
       }),
-      waiting: false, shown: sources.filter(({ mailbox }) => mailbox.view !== "Inbox").map(({ account, mailbox }) => `${account}/${mailbox.messageRef}`).join(),
+      waiting: false, unread: false, shown: sources.filter(({ mailbox }) => mailbox.view !== "Inbox").map(({ account, mailbox }) => `${account}/${mailbox.messageRef}`).join(),
     }
   }
 
@@ -330,9 +333,9 @@ export effect function findWebsiteCode(page: ObservedPage, version: number) {
   const looks = { next: askedAt }
   for (;;) {
     const w = try desk.get()
-    const { letters, waiting, shown } = try inbox()
+    const { letters, waiting, unread, shown } = try inbox()
     const now = try Clock.currentTimeMillis
-    const next = codeSearch(letters, askedAt, Math.floor((now - askedAt) / 1000), w.device.contextVersion === version && herMessages(w) === heard && shown === before)
+    const next = codeSearch(letters, askedAt, Math.floor((now - askedAt) / 1000), w.device.contextVersion === version && herMessages(w) === heard && shown === before && !unread)
     if (next.tag === "LookEnded") return "Ended"
     if (next.tag === "CodeNotHere") return "NotHere"
     if (next.tag === "OpenCodeLetter" && (try open(next.ref))) return "Opened"
