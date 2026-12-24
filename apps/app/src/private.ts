@@ -604,9 +604,244 @@ export function namesCode(text: string): boolean {
   return false;
 }
 
+const ORDINARY_A = " not no wrong incorrect invalid right correct working broken expired expiring old new too very so the a an my your our his her in on at for to of about from with by under over written saved ";
+const ORDINARY_B = " stored kept locked blocked reset changed changing missing lost gone forgotten safe secure strong weak short long longer same different being going supposed required needed asked asking ";
+const ORDINARY_C = " accepted rejected refused hard difficult easy simple still now always never already really actually probably maybe what where when why how who somewhere something someone anything ";
+const ORDINARY_D = " everything nothing unknown hidden showing shown fine ok okay good great bad private secret acting causing giving all just up out off that this these those it its they there here like as ";
+const ORDINARY_E = " because or and but if then than set turned compromised stolen hacked known empty blank case protected only also more less again due used using ready temporary one is was are has had have ";
+const ORDINARY_F = " did does do can could should would will shall must might may stuck confusing important complicated impossible annoying terrible ";
+
+function listsFrom(list: string, word: string, at: number): boolean {
+  //@ decreases list.length - at
+  if (at < 0 || at + word.length >= list.length) return false;
+  return (charAt(list, at) === 32 && occursAt(list, word, at + 1) && charAt(list, at + 1 + word.length) === 32) || listsFrom(list, word, at + 1);
+}
+
+function isOrdinaryState(word: string): boolean {
+  return word.length === 0 || listsFrom(ORDINARY_A, word, 0) || listsFrom(ORDINARY_B, word, 0) || listsFrom(ORDINARY_C, word, 0) || listsFrom(ORDINARY_D, word, 0) || listsFrom(ORDINARY_E, word, 0) || listsFrom(ORDINARY_F, word, 0);
+}
+
+function isStatingWord(word: string): boolean {
+  return word === "is" || word === "was" || word === "are" || word === "were" || word === "be";
+}
+
+function statedFrom(text: string, s: number): number {
+  const gap = spaceStart(text, s, 8);
+  if (gap === s) return -1;
+  if (charAt(text, gap - 1) === 58 || charAt(text, gap - 1) === 61) return spaceStart(text, gap - 1, 8);
+  const start = wordStart(text, gap, 16);
+  const word = wordBetween(text, start, gap);
+  if (word === "now" || word === "actually" || word === "just") {
+    const before = spaceStart(text, start, 8);
+    return isStatingWord(wordEndingAt(text, before)) ? spaceStart(text, wordStart(text, before, 16), 8) : -1;
+  }
+  if (word === "s" && (charAt(text, start - 1) === 39 || charAt(text, start - 1) === 8217)) return start - 1;
+  return isStatingWord(word) ? spaceStart(text, start, 8) : -1;
+}
+
+function isPasswordWord(word: string): boolean {
+  return word === "password" || word === "passcode" || word === "passphrase" || word === "passwords" || word === "pwd" || word === "pin";
+}
+
+function isTopicAt(text: string, start: number, word: string, topic: number): boolean {
+  if (topic === 1) return isPasswordWord(word);
+  if (topic === 2) return word === "social" || word === "ssn";
+  const before = wordBefore(text, start);
+  if (topic === 3) return word === "account" && (before === "bank" || before === "checking" || before === "savings" || before === "my");
+  return word === "passport" || ((word === "license" || word === "licence") && (before === "s" || before === "driver" || before === "drivers" || before === "driving"));
+}
+
+function isTopicLink(word: string): boolean {
+  return word === "for" || word === "to" || word === "on" || word === "at" || word === "with" || word === "in" || word === "number" || word === "no" || word === "security";
+}
+
+function topicFrom(text: string, j: number, topic: number, words: number, joined: boolean, steps: number): number {
+  //@ decreases steps
+  if (steps <= 0 || j < 0 || charAt(text, j) === 10 || endsSentenceAt(text, j)) return -1;
+  if (!isWordAt(text, j)) return topicFrom(text, j - 1, topic, words, joined, steps - 1);
+  const start = wordStart(text, j, 16);
+  const word = wordBetween(text, start, j + 1);
+  if (isTopicAt(text, start, word, topic)) return joined ? start : -1;
+  return words > 0 ? topicFrom(text, start - 1, topic, words - 1, isTopicLink(word), steps - 1) : -1;
+}
+
+function namesTopic(text: string, k: number, topic: number): boolean {
+  return k > 0 && topicFrom(text, k - 1, topic, 6, true, 120) >= 0;
+}
+
+function isOwnedFrom(text: string, start: number, words: number): boolean {
+  //@ decreases words
+  const word = wordBefore(text, start);
+  if (words <= 0 || word === "") return false;
+  return word === "my" || word === "our" || isOwnedFrom(text, wordStart(text, start - 1, 16), words - 1);
+}
+
+function isMaidenName(text: string, k: number): boolean {
+  const start = wordStart(text, k, 16);
+  return k > 0 && wordBetween(text, start, k) === "name" && wordBefore(text, start) === "maiden";
+}
+
+function digitsIn(text: string, s: number, e: number): number {
+  return digitsBetween(text, s, e, 64);
+}
+
+function isSaidSecretAt(text: string, i: number): boolean {
+  if (i < 0 || i >= text.length || isSpaceAt(text, i)) return false;
+  const s = tokenStart(text, i, 64);
+  const k = statedFrom(text, s);
+  if (k <= 0) return false;
+  const end = tokenEnd(text, i, 64);
+  const e = end - 1 > s && isClosingAt(text, end - 1) ? end - 1 : end;
+  if (i >= e) return false;
+  const plain = wordBetween(text, s, wordEnd(text, s, 64));
+  if (isMaidenName(text, k)) return !isOrdinaryState(plain);
+  if (e - s >= 6 && digitsIn(text, s, e) >= 5 && namesTopic(text, k, 4)) return true;
+  const topic = topicFrom(text, k - 1, 1, 6, true, 120);
+  if (topic < 0 || e - s < 4) return false;
+  return strongFrom(text, s, s, e, 64) || (isOwnedFrom(text, topic, 4) && !isOrdinaryState(plain));
+}
+
+function mentionsBack(text: string, j: number, back: boolean, digits: boolean, steps: number): boolean {
+  //@ decreases steps
+  if (back && digits) return true;
+  if (steps <= 0 || j < 0 || charAt(text, j) === 10 || endsSentenceAt(text, j)) return false;
+  if (!isWordAt(text, j)) return mentionsBack(text, j - 1, back, digits, steps - 1);
+  const start = wordStart(text, j, 16);
+  const word = wordBetween(text, start, j + 1);
+  return mentionsBack(text, start - 1, back || (word === "back" && wordBefore(text, start) === "the"),
+    digits || word === "digit" || word === "digits" || word === "number" || word === "numbers" || word === "code" || word === "card", steps - 1);
+}
+
+function isSaidNumber(text: string, k: number, digits: number): boolean {
+  return k > 0 && ((digits === 9 && namesTopic(text, k, 2)) || (digits >= 6 && digits <= 17 && namesTopic(text, k, 3))
+    || ((digits === 3 || digits === 4) && mentionsBack(text, k - 1, false, false, 160)));
+}
+
+function isAmountWord(word: string): boolean {
+  return word === "dollars" || word === "dollar" || word === "cents" || word === "points" || word === "percent" || word === "miles";
+}
+
+function isSaidDigit(text: string, i: number): boolean {
+  if (!isDigitAt(text, i)) return false;
+  const run = runStart(text, i, 20);
+  const s = chainStart(text, run, 20);
+  const long = runEnd(text, run, 20);
+  const e = long - run > 9 ? long : chainEnd(text, s, 20);
+  const from = long - run > 9 ? run : s;
+  if (isDigitAt(text, from - 1) || i >= e || attachedBefore(text, from) || attachedAfter(text, e) || isAmountWord(wordAfter(text, e))) return false;
+  const k = statedFrom(text, from);
+  return isSaidNumber(text, k < 0 ? spaceStart(text, from, 8) : k, digitsBetween(text, from, e, 96));
+}
+
+function isMedicareGapAt(text: string, i: number): boolean {
+  return charAt(text, i) === 45 || charAt(text, i) === 32;
+}
+
+function isAsciiWordAt(text: string, i: number): boolean {
+  return isAsciiLetterAt(text, i) || (isDigitAt(text, i) && charAt(text, i) < 58);
+}
+
+function isMedicareFrom(text: string, i: number, s: number): boolean {
+  const b = isMedicareGapAt(text, s + 4) ? s + 5 : s + 4;
+  const c = isMedicareGapAt(text, b + 3) ? b + 4 : b + 3;
+  return s <= i && i < c + 4 && !isWordAt(text, s - 1) && !isWordAt(text, c + 4)
+    && isDigitAt(text, s) && charAt(text, s) !== 48 && isAsciiLetterAt(text, s + 1) && isAsciiWordAt(text, s + 2) && isDigitAt(text, s + 3)
+    && isAsciiLetterAt(text, b) && isAsciiWordAt(text, b + 1) && isDigitAt(text, b + 2)
+    && isAsciiLetterAt(text, c) && isAsciiLetterAt(text, c + 1) && isDigitAt(text, c + 2) && isDigitAt(text, c + 3);
+}
+
+function isMedicareAt(text: string, i: number, back: number): boolean {
+  //@ decreases 13 - back
+  return isAsciiWordAt(text, i) && back >= 0 && back < 13 && (isMedicareFrom(text, i, i - back) || isMedicareAt(text, i, back + 1));
+}
+
+function spokenDigits(word: string): number {
+  if (word === "zero" || word === "oh" || word === "one" || word === "two" || word === "three" || word === "four" || word === "five"
+    || word === "six" || word === "seven" || word === "eight" || word === "nine") return 1;
+  return word === "ten" || word === "eleven" || word === "twelve" || word === "thirteen" || word === "fourteen" || word === "fifteen"
+    || word === "sixteen" || word === "seventeen" || word === "eighteen" || word === "nineteen" || word === "twenty" || word === "thirty"
+    || word === "forty" || word === "fifty" || word === "sixty" || word === "seventy" || word === "eighty" || word === "ninety" ? 2 : 0;
+}
+
+function isSpokenHelper(word: string): boolean {
+  return word === "capital" || word === "uppercase" || word === "lowercase" || word === "double" || word === "triple" || word === "dash"
+    || word === "dot" || word === "underscore" || word === "exclamation" || word === "hundred";
+}
+
+function isSpokenAt(text: string, start: number, end: number): boolean {
+  const word = wordBetween(text, start, end);
+  return end > start && (end - start === 1 || spokenDigits(word) > 0 || isSpokenHelper(word));
+}
+
+function isSpokenGapAt(text: string, i: number): boolean {
+  const c = charAt(text, i);
+  return c === 32 || c === 44 || c === 45 || c === 160 || c === 8209 || c === 8211;
+}
+
+function spokenGapStart(text: string, j: number, steps: number): number {
+  //@ decreases steps
+  return steps > 0 && isSpokenGapAt(text, j - 1) ? spokenGapStart(text, j - 1, steps - 1) : j;
+}
+
+function spokenGapEnd(text: string, j: number, steps: number): number {
+  //@ decreases steps
+  return steps > 0 && isSpokenGapAt(text, j) ? spokenGapEnd(text, j + 1, steps - 1) : j;
+}
+
+function spokenStart(text: string, s: number, steps: number): number {
+  //@ decreases steps
+  const end = spokenGapStart(text, s, 3);
+  const start = wordStart(text, end, 16);
+  return steps > 0 && end < s && isSpokenAt(text, start, end) ? spokenStart(text, start, steps - 1) : s;
+}
+
+function spokenCount(text: string, s: number, count: number, steps: number): number {
+  //@ decreases steps
+  const end = wordEnd(text, s, 16);
+  if (steps <= 0 || !isSpokenAt(text, s, end)) return count;
+  const word = wordBetween(text, s, end);
+  return spokenCount(text, spokenGapEnd(text, end, 3), count + (end - s === 1 ? 1 : spokenDigits(word)), steps - 1);
+}
+
+function allSpokenDigits(text: string, s: number, steps: number): boolean {
+  //@ decreases steps
+  const end = wordEnd(text, s, 16);
+  if (steps <= 0 || !isSpokenAt(text, s, end)) return true;
+  return (spokenDigits(wordBetween(text, s, end)) > 0 || isDigitAt(text, s)) && allSpokenDigits(text, spokenGapEnd(text, end, 3), steps - 1);
+}
+
+function hasNumberWord(text: string, s: number, steps: number): boolean {
+  //@ decreases steps
+  const end = wordEnd(text, s, 16);
+  if (steps <= 0 || !isSpokenAt(text, s, end)) return false;
+  return end - s > 1 || hasNumberWord(text, spokenGapEnd(text, end, 3), steps - 1);
+}
+
+function isSpokenSecretAt(text: string, i: number): boolean {
+  if (!isWordAt(text, i)) return false;
+  const word = wordStart(text, i, 16);
+  if (!isSpokenAt(text, word, wordEnd(text, word, 16))) return false;
+  const s = spokenStart(text, word, 40);
+  const count = spokenCount(text, s, 0, 40);
+  if (count < 3) return false;
+  const digits = allSpokenDigits(text, s, 40) && hasNumberWord(text, s, 40);
+  if (digits && count >= 13) return true;
+  const gap = spaceStart(text, s, 8);
+  const stated = statedFrom(text, s);
+  const k = stated < 0 ? gap : stated;
+  if (k > 0 && count >= 4 && namesTopic(text, k, 1)) return true;
+  if (!digits || k <= 0) return false;
+  const cue = cueBefore(text, s - 1, 0, false, true, false, 40);
+  return cue === 3 || (cue === 4 && count >= 4) || isSaidNumber(text, k, count);
+}
+
+function isToldAt(text: string, i: number): boolean {
+  return isSaidSecretAt(text, i) || isSaidDigit(text, i) || isMedicareAt(text, i, 0) || isSpokenSecretAt(text, i);
+}
+
 function isDetectedAt(text: string, i: number): boolean {
   return isCardDigit(text, i) || isCodeDigit(text, i) || isChainCodeDigit(text, i) || isLetteredCodeAt(text, i)
-    || isSsnDigit(text, i) || isStatedAt(text, i);
+    || isSsnDigit(text, i) || isStatedAt(text, i) || isToldAt(text, i);
 }
 
 export function isPrivateAt(text: string, passwords: string[], i: number): boolean {
@@ -632,19 +867,47 @@ function hidesPassword(text: string, passwords: string[], i: number): boolean {
   return false;
 }
 
-function maskOnce(text: string, passwords: string[]): string {
+function mustHide(text: string, passwords: string[], i: number): boolean {
+  //@ ensures \result === isPrivateAt(text, passwords, i)
+  return isDetectedAt(text, i) || hidesPassword(text, passwords, i);
+}
+
+function privateMarks(text: string, passwords: string[]): boolean[] {
   //@ ensures \result.length === text.length
-  //@ ensures forall(k, 0 <= k && k < text.length ==> (isPrivateAt(text, passwords, k) ? \result.charCodeAt(k) === 42 : \result.charCodeAt(k) === text.charCodeAt(k)))
+  //@ ensures forall(k, 0 <= k && k < text.length ==> \result[k] === isPrivateAt(text, passwords, k))
+  const marks: boolean[] = [];
+  let i = 0;
+  while (i < text.length) {
+    //@ invariant 0 <= i && i <= text.length
+    //@ invariant marks.length === i
+    //@ invariant forall(k, 0 <= k && k < i ==> marks[k] === isPrivateAt(text, passwords, k))
+    const mark = mustHide(text, passwords, i);
+    marks.push(mark);
+    i = i + 1;
+  }
+  return marks;
+}
+
+function starMarked(text: string, marks: boolean[]): string {
+  //@ requires marks.length === text.length
+  //@ ensures \result.length === text.length
+  //@ ensures forall(k, 0 <= k && k < text.length ==> (marks[k] ? \result.charCodeAt(k) === 42 : \result.charCodeAt(k) === text.charCodeAt(k)))
   let out = "";
   let i = 0;
   while (i < text.length) {
     //@ invariant 0 <= i && i <= text.length
     //@ invariant out.length === i
-    //@ invariant forall(k, 0 <= k && k < i ==> (isPrivateAt(text, passwords, k) ? out.charCodeAt(k) === 42 : out.charCodeAt(k) === text.charCodeAt(k)))
-    out = out + (isDetectedAt(text, i) || hidesPassword(text, passwords, i) ? "*" : text.slice(i, i + 1));
+    //@ invariant forall(k, 0 <= k && k < i ==> (marks[k] ? out.charCodeAt(k) === 42 : out.charCodeAt(k) === text.charCodeAt(k)))
+    out = out + (marks[i] ? "*" : text.slice(i, i + 1));
     i = i + 1;
   }
   return out;
+}
+
+function maskOnce(text: string, passwords: string[]): string {
+  //@ ensures \result.length === text.length
+  //@ ensures forall(k, 0 <= k && k < text.length ==> (isPrivateAt(text, passwords, k) ? \result.charCodeAt(k) === 42 : \result.charCodeAt(k) === text.charCodeAt(k)))
+  return starMarked(text, privateMarks(text, passwords));
 }
 
 function hidden(length: number): string {

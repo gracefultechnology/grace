@@ -2891,10 +2891,22 @@ describe("Grace story-driven QA coverage", () => {
       const desk = try Workspace.Machine
       try desk.send({ type: "visit", destination: "Passwords" }, sentBy("Person"))
       const redacted = try Effect.try(() => withhold({ text: "My password is secret-pass-123", passwords: ["secret-pass-123"] }))
+      const saysOne = [
+        ["My password for Chase is ", "Buddy1943", "!"], ["my password is ", "sunshine", ""], ["My wifi password's ", "tulips", ""],
+        ["my PIN is ", "four eight two one", ""], ["my social is ", "123456789", ""], ["my social is ", "123.45.6789", ""],
+        ["my Medicare number is ", "1EG4-TE5-MK73", ""], ["my bank account is ", "000123456789", ""], ["my driver's license is ", "D1234567", ""],
+        ["my mother's maiden name is ", "Kowalski", ""], ["the three digits on the back are ", "482", ""], ["my password is ", "b u d d y", ""],
+      ]
+      const masked = try Effect.try(() => saysOne.map(([lead, secret, end]) => withhold({ text: lead + secret + end, passwords: [] })))
+      const talksAboutOne = ["my password is not working", "I forgot my password", "My password for Chase is wrong", "my driver's license is expired",
+        "My bank account is overdrawn", "Call 415-555-0123 at two thirty", "The total is $1,115.10 on December 24, 2026", "Spell cat, C A T"]
+      const kept = try Effect.try(() => talksAboutOne.map((text) => withhold({ text, passwords: [] })))
       const onPasswords = try desk.get()
       try Effect.try(() => {
         assert.equal(onPasswords.device.surface, "Passwords")
         assert.isFalse(redacted.includes("secret-pass-123"))
+        assert.deepEqual(masked, saysOne.map(([lead, secret, end]) => lead + secret.replace(/[A-Za-z0-9]/g, "*") + end))
+        assert.deepEqual(kept, talksAboutOne)
       })
     }
   })

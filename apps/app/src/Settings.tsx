@@ -778,7 +778,7 @@ function RememberedSettingsPage({ preferences, preview }: { preferences: Display
           onCheckedChange={(localPiiRedaction) => preview({ ...preferences, localPiiRedaction })}
         />
         <PageText tone="secondary">
-          Passwords, payment cards, and verification codes are always kept off Grace Cloud, even when this switch is off.
+          Grace removes the passwords, card numbers, and codes it recognizes before asking Grace Cloud, even when this switch is off.
         </PageText>
       </section>
 
