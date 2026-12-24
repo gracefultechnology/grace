@@ -2,6 +2,7 @@ package technology.graceful.grace;
 
 import ai.eliza.plugins.passwords.PasswordVaultAccess;
 import android.content.Context;
+import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -13,10 +14,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import javax.crypto.AEADBadTagException;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
-// spec/app/localPii.md, "Disabled state never keeps the PII model loaded or scanning, and secret protection stays active"
+// spec/app/localPii.md, "Disabled state never keeps the PII model loaded or scanning, and secret protection stays active"; spec/app/localPii.md, "A turn that could not be checked for her saved passwords is not sent"
 final class GraceKnownSecretRedactor {
  static final String PLACEHOLDER = "[redacted credential]";
  private static final Pattern ELIZA_PLACEHOLDER = Pattern.compile("__ELIZA_(?:SECRET|CONTACT)_(?:[0-9a-f]{8,}_)?\\d+__");
@@ -27,11 +30,17 @@ final class GraceKnownSecretRedactor {
  static final class Result {
   final String redacted;
   final int replacementCount;
+  final String outcome;
 
-  Result(String redacted, int replacementCount) {
+  Result(String redacted, int replacementCount, String outcome) {
    this.redacted = redacted;
    this.replacementCount = replacementCount;
+   this.outcome = outcome;
   }
+
+  static Result checked(String redacted, int replacementCount) { return new Result(redacted, replacementCount, "checked"); }
+  static Result closed(String text) { return new Result(text, 0, "closed"); }
+  static Result unavailable(String text) { return new Result(text, 0, "unavailable"); }
  }
 
  private static final class Node {
@@ -75,77 +84,78 @@ final class GraceKnownSecretRedactor {
  }
 
  static Result redact(Context context, String text) {
-  if (text == null || text.isEmpty() || context == null) {
-   return new Result(text == null ? "" : text, 0);
-  }
+  if (text == null || text.isEmpty()) return Result.checked("", 0);
+  if (context == null) return Result.unavailable(text);
   long generation = GracePasswordsOwner.generation();
   if (!GracePasswordsOwner.admitted(context)) {
    invalidate();
-   return new Result(text, 0);
+   return GracePasswordsOwner.accountChanging() ? Result.unavailable(text) : Result.closed(text);
   }
   final PasswordVaultAccess vault;
+  final Compiled matcher;
   try {
    vault = PasswordVaultAccess.get(context);
+   if (!vault.unlocked()) {
+    invalidate();
+    return Result.closed(text);
+   }
+   matcher = loadOrCompile(context, vault, generation);
+  } catch (PasswordVaultAccess.Locked | PasswordVaultAccess.KeyInvalidated | IOException | AEADBadTagException | JSONException closed) {
+   invalidate();
+   return Result.closed(text);
   } catch (Exception unavailable) {
    invalidate();
-   return new Result(text, 0);
+   return GracePasswordsOwner.admitted(context) ? Result.unavailable(text) : Result.closed(text);
   }
-  if (!vault.unlocked()) {
+  if (generation != GracePasswordsOwner.generation()) {
    invalidate();
-   return new Result(text, 0);
+   return Result.unavailable(text);
   }
-  Compiled matcher = loadOrCompile(context, vault, generation);
-  if (matcher == null || (matcher.nodes.size() <= 1 && matcher.digitSecrets.isEmpty())) {
-   return new Result(text, 0);
-  }
-  if (generation != GracePasswordsOwner.generation() || !vault.unlocked() || !GracePasswordsOwner.admitted(context)) {
+  if (!vault.unlocked() || !GracePasswordsOwner.admitted(context)) {
    invalidate();
-   return new Result(text, 0);
+   return Result.closed(text);
   }
+  if (matcher.nodes.size() <= 1 && matcher.digitSecrets.isEmpty()) return Result.checked(text, 0);
   return apply(matcher, text);
  }
 
- private static Compiled loadOrCompile(Context context, PasswordVaultAccess vault, long generation) {
-  try {
-   List<String> secrets = new ArrayList<>();
-   long[] fingerprintBox = new long[]{1469598103934665603L};
-   vault.use(store -> {
-    JSONArray entries = store.exportEntries();
-    fingerprintBox[0] = mix(fingerprintBox[0], entries.length());
-    for (int i = 0; i < entries.length(); i++) {
-     JSONObject entry = entries.getJSONObject(i);
-     fingerprintBox[0] = mix(fingerprintBox[0], entry.optLong("revision", 0));
-     fingerprintBox[0] = mix(fingerprintBox[0], entry.optLong("updatedAt", 0));
-     collectSecret(secrets, entry.optString("password", ""));
-     collectSecret(secrets, entry.optString("apiKey", ""));
-     collectSecret(secrets, entry.optString("pin", ""));
-     collectSecret(secrets, entry.optString("cvv", ""));
-     collectArraySecrets(secrets, entry.optJSONArray("recoveryCodes"));
-     collectArraySecrets(secrets, entry.optJSONArray("securityAnswers"));
-    }
-    return null;
-   });
-   List<String> cards = PaymentCards.cardNumbersForOwner(context);
-   fingerprintBox[0] = mix(fingerprintBox[0], cards.size());
-   for (String number : cards) {
-    collectSecret(secrets, number);
-    fingerprintBox[0] = mix(fingerprintBox[0], number.hashCode());
+ private static Compiled loadOrCompile(Context context, PasswordVaultAccess vault, long generation) throws Exception {
+  List<String> secrets = new ArrayList<>();
+  long[] fingerprintBox = new long[]{1469598103934665603L};
+  vault.use(store -> {
+   JSONArray entries = store.exportEntries();
+   fingerprintBox[0] = mix(fingerprintBox[0], entries.length());
+   for (int i = 0; i < entries.length(); i++) {
+    JSONObject entry = entries.getJSONObject(i);
+    fingerprintBox[0] = mix(fingerprintBox[0], entry.optLong("revision", 0));
+    fingerprintBox[0] = mix(fingerprintBox[0], entry.optLong("updatedAt", 0));
+    collectSecret(secrets, entry.optString("password", ""));
+    collectSecret(secrets, entry.optString("apiKey", ""));
+    collectSecret(secrets, entry.optString("pin", ""));
+    collectSecret(secrets, entry.optString("cvv", ""));
+    collectArraySecrets(secrets, entry.optJSONArray("recoveryCodes"));
+    collectArraySecrets(secrets, entry.optJSONArray("securityAnswers"));
    }
-   long fingerprint = fingerprintBox[0];
-   Compiled current = cached;
-   if (current != null && current.generation == generation && current.fingerprint == fingerprint) {
-    return current;
-   }
-   Compiled built = compile(generation, fingerprint, secrets);
-   synchronized (LOCK) {
-    if (generation == GracePasswordsOwner.generation()) {
-     cached = built;
-    }
-   }
-   return built;
-  } catch (Exception unavailable) {
    return null;
+  });
+  List<String> cards = PaymentCards.cardNumbersForOwner(context);
+  fingerprintBox[0] = mix(fingerprintBox[0], cards.size());
+  for (String number : cards) {
+   collectSecret(secrets, number);
+   fingerprintBox[0] = mix(fingerprintBox[0], number.hashCode());
   }
+  long fingerprint = fingerprintBox[0];
+  Compiled current = cached;
+  if (current != null && current.generation == generation && current.fingerprint == fingerprint) {
+   return current;
+  }
+  Compiled built = compile(generation, fingerprint, secrets);
+  synchronized (LOCK) {
+   if (generation == GracePasswordsOwner.generation()) {
+    cached = built;
+   }
+  }
+  return built;
  }
 
  private static void collectArraySecrets(List<String> out, JSONArray items) {
@@ -308,7 +318,7 @@ final class GraceKnownSecretRedactor {
    collectDigitSpans(compiled, text, protectedRanges, spans);
   }
   if (spans.isEmpty()) {
-   return new Result(text, 0);
+   return Result.checked(text, 0);
   }
   spans.sort(Comparator.<int[]>comparingInt(span -> span[0]).thenComparingInt(span -> -(span[1] - span[0])));
   StringBuilder out = new StringBuilder(text.length());
@@ -322,7 +332,7 @@ final class GraceKnownSecretRedactor {
    replacements += 1;
   }
   out.append(text, cursor, text.length());
-  return new Result(out.toString(), replacements);
+  return Result.checked(out.toString(), replacements);
  }
 
  private static List<int[]> findProtectedRanges(String text) {

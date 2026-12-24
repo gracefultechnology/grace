@@ -1,10 +1,13 @@
-// spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"; spec/app/localPii.md, "Toggling local PII redaction loads the model when enabled and unloads it when disabled"; spec/app/localPii.md, "Disabled state never keeps the PII model loaded or scanning, and secret protection stays active"
+// spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"; spec/app/localPii.md, "Toggling local PII redaction loads the model when enabled and unloads it when disabled"; spec/app/localPii.md, "Disabled state never keeps the PII model loaded or scanning, and secret protection stays active"; spec/app/localPii.md, "A turn that could not be checked for her saved passwords is not sent"
 import { embeddedAgentRequestCall, embeddedAgentStatusCall } from "../gen/app__conversation.effect.vibe"
 import {
+  asksVaultAgain,
   Machine as LocalPiiMachine,
+  maySendAfterVaultCheck,
   scansLocally,
   type LocalPiiState,
   type PiiEffect,
+  type VaultCheck,
 } from "../gen/app__localPii.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { sentBy } from "./actors.auth.vibe"
@@ -60,7 +63,7 @@ export service LocalPii {
   readonly state: SubscriptionRef.SubscriptionRef<LocalPiiState>
   get(): LocalPiiState!!
   createSession(): (LocalPiiSession | undefined)!!
-  redactKnownSecrets(text: string): string!!
+  redactKnownSecrets(text: string): (string | undefined)!!
 }
 
 effect function requestAgentPii(agent: EmbeddedAgent, enabled: boolean): boolean!! {
@@ -97,6 +100,21 @@ effect function requestAgentKnownRedaction(agent: EmbeddedAgent, text: string): 
     decoded.value.data !== undefined
     ? decoded.value.data.redacted
     : text
+}
+
+const vaultChecks: Readonly<Record<NonNullable<KnownSecretRedactionResult["outcome"]>, VaultCheck>> = {
+  checked: "VaultChecked",
+  closed: "VaultCannotOpen",
+  unavailable: "VaultCheckFailed",
+}
+
+effect function checkedForSecrets(ask: (text: string) => Promise<KnownSecretRedactionResult>, text: string): (string | undefined)!! {
+  for (let tries = 1; ; tries += 1) {
+    const result = timeout(tryPromise(() => ask(text)), REDACT_KNOWN_TIMEOUT) catch () => undefined
+    const check = result === undefined ? "VaultCheckFailed" : vaultChecks[result.outcome ?? "checked"]
+    if (result !== undefined && maySendAfterVaultCheck(check)) return result.redacted
+    if (!asksVaultAgain(check, tries)) return undefined
+  }
 }
 
 effect function runWarm(agent: EmbeddedAgent | undefined, port: LocalPiiPort | undefined): boolean!! {
@@ -207,24 +225,18 @@ export const localPii = (
     },
     effect redactKnownSecrets(text: string) {
       if (text === "") return text
-      let current = text
-      const redactFromPort = port?.redactKnownSecrets
-      const redactFromVault = vault?.redactKnownSecrets
-      const redactFromPrivateView = privateView?.redactKnownSecrets
-      if (redactFromPort !== undefined) {
-        const result = timeout(tryPromise(() => redactFromPort(current)), REDACT_KNOWN_TIMEOUT) catch () => undefined
-        if (result !== undefined && typeof result.redacted === "string") current = result.redacted
-      }
-      if (redactFromVault !== undefined) {
-        const result = timeout(tryPromise(() => redactFromVault(current)), REDACT_KNOWN_TIMEOUT) catch () => undefined
-        if (result !== undefined && typeof result.redacted === "string") current = result.redacted
-      }
-      if (redactFromPrivateView !== undefined) {
-        const result = timeout(tryPromise(() => redactFromPrivateView({ text: current })), REDACT_KNOWN_TIMEOUT) catch () => undefined
-        if (result !== undefined && typeof result.redacted === "string") current = result.redacted
-      }
-      if (agent !== undefined && redactFromPort === undefined && redactFromVault === undefined && redactFromPrivateView === undefined) {
-        current = try requestAgentKnownRedaction(agent, current)
+      const fromPort = port?.redactKnownSecrets
+      const fromVault = vault?.redactKnownSecrets
+      const fromPrivateView = privateView?.redactKnownSecrets
+      const checks: ((text: string) => Promise<KnownSecretRedactionResult>)[] = [
+        ...(fromPort === undefined ? [] : [(value: string) => fromPort(value)]),
+        ...(fromVault === undefined ? [] : [(value: string) => fromVault(value)]),
+        ...(fromPrivateView === undefined ? [] : [(value: string) => fromPrivateView({ text: value })]),
+      ]
+      if (checks.length === 0) return agent === undefined ? text : try requestAgentKnownRedaction(agent, text)
+      let current: string | undefined = text
+      for (const check of checks) {
+        if (current !== undefined) current = try checkedForSecrets(check, current)
       }
       return current
     },

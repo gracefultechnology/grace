@@ -1273,6 +1273,8 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     const wireMessages: Array<(typeof messagesToSend)[number]> = []
     for (const message of messagesToSend) {
       const knownSafe = Option.isSome(localPii) ? try localPii.value.redactKnownSecrets(message.content) : message.content
+      // spec/app/localPii.md, "A turn that could not be checked for her saved passwords is not sent"
+      if (knownSafe === undefined) return try fail(token, w.assistant.workVersion)
       wireMessages.push({
         ...message,
         content: piiSession === undefined ? knownSafe : piiSession.redact(knownSafe),

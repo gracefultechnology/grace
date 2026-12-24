@@ -198,6 +198,40 @@ pure def lawSecretGuardAlwaysActive(on: bool): bool =
   secretGuardActive(on)
 ```
 
+### A turn that could not be checked for her saved passwords is not sent
+
+Before a turn leaves the tablet, native code removes the passwords, codes and
+card numbers she saved from her words, the screen, the page and the earlier
+exchange. The check answers with what happened, so a failed check never passes
+for a clean one:
+
+- `VaultChecked`: the saved ones, if any, were removed.
+- `VaultCannotOpen`: the vault cannot be opened now, for example because it
+  belongs to another account or its key is lost. Asking again would not help,
+  so Grace goes on with [the detection by phrase](./conversation.md), and
+  Passwords says why the vault is closed.
+- `VaultCheckFailed`: the check did not finish or failed for a passing reason.
+  Grace asks once more. If that fails too, the turn is not sent. Her words stay
+  in the conversation, and Grace asks her to try again.
+
+```quint
+type VaultCheck = VaultChecked | VaultCannotOpen | VaultCheckFailed
+
+pure val vaultCheckTries: int = 2
+
+pure def maySendAfterVaultCheck(check: VaultCheck): bool =
+  check != VaultCheckFailed
+
+pure def asksVaultAgain(check: VaultCheck, tries: int): bool =
+  check == VaultCheckFailed and tries < vaultCheckTries
+
+pure def lawAFailedVaultCheckIsNeverSent(tries: int): bool =
+  not(maySendAfterVaultCheck(VaultCheckFailed)) and (tries >= vaultCheckTries implies not(asksVaultAgain(VaultCheckFailed, tries)))
+
+pure def lawAFinishedVaultCheckIsNotAskedAgain(check: VaultCheck, tries: int): bool =
+  maySendAfterVaultCheck(check) implies not(asksVaultAgain(check, tries))
+```
+
 ### Startup disabled, load, unload and reload cycles are reachable
 
 ```quint
