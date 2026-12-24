@@ -29,6 +29,109 @@ function videoTitle(
   return shows.find((s) => s.id === id)?.title ?? id;
 }
 
+type CareSurface = ReturnType<typeof useCareSurface>;
+
+function VideoList({ videos, clipsMeta, online, run, watch, onClose, ...cover }: Covered & Pick<CareSurface, "online" | "run"> & {
+  videos: CareSurface["snapshot"]["videos"];
+  clipsMeta: Readonly<Record<string, VideoClipInfo>>;
+  watch: (id: string) => void;
+  onClose: () => void;
+}) {
+  return (
+    <AppWindow
+      {...cover}
+      title="Videos"
+      icon={<Film size={26} strokeWidth={2} aria-hidden />}
+      closeLabel="Close Videos"
+      onClose={onClose}
+    >
+      <div className="flex flex-col gap-6 pb-6">
+        <OfflineSurfaceBanner line="Shows need the internet. Saved family clips can still play on this tablet." />
+
+        {!videos.configured ? (
+          <EmptyState title="Videos isn’t set up yet">
+            <PageText tone="secondary">Videos your family sends will appear here.</PageText>
+          </EmptyState>
+        ) : videos.clips.length === 0 && videos.shows.length === 0 ? (
+          <EmptyState title="No videos yet">
+            <PageText tone="secondary">Videos your family sends will appear here.</PageText>
+          </EmptyState>
+        ) : (
+          <>
+            {videos.clips.length > 0 ? (
+              <section aria-label="From family" className="flex flex-col gap-3">
+                <PageHeading level="title">From family</PageHeading>
+                <div className="flex flex-col gap-2.5">
+                  {videos.clips.map((id) => {
+                    const meta = clipsMeta[id];
+                    const watched = videos.watched.includes(id);
+                    return (
+                      <ListRow
+                        key={id}
+                        title={meta?.title ?? id}
+                        subtitle={meta ? `From ${meta.sender}${meta.duration ? ` · ${meta.duration}` : ""}` : "Family clip"}
+                        trailing={
+                          <div className="flex items-center gap-2">
+                            {!watched ? <SignalBadge tone="info" size="sm">New</SignalBadge> : null}
+                            <Button
+                              variant="tinted"
+                              size="pill"
+                              disabled={videos.inCall}
+                              onClick={() => void run((care) => care.playVideo(id))}
+                            >
+                              <Play size={20} aria-hidden />
+                              Watch
+                            </Button>
+                          </div>
+                        }
+                      />
+                    );
+                  })}
+                </div>
+              </section>
+            ) : null}
+
+            {videos.shows.length > 0 ? (
+              <section aria-label="Saved shows" className="flex flex-col gap-3">
+                <PageHeading level="title">Saved shows</PageHeading>
+                <div className="flex flex-col gap-2.5">
+                  {videos.shows.map((show) => (
+                    <ListRow
+                      key={show.id}
+                      title={show.title}
+                      subtitle={`Added by ${show.addedBy}`}
+                      trailing={
+                        <Button
+                          variant="tinted"
+                          size="pill"
+                          disabled={!online || videos.inCall}
+                          onClick={() => watch(show.id)}
+                        >
+                          <Play size={20} aria-hidden />
+                          Watch
+                        </Button>
+                      }
+                    />
+                  ))}
+                </div>
+              </section>
+            ) : null}
+
+            <Panel>
+              <SettingsSwitchRow
+                title="Captions"
+                subtitle="Show spoken words on screen while videos play."
+                checked={videos.captions}
+                onCheckedChange={(checked) => void run((care) => care.setVideoCaptions(checked))}
+              />
+            </Panel>
+          </>
+        )}
+      </div>
+    </AppWindow>
+  );
+}
+
 export function Videos({ onClose, ...cover }: Covered & { onClose: () => void }) {
   const { snapshot, run, send, online } = useCareSurface();
   const fileSnapshot = useFileLibrarySnapshot();
@@ -206,97 +309,5 @@ export function Videos({ onClose, ...cover }: Covered & { onClose: () => void })
     );
   }
 
-  return (
-    <AppWindow
-      {...cover}
-      title="Videos"
-      icon={<Film size={26} strokeWidth={2} aria-hidden />}
-      closeLabel="Close Videos"
-      onClose={onClose}
-    >
-      <div className="flex flex-col gap-6 pb-6">
-        <OfflineSurfaceBanner line="Shows need the internet. Saved family clips can still play on this tablet." />
-
-        {!videos.configured ? (
-          <EmptyState title="Videos isn’t set up yet">
-            <PageText tone="secondary">Videos your family sends will appear here.</PageText>
-          </EmptyState>
-        ) : videos.clips.length === 0 && videos.shows.length === 0 ? (
-          <EmptyState title="No videos yet">
-            <PageText tone="secondary">Videos your family sends will appear here.</PageText>
-          </EmptyState>
-        ) : (
-          <>
-            {videos.clips.length > 0 ? (
-              <section aria-label="From family" className="flex flex-col gap-3">
-                <PageHeading level="title">From family</PageHeading>
-                <div className="flex flex-col gap-2.5">
-                  {videos.clips.map((id) => {
-                    const meta = clipsMeta[id];
-                    const watched = videos.watched.includes(id);
-                    return (
-                      <ListRow
-                        key={id}
-                        title={meta?.title ?? id}
-                        subtitle={meta ? `From ${meta.sender}${meta.duration ? ` · ${meta.duration}` : ""}` : "Family clip"}
-                        trailing={
-                          <div className="flex items-center gap-2">
-                            {!watched ? <SignalBadge tone="info" size="sm">New</SignalBadge> : null}
-                            <Button
-                              variant="tinted"
-                              size="pill"
-                              disabled={videos.inCall}
-                              onClick={() => void run((care) => care.playVideo(id))}
-                            >
-                              <Play size={20} aria-hidden />
-                              Watch
-                            </Button>
-                          </div>
-                        }
-                      />
-                    );
-                  })}
-                </div>
-              </section>
-            ) : null}
-
-            {videos.shows.length > 0 ? (
-              <section aria-label="Saved shows" className="flex flex-col gap-3">
-                <PageHeading level="title">Saved shows</PageHeading>
-                <div className="flex flex-col gap-2.5">
-                  {videos.shows.map((show) => (
-                    <ListRow
-                      key={show.id}
-                      title={show.title}
-                      subtitle={`Added by ${show.addedBy}`}
-                      trailing={
-                        <Button
-                          variant="tinted"
-                          size="pill"
-                          disabled={!online || videos.inCall}
-                          onClick={() => watch(show.id)}
-                        >
-                          <Play size={20} aria-hidden />
-                          Watch
-                        </Button>
-                      }
-                    />
-                  ))}
-                </div>
-              </section>
-            ) : null}
-
-            <Panel>
-              <SettingsSwitchRow
-                title="Captions"
-                subtitle="Show spoken words on screen while videos play."
-                checked={videos.captions}
-                onCheckedChange={(checked) => void run((care) => care.setVideoCaptions(checked))}
-              />
-            </Panel>
-          </>
-        )}
-      </div>
-    </AppWindow>
-  );
+  return <VideoList {...cover} videos={videos} clipsMeta={clipsMeta} online={online} run={run} watch={watch} onClose={onClose} />;
 }
