@@ -582,7 +582,7 @@ pure def stepLivePhasesOnlyFromTheService(before: Rides, via: str, after: Rides)
 
 ### The tablet follows the household's record of her rides, and never takes back a request still waiting for its answer
 
-The tablet looks at the household's record again and again and shows what it says. It keeps three things until the record catches up: a ride that was asked for and not yet answered, so it cannot be booked twice; a car she has said she is coming out to; and the flag on a ride whose appointment moved, until the ride has a new time.
+The tablet looks at the household's record again and again and shows what it says. It keeps three things until the record catches up: a ride that was asked for and not yet answered, so it cannot be booked twice; a car she has said she is coming out to; and the flag on a ride whose appointment moved, until the ride has a new time. Rides are matched by their ids, which no two rides share.
 
 ```quint
 pure def awaitsAnswer(r: Ride): bool = r.phase == Requested and r.vendorRef == ""
@@ -601,6 +601,7 @@ pure def ridesAfterLook(mine: Rides, record: Rides): List[Ride] =
     .concat(mine.rides.select(r => awaitsAnswer(r) and not(hasRide(record, r.id))))
 
 pure def lawALookAtTheSameRecordChangesNothing(rs: Rides): bool =
+  rs.rides.every(r => rs.rides.every(o => o.id == r.id implies o == r)) implies
   ridesAfterLook(rs, rs).listMap(r => r.phase) == rs.rides.listMap(r => r.phase)
 
 pure def lawAnUnansweredRequestIsNeverTakenBack(rs: Rides): bool =
