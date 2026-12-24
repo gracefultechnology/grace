@@ -453,7 +453,7 @@ it(`Write to an address I tapped on a website (spec/app/websiteRequests.md, "Ano
 it(`Websites follow my text size (spec/app/browser.md, "Manual page changes and zoom invalidate observations without restyling the website")`, async () => {
   const seen: (number | "page")[] = [];
   let refuses = false;
-  const device = androidPagePluginAtItsBoundary({ createSurface: () => { seen.push("page"); return Promise.resolve({}); } });
+  const device = androidPagePluginAtItsBoundary({ createSurface: () => { seen.push("page"); return Promise.resolve(); } });
   const display = {
     getDevice: () => Promise.resolve({ lockTaskActive: false }), setBrightness: () => Promise.resolve(), setVolume: () => Promise.resolve(),
     setWebsiteTextZoom: ({ percent }: { percent: number }) => {
