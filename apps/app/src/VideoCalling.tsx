@@ -1,5 +1,5 @@
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Someone asks to join"; spec/shared/calling.md, "Story: Get help from Grace Help"
-import { personOf } from "@repo/shared";
+import { othersOnCall, personOf } from "@repo/shared";
 import { Alert, AppWindow, Avatar, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, ListRow, PageHeading, PageText, Panel, SettingsSwitchRow, SignalBadge } from "@repo/ui";
 import { Mic, MicOff, MonitorUp, PhoneOff, UserPlus, Video, VideoOff } from "lucide-react";
 import { useCallback, useState } from "react";
@@ -112,7 +112,7 @@ function LiveCallStage({
   const sharing = isRemoteStopPillVisible(remote.sharePhase);
   const shareViewers = remote.joined.filter((id) => id !== "senior" && (remote.seeScreen.includes(id) || id === "graceHelp"));
   const graceHelpInCall = remote.joined.includes("graceHelp");
-  const remoteIds = remote.joined.filter((id) => id !== "senior").slice(0, 3);
+  const remoteIds = othersOnCall(remote).slice(0, 3);
   const extraTileIds = liveCall.tiles
     .map((tile) => tile.identity)
     .filter((identity) => !remoteIds.includes(identity))

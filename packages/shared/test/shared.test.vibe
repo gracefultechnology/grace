@@ -818,6 +818,7 @@ describe("CallingService video calls with screen help", () => {
           assert.strictEqual(killed.state.phase, "Live")
           assert.strictEqual(killed.state.lastKillTeardownMs, 42)
           assert.strictEqual(susanLeft.state.phase, "Live")
+          assert.deepStrictEqual([shared.callingGlance(susanLeft.state, ""), shared.othersOnCall(susanLeft.state)], [{ tag: "OnCallWith" }, ["lily"]])
           assert.strictEqual(ended.state.phase, "Ended")
           assert.strictEqual(ended.state.endReason, "HungUp")
           assert.strictEqual(Exit.isFailure(malformed), true)

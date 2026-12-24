@@ -940,6 +940,19 @@ lemma WithoutPersonKeptInv(who: string, reason: EndReason, c: Call, joinedNow: s
   assert alwaysGraceHelpTapsOnlyAfterHerYes(after);
 }
 
+lemma lawSomeoneWhoLeftIsNotNamed_ensures(c: Call, who: string)
+  ensures lawSomeoneWhoLeftIsNotNamed(c, who)
+{
+  var joinedNow := ProofLib.Filter((set_x: string) => !((set_x in [who])), c.joined);
+  if (who == seniorId || !(exists p :: p in joinedNow && p != seniorId)) {
+    WithoutPersonEnds(who, EndReason.HungUp, c, joinedNow);
+  } else {
+    WithoutPersonKeeps(who, EndReason.HungUp, c, joinedNow);
+    ProofLib.FilterMember((set_x: string) => !((set_x in [who])), c.joined, who);
+    ProofLib.FilterMember((set_x: string) => !((set_x in [seniorId])), joinedNow, who);
+  }
+}
+
 lemma leaveCall_ensures(c: Call, who: string, by_: CallDevice)
   ensures (inv(c) ==> canLeaveCall(c, who, by_) ==> alwaysOnlyCircleMembersCanRingOrJoin(leaveCall(c, who, by_)))
   ensures (inv(c) ==> canLeaveCall(c, who, by_) ==> alwaysNoDedicatedAgentPhoneNumber(leaveCall(c, who, by_)))

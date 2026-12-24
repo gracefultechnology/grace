@@ -1,6 +1,6 @@
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: See video calling on Home"; spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "Story: See the radio on Home"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/videos.md, "Story: See videos on Home"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
 import { rideGlance } from "@repo/concierge";
-import { personOf } from "@repo/shared";
+import { othersOnCall, personOf } from "@repo/shared";
 import type { HomeMusicCardProps, HomeServiceCardProps } from "@repo/ui";
 import { rideLineIsLive } from "../gen/app__shell.ts";
 import { musicGlance } from "../gen/app__music.ts";
@@ -17,7 +17,7 @@ export function greetingNameOf(snapshot: CarePlatformSnapshot): string | undefin
 
 export function activeCallNameOf(snapshot: CarePlatformSnapshot): string {
   const { remote, circle } = snapshot;
-  const others = remote.joined.filter((id) => id !== "senior");
+  const others = othersOnCall(remote);
   const named = others.length > 0 ? others : [remote.withWhom].filter((id) => id !== "");
   return named.map((id) => {
     if (id === "graceHelp") return "Grace Help";
