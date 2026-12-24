@@ -243,6 +243,24 @@ it("CallFacesStage renders up to 4 remote video tiles, self-view from onLocalVid
   const seniorVideo = document.querySelector<HTMLVideoElement>('video[aria-label="Margaret\'s video"]');
   expect(seniorVideo?.srcObject).toBe(senior.stream);
 
+  await act(() => {
+    session.options.onRemoteParticipantTrackRemoved?.("extra-person", "tr-extra", "camera");
+    session.options.onRemoteParticipantTrack?.({
+      participantIdentity: "senior",
+      trackSid: "tr-senior-mic",
+      kind: "audio",
+      source: "microphone",
+      track: senior.track,
+      stream: senior.stream,
+    });
+    session.options.onRemoteParticipantTrackRemoved?.("senior", "tr-senior", "camera");
+    return Promise.resolve();
+  });
+  const seniorPhoto = page.getByRole("img", { name: "Margaret's camera is off" });
+  await expect.element(seniorPhoto).toBeVisible();
+  await expect.element(seniorPhoto).toHaveTextContent("M");
+  expect(document.querySelector('[data-call-tile="senior"] video')).toBeNull();
+
   await page.getByRole("button", { name: "Mute" }).click();
   expect(session.mediaCalls.at(-1)).toEqual({ microphone: false, camera: true });
 

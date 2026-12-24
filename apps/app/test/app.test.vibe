@@ -1826,13 +1826,18 @@ it.live('Account-bound enclave transport isolates account switch, sign-out, cred
     const afterStranger = try Stream.runHead(
       Stream.filter(care.changes, (s) => s.householdReach.caller === "acct-stranger" && s.householdReach.status === "HouseholdDenied"),
     )
+    const refusedInvite = try care.inviteCircleMember("lily", "Lily", "FamilyMember")
     const strangerRequests = recorded.slice(beforeStranger).filter((r) => r.accountId === "acct-stranger")
     try Effect.try(() => assert.deepStrictEqual({
       denied: Option.isSome(afterStranger),
       strangerPaths: strangerRequests.map((r) => r.path),
+      invited: refusedInvite.circle.knownIds.includes("lily"),
+      message: refusedInvite.lastNotice,
     }, {
       denied: true,
       strangerPaths: ["/api/product/enclave/health"],
+      invited: false,
+      message: "Couldn’t invite that person. Please try again.",
     }))
   }
 

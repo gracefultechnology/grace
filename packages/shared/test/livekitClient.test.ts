@@ -307,6 +307,7 @@ describe("LiveKit WebRTC signaling client", () => {
     const screenShareCalls: boolean[] = []
     const micCalls: boolean[] = []
     const camCalls: boolean[] = []
+    let localCamTrack = { id: "local-cam", kind: "video" } as MediaStreamTrack
 
     class FakeMediaStream {
       readonly tracks: MediaStreamTrack[]
@@ -327,7 +328,7 @@ describe("LiveKit WebRTC signaling client", () => {
         },
         setCameraEnabled: (on: boolean) => {
           camCalls.push(on)
-          return Promise.resolve()
+          return Promise.resolve({ source: "camera", track: { mediaStreamTrack: localCamTrack } })
         },
         setScreenShareEnabled: (on: boolean) => {
           screenShareCalls.push(on)
@@ -357,6 +358,8 @@ describe("LiveKit WebRTC signaling client", () => {
       RoomEvent: {
         TrackSubscribed: "trackSubscribed",
         TrackUnsubscribed: "trackUnsubscribed",
+        TrackMuted: "trackMuted",
+        TrackUnmuted: "trackUnmuted",
         LocalTrackPublished: "localTrackPublished",
         LocalTrackUnpublished: "localTrackUnpublished",
         DataReceived: "dataReceived",
@@ -380,7 +383,7 @@ describe("LiveKit WebRTC signaling client", () => {
       const remoteEntries: LiveKitRemoteParticipantTrack[] = []
       const removedEntries: { id: string; sid: string; source: string }[] = []
       const screenShareEvents: { hasTrack: boolean; owner: string | undefined }[] = []
-      const localVideoEvents: boolean[] = []
+      const localVideoEvents: (string | null)[] = []
       const controlEvents: { text: string; owner: string | undefined }[] = []
 
       const session = connectLiveKitRoom({
@@ -393,7 +396,7 @@ describe("LiveKit WebRTC signaling client", () => {
         microphoneEnabled: true,
         cameraEnabled: true,
         onStateChange: (s) => states.push(s),
-        onLocalVideoTrack: (track) => localVideoEvents.push(track !== null),
+        onLocalVideoTrack: (track) => localVideoEvents.push(track?.id ?? null),
         onRemoteParticipantTrack: (entry) => remoteEntries.push(entry),
         onRemoteParticipantTrackRemoved: (id, sid, source) => removedEntries.push({ id, sid, source }),
         onRemoteScreenShareTrack: (track, _stream, owner) =>
@@ -409,9 +412,8 @@ describe("LiveKit WebRTC signaling client", () => {
       expect(micCalls).toContain(true)
       expect(camCalls).toContain(true)
 
-      const localCamTrack = { id: "local-cam", kind: "video" } as MediaStreamTrack
       handlers.get("localTrackPublished")?.({ source: "camera", track: { mediaStreamTrack: localCamTrack } })
-      expect(localVideoEvents).toEqual([true])
+      expect(localVideoEvents).toEqual(["local-cam"])
 
       const susanCam = { id: "susan-cam", kind: "video" } as MediaStreamTrack
       const davidCam = { id: "david-cam", kind: "video" } as MediaStreamTrack
@@ -487,8 +489,36 @@ describe("LiveKit WebRTC signaling client", () => {
       ])
       expect(removedEntries).toEqual([{ id: "susan", sid: "TR_SCREEN", source: "screen_share" }])
 
+      remoteEntries.length = 0
+      removedEntries.length = 0
+      const susanCamera = { source: "camera", trackSid: "TR_1", track: { kind: "video", mediaStreamTrack: susanCam } }
+      handlers.get("trackMuted")?.({ ...susanCamera, isMuted: true }, { identity: "susan" })
+      handlers.get("trackMuted")?.({ source: "microphone", trackSid: "TR_MIC", isMuted: true }, { identity: "susan" })
+      expect(removedEntries).toEqual([{ id: "susan", sid: "TR_1", source: "camera" }])
+      expect(session.getRemoteTracks().map((e) => e.participantIdentity)).toEqual(["david", "lily"])
+      handlers.get("trackUnmuted")?.({ ...susanCamera, isMuted: false }, { identity: "susan" })
+      expect(remoteEntries.map((e) => `${e.participantIdentity}:${e.track.id}`)).toEqual(["susan:susan-cam"])
+
+      const davidCamera = { source: "camera", trackSid: "TR_2", track: { kind: "video", mediaStreamTrack: davidCam } }
+      handlers.get("trackUnsubscribed")?.(davidCamera.track, davidCamera, { identity: "david" })
+      handlers.get("trackSubscribed")?.(davidCamera.track, { ...davidCamera, isMuted: true }, { identity: "david" })
+      expect(remoteEntries).toHaveLength(1)
+      handlers.get("trackUnmuted")?.({ ...davidCamera, isMuted: false }, { identity: "david" })
+      expect(remoteEntries.map((e) => `${e.participantIdentity}:${e.track.id}`)).toEqual(["susan:susan-cam", "david:david-cam"])
+
+      session.setMediaEnabled?.(true, false)
+      await vi.waitFor(() => expect(localVideoEvents).toEqual(["local-cam", null]))
+      localCamTrack = { id: "local-cam-again", kind: "video" } as MediaStreamTrack
+      session.setMediaEnabled?.(true, true)
+      await vi.waitFor(() => expect(localVideoEvents).toEqual(["local-cam", null, "local-cam-again"]))
+      handlers.get("trackUnmuted")?.(
+        { source: "camera", trackSid: "TR_ME", isMuted: false, track: { kind: "video", mediaStreamTrack: localCamTrack } },
+        { identity: "margaret", isLocal: true },
+      )
+      expect(remoteEntries).toHaveLength(2)
+
       handlers.get("localTrackUnpublished")?.({ source: "camera" })
-      expect(localVideoEvents).toEqual([true, false])
+      expect(localVideoEvents).toEqual(["local-cam", null, "local-cam-again", null])
 
       session.disconnect()
       expect(session.state()).toBe("disconnected")
