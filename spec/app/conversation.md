@@ -899,9 +899,9 @@ quiet, or when Grace is opened without it: the notice on the screen says so.
 The message shows when the connection stops something: she sends, taps the
 microphone, or a drop cuts off Grace's answer or what she was saying. Send
 without a connection puts her words in the chat as a message marked "Waiting
-to send", which she can remove. A call for help, a problem at home or a message
-that holds a secret never waits: the tablet answers it at once, as it does
-online. Words she was saying when it dropped join the
+to send", which she can remove. While Grace is ready, a call for help, a problem
+at home or a message that holds a secret never waits: the tablet answers it at
+once, as it does online. Words she was saying when it dropped join the
 draft, after any words already there, and are never sent without her.
 
 ```quint
