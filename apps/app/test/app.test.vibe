@@ -1492,13 +1492,15 @@ it.live('Hiring or cancelling a service counts only once the household has it: a
 
 it.live('Two service requests in a row are both shown as Grace asking around, because the tablet shows the household’s own record of a request it accepted (spec/concierge/homeServices.md, "Story: Find and hire help")', () => effect {
   let state: { readonly jobs: readonly unknown[]; readonly asks: readonly unknown[] } = householdServices
+  let unreadable = false
   let looks = 0
   const server = try tryPromise(() => startLoopbackEnclave((entry) => {
     if (entry.url !== "/api/product/enclave/concierge/home-services") return undefined
     if (entry.method === "GET") {
       looks += 1
-      return { payload: { householdId: 1, vertical: "home-services", state } }
+      return { payload: { householdId: 1, vertical: "home-services", state: unreadable ? { searches: [], jobs: [] } : state } }
     }
+    if (unreadable) return { payload: { ok: true, householdId: 1, candidates: [], searchedPlaces: false } }
     const plumber = entry.body.includes("Plumber")
     const jobId = plumber ? "job-plumber-1" : "job-electrician-1"
     const proId = plumber ? "Mike's Plumbing" : "Bright Electric"
@@ -1521,10 +1523,13 @@ it.live('Two service requests in a row are both shown as Grace asking around, be
       const shown = ({ services, lastNotice }: CarePlatformSnapshot) => ({ jobs: services.jobs.map((j) => [j.id, j.phase]), calling: services.asks.map((a) => a.proId), notice: lastNotice })
       const first = shown(try care.askForHomeService({ jobId: "job-electrician-1", category: "Electrician", summary: "Hall light flickers" }))
       const second = shown(try care.askForHomeService({ jobId: "job-plumber-1", category: "Plumber", summary: "Kitchen tap drips" }))
-      try Effect.try(() => assert.deepStrictEqual({ first, second, looked: looks - looksBefore, dialled: server.requests.filter((r) => r.url === "/api/product/enclave/concierge/voice").length }, {
+      unreadable = true
+      const unread = shown(try care.askForHomeService({ jobId: "job-handyman-1", category: "Handyman", summary: "Loose stair rail" }))
+      try Effect.try(() => assert.deepStrictEqual({ first, second, unread, looked: looks - looksBefore, dialled: server.requests.filter((r) => r.url === "/api/product/enclave/concierge/voice").length }, {
         first: { jobs: [["job-electrician-1", "Asking"]], calling: ["Bright Electric"], notice: null },
         second: { jobs: [["job-electrician-1", "Asking"], ["job-plumber-1", "Asking"]], calling: ["Bright Electric", "Mike's Plumbing"], notice: null },
-        looked: 1,
+        unread: { jobs: [["job-electrician-1", "Asking"], ["job-plumber-1", "Asking"], ["job-handyman-1", "Asking"]], calling: ["Bright Electric", "Mike's Plumbing"], notice: null },
+        looked: 2,
         dialled: 0,
       }))
     }
@@ -1534,7 +1539,8 @@ it.live('Two service requests in a row are both shown as Grace asking around, be
 it.live('A family member who joins, changes what they may see, or is removed elsewhere shows on the tablet by itself, and an older look never undoes what she just did (spec/shared/careCircle.md, "Story: Invite and verify members of the senior\'s care circle"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently")', () => effect {
   const susan = { memberId: "primary", role: "PrimaryCaregiver", status: "ActiveMember", person: { name: "Susan", hasCompanion: true, canViewScreen: true, canControlScreen: true } }
   const david = { memberId: "david", role: "FamilyMember", status: "ActiveMember", person: { name: "David", hasCompanion: true, canViewScreen: true, canControlScreen: false } }
-  let members = [susan]
+  const claire = { memberId: "claire", role: "CareHelper", status: "InvitedMember", person: { name: "Claire", hasCompanion: false, canViewScreen: false, canControlScreen: false } }
+  let members = [susan, claire]
   let holdLook = false
   const lookAsked = try Deferred.make<void>()
   const lookAnswered = try Deferred.make<void>()
@@ -1561,8 +1567,10 @@ it.live('A family member who joins, changes what they may see, or is removed els
         return seen(Option.getOrThrow(reachedAt))
       }
       const alone = try until((s) => s.remote.callable.includes("primary"))
-      members = [susan, david]
+      const invited = (try care.snapshot()).circle
+      members = [susan, david, { ...claire, status: "ActiveMember" }]
       const joined = try until((s) => s.remote.callable.includes("david"))
+      const accepted = (try care.snapshot()).circle.statuses.claire
       holdLook = true
       try Deferred.await(lookAsked)
       const viewOff = seen(try care.setCircleScreenView("david", false))
@@ -1575,7 +1583,8 @@ it.live('A family member who joins, changes what they may see, or is removed els
       }
       members = [susan, { ...david, status: "RevokedMember" }]
       const removed = try until((s) => s.circle.statuses.david === "RevokedMember")
-      try Effect.try(() => assert.deepStrictEqual({ alone, joined, viewOff, views: [...views], removed }, {
+      try Effect.try(() => assert.deepStrictEqual({ claire: [invited.people.claire?.name, invited.statuses.claire, accepted], alone, joined, viewOff, views: [...views], removed }, {
+        claire: ["Claire", "InvitedMember", "ActiveMember"],
         alone: { status: undefined, sees: undefined, callable: false, maySee: false },
         joined: { status: "ActiveMember", sees: true, callable: true, maySee: true },
         viewOff: { status: "ActiveMember", sees: false, callable: true, maySee: false },
@@ -1712,12 +1721,13 @@ it.live('Account-bound enclave transport isolates account switch, sign-out, cred
   const recorded: TabletEnclaveRequest[] = []
   const circleARequested = try Deferred.make<void>()
   const circleAGate = try Deferred.make<void>()
+  let refusing = false
 
   const bridge: AccountBridge = {
     ...signedOutTablet,
     enclaveRequest: async (req) => {
       recorded.push(req)
-      if (req.accountId === "acct-stranger") {
+      if (refusing || req.accountId === "acct-stranger") {
         return { status: 403, body: JSON.stringify({ error: "care_circle_membership_required" }) }
       }
       if (req.path === "/api/product/enclave/health") {
@@ -1755,13 +1765,14 @@ it.live('Account-bound enclave transport isolates account switch, sign-out, cred
     },
   }
 
-  const stack = Layer.provideMerge(
-    carePlatform(undefined, { pollIntervalMs: 0 }),
+  const stackEvery = (pollIntervalMs: number) => Layer.provideMerge(
+    carePlatform(undefined, { pollIntervalMs }),
     Layer.provideMerge(
       householdEnclave({ native: true, origin: "https://enclave.grace.test", account: bridge }),
       Layer.mergeAll(setupMachine(), workspacesMachine()),
     ),
   )
+  const stack = stackEvery(0)
 
   const linkUnknown = { tag: "GoogleLinkUnknown" } as const
   const acctA = tabletAccount(
@@ -1850,5 +1861,38 @@ it.live('Account-bound enclave transport isolates account switch, sign-out, cred
       Stream.filter(care.changes, (s) => s.householdReach.status === "HouseholdConnected" && s.circle.knownIds.includes("david-b")),
     )
     try Effect.try(() => assert.strictEqual(Option.isSome(restarted), true))
+  }
+
+  provide Layer.provideMerge(stackEvery(5000), TestClock.layer()) {
+    const setup = try SetupMachine
+    const care = try CarePlatform
+    try setup.send({ type: "reportGraceAccount", report: acctB, link: linkUnknown })
+    const reaches = effect (status: "HouseholdConnected" | "HouseholdDenied") => {
+      for (let round = 0; round < 200 && (try care.snapshot()).householdReach.status !== status; round++) {
+        try TestClock.adjust("1 second")
+        try TestClock.withLive(sleep("20 millis"))
+      }
+      return (try care.snapshot()).householdReach.status
+    }
+    const connected = try reaches("HouseholdConnected")
+    refusing = true
+    const refused = try reaches("HouseholdDenied")
+    const beforeInvite = recorded.length
+    const refusedInvite = try care.inviteCircleMember("lily", "Lily", "FamilyMember")
+    try TestClock.adjust("30 seconds")
+    try TestClock.withLive(sleep("50 millis"))
+    try Effect.try(() => assert.deepStrictEqual({
+      connected,
+      refused,
+      paths: recorded.slice(beforeInvite).map((r) => r.path).filter((path) => path !== "/api/product/enclave/health"),
+      invited: refusedInvite.circle.knownIds.includes("lily"),
+      message: refusedInvite.lastNotice,
+    }, {
+      connected: "HouseholdConnected",
+      refused: "HouseholdDenied",
+      paths: [],
+      invited: false,
+      message: "Couldn’t invite that person. Please try again.",
+    }))
   }
 })

@@ -12,6 +12,7 @@ import {
 } from "vibestack/emulate";
 import { SEED_PHASE2 } from "./seed-data.ts";
 import {
+  askedHomeJob,
   appendAudit,
   handleAuditChainRoute,
   handleCareCallingRoutes,
@@ -28,6 +29,7 @@ import {
   initialCompanionSync,
   initialConciergeVerticals,
   initialConciergeVoice,
+  initialHomeServices,
   replyInviteLookup,
   type EnclaveAuditEntry,
   type EnclaveCompanionAreaRecord,
@@ -323,18 +325,12 @@ function createSeededPhase2Household(): EnclaveHouseholdState {
       rollingAvgCents: SEED_PHASE2.billPay.plaidRollingAveragesCents[SEED_PHASE2.householdId] ?? 14250,
     },
     "home-services": {
+      ...initialHomeServices(),
+      setUp: true,
       homeAddress: SEED_PHASE2.homeServices.homeAddress,
       serviceCapCents: SEED_PHASE2.homeServices.serviceCapCents,
       trustedPros: [SEED_PHASE2.homeServices.trustedProId],
-      searches: [],
-      jobs: [
-        {
-          jobId: SEED_PHASE2.homeServices.jobId,
-          category: SEED_PHASE2.homeServices.category,
-          summary: SEED_PHASE2.homeServices.summary,
-          status: "open",
-        },
-      ],
+      jobs: [askedHomeJob(SEED_PHASE2.homeServices.jobId, SEED_PHASE2.homeServices.category, SEED_PHASE2.homeServices.summary)],
     },
     "human-desk": { tickets: [], verified: false },
   };

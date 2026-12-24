@@ -147,7 +147,7 @@ function LiveCallStage({
         <div className="relative overflow-hidden rounded-row bg-card p-4 shadow-tile">
           <div className={displayParticipants.length > 1 ? "grid grid-cols-1 gap-3 sm:grid-cols-2" : "grid grid-cols-1 gap-3"}>
             {displayParticipants.map((id, index) => {
-              const tile = liveCall.tiles.find((entry) => entry.identity === id) ?? (index === 0 ? liveCall.tiles[0] : undefined);
+              const tile = liveCall.tiles.find((entry) => entry.identity === id);
               return (
                 <RemoteParticipantTile
                   key={id}

@@ -1,5 +1,6 @@
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Set up stores and the spending limit"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Story: Check delivery status"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Story: Margaret sets up Services"; spec/concierge/homeServices.md, "Story: Visit day"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
 import { groceryInitial, homeServicesInitial, medicationsInitial, type Services } from "@repo/concierge";
+import type { LiveKitClientOptions } from "@repo/shared";
 import { HomeScreen } from "@repo/ui";
 import { Effect, ManagedRuntime } from "effect";
 import { act } from "react";
@@ -10,6 +11,7 @@ import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
 import { Agent } from "../src/agent.vibe";
 import { application } from "../src/app.vibe";
+import { createLiveCall } from "../src/care/liveCall.ts";
 import type { TabletReminder } from "../src/care/reminders.ts";
 import { CarePlatform } from "../src/carePlatform.vibe";
 import { FileLibrary } from "../src/fileLibrary.vibe";
@@ -87,7 +89,22 @@ it("Every missed call from the same person shows its own notice, and offline Hom
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
 it("Video calling uses real media elements without Answer preview, sends Bearer auth to enclave, and updates People who help", async () => {
   const enclave = fakeEnclave();
-  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true }) });
+  let showTrack: LiveKitClientOptions["onRemoteParticipantTrack"];
+  const liveCall = createLiveCall((options) => {
+    showTrack = options.onRemoteParticipantTrack;
+    return {
+      url: options.connection.url,
+      wsUrl: options.connection.url,
+      roomName: options.connection.roomName,
+      state: () => "connected",
+      attachElements: () => undefined,
+      setScreenShareEnabled: () => Promise.resolve(),
+      publishControlData: () => Promise.resolve(true),
+      getRemoteTracks: () => [],
+      disconnect: () => undefined,
+    };
+  });
+  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true, liveCall }) });
 
   await openHomeApp(2, /^Video calling\b/, "Video calling");
 
@@ -113,6 +130,22 @@ it("Video calling uses real media elements without Answer preview, sends Bearer 
   await expect.element(callTile).toBeVisible();
   await act(() => userEvent.click(callTile));
   await expect.element(page.getByRole("button", { name: "End call" })).toBeVisible();
+
+  await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) =>
+    Effect.andThen(care.inviteToCall("david"), care.observeSfuJoined("david")),
+  )));
+  const track = document.createElement("canvas").captureStream().getVideoTracks()[0];
+  if (track === undefined) throw new Error("The test camera has no picture");
+  const davidsCamera = new MediaStream([track]);
+  await act(async () => {
+    showTrack?.({ participantIdentity: "david", trackSid: "david-camera", kind: "video", source: "camera", track, stream: davidsCamera });
+    await expect.poll(() => document.querySelector<HTMLVideoElement>('video[aria-label="Video from David"]')?.srcObject).toBe(davidsCamera);
+  });
+  expect(document.querySelector<HTMLVideoElement>('video[aria-label="Video from Susan"]')?.srcObject).toBeNull();
+  const susansTile = page.elementLocator(document.querySelector('[data-participant-tile="primary"]') ?? document.body);
+  await expect.element(susansTile.getByText("Susan").first()).toBeVisible();
+  expect(susansTile.getByText("Susan").elements()).toHaveLength(2);
+
   await act(() => userEvent.click(page.getByRole("button", { name: "End call" })));
 
   await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.receiveIncomingCall("primary"))));
