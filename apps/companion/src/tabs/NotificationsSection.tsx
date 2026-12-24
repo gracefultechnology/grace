@@ -54,7 +54,7 @@ export function NotificationsSection() {
               loading={busy}
               disabled={busy}
               className="min-h-11 rounded-full"
-              data-story='spec/companion/index.md, "Story: Join Margaret&apos;s circle"'
+              data-story={'spec/companion/index.md, "Story: Join Margaret\'s circle"'}
               onClick={() => void run((shell) => shell.turnOnNotifications())}
             >
               Turn on notifications

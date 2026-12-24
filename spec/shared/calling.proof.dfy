@@ -941,7 +941,7 @@ lemma WithoutPersonKeptInv(who: string, reason: EndReason, c: Call, joinedNow: s
 }
 
 lemma lawSomeoneWhoLeftIsNotNamed_ensures(c: Call, who: string)
-  ensures lawSomeoneWhoLeftIsNotNamed(c, who)
+  ensures (lawSomeoneWhoLeftIsNotNamed(c, who) == true)
 {
   var joinedNow := ProofLib.Filter((set_x: string) => !((set_x in [who])), c.joined);
   if (who == seniorId || !(exists p :: p in joinedNow && p != seniorId)) {
