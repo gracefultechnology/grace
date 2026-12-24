@@ -520,7 +520,7 @@ it("Home handles hazards, co-sign, bills, and missed reminders", async () => {
 async function mountAsMargaret(videoCallingEnabled = false, enclaveLayer = acceptingEnclave) {
   const runtime = await mountCompanion({
     bridge: permissiveNativeBridge(),
-    session: connectedAs("PrimaryCaregiver"),
+    session: connectedAs("PrimaryCaregiver", videoCallingEnabled ? "susan" : undefined),
     enclaveLayer,
     videoCallingEnabled,
   });

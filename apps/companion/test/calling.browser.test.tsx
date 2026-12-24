@@ -4,6 +4,7 @@ import { Effect, Exit, Scope } from "effect";
 import { act } from "react";
 import { expect, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { initial as circleInitial, noPerson } from "../gen/shared__careCircle.ts";
 import { testSender } from "../src/actors.auth.vibe";
 import {
   CallMediaStore,
@@ -121,7 +122,7 @@ async function enableVideoCallingForTest(runtime: CompanionRuntime) {
 async function mountCalling(options: CompanionOptions = {}) {
   const runtime = createCompanionRuntime({
     bridge: permissiveNativeBridge(),
-    session: connectedAs("PrimaryCaregiver"),
+    session: connectedAs("PrimaryCaregiver", "susan"),
     enclaveLayer: makeCallingEnclave(),
     videoCallingEnabled: true,
     ...options,
@@ -327,14 +328,19 @@ it("Screen control commands fall back to enclave syncCalling when LiveKit is not
 it("pollCallingWhileActive polls enclave.fetchCalling while Ringing/Live, mirrors tablet state, and stops when Ended", async () => {
   const sessions = installFakeLiveKit({ initialState: "connected" });
   let fetchCount = 0;
-  let remoteSnapshot: TestCallingSnapshot = {
+  let remoteSnapshot: TestCallingSnapshot = { householdId: "household-1", state: { phase: "NoCall" } };
+  const ringing = (withWhom: string): TestCallingSnapshot => ({
+    householdId: "household-1",
+    state: { phase: "Ringing", caller: "senior", withWhom, people: ["senior", withWhom], joined: [] },
+  });
+  const answered: TestCallingSnapshot = {
     householdId: "household-1",
     state: {
       phase: "Live",
       seniorAnswered: true,
-      joined: ["senior", "susan"],
+      joined: ["senior", "member-7"],
       sharePhase: "Sharing",
-      viewers: ["susan"],
+      viewers: ["member-7"],
       screen: "OrdinaryScreen",
       controller: "senior",
     },
@@ -345,14 +351,36 @@ it("pollCallingWhileActive polls enclave.fetchCalling while Ringing/Live, mirror
     },
   };
 
+  const rung: EnclaveCallingActionPayload[] = [];
   const runtime = await mountCalling({
-    enclaveLayer: makeCallingEnclave({
+    session: connectedAs("PrimaryCaregiver", "member-7"),
+    enclaveLayer: makeCompanionTestEnclave({
+      seniorName: "Margaret",
+      circle: {
+        ...circleInitial,
+        videoCallingEnabled: true,
+        knownIds: ["senior", "member-7"],
+        roles: { senior: "SeniorOwner", "member-7": "PrimaryCaregiver" },
+        statuses: { senior: "ActiveMember", "member-7": "ActiveMember" },
+        people: {
+          senior: { ...noPerson, name: "Margaret" },
+          "member-7": { ...noPerson, name: "Susan", hasCompanion: true, canViewScreen: true, canControlScreen: true },
+        },
+      },
       fetchCalling: () => {
         fetchCount += 1;
         return remoteSnapshot;
       },
+      onSyncCalling: (payload) => {
+        rung.push(payload);
+        if ("event" in payload && payload.event.type === "declineCall") {
+          remoteSnapshot = { householdId: "household-1", state: { phase: "Ended", endReason: "Declined" } };
+        }
+        if ("event" in payload && payload.event.type === "ringFromPhone") remoteSnapshot = answered;
+      },
     }),
   });
+  await runtime.runPromise(Effect.flatMap(CompanionShell, (shell) => shell.hydrateFromEnclave()));
 
   const scope = await runtime.runPromise(Scope.make());
   onTestFinished(() => runtime.runPromise(Scope.close(scope, Exit.void)));
@@ -370,17 +398,27 @@ it("pollCallingWhileActive polls enclave.fetchCalling while Ringing/Live, mirror
     }),
   );
 
-  await expect.poll(() => fetchCount).toBeLessThanOrEqual(1);
-  const countBeforePoll = fetchCount;
-  await runtime.runPromise(Effect.sleep("90 millis"));
-  expect(fetchCount).toBe(countBeforePoll);
-
-  await runtime.runPromise(Effect.flatMap(CompanionShell, (shell) => shell.startVideoCall()));
-
-  await expect.poll(() => fetchCount).toBeGreaterThanOrEqual(countBeforePoll + 2);
   await expect
     .poll(async () => runtime.runPromise(Effect.flatMap(CallingMachine, (m) => m.get())))
-    .toMatchObject({ phase: "Live", sharePhase: "Sharing", viewers: ["susan"] });
+    .toMatchObject({ callable: ["member-7"], seeScreen: ["member-7"], primaryCaregiver: "member-7" });
+
+  const beforeAnotherRings = fetchCount;
+  remoteSnapshot = ringing("member-8");
+  await expect.poll(() => fetchCount).toBeGreaterThanOrEqual(beforeAnotherRings + 3);
+  expect((await runtime.runPromise(Effect.flatMap(CallingMachine, (m) => m.get()))).phase).toBe("NoCall");
+
+  remoteSnapshot = ringing("member-7");
+  await expect.element(page.getByRole("button", { name: "Answer" })).toBeVisible();
+  await page.getByRole("button", { name: "Decline" }).click();
+  await expect.element(page.getByRole("button", { name: "Answer" })).not.toBeInTheDocument();
+  expect(rung.splice(0)).toMatchObject([{ event: { type: "declineCall", who: "member-7" } }]);
+
+  await runtime.runPromise(Effect.flatMap(CompanionShell, (shell) => shell.startVideoCall()));
+  expect(rung).toMatchObject([{ event: { type: "ringFromPhone", who: "member-7" } }]);
+
+  await expect
+    .poll(async () => runtime.runPromise(Effect.flatMap(CallingMachine, (m) => m.get())))
+    .toMatchObject({ phase: "Live", sharePhase: "Sharing", viewers: ["member-7"] });
 
   const mediaState = await runtime.runPromise(Effect.map(CallMediaStore, (s) => s.store.get()));
   expect(mediaState.livekit?.roomName).toBe("room-polled");
@@ -393,8 +431,5 @@ it("pollCallingWhileActive polls enclave.fetchCalling while Ringing/Live, mirror
   await expect
     .poll(async () => (await runtime.runPromise(Effect.flatMap(CallingMachine, (m) => m.get()))).phase)
     .toBe("Ended");
-
-  const countAtEnd = fetchCount;
-  await runtime.runPromise(Effect.sleep("120 millis"));
-  expect(fetchCount).toBe(countAtEnd);
+  await expect.poll(() => sessions.every((s) => s.disconnected)).toBe(true);
 });

@@ -38,7 +38,6 @@ export type HouseholdSession =
       readonly areas: readonly HouseholdArea[];
       readonly accountId?: string;
       readonly memberId?: string;
-      readonly callerId?: string;
       readonly householdId?: string;
       readonly sessionToken?: string;
       readonly pushDeviceId?: string;
@@ -416,20 +415,6 @@ export function memberIdForRole(role: CaregiverRole): string {
 }
 
 /** @throws {never} */
-export function callerIdForRole(role: CaregiverRole): string {
-  switch (role) {
-    case "PrimaryCaregiver":
-      return "susan";
-    case "CaregiverEditor":
-      return "david";
-    case "FamilyMember":
-      return "lily";
-    case "CareHelper":
-      return "eve";
-  }
-}
-
-/** @throws {never} */
 export function resolveMemberId(session: HouseholdSession, circle?: CareCircle): string {
   if (session.kind !== "Connected") return "";
   if (session.memberId !== undefined && session.memberId.trim() !== "") return session.memberId.trim();
@@ -444,17 +429,6 @@ export function resolveMemberId(session: HouseholdSession, circle?: CareCircle):
     if (matched !== undefined) return matched;
   }
   return memberIdForRole(session.role);
-}
-
-/** @throws {never} */
-export function resolveCallerId(session: HouseholdSession, circle?: CareCircle): string {
-  if (session.kind !== "Connected") return "";
-  if (session.callerId !== undefined && session.callerId.trim() !== "") return session.callerId.trim();
-  if (session.memberId !== undefined && session.memberId.trim() !== "") {
-    const known = circle?.knownIds.includes(session.memberId.trim()) ?? false;
-    if (known) return session.memberId.trim();
-  }
-  return callerIdForRole(session.role);
 }
 
 /** @throws {never} */

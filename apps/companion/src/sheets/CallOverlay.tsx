@@ -36,7 +36,7 @@ import {
   type Call,
 } from "../../gen/shared__calling.ts";
 import { personOf, type CareCircle } from "../../gen/shared__careCircle.ts";
-import { resolveCallerId } from "../companionTypes.ts";
+import { resolveMemberId } from "../companionTypes.ts";
 import {
   mediaStreamRef,
   readCallMedia,
@@ -619,7 +619,7 @@ export function CallOverlay({
     onMinimizedChange?.(next);
   };
 
-  const me = resolveCallerId(session, circle);
+  const me = resolveMemberId(session, circle);
   const nameForHer = seniorLabel || "Her";
   const showSwitch = showsFacesScreenSwitch(call, me);
   const isPrivate = mirrorSaysPrivate(call);
