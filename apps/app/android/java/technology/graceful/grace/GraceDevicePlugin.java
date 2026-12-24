@@ -15,6 +15,9 @@ import android.net.wifi.WifiInfo;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.PowerManager;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.WebView;
 import androidx.core.content.ContextCompat;
 import ai.eliza.plugins.wifi.WiFiStateReader;
 import com.getcapacitor.JSArray;
@@ -193,6 +196,31 @@ public class GraceDevicePlugin extends Plugin {
    activity.chooseBrightness(percent / 100f, night / 100f);
    call.resolve(brightness(activity));
   });
+ }
+
+ // spec/app/browser.md, "Manual page changes and zoom invalidate observations without restyling the website"
+ @PluginMethod public void setWebsiteTextZoom(PluginCall call) {
+  Integer percent = call.getInt("percent");
+  if (percent == null || percent <= 0) {
+   call.reject("The website text size is not above 0 percent", "invalid-percent");
+   return;
+  }
+  getBridge().executeOnMainThread(() -> {
+   if (!(getActivity() instanceof MainActivity activity) || activity.isDestroyed()) {
+    call.reject("Device unavailable", "device_unavailable");
+    return;
+   }
+   zoomWebsites(activity.getWindow().getDecorView(), percent);
+   call.resolve();
+  });
+ }
+
+ private void zoomWebsites(View view, int percent) {
+  if (view == getBridge().getWebView()) return;
+  if (view instanceof WebView website) website.getSettings().setTextZoom(percent);
+  else if (view instanceof ViewGroup group) {
+   for (int i = 0; i < group.getChildCount(); i++) zoomWebsites(group.getChildAt(i), percent);
+  }
  }
 
  private JSObject volume() {

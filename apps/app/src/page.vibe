@@ -10,6 +10,9 @@ import { type AndroidOutcome, type DownloadStatus, type Event as WebsiteEvent, M
 import { gracePrivateViewProtectCall, gracePrivateViewVerificationCall } from "../gen/app__shell.effect.vibe"
 import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
 import { type Downloaded, Library } from "./files.vibe"
+import { Machine as Accounts } from "../gen/app__accounts.effect.vibe"
+import { Instances } from "./instances.vibe"
+import { sendsEmail, startEmailTo } from "./mail.vibe"
 import { type Corners, NativePage, type PageEvent } from "./nativePage.vibe"
 import { PageId, type RequestKey } from "./nativePage.schema.ts"
 import { isSecureOrLoopbackUrl, sameSiteOrigin } from "./origin.ts"
@@ -25,6 +28,7 @@ export service PageHost {
   openVerificationApp(app: PrivateVerificationApp): boolean!!
   readonly opensWebsites: boolean
   readonly said: ReadonlyMap<number, string>
+  readonly suggested: ReadonlyMap<number, string>
   watch(element: HTMLElement, part: Part): void!!
   unwatch(element: HTMLElement): void!!
 }
@@ -662,10 +666,13 @@ effect function makePageHost() {
   const native = try NativePage
   const requests = try WebsiteRequests
   const library = try Library
+  const accounts = try Accounts
+  const shelf = try Instances
   const scope = try Scope.Scope
   const asked = new Map<number, Request>()
   const said = new Map<number, string>()
-  const forget = (id: number) => { asked.delete(id); said.delete(id) }
+  const suggested = new Map<number, string>()
+  const forget = (id: number) => { asked.delete(id); said.delete(id); suggested.delete(id) }
   const saving = new Map<number, SavingRequest>()
   const signals = try Queue.unbounded<Signal>()
   const routes = try Queue.unbounded<Routing>()
@@ -694,7 +701,8 @@ effect function makePageHost() {
     }
     forget(reply.request)
     if (reply.ask.tag === "OtherApp" && reply.ask.handoff === "ComposeEmail" && reply.answer === "OpenOtherApp") {
-      const opened = Effect.as(workspace.send({ type: "visit", destination: "Email" }, sentBy("Person")), true) catch () => false
+      const opened = (try startEmailTo(accounts, shelf, request.key)) &&
+        (Effect.as(workspace.send({ type: "visit", destination: "Email" }, sentBy("Person")), true) catch () => false)
       try website({ type: "finishOpening", id: reply.request, opened }, "WebsiteHost")
       return
     }
@@ -763,6 +771,11 @@ effect function makePageHost() {
     }
   }
 
+  // spec/app/browser.md, "Manual page changes and zoom invalidate observations without restyling the website"
+  effect function zoomWebsites() {
+    return Effect.as(native.zoom(appliedZoom), true) catch effect (cause) => { try warn("zoom", undefined, cause); return false }
+  }
+
   effect function open(tab: Tab, shown: boolean) {
     const id = pageOf(tab.id)
     if (unmade.get(tab.id) === tab.loadVersion) return
@@ -777,6 +790,7 @@ effect function makePageHost() {
       return
     }
     unmade.delete(tab.id)
+    try zoomWebsites()
     const page: Page = { tab, held: { from: tab.cursor, to: tab.cursor }, url: "", load: undefined, adrift: false, asked: [{ version: tab.loadVersion, url: tabUrl(tab) }] }
     pages.set(id, page)
     presented = undefined
@@ -815,8 +829,8 @@ effect function makePageHost() {
     const targetZoom = zoomForTextSize[w.preferences.session.textSize]
     if (targetZoom !== appliedZoom) {
       appliedZoom = targetZoom
-      for (const id of pages.keys()) native.zoom(id, targetZoom) catch () => undefined
-      if (w.device.surface === "Browser") {
+      const applied = try zoomWebsites()
+      if (applied && w.device.surface === "Browser") {
         const zoomed = try report(workspace, { type: "changePage", browserInput: { tag: "ZoomPage", percent: targetZoom } })
         if (zoomed !== undefined) w = zoomed.state
       }
@@ -831,7 +845,10 @@ effect function makePageHost() {
     const id = (try requests.get()).nextId
     asked.set(id, { page: event.id, key: event.key })
     said.set(id, event.said)
-    const ask = event.ask.tag === "FileChoice" ? { ...event.ask, website: websiteOf(pages.get(event.id)) } : event.ask
+    if (event.suggested !== undefined) suggested.set(id, event.suggested)
+    const unwritable = event.ask.tag === "OtherApp" && event.ask.handoff === "ComposeEmail" && !(try sendsEmail(accounts, shelf))
+    const ask = event.ask.tag === "FileChoice" ? { ...event.ask, website: websiteOf(pages.get(event.id)) }
+      : event.ask.tag === "OtherApp" && unwritable ? { ...event.ask, handoff: event.withoutMailbox ?? "RefusedLink" as const } : event.ask
     const report = { tab, ask, fromTap: true, topFrame: event.topFrame }
     if ((try website({ type: "raise", report }, "WebsiteHost")) !== undefined) return
     forget(id)
@@ -908,6 +925,7 @@ effect function makePageHost() {
   return {
     ...browserCommands(workspace, native, signals),
     said,
+    suggested,
     watch: measurer.watch,
     unwatch: measurer.unwatch
   }

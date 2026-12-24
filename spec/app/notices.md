@@ -298,6 +298,8 @@ sheet is up. It is the first of:
   at any time. Otherwise it leaves after ten seconds. Settings continues
   to say “Needs you” until her email is available. At local midnight the
   host starts a new day. A mailbox that starts showing mail resets the count.
+  A check that cannot tell whether she has email changes nothing: not the
+  count, and not what she was already told.
 - what waits on her answer, in the order it came: a missed call ("Missed call
   from David · 9:41 am" with Call back), a change Susan made ("Susan added
   Water the plants · Every day at 8 pm" with OK and Take it off), a question

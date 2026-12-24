@@ -60,8 +60,8 @@ import type { NoticeServices } from "./notices.vibe";
 import { SavedDetailsService } from "./savedDetails.vibe";
 import type { SavedDetails } from "../gen/app__savedDetails.ts";
 import type { SetupOnboarding } from "./setupOnboarding.vibe";
-import type { Handoffs } from "./handoffs.vibe";
-import type { EventRow } from "../gen/app__handoffs.ts";
+import { Handoffs } from "./handoffs.vibe";
+import type { BillPayment, EventRow } from "../gen/app__handoffs.ts";
 import type { EntryDetails } from "../gen/app__calendar.ts";
 import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarSignIn, homeCalendarStatus, type HomeCalendarStatus, type ManagedCalendar, combinedHomeCalendarStatus, plannedStatus, shownReminders, sleepLine, tabletKey, upcoming } from "../gen/app__calendars.ts";
 import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeSignIn, homeStatus, type ManagedInbox, managedHomeEmails, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
@@ -274,6 +274,7 @@ const replyOfferChanges = Stream.unwrap(Effect.map(ReplyControls, (controls) => 
 const graceHandChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.hand));
 const okCheckChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.okChecks));
 const earlierAttemptChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.earlierAttemptChanges));
+const billPaymentChanges = Stream.unwrap(Effect.map(Handoffs, (handoffs) => SubscriptionRef.changes(handoffs.payments)));
 const noNumberChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.noNumberChanges));
 const walkthroughPrepChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.prepChanges));
 const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.wakeStatus)));
@@ -304,6 +305,7 @@ const replyOfferStores = new WeakMap<Runtime, ValueStore<ReplyOffer | undefined>
 const graceHandStores = new WeakMap<Runtime, ValueStore<GraceHand | undefined>>();
 const okCheckStores = new WeakMap<Runtime, ValueStore<OkCheck>>();
 const noNumberStores = new WeakMap<Runtime, ValueStore<boolean>>();
+const billPaymentStores = new WeakMap<Runtime, ValueStore<readonly BillPayment[]>>();
 const earlierAttemptStores = new WeakMap<Runtime, ValueStore<readonly Commitment[]>>();
 const walkthroughPrepStores = new WeakMap<Runtime, ValueStore<Prep>>();
 const wakeStatusStores = new WeakMap<Runtime, ValueStore<WakeStatus>>();
@@ -430,6 +432,10 @@ function noNumberStoreFor(runtime: Runtime) {
 
 function earlierAttemptStoreFor(runtime: Runtime) {
   return createReadStreamStore(earlierAttemptStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.earlierAttempts())), earlierAttemptChanges);
+}
+
+function billPaymentStoreFor(runtime: Runtime) {
+  return createReadStreamStore(billPaymentStores, runtime, () => runtime.runSync(Effect.flatMap(Handoffs, (handoffs) => SubscriptionRef.get(handoffs.payments))), billPaymentChanges);
 }
 
 function walkthroughPrepStoreFor(runtime: Runtime) {
@@ -870,6 +876,7 @@ type WebsiteRequestActions = {
   readonly send: (event: WebsiteEvent) => Promise<void>;
   readonly current: () => ReturnType<WebsiteRequests["Service"]["get"]> extends Effect.Effect<infer A, unknown, unknown> ? A : never;
   readonly said: (id: number) => string;
+  readonly suggested: (id: number) => string | undefined;
 };
 
 const websiteActionCache = new WeakMap<Runtime, WebsiteRequestActions>();
@@ -882,6 +889,7 @@ export function websiteRequestActionsFor(runtime: Runtime): WebsiteRequestAction
     send: (event: WebsiteEvent) => runtime.runPromise(host.website(event)),
     current: () => runtime.runSync(Effect.flatMap(Effect.service(WebsiteRequests), (m) => m.get())),
     said: (id: number) => host.said.get(id) ?? "",
+    suggested: (id: number) => host.suggested.get(id),
   };
   websiteActionCache.set(runtime, actions);
   return actions;
@@ -897,6 +905,7 @@ export function useWebsiteRequests() {
     send: actions.send,
     current: actions.current,
     said: actions.said,
+    suggested: actions.suggested,
   }), [requests, can, actions]);
 }
 
@@ -1080,6 +1089,12 @@ export function useOkCheck(): OkCheck {
 
 export function useNoNumber(): boolean {
   const store = noNumberStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+// spec/app/handoffs.md, "A bill shows the result of the payment begun from it, and no other bill does"
+export function useBillPayments(): readonly BillPayment[] {
+  const store = billPaymentStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 

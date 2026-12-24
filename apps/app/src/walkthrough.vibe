@@ -8,6 +8,7 @@ import { validVisit, type ValidVisit, type VisitFacts } from "../gen/app__bookin
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import type { EntrySeed } from "../gen/app__calendarView.effect.vibe"
 import type { OperationKind } from "../gen/app__execution.effect.vibe"
+import { offersHelpToPay, type TaskSource } from "../gen/app__handoffs.effect.vibe"
 import { type GraceAccount, householdCaller, Machine as Setup } from "../gen/app__setup.effect.vibe"
 import {
   Machine as Preparations,
@@ -103,6 +104,8 @@ import {
 import type { AudioOwner } from "../gen/app__conversation.effect.vibe"
 import { detailAt } from "../gen/app__savedDetails.effect.vibe"
 import { commitmentJournal, sameSubject, savedSubject, type CommitmentJournal } from "./commitmentJournal.vibe"
+import { commitmentForSource } from "./commitmentStatus.ts"
+import { Handoffs } from "./handoffs.vibe"
 import { dispatchAgentAction } from "./kinds/agentAction.vibe"
 import { NativePage, walkthroughPageState } from "./nativePage.vibe"
 import { PageId, type LinkObservation, type PageActionCommand } from "./nativePage.schema.ts"
@@ -303,6 +306,8 @@ type WalkthroughDeps = {
   readonly held: Ref.Ref<string | undefined>
   readonly extraOrigins: Ref.Ref<readonly string[]>
   readonly billRead: Ref.Ref<{ readonly task: string; readonly facts: BillFacts } | undefined>
+  readonly handoffs: Option.Option<Handoffs.Shape>
+  readonly paying: Ref.Ref<TaskSource | undefined>
 }
 
 const spokenCorrectionPattern = /\b(?:no|stop|wait|cancel|don['’]?t|do not|change|wrong|actually|instead|hold on|never mind)\b/iu
@@ -985,6 +990,21 @@ effect function followBill(deps: WalkthroughDeps, seen: ObservedPage | undefined
   if (reading.whole && news && canReadFacts(signedIn, factReport, "Host")) deps.prep.send({ type: "readFacts", factReport }, sentBy("Host")) catch () => undefined
 }
 
+effect function payFor(deps: WalkthroughDeps, source: TaskSource | undefined): void!! {
+  try Ref.set(deps.paying, source)
+  if (Option.isSome(deps.handoffs)) try Ref.set(deps.handoffs.value.opened, undefined)
+}
+
+// spec/app/handoffs.md, "A bill shows the result of the payment begun from it, and no other bill does"
+effect function keepWithBill(deps: WalkthroughDeps, payment: Subject): void!! {
+  const source = try Ref.get(deps.paying)
+  if (source === undefined || Option.isNone(deps.handoffs)) return
+  const { payments } = deps.handoffs.value
+  const held = try SubscriptionRef.get(payments)
+  if (!offersHelpToPay(source, commitmentForSource(source, try deps.workspace.get(), held))) return
+  try SubscriptionRef.set(payments, [...held.filter((begun) => !sameSubject(begun.payment, payment)), { bill: source.key, payment }])
+}
+
 effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughRequest, site: URL | undefined): boolean!! {
   if (privateSurfaceActive(try deps.workspace.get())) return false
   let w = request.watch === false ? try deps.workspace.get() : try ensureCompact(deps)
@@ -996,7 +1016,10 @@ effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
   if (!parsed || !isSecureOrLoopbackUrl(parsed.href)) return false
   const samePage = !opening && w.execution.phase !== "Idle" && originPermitted(parsed.href, w.execution.origin, extraOrigins)
   const { kind, another } = samePage ? try taskAsked(deps, request.kind) : { kind: specTaskKind(request.kind), another: false }
+  const opened = Option.isSome(deps.handoffs) ? try Ref.get(deps.handoffs.value.opened) : undefined
+  const paying = opened && sameSiteOrigin(parsed.origin, opened.key.origin) ? opened : samePage && !another ? try Ref.get(deps.paying) : undefined
   if (samePage && !another && w.execution.phase !== "Paused" && !reviewIsOpen(w)) {
+    try payFor(deps, paying)
     try observeCurrent(deps)
     return true
   }
@@ -1033,6 +1056,7 @@ effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
           (event, by) => deps.workspace.send(event, by),
         ) catch () => undefined)
   if (started === undefined) return false
+  try payFor(deps, paying)
   try retirePrep(deps)
   const account = request.account ?? "active-session"
   try Ref.set(deps.matchedAccount, account)
@@ -1870,6 +1894,8 @@ effect function restoreAttempts(deps: WalkthroughDeps, owner: string): void!! {
   const held = commitmentRecords(try deps.workspace.get()).map((p) => savedSubject(p.key))
   const records = saved.records.filter((p) => !held.some((key) => sameSubject(key, p.key)))
   if (saved.lookedAt.length > 0) try SubscriptionRef.update(deps.lookedAt, (keys) => [...keys, ...saved.lookedAt])
+  if (Option.isSome(deps.handoffs) && saved.payments.length > 0) try SubscriptionRef.update(deps.handoffs.value.payments, (begun) =>
+    [...saved.payments.filter((p) => !begun.some(({ payment }) => sameSubject(savedSubject(payment), p.payment))), ...begun])
   if (records.length === 0) return
   deps.workspace.send({ type: "restoreCommitments", savedCommitments: { owner, records } }, sentBy("Store")) catch () => undefined
 }
@@ -1944,7 +1970,9 @@ effect function journalWindow(deps: WalkthroughDeps, reviewed: Workspace) {
   const commitmentTokens = commitmentTokensNow(reviewed)
   if (!commitmentTokensMatch(w, commitmentTokens) || !canPersistWindow(w.commitment, commitmentTokens.revision, "Store")) return undefined
   const window = persistWindow(w.commitment, commitmentTokens.revision, "Store")
-  const succeeded = (try deps.journal.save(window)) || (try deps.journal.save(window))
+  const begun = Option.isSome(deps.handoffs) ? try SubscriptionRef.get(deps.handoffs.value.payments) : []
+  const bill = begun.find(({ payment }) => sameSubject(payment, window.key))?.bill
+  const succeeded = (try deps.journal.save(window, bill)) || (try deps.journal.save(window, bill))
   const journaled = deps.workspace.send({ type: "journalCommitment", commitmentTokens, succeeded }, sentBy("Store")) catch () => undefined
   if (succeeded && journaled === undefined) try deps.journal.save(w.commitment)
   return journaled?.state.commitment.stage === "Guarded" ? journaled : undefined
@@ -2028,6 +2056,7 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
     (event, by) => deps.workspace.send(event, by),
   ) catch () => undefined
   if (reviewed === undefined) return false
+  if (bill) try keepWithBill(deps, review.subject)
   const readBack = deps.workspace.send({ type: "readBackCommitment", commitmentTokens: commitmentTokensNow(reviewed.state) }, sentBy("Host")) catch () => undefined
   if (readBack === undefined) return false
   const reviewedState = readBack.state
@@ -2326,6 +2355,8 @@ export const walkthrough = Layer.provide(
       held: try Ref.make<string | undefined>(undefined),
       extraOrigins: try Ref.make<readonly string[]>([]),
       billRead: try Ref.make<{ readonly task: string; readonly facts: BillFacts } | undefined>(undefined),
+      handoffs: try Effect.serviceOption(Handoffs),
+      paying: try Ref.make<TaskSource | undefined>(undefined),
     }
     try fork.scoped Stream.runForEach(Stream.changes(Stream.map(deps.workspace.changes,
       (w) => mayReadBrowser(w) && !privateSurfaceActive(w))), effect (allowed) => {
@@ -2348,6 +2379,7 @@ export const walkthrough = Layer.provide(
     const over = (w: Workspace) => w.assistant.activity === "Finished" || w.assistant.activity === "NoTask"
     const endings = Stream.runForEach(Stream.drop(Stream.changes(Stream.map(deps.workspace.changes, over)), 1), effect (ended) => {
       if (!ended) return
+      if (over(try deps.workspace.get())) try Ref.set(deps.paying, undefined)
       const prep = try deps.prep.get()
       if (prep.phase === "NoTask" || !over(try deps.workspace.get())) return
       deps.prep.send({ type: "retire", expectedVersion: prep.version }, sentBy("Host")) catch () => undefined

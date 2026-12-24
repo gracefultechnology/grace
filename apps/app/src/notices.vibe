@@ -252,7 +252,9 @@ function accountNoticeStreams(accounts: Accounts.Shape, setups: Setup.Shape, she
   const owners = Stream.changes(Stream.map(setups.changes, (s) => surfaceOwner(s, webView.window.location.hash)))
   const tablet = Stream.switchMap(accounts.changes, (registry) => Stream.unwrap(causesOf(registry)))
   const hosted = Stream.map(setups.changes, (s) => ({ signIn: "", noEmail: managedMailMissing(s) }))
-  const causes = Stream.changesWith(Stream.switchMap(owners, (owner) => owner === "Ours" ? tablet : owner === "Hosted" ? hosted : Stream.empty), (a, b) => a.signIn === b.signIn && a.noEmail === b.noEmail)
+  const observed = Stream.switchMap(owners, (owner): Stream.Stream<{ signIn: string; noEmail: boolean | undefined }> => owner === "Ours" ? tablet : owner === "Hosted" ? hosted : Stream.empty)
+  const known = Stream.mapAccum(observed, (): boolean | undefined => undefined, (last, { signIn, noEmail = last }) => [noEmail, noEmail === undefined ? [] : [{ signIn, noEmail }]] as const)
+  const causes = Stream.changesWith(known, (a, b) => a.signIn === b.signIn && a.noEmail === b.noEmail)
   const mailReviewStreams = Stream.switchMap(accounts.changes, (registry) => Stream.unwrap(effect {
     const watching: Stream.Stream<boolean>[] = []
     for (const account of registry.accounts) {

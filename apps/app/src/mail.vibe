@@ -6,7 +6,7 @@ import { type admits as mailAdmits, canEditDraft, canPersistSendResult, canRecei
 import { recordMailSendReceipt } from "./receipts.vibe"
 import { isRefusal, refusalLine, type SavedFile } from "../gen/app__files.effect.vibe"
 import { validMessageRecord, type MessageChange, type MessageRecord, type ValidMessageRecord } from "../gen/app__emailItem.effect.vibe"
-import { contactAccounts, Machine as MailChoices, moveDraft as movedDraft, pickerBack, sendsFrom, told, undoable } from "../gen/app__mailboxes.effect.vibe"
+import { contactAccounts, fromChoices, Machine as MailChoices, moveDraft as movedDraft, pickerBack, sendsFrom, startFrom, told, undoable } from "../gen/app__mailboxes.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { Connector, sendableAttachment, sendableAttachments, type Contact, type MailConnection, type NeedsSignIn, type SendOutcome, type Unsendable } from "./connector.vibe"
 import { Library } from "./files.vibe"
@@ -436,18 +436,39 @@ export function detectBillInMessage(content: { readonly ref: string; readonly fr
   return origins.size === 1 ? { billRef: content.ref, origin, billAccount: accountAddress } : undefined
 }
 
+effect function mailSources(registry: Accounts.Shape, shelf: Instances.Shape) {
+  const a = try registry.get()
+  const sources = try Effect.forEach(a.accounts.filter((account) => account.use.mail), effect (account) => {
+    const box = shelf.mail(account.id) catch () => undefined
+    return box === undefined ? [] : [{ account: account.id, mailbox: try box.get() }]
+  })
+  return { a, sources: sources.flat() }
+}
+
+// spec/app/websiteRequests.md, "Another app opens only after my tap and my confirmation"
+export effect function sendsEmail(registry: Accounts.Shape, shelf: Instances.Shape) {
+  const { a, sources } = try mailSources(registry, shelf)
+  return fromChoices(a, sources).length > 0
+}
+
+// spec/app/websiteRequests.md, "Another app opens only after my tap and my confirmation"
+export effect function startEmailTo(registry: Accounts.Shape, shelf: Instances.Shape, link: string): boolean!! {
+  const { a, sources } = try mailSources(registry, shelf)
+  if (sources.some((source) => source.mailbox.composeVisible)) return false
+  const written = Effect.try(() => decodeURIComponent(URL.parse(link)?.pathname ?? "")) catch () => ""
+  const to = recipientsOf(written).filter((one) => address.test(one)).join(", ")
+  const box = shelf.mail(startFrom(a, sources, to)) catch () => undefined
+  if (box === undefined) return false
+  return place(box, { ...emptyContent, to }, []) catch () => false
+}
+
 effect function findShareTarget(
   registry: Accounts.Shape,
   shelf: Instances.Shape,
   photo: SavedFile,
 ) {
   if (!sendableAttachments([photo])) return undefined
-  const a = try registry.get()
-  const sources = try Effect.forEach(a.accounts.filter((account) => account.use.mail), effect (account) => {
-    const box = shelf.mail(account.id) catch () => undefined
-    return box === undefined ? [] : [{ account: account.id, mailbox: try box.get() }]
-  })
-  const visible = sources.flat()
+  const { sources: visible } = try mailSources(registry, shelf)
   if (visible.some((source) => source.mailbox.composeVisible)) return undefined
   const open = visible.filter((source) => sendsFrom(source.mailbox) && enabled(source.mailbox, { type: "startDraft", reply: false }, "MailUser"))
   return open.find((source) => source.mailbox.provider === photo.origin && source.mailbox.account === photo.account) ?? open[0]

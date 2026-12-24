@@ -317,4 +317,5 @@ pure val graceRecordsWriteCall: NativeCall = { plugin: "GraceRecords", method: "
 pure val graceDeviceGetCall: NativeCall = { plugin: "GraceDevice", method: "getDevice", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
 pure val graceDeviceBrightnessCall: NativeCall = { plugin: "GraceDevice", method: "setBrightness", does: "preview", as: senderName(PreferenceUser), platforms: Set(Android), permissions: Set(None), machine: reflected }
 pure val graceDeviceVolumeCall: NativeCall = { plugin: "GraceDevice", method: "setVolume", does: "preview", as: senderName(PreferenceUser), platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val graceDeviceWebsiteTextZoomCall: NativeCall = { plugin: "GraceDevice", method: "setWebsiteTextZoom", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
 ```

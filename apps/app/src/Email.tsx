@@ -21,7 +21,7 @@ import { EmailCompose } from "./EmailCompose.tsx";
 import { chooseMailLink, type LinkChoice } from "./mailLink.vibe";
 import { messageLinkParts } from "./messageLinks.vibe";
 import { headerFor, queuedAt, recipientsOf } from "./mail.vibe";
-import { type MailInstance, type MailWriter, mailAddressParts, mailThumbnail, useAccountIds, useAccounts, useFiles, useMail, useMailContent, useMailFile, useMailHeld, useMinute, useRuntime, useWorkspace, WithMailboxes } from "./useApp.ts";
+import { type MailInstance, type MailWriter, mailAddressParts, mailThumbnail, useAccountIds, useAccounts, useBillPayments, useFiles, useMail, useMailContent, useMailFile, useMailHeld, useMinute, useRuntime, useWorkspace, WithMailboxes } from "./useApp.ts";
 
 type Covered = { inert?: boolean; "aria-hidden"?: boolean };
 type Read = (id: number, ref: string) => MailContent | undefined;
@@ -158,6 +158,7 @@ function looksLikeAppointment(content: MailContent | undefined): boolean {
 
 function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps) {
   const { workspace, can, current, send, say, guide, askGrace } = useWorkspace();
+  const payments = useBillPayments();
   const openGraceWithPrompt = (prompt: string) => {
     void send({ type: "openGrace" })
       .then(() => send({ type: "interact", input: { tag: "TypeIntoChat" } }))
@@ -311,7 +312,7 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
     const canDecideBill = hasBill && !billConfirmed && canConfirmBill(m, selection, true, "MailUser");
     // spec/app/handoffs.md, "Story: Start paying a bill from the bill itself"
     const source = emailSource(m);
-    const commitment = commitmentForSource(source, workspace);
+    const commitment = commitmentForSource(source, workspace, payments);
     const helpPay = billConfirmed && offersHelpToPay(source, commitment);
     // spec/app/handoffs.md, "Story: Return to the task and see its actual result"
     const receipt = visibleReceipt(source, commitment);

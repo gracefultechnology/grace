@@ -18,6 +18,7 @@ import * as HandoffsModel from "../gen/app__handoffs.effect.vibe"
 import * as Mailboxes from "../gen/app__mailboxes.effect.vibe"
 import * as Music from "../gen/app__music.effect.vibe"
 import * as Notices from "../gen/app__notices.effect.vibe"
+import * as ProposalModel from "../gen/app__proposal.effect.vibe"
 import * as SavedDetailsModel from "../gen/app__savedDetails.effect.vibe"
 import * as Setup from "../gen/app__setup.effect.vibe"
 import * as Shell from "../gen/app__shell.effect.vibe"
@@ -35,7 +36,7 @@ import { startLoopbackEnclave } from "./loopbackEnclave.ts"
 import { signedOutTablet } from "./tabletAccount.ts"
 import { accounts } from "../src/accounts.vibe"
 import { sentBy } from "../src/actors.auth.vibe"
-import { Agent, settingSteps, visitSteps } from "../src/agent.vibe"
+import { Agent, type GraceAction, settingSteps, visitSteps } from "../src/agent.vibe"
 import { application } from "../src/app.vibe"
 import { billChoices, billLines, billWords, fillOffer, readBill } from "../src/billFacts.ts"
 import { billTargets, targetNames } from "../src/billPage.ts"
@@ -43,6 +44,7 @@ import { detectBillInMessage } from "../src/mail.vibe"
 import { CalendarNews } from "../src/calendar.vibe"
 import { dayOf, instant, shownDays, startDay } from "../src/calendarWindow.vibe"
 import { CarePlatform } from "../src/carePlatform.vibe"
+import { commitmentForSource } from "../src/commitmentStatus.ts"
 import { commitmentJournal } from "../src/commitmentJournal.vibe"
 import { Conversation } from "../src/conversation.vibe"
 import { APP_ENCLAVE_ENDPOINTS } from "../src/enclaveClient.vibe"
@@ -63,7 +65,7 @@ import { withhold } from "../src/private.ts"
 import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
 import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
 import { webView, type WiFiPlugin } from "../src/surfacePlugin.ts"
-import { buildBillReview, buildBookingReview, observedOnActiveTab, spokenCommitmentApproval, Walkthrough, walkthrough, walkthroughOwner } from "../src/walkthrough.vibe"
+import { buildBillReview, buildBookingReview, buildWalkthroughReview, observedOnActiveTab, spokenCommitmentApproval, Walkthrough, walkthrough, walkthroughOwner } from "../src/walkthrough.vibe"
 import { websiteTask } from "../src/websiteTask.vibe"
 
 function makeBaseNativePage(
@@ -290,9 +292,10 @@ function withFullscreenSurface(
 ) {
   return effect {
     const events = try Queue.unbounded<PageEvent>()
+    const mailboxes = Layer.provideMerge(instances, Layer.provideMerge(accounts, Layer.mergeAll(KeyValueStore.layerMemory, Workspace.machine(), Mailboxes.machine())))
     const layer = Layer.provideMerge(
       pageHost,
-      Layer.mergeAll(Workspace.machine(), Surface.machine(), WebsiteRequests.machine(), Layer.succeed(NativePage, makeBaseNativePage(Stream.fromQueue(events))), Layer.succeed(Library, emptyLibrary)),
+      Layer.mergeAll(mailboxes, Surface.machine(), WebsiteRequests.machine(), Layer.succeed(NativePage, makeBaseNativePage(Stream.fromQueue(events))), Layer.succeed(Library, emptyLibrary)),
     )
     provide layer {
       try PageHost
@@ -835,8 +838,15 @@ describe("Grace story-driven QA coverage", () => {
   // spec/app/handoffs.md, "Story: Start paying a bill from the bill itself"
   // spec/app/email.md, "A bill handoff retains verified source identity and never starts a payment"
   it.effect("handoffs resolves a confirmed email bill through the registry and opens Browser", () => effect {
-    const layer = Layer.provideMerge(handoffs, Layer.mergeAll(Workspace.machine(), Setup.machine(), Email.machine()))
-    provide layer {
+    const url = "https://utility.example/pay"
+    let submitted = false
+    const paidLine = { tag: "ResultDone" as const, result: "Completed" as const, reference: "ORD-55812" }
+    const storage = try Effect.provide(Effect.service(KeyValueStore.KeyValueStore), KeyValueStore.layerMemory)
+    const tabletWithMail = () => Layer.fresh(Layer.provideMerge(walkthrough, Layer.provideMerge(handoffs, Layer.mergeAll(
+      Workspace.machine(), Setup.machine(), Email.machine(), Layer.succeed(KeyValueStore.KeyValueStore, storage),
+      makeStubPage(url, "City Water", "e-pay", "Pay Now", "Payment confirmed. Confirmation number ORD-55812. Total $84.20", () => submitted)))))
+    const kept: { source?: HandoffsModel.TaskSource } = {}
+    provide tabletWithMail() {
       const desk = try Workspace.Machine
       try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host"))
       const box = try Email.Machine
@@ -876,6 +886,61 @@ describe("Grace story-driven QA coverage", () => {
         assert.isTrue(opened)
         assert.isAbove(reg.bindings.length, 0)
         assert.equal(afterDesk.device.surface, "Browser")
+      })
+
+      // spec/app/handoffs.md, "A bill shows the result of the payment begun from it, and no other bill does"
+      const source = HandoffsModel.emailSource(try box.get())
+      kept.source = source
+      try desk.send({ type: "visit", destination: "Home" }, sentBy("Person"))
+      try TestClock.adjust("1 second")
+      const afterHome = try Ref.get(handoffService.opened)
+      const reopened = try handoffService.openFromEmail(try box.get())
+      try Effect.try(() => assert.deepStrictEqual({ afterHome, reopened }, { afterHome: undefined, reopened: true }))
+      const guide = try Walkthrough
+      const [tab] = (try desk.get()).browser.tabs
+      try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: true, observation: false } }, sentBy("Host"))
+      try desk.send({ type: "receiveLoad", loadReport: { id: tab.id, version: tab.loadVersion, result: "Loaded", secure: true, endedAt: url } }, sentBy("Host"))
+      try desk.send({ type: "openGrace" }, sentBy("Person"))
+      const { device, browser } = try desk.get()
+      try desk.send({ type: "askAboutPage", pageQuestion: { deviceVersion: device.contextVersion, browserRevision: browser.revision } }, sentBy("Person"))
+      try guide.begin({ kind: "PayBill", goal: "Pay my water bill", owner: "person" })
+      try guide.observe()
+      const review = buildWalkthroughReview({ workspace: try desk.get(), summaryPage: try guide.currentSummary(), owner: "person", target: "e-pay", summary: "Pay Now" })
+      const staged = review !== undefined && (try guide.stageCommitment(review))
+      const underWay = commitmentForSource(source, try desk.get(), try SubscriptionRef.get(handoffService.payments))
+      const approved = try guide.approveCommitment()
+      const tapped = try guide.observeCommitmentTap()
+      submitted = true
+      try reportCorrelatedLoad(desk, "CommitmentProgress", `${url}/confirmed`)
+      for (let second = 0; second < 20; second += 1) try TestClock.adjust("1 second")
+      const paid = try desk.get()
+      const payments = try SubscriptionRef.get(handoffService.payments)
+      const again = try handoffService.openFromEmail(try box.get())
+      const nextBill = { ...source, key: { ...source.key, ref: "bill-2" }, reference: "msg-2" }
+      try Effect.try(() => {
+        assert.deepStrictEqual({ staged, approved, tapped }, { staged: true, approved: true, tapped: true })
+        assert.isFalse(HandoffsModel.offersHelpToPay(source, underWay))
+        assert.deepStrictEqual(HandoffsModel.resultLine(source, commitmentForSource(source, paid, payments)), paidLine)
+        assert.isFalse(HandoffsModel.offersHelpToPay(source, commitmentForSource(source, paid, payments)))
+        assert.isFalse(again)
+        assert.isTrue(HandoffsModel.offersHelpToPay(nextBill, commitmentForSource(nextBill, paid, payments)))
+        assert.deepStrictEqual(HandoffsModel.resultLine(nextBill, commitmentForSource(nextBill, paid, payments)), { tag: "NothingYet" })
+      })
+    }
+    provide tabletWithMail() {
+      const { source } = kept
+      const desk = try Workspace.Machine
+      const { payments } = try Handoffs
+      const back = try Stream.runHead(Stream.filter(desk.changes, (w) => w.otherCommitments.length > 0))
+      const begun = try SubscriptionRef.get(payments)
+      try Effect.try(() => {
+        const restored = Option.getOrThrow(back)
+        assert.isDefined(source)
+        if (!source) return
+        const nextBill = { ...source, key: { ...source.key, ref: "bill-2" }, reference: "msg-2" }
+        assert.deepStrictEqual(HandoffsModel.resultLine(source, commitmentForSource(source, restored, begun)), paidLine)
+        assert.isFalse(HandoffsModel.offersHelpToPay(source, commitmentForSource(source, restored, begun)))
+        assert.isTrue(HandoffsModel.offersHelpToPay(nextBill, commitmentForSource(nextBill, restored, begun)))
       })
     }
   })
@@ -1594,6 +1659,52 @@ describe("Grace story-driven QA coverage", () => {
         assert.equal(confirmed[0]?.outcome, "Applied")
         assert.equal(reused[0]?.outcome, "NothingAsked")
         assert.equal(stale[0]?.outcome, "NotHerTurn")
+      })
+    }
+  })
+
+  // spec/app/agentActions.md, "Story: Ask Grace about my calendar"
+  it.live("an appointment asked for by name is the one still to come, and a finished one only when no other is left or it is alerting", () => effect {
+    try Effect.sync(() => webView.window.localStorage.clear())
+    provide application(undefined) {
+      const desk = try Workspace.Machine
+      const acts = try Agent
+      const question = try ProposalModel.Machine
+      const view = try (try Instances).calendar(tablet)
+      const { owner, calendarId } = try view.get()
+      const hour = 3_600_000
+      const week = 7 * 24 * hour
+      const ended = Date.now() - 2 * hour
+      const saved = (occurrenceId: string, title: string, startAt: number) => {
+        const entry = Calendar.create(Calendar.initial, { ...Calendar.noIdentity, owner, calendarId, occurrenceId },
+          { ...Calendar.noDetails, title, timezone: "UTC", startAt, endAt: startAt + hour, reminderEnabled: true, leadTime: hour }, "CalendarUser")
+        return Calendar.save(Calendar.approveSave(entry, entry.revision, "CalendarUser"), entry.revision, true, "CalendarStore")
+      }
+      for (const incoming of [saved("class-today", "Water class", ended), saved("class-next", "Water class", ended + week), saved("lunch", "Lunch with Ann", ended)])
+        try view.send({ type: "publishOccurrence", incoming, seriesVersion: 0, scheduleVerified: true }, sentBy("ViewStore"))
+      const asked = effect (action: GraceAction) => {
+        const [applied] = try acts.apply([action], try currentTypedRequest(desk))
+        const { ask } = try question.get()
+        question.send({ type: "withdraw", interruption: "Cancellation" }, sentBy("Host")) catch () => undefined
+        return { outcome: applied?.outcome, ask }
+      }
+      const cancelled = try asked({ kind: "proposeDeletion", entry: "water class", scope: "ThisOccurrence" })
+      const moved = try asked({ kind: "proposeChange", entry: "water class", time: "15:00" })
+      const past = try asked({ kind: "proposeDeletion", entry: "lunch", scope: "ThisOccurrence" })
+      view.send({ type: "changeOccurrence", id: "class-today", command: { tag: "AdvanceClock", now: Date.now() } }, sentBy("ViewClock")) catch () => undefined
+      view.send({ type: "changeOccurrence", id: "class-today", command: { tag: "ShowDueReminder" } }, sentBy("ViewClock")) catch () => undefined
+      const alerting = (try view.get()).entries.find((c) => c.identity.occurrenceId === "class-today")?.reminder
+      const [dismissed] = try acts.apply([{ kind: "dismissReminder", entry: "water class" }], try currentTypedRequest(desk))
+      const reminders = (try view.get()).entries.filter((c) => c.committed.title === "Water class").map((c) => [c.identity.occurrenceId, c.reminder])
+      try Effect.try(() => {
+        assert.equal(cancelled.outcome, "Applied")
+        assert.equal(cancelled.ask.tag === "DeleteAsk" ? cancelled.ask.review.id : "", "class-next")
+        assert.equal(moved.ask.tag === "ChangeAsk" ? moved.ask.review.id : "", "class-next")
+        assert.equal(moved.ask.tag === "ChangeAsk" ? dayOf(moved.ask.review.details.startAt) : 0, dayOf(ended + week))
+        assert.equal(past.ask.tag === "DeleteAsk" ? past.ask.review.id : "", "lunch")
+        assert.equal(alerting, "ReminderShown")
+        assert.equal(dismissed?.outcome, "Applied")
+        assert.deepEqual(reminders.toSorted(), [["class-next", "ReminderWaiting"], ["class-today", "ReminderDismissed"]])
       })
     }
   })
