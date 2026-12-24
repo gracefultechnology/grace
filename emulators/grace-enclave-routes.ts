@@ -3640,6 +3640,14 @@ function mediaDataToSave(
   return clips.length === 0 && shows.length === 0 ? data : { ...data, clips, shows, onTablet };
 }
 
+function digestOf(data: Record<string, unknown>) {
+  return {
+    seniorName: typeof data.seniorName === "string" && data.seniorName.trim().length > 0 ? data.seniorName : "Margaret Hill",
+    online: typeof data.online === "boolean" ? data.online : true,
+    batteryPct: typeof data.batteryPct === "number" && Number.isFinite(data.batteryPct) ? data.batteryPct : 92,
+  };
+}
+
 export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
   if (handlePlatformComplianceRoutes(ctx)) return true;
   const { req, hh, session, reply } = ctx;
@@ -3673,17 +3681,8 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
         return true;
       }
       if (area === "digest") {
-        const seniorName =
-          typeof recordArea.data.seniorName === "string" && recordArea.data.seniorName.trim().length > 0
-            ? recordArea.data.seniorName
-            : "Margaret Hill";
-        const online = typeof recordArea.data.online === "boolean" ? recordArea.data.online : true;
-        const batteryPct =
-          typeof recordArea.data.batteryPct === "number" && Number.isFinite(recordArea.data.batteryPct)
-            ? recordArea.data.batteryPct
-            : 92;
-        const enrichedData = { seniorName, online, batteryPct, ...recordArea.data };
-        reply(200, { seniorName, online, batteryPct, householdId, area, revision: recordArea.revision, data: enrichedData });
+        const digest = digestOf(recordArea.data);
+        reply(200, { ...digest, householdId, area, revision: recordArea.revision, data: { ...digest, ...recordArea.data } });
         return true;
       }
       reply(200, { householdId, area, revision: recordArea.revision, data: recordArea.data });

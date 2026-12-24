@@ -2,6 +2,7 @@ import { Fragment, type ComponentProps, type ComponentType } from "react";
 import { ArrowUp, Inbox, TriangleAlert } from "lucide-react";
 import type { IconProps } from "../icons.tsx";
 import { cn } from "../lib/cn.ts";
+import { accountColours } from "./accountColours.ts";
 import { mailIcons } from "./mailIcons.ts";
 import { SideNav, SideNavItem, type SideNavProps } from "./SplitView.tsx";
 
@@ -26,9 +27,6 @@ const navLabels: MailFolderNavLabels = {
   allInboxes: "All inboxes",
   needsSignIn: "Needs you to sign in again",
 };
-
-/** The avatar tones that accounts take in turn as they are added, wherever an account shows its colour. */
-export const accountColours = [6, 2, 3, 1, 5] as const;
 
 const dotTones = { 1: "bg-avatar-1", 2: "bg-avatar-2", 3: "bg-avatar-3", 5: "bg-avatar-5", 6: "bg-avatar-6" };
 

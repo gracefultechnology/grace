@@ -2599,7 +2599,7 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       });
       expect(result).toMatchObject({ ok: false, status: "error", error: "no browser here" });
       expect(proxies).toHaveLength(1);
-      await expect(fetch(proxies[0]!)).rejects.toMatchObject({ cause: { code: "ECONNREFUSED" } });
+      await expect(fetch(proxies[0])).rejects.toMatchObject({ cause: { code: "ECONNREFUSED" } });
     } finally {
       await started.close();
     }
