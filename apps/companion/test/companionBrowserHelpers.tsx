@@ -25,10 +25,11 @@ import {
   type EnclaveAuditChainRecord,
   type EnclaveCallingActionPayload,
   type EnclaveCallingSnapshot,
+  type EnclaveConciergeVoiceActionPayload,
   type EnclaveReminderActionPayload,
   type EnclaveRemindersSnapshot,
 } from "../src/enclaveClient.vibe";
-import { readHouseholdParity } from "../src/enclaveWireSchemas.ts";
+import { readHouseholdParity, type VoiceCallPhase } from "../src/enclaveWireSchemas.ts";
 import type { WebsiteBillReview } from "../src/companionTypes.ts";
 import { primeCompanion } from "../src/useCompanion.ts";
 import { savedCircle } from "./nativeBridge.fixture.ts";
@@ -52,6 +53,7 @@ export interface TestEnclaveOverrides {
   readonly b2bItems?: readonly { readonly id: string; readonly question: string; readonly answer: string }[];
   readonly fetchCalling?: () => TestCallingSnapshot;
   readonly onSyncCalling?: (payload: EnclaveCallingActionPayload) => TestCallingSnapshot | EnclaveRequestError | void;
+  readonly onVoice?: (payload: EnclaveConciergeVoiceActionPayload) => VoiceCallPhase;
 }
 
 export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
@@ -241,7 +243,7 @@ export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
           items: overrides.b2bItems ?? [],
         }),
       fetchConciergeVoice: () => Effect.succeed({ phase: "Idle" }),
-      syncConciergeVoice: () => Effect.succeed({ ok: true }),
+      syncConciergeVoice: (payload) => Effect.sync(() => ({ phase: overrides.onVoice?.(payload) ?? "CallIdle" })),
       fetchHumanDesk: () =>
         Effect.succeed({ householdId: "household-1", state: { fido2Verified: true, vdiVerified: true, jitGranted: true } }),
       syncHumanDesk: () => Effect.succeed({ ok: true }),

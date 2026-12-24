@@ -2354,6 +2354,8 @@ it.effect(
             responsePayload = { householdId, documents: [] }
           } else if (url.pathname.endsWith("/circle") && req.method === "GET") {
             responsePayload = { ...circleWire(circleInitial), householdParity: {} }
+          } else if (url.pathname.endsWith("/concierge/voice")) {
+            responsePayload = { householdId, state: { phase: "Dialing" } }
           } else if (url.pathname.includes("/concierge/") && req.method === "GET") {
             responsePayload = servicesWire(savedServices(), url.pathname) ?? responsePayload
           } else if (url.pathname.endsWith("/audit/chain")) {

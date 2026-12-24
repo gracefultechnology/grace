@@ -133,6 +133,24 @@ export const LegacyInviteLookupSchema = Schema.Struct({
   role: Schema.optionalKey(Schema.String),
 });
 
+const VoiceCallPhaseSchema = Schema.Literals([
+  "CallIdle",
+  "Dialing",
+  "Disclosing",
+  "ActiveConversation",
+  "HoldMonitor",
+  "WarmConference",
+  "LeavingVoicemail",
+  "HumanTransferred",
+  "CallEnded",
+]);
+
+export type VoiceCallPhase = typeof VoiceCallPhaseSchema.Type;
+
+export const VoiceActionResponseSchema = Schema.Struct({
+  state: Schema.Struct({ phase: VoiceCallPhaseSchema }),
+});
+
 export const LiveKitConnectionSchema = Schema.Struct({
   url: Schema.String,
   roomName: Schema.String,
