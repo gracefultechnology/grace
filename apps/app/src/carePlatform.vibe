@@ -1480,6 +1480,8 @@ export const carePlatform = (
     const runConcierge: RunCareEffect = (action, refusalNotice) =>
       run(() => Effect.ensuring(action(), Ref.update(conciergeActions, (n) => n + 1)), refusalNotice)
 
+    const stopsUntold = try Ref.make(0)
+
     function buildHandlers(d: CareDomain) {
       const circleDomain = circleHandlers(d.circle, d.remote, d.homeServices, d.auditLog, householdIdRef, enclave, runConcierge, pendingInviteRef, { posts: susanAlertPosts, gate, scope, refresh })
       return {
@@ -1488,7 +1490,7 @@ export const carePlatform = (
         resendSusanAlerts: circleDomain.resendSusanAlerts,
         confirmSusanAlerts: circleDomain.confirmSusanAlerts,
         methods: {
-          ...remoteHandlers(d.remote, livekitRef, d.music, d.videos, scope, privacy, enclave, refresh, run),
+          ...remoteHandlers(d.remote, livekitRef, d.music, d.videos, scope, privacy, enclave, refresh, stopsUntold, run),
           ...wellnessHandlers(d.wellness, d.nonSamd, morningMood, enclave, run),
           ...circleDomain.handlers,
           ...mediaHandlers(d.music, d.videos, enclave, stationStore, run),
@@ -1574,6 +1576,7 @@ export const carePlatform = (
         return (!enclave.accountBound || reach.status === "HouseholdConnected")
           && householdRequestAllowed(reach, reach.caller, "/api/product/enclave/calling")
       },
+      stopsUntold,
       recordSyncDegraded,
       () => Effect.flatMap(Ref.get(domainRef), (d) => syncSavedStations(enclave, d.music, stationStore)),
       () => effect {

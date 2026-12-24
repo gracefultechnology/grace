@@ -5,7 +5,7 @@ import type { Machine as VideosMachine } from "../../gen/app__videos.effect.vibe
 import { Machine as Workspaces, privateSurfaceActive, type Workspace } from "../../gen/app__workspace.effect.vibe"
 import { shareAskTimeoutSec } from "../../gen/shared__calling.effect.vibe"
 import { sentBy } from "../actors.auth.vibe"
-import { isVerifiedEnclavePayload, type EnclavePayload, type EnclaveSyncClient } from "../enclaveClient.vibe"
+import { EnclaveRequestError, isVerifiedEnclavePayload, type EnclavePayload, type EnclaveSyncClient } from "../enclaveClient.vibe"
 import type { PrivateViewPlugin, RemoteKillSwitchEvent } from "../surfacePlugin.ts"
 import type { LiveCallControl, LiveCallWanted } from "./liveCall.ts"
 import type { CarePlatformSnapshot, LiveKitConnection, RefreshCare, RunCareEffect } from "./model.vibe"
@@ -86,6 +86,24 @@ effect function applyRemoteRedaction(privacy: PrivateViewPlugin | undefined, act
   }
 }
 
+// spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
+effect function tellSharingStopped(remote: CallingService.Shape, enclave: EnclaveSyncClient) {
+  const { callId } = try remote.state()
+  const epoch = enclave.currentEpoch()
+  let waitSec = 1
+  while (true) {
+    const settled = Effect.as(enclave.postCalling({ event: { type: "stopSharing" } }), true) catch effect (error) => {
+      try logWarning("Enclave share stop sync failed", error)
+      return error instanceof EnclaveRequestError && error.status === 403
+    }
+    if (settled) return
+    try sleep(Duration.seconds(waitSec))
+    waitSec = Math.min(30, waitSec * 2)
+    const now = try remote.state()
+    if (enclave.currentEpoch() !== epoch || now.callId !== callId || (now.phase !== "Live" && now.phase !== "Ringing") || now.sharePhase !== "NotSharing") return
+  }
+}
+
 effect function executeKillSwitch(
   remote: CallingService.Shape,
   scope: Scope.Scope,
@@ -93,6 +111,7 @@ effect function executeKillSwitch(
   enclave: EnclaveSyncClient,
   trigger: KillTrigger,
   refresh: RefreshCare,
+  stopsUntold: Ref.Ref<number>,
   nativeTeardownMs?: number,
 ): CarePlatformSnapshot!! {
   const startedAt = try Clock.currentTimeMillis
@@ -138,11 +157,9 @@ effect function executeKillSwitch(
   } else if (terminator === undefined && nativeTeardownMs === undefined && before.videoRedacted) {
     try fork.in(scope) applyRemoteRedaction(privacy, false)
   }
-  if (isShareAsk(before.sharePhase) && enclave.configured) {
-    try fork.in(scope) effect {
-      enclave.postCalling({ event: { type: "stopSharing" } }) catch effect (error) =>
-        try logWarning("Enclave share stop sync failed", error)
-    }
+  if (enclave.configured) {
+    try Ref.update(stopsUntold, (count) => count + 1)
+    try fork.in(scope) Effect.ensuring(tellSharingStopped(remote, enclave), Ref.update(stopsUntold, (count) => count - 1))
   }
   const actionCode = slaBreached || !killRecorded
     ? "tablet_remote_kill_sla_breach_" + trigger
@@ -160,6 +177,7 @@ export effect function applyRemoteCallingPayload(
   remote: CallingService.Shape,
   livekitRef: Ref.Ref<LiveKitConnection | null>,
   payload: EnclavePayload | undefined,
+  stopUntold = false,
 ): boolean!! {
   if (!isVerifiedEnclavePayload(payload)) return false
   let changed = false
@@ -195,7 +213,7 @@ export effect function applyRemoteCallingPayload(
       if (ok) changed = true
     }
   }
-  if (try mirrorRemoteAsk(remote, remoteSharePhase, remoteShareAskedBy)) changed = true
+  if (!stopUntold && (try mirrorRemoteAsk(remote, remoteSharePhase, remoteShareAskedBy))) changed = true
   if (try mirrorRemoteMedia(remote, remoteState)) changed = true
   if (try mirrorRemoteSharing(remote, remoteState, remoteSharePhase)) changed = true
   if (try mirrorRemoteEnd(remote, remoteState, remotePhase)) changed = true
@@ -366,6 +384,7 @@ export effect function wireWorkspaceAndKillListeners(
   pollIntervalMs: number,
   videoCallingEnabled: boolean,
   canPollCalling: () => boolean!!,
+  stopsUntold: Ref.Ref<number>,
   recordSyncDegraded?: (area: string, degraded: boolean) => void!!,
   syncStations?: () => boolean!unknown,
   canPollStations?: () => boolean!!,
@@ -395,6 +414,7 @@ export effect function wireWorkspaceAndKillListeners(
     try fork.scoped Stream.runForEach(Stream.tick(Duration.millis(pollIntervalMs)), () => effect {
       if (!(try canPollCalling())) return
       const pollEpoch = enclave.currentEpoch()
+      const untoldBefore = try Ref.get(stopsUntold)
       const polled = Effect.map(enclave.getCalling(), (payload) => ({ ok: true as const, payload })) catch () => ({
         ok: false as const,
         payload: undefined,
@@ -410,7 +430,7 @@ export effect function wireWorkspaceAndKillListeners(
           return
         }
         const calls = try currentCalls()
-        const changed = try applyRemoteCallingPayload(calls.remote, livekitRef, polled.payload)
+        const changed = try applyRemoteCallingPayload(calls.remote, livekitRef, polled.payload, untoldBefore + (try Ref.get(stopsUntold)) > 0)
         try syncMediaCallState(calls)
         if (recordSyncDegraded !== undefined) {
           try recordSyncDegraded("calling", false)
@@ -443,7 +463,7 @@ export effect function wireWorkspaceAndKillListeners(
         tryPromise(() => listen("remoteKillSwitch", (event) => { Queue.offerUnsafe(queue, event) })),
         (handle) => Effect.ignore(tryPromise(() => handle.remove())),
       ).pipe(Effect.ignore)),
-      (event) => Effect.flatMap(currentCalls(), ({ remote }) => Effect.asVoid(executeKillSwitch(remote, scope, privacy, enclave, event.trigger, refresh, event.teardownMs))),
+      (event) => Effect.flatMap(currentCalls(), ({ remote }) => Effect.asVoid(executeKillSwitch(remote, scope, privacy, enclave, event.trigger, refresh, stopsUntold, event.teardownMs))),
     )
   }
 }
@@ -469,9 +489,10 @@ export function remoteHandlers(
   privacy: PrivateViewPlugin | undefined,
   enclave: EnclaveSyncClient,
   refresh: RefreshCare,
+  stopsUntold: Ref.Ref<number>,
   run: RunCareEffect,
 ) {
-  const killRemoteSession = (trigger: KillTrigger) => executeKillSwitch(remote, scope, privacy, enclave, trigger, refresh)
+  const killRemoteSession = (trigger: KillTrigger) => executeKillSwitch(remote, scope, privacy, enclave, trigger, refresh, stopsUntold)
 
   effect function postCallingEnclave(event: Record<string, unknown>) {
     if (!enclave.configured) return undefined
