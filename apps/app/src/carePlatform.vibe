@@ -753,6 +753,7 @@ effect function hydrateCareFromEnclave(input: {
     if (!isCurrent()) return
     const currentReach = try Ref.get(householdReachRef)
     try Ref.set(householdReachRef, householdRefused(currentReach, startCaller))
+    enclave.markRefused()
     try Ref.set(householdIdRef, "")
     try receiveCalendar(undefined)
     try receiveReminders(null)
