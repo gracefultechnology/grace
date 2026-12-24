@@ -21,7 +21,7 @@ import { primaryHelperNameOf } from "./carePlatform.vibe";
 import { Handoffs } from "./handoffs.vibe";
 import { site } from "./origin.ts";
 import { reminderSummary } from "./care/reminders.ts";
-import { type CalendarInstance, useAccounts, useCalendarActions, useCalendarKeys, useCalendarNote, useCarePlatform, useCarePlatformActions, useProposal, useRecoveredCalendarDrafts, useRuntime, useWorkspace, WithCalendars } from "./useApp.ts";
+import { type CalendarInstance, useAccounts, useBillPayments, useCalendarActions, useCalendarKeys, useCalendarNote, useCarePlatform, useCarePlatformActions, useProposal, useRecoveredCalendarDrafts, useRuntime, useWorkspace, WithCalendars } from "./useApp.ts";
 
 const GETTING_THERE_STORAGE_KEY = "grace.calendar.gettingThere";
 
@@ -139,6 +139,7 @@ type ShownProps = Covered & {
 function Shown({ registry, canAccount, sendAccount, pending, views, now, ...props }: ShownProps) {
   const runtime = useRuntime();
   const { workspace, can, send, guide: graceGuide } = useWorkspace();
+  const payments = useBillPayments();
   const care = useCarePlatform();
   const careActions = useCarePlatformActions();
   const { family, open: showFamily, dialog } = useFamilyCalendar();
@@ -248,7 +249,7 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
     // spec/app/calendarView.md, "Story: Open the bill behind a calendar entry"
     // spec/app/handoffs.md, "Story: Return to the task and see its actual result"
     const source = currentCalendarSource(open.state);
-    const commitment = workspace && commitmentForSource(source, workspace);
+    const commitment = workspace && commitmentForSource(source, workspace, payments);
     const status = commitment ? commitmentStatuses[visibleOutcome(source, commitment)] : "unknown";
     const baseDeleteDescription = d.recurrence === "Once"
       ? `${formatLongDate(dayOf(d.startAt))} at ${timeLabel(d.startAt)}.`

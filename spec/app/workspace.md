@@ -3709,7 +3709,9 @@ the counts, whether her tap was seen, the last durable result with its
 evidence and the website's confirmation number, and whether she has said she
 looked. It holds no password and no card number, a longer number in its words
 keeps only its last four digits, and a page's address keeps only its website.
-A review that was never sent leaves no record. Every record whose result is
+A payment begun from a bill's email or calendar entry also keeps which bill
+that was, whole, so the bill still shows its result after a restart
+([handoffs](./handoffs.md)). A review that was never sent leaves no record. Every record whose result is
 not known is kept, and the twenty newest of the others. If the record
 cannot be saved, or there is nowhere to save it, Grace does not point at the
 button, says so and offers to try again.
