@@ -6,7 +6,9 @@ import { commands, page, userEvent } from "vitest/browser";
 import { loadWaitSeconds } from "../gen/app__browser.ts";
 import { Machine as PageLayers } from "../gen/app__surface.effect.vibe";
 import { Machine as Setup } from "../gen/app__setup.effect.vibe";
+import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { Machine as WebsiteRequests } from "../gen/app__websiteRequests.effect.vibe";
+import { sentBy } from "../src/actors.auth.vibe";
 import type { FilesPort } from "../src/filesPlugin.ts";
 import { client, script, signIn } from "./cloud.vibe";
 import { androidPagePluginAtItsBoundary, BrowserControl, decisionCloud, launch, SelectorRead, startBrowserReadPlan, typedAddress } from "./journey.tsx";
@@ -385,6 +387,36 @@ it(`Enter a website and understand loading or failure (spec/app/browser.md, "Sto
   await expect.poll(() => openings().map((o) => o.failed)).toEqual([true]);
   expect(count("openExternalLink")).toBe(dialed);
 }, 180_000);
+
+it(`Websites follow my text size (spec/app/browser.md, "Manual page changes and zoom invalidate observations without restyling the website")`, async () => {
+  const seen: (number | "page")[] = [];
+  let refuses = false;
+  const device = androidPagePluginAtItsBoundary({ createSurface: () => { seen.push("page"); return Promise.resolve({}); } });
+  const display = {
+    getDevice: () => Promise.resolve({ lockTaskActive: false }), setBrightness: () => Promise.resolve(), setVolume: () => Promise.resolve(),
+    setWebsiteTextZoom: ({ percent }: { percent: number }) => {
+      if (refuses) return Promise.reject(new Error("Device unavailable"));
+      seen.push(percent);
+      return Promise.resolve();
+    },
+  };
+  const { runtime, workspace } = await launch(device.plugin, { native: false, display });
+  const choose = (textSize: "Larger" | "Largest") => runtime.runPromise(Effect.flatMap(Effect.service(Workspaces), (m) =>
+    m.send({ type: "changePreferences", settings: { ...workspace().preferences.session, textSize } }, sentBy("Person"))));
+  const address = page.getByRole("textbox", { name: "Address" });
+  await userEvent.click(page.getByRole("button", { name: "Internet" }));
+  await userEvent.type(address, "example.com{Enter}");
+  await expect.poll(() => seen).toEqual(["page", 100]);
+  await choose("Largest");
+  await expect.poll(() => ({ seen, zoom: workspace().browser.tabs[0].zoomPercent })).toEqual({ seen: ["page", 100, 150], zoom: 150 });
+  await userEvent.click(page.getByRole("button", { name: "Open a new tab" }));
+  await userEvent.type(address, "example.com/next{Enter}");
+  await expect.poll(() => seen).toEqual(["page", 100, 150, "page", 150]);
+  refuses = true;
+  await choose("Larger");
+  await Effect.runPromise(Effect.sleep("500 millis"));
+  expect({ seen, size: workspace().preferences.session.textSize, zoom: workspace().browser.tabs[1].zoomPercent }).toEqual({ seen: ["page", 100, 150, "page", 150], size: "Larger", zoom: 100 });
+}, 60_000);
 
 function websiteLibrary() {
   const statement = { id: crypto.randomUUID(), kind: "pdf", name: "statement.pdf", savedAt: Date.now(), pages: 1, website: "https://example.com", from: "example.com" };
