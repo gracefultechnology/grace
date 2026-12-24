@@ -189,10 +189,9 @@ is checked against Grace's distribution policy in `scripts/android.ts`, using th
 and signer parsers from `@elizaos/os`. Backups are disabled and only listed components can
 be exported, with their required permissions. The check also requires a version and rejects source
 maps and test-only names. Grace checks the compiled network security resource that Android uses.
-Standard builds let Grace's browser open `http://` websites and Wi-Fi sign-in pages, and refuse
-cleartext HTTP to `graceforseniors.com`, `eliza.app` and everything under them. A release build requires
-`GRACE_ENCLAVE_ORIGIN` to be on one of those domains. TLS uses Android's default trust settings.
-The BillWorld fixture disables all cleartext while trusting only the episode CA for localhost. A failed build or check removes its APKs and the manifest,
+Standard builds disable cleartext HTTP app-wide (captive Wi-Fi sign-in stays in Android's system
+`CaptivePortalLogin`). TLS uses Android's default trust settings.
+The BillWorld fixture also disables cleartext while trusting only the episode CA for localhost. A failed build or check removes its APKs and the manifest,
 an earlier build's included. An interrupted build can still leave an APK the manifest does not list,
 so installing (`--install`, `--emulator`, the BillWorld run) and `pnpm aosp` refuse any APK whose
 SHA-256 differs from its entry in the `apk-manifest.json` beside it. The build
