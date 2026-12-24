@@ -28,6 +28,7 @@ const currentBalance = labelled(String.raw`current\s+balance`);
 const paymentFee = labelled(String.raw`(?:convenience|service|processing|payment|card)\s+fee`);
 const noFee = /\bno\s+(?:(?:convenience|service|processing|payment|extra|additional)\s+)?fees?\b(?!\s+(?:if|when|unless|until))/iu;
 const dueDate = new RegExp(String.raw`(?<!past\s)\b(?:due\s+date|due\s+(?:on|by)|payment\s+due|due)\s*:?\s*(${dateWords})(?!\d)`, "giu");
+const amountDueBy = new RegExp(String.raw`(?:due|pay)\s*:?\s*${moneyWords}\s+(?:is\s+due\s+)?(?:by|on)\s+(${dateWords})(?!\d)`, "giu");
 const uncertain = /\b(?:if|when|once|unless|until|not|no|never|isn['’]t|aren['’]t|will\s+be|can\s+be|to\s+be|last|previous|cancell?ed)\b/iu;
 const scheduledPayment = new RegExp(String.raw`\bscheduled\s+payments?\b.*(?:${moneyWords}|${dateWords})|\bpayment\b.*\b(?:is|has\s+been|already)?\s*(?:scheduled|pending)\s+(?:for|on)\b|\b[1-9]\d*\s+(?:scheduled|pending)\s+payments?\b|\bpending\s+payments?\b.*${moneyWords}`, "iu");
 const automatic = /^(?:(?:your\s+)?(?:auto\s?-?pay(?:ments?)?|automatic\s+payments?)\s*(?::|is|are)?\s*(?:currently\s+|now\s+)?(?:on|enrolled|active|enabled)|you(?:['’]re|\s+are)\s+(?:currently\s+|now\s+)?enrolled\s+in\s+(?:auto\s?-?pay|automatic\s+payments?))[.!]?$/iu;
@@ -73,6 +74,16 @@ function onlyAmount(text: string, label: RegExp): Balance {
   const found = new Set([...text.matchAll(label)].map((match) => centsOf(match[1])).filter((cents) => cents >= 0));
   const [amount] = found;
   return found.size === 1 ? { known: true, amount } : unread;
+}
+
+// spec/app/bills.md, "An email is only read, never obeyed: what it says cannot choose where, whom or how much she pays"
+/** @throws {never} */
+export function billWritten(text: string, today: number): { readonly amount: Balance; readonly dueDay: number } {
+  const amounts = new Set([amountDue, statementBalance].flatMap((label) => [...text.matchAll(label)].map((match) => centsOf(match[1]))).filter((cents) => cents >= 0));
+  const days = new Set([dueDate, amountDueBy].flatMap((label) => [...text.matchAll(label)].map((match) => dayWritten(match[1], today))).filter((day) => day > 0));
+  const [amount] = amounts;
+  const [dueDay] = days;
+  return { amount: amounts.size === 1 ? { known: true, amount } : unread, dueDay: days.size === 1 ? dueDay : 0 };
 }
 
 function accountsOffered(elements: readonly PageElement[]): string[] {
@@ -167,8 +178,10 @@ export function payShown(elements: readonly PageElement[], pay: Proposal, today:
   return { ...pay, amount: amounts.length === 1 ? amounts[0] : pay.amount, day: days.length === 1 ? days[0] : pay.day };
 }
 
-const dollars = (cents: number) => `$${Math.floor(cents / 100).toLocaleString("en-US")}.${String(cents % 100).padStart(2, "0")}`;
-const dayWords = (day: number) => new Date(day * 86_400_000).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric" });
+/** @throws {never} */
+export const dollars = (cents: number) => `$${Math.floor(cents / 100).toLocaleString("en-US")}.${String(cents % 100).padStart(2, "0")}`;
+/** @throws {never} */
+export const dayWords = (day: number) => new Date(day * 86_400_000).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric" });
 
 // spec/app/prep.md, "The person checks the bill facts before any payment question, and saying they look wrong reads them again"
 /** @throws {never} */

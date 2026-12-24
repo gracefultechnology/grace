@@ -27,6 +27,8 @@ import { CarePlatform } from "./carePlatform.vibe"
 import { remindersOn, reminderTabletStatus, type TabletReminder } from "./care/reminders.ts"
 import { dayOf } from "./calendarWindow.vibe"
 import { actionKinds } from "./actionVocabulary.ts"
+import { Bills, billsTold } from "./bills.vibe"
+import type { BillList } from "../gen/app__bills.effect.vibe"
 import { SavedDetailsService } from "./savedDetails.vibe"
 import { webView } from "./surfacePlugin.ts"
 import { billLines } from "./billFacts.ts"
@@ -59,6 +61,7 @@ export type Scene = {
   readonly noNumberShown?: boolean
   readonly lookFirst?: string
   readonly bill?: readonly string[]
+  readonly bills?: BillList
   readonly siteGuide?: readonly string[]
 }
 
@@ -82,6 +85,7 @@ export effect function looker() {
   const walkthrough = try Effect.serviceOption(Walkthrough)
   const savedDetailsService = try Effect.serviceOption(SavedDetailsService)
   const care = try Effect.serviceOption(CarePlatform)
+  const billList = try Effect.serviceOption(Bills)
   const visit = try Ref.make(noVisit)
   return effect (refreshPage = true): Scene!! => {
     const registry = try accounts.get()
@@ -154,6 +158,7 @@ export effect function looker() {
       ...(finalButtonCaregiver ? { finalButtonCaregiver } : {}),
       ...(noNumberShown ? { noNumberShown } : {}),
       ...(bill.length > 0 ? { bill } : {}),
+      ...(Option.isSome(billList) ? { bills: try billList.value.get() } : {}),
       ...(earlier ? { lookFirst: `${lookFirstWords(earlier)} It was on ${URL.parse(earlier.key.origin)?.host ?? "that website"}.` } : {}),
       ...(guided && guided.lines.length > 0 ? { siteGuide: guided.lines } : {}),
       ...(walkthroughHistory && walkthroughHistory.length > 0 ? { walkthroughHistory } : {}),
@@ -732,6 +737,7 @@ export function render(s: Scene, now: number, { notDone, unread }: Last, told: r
     `Settings: text size ${session.textSize}, volume ${session.muted ? "muted" : session.volume}, brightness ${session.brightness}, you ${session.voiceOutput ? "speak aloud" : "do not speak aloud"}, pace ${session.pace}.`,
     ...privateView || activeBrowserWalkthrough ? [] : [emailOffered(s.registry, s.emailAccess)],
     ...!privateView && s.savedDetails && s.savedDetails.length > 0 ? [`Saved details on this tablet: ${s.savedDetails.map((d) => `${d.kind}: ${d.value}`).join(", ")}.`] : [],
+    ...!privateView && s.bills ? billsTold(s.bills, (text) => quoted(cleaned(text))) : [],
     ...legacy && !privateView && !activeBrowserWalkthrough ? always(s, now) : [],
     ...!privateView && !activeBrowserWalkthrough && (device.surface === "Home" || device.surface === "Calendar" || device.surface === "Reminders") ? reminderContext(s, now) : [],
     ...assistant.activity === "NoTask" ? [] : [`You are helping with: ${assistant.goal}.`],

@@ -58,6 +58,9 @@ import type { ClashConsent, FillBy, Prep } from "../gen/app__prep.ts";
 import { PageCues } from "./pageCues.vibe";
 import { type GraceHand, type ObservedPage, type OkCheck, type ValidatedTerms, Walkthrough } from "./walkthrough.vibe";
 import type { NoticeServices } from "./notices.vibe";
+import { Bills } from "./bills.vibe";
+import { type BillFound, type BillList, billOffered } from "../gen/app__bills.ts";
+import { billEmailOf, type EmailShown } from "./billMail.ts";
 import { SavedDetailsService } from "./savedDetails.vibe";
 import type { SavedDetails } from "../gen/app__savedDetails.ts";
 import type { SetupOnboarding } from "./setupOnboarding.vibe";
@@ -67,7 +70,7 @@ import type { EntryDetails } from "../gen/app__calendar.ts";
 import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarSays, homeCalendarSignIn, homeCalendarStatus, type HomeCalendarStatus, type ManagedCalendar, plannedStatus, shownReminders, sleepLine, tabletKey, upcoming } from "../gen/app__calendars.ts";
 import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeSignIn, homeStatus, type ManagedInbox, managedHomeEmails, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
 
-export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | SetupOnboarding | SavedDetailsService | Handoffs | AccountActions | ManagedReads | FileLibrary | SpeechActions | LocalPii | Updates | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | PageCues | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices | CarePlatform | HomeShortcuts | ShortcutsMachine, never>;
+export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | SetupOnboarding | SavedDetailsService | Bills | Handoffs | AccountActions | ManagedReads | FileLibrary | SpeechActions | LocalPii | Updates | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | PageCues | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices | CarePlatform | HomeShortcuts | ShortcutsMachine, never>;
 type RuntimeEnv = Runtime extends ManagedRuntime.ManagedRuntime<infer Env, never> ? Env : never;
 
 export const RuntimeContext = createContext<Runtime | null>(null);
@@ -286,6 +289,7 @@ const micOpeningChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => St
 const spokenChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.spoken)));
 const streamingChanges = Stream.unwrap(Effect.map(Conversation, (conversation) => SubscriptionRef.changes(conversation.streaming)));
 const agentStartingChanges = Stream.unwrap(Effect.map(Conversation, (conversation) => SubscriptionRef.changes(conversation.agentStarting)));
+const billsChanges = Stream.unwrap(Effect.map(Bills, (bills) => bills.changes));
 const savedDetailsChanges = Stream.unwrap(Effect.map(SavedDetailsService, (details) => details.changes));
 
 const workspaceStores = new WeakMap<Runtime, ValueStore<Workspace | undefined>>();
@@ -316,6 +320,7 @@ const micOpeningStores = new WeakMap<Runtime, ValueStore<boolean>>();
 const spokenStores = new WeakMap<Runtime, ValueStore<Spoken>>();
 const streamingStores = new WeakMap<Runtime, ValueStore<StreamingReply>>();
 const agentStartingStores = new WeakMap<Runtime, ValueStore<boolean>>();
+const billsStores = new WeakMap<Runtime, ValueStore<BillList>>();
 const savedDetailsStores = new WeakMap<Runtime, ValueStore<SavedDetails>>();
 const minuteStores = new WeakMap<Runtime, SubscriptionStore<Date>>();
 const pageHostCache = new WeakMap<Runtime, PageHost["Service"]>();
@@ -373,6 +378,37 @@ function agentStartingStoreFor(runtime: Runtime) {
 
 function savedDetailsStoreFor(runtime: Runtime) {
   return createReadStreamStore(savedDetailsStores, runtime, () => runtime.runSync(Effect.flatMap(SavedDetailsService, (details) => details.get())), savedDetailsChanges);
+}
+
+function billsStoreFor(runtime: Runtime) {
+  return createReadStreamStore(billsStores, runtime, () => runtime.runSync(Effect.flatMap(Bills, (bills) => bills.get())), billsChanges);
+}
+
+// spec/app/bills.md, "Story: Grace keeps one record of each of my bills"
+export function useBills() {
+  const runtime = useRuntime();
+  const store = billsStoreFor(runtime);
+  const list = useSyncExternalStore(store.subscribe, store.get, store.get);
+  return useMemo(() => {
+    const run = (act: (bills: Bills["Service"]) => Effect.Effect<boolean>) => runtime.runPromise(Effect.flatMap(Bills, act)).catch(() => false);
+    return {
+      list,
+      answer: (mention: BillFound, hers: boolean) => run((bills) => bills.answer(mention, hers)),
+      sayPaid: (billKey: string) => run((bills) => bills.sayPaid(billKey)),
+      remind: (billKey: string) => run((bills) => bills.remind(billKey)),
+      help: (billKey: string) => run((bills) => bills.help(billKey)),
+    };
+  }, [list, runtime]);
+}
+
+// spec/app/bills.md, "Story: See a bill that came by email, and say if it is mine"
+export function useEmailBill(shown: EmailShown | undefined) {
+  const today = useToday();
+  const bills = useBills();
+  const { shortcuts } = useHomeShortcuts();
+  const mail = useMemo(() => shown && billEmailOf(shown, today, [...new Set([...shortcuts.items.map(({ domain }) => domain), ...bills.list.bills.filter(({ hers }) => hers).map(({ site }) => site)])]),
+    [shown, today, shortcuts, bills.list]);
+  return mail && { mail, bills, today, offered: billOffered(bills.list, mail), herAddress: shortcuts.items.find(({ domain }) => domain === mail.mention.site)?.url };
 }
 
 export function useSavedDetails(): SavedDetails {
