@@ -2039,6 +2039,8 @@ it("Signed-in tablet hydrates household through native custodian and denies an u
     id: "legacy-plan", title: "Meet Susan", outcome: "Skipped", startDate: "2026-12-07", outcomeDate: "2026-12-07",
   }]);
   expect((await sharedReminders())[1]?.timeLabel).not.toContain("T09:00");
+  // spec/app/calendar.md, "The household keeps only a reminder the tablet can read, and never writes over a list it cannot read"
+  expect((await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).unreadReminders).toBe(1);
   expect(requests.filter((req) => req.path.endsWith("/reminders")).map((req) => req.method)).toEqual(["GET"]);
   expect(requests.filter((req) => req.path.endsWith("/companion/calendar")).map((req) => req.method)).toEqual(["GET"]);
   expect(requests.every((r) => r.accountId === "household-owner")).toBe(true);

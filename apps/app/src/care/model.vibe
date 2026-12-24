@@ -64,6 +64,7 @@ export type CarePlatformSnapshot = {
   readonly reminderDraft: TabletReminder | null
   readonly dueReminderId: string | null
   readonly familyAlerts: FamilyAlerts
+  readonly unreadReminders: number
   readonly nonSamd: NonSamdGuard
   readonly wellness: WellnessEnrichment
   readonly deviceHardening: DeviceHardening

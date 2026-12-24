@@ -478,6 +478,36 @@ pure def lawDefaultReminderDoesNotTellFamily(details: EntryDetails): bool =
   details == noDetails implies not(details.reminder.tellFamily)
 ```
 
+### The household keeps only a reminder the tablet can read, and never writes over a list it cannot read
+
+A reminder the tablet cannot read would never ring, and nobody would know. So
+the household takes a new or changed reminder only when its time is a time of
+day, its days are real days of the week in order, and it names days exactly
+when it comes on some days. Anything else is refused, wherever it comes from,
+and nothing changes. One bad reminder in a whole list refuses the whole list.
+
+If the household's stored list itself cannot be read, the household says so and
+keeps it as it is. It never answers with an empty list, which would clear her
+alarms, and it never puts a new list in its place. The tablet then goes on with
+the list it kept.
+
+One stored reminder the tablet cannot read never silences the others: they are
+shown and ring as usual, and Reminders says how many it could not read, so that
+the person who set it can look at it.
+
+```quint
+pure def readsReminder(minutes: int, r: Recurrence, named: List[int]): bool =
+  minutes >= 0 and minutes < 1440 and reminderRepeats(r) and validDays(named) and ((r == OnDays) iff (named.length() > 0))
+pure def listTaken(listReads: bool, everyOneReads: bool): bool = listReads and everyOneReads
+pure def showsUnread(total: int, readable: int): bool = total > readable
+pure val minutesValues = Set(-1, 0, 480, 1439, 1440)
+pure val namedValues: Set[List[int]] = Set(List(), List(1, 3, 5), List(5, 1), List(7))
+pure def lawAReminderTheTabletCannotPlaceIsRefused(minutes: int, r: Recurrence, named: List[int]): bool =
+  readsReminder(minutes, r, named) implies
+    (minutes >= 0 and minutes < 1440 and (r == OnDays implies named.length() > 0) and (r != OnDays implies named.length() == 0))
+pure def lawAnUnreadableListIsNeverReplaced(everyOneReads: bool): bool = not(listTaken(false, everyOneReads))
+```
+
 ### A reminder comes at its time
 
 A saved reminder waiting for its first time of asking is due at its own

@@ -324,6 +324,7 @@ const snapshotKeys = [
   "reminderDraft",
   "dueReminderId",
   "familyAlerts",
+  "unreadReminders",
   "nonSamd",
   "wellness",
   "deviceHardening",
@@ -1067,6 +1068,7 @@ effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | u
   const reminderDraft = try Ref.make<TabletReminder | null>(null)
   const reminderRevision = try Ref.make<number | undefined>(undefined)
   const familyAlertsRef = try Ref.make<FamilyAlerts>("AlertsUnknown")
+  const unreadRemindersRef = try Ref.make(0)
   const remoteOutcomes = new Map<string, string>()
   const remoteOutcome = (r: TabletReminder) => `${r.outcomeDate ?? ""}/${r.outcome}/${r.snoozes}`
   const householdIdRef = try Ref.make<string>(boundary.householdId ?? "")
@@ -1106,6 +1108,7 @@ effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | u
       reminderDraft: Ref.get(reminderDraft),
       dueReminderId: Ref.get(dueReminderRef),
       familyAlerts: Ref.get(familyAlertsRef),
+      unreadReminders: Ref.get(unreadRemindersRef),
       nonSamd: d.nonSamd.state(),
       wellness: d.wellness.state(),
       deviceHardening: d.deviceHardening.state(),
@@ -1149,7 +1152,7 @@ effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | u
     sharedEnclave, enclave, dispatchContext, videoCallingEnabled, savedDetails, initialDomain, domainRef, initialCaller,
     initialEpoch, householdReachRef, pendingPairingRef, answeredPairingRef, livekitRef, stationStore, clipsMetaRef, rideDraftRef,
     storage, companionEvents, companionRevision, remindersRef, dueReminderRef, reminderDraft, reminderRevision, familyAlertsRef,
-    remoteOutcomes, remoteOutcome, householdIdRef, morningMood, lastNotice, syncDegradedRef, syncErrorRef,
+    unreadRemindersRef, remoteOutcomes, remoteOutcome, householdIdRef, morningMood, lastNotice, syncDegradedRef, syncErrorRef,
     hydrationFiberRef, scope, gate, liveCall, remotePointerRef, stateRef, refresh, recordSyncDegraded, pollIntervalMs, waiting
   }
 }
@@ -1177,7 +1180,7 @@ effect function watchCareSchedules(
 ) {
   const {
     enclave, householdReachRef, storage, companionEvents, companionRevision, remindersRef, dueReminderRef,
-    reminderRevision, familyAlertsRef, remoteOutcomes, remoteOutcome, householdIdRef, gate, stateRef, refresh, pollIntervalMs, waiting
+    reminderRevision, familyAlertsRef, unreadRemindersRef, remoteOutcomes, remoteOutcome, householdIdRef, gate, stateRef, refresh, pollIntervalMs, waiting
   } = runtime
   // spec/app/calendar.md, "Grace asks at the time, and once more half an hour later"
   const planChanges = Stream.changesWith(Stream.map(SubscriptionRef.changes(stateRef), (state) => state.reminders), Object.is)
@@ -1319,6 +1322,7 @@ effect function watchCareSchedules(
         try Ref.set(familyAlertsRef, "AlertsUnknown")
         if (!boundary.reminders) {
           try Ref.set(remindersRef, [])
+          try Ref.set(unreadRemindersRef, 0)
           try Ref.set(reminderRevision, undefined)
           try Ref.set(dueReminderRef, null)
           remoteOutcomes.clear()
@@ -1353,6 +1357,7 @@ effect function watchCareSchedules(
       const now = try Clock.currentTimeMillis
       remoteOutcomes.clear()
       const listed = parseHydratedReminders(payload, now)
+      try Ref.set(unreadRemindersRef, payload.reminders.length - listed.length)
       const received = listed.map((r) => {
         remoteOutcomes.set(r.id, remoteOutcome(r))
         const prior = existing.find((p) => p.id === r.id)
@@ -1420,7 +1425,7 @@ export const carePlatform = (
       sharedEnclave, enclave, dispatchContext, videoCallingEnabled, savedDetails, initialDomain, domainRef, initialCaller,
       initialEpoch, householdReachRef, pendingPairingRef, answeredPairingRef, livekitRef, stationStore, clipsMetaRef, rideDraftRef,
       storage, companionEvents, companionRevision, remindersRef, dueReminderRef, reminderDraft, reminderRevision, familyAlertsRef,
-      remoteOutcomes, householdIdRef, morningMood, lastNotice, syncDegradedRef, syncErrorRef, hydrationFiberRef, scope,
+      unreadRemindersRef, remoteOutcomes, householdIdRef, morningMood, lastNotice, syncDegradedRef, syncErrorRef, hydrationFiberRef, scope,
       gate, liveCall, remotePointerRef, stateRef, refresh, recordSyncDegraded, pollIntervalMs, waiting
     } = runtime
 
@@ -1621,6 +1626,7 @@ export const carePlatform = (
           try Ref.set(companionEvents, [])
           try Ref.set(companionRevision, -1)
           try Ref.set(remindersRef, restored.reminders)
+          try Ref.set(unreadRemindersRef, 0)
           try Ref.set(dueReminderRef, restored.due)
           try Ref.set(reminderDraft, null)
           remoteOutcomes.clear()

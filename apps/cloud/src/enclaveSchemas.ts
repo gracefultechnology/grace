@@ -1,6 +1,7 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/vaultCrypto.md, "Story: Pair the senior tablet and enforce zero-knowledge secret isolation"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"
 import type { BoundaryActor, CloudEndpoint, FieldKind, ZoneTwoProjectedPayload, ZoneTwoVendor } from "@repo/platform"
 import { Schema } from "effect"
+import { readsReminder } from "../gen/app__calendar.ts"
 
 export interface EnclaveDbQueryable {
   query(
@@ -832,8 +833,23 @@ const RemindersStateDocSchema = Schema.Struct({
 })
 export const decodeRemindersStateDoc = Schema.decodeUnknownOption(RemindersStateDocSchema)
 
+export function clockMinutes(text: string): number | undefined {
+  const match = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(text.trim())
+  if (!match) return undefined
+  const hour = Number(match[1])
+  const minutes = Number(match[2] ?? 0)
+  const period = match[3]?.toLowerCase()
+  if (hour > 23 || minutes > 59 || (!period && match[2] === undefined) || (period && (hour < 1 || hour > 12))) return undefined
+  return (period ? (hour % 12) + (period === "pm" ? 12 : 0) : hour) * 60 + minutes
+}
+
+// spec/app/calendar.md, "The household keeps only a reminder the tablet can read, and never writes over a list it cannot read"
 const ReminderWriteSchema = ReminderItemSchema.check(Schema.makeFilter((item: ReminderItem) =>
-  item.snoozedUntilIso === undefined || Schema.is(ReminderDeadline)(item.snoozedUntilIso),
+  readsReminder(
+    Schema.is(ReminderDeadline)(item.timeIso) ? 0 : clockMinutes(item.timeIso) ?? -1,
+    item.recurrence ?? "Daily",
+    (item.days ?? []).map(Number),
+  ) && (item.snoozedUntilIso === undefined || Schema.is(ReminderDeadline)(item.snoozedUntilIso)),
 ))
 
 export const RemindersBodySchema = Schema.Union([
