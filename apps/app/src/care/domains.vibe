@@ -1100,8 +1100,7 @@ function medAndHomeServiceHandlers(
       if (enclave.configured) {
         const reply = try enclave.postConcierge("home-services", { action: "requestQuotes", jobId: req.jobId, category: req.category, summary: req.summary })
         if (try adoptReply(reply)) return
-        try adoptReply(enclave.getConcierge("home-services") catch () => undefined)
-        return
+        if (try adoptReply(enclave.getConcierge("home-services") catch () => undefined)) return
       }
       try homeServices.askForHelp({ ...req, by: conciergeSentBy("SeniorOwner") })
       try homeServices.checkTrustedPros(req.jobId)

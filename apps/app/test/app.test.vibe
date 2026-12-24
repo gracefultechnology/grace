@@ -1485,13 +1485,15 @@ it.live('Hiring or cancelling a service counts only once the household has it: a
 
 it.live('Two service requests in a row are both shown as Grace asking around, because the tablet shows the household’s own record of a request it accepted (spec/concierge/homeServices.md, "Story: Find and hire help")', () => effect {
   let state: { readonly jobs: readonly unknown[]; readonly asks: readonly unknown[] } = householdServices
+  let unreadable = false
   let looks = 0
   const server = try tryPromise(() => startLoopbackEnclave((entry) => {
     if (entry.url !== "/api/product/enclave/concierge/home-services") return undefined
     if (entry.method === "GET") {
       looks += 1
-      return { payload: { householdId: 1, vertical: "home-services", state } }
+      return { payload: { householdId: 1, vertical: "home-services", state: unreadable ? { searches: [], jobs: [] } : state } }
     }
+    if (unreadable) return { payload: { ok: true, householdId: 1, candidates: [], searchedPlaces: false } }
     const plumber = entry.body.includes("Plumber")
     const jobId = plumber ? "job-plumber-1" : "job-electrician-1"
     const proId = plumber ? "Mike's Plumbing" : "Bright Electric"
@@ -1514,10 +1516,13 @@ it.live('Two service requests in a row are both shown as Grace asking around, be
       const shown = ({ services, lastNotice }: CarePlatformSnapshot) => ({ jobs: services.jobs.map((j) => [j.id, j.phase]), calling: services.asks.map((a) => a.proId), notice: lastNotice })
       const first = shown(try care.askForHomeService({ jobId: "job-electrician-1", category: "Electrician", summary: "Hall light flickers" }))
       const second = shown(try care.askForHomeService({ jobId: "job-plumber-1", category: "Plumber", summary: "Kitchen tap drips" }))
-      try Effect.try(() => assert.deepStrictEqual({ first, second, looked: looks - looksBefore, dialled: server.requests.filter((r) => r.url === "/api/product/enclave/concierge/voice").length }, {
+      unreadable = true
+      const unread = shown(try care.askForHomeService({ jobId: "job-handyman-1", category: "Handyman", summary: "Loose stair rail" }))
+      try Effect.try(() => assert.deepStrictEqual({ first, second, unread, looked: looks - looksBefore, dialled: server.requests.filter((r) => r.url === "/api/product/enclave/concierge/voice").length }, {
         first: { jobs: [["job-electrician-1", "Asking"]], calling: ["Bright Electric"], notice: null },
         second: { jobs: [["job-electrician-1", "Asking"], ["job-plumber-1", "Asking"]], calling: ["Bright Electric", "Mike's Plumbing"], notice: null },
-        looked: 1,
+        unread: { jobs: [["job-electrician-1", "Asking"], ["job-plumber-1", "Asking"], ["job-handyman-1", "Asking"]], calling: ["Bright Electric", "Mike's Plumbing"], notice: null },
+        looked: 2,
         dialled: 0,
       }))
     }
