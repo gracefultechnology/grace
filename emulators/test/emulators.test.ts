@@ -3169,7 +3169,9 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     expect(await (await recover(poll)).json()).toMatchObject({
       reconciled: true, found: false, readmitted: true, operation: { phase: "OpAdmitted", attempts: 1, idempotencyKey: key },
     });
-    expect((await read()).rides).toContainEqual(expect.objectContaining({ id: tap.id, phase: "Quoted" }));
+    expect((await read()).rides).toContainEqual(expect.objectContaining({ id: tap.id, phase: "Requested", vendorRef: "" }));
+    const notReceived = async () => (await (await fetch(path, { headers: normal })).json() as { notReceived: string[] }).notReceived;
+    expect(await notReceived()).toEqual([tap.id]);
     const retry = await (await send(tap)).json() as { result: { tripRef: string } };
     expect(retry).toMatchObject({ operation: { phase: "OpAccepted", attempts: 2, idempotencyKey: key, operationId: poll.operationId } });
     expect((await recover({ ...confirm, providerRef: "unrelated" }, desk)).status).toBe(409);
@@ -3215,6 +3217,11 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       operation: { phase: "OpFailed", manuallyResolved: true, evidenceRef: "desk-case" },
     });
     expect((await read()).rides).toContainEqual(expect.objectContaining({ id: failed.tap.id, phase: "NoCarCame" }));
+    const dropped = await request("never-arrived", "UberHealth");
+    expect(await (await recover(dropped.poll)).json()).toMatchObject({ readmitted: true });
+    expect((await send({ action: "cancelRide", id: dropped.tap.id })).status).toBe(200);
+    expect((await read()).rides).toContainEqual(expect.objectContaining({ id: dropped.tap.id, phase: "Cancelled" }));
+    expect(await notReceived()).toEqual([]);
   });
 
   // spec/concierge/homeServices.md, "Story: Margaret sets up Services"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Story: Visit day"

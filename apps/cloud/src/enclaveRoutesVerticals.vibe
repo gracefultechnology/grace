@@ -812,8 +812,12 @@ const HOME_AGENT_ACTIONS: ReadonlySet<string> = new Set([
 export effect function handleConciergeRidesGet(env: EnclaveEnv, db: EnclaveDbClient, account: string, deps: EnclaveDependencies) {
   try reconcileRideBookings(env, db, account, deps)
   const now = try Clock.currentTimeMillis
-  const answer = (householdId: string, state: Rides) =>
-    enclaveJson(200, { householdId, vertical: "rides", glance: rideGlance(state), state })
+  // spec/concierge/ridePlanning.md, "Only the person's own tap, or a caregiver's in the Companion, books a ride, and the ride home with it"
+  const answer = effect (tx: EnclaveDbQueryable, householdId: string, state: Rides) => {
+    const notReceived = (try loadRideBookings(tx, householdId, "notReceived")).map((op) => op.subjectId)
+      .filter((id) => state.rides.some((r) => r.id === id && isUnansweredRide(r)))
+    return enclaveJson(200, { householdId, vertical: "rides", glance: rideGlance(state), state, notReceived })
+  }
   const read = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
     if (caller.actorRole === "FamilyMember" || caller.actorRole === "CareHelper") {
       return try auditedDeny(tx, caller.householdId, "Phi", "concierge.rides.read.role_denied", "AuditEnclaveService", 403, {
@@ -821,13 +825,13 @@ export effect function handleConciergeRidesGet(env: EnclaveEnv, db: EnclaveDbCli
       })
     }
     const saved = try loadConciergeVerticalState(tx, caller.householdId, "rides", ridePlanningInitial, decodeRidesState)
-    return ridesCountFromZero(saved) ? undefined : answer(caller.householdId, try loadRides(tx, caller.householdId, now))
+    return ridesCountFromZero(saved) ? undefined : try answer(tx, caller.householdId, try loadRides(tx, caller.householdId, now))
   })
   if (read !== undefined) return read
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const state = try loadRides(tx, caller.householdId, now)
     try persistConciergeVerticalState(tx, caller.householdId, "rides", state)
-    return answer(caller.householdId, state)
+    return try answer(tx, caller.householdId, state)
   })
 }
 

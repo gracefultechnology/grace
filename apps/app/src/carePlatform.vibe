@@ -100,6 +100,7 @@ import {
   type RunCareEffect,
   ReminderTooLate,
   type VideoClipInfo,
+  noteRidesNotReceived,
   primaryHelperNameOf,
   resolveCircleMemberId,
 } from "./care/model.vibe"
@@ -323,6 +324,7 @@ const snapshotKeys = [
   "savedDetails",
   "rides",
   "rideDraft",
+  "ridesNotReceived",
   "deliveries",
   "medicines",
   "refillChannel",
@@ -1156,6 +1158,7 @@ effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | u
   const clipsMetaRef = try Ref.make<Readonly<Record<string, VideoClipInfo>>>(boundary.clipsMeta ?? {})
   const showLinksRef = try Ref.make<Readonly<Record<string, string>>>({})
   const rideDraftRef = try Ref.make<RideBookingDraft | null>(null)
+  const ridesNotReceivedRef = try Ref.make<readonly string[]>([])
   const storage = Option.getOrUndefined(try Effect.serviceOption(KeyValueStore.KeyValueStore))
   const initialPlans = boundary.reminders ?? (sharedReminders(enclave) ? [] : try localPlans(storage))
   const started = try Clock.currentTimeMillis
@@ -1200,6 +1203,7 @@ effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | u
       savedDetails: savedDetails.get(),
       rides: d.rides.state(),
       rideDraft: Ref.get(rideDraftRef),
+      ridesNotReceived: Ref.get(ridesNotReceivedRef),
       deliveries: d.grocery.state(),
       medicines: d.medications.state(),
       refillChannel: Ref.get(d.refillChannelRef),
@@ -1243,7 +1247,7 @@ effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | u
   })
   return {
     sharedEnclave, enclave, dispatchContext, videoCallingEnabled, savedDetails, initialDomain, domainRef, initialCaller,
-    initialEpoch, householdReachRef, pendingPairingRef, answeredPairingRef, livekitRef, stationStore, clipsMetaRef, showLinksRef, rideDraftRef,
+    initialEpoch, householdReachRef, pendingPairingRef, answeredPairingRef, livekitRef, stationStore, clipsMetaRef, showLinksRef, rideDraftRef, ridesNotReceivedRef,
     storage, companionEvents, companionRevision, remindersRef, dueReminderRef, reminderDraft, reminderRevision, familyAlertsRef,
     remoteOutcomes, remoteOutcome, householdIdRef, pendingInviteRef, susanAlertPosts, morningMood, lastNotice, degradedAreas, conciergeActions,
     hydrationFiberRef, scope, gate, liveCall, remotePointerRef, stateRef, refresh, recordSyncDegraded, pollIntervalMs, waiting
@@ -1541,7 +1545,7 @@ function familyRequestHandlers(
 effect function forgetHousehold(runtime: CareRuntime, caller: string) {
   const {
     enclave, householdIdRef, livekitRef, remotePointerRef, stationStore, storage, companionEvents, companionRevision, remindersRef, dueReminderRef,
-    reminderDraft, remoteOutcomes, waiting, reminderRevision, familyAlertsRef, pendingInviteRef, susanAlertPosts, morningMood, rideDraftRef,
+    reminderDraft, remoteOutcomes, waiting, reminderRevision, familyAlertsRef, pendingInviteRef, susanAlertPosts, morningMood, rideDraftRef, ridesNotReceivedRef,
     clipsMetaRef, showLinksRef, lastNotice, degradedAreas, householdReachRef, pendingPairingRef, answeredPairingRef,
   } = runtime
   try Ref.set(householdIdRef, "")
@@ -1565,6 +1569,7 @@ effect function forgetHousehold(runtime: CareRuntime, caller: string) {
   try Ref.set(susanAlertPosts, noSusanAlertPosts)
   try Ref.set(morningMood, null)
   try Ref.set(rideDraftRef, null)
+  try Ref.set(ridesNotReceivedRef, [])
   try Ref.set(clipsMetaRef, {})
   try Ref.set(showLinksRef, {})
   try Ref.set(lastNotice, null)
@@ -1585,7 +1590,7 @@ export const carePlatform = (
     const runtime = try careRuntime(boundary, records)
     const {
       sharedEnclave, enclave, dispatchContext, videoCallingEnabled, savedDetails, initialDomain, domainRef, initialCaller,
-      initialEpoch, householdReachRef, pendingPairingRef, answeredPairingRef, livekitRef, stationStore, clipsMetaRef, showLinksRef, rideDraftRef,
+      initialEpoch, householdReachRef, pendingPairingRef, answeredPairingRef, livekitRef, stationStore, clipsMetaRef, showLinksRef, rideDraftRef, ridesNotReceivedRef,
       storage, remindersRef, dueReminderRef, reminderDraft, reminderRevision, familyAlertsRef,
       householdIdRef, pendingInviteRef, susanAlertPosts, morningMood, degradedAreas, conciergeActions, hydrationFiberRef, scope,
       gate, liveCall, remotePointerRef, stateRef, refresh, recordSyncDegraded, pollIntervalMs, waiting
@@ -1618,7 +1623,7 @@ export const carePlatform = (
           ...mediaHandlers(d.music, d.videos, enclave, stationStore, run),
           ...memoryHandlers(savedDetails, enclave, run),
           ...reminderPlans(remindersRef, dueReminderRef, reminderRevision, familyAlertsRef, reminderDraft, storage, enclave, boundary.reminders !== undefined, waiting, refresh, run),
-          ...conciergeHandlers(d.circle, d.rides, d.grocery, { service: d.medications, ref: d.medicinesRef, refillChannel: d.refillChannelRef, drugLookup: d.drugLookup }, d.homeServices, d.auditLog, rideDraftRef, householdIdRef, enclave, dispatchContext, runConcierge, recordSyncDegraded),
+          ...conciergeHandlers(d.circle, d.rides, d.grocery, { service: d.medications, ref: d.medicinesRef, refillChannel: d.refillChannelRef, drugLookup: d.drugLookup }, d.homeServices, d.auditLog, rideDraftRef, ridesNotReceivedRef, householdIdRef, enclave, dispatchContext, runConcierge, recordSyncDegraded),
           ...familyRequestHandlers(runtime, run),
         },
       }
@@ -1637,7 +1642,8 @@ export const carePlatform = (
         if (epoch !== enclave.currentEpoch() || owner !== (try Ref.get(householdIdRef)) || domain !== (try Ref.get(domainRef)) || actionsBefore !== (try Ref.get(conciergeActions))) return
         const current = try domain.rides.state()
         const record = { ...state, rides: ridesAfterLook(current, state) }
-        if (Equal.equals(record, current)) return
+        const told = try noteRidesNotReceived(ridesNotReceivedRef, payload)
+        if (!told && Equal.equals(record, current)) return
         try domain.rides.adoptRecord(record)
         try refresh()
       })

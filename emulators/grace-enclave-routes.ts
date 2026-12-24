@@ -2315,21 +2315,12 @@ async function lookupRide(ctx: RouteContext, op: RideOperation, ref: string, key
   }
 }
 
-function readmitBooking(hh: EnclaveHouseholdState, ride: EnclaveRide, operation: RideOperation) {
-  operation.phase = "OpAdmitted";
-  delete operation.lastError;
-  ride.pending = false;
-  const state = hh.rideState;
-  const row = state?.rides.find((item) => item.id === ride.id && item.quote.quoteRef === operation.quoteRef);
-  if (state && row?.phase === "Requested" && !row.vendorRef) {
-    row.phase = "Quoted";
-    row.requestedBy = "NoTap";
-    row.returnAuthorizedBy = "NoTap";
-    if (row.returnMode === "ReturnAt") {
-      state.rides = state.rides.filter((leg) => leg.returnOf !== row.id);
-      row.rideHomeId = "";
-    }
-  }
+// spec/concierge/ridePlanning.md, "Only the person's own tap, or a caregiver's in the Companion, books a ride, and the ride home with it"
+function ridesNotReceived(hh: EnclaveHouseholdState): string[] {
+  const readmitted = new Set(hh.providerOperations.filter((op) => op.action === "bookRide" && op.phase === "OpAdmitted").map((op) => op.subjectId));
+  return (hh.rideState?.rides ?? [])
+    .filter((row) => row.phase === "Requested" && !row.vendorRef && readmitted.has(row.returnOf || row.id))
+    .map((row) => row.id);
 }
 
 // spec/concierge/fulfillment.md, "Story: Settle uncertain and confirmed outcomes only from observed provider evidence"
@@ -2398,7 +2389,9 @@ async function handleRideOperation(ctx: RouteContext, body: typeof ConciergeOper
     operation.lastError = "reconciled_from_dispatching";
   }
   if (!trip && !home && !cancel && operation.phase === "OpUncertain" && !operation.providerRef) {
-    readmitBooking(hh, ride, operation);
+    operation.phase = "OpAdmitted";
+    delete operation.lastError;
+    ride.pending = false;
     return success("reconcile.not_found_readmitted", { reconciled: true, found: false, readmitted: true });
   }
   if (!trip || (paired && (!home || home.status !== trip.status || home.tripRef === trip.tripRef)) ||
@@ -2555,6 +2548,7 @@ async function dispatchRide(ctx: RouteContext, data: RideRequest, state: Record<
   const current = hh.rideState ?? initialRides();
   const booking = action === "bookRide" || action === "cancelRide";
   const replay = ride?.pending || (action === "bookRide" ? ride?.receipt !== undefined : ride?.cancelled);
+  const notReceived = id !== undefined && ridesNotReceived(hh).includes(id);
   let next = hh.rideState;
   const readyHome = action === "triggerReadyToGoHome";
   if (setup || readyHome || hh.rideState || (action === "prepareRide" && !hh.rideDispatch.length)) {
@@ -2564,7 +2558,7 @@ async function dispatchRide(ctx: RouteContext, data: RideRequest, state: Record<
     }
     if (setup || readyHome || action === "prepareRide" || action === "quoteRide" || (booking && !replay)) {
       next = structuredClone(current);
-      if (!projectRide(next, data, caregiver)) return denied();
+      if (!(notReceived && action === "bookRide") && !projectRide(next, data, caregiver)) return denied();
       if (setup || readyHome) {
         hh.rideState = next;
         const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `concierge.rides.${action}`);
@@ -2596,6 +2590,13 @@ async function dispatchRide(ctx: RouteContext, data: RideRequest, state: Record<
   if (action !== "bookRide" && action !== "cancelRide") return false;
   if (session.actorRole !== "SeniorOwner" && session.actorRole !== "PrimaryCaregiver" && session.actorRole !== "CaregiverEditor") {
     return auditedDeny(ctx, "Phi", `concierge.rides.${action}.role_denied`, 403, { error: "concierge_rides_denied", action });
+  }
+  if (ride && notReceived && action === "cancelRide") {
+    hh.rideState = next;
+    ride.cancelled = true;
+    const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `concierge.rides.${action}`);
+    reply(200, { householdId, vertical: "rides", action, state: next, result: { cancelled: [] }, auditSeq: record.seq });
+    return true;
   }
   const provider = ride?.provider;
   if (!ride || !provider || !ride.quoteRef || (action === "cancelRide" && !ride.receipt) || (action === "bookRide" && ride.cancelled)) return denied();
@@ -3308,7 +3309,7 @@ export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean>
       }
       if (vertical === "rides" && (hh.rideState || !hh.rideDispatch.length)) {
         const trips = activeTrips(hh);
-        reply(200, { householdId, vertical, state: hh.rideState ?? initialRides(), glance: { activeCount: trips.length }, trips });
+        reply(200, { householdId, vertical, state: hh.rideState ?? initialRides(), glance: { activeCount: trips.length }, trips, notReceived: ridesNotReceived(hh) });
         return true;
       }
       reply(200, { householdId, vertical, state: vState });

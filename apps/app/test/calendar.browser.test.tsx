@@ -1635,6 +1635,70 @@ it.each([
   expect(enclave.requests.filter((r) => r.body.includes('"bookRide"'))).toHaveLength(2);
 }, journey);
 
+// spec/concierge/ridePlanning.md, "Story: Book a ride"
+it("A ride the service never got can be booked again or cancelled, and so can the ride there when only the ride home was lost", async () => {
+  let look: Record<string, unknown> = {};
+  let checking = false;
+  const enclave = fakeEnclave((r) => checking && r.body.includes('"cancelRide"') ? 409 : 200, {
+    rideBooking: { pending: true, reconciliationRequired: true }, rideStatus: () => look,
+  });
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: false, care: seededCareBoundary(enclave.client, { reminders: [], householdId: "household-1" }),
+  }));
+  await mount(runtime);
+  await setTabletOnline(runtime);
+  const care = await runtime.runPromise(Effect.service(CarePlatform));
+  const read = async () => (await runtime.runPromise(care.snapshot())).rides;
+  const posts = (action: string) => enclave.requests.filter((r) => r.path.endsWith("/rides") && r.body.includes(`"${action}"`)).map((r) => (JSON.parse(r.body) as { id: string }).id);
+  const request = async (id: string, destination: string) => {
+    await act(() => runtime.runPromise(care.prepareAndQuoteRide({
+      id, destination, purpose: "Errand", calendarRef: "", whenMode: "Now", whenMin: 0, returnMode: "ReturnAt", fareCents: 1800, provider: "UberHealth",
+    })));
+    await act(() => runtime.runPromise(care.bookRide(id)));
+  };
+  const answer = async (notReceived: readonly string[], refs: Readonly<Record<string, string>> = {}) => {
+    const state = await read();
+    look = { householdId: "household-1", state: { ...state, rides: state.rides.map((r) => ({ ...r, vendorRef: refs[r.id] ?? r.vendorRef })) }, notReceived };
+    await act(() => runtime.runPromise(care.checkRideRequest()));
+  };
+  const phases = async () => (await read()).rides.map((r) => [r.id, r.phase, r.vendorRef]);
+
+  await request("library", "Library");
+  await expect.element(page.getByRole("button", { name: "Page 6", exact: true }), atCloud).toBeEnabled();
+  await click("Page 6");
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Rides\b/ })));
+  const again = page.getByRole("button", { name: "Book ride", exact: true });
+  await expect.element(page.getByText("Waiting for the ride service to confirm.").first(), atCloud).toBeVisible();
+  await expect.element(again).not.toBeInTheDocument();
+  await answer(["library", "library-home"]);
+  await expect.element(page.getByText("The ride service didn’t get this request. No car is booked.").first()).toBeVisible();
+  await expect.element(again.first()).toHaveAttribute("data-story", 'spec/concierge/ridePlanning.md, "Story: Book a ride"');
+  await expect.element(again.first()).toHaveAttribute("data-quint", "bookRide");
+  const asked = await read();
+  look = { householdId: "household-1", state: { ...asked, rides: asked.rides.map((r) => ({ ...r, vendorRef: `trip-${r.id}` })) }, notReceived: [] };
+  await act(() => userEvent.click(again.first()));
+  await expect.poll(phases, atCloud).toEqual([["library", "Requested", "trip-library"], ["library-home", "Requested", "trip-library-home"]]);
+  expect(posts("bookRide")).toEqual(["library", "library"]);
+  await expect.element(again).not.toBeInTheDocument();
+
+  await request("park", "Park");
+  checking = true;
+  await answer([]);
+  await act(() => runtime.runPromise(care.cancelRide("park")));
+  expect((await phases()).slice(2)).toEqual([["park", "Requested", ""], ["park-home", "Requested", ""]]);
+  checking = false;
+  await answer(["park", "park-home"]);
+  await act(() => runtime.runPromise(care.cancelRide("park")));
+  expect((await phases()).slice(2)).toEqual([["park", "Cancelled", ""], ["park-home", "Cancelled", ""]]);
+
+  await request("museum", "Museum");
+  await answer(["museum-home"], { museum: "trip-museum" });
+  const before = posts("cancelRide").length;
+  await act(() => runtime.runPromise(care.cancelRide("museum")));
+  expect((await phases()).slice(4)).toEqual([["museum", "Cancelled", "trip-museum"], ["museum-home", "Cancelled", ""]]);
+  expect(posts("cancelRide").slice(before)).toEqual(["museum"]);
+}, journey);
+
 // spec/concierge/ridePlanning.md, "Story: The ride home"
 // spec/concierge/ridePlanning.md, "Story: Book a ride"
 it("A ride home requires a new confirmed estimate and a separate tap, even after a failed quote", async () => {

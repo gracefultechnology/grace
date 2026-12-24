@@ -23,6 +23,7 @@ import {
   type TripPurpose,
   type VendorRideEvent,
   type WhenMode,
+  awaitsAnswer,
   boardingBufferFor,
   canBookRide,
   canCancelRide,
@@ -34,6 +35,7 @@ import {
   rideForEvent,
   rideGlance,
   ridesAfterLook,
+  tapMayBook,
 } from "../gen/concierge__ridePlanning.effect.vibe"
 
 type RideReceipt = Receipt<"concierge__ridePlanning", "ride-book" | "ride-cancel", RideEvent["type"]>
@@ -49,7 +51,7 @@ import {
   RideDispatchProvider,
 } from "./providers.vibe"
 
-export { RidePlanningRejected, boardingBufferFor, canBookRide, canCancelRide, decodeRidesState, homeLegNeeded, rideForEvent, rideGlance, ridePlanningInitial, ridesAfterLook }
+export { RidePlanningRejected, awaitsAnswer, boardingBufferFor, canBookRide, canCancelRide, decodeRidesState, homeLegNeeded, rideForEvent, rideGlance, ridePlanningInitial, ridesAfterLook, tapMayBook }
 export type {
   Driver,
   Mobility,

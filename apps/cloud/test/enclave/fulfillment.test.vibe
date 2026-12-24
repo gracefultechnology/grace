@@ -954,13 +954,29 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
       try expectDeep(readmitted.status, 200)
       try expectDeep(readmitted.body.readmitted, true)
       try expectDeep((readmitted.body.operation as Record<string, unknown>).phase, "OpAdmitted")
+      const notReceived = effect () => (try callHandler(handler, { method: "GET", path: ridesPath })).body.notReceived
+      try expectDeep([try readRide(handler, "ride-not-found"), try notReceived()], [["Requested", ""], ["ride-not-found"]])
 
       const retried = try callHandler(handler, { method: "POST", path: ridesPath, body: { action: "bookRide", id: "ride-not-found" } })
       try expectDeep(retried.status, 200)
       const retriedOp = retried.body.operation as Record<string, unknown>
       try expectDeep(retriedOp.idempotencyKey, nfKey, "re-dispatch must reuse the exact stable idempotency key")
       try expectDeep(retriedOp.attempts, 2)
-      try expectDeep(try readRide(handler, "ride-not-found"), ["Requested", retriedOp.providerRef])
+      try expectDeep([try readRide(handler, "ride-not-found"), try notReceived()], [["Requested", retriedOp.providerRef], []])
+
+      try prepareAndQuoteRide(handler, "ride-half", "Clinic", { fareCents: 1500, quoteRef: "q-half" }, { returnAtMin: 720 })
+      upstream.controls.onBeforeReply = () => {
+        upstream.controls.failMode = "timeout_not_accepted"
+        return Promise.resolve()
+      }
+      try expectDeep((try callHandler(handler, { method: "POST", path: ridesPath, body: { action: "bookRide", id: "ride-half" } })).status, 202)
+      upstream.controls.onBeforeReply = undefined
+      upstream.controls.failMode = "none"
+      const [halfPhase, halfRef] = try readRide(handler, "ride-half")
+      try expectDeep([halfPhase, try readRide(handler, "ride-half-home"), try notReceived()], ["Requested", ["Requested", ""], ["ride-half-home"]])
+      try expectDeep((try callHandler(handler, { method: "POST", path: ridesPath, body: { action: "cancelRide", id: "ride-half" } })).status, 200)
+      try expectDeep(cancelCalls().at(-1), `/v1/trips/${String(halfRef)}/cancel`)
+      try expectDeep([try readRide(handler, "ride-half"), try readRide(handler, "ride-half-home"), try notReceived()], [["Cancelled", halfRef], ["Cancelled", ""], []])
 
       const manualResolved = try callHandler(handler, {
         method: "POST",
