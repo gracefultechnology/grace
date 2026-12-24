@@ -116,6 +116,7 @@ import {
 } from "./enclaveRoutesShared.vibe"
 import {
   type EnclaveDbClient,
+  type EnclaveDbQueryable,
   type EnclaveEnv,
   decodeConciergeBillPayBody,
   decodeConciergeGroceryBody,
@@ -126,6 +127,7 @@ import {
 } from "./enclaveSchemas.ts"
 import {
   type HeldOk,
+  type ResolvedCaller,
   type StoredProviderOperation,
   appendPersistedAudit,
   caregiverPhones,
@@ -1122,6 +1124,27 @@ effect function sendTrips(legs: readonly RideTripLeg[], env: EnclaveEnv, deps: E
   }
 }
 
+effect function withRideToChange<A, E>(
+  db: EnclaveDbClient,
+  account: string,
+  now: number,
+  id: string,
+  action: "bookRide" | "cancelRide",
+  change: (caller: ResolvedCaller, tx: EnclaveDbQueryable, found: { readonly by: NonNullable<ReturnType<typeof rideSender>>; readonly current: Rides; readonly ride: Ride }) => A!E,
+) {
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const { householdId } = caller
+    const by = rideSender(caller)
+    if (by === undefined) return try denyVerticalRole(tx, householdId, `concierge.rides.${action}`, "concierge_rides_denied", action)
+    const current = try loadRides(tx, householdId, now)
+    const ride = current.rides.find((r) => r.id === id)
+    if (ride === undefined) {
+      return { kind: "responded" as const, response: try rejectVerticalTransition(tx, householdId, "rides", action) }
+    }
+    return try change(caller, tx, { by, current, ride })
+  })
+}
+
 // spec/concierge/fulfillment.md, "Callbacks and polling apply the same status transitions, ignore duplicates and never regress"
 effect function handleRideBookingPost(
   id: string,
@@ -1133,16 +1156,7 @@ effect function handleRideBookingPost(
 ) {
   const action = "bookRide"
   const now = try Clock.currentTimeMillis
-  const admitted = try withHouseholdTransaction(db, account, (caller, tx) => effect {
-    const by = rideSender(caller)
-    if (by === undefined) {
-      return try denyVerticalRole(tx, caller.householdId, "concierge.rides.bookRide", "concierge_rides_denied", action)
-    }
-    const current = try loadRides(tx, caller.householdId, now)
-    const ride = current.rides.find((r) => r.id === id)
-    if (ride === undefined) {
-      return { kind: "responded" as const, response: try rejectVerticalTransition(tx, caller.householdId, "rides", action) }
-    }
+  const admitted = try withRideToChange(db, account, now, id, action, (caller, tx, { by, current, ride }) => effect {
     const homeId = homeLegNeeded(ride) ? `${id}-home` : ""
     const resending = isUnansweredRide(ride) && canCancelRide(current, id, by)
     const admittedOp = try admitVerticalOperationOrRespond(
@@ -1277,16 +1291,7 @@ effect function handleRideCancelPost(
   const action = "cancelRide"
   try reconcileRideBookings(env, db, account, deps)
   const now = try Clock.currentTimeMillis
-  const admitted = try withHouseholdTransaction(db, account, (caller, tx) => effect {
-    const by = rideSender(caller)
-    if (by === undefined) {
-      return try denyVerticalRole(tx, caller.householdId, "concierge.rides.cancelRide", "concierge_rides_denied", action)
-    }
-    const current = try loadRides(tx, caller.householdId, now)
-    const ride = current.rides.find((r) => r.id === id)
-    if (ride === undefined) {
-      return { kind: "responded" as const, response: try rejectVerticalTransition(tx, caller.householdId, "rides", action) }
-    }
+  const admitted = try withRideToChange(db, account, now, id, action, (caller, tx, { by, current, ride }) => effect {
     const unbound = (try loadRideBookings(tx, caller.householdId, "open")).filter((op) =>
       current.rides.some((r) => r.id === op.subjectId && (r.id === id || r.returnOf === id) && r.vendorRef === ""),
     )
