@@ -1496,6 +1496,15 @@ it.effect(
           if (req.url.includes("/REST/rxcui/197361/properties.json")) {
             return { body: JSON.stringify({ properties: { rxcui: "197361", name: "amlodipine 5 MG Oral Tablet" } }) }
           }
+          if (req.url.toLowerCase() === "/rest/drugs.json?name=lisinopril") {
+            const strengths = ["2.5", "5", "10", "25"]
+            return {
+              body: JSON.stringify({ drugGroup: { conceptGroup: [{
+                tty: "SCD",
+                conceptProperties: strengths.map((mg, at) => ({ rxcui: String(at + 1), name: `lisinopril ${mg} MG Oral Tablet` })),
+              }] } }),
+            }
+          }
           if (req.url.includes("openfda.rxcui:%22314076%22")) {
             return {
               body: JSON.stringify({
@@ -1534,6 +1543,16 @@ it.effect(
                 "ProviderBoundaryError",
                 beforeInvalid,
               ],
+            )
+            const offered = effect (term: string) => (try drug.searchByName(term)).map((match) => match.name)
+            try assertDeep(
+              [
+                try offered("lisinopril 10mg tablets"),
+                try offered("Lisinopril 10 MG pills"),
+                try offered("lisinopril 5mg"),
+                try offered("lisinopril 10mg capsules"),
+              ],
+              [["lisinopril 10 MG Oral Tablet"], ["lisinopril 10 MG Oral Tablet"], ["lisinopril 5 MG Oral Tablet"], []],
             )
           }
 
