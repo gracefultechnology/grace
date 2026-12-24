@@ -137,6 +137,7 @@ export effect function handleRemindersPost(request: Request, env: EnclaveEnv, db
       if (day && (result === "Missed" || result === "Done" || result === "Skipped")) history[day] = result
       const reminder = {
         ...(previous?.photoRef ? { photoRef: previous.photoRef } : {}),
+        ...(previous?.countsFrom === undefined ? {} : { countsFrom: previous.countsFrom }),
         ...body.reminder,
         markedByCaregiver: sameDay && previous?.markedByCaregiver === true,
         history,
