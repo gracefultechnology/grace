@@ -70,6 +70,7 @@ import type { FactProposal } from "../gen/app__memory.effect.vibe"
 import { Machine as MusicMachine, machine as musicMachine, type Music, type Station } from "../gen/app__music.effect.vibe"
 import { Machine as SavedDetailsMachine, machine as savedDetailsMachine, type SavedDetails } from "../gen/app__savedDetails.effect.vibe"
 import {
+  type CompanionJoinAnswer,
   type HouseholdReach,
   type PendingCompanionJoin,
   householdAnswered,
@@ -77,6 +78,7 @@ import {
   householdRefused,
   householdReplyApplies,
   householdRequestAllowed,
+  joinAnswersAfter,
   mayAnswerCompanionJoin,
   noPendingCompanionJoin,
   shouldPromptCompanionJoin,
@@ -523,32 +525,24 @@ effect function adoptCarePlan(circle: CareCircleService.Shape, payload: Record<s
 function detectPendingCompanionJoin(
   members: readonly unknown[],
   pairingPayload: Record<string, unknown> | undefined,
-  localAnswered: { readonly memberId: string; readonly revision: number } | null,
-): PendingCompanionJoin | null {
+  joinAnswers: readonly CompanionJoinAnswer[],
+): readonly [PendingCompanionJoin | null, readonly CompanionJoinAnswer[]] {
   const pairingRevision = typeof pairingPayload?.revision === "number" ? pairingPayload.revision : 0
   const pairingData = isObject(pairingPayload?.data) ? pairingPayload.data : undefined
   const serverAnsweredId = (pairingData?.action === "seniorAnswerJoin" || pairingData?.seniorAnswered === true)
     && typeof pairingData?.memberId === "string"
     ? pairingData.memberId.trim()
     : ""
+  const answers = serverAnsweredId === "" ? joinAnswers : joinAnswersAfter([...joinAnswers], serverAnsweredId, pairingRevision)
   for (const raw of members) {
     const entry = parseCircleMemberEntry(raw)
     if (entry === undefined) continue
-    const answeredId = localAnswered?.memberId === entry.id
-      ? localAnswered.memberId
-      : serverAnsweredId === entry.id
-        ? serverAnsweredId
-        : ""
-    const answeredRev = localAnswered?.memberId === entry.id
-      ? localAnswered.revision
-      : serverAnsweredId === entry.id
-        ? pairingRevision
-        : -1
-    if (shouldPromptCompanionJoin(entry.id, entry.name, entry.waiting, answeredId, answeredRev, pairingRevision)) {
-      return { memberId: entry.id, name: entry.name, revision: pairingRevision }
+    const answered = answers.find((a) => a.memberId === entry.id)
+    if (shouldPromptCompanionJoin(entry.id, entry.name, entry.waiting, answered?.memberId ?? "", answered?.revision ?? -1, pairingRevision)) {
+      return [{ memberId: entry.id, name: entry.name, revision: pairingRevision }, answers]
     }
   }
-  return null
+  return [null, answers]
 }
 
 function parseHydratedReminders(remindersPayload: Record<string, unknown> | undefined, now: number): readonly TabletReminder[] {
@@ -743,7 +737,7 @@ effect function hydrateCareFromEnclave(input: {
   readonly householdIdRef: Ref.Ref<string>
   readonly householdReachRef: Ref.Ref<HouseholdReach>
   readonly pendingPairingRef: Ref.Ref<PendingCompanionJoin | null>
-  readonly answeredPairingRef: Ref.Ref<{ readonly memberId: string; readonly revision: number } | null>
+  readonly answeredPairingRef: Ref.Ref<readonly CompanionJoinAnswer[]>
   readonly livekitRef: Ref.Ref<LiveKitConnection | null>
   readonly look: RecordLook
   readonly receiveRides: (payload: Record<string, unknown>, actionsBefore: number) => void!!
@@ -851,8 +845,8 @@ effect function hydrateCareFromEnclave(input: {
       if (isCurrent() && requestAllowed("/api/product/enclave/companion/pairing")) {
         const pairingPayload = enclave.getCompanion("pairing") catch () => undefined
         if (isCurrent()) {
-          const localAnswered = try Ref.get(answeredPairingRef)
-          try Ref.set(pendingPairingRef, detectPendingCompanionJoin(members, pairingPayload, localAnswered))
+          const pending = try Ref.modify(answeredPairingRef, (known) => detectPendingCompanionJoin(members, pairingPayload, known))
+          try Ref.set(pendingPairingRef, pending)
         }
       }
     }
@@ -1105,7 +1099,7 @@ effect function watchCompanionPairingPolls(
   pollIntervalMs: number,
   householdReachRef: Ref.Ref<HouseholdReach>,
   pendingPairingRef: Ref.Ref<PendingCompanionJoin | null>,
-  answeredPairingRef: Ref.Ref<{ readonly memberId: string; readonly revision: number } | null>,
+  answeredPairingRef: Ref.Ref<readonly CompanionJoinAnswer[]>,
   refresh: () => CarePlatformSnapshot!!,
   conciergeActions: Ref.Ref<number>,
   receiveCircle: (payload: EnclavePayload, epoch: number, actionsBefore: number) => void!!,
@@ -1126,8 +1120,7 @@ effect function watchCompanionPairingPolls(
     const pairingPayload = enclave.getCompanion("pairing") catch () => undefined
     if (enclave.currentEpoch() !== pollEpoch) return
     const members = Array.isArray(circlePayload.members) ? circlePayload.members : []
-    const localAnswered = try Ref.get(answeredPairingRef)
-    const nextPending = detectPendingCompanionJoin(members, pairingPayload, localAnswered)
+    const nextPending = try Ref.modify(answeredPairingRef, (known) => detectPendingCompanionJoin(members, pairingPayload, known))
     const prior = try Ref.get(pendingPairingRef)
     if (prior?.memberId === nextPending?.memberId && prior?.name === nextPending?.name && prior?.revision === nextPending?.revision) return
     try Ref.set(pendingPairingRef, nextPending)
@@ -1155,7 +1148,7 @@ effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | u
   const initialEpoch = enclave.currentEpoch()
   const householdReachRef = try Ref.make<HouseholdReach>(householdReachFor(initialCaller, enclave.configured))
   const pendingPairingRef = try Ref.make<PendingCompanionJoin | null>(null)
-  const answeredPairingRef = try Ref.make<{ readonly memberId: string; readonly revision: number } | null>(null)
+  const answeredPairingRef = try Ref.make<readonly CompanionJoinAnswer[]>([])
   const livekitRef = try Ref.make<LiveKitConnection | null>(null)
   const stationUrlsRef = try Ref.make<Readonly<Record<string, string>>>({ ...builtInStationStreams, ...boundary.stationUrls })
   const stationStore: StationStore = { streams: stationUrlsRef, revision: try Ref.make(0) }
@@ -1565,7 +1558,7 @@ export const carePlatform = (
             if (!householdRequestAllowed(reach, reach.caller, "/api/product/enclave/companion/pairing")) {
               throw new CompanionPairingUnavailable()
             }
-            try enclave.postCompanion("pairing", {
+            const reply = try enclave.postCompanion("pairing", {
               action: "seniorAnswerJoin",
               data: {
                 action: "seniorAnswerJoin",
@@ -1574,7 +1567,8 @@ export const carePlatform = (
                 yes,
               },
             })
-            try Ref.set(answeredPairingRef, { memberId, revision: (pending?.revision ?? 0) + 1 })
+            const revision = typeof reply?.revision === "number" ? reply.revision : (pending?.revision ?? 0) + 1
+            try Ref.update(answeredPairingRef, (known) => joinAnswersAfter([...known], memberId, revision))
             try Ref.set(pendingPairingRef, null)
           }, "Couldn’t answer that family join request right now"),
         },
@@ -1792,7 +1786,7 @@ export const carePlatform = (
           try Ref.set(degradedAreas, [])
           try Ref.set(householdReachRef, householdReachFor(nextSession.caller, enclave.configured))
           try Ref.set(pendingPairingRef, null)
-          try Ref.set(answeredPairingRef, null)
+          try Ref.set(answeredPairingRef, [])
           try refresh()
           return { freshDomain, freshHandlers }
         })

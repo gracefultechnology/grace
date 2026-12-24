@@ -1082,6 +1082,12 @@ now, that phone reads nothing of hers. The tablet never prompts for the senior
 herself, for someone who is not waiting for her yes, or again for an answer
 already recorded at the current pairing revision.
 
+The household has one pairing revision, and each answer raises it. Answering
+one member leaves every other answer standing: an answer that was current just
+before moves to the new revision with it, so two members who join at once are
+each asked about once. An answer from before something else raised the revision,
+such as a phone asking again, does not move.
+
 ```quint
 type PendingCompanionJoin = { memberId: str, name: str, revision: int }
 pure val noPendingCompanionJoin: PendingCompanionJoin = { memberId: "", name: "", revision: 0 }
@@ -1097,6 +1103,13 @@ pure def shouldPromptCompanionJoin(
 ): bool =
   memberId != "" and memberId != "senior" and memberName != "" and memberWaiting and
   not(answeredMemberId == memberId and answeredRevision >= pairingRevision)
+type CompanionJoinAnswer = { memberId: str, revision: int }
+pure def keptJoinAnswer(joinAnswer: CompanionJoinAnswer, pairingRevision: int): CompanionJoinAnswer =
+  { ...joinAnswer, revision: if (joinAnswer.revision == pairingRevision - 1) pairingRevision else joinAnswer.revision }
+pure def joinAnswersAfter(joinAnswers: List[CompanionJoinAnswer], memberId: str, pairingRevision: int): List[CompanionJoinAnswer] =
+  if (joinAnswers.some(a => a.memberId == memberId and a.revision >= pairingRevision)) joinAnswers
+  else joinAnswers.select(a => a.memberId != memberId).listMap(a => keptJoinAnswer(a, pairingRevision))
+    .append({ memberId: memberId, revision: pairingRevision })
 pure def mayAnswerCompanionJoin(joinRequest: PendingCompanionJoin, memberId: str): bool =
   hasPendingCompanionJoin(joinRequest) and joinRequest.memberId == memberId
 pure def lawSeniorOrAlreadyPairedMemberNeverPrompts(
@@ -1109,6 +1122,10 @@ pure def lawSeniorOrAlreadyPairedMemberNeverPrompts(
 ): bool =
   (memberId == "senior" or not(memberWaiting)) implies
     not(shouldPromptCompanionJoin(memberId, memberName, memberWaiting, answeredMemberId, answeredRevision, pairingRevision))
+pure def lawAnsweringOneMemberKeepsEveryOtherAnswer(joinAnswer: CompanionJoinAnswer, memberName: str, pairingRevision: int): bool =
+  val kept = keptJoinAnswer(joinAnswer, pairingRevision)
+  joinAnswer.revision >= pairingRevision - 1 implies
+    not(shouldPromptCompanionJoin(joinAnswer.memberId, memberName, true, kept.memberId, kept.revision, pairingRevision))
 pure def lawOnlyTheShownPendingMemberCanBeAnswered(joinRequest: PendingCompanionJoin, memberId: str): bool =
   mayAnswerCompanionJoin(joinRequest, memberId) implies (joinRequest.memberId == memberId and joinRequest.memberId != "")
 pure val memberIdValues: Set[str] = Set("", "senior", "susan", "david")
@@ -1117,6 +1134,11 @@ pure val memberWaitingValues: Set[bool] = Set(false, true)
 pure val answeredMemberIdValues: Set[str] = Set("", "susan", "david")
 pure val answeredRevisionValues: Set[int] = Set(0, 1, 2)
 pure val pairingRevisionValues: Set[int] = Set(0, 1, 2)
+pure val joinAnswerValues: Set[CompanionJoinAnswer] = Set(
+  { memberId: "susan", revision: 0 },
+  { memberId: "susan", revision: 1 },
+  { memberId: "david", revision: 2 }
+)
 pure val joinRequestValues: Set[PendingCompanionJoin] = Set(
   noPendingCompanionJoin,
   { memberId: "susan", name: "Susan", revision: 1 },

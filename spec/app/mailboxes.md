@@ -342,8 +342,9 @@ pure def lawOfflineIsNotABrokenAccount(registry: A::Accounts, sources: List[Mail
 
 Grace is shown the inbox of every shown account, and the message open in a
 shown account’s mailbox when it is in another folder; never mail of an
-account whose Email is off or that was removed, and never a message deleted
-for good. Which details of each she reads (sender, subject, unread,
+account whose Email is off or that was removed, never a message deleted
+for good, and never one the last whole Inbox listing no longer had
+([Email](./email.md)). Which details of each she reads (sender, subject, unread,
 attachments, the scam flag, the open message’s body) is the shell’s
 rendering of these rows.
 
@@ -354,7 +355,7 @@ pure def openRecords(mailbox: E::Mailbox): List[I::MessageRecord] =
   else List()
 pure def contextRows(registry: A::Accounts, source: MailSource): List[Row] =
   if (showsMail(registry, source.account))
-    source.mailbox.messages.select(r => r.folder == I::InboxFolder).concat(openRecords(source.mailbox))
+    E::currentMessages(source.mailbox).select(r => r.folder == I::InboxFolder).concat(openRecords(source.mailbox))
       .select(r => seen(r)).listMap(r => { account: source.account, record: r })
   else List()
 pure def mailContext(registry: A::Accounts, sources: List[MailSource]): List[Row] =

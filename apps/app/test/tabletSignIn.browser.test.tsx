@@ -1589,3 +1589,59 @@ it.each([true, false] as const)("Tablet confirms a pending Companion join with Y
     },
   ]);
 });
+
+// spec/app/setup.md, "Confirming a family member's Companion join answers only the pending member"
+it("Two members who join at once are each asked about once", async () => {
+  const answered: unknown[] = [];
+  let revision = 1;
+  let reads = 0;
+  let data: unknown = { inviteCode: "123456" };
+  const reply = (body: unknown) => Promise.resolve({ status: 200, body: JSON.stringify(body) });
+  const member = (memberId: string, name: string) => ({ memberId, role: "FamilyMember", status: "ActiveMember", person: { name, hasCompanion: false } });
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    enclaveOrigin: "https://enclave.grace.test",
+    care: { pollIntervalMs: 50 },
+    account: {
+      ...signedInTablet("joiners-owner", "joiners-lease-1"),
+      enclaveRequest: (req) => {
+        if (req.path === "/api/product/enclave/health") return reply({ status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb", householdId: "hh-join-2" });
+        if (req.path === "/api/product/enclave/circle") return reply({ householdId: "hh-join-2", members: [member("susan", "Susan"), member("david", "David")] });
+        if (req.path !== "/api/product/enclave/companion/pairing") return reply({ ok: true });
+        if (req.method === "POST") {
+          const { data: sent } = Schema.decodeUnknownSync(Schema.Struct({ data: Schema.Struct({ memberId: Schema.String, yes: Schema.Boolean, action: Schema.String }) }))(req.body);
+          answered.push([sent.memberId, sent.yes]);
+          revision += 1;
+          data = sent;
+        } else reads += 1;
+        return reply({ area: "pairing", revision, data });
+      },
+    },
+  }));
+  const view = tabletView(runtime);
+  onTestFinished(() => view.dispose());
+  await view.render();
+  const asks = (name: string) => page.getByRole("heading", { name: `${name} wants to join`, exact: true });
+  const notNow = () => act(() => userEvent.click(page.getByRole("button", { name: "Not now", exact: true })));
+  const polledTwice = async () => {
+    const before = reads;
+    await expect.poll(() => reads).toBeGreaterThan(before + 2);
+  };
+  await expect.element(asks("Susan")).toBeVisible();
+  await notNow();
+  await expect.element(asks("David")).toBeVisible();
+  await notNow();
+  await polledTwice();
+  await expect.element(page.getByRole("heading", { name: /wants to join/ })).not.toBeInTheDocument();
+  expect(answered).toEqual([["susan", false], ["david", false]]);
+
+  revision += 1;
+  data = { action: "askAgain", inviteCode: "123456" };
+  await expect.element(asks("Susan")).toBeVisible();
+  await notNow();
+  await expect.element(asks("David")).toBeVisible();
+  await notNow();
+  await polledTwice();
+  await expect.element(page.getByRole("heading", { name: /wants to join/ })).not.toBeInTheDocument();
+  expect(answered).toHaveLength(4);
+});
