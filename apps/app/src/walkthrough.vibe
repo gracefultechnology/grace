@@ -1714,7 +1714,7 @@ effect function nothingWasSent(deps: WalkthroughDeps, sheAsked: boolean): boolea
   if (page === undefined) return false
   const { pending, after, seen: { proof, outcome } } = page
   if (outcome?.result === "NotSubmitted") return sheAsked
-  return outcome === undefined && !pending.saidYes && !proof.saysDone && !proof.saysThanks && !proof.saysFailed &&
+  return outcome === undefined && !pending.saidYes && !proof.saysDone && !proof.saysThanks && !proof.saysFailed && !proof.asksToVerify &&
     after.documentId === pending.documentId && after.url === pending.url &&
     after.controls.some((control) => control.inReach && control.label === pending.shownLabel)
 }

@@ -1578,6 +1578,33 @@ describe("Grace story-driven QA coverage", () => {
     }
   })
 
+  // spec/app/commitment.md, "Leaving the review through Edit before any submit tap returns the commitment to a draft"
+  it.live("An order she tapped herself is kept, and not prepared again, while the website waits for her code over the same page", () => effect {
+    const cardCode = stubField("e-cvv", "Security code", { sensitive: "payment-card" })
+    const kept = { checked: false, again: false, stage: "Guarded", result: "Unknown" }
+    for (const { text, expected } of [
+      { text: "Your order\nTotal $84.20\nWe sent a code to your phone.", expected: kept },
+      { text: "Your order\nTotal $84.20\nApprove it in your bank app.", expected: kept },
+      { text: "Your order\nTotal $84.20\nSecurity code\nCheck the card details.", expected: { checked: true, again: true, stage: "Draft", result: "NotSubmitted" } },
+    ]) {
+      provide Layer.fresh(KeyValueStore.layerMemory) {
+        const { url, shown, website } = try storedShopOrder()
+        shown.elements = [cardCode, placeOrder]
+        provide website {
+          const { desk, guide, staged } = try stageShopOrder(url, "person")
+          shown.text = text
+          const checked = try guide.checkCommitmentOutcome()
+          const { stage, result } = (try desk.get()).commitment
+          const again = try stageOrder(guide, url, "person", "order-1")
+          try Effect.try(() => {
+            assert.isTrue(staged, text)
+            assert.deepStrictEqual({ checked, again, stage, result }, expected, text)
+          })
+        }
+      }
+    }
+  })
+
   // spec/app/workspace.md, "Her tap is seen when the reviewed page gives way after Grace pointed"
   it.effect("After her tap Grace looks for the result by herself, stops when the page never answers, and offers no second payment", () => effect {
     const url = "https://shop.example/checkout"
