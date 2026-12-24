@@ -1253,6 +1253,12 @@ LAYER.provide('reminders', {
   today: () => today(removalHeld() ? [...R.plans, R.family.plan] : R.plans).map((occurrence) => ({ id: occurrence.id, planId: occurrence.plan.id, title: occurrence.plan.title, at: occurrence.at, due: occurrence.due, state: occurrence.state, tablet: tabletWord(occurrence), companion: companionWord(occurrence, X.online), receipt: familyReceipt(occurrence), tellCaregiver: !!occurrence.plan.tellCaregiver })),
   plans: () => R.plans.map((plan) => ({ ...plan, schedule: scheduleWords(plan) })),
   addFromCaregiver: susanAddsReminder,
+  remindOnce: ({ title, day, at }) => {
+    const id = `once-${R.plans.length}-${+day}`;
+    R.plans.push({ id, title, times: [at], repeat: { kind: 'Once', day: +day }, tellCaregiver: false, since: +D0 });
+    return id;
+  },
+  forget: (id) => { R.plans = R.plans.filter((plan) => plan.id !== id); },
   editByCaregiver: (planId, spec) => {
     const plan = planOf(planId);
     if (!plan || !spec) return false;
