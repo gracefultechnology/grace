@@ -31,7 +31,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { GettingThere, Recurrence } from "../../gen/app__calendar.ts";
 import { companionMayStart } from "../../gen/companion__servicesHub.ts";
 import {
@@ -60,10 +60,12 @@ import {
   WEEKDAY_NAMES,
   areaConnected,
   formatDateIso,
+  isDateAndTime,
   reminderOnDay,
   formatMinuteOfDay,
   formatShortMinute,
   roleIn,
+  storedAppointment,
 } from "../companionTypes.ts";
 import { NotConnected } from "../NotConnected.tsx";
 import {
@@ -226,11 +228,13 @@ function startOfWeekMonday(date: Date): Date {
 
 function GettingThereRow({
   calendar,
+  eventId,
   rides,
   author,
   eventWhenMin,
 }: {
   readonly calendar: SharedCalendar;
+  readonly eventId: string | undefined;
   readonly rides: Rides;
   readonly author: CalendarRole | undefined;
   readonly eventWhenMin: number | undefined;
@@ -272,7 +276,7 @@ function GettingThereRow({
               size="sm"
               disabled={busy || !canSetGettingThere(calendar, way, false, author)}
               className="min-h-11 rounded-full"
-              onClick={() => void run((shell) => shell.setGettingThere(way, eventRef))}
+              onClick={() => void run((shell) => shell.setGettingThere(way, eventId))}
             >
               {way === "FamilyDrives" ? "I'm driving" : way === "CarService" ? "Car service" : "Not needed"}
             </Button>
@@ -351,11 +355,12 @@ function SharedEventComposer({
   const parsedWhenMin = parseTimeInput(eventTime);
   const effectiveKind: EventKind = reminderOnly ? "Reminder" : eventKind;
   const canCreate =
-    calendar.phase !== "NoEvent"
+    isDateAndTime(eventDate, eventTime) &&
+    (calendar.phase !== "NoEvent"
       ? title.trim() !== "" && (effectiveKind !== "Reminder" || repeats !== "OnDays" || selectedDays.length > 0)
       : effectiveKind === "Reminder"
         ? canCreateReminder(calendar, title.trim(), notes.trim(), "", repeats, selectedDays, tellFamily, graceTells, author)
-        : canCreateSharedEvent(calendar, effectiveKind, title.trim(), place.trim(), way, graceTells, author);
+        : canCreateSharedEvent(calendar, effectiveKind, title.trim(), place.trim(), way, graceTells, author));
 
   return (
     <div className="flex flex-col gap-3 rounded-tile border border-border bg-surface-subtle p-4">
@@ -712,242 +717,260 @@ function CalendarDeleteConfirmDialog({
   );
 }
 
-function ActiveCalendarEventCard({
-  calendar,
-  calendarMeta,
+interface AppointmentEdit {
+  readonly expectedRevision?: number;
+  readonly title: string;
+  readonly place: string;
+  readonly way: GettingThere;
+  readonly date: string;
+  readonly time: string;
+  readonly whenMin?: number;
+}
+
+interface ShownAppointment {
+  readonly eventId: string | undefined;
+  readonly extra: boolean;
+  readonly calendar: SharedCalendar;
+  readonly date: string;
+  readonly time: string;
+}
+
+function AppointmentCard({
+  shown,
+  calendarRevision,
   rides,
   author,
-  activeAuthor,
+  addedBy,
   seniorLabel,
   eventWhenMin,
-  totalDayRows,
-  canToggleGraceTells,
   busy,
   onToggleGraceTells,
   onEditAppointment,
   onDeleteClick,
 }: {
-  readonly calendar: SharedCalendar;
-  readonly calendarMeta: ReturnType<typeof useCalendarMeta>;
+  readonly shown: ShownAppointment;
+  readonly calendarRevision: number | undefined;
   readonly rides: Rides;
   readonly author: CalendarRole | undefined;
-  readonly activeAuthor: { readonly name: string; readonly photo?: string };
+  readonly addedBy: { readonly name: string; readonly photo?: string };
   readonly seniorLabel: string;
   readonly eventWhenMin: number | undefined;
-  readonly totalDayRows: number;
-  readonly canToggleGraceTells: boolean;
   readonly busy: boolean;
   readonly onToggleGraceTells: (checked: boolean) => void;
-  readonly onEditAppointment: (input: {
-    readonly expectedRevision?: number;
-    readonly title: string;
-    readonly place: string;
-    readonly way: GettingThere;
-    readonly date: string;
-    readonly time: string;
-    readonly whenMin?: number;
-  }) => Promise<boolean>;
+  readonly onEditAppointment: (input: AppointmentEdit) => Promise<boolean>;
   readonly onDeleteClick: () => void;
 }) {
+  const { calendar, date, time } = shown;
+  const field = useId();
   const [editing, setEditing] = useState(false);
   const [editRevision, setEditRevision] = useState<number>();
   const [editTitle, setEditTitle] = useState(calendar.title);
   const [editPlace, setEditPlace] = useState(calendar.place);
-  const [editDate, setEditDate] = useState(calendarMeta.activeDate);
-  const [editTime, setEditTime] = useState(calendarMeta.activeTime);
+  const [editDate, setEditDate] = useState(date);
+  const [editTime, setEditTime] = useState(time);
   const [editWay, setEditWay] = useState<GettingThere>(calendar.gettingThere);
 
   const canEdit =
     author !== undefined &&
     calendar.kind !== "Reminder" &&
+    isDateAndTime(editDate, editTime) &&
     canEditAppointment(calendar, editTitle.trim() || calendar.title, editPlace.trim(), editWay, author);
 
+  const canToggleGraceTells = author !== undefined && canSetGraceTells(calendar, !calendar.graceTells, author);
+
   const startEditing = () => {
-    setEditRevision(calendarMeta.calendarRevision);
+    setEditRevision(calendarRevision);
     setEditTitle(calendar.title);
     setEditPlace(calendar.place);
-    setEditDate(calendarMeta.activeDate);
-    setEditTime(calendarMeta.activeTime);
+    setEditDate(date);
+    setEditTime(time);
     setEditWay(calendar.gettingThere);
     setEditing(true);
   };
 
   return (
-    <div className="flex flex-col gap-2.5" data-day-rows={totalDayRows}>
-      <div className="flex flex-col gap-2.5 rounded-row border border-border bg-panel px-4 py-3">
-        {editing ? (
-          <div className="flex flex-col gap-3 rounded-tile border border-border bg-surface-subtle p-3.5">
-            <span className="text-control font-bold text-foreground">Edit Appointment</span>
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="edit-appt-title">Appointment title</Label>
-              <Input
-                id="edit-appt-title"
-                value={editTitle}
-                onChange={(event) => setEditTitle(event.currentTarget.value)}
-                className="h-12 text-detail"
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="edit-appt-place">Location</Label>
-              <Input
-                id="edit-appt-place"
-                value={editPlace}
-                onChange={(event) => setEditPlace(event.currentTarget.value)}
-                className="h-12 text-detail"
-              />
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="flex flex-col gap-1">
-                <Label htmlFor="edit-appt-date">Date</Label>
-                <Input
-                  id="edit-appt-date"
-                  type="date"
-                  value={editDate}
-                  onChange={(event) => setEditDate(event.currentTarget.value)}
-                  className="h-12 text-detail"
-                />
-              </div>
-              <div className="flex flex-col gap-1">
-                <Label htmlFor="edit-appt-time">Time</Label>
-                <Input
-                  id="edit-appt-time"
-                  type="time"
-                  value={editTime}
-                  onChange={(event) => setEditTime(event.currentTarget.value)}
-                  className="h-12 text-detail"
-                />
-              </div>
-            </div>
-            <SegmentedControl
-              aria-label="Edit getting there"
-              size="sm"
-              value={editWay}
-              onValueChange={(next) => {
-                if (next === "NotChosen" || next === "FamilyDrives" || next === "CarService" || next === "OnMyOwn") {
-                  setEditWay(next);
-                }
-              }}
-              options={GETTING_THERE_OPTIONS}
+    <div
+      role="group"
+      aria-label={calendar.title}
+      className="flex flex-col gap-2.5 rounded-row border border-border bg-panel px-4 py-3"
+    >
+      {editing ? (
+        <div className="flex flex-col gap-3 rounded-tile border border-border bg-surface-subtle p-3.5">
+          <span className="text-control font-bold text-foreground">Edit Appointment</span>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor={`${field}-title`}>Appointment title</Label>
+            <Input
+              id={`${field}-title`}
+              value={editTitle}
+              onChange={(event) => setEditTitle(event.currentTarget.value)}
+              className="h-12 text-detail"
             />
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="prominent"
-                size="sm"
-                loading={busy}
-                disabled={busy || editTitle.trim() === "" || !canEdit}
-                className="min-h-11 rounded-full font-bold"
-                onClick={() => {
-                  void onEditAppointment({
-                    expectedRevision: editRevision,
-                    title: editTitle.trim(),
-                    place: editPlace.trim(),
-                    way: editWay,
-                    date: editDate,
-                    time: editTime,
-                    whenMin: parseTimeInput(editTime),
-                  }).then((ok) => {
-                    if (ok) setEditing(false);
-                  });
-                }}
-              >
-                Save appointment
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="min-h-11 rounded-full"
-                onClick={() => setEditing(false)}
-              >
-                Cancel
-              </Button>
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor={`${field}-place`}>Location</Label>
+            <Input
+              id={`${field}-place`}
+              value={editPlace}
+              onChange={(event) => setEditPlace(event.currentTarget.value)}
+              className="h-12 text-detail"
+            />
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="flex flex-col gap-1">
+              <Label htmlFor={`${field}-date`}>Date</Label>
+              <Input
+                id={`${field}-date`}
+                type="date"
+                value={editDate}
+                onChange={(event) => setEditDate(event.currentTarget.value)}
+                className="h-12 text-detail"
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <Label htmlFor={`${field}-time`}>Time</Label>
+              <Input
+                id={`${field}-time`}
+                type="time"
+                value={editTime}
+                onChange={(event) => setEditTime(event.currentTarget.value)}
+                className="h-12 text-detail"
+              />
             </div>
           </div>
-        ) : (
-          <>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-col gap-0.5">
-                <span
-                  className={
-                    calendar.kind === "FamilyVisit"
-                      ? "text-control font-bold text-visit"
-                      : "text-control font-bold text-foreground"
-                  }
-                >
-                  {calendar.title}
-                </span>
-                {calendarMeta.activeDate || calendarMeta.activeTime ? (
-                  <span className="text-detail text-muted-foreground tabular-nums">
-                    {[calendarMeta.activeDate, calendarMeta.activeTime].filter(Boolean).join(" · ")}
-                  </span>
-                ) : eventWhenMin !== undefined ? (
-                  <span className="text-detail text-muted-foreground">
-                    {formatMinuteOfDay(eventWhenMin)}
-                  </span>
-                ) : null}
-              </div>
-              <div className="flex items-center gap-2 text-detail text-muted-foreground">
-                <Avatar name={activeAuthor.name} src={activeAuthor.photo} size={28} />
-                <span>Added by {activeAuthor.name}</span>
-              </div>
-            </div>
-
-            {calendar.place ? (
-              <span className="flex items-center gap-1.5 text-detail text-muted-foreground">
-                <MapPin aria-hidden size={14} /> {calendar.place}
+          <SegmentedControl
+            aria-label="Edit getting there"
+            size="sm"
+            value={editWay}
+            onValueChange={(next) => {
+              if (next === "NotChosen" || next === "FamilyDrives" || next === "CarService" || next === "OnMyOwn") {
+                setEditWay(next);
+              }
+            }}
+            options={GETTING_THERE_OPTIONS}
+          />
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="prominent"
+              size="sm"
+              loading={busy}
+              disabled={busy || editTitle.trim() === "" || !canEdit}
+              className="min-h-11 rounded-full font-bold"
+              onClick={() => {
+                void onEditAppointment({
+                  expectedRevision: editRevision,
+                  title: editTitle.trim(),
+                  place: editPlace.trim(),
+                  way: editWay,
+                  date: editDate,
+                  time: editTime,
+                  whenMin: parseTimeInput(editTime),
+                }).then((ok) => {
+                  if (ok) setEditing(false);
+                });
+              }}
+            >
+              Save appointment
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="min-h-11 rounded-full"
+              onClick={() => setEditing(false)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-col gap-0.5">
+              <span
+                className={
+                  calendar.kind === "FamilyVisit"
+                    ? "text-control font-bold text-visit"
+                    : "text-control font-bold text-foreground"
+                }
+              >
+                {calendar.title}
               </span>
-            ) : null}
-          </>
-        )}
-
-        <GettingThereRow
-          calendar={calendar}
-          rides={rides}
-          author={author}
-          eventWhenMin={eventWhenMin}
-        />
-
-        {canToggleGraceTells ? (
-          <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-detail font-semibold text-foreground">
-            <Checkbox
-              aria-label={`Grace tells ${seniorLabel}`}
-              checked={calendar.graceTells}
-              onCheckedChange={(checked) => onToggleGraceTells(checked === true)}
-            />
-            <span>Grace tells {seniorLabel}</span>
-          </label>
-        ) : null}
-
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-          <SignalBadge tone="info" size="sm" icon={<CheckCircle2 size={14} />}>
-            {receiptLabel(calendar.graceReceipt, calendar.receiptAtMin, seniorLabel)}
-          </SignalBadge>
-          {author !== undefined ? (
-            <div className="flex flex-wrap items-center gap-2">
-              {calendar.kind !== "Reminder" && !editing ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={busy}
-                  className="min-h-11 rounded-full"
-                  onClick={startEditing}
-                >
-                  <Pencil aria-hidden size={15} />
-                  Edit Appointment
-                </Button>
+              {date || time ? (
+                <span className="text-detail text-muted-foreground tabular-nums">
+                  {[date, time].filter(Boolean).join(" · ")}
+                </span>
+              ) : eventWhenMin !== undefined ? (
+                <span className="text-detail text-muted-foreground">
+                  {formatMinuteOfDay(eventWhenMin)}
+                </span>
               ) : null}
+            </div>
+            <div className="flex items-center gap-2 text-detail text-muted-foreground">
+              <Avatar name={addedBy.name} src={addedBy.photo} size={28} />
+              <span>Added by {addedBy.name}</span>
+            </div>
+          </div>
+
+          {calendar.place ? (
+            <span className="flex items-center gap-1.5 text-detail text-muted-foreground">
+              <MapPin aria-hidden size={14} /> {calendar.place}
+            </span>
+          ) : null}
+        </>
+      )}
+
+      <GettingThereRow
+        calendar={calendar}
+        eventId={shown.eventId}
+        rides={rides}
+        author={author}
+        eventWhenMin={eventWhenMin}
+      />
+
+      {canToggleGraceTells ? (
+        <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-detail font-semibold text-foreground">
+          <Checkbox
+            aria-label={`Grace tells ${seniorLabel}`}
+            checked={calendar.graceTells}
+            onCheckedChange={(checked) => onToggleGraceTells(checked === true)}
+          />
+          <span>Grace tells {seniorLabel}</span>
+        </label>
+      ) : null}
+
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+        <SignalBadge tone="info" size="sm" icon={<CheckCircle2 size={14} />}>
+          {receiptLabel(calendar.graceReceipt, calendar.receiptAtMin, seniorLabel)}
+        </SignalBadge>
+        {author !== undefined ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {calendar.kind !== "Reminder" && !editing ? (
               <Button
                 variant="outline"
                 size="sm"
                 disabled={busy}
-                className="min-h-11 rounded-full border-destructive/35 text-destructive"
-                onClick={onDeleteClick}
+                className="min-h-11 rounded-full"
+                data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"'
+                data-quint="editAppointment"
+                onClick={startEditing}
               >
-                <Trash2 aria-hidden size={15} />
-                Delete Event
+                <Pencil aria-hidden size={15} />
+                Edit Appointment
               </Button>
-            </div>
-          ) : null}
-        </div>
+            ) : null}
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              className="min-h-11 rounded-full border-destructive/35 text-destructive"
+              data-story={'spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else\'s entry"'}
+              data-quint="deleteSharedEvent"
+              onClick={onDeleteClick}
+            >
+              <Trash2 aria-hidden size={15} />
+              Delete Event
+            </Button>
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -991,28 +1014,34 @@ export function CalendarTab() {
   const [composerOpen, setComposerOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const [deleteRevision, setDeleteRevision] = useState<number>();
+  const [deleting, setDeleting] = useState<{ readonly shown: ShownAppointment; readonly revision: number | undefined }>();
   const [selectedPreset, setSelectedPreset] = useState<string>("");
   const [customReason, setCustomReason] = useState("");
 
   const author = roleIn(session, "calendar", EDITOR_ROLES);
   const composerActor = author ?? roleIn(session, "calendar", REMINDER_ROLES);
-  const needsDeleteReason = calendar.phase === "ActiveEvent" && calendar.author !== author;
-  const linkedRideId = calendar.phase === "ActiveEvent" ? rideForEvent(rides, calendar.title) : "";
+  const needsDeleteReason = deleting !== undefined && deleting.shown.calendar.author !== author;
+  const linkedRideId = deleting === undefined ? "" : rideForEvent(rides, deleting.shown.calendar.title);
   const effectiveReason = selectedPreset === "Other" ? customReason.trim() : selectedPreset.trim();
-  const canConfirmDelete = author !== undefined && canDeleteSharedEvent(calendar, effectiveReason, author);
-  const canToggleGraceTells =
-    author !== undefined && canSetGraceTells(calendar, !calendar.graceTells, author);
+  const canConfirmDelete =
+    author !== undefined && deleting !== undefined && canDeleteSharedEvent(deleting.shown.calendar, effectiveReason, author);
 
-  const handleDeleteClick = () => {
-    if (needsDeleteReason || linkedRideId !== "") {
+  const deleteAppointment = (shown: ShownAppointment, reason: string, revision: number | undefined) =>
+    run((shell) =>
+      shown.extra && shown.eventId !== undefined
+        ? shell.removeExtraCalendarEvent(shown.eventId, reason, revision)
+        : shell.deleteCalendarEvent(reason, revision),
+    );
+
+  const handleDeleteClick = (shown: ShownAppointment) => {
+    if (shown.calendar.author !== author || rideForEvent(rides, shown.calendar.title) !== "") {
       setSelectedPreset("");
       setCustomReason("");
-      setDeleteRevision(calendarMeta.calendarRevision);
+      setDeleting({ shown, revision: calendarMeta.calendarRevision });
       setDeleteDialogOpen(true);
       return;
     }
-    void run((shell) => shell.deleteCalendarEvent("", calendarMeta.calendarRevision));
+    void deleteAppointment(shown, "", calendarMeta.calendarRevision);
   };
 
   if (!areaConnected(session, "calendar")) {
@@ -1028,10 +1057,14 @@ export function CalendarTab() {
   const appointmentItems = calendarMeta.extraEvents.filter((item) => !item.date || item.date === selectedIso);
   const showActive = calendar.phase === "ActiveEvent" && calendar.kind !== "Reminder" && remote !== null &&
     (!calendarMeta.activeDate || calendarMeta.activeDate === selectedIso);
-  const activeAppointmentsCount = (showActive ? 1 : 0) + appointmentItems.length;
+  const appointments: readonly ShownAppointment[] = [
+    ...(showActive
+      ? [{ eventId: calendarMeta.activeEventId, extra: false, calendar, date: calendarMeta.activeDate, time: calendarMeta.activeTime }]
+      : []),
+    ...appointmentItems.map((item) => ({ eventId: item.id, extra: true, calendar: storedAppointment(item), date: item.date, time: item.time })),
+  ];
   const hasReminderSummaryRow = reminderRowsForDay(reminderItems.length) === 1;
-  const totalDayRows = dayRows(reminderItems.length, activeAppointmentsCount);
-  const activeAuthor = authorProfile(circle, calendar.author, seniorLabel);
+  const totalDayRows = dayRows(reminderItems.length, appointments.length);
 
   return (
     <div data-companion-tab="calendar" className="flex flex-col gap-4">
@@ -1107,66 +1140,35 @@ export function CalendarTab() {
           </div>
         ) : null}
 
-        {showActive ? (
-          <ActiveCalendarEventCard
-            calendar={calendar}
-            calendarMeta={calendarMeta}
-            rides={rides}
-            author={author}
-            activeAuthor={activeAuthor}
-            seniorLabel={seniorLabel}
-            eventWhenMin={parseTimeInput(calendarMeta.activeTime) ?? uiMeta.calendarEventWhenMin}
-            totalDayRows={totalDayRows}
-            canToggleGraceTells={canToggleGraceTells}
-            busy={busy}
-            onToggleGraceTells={(checked) => void run((shell) => shell.setGraceTells(checked))}
-            onEditAppointment={async (input) => {
-              const exit = await run((shell) => shell.editAppointment(input));
-              return Exit.isSuccess(exit);
-            }}
-            onDeleteClick={handleDeleteClick}
-          />
-        ) : appointmentItems.length === 0 && reminderItems.length === 0 ? (
-          <Alert variant="info">No shared events yet.</Alert>
-        ) : null}
-
-        {appointmentItems.length > 0 ? (
-          <ul className="m-0 flex list-none flex-col gap-2 p-0">
-            {appointmentItems.map((item) => (
-              <li
-                key={item.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-row border border-border bg-panel px-4 py-3"
-              >
-                <div className="flex flex-col gap-0.5">
-                  <span
-                    className={
-                      item.kind === "FamilyVisit"
-                        ? "text-control font-bold text-visit"
-                        : "text-control font-bold text-foreground"
-                    }
-                  >
-                    {item.title}
-                  </span>
-                  <span className="text-detail text-muted-foreground">
-                    {[item.date, item.time, item.place].filter(Boolean).join(" · ")}
-                    {item.seenAtMin !== undefined && ` · ${receiptLabel("SheSawIt", item.seenAtMin, seniorLabel)}`}
-                  </span>
-                </div>
-                {author !== undefined ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    aria-label={`Remove ${item.title}`}
-                    className="min-h-11 rounded-full border-destructive/35 text-destructive"
-                    onClick={() => void run((shell) => shell.removeExtraCalendarEvent(item.id, calendarMeta.calendarRevision))}
-                  >
-                    <Trash2 aria-hidden size={15} />
-                    Remove
-                  </Button>
-                ) : null}
-              </li>
+        {appointments.length > 0 ? (
+          <div className="flex flex-col gap-2.5" data-day-rows={totalDayRows}>
+            {appointments.map((shown) => (
+              <AppointmentCard
+                key={shown.eventId ?? "active"}
+                shown={shown}
+                calendarRevision={calendarMeta.calendarRevision}
+                rides={rides}
+                author={author}
+                addedBy={authorProfile(circle, shown.calendar.author, seniorLabel)}
+                seniorLabel={seniorLabel}
+                eventWhenMin={parseTimeInput(shown.time) ?? (shown.extra ? undefined : uiMeta.calendarEventWhenMin)}
+                busy={busy}
+                onToggleGraceTells={(checked) => void run((shell) => shell.setGraceTells(checked, shown.eventId))}
+                onEditAppointment={async (input) => {
+                  const { eventId } = shown;
+                  const exit = await run((shell) =>
+                    shown.extra && eventId !== undefined
+                      ? shell.editExtraCalendarEvent({ ...input, eventId })
+                      : shell.editAppointment(input),
+                  );
+                  return Exit.isSuccess(exit);
+                }}
+                onDeleteClick={() => handleDeleteClick(shown)}
+              />
             ))}
-          </ul>
+          </div>
+        ) : reminderItems.length === 0 ? (
+          <Alert variant="info">No shared events yet.</Alert>
         ) : null}
 
         {calendar.phase === "DeletedEvent" ? (
@@ -1224,7 +1226,8 @@ export function CalendarTab() {
         canConfirmDelete={canConfirmDelete}
         busy={busy}
         onConfirm={() => {
-          void run((shell) => shell.deleteCalendarEvent(needsDeleteReason ? effectiveReason : "", deleteRevision)).then((exit) => {
+          if (deleting === undefined) return;
+          void deleteAppointment(deleting.shown, needsDeleteReason ? effectiveReason : "", deleting.revision).then((exit) => {
             if (Exit.isSuccess(exit)) setDeleteDialogOpen(false);
           });
         }}

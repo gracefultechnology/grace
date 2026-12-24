@@ -2531,7 +2531,9 @@ it.effect(
         try shell.editAppointment({
           title: "Confirmed visit", place: "Oak Clinic", way: "OnMyOwn", expectedRevision: refreshed.calendarRevision,
         })
+        const cleared = try refusal(shell.editAppointment({ title: "Confirmed visit", place: "Oak Clinic", way: "OnMyOwn", date: "2026-12-16", time: "" }))
         try Effect.try(() => {
+          assert.strictEqual(cleared, "Choose a date and time.")
           assert.strictEqual(fixture.calendar?.revision, 5)
           assert.strictEqual(calMeta.get().remoteEvent?.title, "Confirmed visit")
           assert.strictEqual(calMeta.get().activeTime, "14:00")
@@ -2646,6 +2648,45 @@ it.effect(
         if (tea !== undefined) try shell.removeExtraCalendarEvent(tea.id)
         try shell.hydrateFromEnclave()
         try Effect.try(() => assert.deepStrictEqual(meta.get().extraEvents.map((event) => event.title), ["Dental check"]))
+        // spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"
+        const saved = () => (Array.isArray(shared.calendar?.data.events) ? shared.calendar.data.events : [])
+        try sync(() => {
+          shared.calendar = {
+            revision: 20,
+            data: { events: [...saved(), {
+              id: "haircut", title: "Haircut", kind: "OtherEvent", author: "CaregiverEditor", place: "Salon",
+              date: "2026-12-19", time: "11:00", graceTells: false, way: "NotChosen",
+            }] },
+          }
+        })
+        try shell.hydrateFromEnclave()
+        const dental = first.extraEvents[0]?.id ?? ""
+        const posted = shared.bodies.length
+        const unexplained = try refusal(shell.removeExtraCalendarEvent("haircut"))
+        const noTime = try refusal(shell.editExtraCalendarEvent({ eventId: dental, title: "Dental check", place: "Clinic", date: "2026-12-22", time: "" }))
+        const noDay = try refusal(shell.editExtraCalendarEvent({ eventId: dental, title: "Dental check", place: "Clinic", date: "2026-02-30", time: "09:15" }))
+        const unplaced = try refusal(shell.createCalendarEvent({ kind: "Appointment", title: "Eye exam", place: "", graceTells: false, date: "", time: "10:00" }))
+        try Effect.try(() => {
+          assert.strictEqual(unexplained, "Add a reason before removing someone else's event.")
+          assert.deepStrictEqual([noTime, noDay, unplaced], ["Choose a date and time.", "Choose a date and time.", "Choose a date and time."])
+          assert.strictEqual(shared.bodies.length, posted)
+        })
+        try shell.editExtraCalendarEvent({ eventId: dental, title: "Dental cleaning", place: "Oak Clinic", way: "CarService", date: "2026-12-22", time: "09:15" })
+        try shell.setGettingThere("FamilyDrives", dental)
+        try shell.setGraceTells(true, "haircut")
+        const unheard = try refusal(shell.setGraceTells(true, "gone"))
+        const reopened = meta.get().extraEvents.map((event) => [event.id, event.title, event.date, event.time, event.way, event.graceTells])
+        try shell.removeExtraCalendarEvent("haircut", "Rescheduled with clinic")
+        try Effect.try(() => {
+          const removal = JSON.stringify(shared.bodies.at(-1))
+          assert.deepStrictEqual(reopened, [
+            [dental, "Dental cleaning", "2026-12-22", "09:15", "FamilyDrives", true],
+            ["haircut", "Haircut", "2026-12-19", "11:00", "NotChosen", true],
+          ])
+          assert.strictEqual(unheard, "That appointment isn’t on the calendar anymore.")
+          assert.match(removal, /"lastRemoval":\{"id":"haircut","reason":"Rescheduled with clinic"\}/)
+          assert.deepStrictEqual(saved().map((event: { readonly title?: string }) => event.title), ["Dental cleaning"])
+        })
       }
 
       // spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"

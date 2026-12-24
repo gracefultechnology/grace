@@ -20,7 +20,7 @@ import {
   TodayDigestMachine,
   VaultManagerMachine,
 } from "../src/companion.vibe";
-import { NOT_CONNECTED } from "../src/companionTypes.ts";
+import { NOT_CONNECTED, formatDateIso } from "../src/companionTypes.ts";
 import type { EnclaveAuditChainRecord, EnclaveReminderItem, EnclaveRemindersSnapshot } from "../src/enclaveClient.vibe";
 import { createCompanionCryptoBackend, createCompanionNativeBridge } from "../src/nativePlugins.ts";
 import {
@@ -177,8 +177,39 @@ it("Reasoned deletes use preset radios and missing native vault refuses", async 
   const runtime = await mountCompanion({
     session: connectedAs("PrimaryCaregiver"),
     bridge: permissiveNativeBridge(),
-    enclaveLayer: acceptingEnclave,
+    enclaveLayer: makeCompanionTestEnclave({
+      calendarData: {
+        events: [{
+          id: "haircut", title: "Haircut", kind: "OtherEvent", author: "CaregiverEditor", place: "Salon",
+          date: formatDateIso(new Date()), time: "11:00", graceTells: false, way: "NotChosen",
+        }],
+      },
+    }),
   });
+
+  // spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"
+  await runtime.runPromise(Effect.flatMap(CompanionShell, (shell) => shell.hydrateFromEnclave()));
+  await page.getByRole("button", { name: /^Calendar/ }).click();
+  const stored = page.getByRole("group", { name: "Haircut" });
+  const edit = stored.getByRole("button", { name: "Edit Appointment" });
+  await expect.element(edit).toHaveAttribute("data-quint", "editAppointment");
+  await edit.click();
+  const save = stored.getByRole("button", { name: "Save appointment" });
+  await expect.element(save).toBeEnabled();
+  await userEvent.clear(stored.getByLabelText("Time"));
+  await expect.element(save).toBeDisabled();
+  await userEvent.fill(stored.getByLabelText("Time"), "15:30");
+  await save.click();
+  await expect.element(stored.getByText(/15:30/)).toBeVisible();
+  await stored.getByRole("button", { name: "I'm driving" }).click();
+  await expect.element(stored.getByText("Someone's driving")).toBeVisible();
+  await stored.getByRole("checkbox", { name: /^Grace tells/ }).click();
+  await expect.element(stored.getByText(/^Grace will tell/)).toBeVisible();
+  await stored.getByRole("button", { name: "Delete Event" }).click();
+  await expect.element(page.getByRole("button", { name: "Confirm Delete" })).toBeDisabled();
+  await page.getByRole("radio", { name: "Added by mistake" }).click();
+  await page.getByRole("button", { name: "Confirm Delete" }).click();
+  await expect.element(stored).not.toBeInTheDocument();
 
   await runtime.runPromise(
     Effect.flatMap(SharedCalendarMachine, (m) =>
@@ -670,7 +701,7 @@ it("My page manages Care Circle, Services, Bills limits, Quiet Hours and Media",
   await page.getByRole("button", { name: "Book a ride" }).click();
   await expect.element(page.getByText("Booking…")).toBeVisible();
   await page.getByRole("button", { name: "Cancel ride" }).click();
-  await runtime.runPromise(Effect.flatMap(CompanionShell, (shell) => shell.setGettingThere("FamilyDrives", "Dr. Patel")));
+  await runtime.runPromise(Effect.flatMap(CompanionShell, (shell) => shell.setGettingThere("FamilyDrives")));
   await expect.element(page.getByText("Someone's driving")).toBeVisible();
 });
 

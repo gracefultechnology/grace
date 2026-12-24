@@ -27,10 +27,12 @@ import {
   REMINDER_ROLES,
   clockInputValue,
   formatDateIso,
+  isDateAndTime,
   reminderForDay,
   reminderOnDay,
   newId,
   parseClockMinute,
+  storedAppointment,
   tabletTimeLabel,
   type CalendarScheduleItem,
   type CompanionCalendarMeta,
@@ -81,8 +83,10 @@ interface EditExtraEventInput {
   readonly eventId: string
   readonly title: string
   readonly place: string
+  readonly way?: GettingThere
   readonly date?: string
   readonly time?: string
+  readonly whenMin?: number
 }
 
 interface ReminderDraftInput {
@@ -107,6 +111,32 @@ interface EditReminderInput {
   readonly notes?: string
   readonly photoRef?: string
   readonly tellFamily?: boolean
+}
+
+const PLACE_IT = "Choose a date and time."
+
+// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"
+effect function extraAppointment(store: ReactiveStore<CompanionCalendarMeta>, eventId: string) {
+  const item = (try sync(() => store.get())).extraEvents.find((event) => event.id === eventId)
+  if (item === undefined) throw new ActionRefused({ reason: "That appointment isn’t on the calendar anymore." })
+  return { item, event: storedAppointment(item) }
+}
+
+effect function appointmentOn(
+  calendar: SharedCalendarMachine.Shape,
+  store: ReactiveStore<CompanionCalendarMeta>,
+  eventId: string | undefined,
+) {
+  const { activeEventId } = try sync(() => store.get())
+  if (eventId === undefined || eventId === activeEventId) return { id: activeEventId, extra: false, event: try calendar.get() }
+  return { id: eventId, extra: true, event: (try extraAppointment(store, eventId)).event }
+}
+
+function patchExtra(store: ReactiveStore<CompanionCalendarMeta>, eventId: string | undefined, change: Partial<CalendarScheduleItem>) {
+  store.update((meta) => ({
+    ...meta,
+    extraEvents: meta.extraEvents.map((item) => (item.id === eventId ? { ...item, ...change } : item)),
+  }))
 }
 
 function normalizeReminderRepeat(repeats: Recurrence | undefined): ReminderRepeat {
@@ -332,8 +362,9 @@ export function makeCalendarActions(
       try ensureAllowed(title !== "", "Enter a title for the event.")
       const current = try calendar.get()
       const now = try Clock.currentTimeMillis
-      const eventDate = input.date?.trim() || formatDateIso(new Date(now))
-      const eventTime = input.time?.trim() || clockInputValue(input.whenMin ?? 540)
+      const eventDate = input.date?.trim() ?? formatDateIso(new Date(now))
+      const eventTime = input.time?.trim() ?? clockInputValue(input.whenMin ?? 540)
+      try ensureAllowed(isDateAndTime(eventDate, eventTime), PLACE_IT)
       const place = input.place.trim()
       const way = input.way ?? "NotChosen"
       const scheduleTiming = {
@@ -354,7 +385,7 @@ export function makeCalendarActions(
         const reminder: CompanionReminder = {
           id: remId,
           title,
-          time: eventTime || "09:00",
+          time: eventTime,
           startDate: eventDate,
           repeats,
           days,
@@ -412,6 +443,7 @@ export function makeCalendarActions(
                 time: eventTime,
                 author: by,
                 graceTells: input.graceTells,
+                way,
               },
             ],
           })),
@@ -671,6 +703,8 @@ function makeScheduleMutationActions(
       )
       const eventDate = input.date?.trim()
       const eventTime = input.time?.trim()
+      const { activeDate, activeTime } = try sync(() => calendarMetaStore.get())
+      try ensureAllowed(isDateAndTime(eventDate ?? activeDate, eventTime ?? activeTime), PLACE_IT)
       try persistCalendar(sessionSvc, calendarMetaStore, enclave, {
         action: "editAppointment", expectedRevision: input.expectedRevision,
         data: {
@@ -697,36 +731,27 @@ function makeScheduleMutationActions(
       })
     },
     effect editExtraCalendarEvent(input: EditExtraEventInput) {
-      try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
+      const by = try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
       const title = input.title.trim()
-      try ensureAllowed(title !== "", "Enter a title for this appointment.")
       const place = input.place.trim()
-      const date = input.date?.trim()
-      const time = input.time?.trim()
+      const { item, event } = try extraAppointment(calendarMetaStore, input.eventId)
+      const way = input.way ?? event.gettingThere
+      try ensureAllowed(canEditAppointment(event, title, place, way, by), "Enter a title for this appointment.")
+      const date = input.date?.trim() ?? item.date
+      const time = input.time?.trim() ?? item.time
+      try ensureAllowed(isDateAndTime(date, time), PLACE_IT)
       try persistCalendar(sessionSvc, calendarMetaStore, enclave, {
         action: "editAdditionalEvent", expectedRevision: input.expectedRevision,
-        data: { id: input.eventId, title, place, ...(date !== undefined ? { date } : {}), ...(time !== undefined ? { time } : {}) },
+        data: { id: input.eventId, title, place, way, date, time, ...(input.whenMin !== undefined ? { whenMin: input.whenMin } : {}) },
       })
-      try sync(() =>
-        calendarMetaStore.update((meta) => ({
-          ...meta,
-          extraEvents: meta.extraEvents.map((item) =>
-            item.id === input.eventId
-              ? {
-                  ...item,
-                  title,
-                  place,
-                  date: date ?? item.date,
-                  time: time ?? item.time,
-                }
-              : item,
-          ),
-        })),
-      )
+      try sync(() => patchExtra(calendarMetaStore, input.eventId, { title, place, way, date, time }))
     },
-    effect removeExtraCalendarEvent(eventId: string, expectedRevision?: number) {
-      try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
-      try persistCalendar(sessionSvc, calendarMetaStore, enclave, { action: "deleteAdditionalEvent", expectedRevision, data: { id: eventId } })
+    effect removeExtraCalendarEvent(eventId: string, reason = "", expectedRevision?: number) {
+      const by = try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
+      const trimmed = reason.trim()
+      const { event } = try extraAppointment(calendarMetaStore, eventId)
+      try ensureAllowed(canDeleteSharedEvent(event, trimmed, by), "Add a reason before removing someone else's event.")
+      try persistCalendar(sessionSvc, calendarMetaStore, enclave, { action: "deleteAdditionalEvent", expectedRevision, data: { id: eventId, reason: trimmed } })
       try sync(() =>
         calendarMetaStore.update((meta) => ({
           ...meta,
@@ -734,25 +759,27 @@ function makeScheduleMutationActions(
         })),
       )
     },
-    effect setGettingThere(way: GettingThere, eventRef?: string) {
+    effect setGettingThere(way: GettingThere, eventId?: string) {
       const by = try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
-      const cal = try calendar.get()
-      const ref = eventRef && eventRef.trim() !== "" ? eventRef.trim() : cal.title
-      const rideLinked = rideForEvent(try rides.get(), ref) !== ""
+      const { id, extra, event } = try appointmentOn(calendar, calendarMetaStore, eventId)
+      const rideLinked = rideForEvent(try rides.get(), event.title) !== ""
       try ensureAllowed(
-        canSetGettingThere(cal, way, rideLinked, by),
+        canSetGettingThere(event, way, rideLinked, by),
         rideLinked ? "Cancel the linked ride before changing how she gets there." : "Can't change Getting there right now.",
       )
-      try persistCalendar(sessionSvc, calendarMetaStore, enclave, { action: "setGettingThere", data: { id: try sync(() => calendarMetaStore.get().activeEventId), way, eventRef: ref } })
-      try calendar.send({ type: "setGettingThere", way, rideLinked }, by)
+      try persistCalendar(sessionSvc, calendarMetaStore, enclave, { action: "setGettingThere", data: { id, way } })
+      if (extra) try sync(() => patchExtra(calendarMetaStore, id, { way }))
+      else try calendar.send({ type: "setGettingThere", way, rideLinked }, by)
     },
-    effect setGraceTells(graceTells: boolean) {
+    effect setGraceTells(graceTells: boolean, eventId?: string) {
       const by = try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
-      try ensureAllowed(
-        canSetGraceTells(try calendar.get(), graceTells, by),
-        "Grace notice preference can't be changed after she responded.",
-      )
-      try persistCalendar(sessionSvc, calendarMetaStore, enclave, { action: "setGraceTells", data: { id: try sync(() => calendarMetaStore.get().activeEventId), graceTells } })
+      const { id, extra, event } = try appointmentOn(calendar, calendarMetaStore, eventId)
+      try ensureAllowed(canSetGraceTells(event, graceTells, by), "Grace notice preference can't be changed after she responded.")
+      try persistCalendar(sessionSvc, calendarMetaStore, enclave, { action: "setGraceTells", data: { id, graceTells } })
+      if (extra) {
+        try sync(() => patchExtra(calendarMetaStore, id, { graceTells }))
+        return
+      }
       try calendar.send({ type: "setGraceTells", graceTells }, by)
       try sync(() => calendarMetaStore.update((meta) => ({
         ...meta, ...(meta.remoteEvent ? { remoteEvent: { ...meta.remoteEvent, graceTells } } : {}),
