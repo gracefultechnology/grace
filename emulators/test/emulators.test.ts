@@ -4147,6 +4147,19 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       expect(syncCircleRes.state.seeScreen).toEqual([]);
       expect(syncCircleRes.state.helpOnScreen).toEqual(["susan"]);
 
+      const managedPrimaryOn = async (targetPlan: "Collaborative" | "ManagedMemorySupport") => {
+        const planned = await fetch(`${base}/api/product/enclave/circle`, {
+          method: "POST",
+          headers: seniorHeaders,
+          body: JSON.stringify({ action: "changeCarePlan", targetPlan }),
+        });
+        expect(planned.status).toBe(200);
+        const synced = await fetch(`${base}/api/product/enclave/calling`, { method: "POST", headers: systemHeaders, body: JSON.stringify({ action: "syncCircle" }) });
+        return ((await synced.json()) as { readonly state: { readonly primaryId: string } }).state.primaryId;
+      };
+      expect(await managedPrimaryOn("Collaborative")).toBe("");
+      expect(await managedPrimaryOn("ManagedMemorySupport")).toBe("susan");
+
       const placeRes = await fetch(`${base}/api/product/enclave/calling`, {
         method: "POST",
         headers: seniorHeaders,
@@ -4240,8 +4253,10 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
 
       const liveState = (await (await fetch(`${base}/api/product/enclave/calling`, { headers: seniorHeaders })).json()) as {
         readonly state: { readonly phase: string; readonly joined: readonly string[] };
+        readonly glance: unknown;
       };
       expect(liveState.state.phase).toBe("Live");
+      expect(liveState.glance).toEqual({ tag: "OnCallWith" });
       expect(liveState.state.joined).toEqual(["senior", "susan"]);
 
       const unknownWebhookBody = JSON.stringify({ event: "track_published", room: { name: expectedRoom } });

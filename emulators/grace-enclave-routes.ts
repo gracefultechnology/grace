@@ -1396,7 +1396,7 @@ function callingGlanceFor(calling: Record<string, unknown>) {
   if (calling.videoCallingEnabled !== true) return { tag: "CallingDisabled" };
   const phase = asString(calling.phase) ?? "NoCall";
   const withWhom = asString(calling.withWhom) ?? "";
-  if (phase === "Live") return { tag: "OnCallWith", onCallWho: withWhom };
+  if (phase === "Live") return { tag: "OnCallWith" };
   if (phase === "Ringing") return { tag: "CallingOut", callingWho: withWhom };
   return { tag: "CallableFaces" };
 }
@@ -1532,7 +1532,7 @@ export async function handleCareCallingRoutes(ctx: RouteContext): Promise<boolea
           hh.calling.seeScreen = seeIds;
           hh.calling.helpOnScreen = helpIds;
           hh.calling.primaryCaregiverId = primaryCaregiverId;
-          hh.calling.primaryId = helpIds.includes(primaryCaregiverId) ? primaryCaregiverId : "";
+          hh.calling.primaryId = hh.carePlan === "ManagedMemorySupport" && helpIds.includes(primaryCaregiverId) ? primaryCaregiverId : "";
           hh.calling.videoCallingEnabled = hh.videoCallingEnabled;
         } else if (body.action === "sfuJoined") {
           const joined = callingList(hh.calling, "joined");
