@@ -17,6 +17,7 @@ import {
   decodeCareCircleBody,
   decodeCompanionPairingBody,
   decodeCompanionPushTokenBody,
+  decodeCompanionShow,
   decodeCompanionSyncBody,
   decodeConciergeBillPayBody,
   decodeConciergeGroceryBody,
@@ -3608,6 +3609,46 @@ function registerCompanionPushToken(ctx: RouteContext): boolean {
   return true;
 }
 
+// spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"
+function mediaDataToSave(
+  { hh, session }: RouteContext,
+  action: string | undefined,
+  data: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, unknown>> | undefined {
+  const stored = hh.companion.media.data;
+  const clips: readonly unknown[] = Array.isArray(stored.clips) ? stored.clips : [];
+  const savedShows: readonly unknown[] = Array.isArray(stored.shows) ? stored.shows : stored.kind === "VideoShow" ? [stored] : [];
+  const shows = savedShows.flatMap((row) => {
+    const show = decodeCompanionShow(row);
+    return Option.isSome(show) ? [{ addedBy: "Family", ...show.value }] : [];
+  });
+  const onTablet: readonly unknown[] = Array.isArray(stored.onTablet) ? stored.onTablet : [];
+  if (action === "sendVideoShow") {
+    const sent = decodeCompanionShow(data);
+    if (Option.isNone(sent)) return undefined;
+    const { id, title, url } = sent.value;
+    const addedBy = hh.circleMembers[session.memberId]?.name.trim() || "Family";
+    return { clips, shows: [...shows.filter((show) => show.id !== id), { id, title, url, addedBy }], onTablet: onTablet.filter((held) => held !== id) };
+  }
+  if (action === "removeMediaItem") {
+    const kept = (row: unknown) => typeof row !== "object" || row === null || !("id" in row) || row.id !== data.id;
+    return { clips: clips.filter(kept), shows: shows.filter(kept), onTablet: onTablet.filter((held) => held !== data.id) };
+  }
+  if (action === "confirmOnTablet" && session.actorRole === "SeniorOwner") {
+    const held: readonly unknown[] = Array.isArray(data.onTablet) ? data.onTablet : [];
+    return { clips, shows, onTablet: shows.map((show) => show.id).filter((id) => held.includes(id)) };
+  }
+  return clips.length === 0 && shows.length === 0 ? data : { ...data, clips, shows, onTablet };
+}
+
+function digestOf(data: Record<string, unknown>) {
+  return {
+    seniorName: typeof data.seniorName === "string" && data.seniorName.trim().length > 0 ? data.seniorName : "Margaret Hill",
+    online: typeof data.online === "boolean" ? data.online : true,
+    batteryPct: typeof data.batteryPct === "number" && Number.isFinite(data.batteryPct) ? data.batteryPct : 92,
+  };
+}
+
 export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
   if (handlePlatformComplianceRoutes(ctx)) return true;
   const { req, hh, session, reply } = ctx;
@@ -3641,17 +3682,8 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
         return true;
       }
       if (area === "digest") {
-        const seniorName =
-          typeof recordArea.data.seniorName === "string" && recordArea.data.seniorName.trim().length > 0
-            ? recordArea.data.seniorName
-            : "Margaret Hill";
-        const online = typeof recordArea.data.online === "boolean" ? recordArea.data.online : true;
-        const batteryPct =
-          typeof recordArea.data.batteryPct === "number" && Number.isFinite(recordArea.data.batteryPct)
-            ? recordArea.data.batteryPct
-            : 92;
-        const enrichedData = { seniorName, online, batteryPct, ...recordArea.data };
-        reply(200, { seniorName, online, batteryPct, householdId, area, revision: recordArea.revision, data: enrichedData });
+        const digest = digestOf(recordArea.data);
+        reply(200, { ...digest, householdId, area, revision: recordArea.revision, data: { ...digest, ...recordArea.data } });
         return true;
       }
       reply(200, { householdId, area, revision: recordArea.revision, data: recordArea.data });
@@ -3679,7 +3711,7 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
         return auditedDeny(ctx, "Auth", "companion.pairing.answer.role_denied", 403, { error: "forbidden_actor", area, actorRole: session.actorRole });
       }
       const personal = area === "pairing" && SELF_PAIRING_ACTIONS.has(body.action ?? "");
-      const share = area === "media" && session.actorRole === "FamilyMember" && body.action === "sendPhotoOrClip";
+      const share = area === "media" && session.actorRole === "FamilyMember" && (body.action === "sendPhotoOrClip" || body.action === "sendVideoShow");
       const stationEdit = area === "stations" && (session.actorRole === "FamilyMember" || session.actorRole === "CareHelper");
       if (!admin && !personal && !share && !stationEdit && !(editor && area !== "pairing")) {
         return auditedDeny(ctx, "Auth", `companion.${area}.write.role_denied`, 403, {
@@ -3748,6 +3780,14 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
           data = { ...data, seen };
         }
       }
+      if (area === "media") {
+        const media = mediaDataToSave(ctx, body.action, body.data);
+        if (media === undefined) {
+          reply(400, { error: "invalid_request", detail: "schema_validation_failed" });
+          return true;
+        }
+        data = media;
+      }
       recordArea.revision += 1;
       recordArea.data = body.action === "sheSawIt" && area === "calendar"
         ? { ...recordArea.data, ...data }
@@ -3757,10 +3797,10 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
       const { record } = appendAudit(hh, "Auth", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `companion.${area}.${body.action ?? "sync"}`);
       if (area === "media") {
         const mediaId =
-          typeof recordArea.data.id === "string" && recordArea.data.id.trim().length > 0
-            ? recordArea.data.id
+          typeof body.data.id === "string" && body.data.id.trim().length > 0
+            ? body.data.id
             : `media-${String(record.seq)}`;
-        const tabletReported = typeof recordArea.data.tabletReported === "boolean" ? recordArea.data.tabletReported : false;
+        const tabletReported = typeof body.data.tabletReported === "boolean" ? body.data.tabletReported : false;
         reply(200, { id: mediaId, tabletReported, householdId, area, revision: recordArea.revision, data: recordArea.data, auditSeq: record.seq });
         return true;
       }

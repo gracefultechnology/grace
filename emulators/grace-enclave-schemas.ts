@@ -137,7 +137,7 @@ export const CareCircleBodySchema = Schema.Union([
   act("accept", { memberId: NonBlankText, inviteToken: NonBlankText }),
   Schema.Struct({ action: Schema.Literals(["revoke", "revokeMember"]), memberId: NonBlankText }),
   act("editHouseholdParity", {
-    section: Schema.Literals(["ManageSavedDetails", "ManageTabletAccessibility", "ManagePhotos"]),
+    section: Schema.Literals(["ManageSavedDetails", "ManageTabletAccessibility", "ManagePhotos", "ManageAboutHer"]),
     data: Schema.Record(Schema.String, Schema.Unknown),
   }),
   act("changeCarePlan", { targetPlan: CarePlanModeSchema }),
@@ -564,6 +564,13 @@ export const CompanionSyncBodySchema = Schema.Struct({
   data: Schema.Record(Schema.String, Schema.Unknown),
 });
 
+export const CompanionShowSchema = Schema.Struct({
+  id: NonBlankText,
+  title: NonBlankText,
+  url: Schema.String.check(Schema.isPattern(/^https:\/\/[^\s/?#]+(?:[/?#]\S*)?$/)),
+  addedBy: opt(Schema.String),
+});
+
 export const CompanionPushTokenBodySchema = Schema.Struct({
   platform: PushPlatformSchema,
   token: NonBlankText,
@@ -733,6 +740,7 @@ export const decodeConciergeHomeServicesBody = Schema.decodeUnknownOption(Concie
 export const decodeConciergeHumanDeskBody = Schema.decodeUnknownOption(ConciergeHumanDeskBodySchema);
 export const decodeProviderEventBody = Schema.decodeUnknownOption(ProviderEventBodySchema);
 export const decodeConciergeOperationsBody = Schema.decodeUnknownOption(ConciergeOperationsBodySchema);
+export const decodeCompanionShow = Schema.decodeUnknownOption(CompanionShowSchema);
 export const decodeCompanionSyncBody = Schema.decodeUnknownOption(CompanionSyncBodySchema);
 export const decodeCompanionPairingBody = Schema.decodeUnknownOption(CompanionPairingBodySchema);
 export const decodeCompanionPushTokenBody = Schema.decodeUnknownOption(CompanionPushTokenBodySchema);
