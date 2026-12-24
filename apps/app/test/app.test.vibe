@@ -1674,12 +1674,13 @@ it.live('Account-bound enclave transport isolates account switch, sign-out, cred
   const recorded: TabletEnclaveRequest[] = []
   const circleARequested = try Deferred.make<void>()
   const circleAGate = try Deferred.make<void>()
+  let refusing = false
 
   const bridge: AccountBridge = {
     ...signedOutTablet,
     enclaveRequest: async (req) => {
       recorded.push(req)
-      if (req.accountId === "acct-stranger") {
+      if (refusing || req.accountId === "acct-stranger") {
         return { status: 403, body: JSON.stringify({ error: "care_circle_membership_required" }) }
       }
       if (req.path === "/api/product/enclave/health") {
@@ -1717,8 +1718,8 @@ it.live('Account-bound enclave transport isolates account switch, sign-out, cred
     },
   }
 
-  const stack = Layer.provideMerge(
-    carePlatform(undefined, { pollIntervalMs: 0 }),
+  const stackEvery = (pollIntervalMs: number) => Layer.provideMerge(
+    carePlatform(undefined, { pollIntervalMs }),
     Layer.provideMerge(
       householdEnclave({ native: true, origin: "https://enclave.grace.test", account: bridge }),
       Layer.mergeAll(setupMachine(), workspacesMachine()),
@@ -1738,6 +1739,7 @@ it.live('Account-bound enclave transport isolates account switch, sign-out, cred
     { tag: "LeaseMailReady", accountId: "acct-stranger", leaseVersion: "v3" },
     { tag: "TabletAccountKnown", accountId: "acct-stranger", email: "stranger@grace.test", plan: "PlanActive" },
   )
+  const stack = stackEvery(0)
 
   provide stack {
     const setup = try SetupMachine
@@ -1812,5 +1814,38 @@ it.live('Account-bound enclave transport isolates account switch, sign-out, cred
       Stream.filter(care.changes, (s) => s.householdReach.status === "HouseholdConnected" && s.circle.knownIds.includes("david-b")),
     )
     try Effect.try(() => assert.strictEqual(Option.isSome(restarted), true))
+  }
+
+  provide Layer.provideMerge(stackEvery(5000), TestClock.layer()) {
+    const setup = try SetupMachine
+    const care = try CarePlatform
+    try setup.send({ type: "reportGraceAccount", report: acctB, link: linkUnknown })
+    const reaches = effect (status: "HouseholdConnected" | "HouseholdDenied") => {
+      for (let round = 0; round < 200 && (try care.snapshot()).householdReach.status !== status; round++) {
+        try TestClock.adjust("1 second")
+        try TestClock.withLive(sleep("20 millis"))
+      }
+      return (try care.snapshot()).householdReach.status
+    }
+    const connected = try reaches("HouseholdConnected")
+    refusing = true
+    const refused = try reaches("HouseholdDenied")
+    const beforeInvite = recorded.length
+    const refusedInvite = try care.inviteCircleMember("lily", "Lily", "FamilyMember")
+    try TestClock.adjust("30 seconds")
+    try TestClock.withLive(sleep("50 millis"))
+    try Effect.try(() => assert.deepStrictEqual({
+      connected,
+      refused,
+      paths: recorded.slice(beforeInvite).map((r) => r.path).filter((path) => path !== "/api/product/enclave/health"),
+      invited: refusedInvite.circle.knownIds.includes("lily"),
+      message: refusedInvite.lastNotice,
+    }, {
+      connected: "HouseholdConnected",
+      refused: "HouseholdDenied",
+      paths: [],
+      invited: false,
+      message: "Couldn’t invite that person. Please try again.",
+    }))
   }
 })

@@ -1361,6 +1361,7 @@ effect function watchCareSchedules(
       if (payload === null) {
         const reach = try Ref.get(householdReachRef)
         try Ref.set(householdReachRef, householdRefused(reach, reach.caller))
+        enclave.markRefused()
         try Ref.set(householdIdRef, "")
         try Ref.set(companionEvents, [])
         try Ref.set(companionRevision, -1)
