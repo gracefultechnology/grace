@@ -1,7 +1,7 @@
 # My bills
 
-The one list on her tablet of the bills she said are hers, whatever told Grace
-about each: an email, a website, a photo or the calendar. It keeps the company,
+The one list on her tablet of the bills she said are hers, whether an email or the
+company's own website told Grace about each. It keeps the company,
 its website, the last four digits of the account, the due day, the amount when it
 was read, her answer, her reminder and how the payment ended. It never keeps an
 email's words or a whole account number. What a bill's own amounts mean is the
@@ -72,6 +72,8 @@ pure val noBill: KeptBill = {
 pure def billAt(list: BillList, billKey: str): KeptBill = list.bills.select(b => b.key == billKey).nthOr(0, noBill)
 pure def sameBillAs(list: BillList, mention: BillFound): KeptBill =
   list.bills.select(b => billMatch(b, mention) == SameBill).nthOr(0, noBill)
+pure def alikeBills(list: BillList, mention: BillFound): List[KeptBill] =
+  list.bills.select(b => b.hers and billMatch(b, mention) == MaybeSameBill)
 pure def agreedAmount(before: BK::Balance, mentioned: BK::Balance): BK::Balance =
   if (not(before.known)) mentioned
   else if (not(mentioned.known) or before.amount == mentioned.amount) before
@@ -144,6 +146,26 @@ pure def lawHerWordIsNeverTheWebsites(kept: KeptBill): bool =
 pure def lawOnlySheSaysSheHasPaid(list: BillList, billKey: str): bool = not(canSayPaid(list, billKey, BillHost))
 ```
 
+### A bill she checked on the company's website is kept too, so its payment is remembered
+
+When she is on the company's website and says "Yes, that's right" to what its bill
+page shows, that bill is hers and joins the same list, if the page showed the day
+it is due. An email about that bill then finds it there, with how its payment
+ended. Without a due day nothing is kept, because no later bill could be told from
+it. A bill already kept stays as it was, except that two amounts that differ leave
+neither. The payment belongs to the bill that the website or the email named.
+
+```quint
+pure def billOf(list: BillList, ref: str): KeptBill = list.bills.select(b => b.sources.includes(ref)).nthOr(0, noBill)
+pure def keepsWebsiteBill(list: BillList, mention: BillFound): bool =
+  val kept = billOf(list, mention.ref)
+  mention.dueDay > 0 and
+    (kept.key == "" or
+      (kept.dueDay == mention.dueDay and kept.amount.known and mention.amount.known and kept.amount.amount != mention.amount.amount))
+pure def lawAWebsiteBillNeedsItsDueDay(list: BillList, mention: BillFound): bool =
+  mention.dueDay == 0 implies not(keepsWebsiteBill(list, mention))
+```
+
 ## Story: See a bill that came by email, and say if it is mine
 
 > As Margaret, I want an email that is really a bill to say so in one line, with
@@ -162,7 +184,8 @@ email.
 An email whose sender check failed, that Gmail put in Spam, or whose website is
 one or two letters away from a company she uses shows only a caution: "This may
 not be a real bill. Don't pay it from this email." No question and no button.
-When the sender could not be checked, Grace says so beside the question.
+When the sender could not be checked, Grace says so beside the question, and when
+it may be the same as another bill of hers, she says that too.
 
 ```quint
 type SenderCheck = SenderPassed | SenderFailed | SenderNotChecked
@@ -170,17 +193,18 @@ type BillEmail = { isBill: bool, saysPaid: bool, spam: bool, sender: SenderCheck
 type BillOffered = NothingOffered | CautionOnly | PaysItself | AskIfHers | HerBill | LookFirst
 pure def billOffered(list: BillList, mail: BillEmail): BillOffered =
   val kept = sameBillAs(list, mail.mention)
+  val alikeIsPaid = alikeBills(list, mail.mention).some(b => mayBePaid(b))
   if (not(mail.isBill) or mail.mention.site == "") NothingOffered
   else if (mail.spam or mail.sender == SenderFailed or mail.lookalike) CautionOnly
   else if (mail.saysPaid) NothingOffered
   else if (mail.mention.paysItself or kept.paysItself) PaysItself
   else if (kept.key != "") {
-    if (mayBePaid(kept)) LookFirst
+    if (mayBePaid(kept) or (kept.hers and alikeIsPaid)) LookFirst
     else if (kept.hers) HerBill
     else if (kept.sources.includes(mail.mention.ref)) NothingOffered
     else AskIfHers
   }
-  else if (list.bills.some(b => b.hers and mayBePaid(b) and billMatch(b, mail.mention) == MaybeSameBill)) LookFirst
+  else if (alikeIsPaid) LookFirst
   else AskIfHers
 pure def shownAmount(list: BillList, mention: BillFound): BK::Balance = agreedAmount(sameBillAs(list, mention).amount, mention.amount)
 pure def lawADoubtfulEmailOnlyWarns(list: BillList, mail: BillEmail): bool =
@@ -205,7 +229,8 @@ pure def offersHelpWithBill(list: BillList, mail: BillEmail, hasHerAddress: bool
   billOffered(list, mail) == HerBill and hasHerAddress
 pure def lawNoHelpWithoutHerOwnAddress(list: BillList, mail: BillEmail): bool = not(offersHelpWithBill(list, mail, false))
 pure def lawNoSecondPaymentIsOffered(list: BillList, mail: BillEmail, hasHerAddress: bool): bool =
-  mayBePaid(sameBillAs(list, mail.mention)) implies not(offersHelpWithBill(list, mail, hasHerAddress))
+  (mayBePaid(sameBillAs(list, mail.mention)) or alikeBills(list, mail.mention).some(b => mayBePaid(b))) implies
+    not(offersHelpWithBill(list, mail, hasHerAddress))
 ```
 
 ## Story: Remind me before my bill is due
@@ -262,7 +287,7 @@ pure val waterMention: BillFound = {
 pure val waterBill: KeptBill = billFrom(noBill, waterMention, true)
 pure val mentionValues = Set(waterMention, { ...waterMention, ref: "mail-2" }, { ...waterMention, ref: "mail-3", dueDay: 70 },
   { ...waterMention, ref: "mail-4", account: "", amount: { known: false, amount: 0 } }, { ...waterMention, ref: "mail-5", amount: { known: true, amount: 7000 } },
-  { ...waterMention, ref: "mail-6", site: "power.example", account: "", dueDay: 0, paysItself: true }, { ...waterMention, ref: "", site: "" })
+  { ...waterMention, ref: "mail-6", site: "power.example", account: "", dueDay: 0, paysItself: true }, { ...waterMention, ref: "walkthrough-1", account: "" }, { ...waterMention, ref: "", site: "" })
 pure val keptValues = Set(noBill, waterBill, { ...waterBill, hers: false }, { ...waterBill, reminder: "reminder-1" },
   { ...waterBill, result: CM::Completed, reference: "WP-1" }, { ...waterBill, result: CM::Unknown }, { ...waterBill, saidPaid: true },
   { ...waterBill, account: "" }, { ...waterBill, dueDay: 0 }, { ...waterBill, paysItself: true }, { ...waterBill, result: CM::Returned })
@@ -270,6 +295,7 @@ pure val savedBillsValues = Set(List(), List(waterBill), List(waterBill, billFro
   List(waterBill, waterBill), List(noBill))
 pure val listValues = Set(initial, { owner: "margaret", bills: List() }, { owner: "margaret", bills: List(waterBill) },
   { owner: "margaret", bills: List({ ...waterBill, result: CM::Completed, reference: "WP-1" }) },
+  { owner: "margaret", bills: List(waterBill, { ...waterBill, key: "walkthrough-1", sources: List("walkthrough-1"), account: "", result: CM::Completed, reference: "WP-1" }) },
   { owner: "margaret", bills: List({ ...waterBill, hers: false }) }, { owner: "margaret", bills: List({ ...waterBill, account: "", saidPaid: true }) })
 pure val mailValues = {
   val email = { isBill: true, saysPaid: false, spam: false, sender: SenderPassed, lookalike: false, mention: waterMention }
