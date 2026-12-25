@@ -1033,7 +1033,7 @@ test("Grace places a call only when she asks for one, not for a question or a re
 
 // spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
 test("A helper cannot take control once Margaret turns her screen control off", async () => {
-  await inPrototype(withCalling, async (page) => {
+  await inPrototype({ ...morning, search: "?calling=1&remoteControl=1" }, async (page) => {
     const onCalling = (step: "calls" | "takesControl") => page.evaluate((name) => {
       const { helper } = (window as unknown as PrototypeWindow).LAYER.need("calling");
       if (name === "calls") helper.calls("Susan", "help");
