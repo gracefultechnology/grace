@@ -125,12 +125,17 @@ async function startDatabase() {
     const sql = (statement: string) => run("psql", ["-XAt", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1", "-p", String(port), "-U", "postgres", "-c", statement]);
     const identity = wrangler.env.staging.vars.CLOUD_IDENTITY_DIGEST;
     if (!identity || !/^[a-f0-9]{64}$/.test(identity)) throw new Error("Invalid staging database identity");
-    sql(`CREATE SEQUENCE health_identity_reads;
+    sql(`CREATE ROLE cloud_worker LOGIN;
+      CREATE SEQUENCE health_identity_reads;
       CREATE VIEW cloud_identity AS
       SELECT true AS singleton, '${identity}'::text AS digest, 'staging'::text AS environment
-      WHERE nextval('health_identity_reads') > 0`);
+      WHERE nextval('health_identity_reads') > 0;
+      CREATE TABLE device_grants(key text PRIMARY KEY, revision bigint NOT NULL, state jsonb NOT NULL);
+      GRANT SELECT ON cloud_identity TO cloud_worker;
+      GRANT USAGE ON SEQUENCE health_identity_reads TO cloud_worker;
+      GRANT SELECT, UPDATE ON device_grants TO cloud_worker`);
     return {
-      origin: { scheme: "postgres", host: "127.0.0.1", port, user: "postgres", database: "postgres", password: Redacted.make("fixture") } as const,
+      origin: { scheme: "postgres", host: "127.0.0.1", port, user: "cloud_worker", database: "postgres", password: Redacted.make("fixture") } as const,
       url: `postgres://postgres@127.0.0.1:${port}/postgres`,
       sql,
       reads: () => Number(sql("SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM health_identity_reads")),
@@ -250,6 +255,39 @@ test("boots Grace Cloud in local workerd and serves assetlinks, SPA assets, CSP,
   const health = yield* Effect.promise(() => requestWithHost(url, apiHost, "/api/health"));
   expect(health.status).toBe(503);
   expect(pg.reads()).toBeGreaterThan(reads);
+}));
+
+// spec/cloud/index.md, "Grace Android completes email sign-in and manages its device credential"
+test("the deployed Worker carries tablet sign-ins an earlier release stored under its own names, a page at a time", Effect.gen(function* () {
+  const url = (yield* stack)?.url;
+  if (!url) throw new Error("Missing local workerd URL");
+  const pg = yield* database;
+  const tick = () => Effect.promise(() => requestWithHost(url, apiHost, "/cdn-cgi/local/scheduled"));
+  const stored = () => pg.sql("SELECT key || ' ' || revision || ' ' || state::text FROM device_grants WHERE key NOT LIKE 'many-%' ORDER BY key").split("\n");
+  const earlier = () => Number(pg.sql("SELECT count(*) FROM device_grants WHERE state->'phase'->>'tag' = 'LegacyActive' OR state->'origin'->>'tag' = 'LegacyGrant'"));
+  const current = ['approved 4 {"phase": {"tag": "Active", "userId": "u1"}, "origin": {"tag": "ApprovedGrant"}}', 'waiting 1 {"phase": {"tag": "Pending"}, "origin": {"tag": "ApprovedGrant"}}'];
+  pg.sql(`INSERT INTO device_grants VALUES
+    ('approved', 4, '{"phase":{"tag":"Active","userId":"u1"},"origin":{"tag":"ApprovedGrant"}}'),
+    ('earlier-both', 7, '{"phase":{"tag":"LegacyActive","userId":"u2","keyHash":"k2"},"origin":{"tag":"LegacyGrant","at":3},"clientId":"grace"}'),
+    ('earlier-origin', 2, '{"phase":{"tag":"Active","userId":"u3"},"origin":{"tag":"LegacyGrant"}}'),
+    ('waiting', 1, '{"phase":{"tag":"Pending"},"origin":{"tag":"ApprovedGrant"}}')`);
+  yield* tick();
+  const carried = [
+    current[0],
+    'earlier-both 8 {"phase": {"tag": "ImportedActive", "userId": "u2", "keyHash": "k2"}, "origin": {"at": 3, "tag": "ImportedGrant"}, "clientId": "grace"}',
+    'earlier-origin 3 {"phase": {"tag": "Active", "userId": "u3"}, "origin": {"tag": "ImportedGrant"}}',
+    current[1],
+  ];
+  expect(stored()).toEqual(carried);
+  yield* tick();
+  expect(stored()).toEqual(carried);
+
+  pg.sql(`INSERT INTO device_grants SELECT 'many-' || n, 1, '{"phase":{"tag":"LegacyActive"},"origin":{"tag":"LegacyGrant"}}' FROM generate_series(1, 250) n`);
+  yield* tick();
+  expect(earlier()).toBe(50);
+  yield* tick();
+  expect(earlier()).toBe(0);
+  expect(stored()).toEqual(carried);
 }));
 
 test('retire prepaid speech and chat after preserving each account’s receipts (spec/app/conversation.md, "Story: Talk with Grace through her cloud voice")', Effect.scoped(Effect.gen(function* () {

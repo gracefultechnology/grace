@@ -72,8 +72,9 @@ Before switching Grace to the read-only Worker, prepare the new release and fini
 prepaid ticket reconciliation. Keep the old scheduled reconciliation running
 until it has settled and pruned every ticket. Apply the pinned database migrations with
 the ordinary migration command. The Worker Redis user needs its existing commands
-plus `HSCAN`, `MGET`, `ZCARD`, `ZREMRANGEBYSCORE`, `ZREVRANGE` and `ZSCORE` on the
-single deployment namespace returned by `inferenceCacheFor`. The separate
+plus `MGET`, `ZCARD`, `ZREMRANGEBYSCORE`, `ZREVRANGE` and `ZSCORE` on the
+single deployment namespace returned by `inferenceCacheFor`. The retire command
+below also needs `HSCAN` there. The Worker does not. The separate
 `replay-inventory` Redis user has `SCAN` on this dedicated cache and `GET` on
 the previous ledger and archived epoch. With the reviewed environment's database
 and inference cache bindings, run
@@ -106,8 +107,9 @@ speech windows in their original SQL audit rows and rotates the SQL epoch so a
 previous Worker cannot reactivate it. A retry resumes the same transfer. It also
 carries replay receipts from the archive name an earlier release used to the name
 the current Worker reads. Where an earlier release already retired the tickets,
-export the inventory and run it once more before the current Worker takes traffic,
-or an old request sent again can be charged a second time. Keep traffic paused if the transfer
+nothing needs to run again. Grace gives every request a new random name, holds it
+in memory only while it retries, and had no request open when the tickets were
+retired, so no request can match those receipts. Keep traffic paused if the transfer
 fails. After it succeeds, send traffic only to the read-only Worker and run
 its scheduled accounting against the same database and cache. Redeploying the
 prepaid Worker requires a separate recovery of its admission epoch and SQL fence.
@@ -126,26 +128,19 @@ upgrade. Restart any tablet pairing that was still in progress. If the new
 Worker has accepted writes, preserve them and reconcile any provider effects
 before recovering.
 
-The migration command also rewrites device grants stored with an earlier release's
-names, and logs how many as `carriedGrants`. Drain the old Worker first. It cannot
-read a rewritten grant, and the current Worker answers a tablet whose grant is not
-rewritten with `503`. If the old Worker wrote after the migration, run it again.
+The Worker rewrites device grants stored under an earlier release's names by
+itself. Each minute its scheduled work takes up to 200 of them and logs the number
+as `carriedGrants`, so a deployment needs no count, pause or command first. A tablet
+whose grant is not rewritten yet is answered with `503` and tries again, usually for
+less than a minute. While an old Worker is still being replaced it cannot read a
+rewritten grant, and any grant it writes is rewritten a minute later. Putting only
+the Worker back to an earlier release leaves it unable to read the rewritten grants.
+The migration command does the same work at once and logs the same number.
 
 A push to `develop` that changes `vendor/eliza`, `apps/app` or `apps/cloud` deploys
-staging by itself and runs no migration. Before merging an Eliza update that renames
-stored values, count the affected staging rows and keys, with `REDISCLI_AUTH` set as
-above. Repeat the check before deploying production, which is started by hand:
-
-```sh
-psql "$DATABASE_URL" -c "SELECT count(*) FROM device_grants WHERE state->'phase'->>'tag' = 'LegacyActive' OR state->'origin'->>'tag' = 'LegacyGrant'"
-redis-cli --raw --user replay-inventory --scan --pattern '*legacy:replay:*'
-```
-
-If either finds anything, disable the `deploy-cloud` workflow before merging, drain
-the old Worker, run the migration and retire commands from the new release, enable
-the workflow and start the deployment by hand. A retry of a request whose hold an earlier
-release imported as `legacy-chargeable`, `legacy-free` or `legacy-conflict` is
-refused after the update. Send it as a new request.
+staging by itself and runs no migration. Production is started by hand. A retry of a
+request whose hold an earlier release imported as `legacy-chargeable`, `legacy-free`
+or `legacy-conflict` is refused after the update. Send it as a new request.
 
 The reference documentation for Vibestack follows.
 

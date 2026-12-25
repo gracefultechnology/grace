@@ -2,7 +2,7 @@ import { Store, cloudLayer, prepare } from "@elizaos/cloud-worker"
 import { NodeFileSystem } from "@effect/platform-node"
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpServer } from "effect/http"
 import { sha256HexUtf8 } from "../../src/enclaveCrypto.ts"
-import { carryImportedDeviceGrants } from "../../src/graceMigrations.vibe"
+import { carryImportedDeviceGrants } from "../../src/importedGrants.vibe"
 import { ElizaUserSchema } from "../../src/enclaveSchemas.ts"
 
 export interface CloudAccount {

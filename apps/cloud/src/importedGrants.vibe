@@ -1,0 +1,32 @@
+// spec/cloud/index.md, "Grace Android completes email sign-in and manages its device credential"; spec/cloud/index.md, "Database connection URLs are secret and only leave into the database store layer"
+import { type CloudBindings, readIdentity, Store } from "@elizaos/cloud-worker"
+import { Schemas, declassifyDatabaseUrlPresent } from "../gen/cloud.effect.vibe"
+import { openDatabaseStore } from "./db.egress.vibe"
+
+const grantsPerPage = 200
+
+export effect function carryImportedDeviceGrants() {
+  const store = try Store
+  return try store.transaction(effect (tx) => {
+    try tx.query("SET LOCAL statement_timeout = '5s'")
+    const carried = try tx.query(`WITH earlier AS MATERIALIZED (
+        SELECT key FROM device_grants WHERE state->'phase'->>'tag' = 'LegacyActive' OR state->'origin'->>'tag' = 'LegacyGrant'
+        LIMIT $1 FOR UPDATE SKIP LOCKED
+      )
+      UPDATE device_grants grants SET revision = grants.revision + 1, state = grants.state
+      || CASE WHEN grants.state->'phase'->>'tag' = 'LegacyActive' THEN jsonb_build_object('phase', (grants.state->'phase') || '{"tag":"ImportedActive"}'::jsonb) ELSE '{}'::jsonb END
+      || CASE WHEN grants.state->'origin'->>'tag' = 'LegacyGrant' THEN jsonb_build_object('origin', (grants.state->'origin') || '{"tag":"ImportedGrant"}'::jsonb) ELSE '{}'::jsonb END
+      FROM earlier WHERE grants.key = earlier.key RETURNING grants.key`, [grantsPerPage])
+    return carried.length
+  })
+}
+
+export effect function carryDeployedDeviceGrants(env: CloudBindings) {
+  const databaseUrl = try Schema.decodeUnknownEffect(Schemas.SecretDatabaseUrl)(env.HYPERDRIVE?.connectionString ?? env.DATABASE_URL ?? "")
+  if (!declassifyDatabaseUrlPresent(databaseUrl)) return 0
+  provide openDatabaseStore(databaseUrl) {
+    const identity = try (try Store).transaction(readIdentity)
+    if (identity.kind !== "identified" || identity.digest !== env.CLOUD_IDENTITY_DIGEST || identity.environment !== env.CLOUD_ENVIRONMENT) return 0
+    return try carryImportedDeviceGrants()
+  }
+}

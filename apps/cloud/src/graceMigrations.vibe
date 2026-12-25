@@ -1,4 +1,4 @@
-// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/shared/auditLog.md, "Story: Enforce immutable 6-year HIPAA WORM retention floor"; spec/cloud/index.md, "Grace Android completes email sign-in and manages its device credential"
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/shared/auditLog.md, "Story: Enforce immutable 6-year HIPAA WORM retention floor"
 import { Store, toText, type Tx } from "@elizaos/cloud-worker"
 import { scramSha256Verifier } from "./enclaveCrypto.ts"
 
@@ -46,18 +46,6 @@ export effect function applyGraceMigrations(now: number, directory: string = gra
     }
     try setForcedRowSecurity(tx, true)
     return pending.map((item) => item.name) as readonly string[]
-  })
-}
-
-export effect function carryImportedDeviceGrants() {
-  const store = try Store
-  return try store.transaction(effect (tx) => {
-    try tx.query("SELECT pg_advisory_xact_lock(4242001)")
-    const carried = try tx.query(`UPDATE device_grants SET revision = revision + 1, state = state
-      || CASE WHEN state->'phase'->>'tag' = 'LegacyActive' THEN jsonb_build_object('phase', (state->'phase') || '{"tag":"ImportedActive"}'::jsonb) ELSE '{}'::jsonb END
-      || CASE WHEN state->'origin'->>'tag' = 'LegacyGrant' THEN jsonb_build_object('origin', (state->'origin') || '{"tag":"ImportedGrant"}'::jsonb) ELSE '{}'::jsonb END
-      WHERE state->'phase'->>'tag' = 'LegacyActive' OR state->'origin'->>'tag' = 'LegacyGrant' RETURNING key`)
-    return carried.length
   })
 }
 
