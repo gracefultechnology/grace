@@ -153,7 +153,8 @@ async function openSignedIn(page: Page, name: string) {
   await press(page, new RegExp(`^${name}:`), "openShortcut", openStory);
   const site = page.locator("#pg");
   await site.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.getByRole("button", { name: `Fill ${name} login`, exact: true }).click();
+  await site.getByLabel("Email or username", { exact: true }).fill("margaret@example.test");
+  await site.getByLabel("Password", { exact: true }).fill("typed-by-her");
   await site.getByRole("button", { name: "Sign in", exact: true }).click();
   await site.getByRole("button", { name: "Sign out", exact: true }).waitFor();
   return site;
