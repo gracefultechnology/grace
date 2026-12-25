@@ -488,6 +488,18 @@ function unsentWords({ workspace, passwords, turns, notifications, heard, said, 
   }
 }
 
+effect function chime(wake: WakePort, { preferences: { session } }: Workspace) {
+  if (session.volume > 0 && !session.muted)
+    try Effect.ignore(timeout(queryNativeCall(graceWakeChimeCall.instance, nativePlatformFor(graceWakeChimeCall.instance), () => tryPromise(() => wake.chime())), "1 second"))
+}
+
+effect function clearSession(heard: SubscriptionRef.SubscriptionRef<Heard>, heardIn: HeardIn, connected: SpeechReadiness, spoken: SubscriptionRef.SubscriptionRef<Spoken>) {
+  try SubscriptionRef.set(spoken, undefined)
+  try SubscriptionRef.set(connected, null)
+  try SubscriptionRef.update(heardIn, ({ token: earlier }) => ({ token: earlier, turnOpen: false }))
+  try SubscriptionRef.set(heard, undefined)
+}
+
 effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref.Ref<VoiceCapture | null>, currentMic: () => VoiceCapture | null, heardIn: HeardIn, heard: SubscriptionRef.SubscriptionRef<Heard>, said: Ref.Ref<Unsent>, connected: SpeechReadiness, spoken: SubscriptionRef.SubscriptionRef<Spoken>, openingCapture: OpeningCapture, closing: Scope.Scope, replaced: OfTurn, wake?: WakePort) {
   const passwords = try Passwords
   const care = try CarePlatform
@@ -541,11 +553,8 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
     kept = sameCard(state) && microphoneTurn(state) !== null && replaced(state.assistant.conversation) && (try pageVisible())
     uplink.stop(kept)
   })
-  try addFinalizer(() => SubscriptionRef.set(heard, undefined))
-  try addFinalizer(() => SubscriptionRef.update(heardIn, ({ token: earlier }) => ({ token: earlier, turnOpen: false })))
+  try addFinalizer(() => clearSession(heard, heardIn, connected, spoken))
   try addFinalizer(turns.addingEnded)
-  try addFinalizer(() => SubscriptionRef.set(connected, null))
-  try addFinalizer(() => SubscriptionRef.set(spoken, undefined))
 
   effect function sessionLost() {
     return recognizing || !sendsHerVoice((try workspace.get()).assistant.conversation) ? new SpeechEnded() : busy()
@@ -660,10 +669,7 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
       ready = true
       try marked("ready")
       latestWorkspace = try workspace.get()
-      if (wake && current.wake.phase === "AwaitingSpeech" && latestWorkspace.wake.generation === current.wake.generation) {
-        if (latestWorkspace.preferences.session.volume > 0 && !latestWorkspace.preferences.session.muted)
-          try Effect.ignore(timeout(queryNativeCall(graceWakeChimeCall.instance, nativePlatformFor(graceWakeChimeCall.instance), () => tryPromise(() => wake.chime())), "1 second"))
-      }
+      if (wake && current.wake.phase === "AwaitingSpeech" && latestWorkspace.wake.generation === current.wake.generation) try chime(wake, latestWorkspace)
       latestWorkspace = try workspace.get()
       try update(latestWorkspace)
       return
