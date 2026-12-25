@@ -22,13 +22,14 @@ import { anotherDueDay } from "../gen/app__billKind.effect.vibe"
 import type { Outcome } from "../gen/app__commitment.effect.vibe"
 import type { Prep } from "../gen/app__prep.effect.vibe"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
+import { mayRequestReasoning } from "../gen/app__shell.effect.vibe"
 import { Machine as Workspaces, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { sentBy } from "./actors.auth.vibe"
 import { dollars, dayWords } from "./billFacts.ts"
 import { dayOf } from "./calendarWindow.vibe"
 import { CarePlatform } from "./carePlatform.vibe"
 import { reminderDate } from "./care/reminders.ts"
-import { hostBaseDomain } from "./origin.ts"
+import { hostBaseDomain, websiteAddress } from "./origin.ts"
 import { HomeShortcuts } from "./shortcuts.vibe"
 import { Walkthrough, walkthroughOwner } from "./walkthrough.vibe"
 
@@ -198,8 +199,18 @@ const billsImpl = Layer.effect(Bills, effect {
     const list = try machine.get()
     const bill = billAt(list, billKey)
     const shortcut = (try shortcuts.get()).items.find(({ domain }) => domain === bill.site)
-    if (bill.key === "" || !bill.hers || bill.paysItself || mayBePaid(bill) || shortcut === undefined ||
+    if (bill.key === "" || !bill.hers || bill.paysItself || mayBePaid(bill) || shortcut === undefined || websiteAddress(shortcut.url) === undefined ||
       alikeBills(list, { ...bill, ref: bill.key }).some(mayBePaid)) return false
+    const { device, assistant } = try workspace.get()
+    if (device.connectivity !== "Online" || !mayRequestReasoning(device)) {
+      if (device.surface !== "Browser" && (workspace.send({ type: "visit", destination: "Browser" }, sentBy("Person")) catch () => undefined) === undefined) return false
+      return (workspace.send({ type: "changePage", browserInput: { tag: "Navigate", url: shortcut.url } }, sentBy("Person")) catch () => undefined) !== undefined
+    }
+    if (assistant.presentation === "Closed") {
+      const opened = workspace.send({ type: "openGrace" }, sentBy("Person")) catch () => undefined
+      if (opened === undefined) return false
+      workspace.send({ type: "interact", input: { tag: "Resize", expanded: false } }, sentBy("Person")) catch () => undefined
+    }
     return try walkthrough.begin({ kind: "PayBill", goal: `Pay the ${bill.payee} bill`, owner: list.owner, ref: bill.key, dueDay: bill.dueDay, site: shortcut.url, name: bill.payee,
       ...(bill.account === "" ? {} : { account: bill.account }) })
   }

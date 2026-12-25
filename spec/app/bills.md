@@ -248,7 +248,10 @@ pure def lawAnEmailAloneNeverMakesABillHers(list: BillList, mail: BillEmail): bo
 
 On a bill she said is hers, Help me pay this bill opens the company's website from
 a shortcut on her Home, and only when its registered domain
-is the sender's. The email's own link is never opened by it. When she has none,
+is the sender's. When Grace's window is closed, the same tap opens it small, so
+Grace takes her to the website from there. When Grace's service is out of reach,
+the tap opens the website itself. While Grace is on her way the button waits. When the website can't be opened,
+Grace says so under the bill: "Grace couldn't open the website. Try again." The email's own link is never opened by it. When she has none,
 there is no button: Grace shows the website the email came from and says "To pay,
 ask me to open the company by its name." A bill that is paid, on its way or not sure
 yet has no button either. It says what Grace knows and tells her to look at the

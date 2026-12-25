@@ -5,7 +5,7 @@ import { useState, useTransition } from "react";
 import { alikeBills, billReminderDay, type KeptBill, mayBePaid, offersBillReminder, offersHelpWithBill, type PayAnswer, payAnswer, sameBillAs, shownAmount } from "../gen/app__bills.ts";
 import { dollars, dayWords } from "./billFacts.ts";
 import type { EmailShown } from "./billMail.ts";
-import { type useBills, useCarePlatform, useEmailBill } from "./useApp.ts";
+import { type useBills, useCarePlatform, useEmailBill, useGraceHand } from "./useApp.ts";
 
 const offerStory = 'spec/app/bills.md, "Story: See a bill that came by email, and say if it is mine"';
 const listStory = 'spec/app/bills.md, "Story: Grace keeps one record of each of my bills"';
@@ -40,9 +40,10 @@ export function KeptBillActions({ kept, bills, today }: { kept: KeptBill; bills:
   </>;
 }
 
-export function EmailBill({ shown }: { shown: EmailShown }) {
+export function EmailBill({ shown, onYes }: { shown: EmailShown; onYes?: () => void }) {
   const seen = useEmailBill(shown);
-  const [unsaved, setUnsaved] = useState(false);
+  const opening = useGraceHand() !== undefined;
+  const [failed, setFailed] = useState<"save" | "open">();
   if (!seen || seen.offered === "NothingOffered") return null;
   const { mail, bills, today, offered, herAddress } = seen;
   const { mention } = mail;
@@ -54,7 +55,17 @@ export function EmailBill({ shown }: { shown: EmailShown }) {
   const maybe = alike.find(mayBePaid);
   const amount = shownAmount(bills.list, mention);
   const helps = offersHelpWithBill(bills.list, mail, herAddress !== undefined);
-  const answer = (hers: boolean) => { setUnsaved(false); void bills.answer(mention, hers).then((saved) => setUnsaved(!saved)); };
+  const answer = (hers: boolean) => {
+    setFailed(undefined);
+    void bills.answer(mention, hers).then((saved) => {
+      if (!saved) setFailed("save");
+      else if (hers) onYes?.();
+    });
+  };
+  const help = () => {
+    setFailed(undefined);
+    void bills.help(kept.key).then((opening) => { if (!opening) setFailed("open"); });
+  };
   const note = offered === "PaysItself" ? "This one is paid automatically."
     : offered === "LookFirst" ? mayBePaid(kept) ? paidWords[payAnswer(kept)](kept)
       : `This may be a bill you already paid. Look at ${maybe?.payee ?? mention.payee}’s website before paying again.`
@@ -67,11 +78,11 @@ export function EmailBill({ shown }: { shown: EmailShown }) {
       confirmed={offered !== "AskIfHers"} note={note} data-story={offerStory} data-quint="billOffered"
       answerBinding={{ "data-story": listStory, "data-quint": "answerBill" }}
       onConfirm={offered === "AskIfHers" ? () => answer(true) : undefined} onDismiss={offered === "AskIfHers" ? () => answer(false) : undefined}
-      openAction={helps ? <Button variant="prominent" size="pill" data-story={offerStory} data-quint="offersHelpWithBill" onClick={() => void bills.help(kept.key)}>
+      openAction={helps ? <Button variant="prominent" size="pill" data-story={offerStory} data-quint="offersHelpWithBill" disabled={opening} onClick={help}>
         <ExternalLink size={22} strokeWidth={2.2} aria-hidden />
         Help me pay this bill
       </Button> : undefined}
       status={kept.hers ? <KeptBillActions kept={kept} bills={bills} today={today} /> : undefined} />
-    {unsaved && <PageText role="alert">Grace couldn’t save that. Try again.</PageText>}
+    {failed && <PageText role="alert">{failed === "save" ? "Grace couldn’t save that. Try again." : "Grace couldn’t open the website. Try again."}</PageText>}
   </div>;
 }
