@@ -426,6 +426,15 @@ which the backup service validates. Connecting a device or revoking its current
 key requires an explicit bearer. These routes do not acquire authorization from
 browser cookies or receive browser CORS grants.
 
+An update never signs a tablet out. Every minute the Worker rewrites device
+grants that an earlier release stored under its own names, a bounded page at a
+time, and leaves the rest to the next minute. Until its grant is rewritten a
+tablet is asked to try again. A grant that needs no rewriting is not touched.
+Only the Worker that reads the new names writes them, never the migration
+command, because an earlier Worker still serving could not read them. A database
+that does not answer holds up neither the minute's other work nor the next
+minute, and a rewriting that is refused is logged with its cause.
+
 ```quint
 pure def canSendMobileEmailCode(g: CloudGateway, by: CloudActor): bool =
   by == PublicCaller
@@ -749,6 +758,9 @@ pure def declassifyToCacheHeader(token: SecretCacheToken): str = token
 > module, so that it can never be logged, echoed, or leaked.
 
 ### Database connection URLs are secret and only leave into the database store layer
+
+The migration command and the Worker's rewriting of older device grants each open
+the database through this layer. The Worker checks the database's identity first.
 
 ```quint
 type SecretDatabaseUrl = str

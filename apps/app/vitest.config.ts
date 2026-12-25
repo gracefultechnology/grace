@@ -51,7 +51,7 @@ async function googleConsent(context: BrowserCommandContext, endpoint: string, a
   }
 }
 
-type RecordCase = "later winner" | "earlier winner" | "tied latest" | "changed scope" | "mismatched detail" | "wrong record kind" | "ambiguous collection" | "conflicting counts" | "unclear count" | "conflicting account" | "private form" | "newsletter list" | "unverified account" | "same-name account switch" | "short dates" | "public list";
+type RecordCase = "later winner" | "earlier winner" | "tied latest" | "changed scope" | "mismatched detail" | "wrong record kind" | "ambiguous collection" | "conflicting counts" | "unclear count" | "conflicting account" | "private form" | "newsletter list" | "unverified account" | "same-name account switch" | "short dates" | "public list" | "deeply nested list";
 type RecordAction =
   | { kind: "open"; scenario: RecordCase; decisionUrl: string }
   | { kind: "close" } | { kind: "requests" } | { kind: "accountVisits" }
@@ -80,7 +80,9 @@ async function recordPage(context: BrowserCommandContext, action: RecordAction) 
         if (route.request().isNavigationRequest())
           accountVisits?.push(`${url.pathname}:${dashboard ? "A" : "B"}`);
         const index = later ? 2 : 1;
-        const unbound = action.scenario === "public list" || action.scenario === "unverified account";
+        const nested = action.scenario === "deeply nested list";
+        const publicList = nested || action.scenario === "public list";
+        const unbound = publicList || action.scenario === "unverified account";
         const conflictingCount = action.scenario === "conflicting counts" || action.scenario === "unclear count";
         const single = unbound || conflictingCount || accountVisits !== undefined;
         const detail = url.pathname.startsWith("/view/");
@@ -101,16 +103,16 @@ async function recordPage(context: BrowserCommandContext, action: RecordAction) 
           homepage + (action.scenario === "private form" ?
             '<form aria-label="Sign in"><label>Username<input name="username"></label><label>Password<input name="password" type="password"></label><button type="submit">Sign in</button></form>' :
             newsletter) :
-          `<h1>Orders</h1>${totals}<table>
+          `<h1>Orders</h1>${nested ? "<div>".repeat(12) + '<div id="records">' : ""}${totals}<table>
           <thead><tr><th>Order number</th><th>Order date</th><th>Status</th><th>Action</th></tr></thead>
-          <tbody><tr><td>private-canary-${index}</td><td>${date}</td><td>${status}</td><td><a id="details" href="/view/${index}">View order</a></td></tr></tbody>
-        </table><nav aria-label="Pages">${single ? "" : later ? '<a id="previous" href="/list">Previous</a>' : '<a id="next" href="/list?page=2">Next</a>'}</nav>` + (action.scenario === "newsletter list" ? newsletter : "");
+          <tbody><tr><td>private-canary-${index}</td><td>${date}</td><td>${status}</td><td><a${nested ? "" : ' id="details"'} href="/view/${index}">View order</a></td></tr></tbody>
+        </table><nav aria-label="Pages">${single ? "" : later ? '<a id="previous" href="/list">Previous</a>' : '<a id="next" href="/list?page=2">Next</a>'}</nav>${nested ? "</div>".repeat(13) : ""}` + (action.scenario === "newsletter list" ? newsletter : "");
         const decoy = action.scenario === "ambiguous collection" ?
           '<section><p>1 Item</p><table><thead><tr><th>Order number</th><th>Order date</th><th>Status</th></tr></thead><tbody><tr><td>private-canary-decoy</td><td>2026-10-20</td><td>Complete</td></tr></tbody></table></section>' : "";
         const badge = action.scenario === "conflicting account" ? '<span aria-label="Account">#acct-B</span>' : "";
         const banner = accountVisits ? `<header><span>Welcome, Morgan Lee</span>${dashboard ? "<p>Account ID: private-canary-A</p>" : ""}</header>`
           : unbound ? "" : `<header>Account ID: ${account}${badge}</header>`;
-        const scope = action.scenario === "public list" ? ' aria-label="Public records"' : "";
+        const scope = publicList ? ' aria-label="Public records"' : "";
         return route.fulfill({ contentType: "text/html; charset=utf-8", body: `<!doctype html><title>Record fixture</title>${banner}<main${scope}>${content}${decoy}</main>` });
       });
       await context.page.route(action.decisionUrl, async (route) => {
@@ -235,10 +237,13 @@ async function signInSite(context: BrowserCommandContext, action: SignInAction):
     await open.page.getByText("Signed in as Margaret Holloway", { exact: true }).waitFor();
   }
   if (action.kind === "continue") {
+    await open.tabletBrowser.clearCookies();
     const opened = await open.tabletBrowser.newPage();
-    await opened.goto(await open.refused.promise);
+    const website = new URL(open.page.url());
+    await opened.goto(website.href);
+    if (website.pathname === "/") await opened.getByRole("link", { name: "Continue with Practice ID", exact: true }).click();
     await opened.getByText("Continue as Margaret Holloway", { exact: true }).click();
-    const outcome = opened.getByRole("status").filter({ hasText: "in this browser." });
+    const outcome = opened.getByRole("status").filter({ hasText: "Signed in as" });
     await outcome.waitFor();
     return { status: await outcome.innerText() };
   }

@@ -981,7 +981,7 @@
         "c6e286000a0c"
       ],
       "Story: Enter a website and understand loading or failure / The padlock shows only on a page that loaded over a secure connection": [
-        "16779be6df3d",
+        "35b2e49fdfc6",
         "5f5819b549c7",
         "c6e286000a0c"
       ],
@@ -2562,7 +2562,7 @@
         "6dc267f4e594"
       ],
       "Story: Sign in with Google or Facebook on a website / A refused sign-in is explained with the option to continue in the tablet's browser": [
-        "6eb3e1f57153",
+        "3c97b50ab1c0",
         "cd6f5769ca9d",
         "2e658e02b1a6"
       ],
@@ -4175,6 +4175,16 @@
         "09f09a1a9577",
         "de272a4d0da3"
       ],
+      "Story: Sign in to Grace and manage my subscription / When connecting Google on the tablet adds it as a way to sign in, she is told": [
+        "9807f8a72cd6",
+        "5a65f7ebad77",
+        "2b72034805d2"
+      ],
+      "Story: Sign in to Grace and manage my subscription / A Google connection Grace could not read back is not called a failure": [
+        "7da7d077aa3c",
+        "6243829574a7",
+        "217137804804"
+      ],
       "## Story: Know when my Grace account needs me": [
         "ae734bda6bac"
       ],
@@ -4728,8 +4738,8 @@
         "b18d817b14c6"
       ],
       "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Grace Android completes email sign-in and manages its device credential": [
-        "db0cb3858c82",
-        "54f596bfb5cb",
+        "f69367953007",
+        "fe0055d39723",
         "b18d817b14c6"
       ],
       "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Stripe delivers billing webhooks at its registered route": [
@@ -4790,7 +4800,7 @@
         "1de6b0e58430"
       ],
       "Story: Keep database connection credentials secret at the cloud gateway / Database connection URLs are secret and only leave into the database store layer": [
-        "e3b0c44298fc",
+        "9b287f0e11a0",
         "935a8bb97499"
       ]
     },

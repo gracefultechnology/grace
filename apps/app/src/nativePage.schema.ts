@@ -73,7 +73,7 @@ export const ExternalLinkRequested = Schema.Struct({
 
 export const FullscreenChanged = Schema.Struct({ ...surface, active: Schema.Boolean })
 
-export const IdentityProviderRequested = Schema.Struct({ ...surface, requestId: RequestKey, provider: Schema.Literals(["google", "facebook"]) })
+export const IdentityProviderRequested = Schema.Struct({ ...surface, requestId: RequestKey, provider: Schema.Literals(["google", "facebook"]), openUrl: Schema.NullOr(Schema.String), browserAvailable: Schema.Boolean })
 
 export const SitePermissionAnswer = Schema.Struct({ outcome: Schema.Literals(["granted", "denied", "android-refused", "ended"]) })
 

@@ -1368,7 +1368,8 @@ effect function sitePermission(step: {
   if (request.operation === "scroll") return undefined
   const siteElements = try Effect.orDie(Effect.try(() => siteElementsOf(raw)))
   const matching = siteElements.filter((item) => item.nodeId === resolvedId)
-  if (matching.length !== 1 || !element?.targetSelector) return "That control is no longer uniquely visible on the website."
+  if (matching.length !== 1) return "That control is no longer uniquely visible on the website."
+  if (!element?.targetSelector) return "Grace can’t use this control on the website. Ask the person to tap it themselves."
   const enteringData = request.operation === "fill" || request.operation === "select"
   if (enteringData && (URL.parse(tabUrl(activeTab(workspace.browser)))?.origin !== current.origin ||
       (request.operation === "fill" && current.origin !== workspace.execution.origin))) {
