@@ -1020,6 +1020,7 @@ function buildPersistedBillPayLayer(
   return Layer.mergeAll(replayLayer, platformLive(), persistedAuditLogLayer(tx, householdId, auditSink))
 }
 
+// spec/concierge/ridePlanning.md, "The fare shown is the ride service's own quote, and Susan is asked when it is over the limit"
 effect function handleRidesProviderQuotePost(
   body: Extract<ConciergeRidesBody, { readonly action: "requestProviderQuote" }>,
   request: Request,
@@ -1045,14 +1046,21 @@ effect function handleRidesProviderQuotePost(
           uncertain: false,
         })
       }
-      return try provider.quoteTrip({
-        provider: body.provider,
+      const trip = { provider: body.provider, mobility, ...(correlationId === undefined ? {} : { correlationId }) }
+      const there = try provider.quoteTrip({
+        ...trip,
         pickup: body.pickup,
         dropoff: body.dropoff,
-        mobility,
         ...(body.pickupAt === undefined ? {} : { pickupAt: body.pickupAt }),
-        ...(correlationId === undefined ? {} : { correlationId }),
       })
+      if (ride === undefined || ride.returnMode === "NoReturn") return { there, home: undefined }
+      const home = try provider.quoteTrip({
+        ...trip,
+        pickup: body.dropoff,
+        dropoff: body.pickup,
+        ...(ride.returnMode === "ReturnAt" ? { pickupAt: prepared.now + (ride.returnAtMin - prepared.current.clock) * 60_000 } : {}),
+      })
+      return { there, home }
     }
   })
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
@@ -1061,16 +1069,16 @@ effect function handleRidesProviderQuotePost(
       if (denied !== undefined) return denied
       throw quoteOutcome.error
     }
-    const q = quoteOutcome.value
+    const { there, home } = quoteOutcome.value
     return try commitRideQuote(tx, caller, "requestProviderQuote", prepared, {
       id: body.id,
       provider: body.provider,
-      fareCents: q.fareCents,
-      fareMaxCents: Math.max(q.fareCents, q.fareMaxCents),
-      returnFareCents: 0,
-      pickupEtaMin: q.pickupEtaMin,
-      quoteRef: q.quoteRef,
-      expiresAt: q.expiresAt + (try householdMinutes(tx, caller.householdId, prepared.now)) - Math.floor(prepared.now / 60_000),
+      fareCents: there.fareCents,
+      fareMaxCents: Math.max(there.fareCents, there.fareMaxCents),
+      returnFareCents: home?.fareCents ?? 0,
+      pickupEtaMin: there.pickupEtaMin,
+      quoteRef: there.quoteRef,
+      expiresAt: Math.min(there.expiresAt, home?.expiresAt ?? there.expiresAt) + (try householdMinutes(tx, caller.householdId, prepared.now)) - Math.floor(prepared.now / 60_000),
     })
   })
 }

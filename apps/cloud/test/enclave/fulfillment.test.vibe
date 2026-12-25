@@ -31,6 +31,7 @@ module node {
     lookupsDown: boolean
     cancelsBeforeRefusal?: number | undefined
     quoteExpiresAt?: string
+    homeQuote?: "none" | { readonly fareCents: number; readonly fareMaxCents: number; readonly expiresAt: string }
     onBeforeReply?: (call: RecordedUpstreamCall, assignedRef: string) => Promise<void>
   }
 
@@ -164,6 +165,11 @@ module node {
             controls.releaseHold = undefined
           }
 
+          if (method === "POST" && pathname === "/v1/quotes" && controls.homeQuote !== undefined && (body.pickup as { readonly address?: string } | undefined)?.address !== "100 Main St") {
+            if (controls.homeQuote === "none") replyJson(res, 422, { error: "no_vehicle_for_mobility" })
+            else replyJson(res, 200, { quoteRef: "uh-quote-home-1", pickupEtaMin: 6, ...controls.homeQuote })
+            return
+          }
           if (method === "POST" && pathname === "/v1/quotes") {
             replyJson(res, 200, { quoteRef: "uh-quote-live-1", fareCents: 2100, fareMaxCents: 2400, pickupEtaMin: 6, expiresAt: controls.quoteExpiresAt ?? 1800 })
             return
@@ -1179,6 +1185,41 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
       try expectDeep([moved.clock, moved.rides.find((r) => r.id === "morning")?.pickupMin], [nowMin, nowMin + 90])
       try TestClock.adjust("61 minutes")
       try expectDeep((try rides({ action: "bookRide", id: "morning" })).status, 409)
+    }),
+  )
+
+  // spec/concierge/ridePlanning.md, "The fare shown is the ride service's own quote, and Susan is asked when it is over the limit"
+  it.effect("asks the ride service what the way home costs too, and shows no price when it has none for it", () =>
+    runWithFulfillmentStore((upstream) => effect {
+      const handler = try buildHandler(makeEnv(upstream.origin))
+      const rides = (body: Record<string, unknown>) => callHandler(handler, { method: "POST", path: ridesPath, body })
+      const home = { latitude: 47.6, longitude: -122.3, address: "100 Main St" }
+      const clinic = { latitude: 47.62, longitude: -122.34, address: "200 Clinic Way" }
+      const price = effect (id: string, returnMode: string) => {
+        const nowMin = Math.floor((try Clock.currentTimeMillis) / 60_000)
+        const visit = { purpose: "MedicalAppointment", destination: "Clinic", calendarRef: "", whenMode: "PickupAt", whenMin: nowMin + 60, travelMin: 20, returnMode, returnAtMin: returnMode === "ReturnAt" ? nowMin + 180 : 0, driverNote: "" }
+        try expectDeep((try rides({ action: "prepareRide", id, ...visit })).status, 200)
+        return try rides({ action: "requestProviderQuote", id, provider: "UberHealth", pickup: home, dropoff: clinic })
+      }
+      const legs = () => upstream.calls.filter((c) => c.url === "/v1/quotes").map((c) => [(c.body.pickup as typeof home).address, (c.body.dropoff as typeof home).address, typeof c.body.pickupAt])
+      try TestClock.setTime(Date.parse("2024-12-09T15:00:00Z"))
+      try configureUberRides(handler)
+      upstream.controls.quoteExpiresAt = "2024-12-09T15:30:00Z"
+      upstream.controls.homeQuote = { fareCents: 2600, fareMaxCents: 2900, expiresAt: "2024-12-09T15:10:00Z" }
+
+      const booked = try price("visit-set-time", "ReturnAt")
+      const quote = booked.body.quote as { readonly fareCents: number; readonly returnFareCents: number; readonly expiresAt: number }
+      try expectDeep([booked.status, quote.fareCents, quote.returnFareCents], [200, 2100, 2600])
+      try expectDeep(quote.expiresAt, Date.parse("2024-12-09T15:10:00Z") / 60_000, "the price lasts only as long as both ways do")
+      try expectDeep(legs(), [["100 Main St", "200 Clinic Way", "undefined"], ["200 Clinic Way", "100 Main St", "number"]])
+      try expectDeep(upstream.calls.filter((c) => c.url === "/v1/quotes")[1]?.body.pickupAt, Date.parse("2024-12-09T18:00:00Z"))
+      try expectDeep(try readRide(handler, "visit-set-time"), ["Quoted", ""])
+
+      try expectDeep([(try price("visit-when-ready", "ReturnWhenReady")).status, try readRide(handler, "visit-when-ready")], [200, ["Quoted", ""]])
+
+      upstream.controls.homeQuote = "none"
+      const unpriced = try price("visit-no-car-home", "ReturnAt")
+      try expectDeep([unpriced.status >= 400, try readRide(handler, "visit-no-car-home")], [true, ["Quoting", ""]], "no price for the way home is no price")
     }),
   )
 
