@@ -88,6 +88,70 @@ pure def lawOnlyATapTargetIsLabelledToTap(v: PageView, guide: GraceGuide): bool 
 }
 ```
 
+### Of two buttons with the same name, the ring goes to the one in the form she is filling in, or to neither
+
+A page may carry the same button twice, such as a Sign in at the top of the page and another under the password box. Grace rings the one in the form that holds the boxes and choices Margaret is filling in. When the form does not decide it, she rings the one that is on the screen. When two with the same words are still equal she rings neither: Grace is told before her next answer that she could not mark it, and says in words where the button is. Nothing else is ringed in its place: the page still shows that step, so a "Pay bill" link in the menu is never ringed because two "Pay now" buttons cannot be told apart.
+
+One step may also have two buttons with different words, such as "Pay bill" in the menu and "Make a payment" on the page, or "Next" beside "Review payment". Grace rings the one she tells Margaret by its own words to tap. When she names neither, the form decides, then the screen, then the one that comes first on the page. Two links with the same words that lead to the same address count as one button. A second button never changes whose tap it is: each of them is Margaret's, and a bill the page lets her pay stays one she can pay.
+
+```quint
+type NamedButton = { nodeId: str, name: str, toldToTap: bool, inHerForm: bool, onScreen: bool }
+pure val noButton: NamedButton = { nodeId: "", name: "", toldToTap: false, inHerForm: false, onScreen: false }
+pure def buttonsSheIsTold(namedButtons: List[NamedButton]): List[NamedButton] = {
+  val told = namedButtons.select(b => b.toldToTap)
+  if (told.length() > 0) told else namedButtons
+}
+pure def nearestButtons(namedButtons: List[NamedButton]): List[NamedButton] = {
+  val inForm = namedButtons.select(b => b.inHerForm)
+  val near = if (inForm.length() > 0) inForm else namedButtons
+  val seen = near.select(b => b.onScreen)
+  if (seen.length() > 0) seen else near
+}
+pure def buttonToRing(namedButtons: List[NamedButton]): str = {
+  val nearest = nearestButtons(namedButtons)
+  val chosen = nearest.nthOr(0, noButton)
+  if (nearest.select(b => b.name == chosen.name).length() == 1) chosen.nodeId else ""
+}
+pure def buttonForTheStep(namedButtons: List[NamedButton]): str = buttonToRing(buttonsSheIsTold(namedButtons))
+pure def ringedCue(v: PageView, guide: GraceGuide, unclearButtons: List[BillTarget]): Cue =
+  val cue = pickCue(v, guide)
+  match cue {
+  | NoCue => NoCue
+  | ShowCue(c) => if (unclearButtons.includes(c.target)) NoCue else cue
+}
+pure def lawTheButtonInHerFormIsTheOneRung(formButton: NamedButton, otherButton: NamedButton): bool =
+  (formButton.inHerForm and not(otherButton.inHerForm)) implies
+    (buttonToRing(List(otherButton, formButton)) == formButton.nodeId and buttonToRing(List(formButton, otherButton)) == formButton.nodeId)
+pure def lawTwoEqualButtonsAreNeverRung(formButton: NamedButton, otherButton: NamedButton): bool =
+  (formButton.name == otherButton.name and formButton.inHerForm == otherButton.inHerForm and formButton.onScreen == otherButton.onScreen) implies
+    buttonToRing(List(formButton, otherButton)) == ""
+pure def lawOfTwoNamesForOneStepTheFirstIsRung(formButton: NamedButton, otherButton: NamedButton): bool =
+  (formButton.name != otherButton.name and formButton.inHerForm == otherButton.inHerForm and formButton.onScreen == otherButton.onScreen) implies
+    buttonToRing(List(formButton, otherButton)) == formButton.nodeId
+pure def lawTheButtonGraceTellsHerToTapIsTheOneRung(formButton: NamedButton, otherButton: NamedButton): bool =
+  (formButton.toldToTap and not(otherButton.toldToTap)) implies
+    (buttonForTheStep(List(otherButton, formButton)) == formButton.nodeId and buttonForTheStep(List(formButton, otherButton)) == formButton.nodeId)
+pure def lawAButtonAloneIsRung(formButton: NamedButton): bool = buttonToRing(List(formButton)) == formButton.nodeId
+pure def lawAButtonThatCannotBeToldApartIsNotRung(v: PageView, guide: GraceGuide, unclearButtons: List[BillTarget]): bool =
+  val cue = ringedCue(v, guide, unclearButtons)
+  match cue {
+  | NoCue => true
+  | ShowCue(c) => not(unclearButtons.includes(c.target))
+}
+pure def lawNothingIsRungInPlaceOfAnUnclearButton(v: PageView, guide: GraceGuide, unclearButtons: List[BillTarget]): bool = {
+  val cue = ringedCue(v, guide, unclearButtons)
+  cue == NoCue or cue == pickCue(v, guide)
+}
+pure val headerButton: NamedButton = { nodeId: "header-sign-in", name: "sign in", toldToTap: false, inHerForm: false, onScreen: true }
+pure val signInOfTheForm: NamedButton = { ...headerButton, nodeId: "form-sign-in", inHerForm: true }
+pure val formButtonValues = Set(
+  headerButton, signInOfTheForm, { ...signInOfTheForm, onScreen: false }, { ...headerButton, nodeId: "menu", name: "log in" },
+  { ...headerButton, nodeId: "menu", name: "log in", toldToTap: true }
+)
+pure val otherButtonValues = Set(headerButton, { ...headerButton, onScreen: false }, { ...signInOfTheForm, nodeId: "next", name: "next" })
+pure val unclearButtonsValues: Set[List[BillTarget]] = Set(List(), List(SubmitPayment), List(SignInButton, ContinueButton))
+```
+
 ### Green means the payment is done, and nothing else turns green
 
 The green check is drawn only once the payment's outcome is verified: the commitment is resolved with a positive result whose reference is saved (`doneOutcome`, the same test as the task's Done status in [the task view](./taskBridge.md)). Until then a confirm Grace asks for is drawn as the cue that target would have without it: a labelled ring on something to tap, a plain ring on a figure (`prototype/grace.js` `drawGuide`). No other cue is green.
@@ -505,4 +569,91 @@ pure val umValues = Set(
   { guideActive: true, newPage: true, chatOpen: true, graceQuiet: true, sheSpokeSince: true },
   { guideActive: true, newPage: false, chatOpen: true, graceQuiet: true, sheSpokeSince: false }
 )
+```
+
+### The ring comes back on the same control when she returns to the page
+
+Margaret may make Grace larger, open the keyboard to type to her, look at
+another tab or go Home, and come back to the page. Grace then looks at the
+page again and rings the same control with the same words, wherever it now
+is on the page. She says nothing, and a paused task stays paused. The ring comes back only while it still answers Margaret's last words: a newer
+answer, a page that loaded again or moved on, the end of the task or closing
+Grace forgets it. It stays away while the keyboard is open or Grace is
+thinking, from a box Margaret has filled in since, and from a control that is
+gone, that Grace may no longer read or that she may no longer point at. A ring
+Margaret dismissed on the page stays dismissed.
+
+```quint
+type RingReturn = {
+  pageIsTheSame: bool, taskIsTheSame: bool, answerIsTheSame: bool, pageIsInView: bool,
+  graceIsThinking: bool, keyboardIsOpen: bool, controlIsTheSame: bool, filledSince: bool
+}
+pure def ringIsRemembered(ringReturn: RingReturn): bool =
+  ringReturn.pageIsTheSame and ringReturn.taskIsTheSame and ringReturn.answerIsTheSame
+pure def ringMayComeBack(ringReturn: RingReturn): bool =
+  ringIsRemembered(ringReturn) and ringReturn.pageIsInView and not(ringReturn.graceIsThinking) and not(ringReturn.keyboardIsOpen)
+pure def ringComesBack(ringReturn: RingReturn): bool =
+  ringMayComeBack(ringReturn) and ringReturn.controlIsTheSame and not(ringReturn.filledSince)
+pure def lawARingOfAnOlderAnswerNeverComesBack(ringReturn: RingReturn): bool =
+  (not(ringReturn.answerIsTheSame) or not(ringReturn.pageIsTheSame) or not(ringReturn.taskIsTheSame)) implies not(ringComesBack(ringReturn))
+pure def lawABoxSheFilledIsNotRungAgain(ringReturn: RingReturn): bool = ringReturn.filledSince implies not(ringComesBack(ringReturn))
+pure def lawARingComesBackOnlyOnItsOwnControl(ringReturn: RingReturn): bool = ringComesBack(ringReturn) implies ringReturn.controlIsTheSame
+pure val backOnThePage: RingReturn = {
+  pageIsTheSame: true, taskIsTheSame: true, answerIsTheSame: true, pageIsInView: true,
+  graceIsThinking: false, keyboardIsOpen: false, controlIsTheSame: true, filledSince: false
+}
+pure val ringReturnValues = Set(
+  backOnThePage, { ...backOnThePage, pageIsTheSame: false }, { ...backOnThePage, taskIsTheSame: false },
+  { ...backOnThePage, answerIsTheSame: false }, { ...backOnThePage, pageIsInView: false }, { ...backOnThePage, graceIsThinking: true },
+  { ...backOnThePage, keyboardIsOpen: true }, { ...backOnThePage, controlIsTheSame: false }, { ...backOnThePage, filledSince: true }
+)
+```
+
+## Story: Say or tap Continue and get the next step
+
+> As Margaret who has just signed in, or who stopped for a while, I want to
+> say "Continue" or tap it and have Grace carry on from the page in front of
+> me, so that I never have to explain where we were.
+
+### Continue, said or tapped, puts the task back to work and gets the one next step
+
+While Grace waits for a step of Margaret's, or a website task is paused, the
+chat shows "I'm done — continue" or "Continue task". When she taps it, or says
+or types "Continue" or "I'm done" and nothing more, the task goes on: Grace
+looks at the page as it is now, then says and rings the one next step there.
+She presses nothing for it, and one Continue gets one answer. A tap starts a
+turn of Grace's that is not in Margaret's name. While Grace is still speaking,
+the tap waits, and the turn starts as soon as she has finished. It is
+forgotten only when Margaret has spoken, typed or stopped Grace since, because
+her own turn is then the answer, or when she has closed the chat. Her words are a turn of hers as always. With more in them, such as
+"Continue to the payment", with an offered answer still waiting, or with no
+task waiting, they are an ordinary request and the task stays as it was. A
+task that may not go on now, such as with no internet, stays paused.
+
+```quint
+type GoOn = { taskWaits: bool, tapped: bool, onlySaysGoOn: bool, answersWait: bool }
+pure val goOnWords: List[str] = List(
+  "continue", "please continue", "continue please", "continue task", "carry on", "go on", "keep going", "i'm done", "i am done", "i'm done continue"
+)
+pure def putsTheTaskToWork(goOn: GoOn): bool =
+  goOn.taskWaits and (goOn.tapped or (goOn.onlySaysGoOn and not(goOn.answersWait)))
+type GoneOn = { chatOpen: bool, graceQuiet: bool, sheSpokeSince: bool }
+pure def continueStands(goneOn: GoneOn): bool = goneOn.chatOpen and not(goneOn.sheSpokeSince)
+pure def continueStartsTurn(goneOn: GoneOn): bool = continueStands(goneOn) and goneOn.graceQuiet
+pure def continueWaits(goneOn: GoneOn): bool = continueStands(goneOn) and not(goneOn.graceQuiet)
+pure def lawContinueChangesNothingWithoutATask(goOn: GoOn): bool = not(goOn.taskWaits) implies not(putsTheTaskToWork(goOn))
+pure def lawSayingContinueDoesWhatTheTapDoes(goOn: GoOn): bool =
+  (goOn.onlySaysGoOn and not(goOn.answersWait)) implies
+    putsTheTaskToWork({ ...goOn, tapped: false }) == putsTheTaskToWork({ ...goOn, tapped: true })
+pure def lawHerOwnTurnAnswersAContinue(goneOn: GoneOn): bool = goneOn.sheSpokeSince implies not(continueStartsTurn(goneOn))
+pure def lawAContinueWaitsUntilGraceIsQuiet(goneOn: GoneOn): bool =
+  (goneOn.chatOpen and not(goneOn.sheSpokeSince) and not(goneOn.graceQuiet)) implies
+    (continueWaits(goneOn) and not(continueStartsTurn(goneOn)) and continueStartsTurn({ ...goneOn, graceQuiet: true }))
+pure val saidContinue: GoOn = { taskWaits: true, tapped: false, onlySaysGoOn: true, answersWait: false }
+pure val goOnValues = Set(
+  saidContinue, { ...saidContinue, taskWaits: false }, { ...saidContinue, answersWait: true },
+  { ...saidContinue, onlySaysGoOn: false }, { ...saidContinue, onlySaysGoOn: false, tapped: true }
+)
+pure val wentOn: GoneOn = { chatOpen: true, graceQuiet: true, sheSpokeSince: false }
+pure val goneOnValues = Set(wentOn, { ...wentOn, chatOpen: false }, { ...wentOn, graceQuiet: false }, { ...wentOn, sheSpokeSince: true })
 ```

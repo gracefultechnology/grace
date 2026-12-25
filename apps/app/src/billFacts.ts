@@ -2,7 +2,7 @@
 import { nothingDue, owed, payable, payChoices, underWay, type Balance, type BillFacts } from "../gen/app__billKind.ts";
 import { billUnderWay, type BillField, type Prep } from "../gen/app__prep.ts";
 import type { Proposal } from "../gen/app__task.ts";
-import { billTargets } from "./billPage.ts";
+import { shownBillTargets } from "./billPage.ts";
 import type { LinkObservation } from "./nativePage.schema.ts";
 import { civilOf, dayNumber, monthLength } from "./schedule.ts";
 
@@ -96,7 +96,7 @@ export function readBill(observation: LinkObservation, today: number, earlier: B
   const [dueDay] = days;
   const scheduled = lines.some((line) => scheduledPayment.test(line) && !uncertain.test(line));
   const paysItself = statements.some((line) => line.split(/(?<=[.!])\s+/u).some((sentence) => automatic.test(sentence)));
-  const targets = billTargets(observation);
+  const targets = shownBillTargets(observation);
   const fee = onlyAmount(text, paymentFee);
   const now: BillFacts = {
     statement: statement.known ? statement : onlyAmount(text, amountDue),

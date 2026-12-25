@@ -12,7 +12,7 @@ import type { Origin } from "../gen/app__request.ts";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { Agent, type GraceAction } from "../src/agent.vibe";
 import { CarePlatform, type CareBoundary } from "../src/carePlatform.vibe";
-import { hostStarted, pageMoved, stepDone, stepNotDone } from "../src/conversation.vibe";
+import { hostStarted, pageMoved, stepDone, stepNotDone, taskGoesOn } from "../src/conversation.vibe";
 import { day, dayOf, midnight } from "../src/calendar.vibe";
 import { resolveApiOrigin } from "../src/graceAccount.vibe";
 import { Instances } from "../src/instances.vibe";
@@ -785,6 +785,9 @@ async function walkthroughApproval(household: boolean, ending?: ApprovalEnding) 
     }),
   }, {
     said: hostStarted,
+    answer: JSON.stringify({ text: "Type your password, then tap Sign in.", isQuestion: false, answers: [], actions: [] }),
+  }, {
+    said: hostStarted,
     answer: JSON.stringify({
       text: "You are signed in. Tap View order.", isQuestion: false, answers: [],
       actions: [{ kind: "guide", target: "e-order", emphasis: "instruction", title: "Tap View order" }],
@@ -859,6 +862,8 @@ async function walkthroughApproval(household: boolean, ending?: ApprovalEnding) 
   await expect.element(continueButton).toBeVisible();
   await tap(continueButton);
   await expect.poll(() => workspace().execution.phase).toBe("Observed");
+  // spec/app/billCues.md, "Continue, said or tapped, puts the task back to work and gets the one next step"
+  await expect.element(ui.getByText("Type your password, then tap Sign in.", { exact: true })).toBeVisible();
   expect(ui.getByText("Inspect the updated page").query()).toBeNull();
 
   // spec/app/workspace.md, "Her own tap that opens the next page of the task's website keeps the task going"
@@ -1425,7 +1430,7 @@ it("A failed answer keeps her conversation, a lost one is told the earlier excha
 type SampleBill = "index" | "amount" | "review" | "confirmation";
 type ShownGuide = { kind: "show"; nodeId: string; text: string; tone?: string; detail?: string };
 
-type SampleSite = "bill" | "shop";
+type SampleSite = "bill" | "shop" | "tricky";
 
 async function sampleBillPage(name: SampleBill, folder: SampleSite = "bill") {
   const html = await (await fetch(new URL(`/journey/${folder}/${name}.html`, inject("site")))).text();
@@ -1478,11 +1483,16 @@ async function sampleBillSite(bank: string, folder: SampleSite = "bill") {
       return Promise.resolve({ documentId: `doc-${at}`, frameScope: "main", result: {} });
     },
   });
+  const ringed = () => {
+    const last = shown.at(-1);
+    if (last?.guidance.kind !== "show") return null;
+    return run(`globalThis.__elizaBrowserControlV1?.nodes.get(${JSON.stringify((last.guidance as ShownGuide).nodeId)})?.node ?? null`) as unknown as Element | null;
+  };
   const cue = () => {
     const last = shown.at(-1);
     if (last?.guidance.kind !== "show") return undefined;
     const guide = last.guidance as ShownGuide;
-    const node = run(`globalThis.__elizaBrowserControlV1?.nodes.get(${JSON.stringify(guide.nodeId)})?.node ?? null`) as unknown as Element | null;
+    const node = ringed();
     const name = node?.getAttribute("name");
     return { at: name ? `${name}${node?.getAttribute("type") === "radio" ? "=" + node.getAttribute("value") : ""}` : node?.textContent?.trim(), text: guide.text, tone: guide.tone, detail: guide.detail, drawn: last.accepted };
   };
@@ -1492,7 +1502,7 @@ async function sampleBillSite(bank: string, folder: SampleSite = "bill") {
   };
   const leaveFor = async (name: SampleBill, url: string) => {
     site.close();
-    site = await sampleBillPage(name);
+    site = await sampleBillPage(name, folder === "shop" ? "bill" : folder);
     goTo(url);
   };
   const visit = async (name: SampleBill, url: string) => {
@@ -1504,7 +1514,7 @@ async function sampleBillSite(bank: string, folder: SampleSite = "bill") {
     reading.allowed = held.promise;
     return held.resolve;
   };
-  return { surface, shown, pressed, pressing, cue, leaveFor, visit, goTo, holdReading, website: () => site };
+  return { surface, shown, pressed, pressing, cue, ringed, leaveFor, visit, goTo, holdReading, website: () => site };
 }
 
 it('Cues on the sample bill pages (spec/app/billCues.md, "Story: See on the page what to look at or tap next")', async () => {
@@ -1801,6 +1811,166 @@ it("On the tablet Grace's reply rings the one control it names on any website, a
   expect(guided.workspace().assistant.conversation.turn).toBe("Ready");
   expect(guided.shown.slice(before).map(({ guidance }) => guidance.kind)).toEqual(["show"]);
   expect(guided.ui.getByText("Grace can’t complete that action here.").query()).toBeNull();
+  expect(guided.pressed).toEqual([]);
+});
+
+// spec/app/billCues.md, "Of two buttons with the same name, the ring goes to the one in the form she is filling in, or to neither"
+it("On a page that is hard to point at Grace rings the Sign in of the form, neither of two equal buttons and nothing in their place, and the one of two names she says", async () => {
+  const bank = "https://lakeside.example/bill/";
+  const bill = await payBillOnTablet(bank, signedInTablet("tricky-owner", "tricky-lease"), "PayBill", "tricky");
+  const { cue, ringed, website, requests, say, reply, pressed, shown } = bill;
+  const box = (name: string) => website().document.querySelector<HTMLInputElement>(`input[name=${name}]`)!;
+  box("user").value = "margaret";
+  await say("I typed my name.");
+  await expect.poll(() => requests.length).toBe(2);
+  await reply(1, "Tap the password box, then type your password.");
+  await expect.poll(cue).toMatchObject({ at: "password", drawn: true });
+  box("password").value = "synthetic-canary";
+  await say("I typed it.");
+  await expect.poll(() => requests.length).toBe(3);
+  await reply(2, "Tap Sign in.", [{ kind: "guide", target: "signin", emphasis: "instruction", title: "Tap Sign in" }]);
+  await expect.poll(cue).toMatchObject({ at: "Sign in", text: "Tap Sign in", drawn: true });
+  expect(ringed()?.closest("form")).toBe(website().document.querySelector("form"));
+  expect(sentTurn(requests[2].body).text).not.toContain("synthetic-canary");
+
+  await graceSaysNextStep(bill, "amount", `${bank}amount.html`, "Tap the amount you want to pay.");
+  await expect.poll(cue).toMatchObject({ at: "amount=61.40", drawn: true });
+  box("amount").checked = true;
+  const chosen = requests.length;
+  const before = shown.length;
+  await say("I picked it.");
+  await expect.poll(() => requests.length).toBe(chosen + 1);
+  await reply(chosen, "Tap Continue. It is under the amounts.", [{ kind: "guide", target: "continue", emphasis: "instruction", title: "Tap Continue" }]);
+  await expect.poll(() => couldNotPoint(bill)).toMatchObject([{ action: { target: "continue" }, outcome: "OwnerRefused" }]);
+  expect(shown.slice(before).filter(({ guidance }) => guidance.kind === "show")).toEqual([]);
+
+  website().document.querySelector<HTMLButtonElement>("#choose button")!.click();
+  await say("What now?");
+  await expect.poll(() => requests.length).toBe(chosen + 2);
+  await reply(chosen + 1, "The total is $61.40. Check the card shown under it.");
+  expect(cue()?.at).not.toBe("Continue");
+
+  const rings = () => shown.filter(({ guidance }) => guidance.kind === "show").length;
+  const ringedBefore = rings();
+  await graceSaysNextStep(bill, "review", `${bank}review.html`, "Tap Pay now.");
+  const asked = requests.length;
+  await say("Which one?");
+  await expect.poll(() => requests.length).toBe(asked + 1);
+  await reply(asked, "Tap Pay now. It is at the bottom of the page.", [{ kind: "guide", target: "submit", emphasis: "instruction", title: "Tap Pay now" }]);
+  await expect.poll(() => couldNotPoint(bill)).toMatchObject([{ action: { target: "submit" }, outcome: "OwnerRefused" }]);
+  expect(rings()).toBe(ringedBefore);
+
+  website().document.querySelector("main")!.innerHTML = "<h1>Your account</h1><p>Balance due $61.40</p><button type='button'>Make a payment</button>";
+  for (const [index, { words, at }] of [
+    { words: "Tap Make a payment.", at: "Make a payment" },
+    { words: "Tap Pay bill in the menu.", at: "Pay bill" },
+    { words: "Here is where you start.", at: "Pay bill" },
+  ].entries()) {
+    await say(`Where do I tap, time ${index + 1}?`);
+    await expect.poll(() => requests.length).toBe(asked + 2 + index);
+    await reply(asked + 1 + index, words, [{ kind: "guide", target: "paycard", emphasis: "instruction", title: "Tap here" }]);
+    await expect.poll(cue).toMatchObject({ at, text: "Tap here", drawn: true });
+    expect(rings()).toBe(ringedBefore + 1 + index);
+  }
+  expect(pressed).toEqual([]);
+});
+
+// spec/app/billCues.md, "The ring comes back on the same control when she returns to the page"
+it("On the tablet the ring comes back on the same control after she makes Grace larger, and not once she has filled the box", async () => {
+  const { guided, index } = await askedWhatToTap();
+  const { ui, cue, ringed, website, shown, workspace, requests } = guided;
+  await guided.reply(index, "Tap the password box, then type your password.", [{ kind: "guide", target: "Password", emphasis: "instruction", title: "Tap here" }]);
+  await expect.poll(cue).toMatchObject({ at: "password", text: "Tap here", drawn: true });
+  const control = ringed();
+  const { messages } = workspace().assistant.conversation;
+  const leaveAndReturn = async () => {
+    await tap(ui.getByRole("button", { name: "Expand", exact: true }));
+    await expect.poll(() => workspace().assistant.presentation).toBe("Expanded");
+    await tap(ui.getByRole("button", { name: "Collapse", exact: true }));
+    await expect.poll(() => workspace().assistant.presentation).toBe("Compact");
+  };
+  const first = shown.length;
+  website().document.querySelector("h1")!.insertAdjacentHTML("beforebegin", "<a href='/help'>Help</a>");
+  await leaveAndReturn();
+  await expect.poll(() => shown.slice(first).at(-1)).toMatchObject({ guidance: { kind: "show", text: "Tap here" }, accepted: true });
+  expect(ringed()).toBe(control);
+  expect({ asked: requests.length, messages: workspace().assistant.conversation.messages }).toEqual({ asked: index + 1, messages });
+
+  website().document.querySelector<HTMLInputElement>("input[name=password]")!.value = "synthetic-canary";
+  await leaveAndReturn();
+  await expect.poll(() => shown.at(-1)?.guidance.kind).toBe("hide");
+  expect(guided.pressed).toEqual([]);
+});
+
+// spec/app/billCues.md, "Story: Say or tap Continue and get the next step"
+it.each(["said", "tapped"] as const)("On the tablet a paused website task goes on when Continue is %s, with one next step", async (how) => {
+  const { guided, index } = await askedWhatToTap();
+  const { ui, requests, workspace, say, reply } = guided;
+  await reply(index, "Type your password, then tell me.");
+  await tap(ui.getByRole("button", { name: "Pause Grace", exact: true }));
+  await expect.poll(() => workspace().assistant.activity).toBe("Paused");
+  const goOn = ui.getByRole("button", { name: "Continue task", exact: true });
+  await expect.element(goOn).toHaveAttribute("data-story", 'spec/app/billCues.md, "Story: Say or tap Continue and get the next step"');
+  await expect.element(goOn).toHaveAttribute("data-quint", "putsTheTaskToWork");
+  if (how === "said") {
+    await say("Can we continue tomorrow?");
+    await expect.poll(() => requests.length).toBe(index + 2);
+    await reply(index + 1, "Yes, whenever you like.");
+    expect(workspace().assistant.activity).toBe("Paused");
+  }
+  const next = requests.length;
+  if (how === "said") await say("Continue.");
+  else await tap(goOn);
+  await expect.poll(() => requests.length).toBe(next + 1);
+  expect(workspace().assistant.activity).not.toBe("Paused");
+  const turn = sentTurn(requests[next].body);
+  expect({ said: turn.said, told: turn.text.includes(taskGoesOn) }).toEqual({ said: how === "said" ? "Continue." : undefined, told: how === "tapped" });
+  await reply(next, "Tap Sign in.");
+  expect(requests.length).toBe(next + 1);
+  expect(guided.pressed).toEqual([]);
+});
+
+// spec/app/billCues.md, "Continue, said or tapped, puts the task back to work and gets the one next step"
+it("On the tablet a Continue tapped while Grace is speaking gets its next step when she has finished, and none once Margaret has typed", async () => {
+  let voice = Promise.withResolvers<unknown>();
+  const { guided, index } = await askedWhatToTap();
+  const startSpeech = vi.fn(() => voice.promise);
+  const host = { surface: guided.surface.plugin, cloud: { url: cloud, key: "synthetic-key" }, account: { ...signedInTablet("site-owner", "site-lease"), startSpeech } };
+  onTestFinished(() => { Reflect.deleteProperty(window, "__graceDesktopHost"); });
+  const { ui, requests, workspace, say, answered, reply } = guided;
+  const turn = () => workspace().assistant.conversation.turn;
+  const goOn = ui.getByRole("button", { name: "Continue task", exact: true });
+  const tapWhileSheSpeaks = async (at: number, words: string) => {
+    await tap(ui.getByRole("button", { name: "Pause Grace", exact: true }));
+    await expect.poll(() => workspace().assistant.activity).toBe("Paused");
+    await say("Can we stop here?");
+    await expect.poll(() => requests.length).toBe(at + 1);
+    voice = Promise.withResolvers<unknown>();
+    startSpeech.mockClear();
+    Reflect.set(window, "__graceDesktopHost", host);
+    await answered(at, words);
+    await expect.poll(() => startSpeech.mock.calls.length).toBe(1);
+    Reflect.deleteProperty(window, "__graceDesktopHost");
+    expect(turn()).toBe("Speaking");
+    await tap(goOn);
+    await expect.element(goOn).not.toBeInTheDocument();
+    expect([turn(), requests.length]).toEqual(["Speaking", at + 1]);
+  };
+  await reply(index, "Type your password, then tell me.");
+  await tapWhileSheSpeaks(index + 1, "Yes, we can stop here.");
+  voice.reject(new Error("She has finished"));
+  await expect.poll(() => requests.length).toBe(index + 3);
+  const next = sentTurn(requests[index + 2].body);
+  expect({ said: next.said, told: next.text.includes(taskGoesOn) }).toEqual({ said: undefined, told: true });
+  await reply(index + 2, "Tap Sign in.");
+
+  await tapWhileSheSpeaks(index + 3, "Of course.");
+  await say("Wait, what is this page?");
+  await expect.poll(() => requests.length).toBe(index + 5);
+  voice.reject(new Error("She was interrupted"));
+  expect(sentTurn(requests[index + 4].body).said).toBe("Wait, what is this page?");
+  await reply(index + 4, "This is the sign-in page.");
+  expect(requests.length).toBe(index + 5);
   expect(guided.pressed).toEqual([]);
 });
 

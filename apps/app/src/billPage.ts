@@ -1,5 +1,5 @@
 // spec/app/billCues.md, "A cue rings one target on the page now, as a ring, a labelled ring, a green check or Grace's working ring"; spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"; spec/app/prep.md, "The person's answer to the fill offer decides whether Grace may fill the task's form"
-import { personPresses, type BillTarget, type CueKind, type GraceGuide, type SiteControlKind, type SiteElement, type SiteGuideRequest } from "../gen/app__billCues.ts"
+import { buttonForTheStep, goOnWords, personPresses, type BillTarget, type CueKind, type GraceGuide, type SiteControlKind, type NamedButton, type SiteElement, type SiteGuideRequest } from "../gen/app__billCues.ts"
 import type { FillBy } from "../gen/app__prep.ts"
 import type { LinkObservation } from "./nativePage.schema.ts"
 import { classifyControl, collectPrivateFormContext, hasLoginIdentifier, isAuthOrOtpInput, isEditableControl } from "./walkthrough.schema.ts"
@@ -27,6 +27,29 @@ const typedField = (element: PageElement) => element.tag === "textarea" ||
 const secret = (element: PageElement) => element.sensitive === "password" || typeOf(element) === "password"
 const entered = (element: PageElement) => element.hasInput === true || element.edited === true ||
   (!secret(element) && (element.value ?? "").trim() !== "")
+
+const identityOf = (element: PageElement) => JSON.stringify([
+  element.tag, typeOf(element), element.role, element.fieldName, wordsOf(element), element.href, element.group, element.form?.index, element.frame?.index,
+])
+
+/** @throws {never} */
+export function controlIdentity(observation: LinkObservation, nodeId: string): string {
+  const element = observation.result.elements.find((item) => item.id === nodeId)
+  return element === undefined ? "" : identityOf(element)
+}
+
+/** @throws {never} */
+export function sameControl(observation: LinkObservation, identity: string): string {
+  const same = observation.result.elements.filter((element) => element.disabled !== true && identityOf(element) === identity)
+  return same.length === 1 ? same[0].id : ""
+}
+
+/** @throws {never} */
+export function boxIsFilled(observation: LinkObservation, nodeId: string): boolean {
+  const element = observation.result.elements.find((item) => item.id === nodeId)
+  return element !== undefined && !pressable(element) && (element.checked === true || entered(element))
+}
+
 const amountWords = /\b(?:amount|balance|minimum)\b/iu
 
 const sendsPaymentWords = /^(?:submit(?: payment)?|(?:make|send|complete|schedule|authorize) payment|confirm(?: payment)?|pay (?:now|\$\s?\d[\d,]*(?:\.\d{2})?(?: now)?)|(?:confirm|submit|agree) (?:and|&) pay(?: now| \$\s?\d[\d,]*(?:\.\d{2})?)?)$/iu
@@ -54,17 +77,58 @@ function targetOf(element: PageElement, hasPassword: boolean, submits: boolean):
   return undefined
 }
 
-export function billTargets(observation: LinkObservation): FoundTargets {
+type ShownTarget = { readonly target: BillTarget; readonly element: PageElement; readonly done: boolean }
+
+function targetsShown(observation: LinkObservation): readonly ShownTarget[] {
   const elements = observation.result.elements.filter((element) => element.disabled !== true)
   const passwordForms = new Set(elements.filter(secret).map((element) => element.form?.index))
   const submits = hasSubmitButton(elements)
-  const found = new Map<BillTarget, FoundTarget>()
-  for (const element of elements) {
+  return elements.flatMap((element) => {
     const target = targetOf(element, element.form != null && passwordForms.has(element.form.index), submits)
-    if (target === undefined) continue
-    const done = target === "AmountChoice" || target === "PayFrom" ? element.checked === true || entered(element) : entered(element)
+    if (target === undefined) return []
+    return [{ target, element, done: target === "AmountChoice" || target === "PayFrom" ? element.checked === true || entered(element) : entered(element) }]
+  })
+}
+
+export function shownBillTargets(observation: LinkObservation, nodeId?: string): ReadonlySet<BillTarget> {
+  return new Set(targetsShown(observation).flatMap(({ target, element }) => nodeId === undefined || element.id === nodeId ? [target] : []))
+}
+
+// spec/app/billCues.md, "Of two buttons with the same name, the ring goes to the one in the form she is filling in, or to neither"
+const spokenWords = (text: string) => foldApostrophes(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()
+
+function nameToldToTap(names: readonly string[], words: string): string | undefined {
+  const said = ` ${spokenWords(words)} `.replace(/ tap (?:on |the )+/gu, " tap ")
+  const told = names.map((name) => ({ name, at: said.indexOf(` tap ${spokenWords(name)} `) })).filter(({ at }) => at >= 0)
+  return told.toSorted((a, b) => a.at - b.at || b.name.length - a.name.length)[0]?.name
+}
+
+function oneOfTheButtons(buttons: readonly PageElement[], herForms: ReadonlySet<number>, address: string, words: string): string {
+  const nameOf = (element: PageElement) => wordsOf(element).toLowerCase()
+  const told = nameToldToTap(buttons.map(nameOf), words)
+  const ways = new Set<string>()
+  const named = buttons.flatMap((element): NamedButton[] => {
+    const way = element.href == null ? undefined : URL.parse(element.href, address)?.href
+    const link = way === undefined ? undefined : `${nameOf(element)} ${way}`
+    if (link !== undefined && ways.has(link)) return []
+    if (link !== undefined) ways.add(link)
+    return [{ nodeId: element.id, name: nameOf(element), toldToTap: nameOf(element) === told, inHerForm: element.form != null && herForms.has(element.form.index), onScreen: element.inViewport }]
+  })
+  return buttonForTheStep(named)
+}
+
+export function billTargets(observation: LinkObservation, words = ""): FoundTargets {
+  const targets = targetsShown(observation)
+  const herForms = new Set(targets.flatMap(({ element }) => pressable(element) || element.form == null ? [] : [element.form.index]))
+  const found = new Map<BillTarget, FoundTarget>()
+  for (const { target, element, done } of targets) {
     const earlier = found.get(target)
-    if (earlier === undefined || (!earlier.done && done && target === "AmountChoice")) found.set(target, { nodeId: element.id, done: (earlier?.done ?? false) || done })
+    if (pressable(element)) {
+      if (earlier !== undefined) continue
+      const same = targets.filter((other) => other.target === target).map((other) => other.element)
+      const nodeId = oneOfTheButtons(same, herForms, observation.result.url, words)
+      if (nodeId !== "") found.set(target, { nodeId, done })
+    } else if (earlier === undefined || (!earlier.done && done && target === "AmountChoice")) found.set(target, { nodeId: element.id, done: (earlier?.done ?? false) || done })
     else if (done) found.set(target, { ...earlier, done: true })
   }
   return found
@@ -94,6 +158,12 @@ const fillAnswers: ReadonlyMap<string, Exclude<FillBy, "NotAsked">> = new Map([[
 
 export function fillAnswerOf(answer: string): Exclude<FillBy, "NotAsked"> | undefined {
   return fillAnswers.get(foldApostrophes(answer).trim().replace(/\s+/gu, " ").toLowerCase())
+}
+
+// spec/app/billCues.md, "Continue, said or tapped, puts the task back to work and gets the one next step"
+/** @throws {never} */
+export function saysOnlyGoOn(words: string): boolean {
+  return goOnWords.includes(foldApostrophes(words).toLowerCase().replace(/[^\p{L}\p{N}']+/gu, " ").trim())
 }
 
 function hasPasswordForm(elements: readonly PageElement[], element: PageElement): boolean {

@@ -47,6 +47,8 @@ export interface PreferenceDevice {
   setPowerDemand?(input: { agent: boolean; idle: boolean }): Promise<void>;
   setBrightness(input: { percent: number; night: number }): Promise<unknown>;
   setVolume(input: { step: number; muted: boolean }): Promise<unknown>;
+  officialApp?(input: { app: string }): Promise<unknown>;
+  openOfficialApp?(input: { app: string }): Promise<void>;
   addListener?(event: "volume", listener: () => void): Promise<{ remove(): Promise<void> }>;
 }
 
