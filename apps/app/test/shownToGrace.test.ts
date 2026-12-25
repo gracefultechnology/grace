@@ -42,6 +42,7 @@ const soon = <T>(read: () => T) => expect.poll(read, { timeout: 20_000, interval
 async function tablet(readsPictures?: boolean) {
   let kept = [bill, letter, roses, scan, plan, biopsy, forged, older];
   const opening = { gate: Promise.resolve(), asked: 0 };
+  const vault = { closedTo: "", checks: 0 };
   let opened = 0;
   const copies: string[] = [];
   const unused = () => Promise.reject(new Error("unused"));
@@ -76,7 +77,14 @@ async function tablet(readsPictures?: boolean) {
     const { pathname } = new URL(input instanceof Request ? input.url : String(input), location.href);
     return Promise.resolve(pathname === "/api/auth/session" ? Response.json({ account: { id: "margaret", email: null } }) : new Response(null, { status: 404 }));
   });
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, files, agent }));
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, files, agent, localPii: {
+    warmPii: () => Promise.resolve(), unloadPii: () => Promise.resolve(),
+    redactKnownSecrets: (text) => {
+      const failed = vault.closedTo !== "" && text.includes(vault.closedTo);
+      if (failed) vault.checks += 1;
+      return Promise.resolve({ redacted: text, replacementCount: 0, outcome: failed ? "unavailable" : "checked" });
+    },
+  } }));
   onTestFinished(async () => {
     await runtime.dispose();
     localStorage.clear();
@@ -90,7 +98,7 @@ async function tablet(readsPictures?: boolean) {
   await soon(() => [conversation().turn, conversation().messages.length]).toEqual(["Ready", 1]);
   const attachments = runtime.runSync(Effect.service(Attachments));
   return {
-    bodies, copies, send, opening,
+    bodies, copies, send, opening, vault,
     forget: (id: string) => { kept = kept.filter((file) => file.id !== id); },
     give: (file: typeof bill, page: number) => runtime.runPromise(attachments.give(at(file), page)),
     takeBack: (file: typeof bill, page: number) => {
@@ -99,13 +107,14 @@ async function tablet(readsPictures?: boolean) {
     },
     tray,
     mayShowPictures: () => runtime.runPromise(attachments.mayShowPictures()),
-    ask: async (text: string) => {
+    ask: async (text: string, goes = true) => {
       const turns = bodies.length;
       await send({ type: "interact", input: { tag: "TypeIntoChat" } }, "Person");
       await send({ type: "interact", input: { tag: "EditDraft", text } }, "Person");
       await runtime.runPromise(Effect.flatMap(Conversation, (talk) => talk.say({ tag: "SendDraft", revision: conversation().draftRevision })));
-      await soon(() => bodies.length).toBe(turns + 1);
+      if (goes) await soon(() => bodies.length).toBe(turns + 1);
       await soon(() => conversation().turn).not.toBe("Thinking");
+      expect(bodies.length).toBe(goes ? turns + 1 : turns);
       return JSON.stringify(bodies.at(-1));
     },
   };
@@ -195,6 +204,18 @@ it('What she takes out, and what a new conversation or closing Grace clears, doe
   await grace.send({ type: "newConversation" }, "Person");
   await soon(names).toEqual([]);
   expect(await grace.ask("What do I owe?")).not.toContain("Amount due");
+});
+
+// spec/app/localPii.md, "A turn that could not be checked for her saved passwords is not sent"
+it('A question waits on the tablet when the paper beside it could not be checked for her saved passwords (spec/app/files.md, "Story: Show Grace a photo or a paper")', async () => {
+  const grace = await tablet();
+  expect(await grace.give(bill, 1)).toBe(true);
+  grace.vault.closedTo = "Riverside Electric. Account";
+  await grace.ask("What do I owe?", false);
+  expect(grace.vault.checks).toBe(2);
+  expect(grace.tray().items.length).toBe(1);
+  grace.vault.closedTo = "";
+  expect(await grace.ask("What do I owe now?")).toContain("Amount due $68.40");
 });
 
 // spec/app/files.md, "Words about her health stay on the tablet, and a picture goes only to a Grace who can see pictures"
