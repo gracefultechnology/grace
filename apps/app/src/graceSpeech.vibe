@@ -759,15 +759,24 @@ effect function endSpeech(workspace: Workspaces.Shape, said: Ref.Ref<Unsent>, lo
 }
 
 // spec/app/conversation.md, "A speech failure while she talks, Grace speaks, speech is paused or Grace is idle tells her and leaves Type usable"
-effect function watchLostWords(workspace: Workspaces.Shape, lostWords: Ref.Ref<LostWords>) {
-  try Stream.runForEach(workspace.changes, effect ({ assistant: { conversation }, device }) => {
+effect function watchLostWords(workspace: Workspaces.Shape, replies: Conversation.Shape, lostWords: Ref.Ref<LostWords>) {
+  try Stream.runForEach(workspace.changes, effect ({ assistant: { presentation, conversation }, device }) => {
     const lost = try Ref.get(lostWords)
     if (lost === undefined) return
-    const over = conversation.exchange !== lost.exchange || (conversation.voice && conversation.turn !== "Thinking")
-    const tells = !over && tellsOfLostWords(device.connectivity === "Online", conversation, lost.exchange)
-    if (over || tells) try Ref.set(lostWords, undefined)
-    if (tells) try tellFailure(workspace, lost.failure)
+    if (presentation === "Closed" || conversation.exchange !== lost.exchange || (conversation.voice && conversation.turn !== "Thinking")) {
+      try Ref.set(lostWords, undefined)
+      return
+    }
+    if (tellsOfLostWords(device.connectivity === "Online", conversation, lost.exchange)) try fork.scoped replies.settlingReply(tellLost(workspace, lostWords, lost))
   })
+}
+
+effect function tellLost(workspace: Workspaces.Shape, lostWords: Ref.Ref<LostWords>, { exchange, failure }: NonNullable<LostWords>) {
+  if ((try Ref.get(lostWords))?.exchange !== exchange) return
+  const { generation: token } = (try workspace.get()).assistant.conversation
+  const told = workspace.send({ type: "interact", input: { tag: "TellLostWords", token, lostIn: exchange, failure } }, sentBy("Host"),
+    ({ device }) => device.connectivity === "Online") catch () => undefined
+  if (told !== undefined) try Ref.set(lostWords, undefined)
 }
 
 effect function finishGuide(views: PasswordViews.Shape, ticket: number | undefined, result: GuideMic) {
@@ -1295,7 +1304,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     }
     try runSpeech(native, workspace, mic, () => activeMic, heardIn, heard, said, connected, spoken, openingCapture, closing, replaced, wake)
   })
-  try fork.scoped watchLostWords(workspace, lostWords)
+  try fork.scoped watchLostWords(workspace, replies, lostWords)
   try fork.scoped watchListeningReady(workspace, connected)
   try watchMicLifecycle(workspace, mic, opening, closeMic, reportMic, syncWake)
   try addFinalizer(() => closeMic())

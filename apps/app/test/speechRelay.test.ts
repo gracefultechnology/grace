@@ -5,6 +5,7 @@ import { Effect, Latch, ManagedRuntime, SubscriptionRef } from "effect";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { joinLimitMs, speechFailureText, unfinishedWaitMs } from "../gen/app__conversation.ts";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
+import { canStartReadReview } from "../gen/app__workspace.ts";
 import { sentBy } from "../src/actors.auth.vibe";
 import { application } from "../src/app.vibe";
 import { Conversation } from "../src/conversation.vibe";
@@ -629,6 +630,40 @@ it.each([
   }
   if (tells) await soon(() => said().slice(-2)).toEqual(["Calling Anna.", speechFailureText(tells)]);
   expect((["ServiceBusy", "NoAllowance"] as const).filter((failure) => said().includes(speechFailureText(failure)))).toEqual(tells ? [tells] : []);
+});
+
+// spec/app/conversation.md, "A speech failure while she talks, Grace speaks, speech is paused or Grace is idle tells her and leaves Type usable"
+it.each([
+  { offers: "asked for", ask: "Make the words larger and open my calendar", actions: [{ kind: "setTextSize", size: "Larger" }, { kind: "setPace", pace: "Slower" }, { kind: "open", surface: "Calendar" }] },
+  { offers: "offers to check", ask: "Check my calendar for me", actions: [{ kind: "proposeReadPlan", steps: ["ReadCalendar"] }] },
+])("Telling her that a replacement was lost keeps what Grace $offers in a reply that is only written", async ({ ask, actions }) => {
+  const { relay, socket, asks, answering, talk, speak, said, conversation, state, send } = await talking();
+  await send({ type: "changePreferences", settings: { ...state().preferences.session, voiceOutput: false } }, "Person");
+  const { textSize, pace } = state().preferences.session;
+  expect([textSize, pace, state().device.surface]).toEqual(["StandardText", "Normal", "Home"]);
+  const answer = answering();
+  relay.turns = [...spokenTurn(ask)];
+  await talk();
+  await soon(() => { speak(1); return asks.length; }).toBe(1);
+  relay.connected = Latch.makeUnsafe();
+  socket().close();
+  await soon(() => relay.sockets.length).toBe(2);
+  await soon(() => socket().readyState).toBe(1);
+  await soon(() => { socket().close(); return [conversation().voice, conversation().turn]; }).toEqual([false, "Thinking"]);
+  const { generation } = conversation();
+  answer.write(JSON.stringify({ text: "All right.", isQuestion: false, answers: [], actions }));
+  answer.end();
+  await soon(() => said().at(-1)).toBe(speechFailureText("ServiceBusy"));
+  expect([conversation().turn, conversation().voice]).toEqual(["Ready", false]);
+  if (actions[0].kind === "proposeReadPlan") {
+    expect(said()).toEqual([ask, "Review the selected-item checks before starting.", speechFailureText("ServiceBusy")]);
+    expect(conversation().generation).toBe(generation);
+    expect(canStartReadReview(state(), state().review.revision, "Person")).toBe(true);
+    return;
+  }
+  const { session } = state().preferences;
+  expect([session.textSize, session.pace, state().device.surface]).toEqual(["Larger", "Slower", "Calendar"]);
+  expect(said().filter((text) => text === "All right.")).toEqual(["All right."]);
 });
 
 // spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"

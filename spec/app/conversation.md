@@ -993,7 +993,10 @@ words are in the draft and Grace's answer still comes. With none, a new session
 opens. If that fails too, or the connection falls more than eight seconds behind
 her, what she was saying is lost: the Mic switch shows off, Grace's answer still
 comes, and when it is over the transcript gives the failure's own sentence, which
-is a busy service unless she is signed out or has used her allowance. She is not
+is a busy service unless she is signed out or has used her allowance. The
+sentence waits until Grace has done what her answer says, and it changes nothing
+else: a plan Grace offers can still be started, and her question and its choices
+stay. She is not
 told if it ended because she left the screen, or if she has talked, asked
 something else or closed Grace since. Without the internet she is told that
 first, as for any failure, and the other sentence waits until the connection is
@@ -1024,9 +1027,17 @@ pure def lawWordsAConnectionCannotCarryAreNeverLostSilently(c: Conversation, rep
   thinksAboutWhatSheSaid(c) implies losesHerWords(c, replacedBefore, true, wordsShown)
 pure def tellsOfLostWords(online: bool, c: Conversation, lostIn: int): bool =
   online and c.turn == Ready and not(c.voice) and c.exchange == lostIn and c.outage == ""
+pure def canTellLostWords(c: Conversation, token: int, lostIn: int, failure: SpeechFailure, by: ConversationActor): bool =
+  by == ConversationRuntime and token == c.generation and tellsOfLostWords(true, c, lostIn) and
+  failure != WebsiteMicrophone and not(toldByTablet(speechFailureText(failure)))
+pure def tellLostWords(c: Conversation, token: int, lostIn: int, failure: SpeechFailure, by: ConversationActor): Conversation =
+  appended(GraceMessage, speechFailureText(failure), c)
+pure def stepTellingOfLostWordsChangesNothingElse(before: Conversation, via: str, after: Conversation): bool =
+  via == "tellLostWords" implies
+    after == { ...before, messages: after.messages, unread: after.unread, readingPosition: after.readingPosition }
 pure def lawLostWordsCanBeToldOnceGraceHasAnswered(online: bool, c: Conversation, lostIn: int, failure: SpeechFailure): bool =
-  (tellsOfLostWords(online, c, lostIn) and failure != WebsiteMicrophone) implies
-    (online and canSpeechFailure(c, c.generation, failure, ConversationRuntime) and not(awaitsAnswer(c)))
+  (tellsOfLostWords(online, c, lostIn) and failure != WebsiteMicrophone and not(toldByTablet(speechFailureText(failure)))) implies
+    (online and canTellLostWords(c, c.generation, lostIn, failure, ConversationRuntime) and not(awaitsAnswer(c)))
 pure def sometimesListeningEndedByFailure(c: Conversation): bool =
   not(c.voice) and c.turn == Ready and c.messages.some(m => m.text == speechFailureText(WebsiteMicrophone))
 ```

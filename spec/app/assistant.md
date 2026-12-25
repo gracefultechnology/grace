@@ -516,6 +516,10 @@ pure def canSpeechFailure(a: Assistant, token: int, failure: C::SpeechFailure, b
   isVisible(a) and C::canSpeechFailure(a.conversation, token, failure, by)
 pure def speechFailure(a: Assistant, token: int, failure: C::SpeechFailure, by: C::ConversationActor): Assistant =
   { ...a, conversation: C::speechFailure(a.conversation, token, failure, by) }
+pure def canTellLostWords(a: Assistant, token: int, lostIn: int, failure: C::SpeechFailure, by: C::ConversationActor): bool =
+  isVisible(a) and C::canTellLostWords(a.conversation, token, lostIn, failure, by)
+pure def tellLostWords(a: Assistant, token: int, lostIn: int, failure: C::SpeechFailure, by: C::ConversationActor): Assistant =
+  { ...a, conversation: C::tellLostWords(a.conversation, token, lostIn, failure, by) }
 pure def canPurgePrivate(a: Assistant, token: int, messageIndex: int, purgeDraft: bool, by: C::ConversationActor): bool =
   C::canPurgePrivate(a.conversation, token, messageIndex, purgeDraft, by)
 pure def purgePrivate(a: Assistant, token: int, messageIndex: int, purgeDraft: bool, by: C::ConversationActor): Assistant =
