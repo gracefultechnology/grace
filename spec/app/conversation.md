@@ -848,7 +848,8 @@ No internet, signed out, the daily allowance reached, the service busy, a
 microphone problem, a website using the microphone and sound that cannot play
 each have their own sentence. Only no internet speaks of the connection; a busy
 service never blames hers. Once the service is listening, a session that
-expires or is cancelled is a normal end, not a failure, and tells her nothing.
+expires or is cancelled is a normal end, not a failure, and tells her nothing,
+also while Grace is thinking.
 A website using the microphone, such as a video visit, ends Grace's listening,
 so the two never share it and words meant for the call never reach Grace.
 
@@ -996,7 +997,8 @@ comes, and when it is over the transcript gives the failure's own sentence, whic
 is a busy service unless she is signed out or has used her allowance. The
 sentence waits until Grace has done what her answer says, and it changes nothing
 else: a plan Grace offers can still be started, and her question and its choices
-stay. She is not
+stay. If the new session was listening and came to a normal end, the Mic switch
+shows off and nothing is written. She is not
 told if it ended because she left the screen, or if she has talked, asked
 something else or closed Grace since. Without the internet she is told that
 first, as for any failure, and the other sentence waits until the connection is
@@ -1017,14 +1019,16 @@ pure def turnsMicOff(c: Conversation, replacedBefore: bool, fellBehind: bool, wo
   c.voice and c.turn == Thinking and (wordsShown or (thinksAboutWhatSheSaid(c) and (replacedBefore or fellBehind)))
 pure def replacesSession(c: Conversation, replacedBefore: bool, fellBehind: bool, wordsShown: bool): bool =
   thinksAboutWhatSheSaid(c) and not(turnsMicOff(c, replacedBefore, fellBehind, wordsShown))
-pure def losesHerWords(c: Conversation, replacedBefore: bool, fellBehind: bool, wordsShown: bool): bool =
-  turnsMicOff(c, replacedBefore, fellBehind, wordsShown) and (fellBehind or not(wordsShown))
+pure def losesHerWords(c: Conversation, replacedBefore: bool, fellBehind: bool, wordsShown: bool, endedNormally: bool): bool =
+  turnsMicOff(c, replacedBefore, fellBehind, wordsShown) and (fellBehind or not(wordsShown or endedNormally))
 pure def lawALostSessionIsReplacedOnceOrTheMicGoesOff(c: Conversation, replacedBefore: bool, fellBehind: bool, wordsShown: bool): bool =
   thinksAboutWhatSheSaid(c) implies
     (replacesSession(c, replacedBefore, fellBehind, wordsShown) == not(replacedBefore or fellBehind or wordsShown) and
     turnsMicOff(c, replacedBefore, fellBehind, wordsShown) == (replacedBefore or fellBehind or wordsShown))
-pure def lawWordsAConnectionCannotCarryAreNeverLostSilently(c: Conversation, replacedBefore: bool, wordsShown: bool): bool =
-  thinksAboutWhatSheSaid(c) implies losesHerWords(c, replacedBefore, true, wordsShown)
+pure def lawWordsAConnectionCannotCarryAreNeverLostSilently(c: Conversation, replacedBefore: bool, wordsShown: bool, endedNormally: bool): bool =
+  thinksAboutWhatSheSaid(c) implies losesHerWords(c, replacedBefore, true, wordsShown, endedNormally)
+pure def lawANormalEndTellsHerNothing(c: Conversation, replacedBefore: bool, wordsShown: bool): bool =
+  not(losesHerWords(c, replacedBefore, false, wordsShown, true))
 pure def tellsOfLostWords(online: bool, c: Conversation, lostIn: int): bool =
   online and c.turn == Ready and not(c.voice) and c.exchange == lostIn and c.outage == ""
 pure def canTellLostWords(c: Conversation, token: int, lostIn: int, failure: SpeechFailure, by: ConversationActor): bool =

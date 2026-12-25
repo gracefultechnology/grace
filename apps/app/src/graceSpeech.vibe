@@ -750,7 +750,7 @@ effect function endSpeech(workspace: Workspaces.Shape, said: Ref.Ref<Unsent>, lo
     const before = replacedBefore(conversation)
     const behind = cause instanceof SpeechBehind
     const shown = (try Ref.get(said))?.token === token
-    if (losesHerWords(conversation, before, behind, shown) && (try pageVisible())) try Ref.set(lostWords, { exchange: conversation.exchange, failure })
+    if (losesHerWords(conversation, before, behind, shown, cause instanceof SpeechEnded) && (try pageVisible())) try Ref.set(lostWords, { exchange: conversation.exchange, failure })
     if (turnsMicOff(conversation, before, behind, shown)) workspace.send({ type: "interact", input: { tag: "StopVoice" } }, sentBy("Person")) catch () => undefined
     return
   }

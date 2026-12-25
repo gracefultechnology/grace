@@ -575,8 +575,10 @@ it.each([
   { then: "she talks again first", tells: undefined },
   { then: "she closes Grace first", tells: undefined },
   { then: "she left the screen, which ended it", tells: undefined },
+  { then: "Grace answers one that was listening and came to a normal end,", tells: undefined },
 ] as const)("A replacement lost before she adds to the request turns the microphone off, and when $then she is told of it: $tells", async ({ then, tells }) => {
   const { relay, socket, asks, talk, speak, said, conversation, send, connect, microphones } = await talking();
+  const listened = then.includes("was listening");
   relay.turns = [...spokenTurn("Call Anna")];
   await talk();
   await soon(() => { speak(1); return conversation().turn; }).toBe("Thinking");
@@ -584,11 +586,13 @@ it.each([
   await soon(() => relay.sockets.length).toBe(2);
   relay.turns = [...spokenTurn("on her mobile")];
   await soon(() => { speak(1); return said(); }).toEqual(["Call Anna", "on her mobile"]);
-  relay.connected = Latch.makeUnsafe();
+  if (!listened) relay.connected = Latch.makeUnsafe();
+  const heard = relay.heardFrames;
   socket().close();
   await soon(() => relay.sockets.length).toBe(3);
   await soon(() => socket().readyState).toBe(1);
   speak(5);
+  if (listened) await soon(() => { speak(1); return relay.heardFrames; }).toBeGreaterThan(heard + 5);
   expect([conversation().turn, conversation().voice]).toEqual(["Thinking", true]);
   const leaves = then.startsWith("she left the screen");
   if (leaves) {
@@ -605,7 +609,7 @@ it.each([
     }).toEqual([false, "Thinking", "stopped"]);
   }
   expect([relay.sockets.length, said()]).toEqual([3, ["Call Anna", "on her mobile"]]);
-  relay.connected.openUnsafe();
+  relay.connected?.openUnsafe();
   if (leaves || then === "she talks again first") {
     await talk();
     expect(conversation().voice).toBe(true);
@@ -629,6 +633,10 @@ it.each([
     await send({ type: "interact", input: { tag: "Respond", token: conversation().generation, text: "Calling Anna.", isQuestion: false, answers: [], audible: false } }, "Host");
   }
   if (tells) await soon(() => said().slice(-2)).toEqual(["Calling Anna.", speechFailureText(tells)]);
+  if (listened) {
+    await Effect.runPromise(Effect.sleep(200));
+    expect([said().slice(2), conversation().turn, conversation().voice]).toEqual([["Calling Anna."], "Ready", false]);
+  }
   expect((["ServiceBusy", "NoAllowance"] as const).filter((failure) => said().includes(speechFailureText(failure)))).toEqual(tells ? [tells] : []);
 });
 
