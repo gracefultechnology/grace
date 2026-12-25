@@ -66,7 +66,9 @@ pure def lawReadingAnAccountsListShowsOnlyThatList(n: Intents, owner: str, thing
 ### Only she puts a thing on the list, and it leaves when it is done or she removes it
 
 Grace offers to keep a thing as a button that names it, with its day and time
-when she said one. Her tap keeps it and sets its reminder together; if the
+when she said one. A time alone means the next time the clock reaches it, a
+day alone means nine in the morning, and a time already past is not offered.
+Her tap keeps it and sets its reminder together; if the
 reminder cannot be saved, nothing is kept and Grace says so. Asking for the
 same thing again replaces its reminder, and the earlier one is deleted.
 
@@ -118,6 +120,9 @@ list, answers no reminder and approves nothing: Grace prepares, and only her
 own tap on the website's button pays, books or orders. The sheet closes for
 now, and Grace asks once more at the usual time if the reminder is still not
 answered.
+
+Without the internet, or while Grace cannot help, nothing opens: the sheet
+stays, and Grace says that the thing stays on the list.
 
 Grace never opens a kept thing by herself, not even at its time.
 

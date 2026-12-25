@@ -400,8 +400,9 @@ Grace offers a button that names the reminder and what will change, its days
 and its time, such as "Change Take pills: Every day at 9:00 am" or "Delete
 Water the plants". Nothing changes until she taps it, and saying yes aloud is
 not a tap. When two of her reminders fit her words Grace offers no button and
-asks which one she means, and when none fits she says she didn't find it. A new
-time that has already passed is not offered.
+asks which one she means, unless her words are one reminder's whole name, and
+when none fits she says she didn't find it. A new time that has already passed
+is not offered.
 
 ```quint
 type ReminderAsk = OffersTheChange | AsksWhichReminder | SaysNoReminderFits
