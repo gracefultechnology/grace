@@ -1224,7 +1224,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
   const walkthrough = try Effect.serviceOption(Walkthrough)
   const cues = try Effect.serviceOption(PageCues)
   const localPii = try Effect.serviceOption(LocalPii)
-  const reminderHeard = try spokenReminders()
+  const reminderAnswers = try spokenReminders(workspace)
   const openingOffers = try makeOpeningOffers(workspace, agent, setup, look)
   const { streaming, setStreaming, clearStreaming, settlingReply } = try makeStreamingState(workspace)
   const { adding, beginReply, addToRequest, addingEnded, sinceFirst, stillJoins } = try makeRequestGate(workspace, asked)
@@ -1261,12 +1261,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     const source = try turnSource(token)
     const lastWords = w.assistant.conversation.origin === "HerRequest" ? w.assistant.conversation.messages.findLast((said) => !toldByTablet(said.text)) : undefined
     const herWords = lastWords?.author === "HumanMessage" ? requestWords(w.assistant.conversation) : undefined
-    // spec/app/calendar.md, "Her voice counts only while Grace is listening"
-    const answered = source.origin === "Spoken" && herWords !== undefined ? try reminderHeard(herWords) : undefined
-    if (answered !== undefined) {
-      workspace.send({ type: "interact", input: { tag: "Respond", token, text: answered, isQuestion: false, answers: [], audible: audible(w.preferences.session) } }, sentBy("Host")) catch () => undefined
-      return
-    }
+    if (try settlingReply(reminderAnswers(herWords, token, source.origin))) return
     if (try settlingReply(openingOffers.answer(herWords, token, source.origin, authority))) return
     const notes = try contextNotes()
     const help = source.origin === "AskedForHelp" || source.origin === "FromPage" ? "\n" + source.context : ""
