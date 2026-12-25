@@ -2,7 +2,7 @@
 import { aloudLine, fileAt, isPaged, keepsReading, nothingAloud, offersToPay, readAloudPage, showsGist, type AloudEnd, type Gist, type PageReading, type ReadingAloud } from "../gen/app__files.effect.vibe"
 import { Machine as Workspaces, privateSurfaceActive, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { sentBy } from "./actors.auth.vibe"
-import { mayLeave } from "./attachments.vibe"
+import { mayLeave, withoutLongNumbers } from "./attachments.vibe"
 import { paperAsks } from "./billFacts.ts"
 import { CarePlatform } from "./carePlatform.vibe"
 import { FileLibrary, type FileSnapshot } from "./fileLibrary.vibe"
@@ -22,6 +22,7 @@ export service PaperReading {
   stop(): void!!
 }
 
+const hiddenNumber = /\*{3,}(?:[ -]?\*{3,})*/gu
 const nothingRead: PaperOnScreen = { aloud: nothingAloud, line: "", pays: false }
 const samePage = (a: OpenPage | undefined, b: OpenPage | undefined) => a?.lease === b?.lease && a?.file === b?.file && a?.page === b?.page
 
@@ -91,7 +92,7 @@ export const paperReading = Layer.effect(PaperReading, effect {
     if (outputVolume(preferences.session) <= 0) return { ending: "AloudSoundOff" }
     if (device.connectivity !== "Online") return { ending: "AloudNoInternet" }
     const safe = try pii.redactKnownSecrets(now.read.words)
-    return try Effect.orDie(Effect.try(() => withhold({ text: safe, passwords: [] })))
+    return try Effect.orDie(Effect.try(() => withoutLongNumbers(withhold({ text: safe, passwords: [] })).replace(hiddenNumber, "hidden")))
   }
 
   effect function readAloud() {

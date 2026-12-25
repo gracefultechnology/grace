@@ -621,7 +621,9 @@ paper, when the connection drops, and when she or Grace talks or a call
 comes in; the button is then Read it to me again. When it cannot be done one
 plain line says why: the page has no words, it may be about her health, the
 sound is off, there is no internet, or the voice did not answer. A page
-without words is offered to Grace instead.
+without words is offered to Grace instead. The voice is a cloud service too,
+so a number that must stay private is said as "hidden", and any other long
+number by its last four digits.
 
 ```quint
 type ReadingAloud = { file: str, page: int }
@@ -721,7 +723,8 @@ only when Grace's cloud model can read pictures; until it says it can, the
 answer is no. Private details in a picture cannot be hidden, so while one is
 attached Grace's window says that the picture itself goes to her cloud
 service. Anything that stays is not shown as attached, and Grace says in
-one plain line why.
+one plain line why. An account number on a page is left out or goes as its
+last four digits, and the dates and amounts beside it stay whole.
 
 ```quint
 type Leaving = GoesAsWords | GoesAsPicture | StaysAboutHealth | StaysPicture | StaysUnread

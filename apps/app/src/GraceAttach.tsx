@@ -37,13 +37,12 @@ export function GraceAttach() {
 }
 
 export function GraceAttachedTray() {
-  const { items, busy, line } = useAttached();
+  const { items, pictures, busy, line } = useAttached();
   const { takeBack } = useAttachmentActions();
   const shown = useMemo(() => items.map((item) => ({
     id: itemId(item), name: item.name, picture: !isPaged(item.kind),
     ...(item.pages > 1 ? { detail: `Page ${item.page} of ${item.pages}` } : {}),
   })), [items]);
-  const pictures = items.some(({ kind }) => !isPaged(kind));
-  return <GraceAttached items={shown} busy={busy} line={line || (pictures ? pictureGoesLine : undefined)} story={story}
+  return <GraceAttached items={shown} busy={busy} line={[line, pictures.length > 0 ? pictureGoesLine : ""].filter(Boolean).join(" ")} story={story}
     onRemove={(id) => { const item = items.find((one) => itemId(one) === id); if (item) takeBack(item); }} />;
 }

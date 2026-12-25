@@ -652,7 +652,7 @@ it("The test relay hears audio only after connected, in the chunks and the one m
 
 it('Read it to me says the words of the page on screen in the cloud voice, stops when she turns the page, and says why a page is not read (spec/app/files.md, "Story: Look at my photos and have my papers read to me")', async () => {
   const id = "11111111-1111-4111-8111-111111111111";
-  const pages: Record<number, string> = { 1: "Riverside Electric. Amount due $68.40. Due December 28.", 2: "How to read your meter.", 3: "", 4: "Your diagnosis is type 2 diabetes." };
+  const pages: Record<number, string> = { 1: "Riverside Electric. Account number 4400 1234 5678 Amount due $68.40. Due December 28.", 2: "How to read your meter.", 3: "", 4: "Your diagnosis is type 2 diabetes." };
   const unused = () => Promise.reject(new Error("unused"));
   let opened = 0;
   const { relay, runtime, send, connect } = await talking("margaret", {
@@ -682,7 +682,7 @@ it('Read it to me says the words of the page on screen in the cloud voice, stops
   expect(paper().gist).toEqual({ file: id, amounts: ["$68.40"], dates: ["December 28"] });
   // spec/app/files.md, "Read it to me reads the page on screen, never a paper set aside or kept for Susan only"
   await runtime.runPromise(reader.readAloud());
-  await soon(() => relay.phrases.join(" ")).toBe(pages[1]);
+  await soon(() => relay.phrases.join(" ")).toBe(pages[1].replace("4400 1234 5678", "hidden"));
   await soon(() => paper().aloud.page).toBe(0);
   expect(paper().line).toBe("");
   // spec/app/files.md, "Reading aloud ends with the page, and says plainly when it cannot be done"

@@ -17,8 +17,9 @@ const saved = (n: number, name: string, kind: "photo" | "pdf", pages: number) =>
 const bill = saved(1, "Riverside Electric.pdf", "pdf", 2);
 const letter = saved(2, "Clinic letter.pdf", "pdf", 1);
 const roses = saved(3, "Roses.jpg", "photo", 0);
+const scan = saved(9, "Scanned paper.pdf", "pdf", 1);
 const words: Record<string, string> = {
-  [`${bill.id}:1`]: "Riverside Electric. Account number 4400 1234 5678 9012. Amount due $68.40 by December 28.",
+  [`${bill.id}:1`]: "Riverside Electric. Account number 4400 1234 5678 9012 Policy AB-33019977 Statement December 1, 2026. Amount due $68.40 by December 28. Questions? 1-800-555-0142",
   [`${bill.id}:2`]: "How to read your meter.",
   [`${letter.id}:1`]: "Your diagnosis is type 2 diabetes. Start metformin 500 mg twice daily.",
 };
@@ -26,7 +27,7 @@ const at = ({ id, name, kind, pages }: typeof bill): SavedFile => ({ ...emptyFil
 const soon = <T>(read: () => T) => expect.poll(read, { timeout: 20_000, interval: 10 });
 
 async function tablet(readsPictures?: boolean) {
-  let kept = [bill, letter, roses];
+  let kept = [bill, letter, roses, scan];
   let opened = 0;
   const copies: string[] = [];
   const unused = () => Promise.reject(new Error("unused"));
@@ -99,9 +100,9 @@ it('Only the page she attached goes with her question, as words without her acco
   expect(await grace.give(bill, 1)).toBe(true);
   expect(grace.tray().items.map(({ name, page }) => [name, page])).toEqual([["Riverside Electric.pdf", 1]]);
   const asked = await grace.ask("What do I owe?");
-  expect(asked).toContain("Amount due $68.40");
+  expect(asked).toContain("Policy …9977 Statement December 1, 2026. Amount due $68.40 by December 28. Questions? 1-800-555-0142");
   expect(asked).not.toContain("read your meter");
-  expect(asked).not.toMatch(/4400|1234|5678/u);
+  expect(asked).not.toMatch(/4400|1234|5678|3301/u);
   expect(asked).not.toContain('"images"');
   expect(await grace.ask("And when?")).toContain("Amount due $68.40");
   await grace.takeBack(bill, 1);
@@ -130,6 +131,10 @@ it('A Grace who can see pictures is sent only the smaller copy, and a file delet
   await soon(() => grace.mayShowPictures()).toBe(true);
   expect(await grace.give(roses, 0)).toBe(true);
   expect(await grace.give(bill, 1)).toBe(true);
+  expect(await grace.give(scan, 1)).toBe(true);
+  expect(grace.tray().pictures.map(({ name }) => name)).toEqual(["Roses.jpg", "Scanned paper.pdf"]);
+  await grace.takeBack(scan, 1);
+  expect(grace.tray().pictures.map(({ name }) => name)).toEqual(["Roses.jpg"]);
   await grace.ask("What flowers are these?");
   expect(grace.bodies.at(-1)).toMatchObject({ images: [{ data: "/9j/3Q==", mimeType: "image/jpeg", name: "picture-1.jpg" }] });
   expect(grace.copies).toEqual([roses.id]);
