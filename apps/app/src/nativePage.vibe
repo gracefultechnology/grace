@@ -279,7 +279,10 @@ function surfaceEvents(plugin: SurfacePlugin, device: LockTaskDevice | undefined
         })
       })),
       plugin.addListener("identityProviderRequested", hear(queue, IdentityProviderRequested, (e) =>
-        PageEvent.Asked({ id: e.id, key: e.requestId, ask: { tag: "BlockedSignIn", provider: providers[e.provider] }, topFrame: true, said: "" }))),
+        PageEvent.Asked({
+          id: e.id, key: e.requestId, topFrame: true, said: "",
+          ask: e.browserAvailable && e.openUrl !== null ? { tag: "BlockedSignIn", provider: providers[e.provider] } : { tag: "OtherApp", handoff: "RefusedLink", fallback: "" }
+        }))),
       plugin.addListener("fullscreenChanged", hear(queue, FullscreenChanged, (e) => PageEvent.Fullscreen({ id: e.id, fullscreen: e.active })))
     ]))),
     (handles) => promise(() => Promise.all(handles.map((h) => h.remove())))
@@ -352,10 +355,7 @@ function devicePage(plugin: SurfacePlugin, device: LockTaskDevice | undefined) {
     forward: (id) => call((p) => p.goForward(own(id))),
     reload: (id) => call((p) => p.reloadSurface(own(id))),
     stop: (id) => call((p) => p.stopLoading(own(id))),
-    zoom: (id, percent) => call((p) => {
-      const fn = Reflect.get(p, "setTextZoom") ?? Reflect.get(p, "setZoom")
-      return typeof fn === "function" ? Promise.resolve(fn.call(p, { ...own(id), zoomPercent: percent })) : Promise.resolve()
-    }),
+    zoom: (id, percent) => call((p) => p.setTextZoom({ ...own(id), percent })),
     destroy: effect (id) => {
       observablePages.delete(id)
       try callSpec(surfaceDestroyCall.instance, (p) => p.destroySurface(own(id)))

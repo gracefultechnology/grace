@@ -237,10 +237,13 @@ async function signInSite(context: BrowserCommandContext, action: SignInAction):
     await open.page.getByText("Signed in as Margaret Holloway", { exact: true }).waitFor();
   }
   if (action.kind === "continue") {
+    await open.tabletBrowser.clearCookies();
     const opened = await open.tabletBrowser.newPage();
-    await opened.goto(await open.refused.promise);
+    const website = new URL(open.page.url());
+    await opened.goto(website.href);
+    if (website.pathname === "/") await opened.getByRole("link", { name: "Continue with Practice ID", exact: true }).click();
     await opened.getByText("Continue as Margaret Holloway", { exact: true }).click();
-    const outcome = opened.getByRole("status").filter({ hasText: "in this browser." });
+    const outcome = opened.getByRole("status").filter({ hasText: "Signed in as" });
     await outcome.waitFor();
     return { status: await outcome.innerText() };
   }
