@@ -72,6 +72,7 @@ type AgentRoom = { readonly conversation?: AgentConversation; readonly lost: boo
 
 error TurnUnavailable
 error TurnRefused { status: number }
+error SecretsUnchecked
 
 type HostWorkspaceEvent = SentBy<Event, typeof workspaceAdmits, "Host">
 
@@ -398,18 +399,14 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     const piiSession = try pii.createSession()
     const redactLocal = (value: string) => piiSession === undefined ? value : piiSession.redact(value)
     const restoreLocal = (value: string) => piiSession === undefined ? value : piiSession.restore(value)
+    const known = effect (value: string) => {
+      const safe = try pii.redactKnownSecrets(value)
+      if (safe === undefined) throw new SecretsUnchecked()
+      return safe
+    }
+    const safely = effect (value: string) => redactLocal(try known(value))
     const notes = try turns.contextNotes()
     const shown = render(try look(), try Clock.currentTimeMillis, notes.last, notes.news, try managed.guidedSelection(), "WebsitesOnly")
-    const shownText = redactLocal(try pii.redactKnownSecrets(shown.text))
-    const knownSafeWords = words === undefined ? undefined : try pii.redactKnownSecrets(words)
-    const safeWords = knownSafeWords === undefined ? undefined : redactLocal(try Effect.orDie(Effect.try(() => withhold({ text: knownSafeWords, passwords: [] }))))
-    const redactedEarlier: string[] = []
-    for (const item of earlier) {
-      redactedEarlier.push(redactLocal(try pii.redactKnownSecrets(item)))
-    }
-    const safePage = page === undefined ? undefined : redactLocal(try pii.redactKnownSecrets(page))
-    const safeHelp = help === undefined ? undefined : redactLocal(try pii.redactKnownSecrets(help))
-    const prompt = safeWords !== undefined ? `${personSays} ${JSON.stringify([...redactedEarlier, safeWords].join("\n"))}` : safePage !== undefined ? `${safePage}\n${hostStarted}` : `${safeHelp}\n${helpAsked}`
     const asks = words === undefined ? messages.length : fromPerson(source.origin) ? messages.length - Math.max(1, transcript.pieces) : before + 1
     // spec/app/conversation.md, "Each turn sends a bounded window of the transcript"
     effect function earlierExchange(from: number) {
@@ -418,11 +415,22 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
       const lines: string[] = []
       for (const [at, { role, content }] of recent.entries()) {
         if (first + at < from || first + at >= asks) continue
-        lines.push(`${role === "user" ? "The person said" : "You said"}: ${JSON.stringify(redactLocal(try pii.redactKnownSecrets(content)))}`)
+        lines.push(`${role === "user" ? "The person said" : "You said"}: ${JSON.stringify(try safely(content))}`)
       }
       return lines
     }
+    // spec/app/localPii.md, "A turn that could not be checked for her saved passwords is not sent"
     effect {
+      const shownText = try safely(shown.text)
+      const knownSafeWords = words === undefined ? undefined : try known(words)
+      const safeWords = knownSafeWords === undefined ? undefined : redactLocal(try Effect.orDie(Effect.try(() => withhold({ text: knownSafeWords, passwords: [] }))))
+      const redactedEarlier: string[] = []
+      for (const item of earlier) {
+        redactedEarlier.push(try safely(item))
+      }
+      const safePage = page === undefined ? undefined : try safely(page)
+      const safeHelp = help === undefined ? undefined : try safely(help)
+      const prompt = safeWords !== undefined ? `${personSays} ${JSON.stringify([...redactedEarlier, safeWords].join("\n"))}` : safePage !== undefined ? `${safePage}\n${hostStarted}` : `${safeHelp}\n${helpAsked}`
       const showReply = try replyShower(turns, token, restoreLocal)
       const ask = effect () => {
         const held = try Ref.get(room)

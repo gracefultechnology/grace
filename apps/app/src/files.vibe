@@ -8,7 +8,7 @@ import {
 } from "../gen/app__files.effect.vibe"
 import { invokeNativeCall, nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
 import { recordFilesReceipt } from "./receipts.vibe"
-import { Machine as Setup, type GraceAccount } from "../gen/app__setup.effect.vibe"
+import { graceAccountStatusCall, Machine as Setup, type GraceAccount } from "../gen/app__setup.effect.vibe"
 import { type AccountBridge } from "./accountPlugin.ts"
 import { activeAccountPlugin, webView } from "./surfacePlugin.ts"
 import type { Attached } from "./connector.vibe"
@@ -50,6 +50,13 @@ export function savedFile(entry: FileEntry, owner: string, session: string): Sav
 
 export function filesAccount(account: GraceAccount | undefined) {
   return account?.tag === "GraceSignedIn" ? "web/" + account.accountId : account?.tag === "GraceDeviceSignedIn" ? "device" : undefined
+}
+export effect function signedInOwner(signedIn: GraceAccount, account: AccountBridge | undefined) {
+  const owner = filesAccount(signedIn)
+  if (owner !== "device") return owner
+  if (!account) return undefined
+  const current = runNativeCall(graceAccountStatusCall.instance, nativePlatformFor(graceAccountStatusCall.instance), () => tryPromise(() => account.status())) catch () => undefined
+  return current?.kind === "signedIn" && current.voiceDisclosureScope !== "" ? "device/" + current.voiceDisclosureScope : undefined
 }
 export const accountRefreshes = (account: AccountBridge | undefined) => account
   ? Stream.callback<void>((queue) => acquireRelease(

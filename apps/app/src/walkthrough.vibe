@@ -103,7 +103,8 @@ import {
   type PriorReport,
 } from "../gen/app__commitment.effect.vibe"
 import type { AudioOwner } from "../gen/app__conversation.effect.vibe"
-import { detailAt } from "../gen/app__savedDetails.effect.vibe"
+import type { FactKind } from "../gen/app__memory.effect.vibe"
+import { detailAt, detailOfKind } from "../gen/app__savedDetails.effect.vibe"
 import { commitmentJournal, sameSubject, savedSubject, type CommitmentJournal } from "./commitmentJournal.vibe"
 import { dispatchAgentAction } from "./kinds/agentAction.vibe"
 import { NativePage, walkthroughPageState } from "./nativePage.vibe"
@@ -151,6 +152,7 @@ export type StepWalkthroughRequest = {
   readonly operation: WalkthroughStepOperation
   readonly target: string
   readonly value?: string
+  readonly saved?: FactKind
   readonly option?: string
   readonly direction?: "up" | "down"
   readonly tapped?: boolean
@@ -1285,16 +1287,16 @@ effect function prepareAndDispatchStep(input: {
   if (opKind === "FillOrdinary" && Option.isSome(input.deps.details) && safeValue !== "") {
     const detailsSvc = input.deps.details.value
     const stored = try detailsSvc.storedFacts()
-    const matchedFact = stored.find((fact) => fact.value === safeValue)
+    const matchedFact = stored.find((fact) => fact.value === safeValue && fact.kind === (input.request.saved ?? fact.kind))
     if (matchedFact !== undefined) {
       const task = dispatched.state.assistant.taskId
-      const destination = dispatched.state.execution.origin
+      const { origin: destination, originVerified, owner } = dispatched.state.execution
       const queued = try detailsSvc.queueFill(matchedFact.factKey, {
         task,
         destination,
         version: matchedFact.revision,
         requestedKind: matchedFact.kind,
-        verified: true,
+        verified: originVerified && owner === (try currentOwner(input.deps)),
         relevant: true,
       })
       const effects = queued ? (try detailsSvc.dispatchFill(matchedFact.factKey, { task, destination, version: matchedFact.revision })) : undefined
@@ -1304,6 +1306,9 @@ effect function prepareAndDispatchStep(input: {
         try recordTrace(input.deps, { ...input.baseTrace, gateVerdict: "handoff-person", readbackVerified: false, reason: "Saved detail changed before filling the website form.", latencyMs: Math.max(0, (try Clock.currentTimeMillis) - input.startedAt) })
         return { kind: "Blocked", outcome: { kind: "NeedsPerson", target: input.resolvedId, reason: "That saved detail changed or was forgotten before filling the form." } }
       }
+    } else if (input.request.saved !== undefined) {
+      try recordTrace(input.deps, { ...input.baseTrace, gateVerdict: "handoff-person", readbackVerified: false, reason: "Saved detail changed before filling the website form.", latencyMs: Math.max(0, (try Clock.currentTimeMillis) - input.startedAt) })
+      return { kind: "Blocked", outcome: { kind: "NeedsPerson", target: input.resolvedId, reason: "That saved detail changed or was forgotten before filling the form." } }
     } else if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/u.test(safeValue)) {
       const currentDetails = try detailsSvc.get()
       const existing = detailAt(currentDetails, "contact-email")
@@ -1433,9 +1438,18 @@ function withChosenOption(request: StepWalkthroughRequest, element: ObservedElem
   return { request: match?.kind === "matched" ? { ...request, option: match.label } : request }
 }
 
-effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughRequest): WalkthroughStepOutcome!! {
+// spec/app/savedDetails.md, "Grace is told which kinds of detail are saved, not what they say"
+effect function withSavedDetail(deps: WalkthroughDeps, asked: StepWalkthroughRequest, browser: Workspace["browser"]): StepWalkthroughRequest!! {
+  if (asked.saved === undefined || asked.operation !== "fill") return asked
+  const { value: _, ...rest } = asked
+  const held = Option.isSome(deps.details) ? detailOfKind(try deps.details.value.get(), asked.saved, URL.parse(tabUrl(activeTab(browser)))?.origin ?? "").value : ""
+  return held === "" ? rest : { ...rest, value: held }
+}
+
+effect function executeStep(deps: WalkthroughDeps, asked: StepWalkthroughRequest): WalkthroughStepOutcome!! {
   const startedAt = try Clock.currentTimeMillis
   let w0 = try ensureCompactAndReady(deps)
+  const request = try withSavedDetail(deps, asked, w0.browser)
   if (privateSurfaceActive(w0) || w0.device.surface !== "Browser" || !mayReadBrowser(w0)) {
     return { kind: "Refused", reason: "Browser observation is not active." }
   }
@@ -1521,6 +1535,9 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
       raw.result.elements.find((item) => item.scroll !== undefined)
     : undefined
   const element = scrollFallback ?? raw.result.elements.find((item) => item.id === resolvedId)
+  if (request.saved !== undefined && request.value === undefined) {
+    return try refuseStep(deps, baseTrace, startedAt, "There is not exactly one saved detail of that kind for this website. Ask the person for it, or let them type it.")
+  }
   const mismatch = incompatibleOperationReason(request.operation, element, resolvedId, request.value, request.option, { currentUrl: current.url, priorSteps: history })
   if (mismatch !== undefined) {
     return try refuseStep(deps, baseTrace, startedAt, mismatch)

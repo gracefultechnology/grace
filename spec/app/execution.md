@@ -370,8 +370,8 @@ also when she asked Grace to do it. Every page there is hers to open too: Grace
 goes to no other page of that website by its address, and does not go back, go
 forward or reload there. A button of Grace's own that says so, such as "Go back",
 is the person's tap. Grace may still open a new tab, and offers another website
-as she does anywhere. A saved login she picks herself still fills
-the sign-in boxes, as it does everywhere. TaskRabbit's policy bars only some
+as she does anywhere. She types or pastes a saved login into the
+sign-in boxes herself, as she does everywhere. TaskRabbit's policy bars only some
 automatic uses, and it is on the list to be careful. Grace's list keeps the terms
 it relied on and the day they were read. Every other website keeps the rules above.
 

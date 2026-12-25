@@ -146,9 +146,10 @@ pure def closeBrowser(b: Browser): Browser = {
 ## Story: Sign in on the website I am on
 
 > On a website, I sign in on the page I am on, as Grace shows me: "Tap the
-> password box, then type your password." Android offers my saved login in
-> that box. Grace reads nothing of the page while I type a password or a
-> code, and once I'm signed in she carries on with me on the same tab.
+> password box, then type your password." If I saved the login, I show or
+> copy it in Passwords, then type or paste it in that box. Grace reads nothing
+> of the page while I type a password or a code, and once I'm signed in she
+> carries on with me on the same tab.
 
 ### The browser knows when a password or code box has focus, and each change of focus changes the page
 

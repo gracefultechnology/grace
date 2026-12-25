@@ -186,8 +186,9 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const videoEnabled = videoCallingFlag(platform.care?.videoCallingEnabled)
   const remoteEnabled = remoteControlFlag(platform.care?.remoteControlEnabled ?? platform.care?.call?.remoteControlEnabled, videoEnabled)
   const workspaceAndRequests = Layer.provide(websiteTask, Layer.merge(preferenceWorkspace(records, videoEnabled, remoteEnabled), websiteRequests()))
-  const machines = Layer.provideMerge(library, Layer.mergeAll(storage, workspaceAndRequests, pageLayers(), nativePage(plugin, platform.display ?? preferenceDevice), kept, setup(), localPiiMachine(), updatesMachine(), passwordViews(), mailChoices(), Layer.provide(savedDetails, tabletStorage)))
-  const withShortcuts = Layer.provideMerge(Layer.merge(Layer.provide(homeShortcuts, tabletStorage), officialApps(platform.display ?? preferenceDevice)), machines)
+  const machines = Layer.provideMerge(library, Layer.mergeAll(storage, workspaceAndRequests, pageLayers(), nativePage(plugin, platform.display ?? preferenceDevice), kept, setup(), localPiiMachine(), updatesMachine(), passwordViews(), mailChoices()))
+  const remembered = Layer.provideMerge(Layer.provide(savedDetails(platform.account ?? activeAccountPlugin()), tabletStorage), machines)
+  const withShortcuts = Layer.provideMerge(Layer.merge(Layer.provide(homeShortcuts, tabletStorage), officialApps(platform.display ?? preferenceDevice)), remembered)
   const onboarded = Layer.provideMerge(Layer.mergeAll(Layer.provide(setupOnboarding, tabletStorage), handoffs), withShortcuts)
   const recoverable = Layer.provideMerge(guidedRecovery(platform.native, host.guidedTasks ?? (platform.native ? guidedTaskRecords : undefined)), onboarded)
   const activeReminders = platform.native ? platform.reminders ?? reminderPlugin : undefined

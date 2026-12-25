@@ -669,12 +669,13 @@ function RememberedSettingsPage({ preferences, preview }: { preferences: Display
               <div>
                 <div className="text-body-lg font-bold text-foreground">{factKeyLabel(fact.factKey, fact.kind)}</div>
                 <div className="text-body text-muted-foreground">{fact.proposal}</div>
+                {fact.status === "Stored" ? <div className="text-body text-muted-foreground">{`Saved now: ${fact.value}`}</div> : null}
               </div>
               <div className="flex gap-2.5">
-                <Button variant="tinted" size="pill" onClick={() => void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.remember(fact.factKey, fact.revision)))}>
+                <Button data-story='spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"' data-quint="rememberDetail" variant="tinted" size="pill" onClick={() => void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.remember(fact.factKey, fact.revision)))}>
                   Keep
                 </Button>
-                <Button variant="tinted" size="pill" onClick={() => void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.decline(fact.factKey, fact.revision)))}>
+                <Button data-story='spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"' data-quint="declineDetail" variant="tinted" size="pill" onClick={() => void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.decline(fact.factKey, fact.revision)))}>
                   Not now
                 </Button>
               </div>
@@ -780,7 +781,7 @@ function RememberedSettingsPage({ preferences, preview }: { preferences: Display
           onCheckedChange={(localPiiRedaction) => preview({ ...preferences, localPiiRedaction })}
         />
         <PageText tone="secondary">
-          Passwords, payment cards, and verification codes are always kept off Grace Cloud, even when this switch is off.
+          Grace removes the passwords, card numbers, and codes it recognizes before asking Grace Cloud, even when this switch is off.
         </PageText>
       </section>
 
@@ -1095,7 +1096,7 @@ export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"d
     page: names[page],
     labels: { account: setUp ? "Account" : "Set up Grace" },
     onPageChange: choose,
-    needsYou: [...(needing.account ? ["account" as const] : []), ...(needing.email ? ["email-calendar" as const] : [])],
+    needsYou: [...(needing.account ? ["account" as const] : []), ...(needing.email ? ["email-calendar" as const] : []), ...(needing.remembered ? ["remembered" as const] : [])],
     guide: guide((target) => navTargets.get(target)),
     onClose: () => { if (can({ type: "returnToApplication" })) void send({ type: "returnToApplication" }); },
     ...props,

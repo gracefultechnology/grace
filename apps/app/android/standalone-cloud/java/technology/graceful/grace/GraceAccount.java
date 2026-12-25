@@ -97,6 +97,37 @@ public final class GraceAccount extends Plugin {
   });
  }
 
+ // spec/app/setup.md, "Linking local passwords requires account verification and the person's approval"
+ @PluginMethod public void passwordLinkStatus(PluginCall call) {
+  RECOVERY.execute(() -> call.resolve(new JSObject().put("unlinked", GracePasswordsOwner.unlinked(getContext()))));
+ }
+
+ @PluginMethod public void linkPasswords(PluginCall call) {
+  RECOVERY.execute(() -> {
+   var context = getContext();
+   boolean fresh = GracePasswordsOwner.freshlySignedIn(context);
+   if (!GracePasswordsOwner.unlinked(context) || !fresh && !(recoveryAccountReady() && passwordBackup.available())) {
+    call.resolve(new JSObject().put("status", "signInNeeded"));
+    return;
+   }
+   Activity activity = getActivity();
+   if (activity == null) { call.reject("Linking passwords is unavailable"); return; }
+   activity.runOnUiThread(() -> {
+    if (fresh ? recovery.linkAfterSignIn() : recovery.linkWithApproval()) call.resolve(new JSObject().put("status", "opened"));
+    else call.reject("Linking passwords is unavailable");
+   });
+  });
+ }
+
+ void recoveryWork(Runnable work) { RECOVERY.execute(work); }
+
+ void passwordsLinked() {
+  ACCOUNT.execute(() -> {
+   try { publishStatus(account(getContext())); }
+   catch (Exception unavailable) { }
+  });
+ }
+
  @PluginMethod public void dismissPasswordRecovery(PluginCall call) {
   recovery.accountChanged();
   call.resolve();
@@ -288,11 +319,11 @@ public final class GraceAccount extends Plugin {
     var account = account(getContext());
     CloudDeviceAccount.EmailSignIn result = changeAccount(() -> {
      var verified = account.verifyEmailSignInCode(address, code);
-     if (verified == CloudDeviceAccount.EmailSignIn.SIGNED_IN) GracePasswordsOwner.confirmVerifiedAccount(getContext(), account.session());
+     if (verified == CloudDeviceAccount.EmailSignIn.SIGNED_IN) GracePasswordsOwner.confirmFreshSignIn(getContext());
      return verified;
     });
     switch (result) {
-     case SIGNED_IN -> { publishStatus(account); call.resolve(new JSObject().put("kind", "signedIn")); }
+     case SIGNED_IN -> { publishStatus(account); recovery.offerLink(); call.resolve(new JSObject().put("kind", "signedIn")); }
      case ADDITIONAL_VERIFICATION -> call.resolve(new JSObject().put("kind", "additionalVerification"));
      case REFUSED -> call.reject("Couldn't verify the sign-in code");
     }
@@ -415,12 +446,13 @@ public final class GraceAccount extends Plugin {
     String idToken = GoogleIdTokenCredential.createFrom(custom.getData()).getIdToken();
     changeAccount(() -> {
      if (!account.finishNativeGoogle(pending.attempt(), idToken, null)) throw new IllegalStateException("Google sign-in expired");
-     GracePasswordsOwner.confirmVerifiedAccount(getContext(), account.session());
+     GracePasswordsOwner.confirmFreshSignIn(getContext());
      return null;
     });
     pending.enrollment().close();
     publishStatus(account);
     published = true;
+    recovery.offerLink();
     pending.call().resolve();
    } else if (error instanceof GetCredentialCancellationException) {
     pending.enrollment().close();
@@ -513,11 +545,12 @@ public final class GraceAccount extends Plugin {
     try {
      signedIn = changeAccount(() -> {
       if (!account.exchange(data)) return false;
-      GracePasswordsOwner.confirmVerifiedAccount(getContext(), account.session());
+      GracePasswordsOwner.confirmFreshSignIn(getContext());
       return true;
      });
     } finally {
      if (signedIn || upgradeReturn) publishStatus(account);
+     if (signedIn) recovery.offerLink();
     }
    } catch (Exception unavailable) { }
    finally { if (upgradeReturn) retryRevocation(); }

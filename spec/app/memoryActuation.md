@@ -184,8 +184,9 @@ pure def lawClearAllRevokesSavedCommand(w: WS::Workspace, pendingEffect: WS::Wor
 ### A form field is filled from her own answer or from a current saved detail
 
 Each fill of a form or sign-up names one of two sources. Her answer in this
-task needs the Workspace check of the current command alone. A saved detail
-also needs the saved-value check against the detail her saved details hold
+task needs the Workspace check of the current command alone. For a saved
+detail Grace [names its kind](./savedDetails.md) and the tablet supplies the
+value; it also needs the saved-value check against the detail her saved details hold
 now. The host that resolves the value names its source: her answer only for
 what she said in this task, never a value read from a website or an old
 conversation. That naming is the host's duty; this check cannot see it.

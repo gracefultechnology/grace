@@ -1,5 +1,6 @@
 package technology.graceful.grace;
 
+import ai.eliza.plugins.passwords.PasswordVaultAccess;
 import ai.eliza.plugins.securestore.nativeonly.JsonCredentialSlots;
 import android.content.Context;
 import android.content.ContextWrapper;
@@ -111,6 +112,10 @@ public final class GracePasswordCustodyInstrumentedTest {
   owners.write("password-owner", identity.put("issuer", "https://other.example").toString());
   completeVerifiedSignIn(context);
   assertFalse(GracePasswordsOwner.admitted(context));
+  // spec/app/setup.md, "Linking local passwords requires account verification and the person's approval"
+  assertFalse(GracePasswordsOwner.unlinked(context));
+  assertThrows(IllegalStateException.class, () -> GracePasswordsOwner.linkFreshSignIn(context));
+  assertFalse(GracePasswordsOwner.admitted(context));
   owners.write("password-owner", identity.put("issuer", BuildConfig.CLOUD_API_ORIGIN).toString());
   sessions.write("credential", credential.put("organizationId", UUID.randomUUID().toString()).toString());
   completeVerifiedSignIn(context);
@@ -171,6 +176,59 @@ public final class GracePasswordCustodyInstrumentedTest {
   assertFalse(stopping.isDone());
   revocation.get().countDown();
   stopping.get(10, TimeUnit.SECONDS);
+ }
+
+ // spec/app/setup.md, "Linking local passwords requires account verification and the person's approval"
+ @Test public void onlyASignInSheJustFinishedLinksPasswordsSavedBeforeIt() throws Exception {
+  Context context = new ContextWrapper(target) {
+   @Override public File getNoBackupFilesDir() { return files.getRoot(); }
+   @Override public Context getApplicationContext() { return this; }
+  };
+  var vault = new File(PasswordVaultAccess.get(target).config.directory, "device-unlocked-v1/vault.enc");
+  boolean held = PasswordVaultAccess.get(target).exists();
+  if (!held) assertTrue(vault.getParentFile().isDirectory() && vault.createNewFile());
+  try {
+   new JsonCredentialSlots(new File(files.getRoot(), "eliza-cloud-device-account"), "eliza-cloud-device-account.v1", slot -> slot != null ? 1024 : 0)
+    .write("credential", new JSONObject().put("accountId", UUID.randomUUID().toString()).put("organizationId", UUID.randomUUID().toString())
+     .put("expiresAt", System.currentTimeMillis() + TimeUnit.HOURS.toMillis(1)).put("token", freshToken()).toString());
+
+   completeVerifiedSignIn(context);
+   assertTrue(GracePasswordsOwner.unlinked(context));
+   assertFalse(GracePasswordsOwner.freshlySignedIn(context));
+   assertThrows(IllegalStateException.class, () -> GracePasswordsOwner.linkFreshSignIn(context));
+
+   GracePasswordsOwner.confirmFreshSignIn(context);
+   assertTrue(GracePasswordsOwner.freshlySignedIn(context));
+
+   completeVerifiedSignIn(context);
+   assertFalse(GracePasswordsOwner.freshlySignedIn(context));
+   assertThrows(IllegalStateException.class, () -> GracePasswordsOwner.linkFreshSignIn(context));
+
+   GracePasswordsOwner.confirmFreshSignIn(context);
+   GracePasswordsOwner.linkFreshSignIn(context);
+   assertTrue(GracePasswordsOwner.admitted(context));
+   assertFalse(GracePasswordsOwner.freshlySignedIn(context));
+  } finally {
+   if (!held) assertTrue(vault.delete());
+  }
+ }
+
+ // spec/app/localPii.md, "A turn that could not be checked for her saved passwords is not sent"
+ @Test public void aPassingFailureHoldsTheTurnAndALastingOneDoesNot() throws Exception {
+  Context context = new ContextWrapper(target) {
+   @Override public File getNoBackupFilesDir() { return files.getRoot(); }
+   @Override public Context getApplicationContext() { return this; }
+  };
+  assertEquals(PasswordVaultAccess.get(target).exists() ? "unavailable" : "checked", GraceKnownSecretRedactor.redact(context, "my card").outcome);
+  assertTrue(new File(files.getRoot(), "payment-cards").mkdirs());
+  assertTrue(new File(files.getRoot(), "payment-cards/record").createNewFile());
+  assertEquals("unavailable", GraceKnownSecretRedactor.redact(context, "my card").outcome);
+  try (var signingIn = GracePasswordsOwner.beginEnrollment(context)) {
+   assertEquals("unavailable", GraceKnownSecretRedactor.redact(context, "my card").outcome);
+  }
+  new JsonCredentialSlots(new File(files.getRoot(), "standalone-password-account"), "technology.graceful.grace.password.standalone-owner.v1",
+   slot -> slot != null ? 1024 : 0).write("password-owner", new JSONObject().put("accountId", "a").put("organizationId", "b").toString());
+  assertEquals("closed", GraceKnownSecretRedactor.redact(context, "my card").outcome);
  }
 
  private static JSObject call(Consumer<PluginCall> method, JSObject input) throws Exception {

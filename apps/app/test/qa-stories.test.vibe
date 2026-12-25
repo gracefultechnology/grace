@@ -56,7 +56,7 @@ import { NativePage, PageEvent, PageFailed } from "../src/nativePage.vibe"
 import { PageId, type LinkObservation } from "../src/nativePage.schema.ts"
 import { NoticeHost } from "../src/notices.vibe"
 import { Library } from "../src/files.vibe"
-import { looker, screen } from "../src/context.vibe"
+import { looker, render, screen } from "../src/context.vibe"
 import { ReplyControls } from "../src/replyControls.vibe"
 import { PageHost, pageHost } from "../src/page.vibe"
 import { reportCorrelatedLoad } from "./correlatedLoad.vibe"
@@ -203,7 +203,7 @@ const payFrom = stubField("e-from", "Pay from", { tag: "select", type: null, opt
 ] })
 const paymentForm = [stubField("e-amount", "Payment amount"), stubField("e-date", "Payment date", { type: "date" }), stubField("e-name", "Full name"), payFrom]
 
-function billWebsite(url: string, page: { text: string; elements: readonly StubElement[] }, typed: string[]) {
+function typingPage(url: string, page: { text: string; elements: readonly StubElement[] }, typed: string[]) {
   let revision = 1
   const seen = (): LinkObservation => ({
     documentId: "doc-1", frameScope: "main",
@@ -221,7 +221,11 @@ function billWebsite(url: string, page: { text: string; elements: readonly StubE
     }),
     pointAt: () => Effect.succeed(true),
   })
-  return Layer.fresh(Layer.provideMerge(walkthrough, Layer.mergeAll(Workspace.machine(), Layer.succeed(NativePage, stub), KeyValueStore.layerMemory)))
+  return Layer.succeed(NativePage, stub)
+}
+
+function billWebsite(url: string, page: { text: string; elements: readonly StubElement[] }, typed: string[]) {
+  return Layer.fresh(Layer.provideMerge(walkthrough, Layer.mergeAll(Workspace.machine(), typingPage(url, page, typed), KeyValueStore.layerMemory)))
 }
 
 const placeOrder = stubField("e-pay", "Place order", { tag: "button", type: "submit", role: "button", consequence: "commit", actionTier: "commit" })
@@ -375,6 +379,9 @@ effect function beginPreparedWalkthrough(
     try guide.choosePrepTerms(review.terms)
   }
 }
+
+const rememberedDetails = (account?: AccountBridge, storage = KeyValueStore.layerMemory) =>
+  Layer.provideMerge(Layer.provideMerge(savedDetails(account), storage), Setup.machine())
 
 effect function queueAdaNameFill(svc: SavedDetailsService.Shape) {
   try svc.saveName("Ada")
@@ -1313,7 +1320,7 @@ describe("Grace story-driven QA coverage", () => {
 
   // spec/app/memory.md, "Story: Choose what Grace remembers and correct or forget it"
   it.effect("SavedDetailsService proposes, remembers, corrects, and forgets personal facts", () => effect {
-    provide Layer.provide(savedDetails, KeyValueStore.layerMemory) {
+    provide rememberedDetails() {
       const svc = try SavedDetailsService
       const proposed = try svc.propose({ factKey: SavedDetailsModel.nameKey, kind: "Name", scope: "", value: "Margaret", source: "FreshUserChoice", version: 0 })
       const remembered = try svc.remember(SavedDetailsModel.nameKey, 1)
@@ -1337,7 +1344,7 @@ describe("Grace story-driven QA coverage", () => {
 
   // spec/app/memory.md, "Story: Reuse only a relevant current approved fact"
   it.effect("SavedDetailsService approves reuse only for stored facts matching scope and destination", () => effect {
-    provide Layer.provide(savedDetails, KeyValueStore.layerMemory) {
+    provide rememberedDetails() {
       const svc = try SavedDetailsService
       const { rev, queued } = try queueAdaNameFill(svc)
       const dispatched = try svc.dispatchFill(SavedDetailsModel.nameKey, { version: rev, task: "task-1", destination: "https://clinic.example" })
@@ -1351,7 +1358,7 @@ describe("Grace story-driven QA coverage", () => {
 
   // spec/app/memoryActuation.md, "Story: Forget or correct a detail before a queued fill reaches the website"
   it.effect("SavedDetailsService blocks a queued fill after the detail is corrected or forgotten", () => effect {
-    provide Layer.provide(savedDetails, KeyValueStore.layerMemory) {
+    provide rememberedDetails() {
       const svc = try SavedDetailsService
       const { rev, queued } = try queueAdaNameFill(svc)
       try svc.saveName("Margaret")
@@ -1365,7 +1372,7 @@ describe("Grace story-driven QA coverage", () => {
 
   // spec/app/memoryActuation.md, "Story: Fill a booking or sign-up form for me"
   it.effect("SavedDetailsService permits a fresh fill receipt matching the current stored revision", () => effect {
-    provide Layer.provide(savedDetails, KeyValueStore.layerMemory) {
+    provide rememberedDetails() {
       const svc = try SavedDetailsService
       try svc.saveName("Ada")
       const facts = try svc.storedFacts()
@@ -1909,7 +1916,7 @@ describe("Grace story-driven QA coverage", () => {
 
   // spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
   it.effect("SavedDetailsService clears all saved details and updates greetingName", () => effect {
-    provide Layer.provide(savedDetails, KeyValueStore.layerMemory) {
+    provide rememberedDetails() {
       const svc = try SavedDetailsService
       try svc.saveName("Margaret")
       const before = try svc.get()
@@ -1923,11 +1930,144 @@ describe("Grace story-driven QA coverage", () => {
     }
   })
 
+  // spec/app/savedDetails.md, "Grace is told which kinds of detail are saved, not what they say"
+  it.live("Grace is told only that her name is saved, and a form takes it when Grace names the kind for the account that saved it", () => effect {
+    const url = "https://clinic.example/book"
+    for (const sameAccount of [true, false]) {
+      const typed: string[] = []
+      provide application(undefined) {
+        const svc = try SavedDetailsService
+        const setup = try Setup.Machine
+        try svc.saveName("Margaret")
+        try loadSite(try openGraceOnInternet(), url)
+        provide Layer.provide(Layer.fresh(walkthrough), Layer.merge(typingPage(url, { text: "Book a visit", elements: [stubField("e-name", "Full name")] }, typed), KeyValueStore.layerMemory)) {
+          const guide = try Walkthrough
+          const look = try looker()
+          const owner = walkthroughOwner((try setup.get()).graceAccount)
+          try guide.begin({ kind: "WebWalkthrough", goal: "Book a visit", owner: sameAccount ? owner : "another-account" })
+          const { text } = render(try look(), 0, { notDone: [], unread: [] }, [], { kind: "legacy" })
+          const unsaved = try guide.step({ operation: "fill", target: "e-name", saved: "Address" })
+          const filled = try guide.step({ operation: "fill", target: "e-name", saved: "Name" })
+          try Effect.try(() => {
+            assert.include(text, "Saved details on this tablet, told to you by kind only: Name.")
+            assert.notInclude(text, "Margaret")
+            assert.equal(unsaved.kind, "Refused")
+            assert.equal(filled.kind, sameAccount ? "Applied" : "Refused")
+            assert.deepStrictEqual(typed, sameAccount ? ["e-name=Margaret"] : [])
+          })
+        }
+      }
+    }
+  })
+
+  // spec/app/savedDetails.md, "Her saved details belong to her account and close with it"; spec/app/savedDetails.md, "A detail saved while nobody was signed in joins her account only on her yes"
+  it.live("her details close with her account, and one saved while signed out is only asked about until she taps Keep", () => effect {
+    let scope = "a".repeat(64)
+    const broken = new Set<string>()
+    const storage = Layer.provide(Layer.effect(KeyValueStore.KeyValueStore, effect {
+      const kept = try KeyValueStore.KeyValueStore
+      return { ...kept, get: (key: string) => Effect.suspend(() => broken.has(key) ? Effect.fail(new KeyValueStore.KeyValueStoreError({ method: "get", key, message: "unread" })) : kept.get(key)) }
+    }), KeyValueStore.layerMemory)
+    const bridge: AccountBridge = { ...signedOutTablet, status: () => Promise.resolve({ kind: "signedIn", voiceDisclosureScope: scope }) }
+    const link = { tag: "GoogleLinkUnknown" } as const
+    provide rememberedDetails(bridge, storage) {
+      const svc = try SavedDetailsService
+      const setup = try Setup.Machine
+      const kv = try KeyValueStore.KeyValueStore
+      const waitingKey = "grace:saved-details:v1"
+      const keyOf = (whose: string) => `${waitingKey}:device/${whose}`
+      const opensFor = (whose: string) => Effect.repeat(kv.get("grace:saved-details:owner:v1"), { until: (held) => held === whose, schedule: Schedule.spaced("5 millis") })
+      const signIn = effect (who: string) => {
+        scope = who.repeat(64)
+        try setup.send({ type: "reportGraceAccount", report: Setup.signedInTablet, link })
+        try opensFor(`device/${scope}`)
+      }
+      const signOut = effect (report: Setup.GraceAccount) => {
+        try setup.send({ type: "reportGraceAccount", report, link })
+        try opensFor("")
+      }
+      const signedOut = { tag: "GraceDeviceSignedOut", emailCode: true } as const
+      const name = Effect.map(svc.get(), (details) => SavedDetailsModel.detailAt(details, SavedDetailsModel.nameKey))
+      const fills = effect () => {
+        const { revision } = try name
+        return try svc.queueFill(SavedDetailsModel.nameKey, {
+          version: revision, task: "task-1", destination: "https://clinic.example", requestedKind: "Name", verified: true, relevant: true,
+        })
+      }
+
+      try svc.saveName("Ada")
+      try signIn("a")
+      const asked = try name
+      const told = SavedDetailsModel.kindsToldTo(try svc.get(), "")
+      const greeted = try svc.greetingName()
+      const filled = try fills()
+      const kept = try svc.remember(SavedDetailsModel.nameKey, asked.revision)
+      const joined = try svc.greetingName()
+      const leftOver = try kv.get(waitingKey)
+
+      try signOut({ tag: "GraceDeviceSignInNeedsCleanup" })
+      const closed = try svc.get()
+      try signIn("b")
+      const another = try svc.get()
+      try signOut(signedOut)
+
+      try svc.saveName("Peggy")
+      try signIn("a")
+      const beside = try name
+      const besideFill = try fills()
+      const declined = try svc.decline(SavedDetailsModel.nameKey, beside.revision)
+      const stays = try svc.greetingName()
+      try signOut(signedOut)
+      const stillWaits = try svc.greetingName()
+
+      broken.add(keyOf("a".repeat(64)))
+      try signIn("a")
+      const unread = try svc.get()
+      const refused = try svc.saveName("Rose")
+      broken.clear()
+      const accepted = try svc.saveName("Margaret")
+      const saved = try svc.greetingName()
+      const peggy = try kv.get(waitingKey)
+      const forgot = try svc.forgetAll()
+      const emptied = [try kv.get(waitingKey), try kv.get(keyOf("a".repeat(64)))]
+
+      try signOut(signedOut)
+      try kv.set(keyOf("c".repeat(64)), "not a list")
+      try signIn("c")
+      const damaged = try svc.saveName("Rose")
+      const untouched = try kv.get(keyOf("c".repeat(64)))
+      try Effect.try(() => {
+        assert.include(asked, { status: "Missing", value: "", proposed: true, proposal: "Ada" })
+        assert.deepEqual(told, [])
+        assert.equal(greeted, "")
+        assert.isFalse(filled)
+        assert.isTrue(kept)
+        assert.equal(joined, "Ada")
+        assert.isUndefined(leftOver)
+        assert.deepEqual([closed.facts, another.facts], [[], []])
+        assert.include(beside, { status: "Stored", value: "Ada", proposed: true, proposal: "Peggy" })
+        assert.isFalse(besideFill)
+        assert.isTrue(declined)
+        assert.equal(stays, "Ada")
+        assert.equal(stillWaits, "Peggy")
+        assert.deepEqual(unread.facts, [])
+        assert.isFalse(refused)
+        assert.isTrue(accepted)
+        assert.equal(saved, "Margaret")
+        assert.include(peggy, "Peggy")
+        assert.isTrue(forgot)
+        assert.deepEqual(emptied, [undefined, "[]"])
+        assert.isFalse(damaged)
+        assert.equal(untouched, "not a list")
+      })
+    }
+  })
+
   // spec/app/setup.md, "Story: Set up my tablet"
   it.effect("SetupOnboarding drives new-tablet onboarding through answer, skip, leave, resume, and runAgain", () => effect {
     const layer = Layer.provideMerge(
       Layer.provide(setupOnboarding, KeyValueStore.layerMemory),
-      Layer.mergeAll(Setup.machine(), Workspace.machine(), Accounts.machine(), Layer.provide(savedDetails, KeyValueStore.layerMemory)),
+      Layer.mergeAll(Workspace.machine(), Accounts.machine(), rememberedDetails()),
     )
     provide layer {
       const desk = try Workspace.Machine
@@ -1986,12 +2126,19 @@ describe("Grace story-driven QA coverage", () => {
       const otherScope = Setup.passwordAdmission(bound, { tag: "ActivePasswordAccount", scope: "scope-b", credentialId: "gen-1" })
       const signedOut = Setup.passwordAdmission(bound, { tag: "InactivePasswordAccount" })
       const sameScope = Setup.passwordAdmission(bound, { tag: "ActivePasswordAccount", scope: "scope-a", credentialId: "gen-1" })
+      const links = (yes: boolean, screenLock: boolean, presence: Setup.RecoveryPresence) =>
+        Setup.mayBindPasswords({ tag: "DevicePasswordCustody" }, "scope-a", "gen-1", true, yes, screenLock, presence)
+      const restores = (screenLock: boolean, presence: Setup.RecoveryPresence, key: boolean) => Setup.passwordRestoreAdmitted(true, screenLock, presence, key, true)
       try Effect.try(() => {
         assert.isTrue(locked)
         assert.notEqual(afterSwitch.vault.tag, "ClosedPasswords")
         assert.isFalse(otherScope)
         assert.isFalse(signedOut)
         assert.isTrue(sameScope)
+        assert.deepEqual([links(true, false, "FreshRecoverySignIn"), links(true, true, "ConfirmedRecoveryUnlock")], [true, true])
+        assert.deepEqual([links(false, false, "FreshRecoverySignIn"), links(true, true, "FreshRecoverySignIn"), links(true, false, "ForegroundVaultAccess")], [false, false, false])
+        assert.deepEqual([restores(false, "FreshRecoverySignIn", true), restores(true, "ConfirmedRecoveryUnlock", true)], [true, true])
+        assert.deepEqual([restores(true, "FreshRecoverySignIn", true), restores(false, "FreshRecoverySignIn", false), restores(false, "ForegroundVaultAccess", true)], [false, false, false])
       })
     }
   })
@@ -3251,10 +3398,25 @@ describe("Grace story-driven QA coverage", () => {
       const desk = try Workspace.Machine
       try desk.send({ type: "visit", destination: "Passwords" }, sentBy("Person"))
       const redacted = try Effect.try(() => withhold({ text: "My password is secret-pass-123", passwords: ["secret-pass-123"] }))
+      const saysOne = [
+        ["My password for Chase is ", "Buddy1943", "!"], ["my password is ", "sunshine", ""], ["My wifi password's ", "tulips", ""],
+        ["my PIN is ", "four eight two one", ""], ["my social is ", "123456789", ""], ["my social is ", "123.45.6789", ""],
+        ["my Medicare number is ", "1EG4-TE5-MK73", ""], ["my bank account is ", "000123456789", ""], ["my driver's license is ", "D1234567", ""],
+        ["my mother's maiden name is ", "Kowalski", ""], ["the three digits on the back are ", "482", ""], ["my password is ", "b u d d y", ""],
+        ["my password is ", "Buddy 1943", " for the bank"], ["my password is ", "blue horse 42", ", thanks"], ["my password is ", "Red Dog 1943", " and I forgot it"],
+        ["my mother's maiden name is ", "Van Dyke", ""], ["my password is ", "Emily", " and my cat is old"], ["my password is ", "sunshine", " please open the bank"],
+      ]
+      const masked = try Effect.try(() => saysOne.map(([lead, secret, end]) => withhold({ text: lead + secret + end, passwords: [] })))
+      const talksAboutOne = ["my password is not working", "I forgot my password", "My password for Chase is wrong", "my driver's license is expired",
+        "My bank account is overdrawn", "Call 415-555-0123 at two thirty", "The total is $1,115.10 on December 24, 2026", "Spell cat, C A T",
+        "my password is getting rejected", "my password is coming up wrong", "My password is getting old", "my password is apparently wrong", "my password is suddenly not working", "my password is almost expired", "my wedding pin is gold"]
+      const kept = try Effect.try(() => talksAboutOne.map((text) => withhold({ text, passwords: [] })))
       const onPasswords = try desk.get()
       try Effect.try(() => {
         assert.equal(onPasswords.device.surface, "Passwords")
         assert.isFalse(redacted.includes("secret-pass-123"))
+        assert.deepEqual(masked, saysOne.map(([lead, secret, end]) => lead + secret.replace(/[A-Za-z0-9]/g, "*") + end))
+        assert.deepEqual(kept, talksAboutOne)
       })
     }
   })

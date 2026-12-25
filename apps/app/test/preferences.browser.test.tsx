@@ -425,13 +425,20 @@ it('Enable or disable local PII redaction and load or unload its model', async (
     return Promise.resolve(JSON.stringify({ text: `Drafting note for ${said}`, answers: [], actions: [] }));
   });
   const knownVaultRedactor = createKnownSecretRedactor(["Sunburst!42", "884422119900"]);
+  const vaultFailures: ("unavailable" | "closed" | "rejected")[] = [];
+  let vaultChecks = 0;
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
     agent: device.agent,
     localPii: piiPort,
     privateView: {
       protect: () => Promise.resolve(),
-      redactKnownSecrets: ({ text }) => Promise.resolve(knownVaultRedactor.redact(text)),
+      redactKnownSecrets: ({ text }) => {
+        vaultChecks += 1;
+        const failure = vaultFailures.shift();
+        if (failure === "rejected") return Promise.reject(new Error("The vault did not answer"));
+        return Promise.resolve(failure === undefined ? { ...knownVaultRedactor.redact(text), outcome: "checked" } : { redacted: text, replacementCount: 0, outcome: failure });
+      },
     },
     preferences: {
       read: () => Promise.resolve({ ...stored }),
@@ -491,6 +498,28 @@ it('Enable or disable local PII redaction and load or unload its model', async (
   await click("Send");
   await expect.element(page.getByText(privateNotice)).toBeVisible();
   expect(device.requests.length).toBe(3);
+
+  // spec/app/localPii.md, "A turn that could not be checked for her saved passwords is not sent"
+  const ask = async (words: string) => {
+    await act(() => userEvent.type(page.getByRole("textbox", { name: "Message to Grace" }), words));
+    await click("Send");
+  };
+  const checksBefore = vaultChecks;
+  vaultFailures.push("unavailable", "rejected");
+  await ask("Is Sunburst!42 the right one?");
+  await expect.element(page.getByText("Grace couldn’t answer just now. Please try again.")).toBeVisible();
+  expect(vaultChecks - checksBefore).toBe(2);
+  expect(device.requests.length).toBe(3);
+  await expect.element(page.getByText("Is Sunburst!42 the right one?")).toBeVisible();
+  vaultFailures.push("unavailable");
+  await ask("Try Sunburst!42 again");
+  await expect.poll(() => device.requests.length).toBe(4);
+  expect(sentTurn(device.requests[3].body).said).toContain(`Try ${KNOWN_SECRET_PLACEHOLDER} again`);
+  expect(JSON.stringify(device.requests[3].body)).not.toContain("Sunburst!42");
+  vaultFailures.push("closed", "closed", "closed");
+  await ask("What day is it?");
+  await expect.poll(() => device.requests.length).toBe(5);
+  vaultFailures.length = 0;
 
   await click("Close Grace");
   await click("Settings");

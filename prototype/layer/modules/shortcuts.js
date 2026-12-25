@@ -508,7 +508,7 @@ function guideForSite(site) {
     const hasSaved = !!(pw && pw.lookupByHost && pw.lookupByHost(site.host));
     if (st.user && st.pass) return { target: 'ws-signin', kind: 'instruction', title: 'Tap Sign in' };
     return hasSaved
-      ? { target: 'ws-pwfill', kind: 'instruction', title: `Tap Fill ${site.title} login` }
+      ? { target: 'ws-pwsaved', kind: 'instruction', title: `Tap Saved ${site.title} login` }
       : { target: 'ws-user', kind: 'instruction', title: 'Tap here, then type' };
   }
   if (site.id === 'youtube') {
@@ -544,7 +544,7 @@ function guideForSite(site) {
 function signInGuide(site) {
   const saved = LAYER.need('passwords')?.lookupByHost(site.host);
   return saved
-    ? `Here’s ${site.title}. Tap Fill ${site.title} login, then tap Sign in yourself.`
+    ? `Here’s ${site.title}. Tap Saved ${site.title} login to show or copy it, type it here, then tap Sign in yourself.`
     : `Here’s ${site.title}. Open Passwords or enter your details, then tap Sign in yourself.`;
 }
 
@@ -618,16 +618,19 @@ function paintToolbar() {
   if (!bar) return;
   const existing = bar.querySelector('.gx-bz-ctx');
   const site = S.view === 'browser' && !S.browserClosed && X.online ? activeBrowserSite() : null;
-  if (!site) {
+  const pw = LAYER.need('passwords');
+  const chase = !site && pw && pw.chaseLoginOffered();
+  if (!site && !chase) {
     if (existing) existing.remove();
     return;
   }
-  const st = webState[site.id];
-  const pw = LAYER.need('passwords');
+  const st = site && webState[site.id];
   const savedLogin = st && st.showLogin && !st.signedIn && !(st.user && st.pass) && pw && pw.lookupByHost ? pw.lookupByHost(site.host) : null;
   let html = '';
-  if (savedLogin) {
-    html = `<button class="gx-bz-ctx gx-bz-login" data-t="ws-pwfill" data-story='spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"' data-quint="browserToolbarAction" data-ax="gx-ws-fill-login:${esc(site.id)}">${axi('key', 18, 2.2)}Fill ${esc(site.title)} login</button>`;
+  if (chase) {
+    html = `<button class="gx-bz-ctx gx-bz-login" data-t="ws-pwsaved" data-story='spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"' data-quint="browserToolbarAction" data-ax="gx-pw-from-chase">${axi('key', 18, 2.2)}Saved Chase login</button>`;
+  } else if (savedLogin) {
+    html = `<button class="gx-bz-ctx gx-bz-login" data-t="ws-pwsaved" data-story='spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"' data-quint="browserToolbarAction" data-ax="gx-shortcut-passwords">${axi('key', 18, 2.2)}Saved ${esc(site.title)} login</button>`;
   } else if (st && st.showLogin && !st.signedIn && !(st.user && st.pass)) {
     html = `<button class="gx-bz-ctx gx-bz-login" data-story='spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"' data-quint="browserToolbarAction" data-ax="gx-shortcut-passwords">Open Passwords</button>`;
   } else if (!findShortcutByHost(site.host) && shortcuts.length < MAX_SHORTCUTS && /^https:\/\//i.test(site.url)) {
@@ -869,25 +872,12 @@ LAYER.act('shortcut-restore', () => {
   restoreDefaultShortcuts();
 });
 
-LAYER.act('ws-fill-login', (siteId) => {
-  const st = webState[siteId];
-  const site = knownSiteById(siteId);
-  const pw = LAYER.need('passwords');
-  const saved = site && pw && pw.lookupByHost ? pw.lookupByHost(site.host) : null;
-  if (!st || !saved) return false;
-  st.loginError = '';
-  st.user = saved.user;
-  st.pass = '••••••••••';
-  resetPageScroll();
-  const pages = LAYER.need('browserPages');
-  if (pages) pages.reply(`[What Margaret just did on the page] Margaret tapped Fill ${site.title} login. Passwords filled her login safely; Grace cannot see it.`, `Your saved ${site.title} login is filled in. Tap Sign in yourself.`);
-});
 LAYER.act('ws-signin', (siteId) => {
   const st = webState[siteId];
   const site = knownSiteById(siteId);
   if (!st || !site) return false;
   if (!st.user.trim() || !st.pass) {
-    st.loginError = 'Choose your saved login or enter your username and password.';
+    st.loginError = 'Type your username and password.';
     return;
   }
   st.signedIn = true;
@@ -1102,7 +1092,7 @@ LAYER.canned((lower) => {
   return `Here’s ${match.title}. I’ll highlight each step for you, and you tap any final button yourself.`;
 });
 
-LAYER.rule('*', 'HOME SHORTCUTS & UNIVERSAL ASSISTIVE BROWSER: Home has quarter-tile shortcuts in clusters with a Shortcuts header and Edit button for YouTube (Videos), Spotify (Music), Instacart (Delivery), Uber (Rides), TaskRabbit (Home Services), Facebook (Social), Instagram (Social), and Wikipedia (Encyclopedia), plus any website Margaret pins via Add to Home. On EVERY website, you may highlight, scroll, and help fill non-secret fields, and offer Fill <Site> login from Passwords — but Margaret ALWAYS taps Sign in, Sign out, Place order & Pay, Request UberX, Cancel ride, Confirm booking, Cancel booking, Share now, and Post herself.');
+LAYER.rule('*', 'HOME SHORTCUTS & UNIVERSAL ASSISTIVE BROWSER: Home has quarter-tile shortcuts in clusters with a Shortcuts header and Edit button for YouTube (Videos), Spotify (Music), Instacart (Delivery), Uber (Rides), TaskRabbit (Home Services), Facebook (Social), Instagram (Social), and Wikipedia (Encyclopedia), plus any website Margaret pins via Add to Home. On EVERY website, you may highlight, scroll, and help fill non-secret fields, and point out Saved <Site> login, which opens Passwords so she can show or copy it — but Margaret ALWAYS taps Sign in, Sign out, Place order & Pay, Request UberX, Cancel ride, Confirm booking, Cancel booking, Share now, and Post herself.');
 
 LAYER.states('Home shortcuts', () => [
   {

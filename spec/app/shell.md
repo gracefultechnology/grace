@@ -363,8 +363,9 @@ the need's home and stays after its notice leaves, until the need ends. It
 sits on Settings' Email & calendar row while there is no email or an email
 account needs her to sign in again ([Notices](./notices.md) `emailNeedsYou`),
 on the Account row while [her Grace account needs her](./setup.md)
-(`accountNeedsYou`), and on the rail's Settings button for either
-(`settingsNeedsYou`).
+(`accountNeedsYou`), and on What Grace remembers while [a detail waits for her
+Keep](./savedDetails.md) (`detailsNeedHerAnswer`). The rail's Settings button
+shows it for any of the three.
 
 People who help (sidebar nav label `Helpers`, page header `People who help`) exposes Care Circle invite/revoke, Care Plan visibility, Spending limits, and the Activity / Audit log symmetrically with the Companion. Each person's independent `Can see my screen` and `Can control my screen` switches (both off by default) show only when both `videoCallingEnabled` and `remoteControlEnabled` are `true`. Account sits at the top of Settings (with `Your photo` when `videoCallingEnabled` is `true`). What Grace remembers (sidebar nav label `Memory`, page header `What Grace remembers`) exposes Saved details (`Forget this` + Undo, `Forget everything`), `Websites you've visited` + `Sign out of all websites`, and `Open Passwords`.
 

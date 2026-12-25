@@ -50,6 +50,8 @@ interface AccountPlugin extends Partial<MicrosoftPlugin> {
   passwordRecoveryStatus(): Promise<unknown>;
   showPasswordRecovery(): Promise<void>;
   dismissPasswordRecovery(): Promise<void>;
+  passwordLinkStatus(): Promise<unknown>;
+  linkPasswords(): Promise<unknown>;
   browserGuideLease(): Promise<unknown>;
   inboxArrival(input: { lease: string; cursor?: string }): Promise<unknown>;
   chooseBrowserLink(input: { lease: string; goal: string; candidates: readonly { id: string; label: string }[] }): Promise<unknown>;

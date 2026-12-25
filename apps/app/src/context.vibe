@@ -29,6 +29,8 @@ import { dayOf } from "./calendarWindow.vibe"
 import { actionKinds } from "./actionVocabulary.ts"
 import { Bills, billsTold } from "./bills.vibe"
 import type { BillList } from "../gen/app__bills.effect.vibe"
+import type { FactKind } from "../gen/app__memory.effect.vibe"
+import { kindsToldTo } from "../gen/app__savedDetails.effect.vibe"
 import { SavedDetailsService } from "./savedDetails.vibe"
 import { webView } from "./surfacePlugin.ts"
 import { billLines, payWords } from "./billFacts.ts"
@@ -56,7 +58,7 @@ export type Scene = {
   readonly pageTargets?: readonly string[]
   readonly walkthroughHistory?: readonly WalkthroughTrajectoryEntry[]
   readonly walkthroughDetails?: readonly NotedPageDetail[]
-  readonly savedDetails?: readonly { readonly kind: string; readonly value: string }[]
+  readonly savedDetails?: readonly FactKind[]
   readonly finalButtonCaregiver?: HouseholdCaregiver
   readonly noNumberShown?: boolean
   readonly feeShown?: boolean
@@ -143,7 +145,7 @@ export effect function looker() {
       ? (try walkthrough.value.notedDetails())
       : undefined
     const savedDetails = Option.isSome(savedDetailsService)
-      ? (try savedDetailsService.value.storedFacts())
+      ? kindsToldTo(try savedDetailsService.value.get(), current.device.surface === "Browser" ? URL.parse(tabUrl(activeTab(current.browser)))?.origin ?? "" : "")
       : undefined
     const schedule = Option.isSome(care) && !privateSurfaceActive(current) ? try care.value.snapshot() : undefined
     return {
@@ -741,7 +743,7 @@ export function render(s: Scene, now: number, { notDone, unread }: Last, told: r
     ...targets.length === 0 ? [] : [`Targets you may point at: ${targets.join(", ")}.`],
     `Settings: text size ${session.textSize}, volume ${session.muted ? "muted" : session.volume}, brightness ${session.brightness}, you ${session.voiceOutput ? "speak aloud" : "do not speak aloud"}, pace ${session.pace}.`,
     ...privateView || activeBrowserWalkthrough ? [] : [emailOffered(s.registry, s.emailAccess)],
-    ...!privateView && s.savedDetails && s.savedDetails.length > 0 ? [`Saved details on this tablet: ${s.savedDetails.map((d) => `${d.kind}: ${d.value}`).join(", ")}.`] : [],
+    ...!privateView && s.savedDetails && s.savedDetails.length > 0 ? [`Saved details on this tablet, told to you by kind only: ${s.savedDetails.join(", ")}.`] : [],
     ...!privateView && s.bills ? billsTold(s.bills, (text) => quoted(cleaned(text)), assistant.conversation.messages.filter(({ author }) => author === "HumanMessage").slice(-3).map(({ text }) => text).join(" ")) : [],
     ...legacy && !privateView && !activeBrowserWalkthrough ? always(s, now) : [],
     ...!privateView && !activeBrowserWalkthrough && (device.surface === "Home" || device.surface === "Calendar" || device.surface === "Reminders") ? reminderContext(s, now) : [],

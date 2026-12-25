@@ -8,7 +8,7 @@ import {
 } from "../gen/app__files.effect.vibe"
 import { enabled as deskEnabled, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { lifetimeMs } from "../gen/app__notices.effect.vibe"
-import { graceAccountStatusCall, householdRequestAllowed, Machine as Setup } from "../gen/app__setup.effect.vibe"
+import { householdRequestAllowed, Machine as Setup } from "../gen/app__setup.effect.vibe"
 import { CarePlatform } from "./carePlatform.vibe"
 import { HouseholdEnclave, type EnclaveSyncClient } from "./enclaveClient.vibe"
 import { dispatchAgentAction } from "./kinds/agentAction.vibe"
@@ -16,7 +16,7 @@ import { invokeNativeCall, nativePlatformFor, queryNativeCall, runNativeCall } f
 import { Handoffs } from "./handoffs.vibe"
 import { Mail } from "./mail.vibe"
 import { type AccountBridge } from "./accountPlugin.ts"
-import { adding, completion, Content, FileCatalog as Catalog, FileEntry as Entry, fileId, FileLease as Lease, FileStorage, Library, filesAccount, accountRefreshes, Preview, refusedAs, savedFile, ScannedPage, type Origin, whileAdding } from "./files.vibe"
+import { adding, completion, Content, FileCatalog as Catalog, FileEntry as Entry, fileId, FileLease as Lease, FileStorage, Library, filesAccount, accountRefreshes, Preview, refusedAs, savedFile, ScannedPage, signedInOwner, type Origin, whileAdding } from "./files.vibe"
 import { recordFilesReceipt } from "./receipts.vibe"
 import { cancelFileSpeech, speakFileText } from "./filesPlugin.ts"
 
@@ -136,13 +136,8 @@ const needOf = ({ query, person, since, until, fileKind }: FileFind) => needFor(
 })
 
 effect function resolveFindOwner(port: FileStorage.Shape["port"], setup: Setup.Shape, account: AccountBridge | undefined) {
-  if (!port) return undefined
-  const owner = filesAccount((try setup.get()).graceAccount)
-  if (owner !== "device") return owner
-  if (!account) return undefined
-  const current = runNativeCall(graceAccountStatusCall.instance, nativePlatformFor(graceAccountStatusCall.instance), () => tryPromise(() => account.status())) catch () => undefined
-  return current?.kind === "signedIn" && /^[a-f0-9]{64}$/u.test(current.voiceDisclosureScope)
-    ? "device/" + current.voiceDisclosureScope : undefined
+  const owner = port ? try signedInOwner((try setup.get()).graceAccount, account) : undefined
+  return owner === undefined || /^(?:web\/.+|device\/[a-f0-9]{64})$/u.test(owner) ? owner : undefined
 }
 
 type FileContentAccess = {

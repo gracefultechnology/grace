@@ -51,13 +51,14 @@ public final class PrivateViewPlugin extends Plugin {
   String text = call.getString("text", "");
   Activity activity = getActivity();
   if (activity == null || activity.isDestroyed() || activity.isFinishing() || text.isEmpty()) {
-   call.resolve(new JSObject().put("redacted", text).put("replacementCount", 0));
+   call.resolve(new JSObject().put("redacted", text).put("replacementCount", 0).put("outcome", text.isEmpty() ? "checked" : "unavailable"));
    return;
   }
   GraceKnownSecretRedactor.Result result = GraceKnownSecretRedactor.redact(activity, text);
   call.resolve(new JSObject()
    .put("redacted", result.redacted)
-   .put("replacementCount", result.replacementCount));
+   .put("replacementCount", result.replacementCount)
+   .put("outcome", result.outcome));
  }
 
  private PaymentCards cards;

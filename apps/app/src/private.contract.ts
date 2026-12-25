@@ -3,7 +3,7 @@ import { Arbitrary, Schema } from "effect";
 import { contract } from "vibestack/testing";
 import { isPrivateAt, withhold, type Leaving } from "./private.ts";
 
-interface Outgoing extends Leaving { plain: string; secrets: [number, number][] }
+interface Outgoing extends Leaving { plain: string; secrets: [number, number][]; told: [number, number] }
 
 const digit = (value: number) => Math.abs(Math.trunc(value)) % 10;
 const pick = (values: number[], k: number, size: number) => digit(values[k] ?? k) * 11 % size;
@@ -33,7 +33,22 @@ const amount = (values: number[], k: number) => `${10 + pick(values, k, 9) * 97}
 const dialled = (values: number[]) => `${2 + pick(values, 0, 8)}${Array.from({ length: 9 }, (_, k) => digit(values[k + 1] ?? k)).join("")}`;
 const phone = (values: number[], k: number) => `${200 + pick(values, k, 8) * 97}-${555 + pick(values, k + 1, 9)}-${1000 + pick(values, k + 2, 9) * 997}`;
 
+const told = [
+  "My password for Chase is #Buddy1943!", "my password is #sunshine", "our wifi password's #tulips", "my pin is #four eight two one", "my passcode for the bank is #four eight two one",
+  "my social is #123456789", "my social security number is #123.45.6789", "my social is #one two three four five six seven eight nine", "my Medicare number is #1EG4-TE5-MK73",
+  "my bank account is #000123456789", "my savings account at Chase is #1234567890", "my driver's license is #D1234567", "my mother's maiden name is #Kowalski",
+  "the three digits on the back are #482", "the numbers on the back of my card are #four eight two", "my password is #b u d d y", "my password is #capital B u d d y one nine",
+  "my password is #Buddy 1943", "my password is #blue horse 42", "my password is #Red Dog 1943", "my mother's maiden name is #Van Dyke",
+];
+const talk = [
+  "My password is not working", "I forgot my password", "My password for Chase is wrong", "My password is the same as before", "Where is my password for Netflix", "My bank account is overdrawn",
+  "My driver's license is expired", "Your mother's maiden name is required", "My back is bad and I am 82", "Call 415-555-0123 at two thirty", "The total is $1,115.10", "Spell cat, C A T",
+  "My password is getting rejected", "My password is coming up wrong", "My password is getting old", "My password is apparently wrong", "My password is suddenly not working", "My password is almost expired",
+  "My wedding pin is gold", "Buy one, two, or three",
+];
+
 const plainKinds = {
+  talk: (values: number[]) => talk[pick(values, 0, talk.length)],
   grid: dayGrid,
   range: (values: number[]) => `${date(values, 0)} ${1 + pick(values, 2, 12)}.${two(pick(values, 3, 4) * 15)} - ${date(values, 4)} ${1 + pick(values, 6, 12)}.30`,
   amounts: (values: number[]) => [0, 2, 4, 6].map((k) => amount(values, k)).join("\t"),
@@ -97,12 +112,13 @@ const outgoing = Arbitrary.schema(
     grouping: Schema.Literals(["4-4-4-4", "4-6-5", "8-8", "8-4-4", "5-5-6", "3-4-4-5"]),
     form: Schema.Literals(["six", "four", "seven", "ten", "lettered"]),
     code: Schema.Array(Schema.Int),
-    kind: Schema.Literals(["grid", "range", "amounts", "statement", "phones", "years", "answers", "fraction", "call", "texted", "callback", "meeting"]),
+    kind: Schema.Literals(["grid", "range", "amounts", "statement", "phones", "years", "answers", "fraction", "call", "texted", "callback", "meeting", "talk"]),
     gap: Schema.Literals([" ", "\t", "\n", "  "]),
     numbers: Schema.Array(Schema.Int),
+    saying: Schema.Literals(told),
   }),
 ).pipe(
-  Arbitrary.map(({ before, passwords, after, body, gaps, named, extra, cue, placement, grouping, form, code, kind, gap, numbers }): Outgoing => {
+  Arbitrary.map(({ before, passwords, after, body, gaps, named, extra, cue, placement, grouping, form, code, kind, gap, numbers, saying }): Outgoing => {
     const shape = extra === " next" && named !== " is my card" && !printed(grouping) ? "4-4-4-4" : grouping;
     const isolated = named === "" && !printed(shape);
     const card = cardNumber(Array.from({ length: groupings[shape].reduce((sum, size) => sum + size, -1) }, (_, k) => (k === 0 ? 3 + digit(body[0] ?? 1) % 4 : digit(body[k] ?? k))), isolated || gaps.includes("x") ? gaps.slice(0, 1) : [...gaps], groupings[shape]);
@@ -112,8 +128,11 @@ const outgoing = Arbitrary.schema(
     const head = [`${plain}.`, "ok", before, ...passwords, ...passwords.map((word) => word.toUpperCase()), "ok", named === " is my card" ? "" : named].join(" ");
     const parts = [card, named === " is my card" ? named : "", ...(extra === " next" ? [" ", card] : [extra]), " ", ...placements[kept](cue).split("#").flatMap((part, k) => (k === 0 ? [part] : [secret, part])), ` ${after}`];
     const starts = parts.map((_, k) => head.length + parts.slice(0, k).join("").length);
+    const [lead, said] = saying.split("#");
+    const spoken = `${head}${parts.join("")}\n${lead}`;
     return {
-      text: head + parts.join(""),
+      text: spoken + said,
+      told: [spoken.length, spoken.length + said.length],
       passwords: [...passwords],
       plain,
       secrets: parts.flatMap((part, k): [number, number][] => (part === card || part === secret ? [[starts[k], starts[k] + part.length]] : [])),
@@ -125,8 +144,9 @@ export const withheld = contract({
   input: outgoing,
   run: ({ text, passwords }: Outgoing) => withhold({ text, passwords }),
   deterministic: true,
-  invariant: ({ text, passwords, plain, secrets }, out) =>
+  invariant: ({ text, passwords, plain, secrets, told: [from, to] }, out) =>
     out.length === text.length
+    && !/[0-9A-Za-z]/.test(out.slice(from, to))
     && secrets.every(([from, to]) => !/[0-9A-Z]/.test(out.slice(from, to)))
     && Array.from({ length: text.length }, (_, k) => !isPrivateAt(text, passwords, k) || out[k] === "*").every(Boolean)
     && passwords.every((word) => word.length < 4 || word.includes("*") || !fold(out).includes(fold(word)))

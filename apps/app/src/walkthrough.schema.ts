@@ -2,6 +2,7 @@
 import { Schema } from "effect"
 import { codeHelp } from "../gen/app__browserControls.ts"
 import type { Consequence, PageFact, PageTarget } from "../gen/app__execution.effect.vibe"
+import type { FactKind } from "../gen/app__memory.effect.vibe"
 import { LinkObservation } from "./nativePage.schema.ts"
 import { sameSiteOrigin } from "./origin.ts"
 import { withhold } from "./private.ts"
@@ -756,7 +757,32 @@ export function safeLocation(raw: string): string {
 }
 
 function privateFieldValues(result: LinkObservation["result"], context: PrivateFormContext): string[] {
-  return result.elements.flatMap((item) => isPrivateInputElement(item, context) && item.value?.trim() ? [item.value] : [])
+  return result.elements.flatMap((item) => isPrivateInputElement(item, context) && item.value?.trim() ? [item.value.trim()] : [])
+}
+
+const codeEchoPattern = /\b(?:cvv2?|cvc2?|csc|cid|security|pin|code|invalid|incorrect|wrong|error)\b|\bnot (?:valid|right|correct)\b/iu
+
+const wholeValue = (secret: string) =>
+  new RegExp(`(?<![\\p{L}\\p{N}]|\\p{N}[.,]|[$£€]\\s?)${secret.replace(/[\\^$.*+?()[\]{}|/]/gu, "\\$&")}(?![\\p{L}\\p{N}]|[.,]\\p{N})`, "gu")
+
+// spec/app/conversation.md, "Detected private content is removed before the conversation continues"
+function hideEchoes(text: string, fields: readonly string[]): string {
+  return fields.reduce((safe, secret) => {
+    if (secret.length >= 8) return safe.replaceAll(secret, "****")
+    if (secret.length < 3) return safe
+    return safe.replace(wholeValue(secret), (found, at: number) => {
+      const line = `${safe.slice(Math.max(0, at - 80), at).split("\n").at(-1) ?? ""}#${safe.slice(at + found.length, at + found.length + 80).split("\n")[0]}`
+      return secret.length > 3 || codeEchoPattern.test(line) ? "****" : found
+    })
+  }, text)
+}
+
+function withoutOwnEcho(item: PageElement, context: PrivateFormContext): PageElement {
+  const secret = item.value?.trim()
+  if (!secret || !isPrivateInputElement(item, context)) return item
+  const { label, title, nearbyText, rowText } = item
+  return { ...item, ...Object.fromEntries(Object.entries({ label, title, nearbyText, rowText })
+    .flatMap(([key, text]) => typeof text === "string" ? [[key, text.replace(wholeValue(secret), "****")]] : [])) }
 }
 
 const fixedPageKeys = new Set(["documentId", "frameScope", "snapshotId", "readyState", "id", "tag", "role", "type", "kind", "consequence", "actionTier", "sensitive"])
@@ -778,7 +804,7 @@ export function websiteCodeHelp(seen: LinkObservation, mailbox: boolean) {
 }
 
 function maskEchoes(value: unknown, fields: readonly string[]): unknown {
-  if (typeof value === "string") return fields.reduce((safe, secret) => safe.replaceAll(secret, "****"), value)
+  if (typeof value === "string") return hideEchoes(value, fields)
   if (Array.isArray(value)) return value.map((entry: unknown) => maskEchoes(entry, fields))
   if (!value || typeof value !== "object") return value
   return Object.fromEntries(Object.entries(value).map(([key, entry]) =>
@@ -793,7 +819,7 @@ export function withoutPrivateInputs(observation: LinkObservation): LinkObservat
   const url = safeLocation(result.url)
   if (!context.hasPrivateInputs && url === result.url) return observation
   const elements = result.elements.map((item) => isPrivateInputElement(item, context)
-    ? { ...item, value: null, hasInput: item.hasInput || Boolean(item.value), options: [] }
+    ? { ...withoutOwnEcho(item, context), value: null, hasInput: item.hasInput || Boolean(item.value), options: [] }
     : item)
   const safe = { ...observation, result: { ...result, url, elements } }
   if (!fields.length) return safe
@@ -806,11 +832,12 @@ export function withoutPrivateInputs(observation: LinkObservation): LinkObservat
 
 /** @throws {never} */
 export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl: string): RedactedPageSummary {
-  const { result, documentId } = observation
+  const { documentId } = observation
+  const privateContext = collectPrivateFormContext(observation.result)
+  const result = { ...observation.result, elements: observation.result.elements.map((item) => withoutOwnEcho(item, privateContext)) }
   const url = safeLocation(result.url || fallbackUrl)
-  const privateContext = collectPrivateFormContext(result)
   const fields = privateFieldValues(result, privateContext)
-  const mask = (text: string) => fields.reduce((safe, secret) => safe.replaceAll(secret, "****"), text)
+  const mask = (text: string) => hideEchoes(text, fields)
   const cleaned = (text: string | null | undefined, size: number) => cleanText(mask(text ?? ""), size)
   const text = mask(result.text ?? "")
   const origin = URL.parse(url)?.origin ?? ""
@@ -1064,6 +1091,7 @@ export function walkthroughStepPayload(action: {
   readonly operation: WalkthroughStepOperation
   readonly target: string
   readonly value?: string
+  readonly saved?: FactKind
   readonly option?: string
   readonly direction?: "up" | "down"
 }) {
@@ -1071,6 +1099,7 @@ export function walkthroughStepPayload(action: {
     operation: action.operation,
     target: action.target,
     ...(action.value !== undefined ? { value: action.value } : {}),
+    ...(action.saved !== undefined ? { saved: action.saved } : {}),
     ...(action.option !== undefined ? { option: action.option } : {}),
     ...(action.direction !== undefined ? { direction: action.direction } : {}),
   }

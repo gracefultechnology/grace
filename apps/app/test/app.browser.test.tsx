@@ -957,12 +957,18 @@ it(`Open a control from the agent reply (spec/app/workspace.md, "Story: Open an 
     await expect.element(input).toHaveValue("");
     expect(requests).toHaveLength(4);
     expect(state().messages.some((message) => message.text.includes("c0mputer"))).toBe(false);
+    await act(() => input.fill("My password for Chase is sunshine"));
+    await act(() => userEvent.keyboard("{Enter}"));
+    await expect.element(input).toHaveValue("");
+    await expect.poll(() => state().messages.filter(({ text }) => text === "[Private information removed]")).toHaveLength(2);
+    expect(state().messages.some((message) => message.text.includes("sunshine"))).toBe(false);
+    expect(requests).toHaveLength(4);
 
     await act(() => input.fill("One more question"));
     await act(() => userEvent.keyboard("{Enter}"));
     await expect.poll(() => sentTurn(requests[4]?.body).said).toBe("One more question");
     expect(fitted.shown.split("\n").length).toBeLessThan(sentTurn(requests[4].body).shown.split("\n").length);
-    expect(JSON.stringify(requests)).not.toContain("c0mputer");
+    expect(JSON.stringify(requests)).not.toMatch(/c0mputer|sunshine/);
     await act(() => userEvent.click(page.getByRole("button", { name: "Close Grace" })));
     await expect.poll(() => stopped).toEqual([`/api/turns/${created[0].roomId}/abort`]);
     await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
@@ -2553,7 +2559,7 @@ it('Follow one reviewed plan across apps (spec/app/workspace.md, "Story: Follow 
     await tap(page.getByRole("button", { name: "Home", exact: true }));
     await openBrowserAndAsk();
     await send("fill my password");
-    await routeTo(page.getByText("Ask Grace to use a saved password.", { exact: true }));
+    await routeTo(page.getByText("Show or copy your login in Passwords, then type it on the page.", { exact: true }));
     await tap(page.getByRole("button", { name: "Home", exact: true }));
     await tap(page.getByRole("button", { name: "Page 7", exact: true }));
     await tap(page.getByRole("button", { name: /^Passwords\b/ }));
