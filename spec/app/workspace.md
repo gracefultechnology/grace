@@ -3148,11 +3148,13 @@ pure val eval_witness_canReceiveSusansAnswer = (
 
 ### Her yes to the read-back lets Grace point at the website's own button, and submits nothing
 
-After the read-back Grace asks "Does this all look right?". Margaret's "Yes,
-that's right", said or tapped, for the exact current read-back, with nothing
+After the read-back Grace asks "Does this all look right?". Margaret's own
+tap on "Yes, that's right" for the exact current read-back, with nothing
 corrected, while her task waits for this step and no website question holds
 her, is recorded once and lets Grace point at the website's own final button
-and say what it does; it starts no submission, sends nothing to the website
+and say what it does. A spoken or typed yes does not count: anything she says
+or types ends the open review, like every new message, and its terms are read
+back again first. Her tap on that answer starts no submission, sends nothing to the website
 and leaves the commitment where it was. While Susan's OK is needed and not
 given, her yes still leaves the button unpointed
 ([commitment](./commitment.md)). Any correction, a late or partial answer,
