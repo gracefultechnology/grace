@@ -15,6 +15,8 @@ import {
   type BillGuardStep,
   type BillPayEffect,
   type BillPayPolicy,
+  type CaregiverAnswer,
+  type CaregiverCheck,
   type CheckDeliveryMode,
   type Event as BillEvent,
   Machine,
@@ -25,6 +27,7 @@ import {
   type SecretCardPan,
   type ServerBillRecord,
   canDispatchPayment,
+  caregiverAnswer,
   channelForPayee,
   decodeEvent,
   decodeState as decodeBillPayState,
@@ -33,6 +36,7 @@ import {
   isBillHousehold,
   isSpikeOver25Percent,
   machine,
+  nobodyToAsk,
   requiresCoSign,
 } from "../gen/concierge__billPayGuardrails.effect.vibe"
 
@@ -55,7 +59,7 @@ import {
 export const sealCardPan = (raw: string): SecretCardPan =>
   Schema.decodeUnknownSync(Schemas.SecretCardPan)(raw.trim() !== "" ? "[REDACTED_CARD_STAGED]" : "")
 
-export { BillPayRejected, billPayInitial, canDispatchPayment, channelForPayee, decodeBillPayState, isSpikeOver25Percent, requiresCoSign }
+export { BillPayRejected, billPayInitial, canDispatchPayment, caregiverAnswer, channelForPayee, decodeBillPayState, isSpikeOver25Percent, nobodyToAsk, requiresCoSign }
 export type {
   BillCarePlan,
   BillGuardActor,
@@ -63,6 +67,8 @@ export type {
   BillGuardStep,
   BillPayEffect,
   BillPayPolicy,
+  CaregiverAnswer,
+  CaregiverCheck,
   CheckDeliveryMode,
   PayChannel,
   SecretCardPan,
@@ -354,7 +360,7 @@ export const billPayGuardrailFromMachine = Layer.effect(
 )
 
 export const billPayGuardrailLive = (start: BillPayPolicy = billPayInitial) =>
-  Layer.provide(billPayGuardrailFromMachine, machine(start))
+  Layer.fresh(Layer.provide(Layer.fresh(billPayGuardrailFromMachine), machine(start)))
 
 export effect function readBillPayService() {
   return try (try BillPayGuardrailService).state()

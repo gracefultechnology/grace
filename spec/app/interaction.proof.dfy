@@ -8,7 +8,7 @@ lemma lawInteractionPreservesAssistant_ensures(a: app__assistant_Assistant, inpu
       case DismissGuidance(revision) => app__assistant_dismissGuidance_ensures(a, revision, by_);
       case ShowGuidance(revision) => app__assistant_showGuidance_ensures(a, revision, by_);
       case TypeIntoChat => app__assistant_chooseType_ensures(a, by_);
-      case StopVoice => app__assistant_quiet_ensures(a, by_);
+      case StopVoice => app__assistant_stopVoice_ensures(a, by_);
       case EditDraft(text) => app__assistant_editDraft_ensures(a, text, by_);
       case SendDraft(revision) => app__assistant_sendDraft_ensures(a, revision, by_);
       case ChooseAnswer(token, text) => app__assistant_chooseAnswer_ensures(a, token, text, by_);
@@ -27,6 +27,7 @@ lemma lawInteractionPreservesAssistant_ensures(a: app__assistant_Assistant, inpu
       case FinishSpeech(token, played) => app__assistant_finishSpeech_ensures(a, token, played, by_);
       case ServiceFailure(token, text) => app__assistant_serviceFailure_ensures(a, token, text, by_);
       case SpeechFailure(token, failure) => app__assistant_speechFailure_ensures(a, token, failure, by_);
+      case TellLostWords(token, lostIn, failure) => app__assistant_tellLostWords_ensures(a, token, lostIn, failure, by_);
       case Silence(token) => app__assistant_silence_ensures(a, token, by_);
       case UnusableSpeech(token, text, owner) => app__assistant_unusableSpeech_ensures(a, token, text, owner, by_);
       case HostTurn(turnOrigin) => app__assistant_hostTurn_ensures(a, turnOrigin, by_);

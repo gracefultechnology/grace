@@ -102,7 +102,7 @@ export function GuideLabel({ title, detail, tone = "turn", mark, placement = "be
           </span>
         </Words>
         {closable && !working && (
-          <Button variant="plain" aria-label={closeLabel} onClick={(event) => { event.stopPropagation(); onClose?.(); }} className="pointer-events-auto relative -my-2.5 -mr-4 ml-1 size-11 cursor-pointer p-0 text-guide-close transition-none active:bg-primary/8">
+          <Button variant="plain" size="icon" aria-label={closeLabel} onClick={(event) => { event.stopPropagation(); onClose?.(); }} className="pointer-events-auto relative -my-3 -mr-4 ml-1 size-12 cursor-pointer p-0 text-guide-close transition-none active:bg-primary/8">
             <X size={20} strokeWidth={2.2} aria-hidden />
           </Button>
         )}

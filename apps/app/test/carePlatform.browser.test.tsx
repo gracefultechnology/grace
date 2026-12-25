@@ -31,7 +31,7 @@ async function pressHardwareBack() {
 function fakePrivateView() {
   const protections: { view: PrivateViewKind; active: boolean }[] = [];
   const terminations: RemoteKillTrigger[] = [];
-  let killListener: ((event: RemoteKillSwitchEvent) => void) | undefined;
+  const listeners = new Map<string, (event: never) => void>();
   const plugin: PrivateViewPlugin = {
     protect: (input) => {
       protections.push(input);
@@ -41,11 +41,11 @@ function fakePrivateView() {
       terminations.push(trigger);
       return Promise.resolve({ teardownMs: 12 });
     },
-    addListener: (_event, listener) => {
-      killListener = listener;
+    addListener: (event, listener) => {
+      listeners.set(event, listener);
       return Promise.resolve({
         remove: () => {
-          killListener = undefined;
+          listeners.delete(event);
           return Promise.resolve();
         },
       });
@@ -56,6 +56,7 @@ function fakePrivateView() {
     protections,
     terminations,
     fireHardwareKill: () => act(() => {
+      const killListener = listeners.get("remoteKillSwitch") as ((event: RemoteKillSwitchEvent) => void) | undefined;
       killListener?.({ trigger: "HardwareVolumeChord1s", teardownMs: 18 });
       return Promise.resolve();
     }),
@@ -175,7 +176,7 @@ it('Reach all seven Home positions and real surfaces while keeping the left rail
 it('Kill active and counting-down remote sessions under 150ms via StopSafeZonePill, hardware chord and local voice (spec/shared/calling.md, "Story: Stop sharing at once and keep talking")', async () => {
   const privacy = fakePrivateView();
   const caregiver = caregiverRequests();
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, privateView: privacy.plugin, care: { videoCallingEnabled: true, call: liveCallWithAnna, remoteRequests: caregiver.stream } }));
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, privateView: privacy.plugin, care: { videoCallingEnabled: true, remoteControlEnabled: true, call: liveCallWithAnna, remoteRequests: caregiver.stream } }));
   await mount(runtime);
 
   await expect.element(page.getByRole("button", { name: /Stop Sharing/ })).not.toBeInTheDocument();
@@ -207,7 +208,7 @@ it('Kill active and counting-down remote sessions under 150ms via StopSafeZonePi
   const managed = caregiverRequests();
   const managedRuntime = ManagedRuntime.make(application(undefined, undefined, {
     native: false, privateView: privacy.plugin,
-    care: { videoCallingEnabled: true, remoteRequests: managed.stream, call: { ...afterVoice.remote, managedPrimary: "anna" } },
+    care: { videoCallingEnabled: true, remoteControlEnabled: true, remoteRequests: managed.stream, call: { ...afterVoice.remote, managedPrimary: "anna" } },
   }));
   await mount(managedRuntime);
   await managed.request(managedRuntime);
@@ -224,10 +225,13 @@ it('Kill active and counting-down remote sessions under 150ms via StopSafeZonePi
 it('Remote approval overlay, hardware-back, WakePort stop, and no invented quotes (spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving")', async () => {
   const listeners = new Map<string, (value: unknown) => void>();
   const armedStates: boolean[] = [];
+  let saving = false;
+  let wakeGeneration: number | null = null;
+  const status = () => Promise.resolve({ available: true, permitted: true, saving });
   const wake: WakePort = {
-    status: () => Promise.resolve({ available: true, permitted: true }),
-    requestPermission: () => Promise.resolve({ available: true, permitted: true }),
-    configure: () => Promise.resolve(),
+    status,
+    requestPermission: status,
+    configure: ({ generation }) => { wakeGeneration = generation; return Promise.resolve(); },
     setRemoteStopArmed: ({ active }) => {
       armedStates.push(active);
       return Promise.resolve();
@@ -244,7 +248,7 @@ it('Remote approval overlay, hardware-back, WakePort stop, and no invented quote
     },
   };
   const caregiver = caregiverRequests();
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, wake, care: { videoCallingEnabled: true, call: liveCallWithAnna, remoteRequests: caregiver.stream } }));
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, wake, care: { videoCallingEnabled: true, remoteControlEnabled: true, call: liveCallWithAnna, remoteRequests: caregiver.stream } }));
   await mount(runtime);
 
   const rail = page.getByRole("navigation", { name: "Rail" });
@@ -286,11 +290,19 @@ it('Remote approval overlay, hardware-back, WakePort stop, and no invented quote
   await act(() => userEvent.click(page.getByRole("button", { name: "Approve Sharing" })));
   await expect.element(page.getByRole("button", { name: "Stop Sharing" })).toBeVisible();
 
+  // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
+  await expect.poll(() => wakeGeneration).not.toBeNull();
+  saving = true;
+  await act(async () => { listeners.get("wakeStatus")?.(await status()); });
+  await expect.poll(() => wakeGeneration).toBeNull();
+  expect(armedStates.at(-1)).toBe(true);
   await act(() => {
     listeners.get("localVoiceStop")?.({ phrase: "Hey Grace, stop sharing" });
     return Promise.resolve();
   });
   await expect.poll(async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).remote.sharePhase).toBe("NotSharing");
+  await expect.poll(() => armedStates.at(-1)).toBe(false);
+  expect(wakeGeneration).toBeNull();
 
   await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
     machine.send({ type: "visit", destination: "Services" }, sentBy("Person")))));
@@ -299,7 +311,7 @@ it('Remote approval overlay, hardware-back, WakePort stop, and no invented quote
 
 it('Agent refuses consent care actions while ReplyControls tap executes (spec/shared/calling.md, "Story: Help on the screen during a call")', async () => {
   const caregiver = caregiverRequests();
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, care: { videoCallingEnabled: true, call: liveCallWithAnna, remoteRequests: caregiver.stream } }));
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, care: { videoCallingEnabled: true, remoteControlEnabled: true, call: liveCallWithAnna, remoteRequests: caregiver.stream } }));
   await mount(runtime);
 
   await caregiver.request(runtime);

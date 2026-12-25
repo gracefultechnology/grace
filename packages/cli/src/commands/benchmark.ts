@@ -1152,6 +1152,24 @@ function buildGalleryFromReports(args: {
   return writeShowcaseGallery({ outputDir: args.recordVideoDir, manifest });
 }
 
+export function shouldIncludeWebArenaSuite(args: {
+  readonly suite: BenchmarkSuite;
+  readonly rootDir: string;
+  readonly cwd: string;
+  readonly upstreamFlag?: string | undefined;
+  readonly pythonFlag?: string | undefined;
+  readonly externalOriginFlags?: readonly (string | undefined)[];
+}): boolean {
+  if (args.suite === "webarena-senior") return true;
+  if (args.suite !== "all") return false;
+  if (args.upstreamFlag || args.pythonFlag || args.externalOriginFlags?.some((value) => Boolean(value))) {
+    return true;
+  }
+  const checkoutPath = path.join(args.rootDir, ".cache/webarena-upstream");
+  const pythonPath = path.join(args.rootDir, ".cache/webarena-venv/bin/python");
+  return existsSync(checkoutPath) && existsSync(pythonPath);
+}
+
 export const benchmarkCommand = defineCommand({
   name: "benchmark",
   summary: "Run blind real-LLM trajectories against BillWorld, Fleet, Senior WebArena, or live portals in engine or full Grace app mode with real emulated Gmail/Cloud and optional video showcase recording",
@@ -1324,7 +1342,21 @@ export const benchmarkCommand = defineCommand({
     if (suite === "live-portals" || suite === "all") {
       reports.push(...await runLivePortals(commonOpts));
     }
-    if (suite === "webarena-senior") {
+    if (
+      shouldIncludeWebArenaSuite({
+        suite,
+        rootDir,
+        cwd,
+        upstreamFlag: flags["webarena-upstream"],
+        pythonFlag: flags["webarena-python"],
+        externalOriginFlags: [
+          flags["webarena-shopping-url"],
+          flags["webarena-map-url"],
+          flags["webarena-wikipedia-url"],
+          flags["webarena-reddit-url"],
+        ],
+      })
+    ) {
       const externalOrigins: Partial<Record<keyof WebArenaSiteOriginMap, string>> = {};
       if (flags["webarena-shopping-url"]) externalOrigins.shopping = flags["webarena-shopping-url"];
       if (flags["webarena-map-url"]) externalOrigins.map = flags["webarena-map-url"];
@@ -1335,7 +1367,7 @@ export const benchmarkCommand = defineCommand({
         pythonPath: path.resolve(cwd, flags["webarena-python"] ?? path.join(rootDir, ".cache/webarena-venv/bin/python")),
         ...(Object.keys(externalOrigins).length > 0 ? { externalOrigins } : {}),
       };
-      reports.push(...await runWebArenaSeniorTasks({ ...commonOpts, suite, webarena }));
+      reports.push(...await runWebArenaSeniorTasks({ ...commonOpts, suite: "webarena-senior", webarena }));
     }
 
     const gallery = recordVideoDir

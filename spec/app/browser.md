@@ -575,7 +575,7 @@ other: the adapter reports its connection as not secure, so the page loads
 without the padlock. On the tablet the surface refuses every certificate
 error and all mixed content, so the adapter reports a page that loaded at an
 `https://` address as secure. Decision: the prototype draws the padlock in every address bar,
-even on an empty new tab (`prototype/index.html`, line 829); that is
+even on an empty new tab (`prototype/grace.js` `drawTabs`); that is
 a drawing shortcut, not product behavior, since an origin is never itself
 proof that a website is safe.
 

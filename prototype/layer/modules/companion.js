@@ -1,5 +1,6 @@
 const { S, X, $, esc, axi, addD, sameD, dLong, D0 } = G;
 const CALLING_ON = !!(LAYER.flags && LAYER.flags.videoCalling);
+const REMOTE_CONTROL_ON = !!(LAYER.flags && LAYER.flags.remoteControl);
 const tLab = (minute) => G.tLab(minute).replace(/ (am|pm)\b/g, '\u00a0$1');
 
 Object.assign(G.AXP, {
@@ -72,15 +73,14 @@ const SERVICES = [
     if (on) dispatch('gx-cmp-setup:services');
     else if (concierge()) concierge().setup.services = false;
   } },
-  { id: 'calendar', label: 'Calendar sync', icon: 'cal', mine: true, providers: ['Google'], signIn: true, address: false, isOn: () => phone.calendarSync, turn: (on) => { phone.calendarSync = on; } },
 ];
 const serviceOf = (id) => SERVICES.find((entry) => entry.id === (id === 'calling' ? 'video' : id)) || null;
 const SETUP_MS = 1200;
 const LIMIT_KINDS = [['rides', 'Rides'], ['delivery', 'Delivery'], ['services', 'Services']];
 const GRANTS = [
   ...(CALLING_ON ? [['video', 'Can video call me', (name) => `Can video call ${name}`]] : []),
-  ['monitor', 'Can see my screen when I share it (default off)', (name) => `Can see ${name}’s screen`],
-  ...(CALLING_ON ? [['hand', 'Can control my screen when I allow it (default off)', (name) => `Can control ${name}’s screen`]] : []),
+  ...(REMOTE_CONTROL_ON ? [['monitor', 'Can see my screen when I share it (default off)', (name) => `Can see ${name}’s screen`]] : []),
+  ...(REMOTE_CONTROL_ON ? [['hand', 'Can control my screen when I allow it (default off)', (name) => `Can control ${name}’s screen`]] : []),
   ['cal', 'Can see and change my calendar', (name) => `Can see and change ${name}’s calendar`],
   ['bell', 'Gets alerts when I need her', (name) => `Gets alerts when ${name} needs you`],
 ];
@@ -108,8 +108,6 @@ const clockText = () => {
 const phone = {
   tab: 'home',
   role: 'admin',
-  pwShown: null,
-  pwDraft: null,
   page: null,
   sheet: null,
   callsHer: 'Mom',
@@ -122,8 +120,10 @@ const phone = {
   invite: null,
   plan: 'Together',
   planAsk: null,
-  calendarSync: true,
   mirrorBig: false,
+  rcMode: 'tap',
+  rcZoom: 'fit',
+  rcTypeDraft: '',
   shareNote: null,
   callLiveSince: null,
   photoWaiting: false,
@@ -172,15 +172,14 @@ const her = () => phone.callsHer;
 const herPossessive = () => `${phone.callsHer}’s`;
 Object.assign(LAYER, { her, herPossessive });
 const helper = (name) => phone.circle.find((entry) => entry.name === name);
-const isAdminRole = () => phone.role === 'admin';
 const roleLabel = () => (COMPANION_ROLES.find(([id]) => id === phone.role) || [, 'Admin'])[1];
 const canSeeOf = (name) => {
   const api = callingApi();
-  return !!(api && api.canSeeScreen && api.canSeeScreen(name));
+  return !!(REMOTE_CONTROL_ON && api && api.canSeeScreen && api.canSeeScreen(name));
 };
 const canControlOf = (name) => {
   const api = callingApi();
-  return !!(CALLING_ON && api && api.canControlScreen && api.canControlScreen(name));
+  return !!(REMOTE_CONTROL_ON && api && api.canControlScreen && api.canControlScreen(name));
 };
 const levelOf = (name) => {
   const api = callingApi();
@@ -425,8 +424,14 @@ button.gx-cp-row,label.gx-cp-row{cursor:pointer}
 .gx-cp-cb.gx-cp-end i{background:var(--gx-destructive)}
 .gx-cp-cb.gx-cp-answer i{background:var(--gx-ok)}
 .gx-cp-cb[aria-pressed="true"] i,.gx-cp-cam.gx-cp-off i{background:var(--gx-sleep-ink);color:var(--gx-sleep)}
-.gx-cp-take{height:56px;flex:none;padding:0 22px;border:0;border-radius:999px;background:var(--gx-primary);color:var(--gx-primary-foreground);font:700 17px/1 Figtree,Arial,sans-serif;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+.gx-cp-take{height:56px;flex:none;padding:0 22px;border:0;border-radius:999px;background:var(--gx-primary);color:var(--gx-primary-foreground);font:700 17px/1 var(--gx-font-sans);cursor:pointer;display:inline-flex;align-items:center;gap:8px}
 .gx-cp-take.gx-cp-giving{background:var(--gx-sleep-ink);color:var(--gx-sleep)}
+.gx-cp-rc-bar{width:100%;display:flex;flex-direction:column;gap:8px;padding:8px 10px;border-radius:18px;background:color-mix(in oklch,var(--gx-sleep-ink) 10%,transparent)}
+.gx-cp-rc-row{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;align-items:center}
+.gx-cp-rc-btn{min-height:36px;padding:0 12px;border:0;border-radius:999px;background:color-mix(in oklch,var(--gx-sleep-ink) 16%,transparent);color:var(--gx-sleep-ink);font:600 13px/1 var(--gx-font-sans);cursor:pointer;display:inline-flex;align-items:center;gap:4px}
+.gx-cp-rc-btn[aria-pressed="true"]{background:var(--gx-sleep-ink);color:var(--gx-sleep)}
+.gx-cp-rc-btn.gx-cp-rc-kill{background:var(--gx-destructive);color:var(--gx-destructive-foreground)}
+.gx-cp-rc-input{flex:1;min-width:110px;height:36px;padding:0 12px;border:1px solid color-mix(in oklch,var(--gx-sleep-ink) 28%,transparent);border-radius:999px;background:var(--gx-sleep);color:var(--gx-sleep-ink);font:500 13px/1 var(--gx-font-sans)}
 .gx-cp-others{display:flex;gap:14px;justify-content:center}
 .gx-cp-video{position:absolute;inset:0;overflow:hidden}
 .gx-cp-video .gx-cp-her,.gx-cp-video .gx-cp-her>.a-av{width:100%!important;height:100%!important;border-radius:0!important}
@@ -480,7 +485,8 @@ const button = (label, key, options) => {
   const disabled = settings.disabled ? ' aria-disabled="true"' : '';
   const icon = settings.icon ? axi(settings.icon, 22, 2.2) : '';
   const action = key.startsWith('gx-') ? key : `gx-${key}`;
-  return `<button class="gx-cp-btn${kind}${width}${small}" data-ax="${esc(action)}"${final}${disabled}>${icon}${esc(label)}</button>`;
+  const bind = settings.bind ? ` ${settings.bind}` : '';
+  return `<button class="gx-cp-btn${kind}${width}${small}" data-ax="${esc(action)}"${bind}${final}${disabled}>${icon}${esc(label)}</button>`;
 };
 const tile = (icon, tone) => `<span class="gx-cp-tile${tone ? ` gx-cp-${tone}` : ''}">${axi(icon, 24, 2.2)}</span>`;
 const row = (settings) => {
@@ -493,6 +499,8 @@ const row = (settings) => {
 };
 const value = (text) => `<span class="gx-cp-value">${esc(text)}</span>`;
 const toggle = (on, key, label) => `<button class="gx-cp-switch" role="switch" aria-checked="${!!on}" aria-label="${esc(label)}" data-ax="gx-${key}"><span class="a-sw${on ? '' : ' off'}"></span></button>`;
+const alertsMissing = () => (!phone.notifications.allowed ? 'NoPhoneForAlerts' : phone.notifications.missedReminders ? '' : 'AlertsTurnedOff');
+const alertsReason = () => ({ NoPhoneForAlerts: 'Alerts are off on this phone', AlertsTurnedOff: 'Missed reminders is off in Notifications' })[alertsMissing()] || '';
 const section = (title, html) => `<section class="gx-cp-section">${title ? `<h2 class="gx-cp-h">${esc(title)}</h2>` : ''}${html}</section>`;
 const segment = (label, choices, current, key) => `<div class="gx-cp-seg" role="group" aria-label="${esc(label)}">${choices.map(([id, text]) => `<button aria-pressed="${id === current}" data-ax="gx-${key}:${esc(id)}">${esc(text)}</button>`).join('')}</div>`;
 const sheetFrame = (title, body) => `<button class="gx-cp-scrim" data-ax="gx-cp-close" aria-label="Close" tabindex="-1"></button><div class="gx-cp-sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="gx-cp-sheet-head"><h2>${esc(title)}</h2><button class="gx-cp-x" data-ax="gx-cp-close" aria-label="Close">${axi('x', 22, 2.4)}</button></div><div class="gx-cp-sheet-body">${body}</div></div>`;
@@ -1213,7 +1221,7 @@ function serviceRow(service) {
 }
 
 const limitKindsOn = () => LIMIT_KINDS.filter(([kind]) => serviceOf(kind).isOn());
-const notSetUp = () => SERVICES.filter((service) => !service.mine && !service.hers && !service.isOn());
+const notSetUp = () => SERVICES.filter((service) => !service.hers && !service.isOn());
 const andWords = (words) => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`);
 
 function limitsDetail() {
@@ -1240,19 +1248,14 @@ function momPage() {
   const waiting = phone.planAsk ? `<p class="gx-cp-note">Waiting for ${esc(her())} to say yes to ${esc(planLabel(phone.planAsk))} on her tablet.</p>` : phone.planNote ? `<p class="gx-cp-note">${esc(phone.planNote)}</p>` : '';
   const documents = LAYER.need('documents');
   const shared = documents && documents.sharedWith ? documents.sharedWith(ME).length : 0;
-  const passwords = LAYER.need('passwords');
-  const savedPasswords = passwords && passwords.items ? passwords.items().length : 0;
   const latest = phone.log[0];
   const planSection = CALLING_ON
     ? section(`How ${her()} gets help`, `${segment('Care plan', PLANS.map((entry) => [entry.id, entry.label]), phone.plan, 'cp-plan')}<p class="gx-cp-note">${esc(plan.meaning(her()))}</p>${waiting}${row({ key: 'cp-page:limits', lead: tile('coins'), title: 'Spending limits', detail: limitsDetail() })}`)
     : section('Spending & approvals', row({ key: 'cp-page:limits', lead: tile('coins'), title: 'Spending limits', detail: limitsDetail() }));
-  const pwRow = isAdminRole()
-    ? row({ key: 'cp-tab:passwords', lead: tile('lock'), title: 'Password Manager', detail: `${savedPasswords} saved · Admin only` })
-    : '';
   return `${backButton('People', 'cp-page:')}<div class="gx-cp-profile">${herPhoto(112)}<h1>${esc(her())}</h1><p>${esc(HER_FULL_NAME)}</p></div>
 ${section(`About ${her()}`, about.map(([icon, label, text]) => row({ lead: tile(icon), title: text, detail: label })).join('') + row({ key: 'cp-page:tablet-settings', lead: tile('gear'), title: 'Tablet settings & saved details', detail: `Text: ${X.ts} · Volume: ${X.vol}%` }))}
 ${planSection}
-${section('Her things', notSetUpRow() + pwRow + row({ key: 'cp-sheet:send', lead: tile('share'), title: `Send to ${her()}`, detail: 'Photos, videos, radio and shows' }) + row({ key: 'cp-sheet:documents', lead: tile('file'), title: 'Documents', detail: `${shared} shared with you` }) + row({ key: 'cp-sheet:activity', lead: tile('activity'), title: 'Activity', detail: latest ? latest.text : `Talked to Grace ${ago(phone.talkedAt)}` }))}
+${section('Her things', notSetUpRow() + row({ key: 'cp-sheet:send', lead: tile('share'), title: `Send to ${her()}`, detail: 'Photos, videos, radio and shows' }) + row({ key: 'cp-sheet:documents', lead: tile('file'), title: 'Documents', detail: `${shared} shared with you` }) + row({ key: 'cp-sheet:activity', lead: tile('activity'), title: 'Activity', detail: latest ? latest.text : `Talked to Grace ${ago(phone.talkedAt)}` }))}
 `;
 }
 
@@ -1263,26 +1266,6 @@ ${section('Display & sound', `${segment('Text size', sizes, X.ts, 'cp-tablet-ts'
 ${section('Saved home address', `<input class="gx-cp-field" data-cp-field="homeAddress" placeholder="Home address" aria-label="Home address" autocomplete="off" value="${esc(LAYER.home.line)}"><p class="gx-cp-note">Syncs live with ${esc(herPossessive())} tablet.</p>`)}`;
 }
 
-function passwordsTabScreen() {
-  if (!isAdminRole()) return homeScreen();
-  const pwApi = LAYER.need('passwords');
-  const items = pwApi && pwApi.items ? pwApi.items() : [];
-  const rows = items.map((item) => {
-    const revealed = phone.pwShown === item.id;
-    return `<div class="gx-cp-need">${row({ key: `cp-pw-reveal:${item.id}`, lead: tile('lock'), title: item.site, detail: `${item.user} · ${revealed ? item.secret : '••••••••'}` })}<div class="gx-cp-pair gx-cp-row-action">${button(revealed ? 'Hide' : 'Show', `cp-pw-reveal:${item.id}`, { small: true })}${button('Delete', `cp-pw-delete:${item.id}`, { small: true, kind: 'danger' })}</div></div>`;
-  }).join('');
-  return `<div class="gx-cp-cal-head"><h1 class="gx-cp-title" style="margin:0">Passwords</h1><button class="gx-cp-round" data-ax="gx-cp-pw-add" aria-label="Add a password">${axi('plus', 26, 2.6)}</button></div>
-<p class="gx-cp-note">Admin only. Hidden from Nurse / Caregiver and Family roles.</p>
-${section('Saved sign-ins', rows || `<div class="gx-cp-calm">No passwords saved yet</div>`)}`;
-}
-
-function pwAddSheet() {
-  if (!isAdminRole()) return '';
-  const d = phone.pwDraft || { site: '', user: '', secret: '' };
-  const ready = !!(d.site.trim() && d.user.trim() && d.secret.trim());
-  return sheetFrame('Add saved password', `<input class="gx-cp-field" data-cp-field="pwSite" placeholder="Website name (e.g. Electric Co)" aria-label="Website name" autocomplete="off" value="${esc(d.site)}"><input class="gx-cp-field" data-cp-field="pwUser" placeholder="Username or email" aria-label="Username or email" autocomplete="off" value="${esc(d.user)}"><input class="gx-cp-field" data-cp-field="pwSecret" placeholder="Password" aria-label="Password" autocomplete="off" value="${esc(d.secret)}">${button('Save password', 'cp-pw-save', { kind: 'prom', wide: true, disabled: !ready })}`);
-}
-
 function helperPage(name) {
   const entry = helper(name);
   if (!entry) return peopleScreen();
@@ -1291,7 +1274,7 @@ function helperPage(name) {
   const head = `${backButton('People', 'cp-page:')}<div class="gx-cp-profile">${face(name, 112)}<h1>${esc(name)}</h1><p>${esc(relation)}</p></div>`;
   if (!entry.app) return `${head}${section('', row({ lead: tile('userPlus'), title: invited ? `Invited · waiting for ${name} to join` : 'Not on the Companion yet', side: button(invited ? 'Send again' : 'Send invite', `cp-invite-helper:${name}`, { small: true }) }))}`;
   return `${head}
-${section(`What ${her()} lets ${name} do`, grantRows(name))}<p class="gx-cp-note">${esc(`Screen viewing and screen control are separate switches (both default off). ${her()} can also change these on her tablet.`)}</p>`;
+${section(`What ${her()} lets ${name} do`, grantRows(name))}${REMOTE_CONTROL_ON ? `<p class="gx-cp-note">${esc(`Screen viewing and screen control are separate switches (both default off). ${her()} can also change these on her tablet.`)}</p>` : ''}`;
 }
 
 function grantRows(name) {
@@ -1301,21 +1284,18 @@ function grantRows(name) {
   const who = name === ME ? 'you' : 'help';
   return [
     ...(CALLING_ON ? [row({ lead: tile('video'), title: `Can video call ${her()}` })] : []),
-    row({ lead: tile('monitor'), title: `Can see ${herPossessive()} screen`, detail: seeOn ? 'On · only when shared' : 'Off by default', side: toggle(seeOn, `cp-perm-see:${name}`, `Can see ${herPossessive()} screen`) }),
-    ...(CALLING_ON ? [row({ lead: tile('hand'), title: `Can control ${herPossessive()} screen`, detail: controlOn ? 'On · only when allowed' : 'Off by default', side: toggle(controlOn, `cp-perm-control:${name}`, `Can control ${herPossessive()} screen`) })] : []),
+    ...(REMOTE_CONTROL_ON ? [row({ lead: tile('monitor'), title: `Can see ${herPossessive()} screen`, detail: seeOn ? 'On · only when shared' : 'Off by default', side: toggle(seeOn, `cp-perm-see:${name}`, `Can see ${herPossessive()} screen`) })] : []),
+    ...(REMOTE_CONTROL_ON ? [row({ lead: tile('hand'), title: `Can control ${herPossessive()} screen`, detail: controlOn ? 'On · only when allowed' : 'Off by default', side: toggle(controlOn, `cp-perm-control:${name}`, `Can control ${herPossessive()} screen`) })] : []),
     row({ lead: tile('cal'), title: `Can see and change ${herPossessive()} calendar`, side: toggle(!!entry.calendar, `cp-perm-cal:${name}`, `Can see and change ${herPossessive()} calendar`) }),
     entry.alerts ? row({ lead: tile('bell'), title: `Gets alerts when ${her()} needs ${who}` }) : row({ lead: tile('bell'), title: `Doesn’t get alerts when ${her()} needs ${who}` }).replace('class="gx-cp-row"', 'class="gx-cp-row gx-cp-gone"'),
   ].join('');
 }
 
 function myPage() {
-  const pwRow = isAdminRole()
-    ? row({ key: 'cp-tab:passwords', lead: tile('lock'), title: 'Password Manager', detail: 'Admin only' })
-    : '';
   return `${backButton('People', 'cp-page:')}<div class="gx-cp-profile">${face(ME, 112)}<h1>${esc(ME)}</h1><p>${esc(`Your page · ${roleLabel()}`)}</p></div>
-${section('', (CALLING_ON ? (callState().proposedPhoto ? row({ key: 'cp-now:photo', lead: tile('camera'), title: 'Photo', detail: `Waiting for ${her()} to choose` }) : row({ key: 'cp-sheet:photo', lead: tile('camera'), title: 'Photo', detail: `${her()} sees it when you call` })) : '') + pwRow + row({ key: 'cp-page:notifications', lead: tile('bell'), title: 'Notifications', side: value(phone.notifications.allowed ? 'On' : 'Off') }) + row({ key: 'cp-page:quiet', lead: tile('moon'), title: 'Quiet hours', side: value(`${tLab(phone.quiet.from)} to ${tLab(phone.quiet.to)}`) }) + serviceRow(serviceOf('calendar')))}
-${section(`What ${her()} lets you do`, grantRows(ME))}<p class="gx-cp-note">${esc(`Screen viewing and screen control are separate switches (both default off). ${her()} can also change these on her tablet.`)}</p>
-${section(`${herPossessive()} services`, SERVICES.filter((service) => !service.mine && !service.hers).map(serviceRow).join(''))}
+${section('', (CALLING_ON ? (callState().proposedPhoto ? row({ key: 'cp-now:photo', lead: tile('camera'), title: 'Photo', detail: `Waiting for ${her()} to choose` }) : row({ key: 'cp-sheet:photo', lead: tile('camera'), title: 'Photo', detail: `${her()} sees it when you call` })) : '') + row({ key: 'cp-page:notifications', lead: tile('bell'), title: 'Notifications', side: value(phone.notifications.allowed ? 'On' : 'Off') }) + row({ key: 'cp-page:quiet', lead: tile('moon'), title: 'Quiet hours', side: value(`${tLab(phone.quiet.from)} to ${tLab(phone.quiet.to)}`) }))}
+${section(`What ${her()} lets you do`, grantRows(ME))}${REMOTE_CONTROL_ON ? `<p class="gx-cp-note">${esc(`Screen viewing and screen control are separate switches (both default off). ${her()} can also change these on her tablet.`)}</p>` : ''}
+${section(`${herPossessive()} services`, SERVICES.filter((service) => !service.hers).map(serviceRow).join(''))}
 ${button('Remove this phone', 'cp-sheet:remove-phone', { kind: 'danger', wide: true })}`;
 }
 
@@ -1409,7 +1389,7 @@ function needSheet(id) {
   const call = CALLING_ON ? button(`Video call ${her()}`, 'cp-call', { wide: true, icon: 'video', kind: need.kind === 'stuck' || own.length ? '' : 'prom' }) : '';
   if (own.length) return sheetFrame(need.title, `${center}<div class="gx-cp-btns">${own.map(([label, key], index) => button(label, `cp-reply:${key}`, { wide: true, kind: index === 0 ? 'prom' : 'plain' })).join('')}${call}</div>`);
   if (need.kind === 'missed-call') return sheetFrame(need.title, `${center}<div class="gx-cp-btns">${call}${handled}</div>`);
-  const see = !CALLING_ON || !canSeeOf(ME) ? '' : button(`See ${herPossessive()} screen`, 'cp-see', { wide: true, icon: 'monitor', kind: need.kind === 'stuck' ? 'prom' : '' });
+  const see = !REMOTE_CONTROL_ON || !canSeeOf(ME) ? '' : button(`See ${herPossessive()} screen`, 'cp-see', { wide: true, icon: 'monitor', kind: need.kind === 'stuck' ? 'prom' : '' });
   return sheetFrame(need.title, `${center}<div class="gx-cp-btns">${need.kind === 'stuck' ? see + call : call + see}${handled}</div>`);
 }
 
@@ -1489,7 +1469,7 @@ function addSheet() {
   const reminders = remindersApi();
   const kinds = [['appointment', 'Appointment'], ...(CALLING_ON ? [['visit', 'Video visit']] : []), ...(reminders ? [['reminder', 'Reminder']] : [])];
   const kindPicker = editing ? '' : segment('What to add', kinds, draft.kind, 'cp-draft-kind');
-  const tell = row({ lead: tile('bell'), title: draft.kind === 'reminder' ? 'Tell me if it’s not done' : `Grace tells ${her()}`, detail: draft.kind === 'reminder' ? 'Off by default' : 'She sees it on her tablet', side: toggle(draft.tell, 'cp-draft-tell', draft.kind === 'reminder' ? 'Tell me if it’s not done' : `Grace tells ${her()}`) });
+  const tell = row({ lead: tile('bell'), title: draft.kind === 'reminder' ? 'Tell me if it’s not done' : `Grace tells ${her()}`, detail: draft.kind === 'reminder' ? alertsReason() || 'Off by default' : 'She sees it on her tablet', side: draft.kind === 'reminder' && !draft.tell && alertsMissing() ? '<span class="a-sw off" role="switch" aria-checked="false" aria-disabled="true" aria-label="Tell me if it’s not done" data-story=\'spec/app/calendar.md, "Story: Be reminded at the time and say I did it"\' data-quint="mayChooseTellFamily"></span>' : toggle(draft.tell, 'cp-draft-tell', draft.kind === 'reminder' ? 'Tell me if it’s not done' : `Grace tells ${her()}`) });
   if (draft.picking === 'day') return dayPicker(draft);
   if (draft.picking === 'time') return timePicker(draft);
   const time = row({ lead: tile('clock'), title: 'Time', side: stepper('Time', tLab(draft.start), 'cp-draft-time', { pick: 'cp-draft-pick:time' }) });
@@ -1555,12 +1535,12 @@ function reminderSheet(id) {
   const rows = [
     row({ lead: tile(alarm ? 'alert' : done ? 'check' : 'bell', alarm ? 'alert' : done ? 'good' : ''), title: [tLab(entry.at), status].filter(Boolean).join(' · '), warn: alarm }),
     plan ? row({ lead: tile('clock'), title: plan.schedule }) : '',
-    plan && plan.tellCaregiver ? row({ lead: tile('users'), title: 'Tells you if not done' }) : '',
+    plan && plan.tellCaregiver ? row({ lead: tile('users'), title: 'Tells you if not done', detail: alertsReason() }) : '',
     mine ? row({ lead: face(ME, 44), title: 'Added by you' }) : '',
   ].join('');
   const actions = [
     ...(missed && CALLING_ON ? [button(`Video call ${her()}`, 'cp-call', { kind: 'prom', wide: true, icon: 'video' })] : []),
-    ...(openOrPending ? [button('Mark done', `cp-reminder-done:${entry.id}`, { kind: missed && !CALLING_ON ? 'prom' : '', wide: true, icon: 'check' })] : []),
+    ...(openOrPending ? [button('Mark done', `cp-reminder-done:${entry.id}`, { kind: missed && !CALLING_ON ? 'prom' : '', wide: true, icon: 'check', bind: `data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"' data-quint="markReminderDone"` })] : []),
     ...(canSnooze ? [button('Snooze 15m', `cp-reminder-snooze:${entry.id}`, { wide: true, icon: 'clock' })] : []),
     ...(openOrPending && plan ? [button('Skip today', `cp-reminder-skip:${plan.id}`, { wide: true, icon: 'x' })] : []),
     ...(plan ? [button('Edit reminder', `cp-reminder-edit:${plan.id}`, { wide: true, icon: 'pencil', disabled: offline })] : []),
@@ -1655,7 +1635,7 @@ function setupSheet() {
 function finishSetup(service) {
   const sheet = phone.sheet;
   if (!sheet || sheet.kind !== 'setup' || sheet.id !== service.id) return;
-  if (tabletOffline() && !service.mine) {
+  if (tabletOffline()) {
     sheet.step = 'failed';
     sheet.failure = `${herPossessive()} tablet is offline. Nothing was set up.`;
     return;
@@ -1673,7 +1653,7 @@ function finishSetup(service) {
   });
   const label = part ? `${part.label} · ${part.provider}` : service.label;
   logActivity(service.icon, `You set up ${label}${part ? '' : ` · ${sheet.provider}`}`);
-  if (!service.mine) LAYER.tell({ t: `${ME} set up ${part ? part.label : service.label}`, l: sheet.provider, i: G.av('susan', 56), c: 'ok' });
+  LAYER.tell({ t: `${ME} set up ${part ? part.label : service.label}`, l: sheet.provider, i: G.av('susan', 56), c: 'ok' });
   sheet.step = part ? 'parts' : 'done';
   sheet.part = null;
 }
@@ -1707,7 +1687,7 @@ function sendSheet() {
     change.logged = true;
     logActivity(change.item ? 'share' : 'image', change.item ? `You sent ${change.item.title}` : `You sent ${change.count === 1 ? 'a photo' : `${change.count} photos`}`);
   }
-  const kinds = `<div class="gx-cp-faces" role="radiogroup" aria-label="What to send">${SEND_KINDS.map(([id, label]) => `<button class="gx-cp-pick gx-cp-chiplike" role="radio" aria-checked="${kind === id}" data-ax="gx-cp-send-kind:${id}">${esc(label)}</button>`).join('')}</div>`;
+  const kinds = `<div class="gx-cp-faces" role="radiogroup" aria-label="What to send">${SEND_KINDS.map(([id, label]) => `<button class="gx-cp-pick gx-cp-chiplike" role="radio" aria-checked="${kind === id}" data-ax="gx-cp-send-kind:${id}" data-story='spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"' data-quint="sendWords">${esc(label)}</button>`).join('')}</div>`;
   const picked = sheet.picked || [];
   let choices;
   let ready;
@@ -1812,7 +1792,6 @@ function sheetHtml() {
     case 'remove-phone': return removePhoneSheet();
     case 'add-person': return addPersonSheet();
     case 'not-set-up': return notSetUpSheet();
-    case 'pw-add': return pwAddSheet();
     default: return '';
   }
 }
@@ -1892,17 +1871,34 @@ const elapsedText = (call) => {
 const helpPending = (share) => !!share && share.wantsControl && !share.control;
 const helpPendingLine = (share) => (share.phase === 'countdown' ? `Helping in ${share.left} s unless ${her()} says Not now` : `Asking ${her()} to let you help…`);
 
+function mirrorControls(share) {
+  if (!REMOTE_CONTROL_ON || !share || share.phase !== 'on' || hiddenScreen()) return '';
+  const modeButtons = [['tap', 'Tap'], ['longpress', 'Long-press'], ['drag', 'Scroll/Drag']]
+    .map(([id, text]) => `<button type="button" class="gx-cp-rc-btn" aria-pressed="${phone.rcMode === id}" data-ax="gx-cp-rc-mode:${id}" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="sendScreenMsg">${esc(text)}</button>`).join('');
+  const zoomBtn = `<button type="button" class="gx-cp-rc-btn" aria-pressed="${phone.rcZoom === 'zoom'}" data-ax="gx-cp-rc-zoom">${phone.rcZoom === 'zoom' ? 'Fit' : 'Zoom'}</button>`;
+  const killBtn = `<button type="button" class="gx-cp-rc-btn gx-cp-rc-kill" data-ax="gx-cp-rc-kill" data-story='spec/shared/calling.md, "Story: Stop sharing at once and keep talking"' data-quint="stopSeeing">Stop sharing</button>`;
+  if (!share.control) {
+    return `<div class="gx-cp-rc-bar" role="toolbar" aria-label="Screen view controls"><div class="gx-cp-rc-row">${zoomBtn}${killBtn}</div></div>`;
+  }
+  const scrollBtns = `<button type="button" class="gx-cp-rc-btn" data-ax="gx-cp-rc-scroll:up" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="sendScreenMsg">Scroll up</button><button type="button" class="gx-cp-rc-btn" data-ax="gx-cp-rc-scroll:down" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="sendScreenMsg">Scroll down</button>`;
+  const keyBtns = ['Back', 'Home', 'Enter', 'Backspace']
+    .map((key) => `<button type="button" class="gx-cp-rc-btn" data-ax="gx-cp-rc-key:${key}" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="sendScreenMsg">${esc(key)}</button>`).join('');
+  const typeRow = `<div class="gx-cp-rc-row"><input class="gx-cp-rc-input" data-cp-field="rcType" placeholder="Type text to tablet…" aria-label="Type text to tablet" autocomplete="off" value="${esc(phone.rcTypeDraft)}"><button type="button" class="gx-cp-rc-btn" data-ax="gx-cp-rc-type" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="sendScreenMsg">Type</button></div>`;
+  return `<div class="gx-cp-rc-bar" role="toolbar" aria-label="Remote control actions"><div class="gx-cp-rc-row">${modeButtons}${zoomBtn}</div><div class="gx-cp-rc-row">${scrollBtns}${keyBtns}</div>${typeRow}<div class="gx-cp-rc-row">${killBtn}</div></div>`;
+}
+
 function controlButton(share) {
+  if (!REMOTE_CONTROL_ON) return '';
   if (hiddenScreen()) return `<p class="gx-cp-said" role="status">${share.control ? 'You can help again when she leaves it.' : 'You’ll see her screen again when she leaves it.'}</p>`;
   if (helpPending(share)) return withdrawButton();
   if (share.level !== 'help') return '';
-  return `<button class="gx-cp-take${share.control ? ' gx-cp-giving' : ''}" data-ax="gx-cp-${share.control ? 'give-back' : 'take'}">${axi(share.control ? 'hand' : 'pointer', 20, 2.2)}${share.control ? 'Give back control' : 'Take control'}</button>`;
+  return `<button class="gx-cp-take${share.control ? ' gx-cp-giving' : ''}" data-ax="gx-cp-${share.control ? 'give-back' : 'take'}" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="${share.control ? 'giveBackControl' : 'takeControl'}">${axi(share.control ? 'hand' : 'pointer', 20, 2.2)}${share.control ? 'Give back control' : 'Take control'}</button>`;
 }
 
 const withdrawButton = () => `<button class="gx-cp-take gx-cp-giving" data-ax="gx-cp-withdraw">Cancel</button>`;
 
 function bigMirror(share, line) {
-  return `<div class="gx-cp-big" role="dialog" aria-modal="true" aria-label="${esc(`${herPossessive()} screen`)}"><div class="gx-cp-big-turn" style="width:820px;height:366px">${mirrorBox(share, true)}<div class="gx-cp-big-bar">${statusLine(line)}${controlButton(share)}<button class="gx-cp-take gx-cp-giving" data-ax="gx-cp-smaller">${axi('minimize', 20, 2.2)}Smaller</button></div></div></div>`;
+  return `<div class="gx-cp-big" role="dialog" aria-modal="true" aria-label="${esc(`${herPossessive()} screen`)}"><div class="gx-cp-big-turn" style="width:820px;height:366px">${mirrorBox(share, true)}<div class="gx-cp-big-bar">${statusLine(line)}${controlButton(share)}${mirrorControls(share)}<button class="gx-cp-take gx-cp-giving" data-ax="gx-cp-smaller">${axi('minimize', 20, 2.2)}Smaller</button></div></div></div>`;
 }
 
 function callScreen(call) {
@@ -1925,14 +1921,14 @@ function callScreen(call) {
     const refused = phone.shareNote && phone.shareNote.refused && note;
     const line = hiddenScreen() ? '' : helpPending(share) ? helpPendingLine(share) : share.control ? refused || 'You have control' : phone.tookOver && Date.now() - phone.tookOver < TOOK_OVER_MS ? `${her()} took over` : note || herPlace();
     if (phone.mirrorBig) big = bigMirror(share, line);
-    else stage = `${mirrorBox(share, false)}${statusLine(line)}${!share.control && !phone.pointedOnce && !hiddenScreen() ? '<p class="gx-cp-said">Tap her screen to point</p>' : ''}${controlButton(share)}`;
+    else stage = `${mirrorBox(share, false)}${statusLine(line)}${!share.control && !phone.pointedOnce && !hiddenScreen() ? '<p class="gx-cp-said">Tap her screen to point</p>' : ''}${controlButton(share)}${mirrorControls(share)}`;
   } else {
     const asking = !!share && share.phase !== 'on';
     const joinAsk = call.joinAsk && call.joinAsk !== ME ? `${call.joinAsk} wants to join · ${her()} is choosing` : '';
     const status = reconnecting ? 'Reconnecting…' : share && helpPending(share) ? helpPendingLine(share) : asking ? (share.phase === 'countdown' ? `Starts in ${share.left} s unless ${her()} says Not now` : `Waiting for ${her()} to share her screen`) : joinAsk || note || (sharing ? `${her()} is sharing her screen` : '');
     const tiles = others.filter((name) => name !== HER_FIRST_NAME).map((name) => `<span class="gx-cp-other">${face(name, 56)}<b>${esc((call.joining || []).includes(name) ? `${name} · Calling…` : name)}</b></span>`).join('');
     const withdraw = asking || helpPending(share) ? withdrawButton() : '';
-    const see = !share && levelOf(ME) !== 'call' ? button(`See ${herPossessive()} screen`, 'cp-see', { icon: 'monitor' }) : '';
+    const see = REMOTE_CONTROL_ON && !share && levelOf(ME) !== 'call' ? button(`See ${herPossessive()} screen`, 'cp-see', { icon: 'monitor' }) : '';
     const below = status || withdraw || see ? `<div class="gx-cp-video-foot">${status ? `<p role="status" class="gx-cp-c">${esc(keepTogether(status))}</p>` : ''}${withdraw}${see}</div>` : '';
     stage = `<span class="gx-cp-video${reconnecting ? ' gx-cp-frozen' : ''}" role="img" aria-label="${esc(reconnecting ? `${her()} on video, reconnecting` : `${her()} on video`)}">${herPhoto(400)}</span>${tiles ? `<div class="gx-cp-others" aria-label="${esc(`Also on the call: ${others.filter((name) => name !== HER_FIRST_NAME).join(' and ')}`)}">${tiles}</div>` : ''}${below}<span class="gx-cp-self" aria-label="You">${phone.cameraOff ? '' : LAYER.avatar(ME, 128).replace(/^<span class="a-av"/, '<span class="a-av gx-cp-fill"')}</span>`;
   }
@@ -1982,10 +1978,9 @@ function tabBar() {
   const tabs = [
     ['home', 'Home', 'home'],
     ['calendar', 'Calendar', 'cal'],
-    ...(isAdminRole() ? [['passwords', 'Passwords', 'lock']] : []),
     ['people', 'People', 'users'],
   ];
-  return `<nav class="gx-cp-tabs" aria-label="Companion">${tabs.map(([id, label, icon]) => `<button class="gx-cp-tab" data-ax="gx-cp-tab:${id}"${phone.tab === id ? ' aria-current="page"' : ''}>${axi(icon, 26, 2.2)}${label}</button>`).join('')}</nav>`;
+  return `<nav class="gx-cp-tabs" aria-label="Companion" data-story='spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"' data-quint="tabRoute">${tabs.map(([id, label, icon]) => `<button class="gx-cp-tab" data-ax="gx-cp-tab:${id}" data-story='spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"' data-quint="tabRoute"${phone.tab === id ? ' aria-current="page"' : ''}>${axi(icon, 26, 2.2)}${label}</button>`).join('')}</nav>`;
 }
 
 function phoneHtml() {
@@ -1995,16 +1990,12 @@ function phoneHtml() {
     phone.tab = 'home';
     phone.page = null;
   }
-  if (!isAdminRole() && phone.tab === 'passwords') {
-    phone.tab = 'home';
-    phone.page = null;
-  }
   if (phone.pairing) return `<div class="gx-cp" aria-label="Susan’s phone">${statusBar()}${pairingScreen()}</div>`;
   const dropped = CALLING_ON ? droppedCall() : null;
   if (dropped) return `<div class="gx-cp" aria-label="Susan’s phone">${droppedScreen()}</div>`;
   const call = CALLING_ON ? myCall() : null;
   if (call && !phone.callMinimised) return `<div class="gx-cp" aria-label="Susan’s phone">${callScreen(call)}${sheetHtml()}</div>`;
-  const body = phone.tab === 'calendar' ? calendarScreen() : phone.tab === 'passwords' ? passwordsTabScreen() : phone.tab === 'people' ? peopleTab() : homeScreen();
+  const body = phone.tab === 'calendar' ? calendarScreen() : phone.tab === 'people' ? peopleTab() : homeScreen();
   return `<div class="gx-cp" aria-label="Susan’s phone">${statusBar()}${roleSwitcherBar()}<div class="gx-cp-body" data-cp-scroll="${esc(phone.tab + (phone.page || ''))}">${body}</div>${undoBar()}${call ? miniBar(call) : ''}${tabBar()}${sheetHtml()}</div>`;
 }
 
@@ -2013,13 +2004,12 @@ function openSheet(kind, fields) {
 }
 
 function goTab(tab) {
-  if (tab === 'passwords' && !isAdminRole()) return;
   phone.heroSaid = '';
   phone.callAgain = false;
   phone.tab = tab;
   phone.page = null;
   phone.sheet = null;
-  LAYER.companion.go(tab === 'passwords' ? 'home' : tab);
+  LAYER.companion.go(tab);
   phone.tab = tab;
 }
 
@@ -2128,19 +2118,14 @@ LAYER.act('cp-smaller', () => {
 LAYER.act('cp-role', (role) => {
   if (!COMPANION_ROLES.some(([id]) => id === role)) return;
   phone.role = role;
-  if (!isAdminRole()) {
-    phone.pwShown = null;
-    phone.pwDraft = null;
-    if (phone.tab === 'passwords') phone.tab = 'home';
-    if (phone.sheet && phone.sheet.kind === 'pw-add') phone.sheet = null;
-  }
 });
 LAYER.act('cp-perm-see', (name) => {
+  if (!REMOTE_CONTROL_ON) return;
   const api = callingApi();
   if (api && api.setCanSeeScreen) api.setCanSeeScreen(name, !api.canSeeScreen(name));
 });
 LAYER.act('cp-perm-control', (name) => {
-  if (!CALLING_ON) return;
+  if (!REMOTE_CONTROL_ON) return;
   const api = callingApi();
   if (api && api.setCanControlScreen) api.setCanControlScreen(name, !api.canControlScreen(name));
 });
@@ -2153,32 +2138,6 @@ LAYER.act('cp-tablet-ts', (size) => {
 });
 LAYER.act('cp-tablet-vol', (step) => {
   X.vol = Math.max(0, Math.min(100, (X.vol || 70) + 10 * Number(step)));
-});
-LAYER.act('cp-pw-reveal', (id) => {
-  if (!isAdminRole()) return;
-  phone.pwShown = phone.pwShown === id ? null : id;
-});
-LAYER.act('cp-pw-add', () => {
-  if (!isAdminRole()) return;
-  phone.pwDraft = { site: '', user: '', secret: '' };
-  openSheet('pw-add');
-});
-LAYER.act('cp-pw-save', () => {
-  if (!isAdminRole() || !phone.pwDraft) return;
-  const pwApi = LAYER.need('passwords');
-  if (pwApi && pwApi.addItem && pwApi.addItem(phone.pwDraft)) {
-    logActivity('lock', `You saved a password for ${phone.pwDraft.site.trim()}`);
-    phone.pwDraft = null;
-    phone.sheet = null;
-  }
-});
-LAYER.act('cp-pw-delete', (id) => {
-  if (!isAdminRole()) return;
-  const pwApi = LAYER.need('passwords');
-  if (pwApi && pwApi.deleteItem && pwApi.deleteItem(id)) {
-    if (phone.pwShown === id) phone.pwShown = null;
-    logActivity('trash', 'You removed a saved password');
-  }
 });
 LAYER.act('cp-reminder-done', (value) => {
   const [id] = value.split(':');
@@ -2254,6 +2213,7 @@ LAYER.act('cp-reminder-off', (planId) => {
 });
 LAYER.act('cp-call', () => startCall(false));
 LAYER.act('cp-see', () => {
+  if (!REMOTE_CONTROL_ON) return;
   if (phone.plan !== 'Managed' || levelOf(ME) !== 'help') {
     startCall(true);
     return;
@@ -2389,7 +2349,7 @@ LAYER.act('cp-call-view', (view) => {
 });
 LAYER.act('cp-take', () => {
   const share = myShare();
-  if (!share || share.level !== 'help' || hiddenScreen()) return;
+  if (!REMOTE_CONTROL_ON || !share || share.level !== 'help' || hiddenScreen()) return;
   phone.face = { id: 'control' };
   setTimeout(() => {
     if (!phone.face || phone.face.id !== 'control') return;
@@ -2400,9 +2360,43 @@ LAYER.act('cp-take', () => {
   }, FACE_ID_MS);
 });
 LAYER.act('cp-give-back', () => giveBackOnLeaving());
+LAYER.act('cp-rc-mode', (mode) => {
+  if (!REMOTE_CONTROL_ON) return;
+  if (['tap', 'longpress', 'drag'].includes(mode)) phone.rcMode = mode;
+});
+LAYER.act('cp-rc-zoom', () => {
+  if (!REMOTE_CONTROL_ON) return;
+  phone.rcZoom = phone.rcZoom === 'zoom' ? 'fit' : 'zoom';
+});
+LAYER.act('cp-rc-scroll', (direction) => {
+  const share = myShare();
+  const api = callingApi();
+  if (!REMOTE_CONTROL_ON || !share || !share.control || !api || hiddenScreen()) return;
+  api.helper.scroll(direction);
+});
+LAYER.act('cp-rc-key', (key) => {
+  const share = myShare();
+  const api = callingApi();
+  if (!REMOTE_CONTROL_ON || !share || !share.control || !api || hiddenScreen()) return;
+  api.helper.pressKey(key);
+});
+LAYER.act('cp-rc-type', () => {
+  const share = myShare();
+  const api = callingApi();
+  if (!REMOTE_CONTROL_ON || !share || !share.control || !api || hiddenScreen() || !phone.rcTypeDraft.trim()) return;
+  const typed = api.helper.typeText(phone.rcTypeDraft);
+  if (typed) phone.rcTypeDraft = '';
+  else phone.shareNote = { text: `Only ${her()} can type in private fields`, until: Date.now() + 6000, refused: true };
+});
+LAYER.act('cp-rc-kill', () => {
+  const api = callingApi();
+  if (api && api.helper && api.helper.stopsSeeing) api.helper.stopsSeeing();
+  phone.mirrorBig = false;
+  phone.callView = 'faces';
+});
 LAYER.act('cp-touch', (unused, element, event) => {
   const share = myShare();
-  if (!share || hiddenScreen()) return false;
+  if (!REMOTE_CONTROL_ON || !share || hiddenScreen()) return false;
   const box = element.getBoundingClientRect();
   const turned = !!element.closest('.gx-cp-big');
   const across = turned ? (event.clientY - box.top) / box.height : (event.clientX - box.left) / box.width;
@@ -2413,8 +2407,11 @@ LAYER.act('cp-touch', (unused, element, event) => {
   phone.tookOver = false;
   const api = callingApi();
   if (api) {
-    if (share.control) api.helper.taps(tap);
-    else api.helper.points(tap);
+    if (share.control) {
+      if (phone.rcMode === 'longpress') api.helper.longPress(tap);
+      else if (phone.rcMode === 'drag') api.helper.scroll(tap.y < 50 ? 'up' : 'down');
+      else api.helper.taps(tap);
+    } else api.helper.points(tap);
     const pointer = api.state().pointer;
     if (share.control && pointer && pointer.refused && pointer.element) {
       const words = (pointer.element.closest('button, [role="button"], .a-row') || pointer.element).textContent.trim().replace(/\s+/g, ' ');
@@ -2801,7 +2798,7 @@ LAYER.act('cp-setup-off', (value) => {
   else service.turn(false);
   const label = part ? part.label : service.label;
   logActivity(service.icon, `You turned off ${label}`);
-  if (!service.mine) LAYER.tell({ t: `${ME} turned off ${label}`, i: G.av('susan', 56), c: '' });
+  LAYER.tell({ t: `${ME} turned off ${label}`, i: G.av('susan', 56), c: '' });
   if (part && service.isOn()) Object.assign(phone.sheet, { confirmOff: false, step: 'parts', part: null });
   else phone.sheet = null;
 });
@@ -3157,7 +3154,8 @@ function refreshMirror() {
   copy.style.overflow = 'hidden';
   root.adoptedStyleSheets = [mirrorStyles()];
   const box = holder.parentElement;
-  const scale = Math.min(box.clientWidth / screen.offsetWidth, box.clientHeight / screen.offsetHeight);
+  const baseScale = Math.min(box.clientWidth / screen.offsetWidth, box.clientHeight / screen.offsetHeight);
+  const scale = phone.rcZoom === 'zoom' ? baseScale * 1.45 : baseScale;
   holder.style.transform = `scale(${scale})`;
   holder.style.width = `${screen.offsetWidth}px`;
   holder.style.height = `${screen.offsetHeight}px`;
@@ -3230,12 +3228,8 @@ document.addEventListener('input', (event) => {
     LAYER.home.line = field.value;
     LAYER.home.street = field.value.split(',')[0].trim();
   }
-  if (name === 'pwSite' || name === 'pwUser' || name === 'pwSecret') {
-    if (!phone.pwDraft) phone.pwDraft = { site: '', user: '', secret: '' };
-    const map = { pwSite: 'site', pwUser: 'user', pwSecret: 'secret' };
-    phone.pwDraft[map[name]] = field.value;
-    const save = field.closest('.gx-cp-sheet').querySelector('[data-ax="gx-cp-pw-save"]');
-    if (save) save.setAttribute('aria-disabled', String(!(phone.pwDraft.site.trim() && phone.pwDraft.user.trim() && phone.pwDraft.secret.trim())));
+  if (name === 'rcType') {
+    phone.rcTypeDraft = field.value;
   }
 });
 
@@ -3405,6 +3399,7 @@ LAYER.start = ((start) => () => {
 
 LAYER.provide('companion', {
   callsHer: her,
+  alertsMissing,
   tookOff: ({ title, day, start }) => phone.takenOff.push({ title: eventTitle({ title }), day, start, at: minutesNow() }),
   circle: () => phone.circle.map((entry) => entry.name),
   seesCalendar: (name) => !!(helper(name) || {}).calendar,

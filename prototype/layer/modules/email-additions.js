@@ -42,12 +42,12 @@ function calendarRow(mailId) {
   const link = APPOINTMENT_EMAILS[mailId];
   const event = eventOf(link.eventId);
   if (event && !event.draft) {
-    return `<div class="a-row" role="button" tabindex="0" data-ax="gx-mail-event:${event.id}" data-t="incal" style="min-height:76px;max-width:760px;margin:0 0 18px;cursor:pointer"><span style="display:flex;color:var(--gx-primary)">${axi('cal', 28, 2.2)}</span><span class="a-ttl" style="font-size:22px">On your calendar · ${esc(whenOf(event))}</span><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`;
+    return `<div class="a-row" role="button" tabindex="0" data-ax="gx-mail-event:${event.id}" data-t="incal" data-story='spec/app/calendars.md, "Story: Ask Grace to put an email’s appointment in my calendar"' data-quint="openSelected" style="min-height:76px;max-width:760px;margin:0 0 18px;cursor:pointer"><span style="display:flex;color:var(--gx-primary)">${axi('cal', 28, 2.2)}</span><span class="a-ttl" style="font-size:22px">On your calendar · ${esc(whenOf(event))}</span><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`;
   }
   if (event && event.draft) {
-    return `<div class="a-row" role="group" data-t="incal" style="min-height:76px;max-width:880px;margin:0 0 18px;gap:16px"><span style="display:flex;color:var(--gx-lavender)">${axi('cal', 28, 2.2)}</span><span class="a-ttl" style="font-size:22px;flex:1">Not on your calendar yet. Add it?</span><button class="a-btn prom" data-ax="gx-mail-draft:add" data-t="draft-add" data-final>Yes, add it</button><button class="a-btn" data-ax="gx-mail-draft:cancel" data-t="draft-cancel">No, leave it</button></div>`;
+    return `<div class="a-row" role="group" data-t="incal" style="min-height:76px;max-width:880px;margin:0 0 18px;gap:16px"><span style="display:flex;color:var(--gx-lavender)">${axi('cal', 28, 2.2)}</span><span class="a-ttl" style="font-size:22px;flex:1">Not on your calendar yet. Add it?</span><button class="a-btn prom" data-ax="gx-mail-draft:add" data-t="draft-add" data-story='spec/app/proposal.md, "Story: Say yes to exactly what Grace proposes for my calendar"' data-quint="agree" data-final>Yes, add it</button><button class="a-btn" data-ax="gx-mail-draft:cancel" data-t="draft-cancel" data-story='spec/app/proposal.md, "Story: Say yes to exactly what Grace proposes for my calendar"' data-quint="withdraw">No, leave it</button></div>`;
   }
-  return `<div class="a-btns" style="margin:0 0 18px"><button class="a-btn" data-ax="gx-mail-addcal:${esc(mailId)}" data-t="addcal">${axi('cal', 22, 2.2)}Add to calendar</button></div>`;
+  return `<div class="a-btns" style="margin:0 0 18px"><button class="a-btn" data-ax="gx-mail-addcal:${esc(mailId)}" data-t="addcal" data-story='spec/app/calendars.md, "Story: Ask Grace to put an email’s appointment in my calendar"' data-quint="storedFrom">${axi('cal', 22, 2.2)}Add to calendar</button></div>`;
 }
 
 function readerAdditions(html) {

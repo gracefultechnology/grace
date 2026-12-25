@@ -1,10 +1,12 @@
-// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/cloud/enclave.md, "A file is available only after all its bytes arrived and matched its hash"
 import { Store, parseStoreLocation, storeLayer } from "@elizaos/cloud-worker"
+import { mediaContentPutRoute } from "../gen/cloud__enclave.effect.vibe"
 import { reminderClock } from "./reminderClock.vibe"
 import { createHttpCryptoShredPort } from "./enclave/cryptoShred.egress.vibe"
 import type { EnclaveDependencies } from "./enclaveRoutes.vibe"
 import type { CryptoShredPort } from "./enclaveRoutesShared.vibe"
 import { EnclaveServerEnvSchema, type EnclaveDbClient, type EnclaveDbQueryable, type EnclaveEnv } from "./enclaveSchemas.ts"
+import { matchesEnclaveEndpoint } from "./kinds/enclaveEndpoint.vibe"
 import { enclaveFetchHandler, enclaveHttpLayer, requireIdentityService } from "./enclaveServer.vibe"
 
 module node {
@@ -142,6 +144,7 @@ module node {
     res: http.ServerResponse,
     scheme: "http" | "https",
     handler: (request: Request) => Promise<Response>,
+    readsOwnBody: (method: string, path: string) => boolean,
   ): Promise<void> {
     const host = req.headers.host ?? "127.0.0.1"
     const url = new URL(req.url ?? "/", `${scheme}://${host}`)
@@ -152,6 +155,18 @@ module node {
       } else if (Array.isArray(value)) {
         for (const item of value) headers.append(key, item)
       }
+    }
+    const method = req.method ?? "GET"
+    if (readsOwnBody(method, url.pathname)) {
+      res.setHeader("connection", "close")
+      const streamed: RequestInit & { readonly duplex: "half" } = {
+        method,
+        headers,
+        body: Readable.toWeb(req) as unknown as ReadableStream<Uint8Array>,
+        duplex: "half",
+      }
+      await sendResponse(await handler(new Request(url, streamed)), res)
+      return
     }
     let bodyBytes: Uint8Array | undefined
     try {
@@ -173,11 +188,16 @@ module node {
       throw err
     }
     const requestInit: RequestInit = {
-      method: req.method ?? "GET",
+      method,
       headers,
       ...(bodyBytes === undefined ? {} : { body: Buffer.from(bodyBytes) }),
     }
-    const response = await handler(new Request(url, requestInit))
+    await sendResponse(await handler(new Request(url, requestInit)), res)
+  }
+
+  /** @throws {Error} */
+  async function sendResponse(response: Response, res: http.ServerResponse): Promise<void> {
+    if (res.destroyed) return
     res.statusCode = response.status
     response.headers.forEach((value, key) => {
       res.setHeader(key, value)
@@ -218,12 +238,13 @@ module node {
   export async function listenEnclaveHttpServer(
     config: EnclaveNodeServerConfig,
     handler: (request: Request) => Promise<Response>,
+    readsOwnBody: (method: string, path: string) => boolean,
     onError?: (cause: unknown) => void,
   ): Promise<RunningEnclaveServer> {
     const tlsOptions = resolveTlsOptions(config)
     const scheme: "http" | "https" = tlsOptions !== undefined ? "https" : "http"
     const onRequest = (req: http.IncomingMessage, res: http.ServerResponse) => {
-      void handleNodeRequest(req, res, scheme, handler).catch((cause: unknown) => {
+      void handleNodeRequest(req, res, scheme, handler, readsOwnBody).catch((cause: unknown) => {
         onError?.(cause)
         if (!res.headersSent) {
           res.statusCode = 500
@@ -365,7 +386,7 @@ export effect function startEnclaveHttpServer(options: StartEnclaveServerOptions
   try requireTenantRole(options.db)
   try requireIdentityService(options.env.PUBLIC_API_ORIGIN)
   const handler = try enclaveFetchHandler(options)
-  return try tryPromise(() => listenEnclaveHttpServer(options.config, handler, (cause) => {
+  return try tryPromise(() => listenEnclaveHttpServer(options.config, handler, (method, path) => matchesEnclaveEndpoint(mediaContentPutRoute.instance, method, path), (cause) => {
     const detail = cause instanceof Error ? cause.message : String(cause)
     Effect.runSync(Effect.logError(JSON.stringify({ event: "enclave_http_request_error", detail })))
   }))

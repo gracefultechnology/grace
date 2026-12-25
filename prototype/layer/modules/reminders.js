@@ -40,6 +40,8 @@ const SNOOZE = 15;
 const CAREGIVER = 'Susan';
 
 const R = {
+  chime: true,
+  aloud: true,
   unanswered: {},
   plans: [
     { id: 'plants', title: 'Water the plants', times: [480], repeat: { kind: 'Daily' }, tellCaregiver: false },
@@ -354,7 +356,15 @@ function listView() {
   const todayRows = [...list.map((occurrence) => ({ at: occurrence.at, html: row(occurrence, dueNowRow && dueNowRow.id) })), ...(draftToday ? [{ at: R.draft.times[0], html: draftRows() }] : [])]
     .sort((a, b) => a.at - b.at).map((entry) => entry.html).join('');
   const allRows = plans.map((plan) => `<div class="a-row" data-ax="gx-rem-open:${esc(plan.id)}" data-t="rem-plan-${esc(plan.id)}">${tile(56)}<div style="min-width:0"><div class="a-ttl">${esc(plan.title)}</div><div class="a-sub">${esc(planLine(plan))}</div></div><span class="chev">${axi('chevR', 26, 2.4)}</span></div>`).join('') + (R.draft && !draftToday ? draftRows() : '');
-  return `<div><div style="display:flex;align-items:baseline;gap:14px;margin:8px 0 14px"><h3 class="a-h">Today</h3><span class="a-s">${list.length ? '' : 'Nothing today'}</span></div>${todayRows}<h3 class="a-h" style="margin:30px 0 14px">All reminders</h3>${allRows}</div>`;
+  return `<div><div style="display:flex;align-items:baseline;gap:14px;margin:8px 0 14px"><h3 class="a-h">Today</h3><span class="a-s">${list.length ? '' : 'Nothing today'}</span></div>${todayRows}<h3 class="a-h" style="margin:30px 0 14px">All reminders</h3>${allRows}${chimeRow()}${aloudRow()}</div>`;
+}
+
+function chimeRow() {
+  return `<div class="a-row" style="margin-top:30px" role="switch" aria-checked="${R.chime}" aria-label="Play a chime for my reminders" tabindex="0" data-ax="gx-rem-chime" data-t="rem-chime" data-story='spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"' data-quint="setChimeReminders"><div><div class="a-ttl">Play a chime for my reminders</div></div><span class="a-sw${R.chime ? '' : ' off'}"></span></div>`;
+}
+
+function aloudRow() {
+  return `<div class="a-row" role="switch" aria-checked="${R.aloud}" aria-label="Say my reminders out loud" tabindex="0" data-ax="gx-rem-aloud" data-t="rem-aloud" data-story='spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"' data-quint="setSpeakReminders"><div><div class="a-ttl">Say my reminders out loud</div></div><span class="a-sw${R.aloud ? '' : ' off'}"></span></div>`;
 }
 
 function firstTime(plan) {
@@ -375,6 +385,14 @@ function planLine(plan) {
   return starts ? `${scheduleWords(plan)} · starts ${starts.day}` : scheduleWords(plan);
 }
 
+function tellReason() {
+  const companion = LAYER.need('companion');
+  return ({
+    NoPhoneForAlerts: `${CAREGIVER} can’t be told yet. ${CAREGIVER}’s phone isn’t set up for Grace’s alerts.`,
+    AlertsTurnedOff: `${CAREGIVER} isn’t told. Missed reminder alerts are off on ${CAREGIVER}’s phone.`,
+  })[companion && companion.alertsMissing()] || '';
+}
+
 function detailRow(icon, text, extra) {
   return `<div style="display:flex;align-items:center;gap:16px;margin-top:16px" class="a-b"><span style="color:var(--gx-primary);display:flex;flex:none">${axi(icon, 28, 2)}</span><span style="min-width:0">${esc(text)}</span>${extra || ''}</div>`;
 }
@@ -388,7 +406,7 @@ function detailView(plan) {
   const rows = [
     detailRow('repeat', scheduleWords(plan)),
     detailRow('bell', 'Grace says it out loud'),
-    plan.tellCaregiver ? detailRow('users', `Tell ${CAREGIVER} if it’s not done`) : '',
+    plan.tellCaregiver ? detailRow('users', tellReason() || `Tell ${CAREGIVER} if it’s not done`) : '',
   ].join('');
   const undo = lastDone && R.outcomes[lastDone.id].by === 'Margaret' ? `<button class="a-btn" data-ax="gx-rem-undodone:${esc(lastDone.id)}" data-t="rem-undo">Undo</button>` : '';
   const main = open
@@ -459,7 +477,7 @@ function formView() {
   const days = form.repeat === 'OnDays' ? `<div class="frow"><span class="l">Which days</span><div class="a-seg" style="margin-top:8px;gap:6px;padding:6px">${WEEK_ORDER.map((day) => `<button class="spdo${form.days.includes(day) ? ' sel' : ''}" style="padding:0 6px" data-ax="gx-rem-f-day:${day}" aria-pressed="${form.days.includes(day)}" aria-label="${WEEKDAYS[day]}">${WEEKDAYS[day].slice(0, 3)}</button>`).join('')}</div></div>` : '';
   const onceList = pick === 'day' ? pickList(Array.from({ length: 14 }, (_, offset) => addD(D0, offset)).map((day) => `<button class="spdo${sameD(day, new Date(form.day)) ? ' sel' : ''}" data-ax="gx-rem-f-date:${+day}">${esc(dRel(day) === dLong(day) ? dLong(day) : `${dRel(day)} · ${dLong(day).split(', ')[1]}`)}</button>`)) : '';
   const once = form.repeat === 'Once' ? `<div class="frow"><span class="l">Day</span><span class="fv">${axi('cal', 24, 2)}${esc(dLong(new Date(form.day)))}<button class="a-btn" data-ax="gx-rem-f-pick:day">Change</button></span>${onceList}</div>` : '';
-  const tell = `<div class="fgrp"><div class="frow gx-rem-tell" data-ax="gx-rem-f-tell" role="switch" aria-checked="${form.tellCaregiver}" tabindex="0"><span class="a-b" style="flex:1">Tell ${CAREGIVER} if it’s not done</span><span class="a-sw${form.tellCaregiver ? '' : ' off'}"></span></div></div>`;
+  const tell = `<div class="fgrp"><div class="frow gx-rem-tell" data-ax="gx-rem-f-tell" role="switch" aria-checked="${form.tellCaregiver}"${tellReason() && !form.tellCaregiver ? ' aria-disabled="true"' : ''} tabindex="0" data-story='spec/app/calendar.md, "Story: Be reminded at the time and say I did it"' data-quint="mayChooseTellFamily"><span class="a-b" style="flex:1">Tell ${CAREGIVER} if it’s not done${tellReason() ? `<span class="a-s" style="display:block">${esc(tellReason())}</span>` : ''}</span><span class="a-sw${form.tellCaregiver ? '' : ' off'}"></span></div></div>`;
   return `<div class="fcol gx-rem-form"><div class="fgrp"><div class="frow"><span class="l">What</span><div class="gx-rem-what"><input class="axin" data-axin="gxRemTitle" data-t="rem-what" enterkeyhint="done" value="${esc(form.title)}" placeholder="For example: Water the plants"${R.formNote ? ' aria-invalid="true" aria-describedby="gxRemNote"' : ''}></div>${R.formNote ? `<p class="gx-rem-note" id="gxRemNote" role="alert">${esc(R.formNote)}</p>` : ''}</div></div><div class="fgrp">${timeRows}${addTime}<div class="frow"><span class="l">Repeats</span><div style="margin:8px 0 4px">${segment('repeat', REPEATS)}</div></div>${days}${once}</div>${tell}</div>`;
 }
 
@@ -554,7 +572,7 @@ function fillForm(form, value) {
     form.day = +new Date(year, month - 1, date);
     if (!repeat) form.repeat = 'Once';
   }
-  if (value.tellCaregiver !== undefined) form.tellCaregiver = !!value.tellCaregiver;
+  if (value.tellCaregiver !== undefined) form.tellCaregiver = !!value.tellCaregiver && (form.tellCaregiver || !tellReason());
   return form;
 }
 
@@ -614,7 +632,7 @@ function addGenericPlan(asked, addedBy) {
     title: asked.title,
     times: [...new Set(times)].sort((a, b) => a - b),
     repeat,
-    tellCaregiver: !!asked.tellCaregiver,
+    tellCaregiver: !!asked.tellCaregiver && !tellReason(),
     addedBy,
     since: +D0,
     notToday: times.filter((at) => at <= now()),
@@ -722,6 +740,16 @@ LAYER.sleepLine(10, () => {
 });
 
 const act = (name, handler) => LAYER.act(`rem-${name}`, handler);
+
+act('chime', () => {
+  R.chime = !R.chime;
+  X._key = null;
+});
+
+act('aloud', () => {
+  R.aloud = !R.aloud;
+  X._key = null;
+});
 
 function changeForm(change) {
   if (R.form) change(R.form);

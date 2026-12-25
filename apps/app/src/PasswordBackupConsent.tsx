@@ -71,10 +71,20 @@ export function PasswordBackupConsent({ approval, account: originalAccount, prov
             </>
           )}
           {approval && account && offersApproval && status?.kind !== "returning" && (
-            <Button variant="prominent" size="pill" disabled={pending} onClick={() => run(async () => {
-              if (!mayApprovePasswordBackup(...gate, true)) return;
-              setStatus(await confirmPasswordApproval(approval, account.id, account.organizationId));
-            })}>Approve</Button>
+            <Button
+              variant="prominent"
+              size="pill"
+              disabled={pending}
+              data-story='spec/app/setup.md, "Story: Approve a password backup in my browser"'
+              data-quint="mayApprovePasswordBackup"
+              data-tablet-only="true"
+              onClick={() => run(async () => {
+                if (!mayApprovePasswordBackup(...gate, true)) return;
+                setStatus(await confirmPasswordApproval(approval, account.id, account.organizationId));
+              })}
+            >
+              Approve
+            </Button>
           )}
           {status?.kind === "returning" && (
             <Button asChild variant="prominent" size="pill">

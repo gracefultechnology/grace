@@ -706,6 +706,34 @@ lemma NothingAdded(a: Accounts)
   ProofLib.FilterNone((x: Account) => !((exists y :: y in a.accounts && (y.id == x.id))), a.accounts);
 }
 
+lemma offerProviders_ensures(a: Accounts, offered: seq<Provider>, by_: AccountActor)
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> alwaysOneAccountPerAddress(offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> alwaysIdsAreIssued(offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> alwaysNamesAreDistinct(offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> alwaysAccountsAreWellFormed(offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> alwaysPagesNameAnAccount(offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> alwaysOnlyOtherEmailKeepsAFromName(offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> alwaysFoundServersAreBoth(offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> alwaysTypedDomainStaysOnItsForm(offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> alwaysRenewingNamesAnAccount(offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> alwaysCompanyRenewalStaysOnItsAccount(offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> alwaysFilterNamesAnEmailAccount(offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> alwaysFromHistoryNamesAccounts(offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> stepAccountsGrowOnlyFromASignIn(a, "offerProviders", offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> stepAttemptNeverMovesBack(a, offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> stepRenewalKeepsTheAccount(a, offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> stepUsesChangeOnlyByHerSwitch(a, "offerProviders", offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> stepUseChangesKeepAccounts(a, "offerProviders", offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> stepRemovalNeedsTheQuestion(a, "offerProviders", offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> stepDiscardFollowsHerConfirm(a, "offerProviders", offerProviders(a, offered, by_)))
+{
+  if inv(a) && canOfferProviders(a, offered, by_) {
+    assert stepRenewalKeepsTheAccount(a, offerProviders(a, offered, by_)) && stepUsesChangeOnlyByHerSwitch(a, "offerProviders", offerProviders(a, offered, by_)) by {
+      SameAccountsSteps(a, offerProviders(a, offered, by_), "offerProviders");
+    }
+  }
+}
+
 lemma addAccount_ensures(a: Accounts, by_: AccountActor)
   ensures (inv(a) ==> canAddAccount(a, by_) ==> alwaysOneAccountPerAddress(addAccount(a, by_)))
   ensures (inv(a) ==> canAddAccount(a, by_) ==> alwaysIdsAreIssued(addAccount(a, by_)))
@@ -1066,6 +1094,62 @@ lemma dismissBanner_ensures(a: Accounts, by_: AccountActor)
   if inv(a) && canDismissBanner(a, by_) {
     assert stepRenewalKeepsTheAccount(a, dismissBanner(a, by_)) && stepUsesChangeOnlyByHerSwitch(a, "dismissBanner", dismissBanner(a, by_)) by {
       SameAccountsSteps(a, dismissBanner(a, by_), "dismissBanner");
+    }
+  }
+}
+
+lemma endAccess_ensures(a: Accounts, gone: Leaving, by_: AccountActor)
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> alwaysOneAccountPerAddress(endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> alwaysIdsAreIssued(endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> alwaysNamesAreDistinct(endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> alwaysAccountsAreWellFormed(endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> alwaysPagesNameAnAccount(endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> alwaysOnlyOtherEmailKeepsAFromName(endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> alwaysFoundServersAreBoth(endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> alwaysTypedDomainStaysOnItsForm(endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> alwaysRenewingNamesAnAccount(endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> alwaysCompanyRenewalStaysOnItsAccount(endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> alwaysFilterNamesAnEmailAccount(endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> alwaysFromHistoryNamesAccounts(endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> stepAccountsGrowOnlyFromASignIn(a, "endAccess", endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> stepAttemptNeverMovesBack(a, endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> stepRenewalKeepsTheAccount(a, endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> stepUsesChangeOnlyByHerSwitch(a, "endAccess", endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> stepUseChangesKeepAccounts(a, "endAccess", endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> stepRemovalNeedsTheQuestion(a, "endAccess", endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> stepDiscardFollowsHerConfirm(a, "endAccess", endAccess(a, gone, by_)))
+{
+  if inv(a) && canEndAccess(a, gone, by_) {
+    assert stepRenewalKeepsTheAccount(a, endAccess(a, gone, by_)) && stepUsesChangeOnlyByHerSwitch(a, "endAccess", endAccess(a, gone, by_)) by {
+      SameAccountsSteps(a, endAccess(a, gone, by_), "endAccess");
+    }
+  }
+}
+
+lemma leaveUntaken_ensures(a: Accounts, gone: Leaving, by_: AccountActor)
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> alwaysOneAccountPerAddress(leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> alwaysIdsAreIssued(leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> alwaysNamesAreDistinct(leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> alwaysAccountsAreWellFormed(leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> alwaysPagesNameAnAccount(leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> alwaysOnlyOtherEmailKeepsAFromName(leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> alwaysFoundServersAreBoth(leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> alwaysTypedDomainStaysOnItsForm(leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> alwaysRenewingNamesAnAccount(leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> alwaysCompanyRenewalStaysOnItsAccount(leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> alwaysFilterNamesAnEmailAccount(leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> alwaysFromHistoryNamesAccounts(leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> stepAccountsGrowOnlyFromASignIn(a, "leaveUntaken", leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> stepAttemptNeverMovesBack(a, leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> stepRenewalKeepsTheAccount(a, leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> stepUsesChangeOnlyByHerSwitch(a, "leaveUntaken", leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> stepUseChangesKeepAccounts(a, "leaveUntaken", leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> stepRemovalNeedsTheQuestion(a, "leaveUntaken", leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> stepDiscardFollowsHerConfirm(a, "leaveUntaken", leaveUntaken(a, gone, by_)))
+{
+  if inv(a) && canLeaveUntaken(a, gone, by_) {
+    assert stepRenewalKeepsTheAccount(a, leaveUntaken(a, gone, by_)) && stepUsesChangeOnlyByHerSwitch(a, "leaveUntaken", leaveUntaken(a, gone, by_)) by {
+      SameAccountsSteps(a, leaveUntaken(a, gone, by_), "leaveUntaken");
     }
   }
 }
@@ -1554,6 +1638,37 @@ lemma discardAndRemove_ensures(a: Accounts, id: int, waiting: int, by_: AccountA
       stepUsesChangeOnlyByHerSwitch(a, "discardAndRemove", b) && stepRemovalNeedsTheQuestion(a, "discardAndRemove", b) by {
       Removed(a, id, "discardAndRemove");
     }
+  }
+}
+
+lemma lawRemovalEndsAccess_ensures(a: Accounts, id: int, waiting: int, by_: AccountActor)
+  ensures (lawRemovalEndsAccess(a, id, waiting, by_) == true)
+{
+  var gone := Leaving(accountAt(a, id).provider, accountAt(a, id).address);
+  if canRemoveAccount(a, id, waiting, by_) && waiting == 0 {
+    assert removeAccount(a, id, waiting, by_).leaving == a.leaving + [gone];
+    assert gone in a.leaving + [gone];
+  }
+}
+
+lemma StillLeavingMember(leaving: seq<Leaving>, gone: Leaving, l: Leaving)
+  ensures l in stillLeaving(leaving, gone) <==> l in leaving && !(l.provider == gone.provider && l.address == gone.address)
+{
+  ProofLib.FilterMember((l: Leaving) => (l != gone), leaving, l);
+  assert l == gone <==> l.provider == gone.provider && l.address == gone.address;
+}
+
+lemma lawAnAddedAddressKeepsItsNewAccess_ensures(a: Accounts, sheet: SheetReport, name: string, by_: AccountActor)
+  ensures (lawAnAddedAddressKeepsItsNewAccess(a, sheet, name, by_) == true)
+{
+  var gone := Leaving(a.signIn.provider, sheet.address);
+  forall l: Leaving
+    ensures l in stillLeaving(a.leaving, gone) <==> l in a.leaving && !(l.provider == gone.provider && l.address == gone.address)
+  {
+    StillLeavingMember(a.leaving, gone, l);
+  }
+  if canSheetResult(a, sheet, name, by_) && sheet.outcome.Allowed? && accountWith(a, sheet.address).id == 0 {
+    assert sheetResult(a, sheet, name, by_).leaving == stillLeaving(a.leaving, gone);
   }
 }
 

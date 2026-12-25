@@ -16,6 +16,10 @@ import { generateAndroidConsumerHost } from "@elizaos/os/android/consumer-host.m
 import { manifestFacts, parseApkSignerDigest } from "@elizaos/os";
 import { resolveAndroidSdkRoot, resolveJavaHome } from "@elizaos/os/android/toolchain.ts";
 import config, { androidPaths, CloudProfile, cloudProfiles, standaloneProfile } from "../capacitor.config.ts";
+import { lookEveryMs } from "../gen/app__calendar.ts";
+import { chimeFloorPercent, dueArrivalMs, dueDisplayMs } from "../gen/app__notices.ts";
+import { agentRestMs, lowBatteryIdleMs, lowBatteryPercent, recoveredBatteryPercent } from "../gen/app__shell.ts";
+import { nightEndsHour, nightStartsHour, wakeRetryLimit, wakeRetryMs } from "../gen/app__wake.ts";
 import { stageWebsiteBrowser } from "./website-twins.ts";
 
 const app = path.resolve(import.meta.dirname, "..");
@@ -127,7 +131,9 @@ const wakeLimit = 64 * 1024 * 1024;
 const exportedComponents: Readonly<Record<string, string | null>> = {
   [`${identity.appId}.MainActivity`]: null,
   [`${identity.appId}.GraceDeviceOwner`]: "android.permission.BIND_DEVICE_ADMIN",
+  [`${identity.appId}.GraceProvisioning`]: "android.permission.BIND_DEVICE_ADMIN",
   [`${identity.appId}.GraceSupportUnpin`]: "android.permission.DUMP",
+  [`${identity.appId}.GraceLibraryProvider`]: "android.permission.MANAGE_DOCUMENTS",
   "ai.eliza.plugins.passwords.ElizaPasswordAutofillService": "android.permission.BIND_AUTOFILL_SERVICE",
   "com.google.android.gms.auth.api.signin.RevocationBoundService": "com.google.android.gms.auth.api.signin.permission.REVOCATION_NOTIFICATION",
   "androidx.profileinstaller.ProfileInstallReceiver": "android.permission.DUMP",
@@ -338,6 +344,11 @@ const PluginCall = {
   call: Schema.String.check(Schema.isPattern(/^[A-Z]\w*\.[a-z]\w*$/)),
   with: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
 };
+const PowerReading = Schema.Struct({
+  screen: Schema.Literals(["Awake", "Asleep"]),
+  agent: Schema.Literals(["foreground", "stopped"]),
+  recording: Schema.Boolean,
+});
 const Step = Schema.Union([
   Schema.Struct({ tap: Schema.NonEmptyString }),
   Schema.Struct({ touch: Schema.NonEmptyString, on: Schema.Literals(["website", "grace"]) }),
@@ -349,7 +360,9 @@ const Step = Schema.Union([
   Schema.Struct({ signIn: Schema.Struct({ signedIn: Schema.Boolean, google: Schema.Boolean }) }),
   Schema.Struct({ service: Schema.String.check(Schema.isPattern(/^[A-Z]\w*$/)) }),
   Schema.Struct({ leaveFor: Schema.String.check(Schema.isPattern(/^android\.settings\.[A-Z_]+$/)) }),
-  Schema.Struct({ key: Schema.Literals(["VOLUME_UP", "VOLUME_DOWN"]) }),
+  Schema.Struct({ key: Schema.Literals(["VOLUME_UP", "VOLUME_DOWN", "WAKEUP"]) }),
+  Schema.Struct({ battery: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 })), charging: Schema.Boolean }),
+  Schema.Struct({ power: PowerReading }),
   Schema.Struct({ ...PluginCall, returns: Schema.Record(Schema.String, Schema.Unknown) }),
   Schema.Struct({ ...PluginCall, refuses: Schema.NonEmptyString }),
   Schema.Struct({ evaluate: Schema.NonEmptyString, returns: Schema.Unknown }),
@@ -358,14 +371,19 @@ const Step = Schema.Union([
   Schema.Struct({ forget: Schema.NonEmptyString }),
   Schema.Struct({ approve: Schema.NonEmptyString }),
   Schema.Struct({ notification: Schema.String.check(Schema.isPattern(/^[\w ,.-]+$/)) }),
+  Schema.Struct({ browse: Schema.String.check(Schema.isPattern(/^https:\/\/[\w.-]+\/[\w./-]*$/)) }),
+  Schema.Struct({ inFront: Schema.Literal("Grace"), withinMinutes: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 }))) }),
+  Schema.Struct({ chimed: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5 })) }),
+  Schema.Struct({ network: Schema.Literals(["off", "on"]) }),
+  Schema.Struct({ look: Schema.Literal("reminders") }),
   Schema.Struct({ instrumented: Schema.String.check(Schema.isPattern(/^[\w.]+(,[\w.]+)*$/)) }),
-  Schema.Struct({ restart: Schema.Literal("force-stop") }),
+  Schema.Struct({ restart: Schema.Literals(["force-stop", "reinstall", "reboot"]) }),
 ]);
 type Step = typeof Step.Type;
-type OnDevice = Extract<Step, { service: string } | { leaveFor: string } | { key: string } | { grant: string } | { forget: string } | { approve: string } | { notification: string } | { instrumented: string }>;
+type OnDevice = Extract<Step, { service: string } | { leaveFor: string } | { key: string } | { battery: number } | { power: typeof PowerReading.Type } | { grant: string } | { forget: string } | { approve: string } | { notification: string } | { browse: string } | { inFront: string } | { chimed: number } | { network: string } | { look: string } | { instrumented: string }>;
 type Touch = Extract<Step, { touch: string }>;
 type InSession = Exclude<Step, { restart: string }>;
-const isOnDevice = (step: InSession): step is OnDevice => "service" in step || "leaveFor" in step || "key" in step || "grant" in step || "forget" in step || "approve" in step || "notification" in step || "instrumented" in step;
+const isOnDevice = (step: InSession): step is OnDevice => "service" in step || "leaveFor" in step || "key" in step || "battery" in step || "power" in step || "grant" in step || "forget" in step || "approve" in step || "notification" in step || "browse" in step || "inFront" in step || "chimed" in step || "network" in step || "look" in step || "instrumented" in step;
 const Benchmark = Schema.Struct({
   taskId: Schema.NonEmptyString,
   intent: Schema.NonEmptyString,
@@ -435,7 +453,10 @@ const NodeLock = Schema.Struct({ ...NodeToolchain, sourceSha256: Digest, buildCo
   abi: Abi, sha256: Digest, archiveSha256: Digest, url: SourceArtifact,
 })) });
 const BundlePin = Schema.Struct({ schema: Schema.Literal(1), sourceCommit: Commit, plugins: Schema.Array(Schema.String) });
-const agentBundleInputs = ["agent/entry.vibe", "agent/graceProductPlugin.vibe", "agent/appGuide.ts", "agent/policy.json"];
+const agentBundleInputs = [
+  "agent/entry.vibe", "agent/graceProductPlugin.vibe", "agent/appGuide.ts", "agent/policy.json",
+  "src/actionVocabulary.ts", "src/reply.schema.ts",
+];
 
 function agentBundleInputDigest() {
   const hash = createHash("sha256");
@@ -599,6 +620,14 @@ function optionalEnclaveOrigin(value: string | undefined, release: boolean) {
   return url.origin;
 }
 
+// spec/app/accounts.md, "Only a provider this tablet can finish is offered"
+function microsoftClientId(value: string | undefined) {
+  const trimmed = value?.trim().toLowerCase() ?? "";
+  if (trimmed !== "" && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(trimmed))
+    throw new Error("GRACE_MICROSOFT_CLIENT_ID must be the public client id Microsoft gave Grace's registration");
+  return trimmed;
+}
+
 type TestIssuer = "billworld" | "website";
 function buildAndroid({
   release = false,
@@ -627,6 +656,7 @@ function buildAndroid({
   }
   const selected = cloudProfiles[cloudProfile];
   const enclaveOrigin = optionalEnclaveOrigin(process.env.GRACE_ENCLAVE_ORIGIN, release);
+  const microsoftClient = microsoftClientId(process.env.GRACE_MICROSOFT_CLIENT_ID);
   const output = fixture?.output ?? apkOutput(cloudProfile);
   const project = gradleProject(output, cloudProfile);
   const webDir = cloudProfile === standaloneProfile ? androidPaths.web : `${output}/web`;
@@ -682,10 +712,23 @@ function buildAndroid({
       },
       manifestPlaceholders: { graceCloudCallbackHost: new URL(selected.webOrigin).hostname, graceCloudCallbackPath: selected.callbackPath },
       buildConfigFields: [
+        { name: "LOW_BATTERY_PERCENT", type: "int" as const, value: lowBatteryPercent },
+        { name: "RECOVERED_BATTERY_PERCENT", type: "int" as const, value: recoveredBatteryPercent },
+        { name: "LOW_BATTERY_IDLE_MS", type: "int" as const, value: lowBatteryIdleMs },
+        { name: "AGENT_REST_MS", type: "int" as const, value: agentRestMs },
+        { name: "WAKE_RETRY_LIMIT", type: "int" as const, value: wakeRetryLimit },
+        { name: "WAKE_RETRY_MS", type: "int" as const, value: wakeRetryMs },
+        { name: "NIGHT_STARTS_HOUR", type: "int" as const, value: nightStartsHour },
+        { name: "NIGHT_ENDS_HOUR", type: "int" as const, value: nightEndsHour },
+        { name: "DUE_ARRIVAL_MS", type: "int" as const, value: dueArrivalMs },
+        { name: "DUE_DISPLAY_MS", type: "int" as const, value: dueDisplayMs },
+        { name: "CHIME_FLOOR_PERCENT", type: "int" as const, value: chimeFloorPercent },
+        { name: "REMINDER_LOOK_EVERY_MS", type: "int" as const, value: lookEveryMs },
         ...Object.entries({
           CLOUD_PROFILE: cloudProfile, CLOUD_ENVIRONMENT: selected.environment, CLOUD_API_ORIGIN: selected.apiOrigin,
           CLOUD_WEB_ORIGIN: selected.webOrigin, CLOUD_CALLBACK_PATH: selected.callbackPath,
           ENCLAVE_API_ORIGIN: enclaveOrigin,
+          MICROSOFT_CLIENT_ID: microsoftClient,
           GRACE_UPDATE_MANIFEST_URL: resolvedUpdateManifestUrl,
           GRACE_UPDATE_ALLOWED_HOSTS: resolvedUpdateHosts,
           GRACE_UPDATE_SIGNER_SHA256: resolvedSignerSha256,
@@ -716,6 +759,7 @@ function buildAndroid({
         GRACE_ANDROID_CAPACITOR_PROJECT: project, GRACE_ANDROID_CAPACITOR_WEB_DIR: webDir,
         VITE_GRACE_CLOUD_PROFILE: cloudProfile, VITE_GRACE_CLOUD_API_ORIGIN: selected.apiOrigin, VITE_GRACE_CLOUD_WEB_ORIGIN: selected.webOrigin,
         VITE_ENCLAVE_API_ORIGIN: enclaveOrigin,
+        VITE_GRACE_OUTLOOK_READY: microsoftClient === "" ? "" : "1",
       },
       variants: [variant],
       release,
@@ -897,9 +941,9 @@ function writeCheckedManifest(cloudProfile: CloudProfile, directory: string, iss
           throw new Error(`${name} has an unverified or ambiguous browser intent`);
         return Object.fromEntries(Array.from(data[1].matchAll(/A: android:(\w+)\(\w+\)="([^"]+)"/g), ([, key, value]) => [key, value]));
       });
-    const expectedLinks = [selected.callbackPath, "/android/files/import"].map((route) => ({ scheme: "https", host: callbackHost, path: route }));
+    const expectedLinks = [selected.callbackPath, "/android/files/import", "/android/mail/signed-in"].map((route) => ({ scheme: "https", host: callbackHost, path: route }));
     if (links.length !== expectedLinks.length || !expectedLinks.every((expected) => links.some((link) => isDeepStrictEqual(link, expected))))
-      throw new Error(`${name} must declare the selected account return and Files import links for ${selected.webOrigin}`);
+      throw new Error(`${name} must declare the selected account return, Files import and email sign-in links for ${selected.webOrigin}`);
     for (const [entry, digest] of allowedWake) {
       if (entries.filter((candidate) => candidate === entry).length !== 1) throw new Error(`${name} must package ${entry} once`);
       verifyWakeBytes(unzipEntry(file, entry), digest, `${name}:${entry}`);
@@ -943,6 +987,8 @@ function writeCheckedManifest(cloudProfile: CloudProfile, directory: string, iss
       throw new Error(`${name} lacks the local wake keyword bridge`);
     if (!classes.includes("Ltechnology/graceful/grace/GraceAccount;")) throw new Error(`${name} lacks the native Grace account`);
     if (!classes.includes("Ltechnology/graceful/grace/GraceUpdaterPlugin;")) throw new Error(`${name} lacks the native Grace updater plugin`);
+    if (!classes.includes("Ltechnology/graceful/grace/GraceScreenCapturePlugin;")) throw new Error(`${name} lacks the native Grace screen capture plugin`);
+    if (!classes.includes("Ltechnology/graceful/grace/GraceAttestation;")) throw new Error(`${name} lacks the native Grace attestation helper`);
     const actions = checkPolicy(execFileSync("unzip", ["-p", file, "assets/agent/agent.mjs"], { encoding: "utf8", maxBuffer: 1024 * 1024 * 1024 }));
     const debuggable = application.debuggable === "0xffffffff";
     if (name.includes("-release") && debuggable) throw new Error(`${name} is debuggable, so any computer on USB could read and drive Grace's page`);
@@ -1080,6 +1126,7 @@ async function evaluateStepExpression(send: DevToolsSender, expression: string, 
     if (typeof rawVal === "string" || typeof rawVal === "number" || typeof rawVal === "boolean") return String(rawVal);
     return details.exception?.description ?? details.text;
   };
+  await send({ method: "Runtime.enable", params: {}, schema: Nothing, signal });
   const compiled = await send({
     method: "Runtime.compileScript",
     params: { expression, sourceURL: "grace-exercise-step.js", persistScript: true },
@@ -1101,6 +1148,8 @@ async function evaluateStepExpression(send: DevToolsSender, expression: string, 
     ? { rejects: await readException(executed.exceptionDetails) }
     : { returns: executed.result.value ?? null };
 }
+
+class WebViewClosed extends Error {}
 
 async function devTools(url: string, signal: AbortSignal, cloudProfile: CloudProfile = standaloneProfile) {
   signal.throwIfAborted();
@@ -1141,7 +1190,7 @@ async function devTools(url: string, signal: AbortSignal, cloudProfile: CloudPro
     if (reply.error) waiter?.reject(new Error(reply.error.message));
     else waiter?.resolve(reply.result);
   });
-  const closed = () => new Error("Grace's WebView closed its debugging socket");
+  const closed = () => new WebViewClosed("Grace's WebView closed its debugging socket");
   socket.addEventListener("close", () => rejectAll(closed()));
   let next = 0;
   type Call<S> = { method: string; params: object; schema: S; signal: AbortSignal };
@@ -1495,7 +1544,88 @@ function unpin(serial: typeof EmulatorSerial.Type) {
   return shell(serial, `am broadcast -a ${identity.appId}.action.SUPPORT_UNPIN -n ${identity.appId}/.GraceSupportUnpin`);
 }
 
+// spec/app/shell.md, "Low battery pauses background work and lets Android sleep"; spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
+async function observePower(serial: typeof EmulatorSerial.Type, expected: typeof PowerReading.Type) {
+  const deadline = performance.now() + (expected.agent === "stopped" ? agentRestMs + 30_000 : expected.screen === "Asleep" ? 80_000 : 30_000);
+  const inspect = `dumpsys power | grep 'mWakefulness=' && dumpsys activity services ${identity.appId}/.GraceAgentService && cmd appops get ${identity.appId} RECORD_AUDIO`;
+  let matched = false;
+  for (;;) {
+    const report = await shell(serial, inspect, 10);
+    const service = report.split(/ active services:$/m).slice(1).join("\n").split(/^[ \t]*\* /m).slice(1)
+      .find((record) => record.split("\n", 1)[0]?.includes(`${identity.appId}/.GraceAgentService`));
+    if (!report.includes("ACTIVITY MANAGER SERVICES") || (!service && !report.includes("(nothing)")) || !/RECORD_AUDIO:|No operations/.test(report))
+      throw new Error(`Incomplete Android power observations on ${serial}: ${report}`);
+    const observed = {
+      screen: /mWakefulness=(\w+)/.exec(report)?.[1],
+      agent: service === undefined ? "stopped" : service.startsWith("ServiceRecord{") && service.includes("isForeground=true") ? "foreground" : "present",
+      recording: /RECORD_AUDIO:.*\(running\)/.test(report),
+    };
+    const matches = isDeepStrictEqual(observed, expected);
+    if (matches && matched) return;
+    matched = matches;
+    if (performance.now() >= deadline) throw new Error(`Android reported ${JSON.stringify(observed)}, expected ${JSON.stringify(expected)}`);
+    await delay(500);
+  }
+}
+
+async function withBatterySimulation(serial: typeof EmulatorSerial.Type, journey: () => Promise<void>) {
+  if ((await shell(serial, "getprop ro.kernel.qemu")).trim() !== "1") throw new Error("Only an emulator may simulate the battery");
+  const timeout = (await shell(serial, "settings get system screen_off_timeout")).trim();
+  if (!/^(null|\d+)$/.test(timeout) || (await shell(serial, "dumpsys battery")).includes("UPDATES STOPPED"))
+    throw new Error("The power exercise needs an emulator with a known screen timeout and no battery override");
+  const restore = timeout === "null" ? "settings delete system screen_off_timeout" : `settings put system screen_off_timeout ${timeout}`;
+  const reset = () => {
+    const command = `cmd battery reset; ${restore}; input keyevent KEYCODE_WAKEUP; test "$(settings get system screen_off_timeout)" = "${timeout}" && ! dumpsys battery | grep -q "UPDATES STOPPED"`;
+    execFileSync(sdk("platform-tools/adb"), ["-s", serial, "shell", command], { timeout: 20_000 });
+  };
+  process.prependOnceListener("exit", reset);
+  try {
+    await shell(serial, 'settings put system screen_off_timeout 180000 && test "$(settings get system screen_off_timeout)" = 180000 && input keyevent KEYCODE_WAKEUP');
+    await journey();
+  } finally {
+    process.off("exit", reset);
+    reset();
+  }
+}
+
+const reminderLookJob = 0x475252;
+
+async function observeChimes(serial: typeof EmulatorSerial.Type, pid: string, expected: number) {
+  const deadline = performance.now() + 15_000;
+  for (;;) {
+    const report = await shell(serial, "dumpsys audio | grep 'player piid:' || true");
+    const players = new Set([...report.matchAll(/new player piid:(\d+) uid\/pid:\d+\/(\d+)/g)].flatMap(([, player, owner]) => owner === pid ? [player] : []));
+    const chimed = new Set(report.split("\n").filter((line) => line.includes("USAGE_ALARM")).map((line) => /player piid:(\d+)/.exec(line)?.[1]).filter((player) => player !== undefined && players.has(player)));
+    if (chimed.size >= expected) return;
+    if (performance.now() >= deadline) throw new Error(`Android heard ${chimed.size} chimes from Grace, expected at least ${expected}`);
+    await delay(500);
+  }
+}
+
+async function setNetwork(serial: typeof EmulatorSerial.Type, network: "off" | "on") {
+  const [change, mode] = network === "off" ? ["enable", "enabled"] : ["disable", "disabled"];
+  await shell(serial, `cmd connectivity airplane-mode ${change} && until [ "$(cmd connectivity airplane-mode)" = ${mode} ]; do sleep 1; done`, 60);
+}
+
+async function withNetworkRestored(serial: typeof EmulatorSerial.Type, journey: () => Promise<void>) {
+  if ((await shell(serial, "cmd connectivity airplane-mode")).trim() !== "disabled") throw new Error("An exercise that turns the network off needs an emulator with airplane mode off");
+  try {
+    await journey();
+  } finally {
+    await setNetwork(serial, "on");
+  }
+}
+
 async function onDevice(serial: typeof EmulatorSerial.Type, pid: string, step: OnDevice, cloudProfile: CloudProfile) {
+  if ("battery" in step) {
+    const source = step.charging ? "cmd battery set usb 1 && cmd battery set status 2" : "cmd battery set status 3 && cmd battery unplug";
+    const state = await shell(serial, `${source} && cmd battery set level ${step.battery} && dumpsys battery`);
+    if (!state.includes("UPDATES STOPPED") || !state.includes(`USB powered: ${step.charging}`) ||
+      Number(/\blevel: (\d+)/.exec(state)?.[1]) !== step.battery || Number(/\bstatus: (\d+)/.exec(state)?.[1]) !== (step.charging ? 2 : 3))
+      throw new Error(`Android did not apply ${JSON.stringify(step)}: ${state}`);
+    return;
+  }
+  if ("power" in step) return observePower(serial, step.power);
   if ("instrumented" in step) {
     const apk = path.join(app, gradleProject(apkOutput(cloudProfile), cloudProfile), "build/modules/eliza-browser-surface/outputs/apk/androidTest/debug/eliza-browser-surface-debug-androidTest.apk");
     await adb(["-s", serial, "install", "-r", "-t", apk], 600);
@@ -1512,7 +1642,7 @@ async function onDevice(serial: typeof EmulatorSerial.Type, pid: string, step: O
     return;
   }
   if ("service" in step) {
-    const foreground = `dumpsys activity services ${identity.appId}/.${step.service} | grep -c isForeground=true`;
+    const foreground = `dumpsys activity services ${identity.appId}/.${step.service} | sed -n '/ active services:$/,$p' | grep -c isForeground=true`;
     await shell(serial, `until [ "$(${foreground})" -gt 0 ]; do sleep 1; done`, 120);
     return;
   }
@@ -1542,6 +1672,26 @@ async function onDevice(serial: typeof EmulatorSerial.Type, pid: string, step: O
     await shell(serial, `am start -W -n ${activity}`, 120);
     return;
   }
+  // spec/app/notices.md, "A due reminder is a sheet of its own, one at a time, that wakes the screen"
+  const resumed = "dumpsys activity activities | grep topResumedActivity";
+  if ("browse" in step) {
+    await shell(serial, `am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d ${step.browse}`, 120);
+    await shell(serial, `until ${resumed} | grep -vqF '${identity.appId}/'; do sleep 1; done`, 60);
+    return;
+  }
+  if ("inFront" in step) {
+    await shell(serial, `until ${resumed} | grep -qF '${activity}'; do input keyevent KEYCODE_WAKEUP; sleep 1; done`, (step.withinMinutes ?? 4) * 60);
+    return;
+  }
+  // spec/app/notices.md, "A due reminder chimes softly once each time it asks, even on a muted tablet"
+  if ("chimed" in step) return observeChimes(serial, pid, step.chimed);
+  if ("network" in step) return setNetwork(serial, step.network);
+  // spec/app/calendar.md, "A sleeping tablet looks for changed reminders about every fifteen minutes"
+  if ("look" in step) {
+    const report = await shell(serial, `cmd jobscheduler run -f ${identity.appId} ${reminderLookJob}`);
+    if (!report.includes("Running job")) throw new Error(`Android did not run Grace's look at her reminders: ${report}`);
+    return;
+  }
   await unpin(serial);
   await shell(serial, `am start -W -a ${step.leaveFor}`, 120);
   await shell(serial, `am kill ${identity.appId}`);
@@ -1566,33 +1716,55 @@ async function makeDeviceOwner(serial: typeof EmulatorSerial.Type) {
     .catch(failing(`Making Grace the device owner of ${serial}, which Android allows only on an emulator with no accounts and no other owner`));
 }
 
+// spec/app/shell.md, "A managed tablet opens Grace when it starts, and Home returns to her"
+async function reboot(serial: typeof EmulatorSerial.Type) {
+  const before = (await shell(serial, "cat /proc/sys/kernel/random/boot_id")).trim();
+  await adb(["-s", serial, "reboot"]);
+  await adb(["-s", serial, "wait-for-disconnect"], 120);
+  await adb(["-s", serial, "wait-for-device", "shell", booted], 900).catch(failing(`Waiting for ${serial} to start again`));
+  if ((await shell(serial, "cat /proc/sys/kernel/random/boot_id")).trim() === before) throw new Error(`${serial} did not restart`);
+  await shell(serial, `until dumpsys activity activities | grep topResumedActivity | grep -qF '${activity}' && dumpsys activity activities | grep -qF mLockTaskModeState=LOCKED; do sleep 1; done`, 600)
+    .catch(failing(`Waiting for ${serial} to open Grace, pinned, by itself after it restarted`));
+}
+
 async function walk(serial: typeof EmulatorSerial.Type, exercise: ReadonlyArray<Step>, release: boolean, cloudProfile: CloudProfile, benchmark?: BenchmarkRun) {
-  await installGrace(serial, path.join(app, apkOutput(cloudProfile), `${variant}-${release ? "release" : "debug"}.apk`));
+  const apk = path.join(app, apkOutput(cloudProfile), `${variant}-${release ? "release" : "debug"}.apk`);
+  await installGrace(serial, apk);
   await makeDeviceOwner(serial);
-  await shell(serial, `cmd package set-home-activity ${activity}`);
   const resolveHome = "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -n 1";
+  if ((await shell(serial, resolveHome)).trim() !== activity) await shell(serial, `am start -W -n ${activity}`, 120);
   await shell(serial, `until [ "$(${resolveHome})" = ${activity} ]; do sleep 1; done`, 600)
     .catch(async (error: unknown) => failing(`Waiting for Home to resolve to Grace rather than ${(await shell(serial, resolveHome).catch(String)).trim()}`)(error));
   const webView = /Current WebView package \(name, version\): \((.*)\)/.exec(await shell(serial, "dumpsys webviewupdate"))?.[1];
   process.stdout.write(`${serial} ${webView ?? "WebView unknown"}\n`);
   let segment: InSession[] = [];
-  const segments = [segment];
   for (const step of exercise) {
-    if ("restart" in step) segments.push(segment = []);
-    else segment.push(step);
-  }
-  for (const [index, steps] of segments.entries()) {
-    if (index > 0) {
-      await shell(serial, `am force-stop ${identity.appId}`);
-      process.stdout.write(`${JSON.stringify({ restart: "force-stop" })} ok\n`);
+    if (!("restart" in step)) {
+      segment.push(step);
+      continue;
     }
-    await visit(serial, steps, release, cloudProfile, benchmark);
+    await visit(serial, segment, release, cloudProfile, benchmark);
+    segment = [];
+    if (step.restart === "reinstall") {
+      const previous = (await shell(serial, `pidof ${identity.appId}`)).trim();
+      await adb(["-s", serial, "install", "-r", apk], 1800);
+      if (previous === (await shell(serial, `pidof ${identity.appId} || true`)).trim()) throw new Error("Grace did not stop for a cold start after reinstall");
+    } else if (step.restart === "reboot") await reboot(serial);
+    else await shell(serial, `am force-stop ${identity.appId}`);
+    process.stdout.write(`${JSON.stringify(step)} ok\n`);
   }
+  await visit(serial, segment, release, cloudProfile, benchmark);
 }
 
 async function visit(serial: typeof EmulatorSerial.Type, exercise: ReadonlyArray<InSession>, release: boolean, cloudProfile: CloudProfile, benchmark?: BenchmarkRun) {
-  const started = await shell(serial, "am start -W -a android.intent.action.MAIN -c android.intent.category.HOME", 120);
-  if (!started.includes(`Activity: ${activity}`)) throw new Error(`Grace is not Home on ${serial}:\n${started}`);
+  const inspectingPower = exercise.some((step) => "power" in step);
+  const alreadyHome = inspectingPower && (await shell(serial, "dumpsys activity activities | grep topResumedActivity || true")).includes(activity);
+  if (!alreadyHome) {
+    const started = await shell(serial, "am start -W -a android.intent.action.MAIN -c android.intent.category.HOME", 120);
+    if (!started.includes(`Activity: ${activity}`)) throw new Error(`Grace is not Home on ${serial}:\n${started}`);
+  }
+  if (inspectingPower) await shell(serial,
+    `until dumpsys window | grep -F mCurrentFocus= | grep -qF '${identity.appId}/'; do sleep 1; done`, 180);
   if (release) {
     const running = (await shell(serial, `for i in $(seq 120); do pidof ${identity.appId} && exit; sleep 1; done`, 180)).trim();
     if (!/^\d+$/.test(running)) throw new Error(`Expected one process of Grace's release build on ${serial}, found "${running}"`);
@@ -1600,17 +1772,37 @@ async function visit(serial: typeof EmulatorSerial.Type, exercise: ReadonlyArray
   }
   const debuggable = `grep -q "webview_devtools_remote_$pid$" /proc/net/unix && echo "$pid" && exit`;
   const waitForPid = `for i in $(seq 120); do pid=$(pidof ${identity.appId}); case "$pid" in *" "*) echo "$pid"; exit;; "") ;; *) ${debuggable};; esac; sleep 1; done`;
-  await withGracePage(serial, waitForPid, async (page, pid, listTargets) => {
+  let starting = inspectingPower;
+  const session = () => withGracePage(serial, waitForPid, async (page, pid, listTargets) => {
     const showing = (what: string) => async (error: unknown) =>
       failing(`${what}${await page.describe().then((shown) => ` (the page shows ${shown})`, () => "")}`)(error);
+    if (inspectingPower) {
+      const setup = `Boolean(document.querySelector('section[aria-label="Setting up"]'))`;
+      const ready = AbortSignal.timeout(180_000);
+      await page.until(`document.readyState === "complete" && (${setup} || ${selectedHome})`, ready);
+      starting = false;
+      if (await page.value(setup, ready) === true) await page.step({ tap: "Close" }, ready);
+      await page.until(`!${setup}`, ready);
+    }
     await page.until(selectedHome, AbortSignal.timeout(180_000)).catch(showing("Waiting for Home"));
-    for (const step of exercise) {
+    for (const requested of exercise) {
+      let step = requested;
+      if (inspectingPower && "tap" in step && step.tap === "Ask Grace") {
+        const offline = await page.value(`document.querySelector('nav[aria-label="Rail"] button[aria-label^="Ask Grace."]')?.ariaLabel`, AbortSignal.timeout(5000));
+        if (typeof offline === "string") step = { tap: offline };
+      }
       const description = "into" in step ? `Enter text in ${step.into}` : JSON.stringify(step);
       await ("touch" in step ? touch(serial, page, listTargets, step) : isOnDevice(step) ? onDevice(serial, pid, step, cloudProfile) : page.step(step)).catch(showing(description));
       process.stdout.write(`${description} ok\n`);
     }
     if (benchmark) await runBenchmark(benchmark, page, listTargets);
   }, 180, cloudProfile);
+  try {
+    await session();
+  } catch (error) {
+    if (!starting || !(error instanceof WebViewClosed)) throw error;
+    await session();
+  }
 }
 
 async function withGracePage(serial: typeof EmulatorSerial.Type, waitForPid: string, run: (page: Awaited<ReturnType<typeof devTools>>, pid: string, listTargets: () => Promise<typeof Targets.Type>) => Promise<void>, socketTimeoutSeconds = 180, cloudProfile: CloudProfile = standaloneProfile) {
@@ -1639,8 +1831,9 @@ async function withGracePage(serial: typeof EmulatorSerial.Type, waitForPid: str
   }
 }
 
+const booted = 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done';
+
 async function deliver({ serial, exited }: Target, exercise: ReadonlyArray<Step>, release: boolean, cloudProfile: CloudProfile, benchmark?: BenchmarkRun) {
-  const booted = 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done';
   await Promise.race([adb(["-s", serial, "wait-for-device", "shell", booted], 900), exited]).catch(failing("Waiting for the emulator to boot"));
   const installing = (await shell(serial, "date +%s")).trim();
   const anrs = async () => (await shell(serial, `logcat -d -b events -s am_anr -T ${installing}.000`))
@@ -1650,7 +1843,8 @@ async function deliver({ serial, exited }: Target, exercise: ReadonlyArray<Step>
     if (graces.length) throw new Error(`Grace was not responding on ${serial}:\n${graces.join("\n")}`, { cause });
     return events.length;
   };
-  await walk(serial, exercise, release, cloudProfile, benchmark).catch(async (error: unknown) => {
+  const journey = () => walk(serial, exercise, release, cloudProfile, benchmark);
+  await (exercise.some((step) => "battery" in step) ? withBatterySimulation(serial, journey) : exercise.some((step) => "network" in step) ? withNetworkRestored(serial, journey) : journey()).catch(async (error: unknown) => {
     responding(await anrs().catch(() => { throw error; }), error);
     throw error;
   });

@@ -2,7 +2,6 @@
 import {
   canChangeCarePlanMode,
   canCircleClosed,
-  canRecordOutcome,
   canRenameSeniorProfile,
   canUpdateTabletHealth,
   type CarePlanMode,
@@ -28,7 +27,6 @@ import {
   ALL_CAREGIVER_ROLES,
   ALL_HOUSEHOLD_AREAS,
   PRIMARY_ROLES,
-  REMINDER_ROLES,
   resolveMemberId,
   type CaregiverRole,
 } from "../companionTypes.ts"
@@ -47,6 +45,7 @@ export function makeCircleActions(
   today: TodayDigestMachine.Shape,
   circle: CareCircleMachine.Shape,
   enclave: EnclaveClient.Shape,
+  isRemoteControlActive: () => boolean = () => false,
 ) {
   return {
     effect hydrateHousehold() {
@@ -158,6 +157,7 @@ export function makeCircleActions(
     },
     effect setMemberScreenView(memberId: string, allowed: boolean) {
       const by = try actorFor(sessionSvc, "circle", PRIMARY_ROLES)
+      if (allowed) try ensureAllowed(isRemoteControlActive(), "Remote screen control is turned off.")
       try ensureAllowed(
         canSetScreenView(try circle.get(), memberId, allowed, by),
         "Only she can change who sees her screen unless the plan is Managed.",
@@ -167,6 +167,7 @@ export function makeCircleActions(
     },
     effect setMemberScreenControl(memberId: string, allowed: boolean) {
       const by = try actorFor(sessionSvc, "circle", PRIMARY_ROLES)
+      try ensureAllowed(!allowed || isRemoteControlActive(), "Remote screen control is turned off.")
       try ensureAllowed(
         canSetScreenControl(try circle.get(), memberId, allowed, by),
         "Only she can change who controls her screen unless the plan is Managed, and only while video calling is on.",
@@ -223,18 +224,6 @@ export function makeCircleActions(
       const relay = cloudRelayAckSender(ack.enclaveAck)
       if (relay !== undefined && canCircleClosed(try today.get(), "HelpAsked", relay)) {
         try today.send({ type: "circleClosed", concern: "HelpAsked" }, relay)
-      }
-    },
-    effect markReminderDone(seq: number) {
-      try actorFor(sessionSvc, "today", REMINDER_ROLES)
-      const saved = try enclave.syncCalendar({ action: "markReminderDone", data: { seq, caregiverMarked: true } })
-      const host = tabletHostAckSender("enclaveAck" in saved ? saved.enclaveAck : saved)
-      try ensureAllowed(
-        host !== undefined && canRecordOutcome(try today.get(), seq, "Done", true, host),
-        "That reminder can't be marked done right now.",
-      )
-      if (host !== undefined) {
-        try today.send({ type: "recordOutcome", seq, went: "Done", caregiverMarked: true }, host)
       }
     },
   }

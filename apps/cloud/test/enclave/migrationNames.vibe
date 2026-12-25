@@ -16,4 +16,6 @@ export const enclaveUpgradeMigrations = [
   "0209_grace_screen_permissions.sql",
   "0210_grace_reminder_clock.sql",
   "0211_grace_companion_stations.sql",
+  "0212_grace_vault_caregiver_denied.sql",
+  "0213_grace_household_media.sql",
 ] as const

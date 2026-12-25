@@ -1,7 +1,7 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"
 import { Cause, Effect, Exit } from "effect";
 import { createContext, use, useCallback, useState, useSyncExternalStore } from "react";
-import { resolvedSeniorLabel, showsCallAndScreenControlUi, type CompanionPairing } from "../gen/companion.ts";
+import { resolvedSeniorLabel, showsCallAndScreenControlUi, showsRemoteControlUi, type CompanionPairing } from "../gen/companion.ts";
 import { useMachineSelector as usePairingMachine } from "../gen/companion.react.ts";
 import { useMachineSelector as useNotificationsMachine } from "../gen/companion__notifications.react.ts";
 import { useMachineSelector as useSharedCalendarMachine } from "../gen/companion__sharedCalendar.react.ts";
@@ -26,11 +26,11 @@ import {
   type CompanionHouseholdParityState,
   type CompanionMediaState,
   type CompanionNotificationPrefs,
-  type CompanionPasswordVaultState,
   type CompanionUiMetaState,
   type HouseholdSession,
 } from "./companionTypes.ts";
 import type { CompanionIdentitySession } from "./identityClient.vibe";
+import type { CallMediaSnapshot } from "./livekitMedia.ts";
 
 type CompanionReading = Effect.Success<ReturnType<typeof readCompanion>>;
 type MachineStates = Omit<
@@ -38,7 +38,6 @@ type MachineStates = Omit<
   | "sessionSvc"
   | "mediaStore"
   | "activityLogStore"
-  | "passwordVaultStore"
   | "parityStore"
   | "uiMetaStore"
   | "billStore"
@@ -46,6 +45,7 @@ type MachineStates = Omit<
   | "notifPrefsStore"
   | "calendarMetaStore"
   | "callMediaStore"
+  | "callMediaController"
   | "identityStore"
 >;
 type MachineKey = keyof MachineStates;
@@ -97,11 +97,6 @@ export function useActivityLogState(): CompanionActivityLogState {
   return useSyncExternalStore(activityLogStore.subscribe, activityLogStore.get, activityLogStore.get);
 }
 
-export function usePasswordVaultState(): CompanionPasswordVaultState {
-  const { passwordVaultStore } = useCompanion().reading;
-  return useSyncExternalStore(passwordVaultStore.subscribe, passwordVaultStore.get, passwordVaultStore.get);
-}
-
 export function useHouseholdParityState(): CompanionHouseholdParityState {
   const { parityStore } = useCompanion().reading;
   return useSyncExternalStore(parityStore.subscribe, parityStore.get, parityStore.get);
@@ -135,6 +130,11 @@ export function useCalendarMeta(): CompanionCalendarMeta {
 export function useCallMediaState(): CompanionCallMediaState {
   const { callMediaStore } = useCompanion().reading;
   return useSyncExternalStore(callMediaStore.subscribe, callMediaStore.get, callMediaStore.get);
+}
+
+export function useCallMediaSnapshot(): CallMediaSnapshot {
+  const { callMediaController } = useCompanion().reading;
+  return useSyncExternalStore(callMediaController.subscribe, callMediaController.read, callMediaController.read);
 }
 
 export function useIdentitySession(): CompanionIdentitySession {
@@ -181,6 +181,12 @@ export const useBillPaySelector = primedSelector("billPay", useBillPayMachine);
 
 export function useVideoCallingEnabled(): boolean {
   return useCallingSelector(showsCallAndScreenControlUi);
+}
+
+export function useRemoteControlEnabled(): boolean {
+  const remoteMachineOn = useCallingSelector(showsRemoteControlUi);
+  const callMedia = useCallMediaState();
+  return remoteMachineOn && callMedia.remoteControlEnabled;
 }
 
 const selectTodayName = (today: TodayDigest) => today.seniorName;

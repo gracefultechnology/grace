@@ -1,5 +1,7 @@
 const root = document.getElementById("uber-root");
 
+const RIDER_OPTIONS = ["For me", "For a family member", "For a guest"];
+
 const ui = {
   state: null,
   places: [],
@@ -7,6 +9,8 @@ const ui = {
   dropoffQuery: "",
   activeInput: null,
   profileMenuOpen: false,
+  riderMenuOpen: false,
+  lastRoute: null,
   modal: null,
   loginStep: "email",
   loginEmail: "",
@@ -50,6 +54,8 @@ async function apiPost(url, payload = {}) {
 function currentRoute() {
   const p = window.location.pathname;
   if (p === "/login") return "login";
+  if (p === "/go/pickup") return "pickup";
+  if (p === "/go/drop") return "drop";
   if (p === "/go/product-selection") return "products";
   if (p === "/go/dispatching") return "dispatching";
   if (p === "/go/select-time") return "select-time";
@@ -59,6 +65,7 @@ function currentRoute() {
 function navigate(path) {
   window.history.pushState({}, "", path);
   ui.profileMenuOpen = false;
+  ui.riderMenuOpen = false;
   ui.activeInput = null;
   render();
 }
@@ -158,9 +165,9 @@ function renderHeader(route) {
                   ? `<div class="ub-profile-menu" data-testid="user-profile-menu-container" role="menu">
                       <h3>${esc(st.user.displayName)}</h3>
                       <p>★ ${esc(st.user.rating)} · ${esc(st.user.email)}</p>
-                      <a class="ub-menu-item" href="/stub/wallet">Wallet (${esc(st.paymentMethod)})</a>
-                      <a class="ub-menu-item" href="/stub/help">Help</a>
-                      <button type="button" class="ub-menu-item danger" id="ub-signout-trigger" data-tracking-name="LOG_OUT">Sign out</button>
+                      <a class="ub-menu-item" role="menuitem" href="/stub/wallet">Wallet (${esc(st.paymentMethod)})</a>
+                      <a class="ub-menu-item" role="menuitem" href="/stub/help">Help</a>
+                      <button type="button" class="ub-menu-item danger" role="menuitem" id="ub-signout-trigger" data-tracking-name="LOG_OUT">Sign out</button>
                     </div>`
                   : ""
               }`
@@ -262,8 +269,17 @@ function renderHomePanel() {
         <span>▾</span>
       </button>
 
-      <div>
-        <button type="button" class="ub-chip-btn" id="ub-rider-btn">👤 ${esc(st.riderFor)} ▾</button>
+      <div style="position:relative;">
+        <button type="button" class="ub-chip-btn" id="ub-rider-btn" aria-haspopup="menu" aria-expanded="${ui.riderMenuOpen}">👤 ${esc(st.riderFor)} ▾</button>
+        ${
+          ui.riderMenuOpen
+            ? `<div class="ub-profile-menu" data-testid="rider-switcher-menu" role="menu" aria-label="Switch rider" style="left:0;right:auto;top:40px;min-width:220px;">
+                ${RIDER_OPTIONS.map(
+                  (opt) => `<button type="button" class="ub-menu-item" role="menuitemradio" aria-checked="${st.riderFor === opt}" data-set-rider="${esc(opt)}">${st.riderFor === opt ? "✓ " : ""}${esc(opt)}</button>`,
+                ).join("")}
+              </div>`
+            : ""
+        }
       </div>
 
       <button type="button" class="ub-cta-btn" id="ub-search-btn" aria-label="Search" ${canSearch ? "" : "disabled"}>Search</button>
@@ -455,9 +471,15 @@ function renderModal() {
 function render() {
   if (!ui.state) return;
   const route = currentRoute();
+  const routeChanged = route !== ui.lastRoute;
+  ui.lastRoute = route;
+  if (routeChanged) {
+    if (route === "pickup") ui.activeInput = "pickup";
+    else if (route === "drop") ui.activeInput = "dropoff";
+  }
   if (route === "login") {
     root.innerHTML = renderLoginPage();
-    bindEvents(route);
+    bindEvents(route, routeChanged);
     return;
   }
   let leftPanel = "";
@@ -468,16 +490,16 @@ function render() {
 
   root.innerHTML = `
     ${renderHeader(route)}
-    <main class="ub-workspace">
+    <main class="ub-workspace" data-uber-route="${esc(route)}">
       ${leftPanel}
       ${renderMap()}
     </main>
     ${renderModal()}
   `;
-  bindEvents(route);
+  bindEvents(route, routeChanged);
 }
 
-function bindEvents(route) {
+function bindEvents(route, routeChanged = false) {
   root.querySelectorAll("[data-nav]").forEach((el) => {
     el.addEventListener("click", (e) => {
       e.preventDefault();
@@ -486,7 +508,19 @@ function bindEvents(route) {
   });
 
   const profileBtn = document.getElementById("ub-profile-btn");
-  if (profileBtn) profileBtn.addEventListener("click", () => { ui.profileMenuOpen = !ui.profileMenuOpen; render(); });
+  if (profileBtn) profileBtn.addEventListener("click", () => { ui.profileMenuOpen = !ui.profileMenuOpen; ui.riderMenuOpen = false; render(); });
+
+  const riderBtn = document.getElementById("ub-rider-btn");
+  if (riderBtn) riderBtn.addEventListener("click", () => { ui.riderMenuOpen = !ui.riderMenuOpen; ui.profileMenuOpen = false; render(); });
+
+  root.querySelectorAll("[data-set-rider]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const res = await apiPost("/api/uber/route", { riderFor: btn.getAttribute("data-set-rider") });
+      ui.state = res.state;
+      ui.riderMenuOpen = false;
+      render();
+    });
+  });
 
   const activityBtn = document.getElementById("ub-activity-btn");
   if (activityBtn) {
@@ -548,6 +582,13 @@ function bindEvents(route) {
     });
   }
 
+  if (routeChanged && route === "pickup" && pickupInput) {
+    pickupInput.focus();
+  }
+  if (routeChanged && route === "drop" && dropoffInput) {
+    dropoffInput.focus();
+  }
+
   const clearPickup = document.getElementById("ub-clear-pickup");
   if (clearPickup) clearPickup.addEventListener("click", async () => { ui.pickupQuery = ""; const res = await apiPost("/api/uber/route", { pickup: null }); ui.state = res.state; render(); });
 
@@ -555,7 +596,7 @@ function bindEvents(route) {
   if (clearDropoff) clearDropoff.addEventListener("click", async () => { ui.dropoffQuery = ""; const res = await apiPost("/api/uber/route", { dropoff: null }); ui.state = res.state; render(); });
 
   root.querySelectorAll("[data-pick-place]").forEach((li) => {
-    li.addEventListener("click", async () => {
+    const choosePlace = async () => {
       const which = li.getAttribute("data-pick-place");
       const placeId = li.getAttribute("data-place-id");
       const place = ui.places.find((p) => p.id === placeId);
@@ -565,7 +606,16 @@ function bindEvents(route) {
       ui.activeInput = null;
       const res = await apiPost("/api/uber/route", which === "pickup" ? { pickup: place } : { dropoff: place });
       ui.state = res.state;
-      render();
+      if (route === "pickup" && !ui.state.dropoff) navigate("/go/drop");
+      else if (route === "pickup" || route === "drop") navigate("/go/home");
+      else render();
+    };
+    li.addEventListener("click", choosePlace);
+    li.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        choosePlace();
+      }
     });
   });
 
@@ -597,10 +647,17 @@ function bindEvents(route) {
   }
 
   root.querySelectorAll('[data-testid="product_selector.list_item"]').forEach((li) => {
-    li.addEventListener("click", async () => {
+    const chooseProduct = async () => {
       const res = await apiPost("/api/uber/route", { selectedProductId: li.getAttribute("data-itemid") });
       ui.state = res.state;
       render();
+    };
+    li.addEventListener("click", chooseProduct);
+    li.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        chooseProduct();
+      }
     });
   });
 

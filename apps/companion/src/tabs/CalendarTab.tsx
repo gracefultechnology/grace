@@ -1,4 +1,4 @@
-// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment"; spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"
+// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment"; spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"; spec/companion/sharedCalendar.md, "A calendar an earlier version called connected is corrected once"
 import {
   Alert,
   Avatar,
@@ -44,8 +44,10 @@ import {
   dayRows,
   gettingThereFor,
   reminderRowsForDay,
+  tellsNeverConnected,
   type CalendarRole,
   type EventKind,
+  type ExternalProvider,
   type GettingThereShown,
   type GraceReceipt,
   type SharedCalendar,
@@ -74,7 +76,7 @@ import {
   useSession,
   useUiMetaState,
 } from "../useCompanion.ts";
-import { RemindersSection, WeekdayPicker } from "./RemindersSection.tsx";
+import { RemindersSection, TellFamilyChoice, WeekdayPicker } from "./RemindersSection.tsx";
 
 const EVENT_KIND_OPTIONS: SegmentedOption[] = [
   { value: "Appointment", label: "Appointment" },
@@ -145,6 +147,8 @@ function roleLabel(role: CalendarRole, seniorLabel: string): string {
       return "Care helper";
     case "FamilyMember":
       return "Family member";
+    case "CalendarProvider":
+      return "Connected calendar";
     case "SeniorOwner":
       return seniorLabel;
   }
@@ -431,14 +435,7 @@ function SharedEventComposer({
           {repeats === "OnDays" ? (
             <WeekdayPicker days={days} ariaLabel="Days of week" onChange={setDays} />
           ) : null}
-          <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-tile bg-card px-3.5 py-2 text-detail font-semibold text-foreground">
-            <Checkbox
-              aria-label="Tell family if missed"
-              checked={tellFamily}
-              onCheckedChange={(checked) => setTellFamily(checked === true)}
-            />
-            <span>Tell family if not done</span>
-          </label>
+          <TellFamilyChoice checked={tellFamily} onChange={setTellFamily} />
         </>
       ) : (
         <>
@@ -483,6 +480,8 @@ function SharedEventComposer({
         size="md"
         loading={busy}
         disabled={busy || !canCreate}
+        data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"'
+        data-quint="createSharedEvent"
         className="min-h-12 rounded-full text-control font-bold"
         onClick={() => {
           void run((shell) =>
@@ -956,6 +955,47 @@ function ActiveCalendarEventCard({
   );
 }
 
+function providerName(provider: ExternalProvider): string {
+  switch (provider) {
+    case "GoogleCal":
+      return "Google Calendar";
+    case "AppleIcloud":
+      return "Apple iCloud";
+    case "OutlookM365":
+      return "Outlook";
+    case "IcsFeed":
+      return "Your calendar link";
+  }
+}
+
+function NeverConnectedNotice({ provider, seniorLabel, onHeard }: {
+  provider: ExternalProvider;
+  seniorLabel: string;
+  onHeard: () => void;
+}) {
+  return (
+    <section
+      aria-label="Calendar connection"
+      className="flex flex-wrap items-center justify-between gap-2 rounded-row border border-border bg-info-soft px-4 py-3"
+    >
+      <span className="text-detail font-semibold text-foreground">
+        {providerName(provider)} was never connected. Nothing was copied between it and{" "}
+        {seniorLabel ? `${seniorLabel}’s` : "her"} calendar.
+      </span>
+      <Button
+        variant="outline"
+        size="sm"
+        className="min-h-11 rounded-full"
+        data-story='spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"'
+        data-quint="tellsNeverConnected"
+        onClick={onHeard}
+      >
+        OK
+      </Button>
+    </section>
+  );
+}
+
 export function CalendarTab() {
   const session = useSession();
   const currentCalendar = useCalendarSelector(selectCalendarMain);
@@ -1026,6 +1066,14 @@ export function CalendarTab() {
   return (
     <div data-companion-tab="calendar" className="flex flex-col gap-4">
       {error ? <Alert variant="caution">{error}</Alert> : null}
+      {calendarMeta.storedProvider !== undefined && author !== undefined &&
+      tellsNeverConnected(true, calendarMeta.neverConnectedTold === true, author) ? (
+        <NeverConnectedNotice
+          provider={calendarMeta.storedProvider}
+          seniorLabel={seniorLabel}
+          onHeard={() => void run((shell) => shell.heardNeverConnected())}
+        />
+      ) : null}
 
       <section aria-label="Schedule" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1125,6 +1173,8 @@ export function CalendarTab() {
                     variant="outline"
                     size="sm"
                     aria-label={`Remove ${item.title}`}
+                    data-story={'spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else\'s entry"'}
+                    data-quint="deleteSharedEvent"
                     className="min-h-11 rounded-full border-destructive/35 text-destructive"
                     onClick={() => void run((shell) => shell.removeExtraCalendarEvent(item.id, calendarMeta.calendarRevision))}
                   >

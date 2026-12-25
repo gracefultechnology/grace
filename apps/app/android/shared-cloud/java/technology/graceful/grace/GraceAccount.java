@@ -27,6 +27,8 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -97,9 +99,25 @@ public final class GraceAccount extends ElizaSignInPlugin {
    && CALLBACK.getEncodedPath().equals(address.getEncodedPath());
  }
 
+ // spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"
  static Uri hostedView(Context context, String view) throws Exception {
   if (!"email".equals(view) && !"calendar".equals(view)) throw new IllegalArgumentException("Unknown hosted account view");
-  throw new IllegalStateException("This hosted account view is unavailable on Eliza Cloud");
+  var owner = GracePasswordsOwner.stableSession(context);
+  if (owner == null || owner.accountId() == null || owner.accountId().isEmpty()) {
+   throw new IllegalStateException("Sign in to open hosted account view");
+  }
+  Uri origin = Uri.parse(BuildConfig.CLOUD_WEB_ORIGIN);
+  if (!"https".equals(origin.getScheme()) || origin.getEncodedAuthority() == null || origin.getEncodedAuthority().isEmpty()) {
+   throw new IllegalStateException("Invalid hosted account origin");
+  }
+  byte[] digest = MessageDigest.getInstance("SHA-256").digest(owner.accountId().getBytes(StandardCharsets.UTF_8));
+  StringBuilder ownerHint = new StringBuilder(64);
+  for (byte value : digest) ownerHint.append(String.format(Locale.ROOT, "%02x", value & 0xff));
+  return origin.buildUpon()
+   .path("/")
+   .appendQueryParameter("owner_hint", ownerHint.toString())
+   .fragment(view)
+   .build();
  }
 
  @Override public void load() {
@@ -211,7 +229,7 @@ public final class GraceAccount extends ElizaSignInPlugin {
     recovery.accountChanged();
     return change.call();
    } finally {
-    GracePasswordsOwner.leavingAccountChange();
+    GracePasswordsOwner.leavingAccountChange(context);
     try {
      var owner = session(context);
      if (owner != null) GracePasswordsOwner.confirmVerifiedAccount(context, owner);
@@ -284,9 +302,23 @@ public final class GraceAccount extends ElizaSignInPlugin {
   GraceOwnerRead.accountRequest(getContext(), call, ACCOUNT);
  }
 
+ @PluginMethod public void openPaymentPage(PluginCall call) {
+  GraceOwnerRead.openPaymentPage(getActivity(), call);
+ }
+
  @PluginMethod public void enclaveRequest(PluginCall call) {
   GraceEnclaveRequest.run(getContext(), call);
  }
+
+ @PluginMethod public void beginMailSignIn(PluginCall call) { GraceMicrosoftMail.beginSignIn(call, getActivity()); }
+
+ @PluginMethod public void cancelMailSignIn(PluginCall call) { GraceMicrosoftMail.cancelSignIn(call); }
+
+ @PluginMethod public void mailRequest(PluginCall call) { GraceMicrosoftMail.request(call, getContext()); }
+
+ @PluginMethod public void forgetMail(PluginCall call) { GraceMicrosoftMail.forget(call, getContext()); }
+
+ @PluginMethod public void keepOnlyMail(PluginCall call) { GraceMicrosoftMail.keepOnly(call, getContext()); }
 
  @PluginMethod public void connectGoogle(PluginCall call) {
   GraceGoogleConnection.connect(call, getActivity());

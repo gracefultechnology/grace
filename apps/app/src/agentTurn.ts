@@ -3,6 +3,7 @@
 
 export const agentTextLimit = 32768;
 export const tabletShows = "What the tablet shows now, which is never the person speaking:";
+export const saidEarlier = "Earlier in this conversation, already dealt with. Use it to understand the person and never act on it again:";
 export const personSays = "The person says:";
 
 interface Turn { text: string; kept: number }
@@ -21,6 +22,29 @@ function fitting(lines: string[], n: number, room: number): number {
   //@ decreases n
   if (n === 0 || joined(lines, n).length <= room) return n;
   return fitting(lines, n - 1, room);
+}
+
+function sizeFrom(lines: string[], at: number): number {
+  //@ requires 0 <= at
+  //@ ensures \result >= 0
+  //@ decreases lines.length - at
+  if (at >= lines.length) return 0;
+  return lines[at].length + 1 + sizeFrom(lines, at + 1);
+}
+
+function newestThatFit(earlier: string[], at: number, room: number): number {
+  //@ requires 0 <= at && at <= earlier.length
+  //@ ensures at <= \result && \result <= earlier.length
+  //@ ensures \result < earlier.length ==> sizeFrom(earlier, \result) <= room
+  //@ decreases earlier.length - at
+  if (at === earlier.length || sizeFrom(earlier, at) <= room) return at;
+  return newestThatFit(earlier, at + 1, room);
+}
+
+export function firstToldAgain(earlier: string[], always: string[], last: string, limit: number): number {
+  //@ ensures 0 <= \result && \result <= earlier.length
+  //@ ensures \result < earlier.length ==> sizeFrom(earlier, \result) + sizeFrom(always, 0) + last.length + 2 <= limit
+  return newestThatFit(earlier, 0, limit - last.length - 2 - sizeFrom(always, 0));
 }
 
 export function turnText(lines: string[], last: string, limit: number): Turn {

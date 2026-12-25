@@ -1,6 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 import { Calendar } from "lucide-react";
-import { cn } from "../lib/cn.ts";
+import { cn, focusRing } from "../lib/cn.ts";
 import { GraceOrb } from "./GraceOrb.tsx";
 
 export type SleepScreenProps = ComponentProps<"div"> & {
@@ -23,10 +23,34 @@ export type SleepScreenProps = ComponentProps<"div"> & {
  * @design packages/design-system/design.md#grace
  * @design packages/design-system/design.md#screens
  */
-export function SleepScreen({ time, date, next, nextIcon = <Calendar size={28} strokeWidth={2} />, hint, className, ...props }: SleepScreenProps) {
+export function SleepScreen({
+  time,
+  date,
+  next,
+  nextIcon = <Calendar size={28} strokeWidth={2} />,
+  hint,
+  role = "button",
+  tabIndex = 0,
+  "aria-label": ariaLabel,
+  onClick,
+  onKeyDown,
+  className,
+  ...props
+}: SleepScreenProps) {
   return (
     <div
-      className={cn("absolute -inset-1 z-40 flex flex-col items-center justify-center bg-gradient-sleep font-sans text-sleep-ink", className)}
+      role={role}
+      tabIndex={tabIndex}
+      aria-label={ariaLabel}
+      onClick={onClick}
+      onKeyDown={(event) => {
+        onKeyDown?.(event);
+        if (!event.defaultPrevented && (event.key === "Enter" || event.key === " ")) {
+          event.preventDefault();
+          event.currentTarget.click();
+        }
+      }}
+      className={cn(focusRing, "absolute -inset-1 z-40 flex cursor-pointer flex-col items-center justify-center bg-gradient-sleep font-sans text-sleep-ink", className)}
       {...props}
     >
       <div className="text-clock leading-none font-light tracking-[-.02em]">{time}</div>

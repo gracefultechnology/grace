@@ -37,6 +37,7 @@ export const EnclaveEnvSchema = Schema.Struct({
   LIVEKIT_API_KEY: Schema.optionalKey(Schema.String),
   LIVEKIT_API_SECRET: Schema.optionalKey(Schema.String),
   GRACE_ENABLE_VIDEO_CALLING: Schema.optionalKey(Schema.String),
+  GRACE_ENABLE_REMOTE_CONTROL: Schema.optionalKey(Schema.String),
   CARRIER_WEBHOOK_SECRET: Schema.optionalKey(Schema.String),
   AWS_REGION: Schema.optionalKey(Schema.String),
   AWS_ACCOUNT_ID: Schema.optionalKey(Schema.String),
@@ -254,6 +255,7 @@ export const CareCircleBodySchema = Schema.Union([
   Schema.Struct({ action: Schema.Literal("seniorVeto") }),
   Schema.Struct({ action: Schema.Literal("pairCompanion"), memberId: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("setVideoCallingEnabled"), on: Schema.Boolean }),
+  Schema.Struct({ action: Schema.Literal("setRemoteControlEnabled"), on: Schema.Boolean }),
   Schema.Struct({ action: Schema.Literal("setScreenView"), memberId: NonBlankText, allowed: Schema.Boolean }),
   Schema.Struct({ action: Schema.Literal("setScreenControl"), memberId: NonBlankText, allowed: Schema.Boolean }),
   Schema.Struct({ action: Schema.Literal("setPhoto"), memberId: NonBlankText, hash: NonBlankText }),
@@ -300,33 +302,6 @@ export const VaultEnvelopeBodySchema = Schema.Union([
     kind: Schema.Literal("wrappedKek"),
     memberId: NonBlankText,
     envelope: WrappedKekEnvelopeSchema,
-  }),
-])
-
-const ShamirShareBodySchema = Schema.Struct({
-  index: Schema.Literals([1, 2]),
-  bytesHex: HexCiphertext,
-  commitmentHex: Hex32Bytes,
-})
-
-export const VaultRecoveryBodySchema = Schema.Union([
-  Schema.Struct({
-    action: Schema.Literal("escrow"),
-    enclaveShareCiphertextHex: HexCiphertext,
-    enclaveShareCommitmentHex: Hex32Bytes,
-    executorMemberId: Schema.optionalKey(NonBlankText),
-  }),
-  Schema.Struct({
-    action: Schema.Literal("initiate"),
-    executorShare: ShamirShareBodySchema,
-  }),
-  Schema.Struct({
-    action: Schema.Literal("veto"),
-  }),
-  Schema.Struct({
-    action: Schema.Literal("complete"),
-    executorShare: ShamirShareBodySchema,
-    enclaveShare: ShamirShareBodySchema,
   }),
 ])
 
@@ -517,7 +492,30 @@ export const ConciergeRidesBodySchema = Schema.Union([
   }),
   Schema.Struct({ action: Schema.Literal("askCaregiverToBook"), id: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("declineRide"), id: NonBlankText }),
-  Schema.Struct({ action: Schema.Literal("bookRide"), id: NonBlankText }),
+  Schema.Struct({
+    action: Schema.Literal("bookRide"),
+    id: NonBlankText,
+    pickup: Schema.optionalKey(
+      Schema.Struct({
+        latitude: Schema.Number,
+        longitude: Schema.Number,
+        address: NonBlankText,
+      }),
+    ),
+    dropoff: Schema.optionalKey(
+      Schema.Struct({
+        latitude: Schema.Number,
+        longitude: Schema.Number,
+        address: NonBlankText,
+      }),
+    ),
+    rider: Schema.optionalKey(
+      Schema.Struct({
+        firstName: NonBlankText,
+        phone: NonBlankText,
+      }),
+    ),
+  }),
   Schema.Struct({
     action: Schema.Literal("assignDriver"),
     id: NonBlankText,
@@ -746,8 +744,29 @@ export const ConciergeHomeServicesBodySchema = Schema.Union([
 
 const VaultTargetSchema = Schema.Literals(["TaskContextVault", "SharedPasswordVault"])
 
+const IsoTimestamp = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/),
+  Schema.makeFilter((text: string) => Number.isFinite(Date.parse(text))),
+)
+
+const AgentPostureEvidenceSchema = Schema.Struct({
+  fido2CredentialId: NonBlankText,
+  authenticatorDataHex: HexCiphertext,
+  clientDataHashHex: Hex32Bytes,
+  fido2SignatureHex: HexCiphertext,
+  vdiSessionId: NonBlankText,
+  vdiPostureDigestHex: Hex32Bytes,
+  verifiedAtIso: IsoTimestamp,
+})
+
 export const ConciergeHumanDeskBodySchema = Schema.Union([
-  Schema.Struct({ action: Schema.Literal("verifyAgentPosture"), agentId: NonBlankText, fido2Ok: Schema.Boolean, vdiOk: Schema.Boolean }),
+  Schema.Struct({
+    action: Schema.Literal("verifyAgentPosture"),
+    agentId: NonBlankText,
+    fido2Ok: Schema.Boolean,
+    vdiOk: Schema.Boolean,
+    evidence: Schema.optionalKey(AgentPostureEvidenceSchema),
+  }),
   Schema.Struct({ action: Schema.Literal("claimEscalatedTicket"), ticketId: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("grantJitTaskContext") }),
   Schema.Struct({ action: Schema.Literal("requestPasswordVaultAccess") }),
@@ -846,12 +865,14 @@ export const RemindersBodySchema = Schema.Union([
     action: Schema.Literal("complete"),
     id: NonBlankText,
     outcomeDate: Schema.optionalKey(ReminderDay),
+    answeredAt: Schema.optionalKey(ReminderDeadline),
     expectedRevision: Schema.optionalKey(NonNegativeInt),
   }),
   Schema.Struct({
     action: Schema.Literal("skip"),
     id: NonBlankText,
     outcomeDate: Schema.optionalKey(ReminderDay),
+    answeredAt: Schema.optionalKey(ReminderDeadline),
     expectedRevision: Schema.optionalKey(NonNegativeInt),
   }),
   Schema.Struct({
@@ -906,9 +927,24 @@ const AttestationKindSchema = Schema.Literals([
   "AttestFailed",
 ])
 
+const DeviceAttestationEvidenceSchema = Schema.Struct({
+  nonce: NonBlankText,
+  token: NonBlankText,
+  certificateChainSha256Hex: Hex32Bytes,
+  signatureHex: HexCiphertext,
+  verifiedBootDigestHex: Schema.optionalKey(Hex32Bytes),
+  issuedAtIso: ReminderDeadline,
+})
+
 export const DeviceHardeningBodySchema = Schema.Union([
   Schema.Struct({ action: Schema.Literal("enroll"), deviceId: Schema.optionalKey(NonBlankText), platform: DevicePlatformSchema }),
-  Schema.Struct({ action: Schema.Literal("issueAttestedLease"), deviceId: Schema.optionalKey(NonBlankText), att: AttestationKindSchema, avbOk: Schema.Boolean }),
+  Schema.Struct({
+    action: Schema.Literal("issueAttestedLease"),
+    deviceId: Schema.optionalKey(NonBlankText),
+    att: AttestationKindSchema,
+    avbOk: Schema.Boolean,
+    evidence: Schema.optionalKey(DeviceAttestationEvidenceSchema),
+  }),
   Schema.Struct({ action: Schema.Literal("failAttestation"), deviceId: Schema.optionalKey(NonBlankText) }),
   Schema.Struct({ action: Schema.Literal("unlockVault"), deviceId: Schema.optionalKey(NonBlankText) }),
   Schema.Struct({ action: Schema.Literal("startRemoteControl"), deviceId: Schema.optionalKey(NonBlankText) }),
@@ -986,10 +1022,33 @@ export const decodeZoneTwoDispatchBody = Schema.decodeUnknownOption(ZoneTwoDispa
 export const decodePrivacyShredBody = Schema.decodeUnknownOption(PrivacyShredBodySchema)
 export const decodeCareCircleBody = Schema.decodeUnknownOption(CareCircleBodySchema)
 export const decodeVaultEnvelopeBody = Schema.decodeUnknownOption(VaultEnvelopeBodySchema)
-export const decodeVaultRecoveryBody = Schema.decodeUnknownOption(VaultRecoveryBodySchema)
 export const decodeConciergeTaskBody = Schema.decodeUnknownOption(ConciergeTaskBodySchema)
 export const decodeConciergeVoiceBody = Schema.decodeUnknownOption(ConciergeVoiceBodySchema)
 export const isUrgentHomeAlert = Schema.is(Schema.Struct({ action: Schema.Literals(["reportHomeHazard", "askSusanForHelp"]) }))
+const HouseholdFileIdSchema = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9-]{8,64}$/))
+const Sha256HexSchema = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))
+const AnnouncedFileFields = {
+  action: Schema.Literal("announce"),
+  mediaId: HouseholdFileIdSchema,
+  name: NonBlankText.check(Schema.isMaxLength(200)),
+  contentType: Schema.String,
+  bytes: Schema.Int,
+  sha256: Sha256HexSchema,
+}
+
+export const MediaBodySchema = Schema.Union([
+  Schema.Struct({ ...AnnouncedFileFields, kind: Schema.Literal("HouseholdPhoto") }),
+  Schema.Struct({ ...AnnouncedFileFields, kind: Schema.Literal("HouseholdPaper"), words: Schema.String }),
+  Schema.Struct({
+    action: Schema.Literal("received"),
+    mediaId: HouseholdFileIdSchema,
+    deviceId: NonBlankText.check(Schema.isMaxLength(128)),
+    sha256: Sha256HexSchema,
+  }),
+])
+
+export const isHouseholdFileId = Schema.is(HouseholdFileIdSchema)
+export const decodeMediaBody = Schema.decodeUnknownOption(MediaBodySchema)
 export const decodeDocumentActionBody = Schema.decodeUnknownOption(DocumentActionBodySchema)
 export const decodeCallingBody = Schema.decodeUnknownOption(CallingBodySchema)
 export const decodeLiveKitWebhookEvent = Schema.decodeUnknownOption(LiveKitWebhookEventSchema)

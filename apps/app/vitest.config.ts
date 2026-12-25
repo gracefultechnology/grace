@@ -4,10 +4,11 @@ import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Schema } from "effect";
-import type { Page } from "playwright";
+import type { BrowserContext, Page, Request } from "playwright";
 import type { BrowserCommandContext } from "vitest/node";
 import { attachQaProbes, type QaEvidenceBundle, type QaPageLike, type QaProbeHandle } from "vibestack/qa";
 import { graceTests, observeFromDocumentStart, observeSite, type Site, type SiteObservation } from "./test/project.ts";
+import { openSignInTwin, type SignInTwin } from "./test/websiteEmulators.ts";
 
 const agentModel = Schema.decodeUnknownSync(Schema.Struct({ model: Schema.NonEmptyString }))(JSON.parse(readFileSync(join(import.meta.dirname, "agent/policy.json"), "utf8"))).model;
 const ModelReply = Schema.Struct({ choices: Schema.Array(Schema.Struct({ message: Schema.Struct({ content: Schema.String }) })) });
@@ -151,6 +152,99 @@ async function recordPage(context: BrowserCommandContext, action: RecordAction) 
     return { tapped: true };
   }
   return observeSite(open.site, action);
+}
+
+type SignInAction =
+  | { kind: "open" } | { kind: "close" } | { kind: "status" } | { kind: "email" }
+  | { kind: "tap"; role: "link" | "button"; name: string }
+  | { kind: "continue" };
+type SignInSite = {
+  twin: SignInTwin;
+  graceTab: BrowserContext;
+  tabletBrowser: BrowserContext;
+  page: Page;
+  refused: PromiseWithResolvers<string>;
+};
+const signInSites = new WeakMap<Page, SignInSite>();
+
+function opensWindow(request: Request, tab: Page): boolean {
+  if (!request.isNavigationRequest()) return false;
+  try {
+    return request.frame().page() !== tab;
+  } catch {
+    return true;
+  }
+}
+
+// spec/app/websiteRequests.md, "Story: Sign in with Google or Facebook on a website"
+async function signInSite(context: BrowserCommandContext, action: SignInAction): Promise<Record<string, string>> {
+  const open = signInSites.get(context.page);
+  if (action.kind === "open") {
+    if (open) throw new Error("The practice sign-in is already open");
+    const browser = context.context.browser();
+    if (!browser) throw new Error("The practice sign-in needs Chromium");
+    const twin = await openSignInTwin();
+    const graceTab = await browser.newContext();
+    const tabletBrowser = await browser.newContext();
+    const page = await graceTab.newPage();
+    const site: SignInSite = { twin, graceTab, tabletBrowser, page, refused: Promise.withResolvers() };
+    signInSites.set(context.page, site);
+    await graceTab.route(`${twin.provider}/**`, async (route) => {
+      site.refused.resolve(route.request().url());
+      await route.abort("aborted");
+    });
+    await graceTab.route(`${twin.shop}/**`, async (route) => {
+      const request = route.request();
+      if (!opensWindow(request, page)) {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({ status: 204 });
+      await page.evaluate(`location.href = ${JSON.stringify(request.url())}`);
+    });
+    const session = await graceTab.newCDPSession(page);
+    session.on("Fetch.requestPaused", ({ requestId, request }) => {
+      if (new URL(request.url).origin !== twin.provider) {
+        void session.send("Fetch.continueRequest", { requestId });
+        return;
+      }
+      site.refused.resolve(request.url);
+      void session.send("Fetch.failRequest", { requestId, errorReason: "Aborted" });
+    });
+    await session.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document" }] });
+    await page.goto(twin.shop);
+    await context.page.bringToFront();
+    return { url: new URL("/", twin.shop).href };
+  }
+  if (!open) throw new Error("The practice sign-in is not open");
+  if (action.kind === "close") {
+    signInSites.delete(context.page);
+    await Promise.all([open.graceTab.close(), open.tabletBrowser.close()]);
+    await open.twin.close();
+    return {};
+  }
+  if (action.kind === "tap") {
+    open.refused = Promise.withResolvers();
+    await open.page.goto(open.twin.shop);
+    await open.page.getByRole(action.role, { name: action.name, exact: true }).click();
+    await open.refused.promise;
+  }
+  if (action.kind === "email") {
+    await open.page.goto(open.twin.shop);
+    await open.page.getByLabel("Email", { exact: true }).fill(open.twin.credentials.email);
+    await open.page.getByLabel("Password", { exact: true }).fill(open.twin.credentials.password);
+    await open.page.getByRole("button", { name: "Sign in with email", exact: true }).click();
+    await open.page.getByText("Signed in as Margaret Holloway", { exact: true }).waitFor();
+  }
+  if (action.kind === "continue") {
+    const opened = await open.tabletBrowser.newPage();
+    await opened.goto(await open.refused.promise);
+    await opened.getByText("Continue as Margaret Holloway", { exact: true }).click();
+    const outcome = opened.getByRole("status").filter({ hasText: "in this browser." });
+    await outcome.waitFor();
+    return { status: await outcome.innerText() };
+  }
+  return { status: await open.page.getByRole("status").innerText() };
 }
 
 async function privateVerification(context: BrowserCommandContext, cloud: string, key: string) {
@@ -341,6 +435,7 @@ async function qaProbes(context: BrowserCommandContext, action: QaProbeAction): 
 declare module "vitest/browser" {
   interface BrowserCommands {
     recordPage: (action: RecordAction) => Promise<Record<string, unknown>>;
+    signInSite: (action: SignInAction) => Promise<Record<string, string>>;
     googleConsent: (endpoint: string, address: string) => Promise<void>;
     privateVerification: (cloud: string, key: string) => Promise<void>;
     realModel: (system: string, messages: readonly { role: "user" | "assistant"; content: string }[]) => Promise<string>;
@@ -356,6 +451,6 @@ declare module "vitest" {
 export default graceTests({
   root: import.meta.dirname,
   browser: { include: ["test/**/*.browser.test.{ts,tsx,vibe}", "generated/stories/stories.browser.test.tsx"] },
-  commands: { googleConsent, privateVerification, recordPage, realModel, qaProbes },
+  commands: { googleConsent, privateVerification, recordPage, signInSite, realModel, qaProbes },
   provide: { realModel: realModelCredential !== undefined },
 });

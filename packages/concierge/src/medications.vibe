@@ -386,10 +386,10 @@ export const medicationsFromMachine = Layer.effect(
 )
 
 export const medicationsLive = (start: Medicines = medicationsInitial) =>
-  Layer.provide(medicationsFromMachine, machine(start))
+  Layer.fresh(Layer.provide(Layer.fresh(medicationsFromMachine), machine(start)))
 
 export const medicationsOver = (load: () => Medicines!!, keep: (next: Medicines) => void!!) =>
-  Layer.provide(medicationsFromMachine, Layer.effect(Machine, machineOver(load, keep)))
+  Layer.fresh(Layer.provide(Layer.fresh(medicationsFromMachine), Layer.effect(Machine, machineOver(load, keep))))
 
 export effect function readMedicationsService() {
   return try (try MedicationsService).state()

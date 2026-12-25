@@ -1,11 +1,11 @@
-// spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/accounts.md, "Only the current sign-in attempt can add or renew an account"; spec/app/accounts.md, "An address at a listed company goes to that company’s own page"; spec/app/accounts.md, "Other email connects through its own servers, asking for them when the tablet cannot find them"; spec/app/accounts.md, "Mail settings can be looked up from her address, and fill the form for her to check"; spec/app/accounts.md, "Remove anyway discards the waiting email only after she confirms how much"; spec/app/accounts.md, "Nothing she types to sign in enters the tablet’s state"; spec/app/accounts.md, "The settings pages go back one step at a time"; spec/app/accounts.md, "Signing in again renews the same account"; spec/app/accounts.md, "Turning a use off hides it and keeps the account"; spec/app/accounts.md, "Removing asks first and waits for unsent email"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"
+// spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/accounts.md, "Only a provider this tablet can finish is offered"; spec/app/accounts.md, "Only the current sign-in attempt can add or renew an account"; spec/app/accounts.md, "An address at a listed company goes to that company’s own page"; spec/app/accounts.md, "Other email connects through its own servers, asking for them when the tablet cannot find them"; spec/app/accounts.md, "Mail settings can be looked up from her address, and fill the form for her to check"; spec/app/accounts.md, "Remove anyway discards the waiting email only after she confirms how much"; spec/app/accounts.md, "Nothing she types to sign in enters the tablet’s state"; spec/app/accounts.md, "The settings pages go back one step at a time"; spec/app/accounts.md, "Signing in again renews the same account"; spec/app/accounts.md, "Turning a use off hides it and keeps the account"; spec/app/accounts.md, "Removing asks first and waits for unsent email"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"
 import {
   type AccountColour, Alert, Button, EmailAccountList, EmailAccountPage, EmailAccountRow, type EmailProvider, emailProviders, MailServersForm,
   type MailServersFormProps, OtherEmailForm, type OtherEmailProblem, PageText, ProviderGrid, RemoveAccountDialog, SettingsApp, type SettingsAppProps, SignInSheet, Spinner,
 } from "@repo/ui";
 import { TriangleAlert } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { type Account, type AccountPage, type Accounts, type Event, type Lookup, type Problem, type Provider, providerOf } from "../gen/app__accounts.ts";
+import { type Account, type AccountPage, type Accounts, companyNotReady, type Event, type Lookup, type Problem, type Provider, providerOf } from "../gen/app__accounts.ts";
 import { type Setup, showsMailLeaseUpgrade } from "../gen/app__setup.ts";
 import { accountStatus, unsent } from "../gen/app__mailboxes.ts";
 import { WindowNotice } from "./Notices.tsx";
@@ -30,6 +30,7 @@ const lookups = { NotLookedUp: undefined, LookingUp: "looking", LookupFound: "fo
 const notices: Partial<Record<Problem, string>> = {
   AlreadyOnTablet: "This email is already on the tablet.",
   SignInUnfinished: "Signing in wasn’t finished. You can try again.",
+  WorkplaceMustApprove: "Your workplace must approve Grace first. Ask the person who looks after email there.",
 };
 
 function header(page: AccountPage, registry: Accounts, shown: Account | undefined): { pageTitle?: string; backLabel?: string } {
@@ -49,7 +50,7 @@ function header(page: AccountPage, registry: Accounts, shown: Account | undefine
 function otherProblem(registry: Accounts): OtherEmailProblem | undefined {
   const listed = providerOf(registry.signIn.domain);
   if (registry.problem === "ListedProvider" && listed !== "OtherEmail") return { kind: "listedProvider", provider: providers[listed] };
-  return registry.problem === "PasswordRefused" ? { kind: "passwordRefused" } : undefined;
+  return registry.problem === "PasswordRefused" || registry.problem === "AppPasswordNeeded" || registry.problem === "TwoStepNeeded" ? { kind: "passwordRefused" } : undefined;
 }
 
 const selectGraceAccount = (setup: Setup | undefined) => setup?.graceAccount;
@@ -76,7 +77,11 @@ function Settings({ registry, can, send, boxes, frame }: {
   const [otherDraft, setOtherDraft] = useState({ name: "", address: "" });
   const offer = (event: Event) => can(event) ? () => void send(event) : undefined;
   const sources = boxes.map((b) => ({ account: b.id, mailbox: b.state }));
-  const status = (id: number) => boxes.some((b) => b.id === id && accountStatus(b.state) === "MailNeedsSignIn") ? "needsSignIn" : "connected";
+  const status = (id: number) => {
+    const state = boxes.find((b) => b.id === id)?.state;
+    if (companyNotReady(registry, id) && state?.connection !== "Connected") return "notReady";
+    return state && accountStatus(state) === "MailNeedsSignIn" ? "needsSignIn" : "connected";
+  };
   const colour = (a: Account) => colours[a.colour] ?? colours[0];
   const shown = registry.accounts.find((a) => a.id === registry.shown);
   const { signIn, page, problem } = registry;
@@ -88,6 +93,11 @@ function Settings({ registry, can, send, boxes, frame }: {
     if (provider === "other") setOtherDraft({ name: "", address: "" });
     offer({ type: "chooseProvider", provider: chosen[provider] })?.();
   } : undefined;
+  const grid = {
+    "data-story": 'spec/app/accounts.md, "Story: Connect the email I already use"', "data-quint": "chooseProvider",
+    offered: registry.offered.map((provider) => providers[provider]), onChoose: choose,
+    onGraceAccount: canOnDesk(accountPage) ? () => void sendOnDesk(accountPage) : undefined,
+  };
   const tileGuide = pointAt((target) => tiles.get(target));
   const rowGuide = pointAt((target) => registry.accounts.some((a) => target === `acc-${a.id}`) ? target : undefined);
   const notice = notices[problem];
@@ -99,7 +109,7 @@ function Settings({ registry, can, send, boxes, frame }: {
         return registry.accounts.length === 0 ? (
           <EmailAccountList empty>
             {alert}
-            <ProviderGrid onChoose={choose} onAskGrace={askGrace("connectEmail")} guide={tileGuide} />
+            <ProviderGrid {...grid} onAskGrace={askGrace("connectEmail")} guide={tileGuide} />
           </EmailAccountList>
         ) : (
           <EmailAccountList onAdd={offer({ type: "addAccount" })} guide={pointAt((target) => target === "acadd" ? "add" : undefined)}>
@@ -110,7 +120,7 @@ function Settings({ registry, can, send, boxes, frame }: {
           </EmailAccountList>
         );
       case "AddAccount":
-        return <>{alert}<ProviderGrid bare onChoose={choose} guide={tileGuide} /></>;
+        return <>{alert}<ProviderGrid {...grid} bare guide={tileGuide} /></>;
       case "OtherEmailPage": {
         const renewing = registry.accounts.find((a) => a.id === signIn.renewing);
         const defaultAddress = renewing?.address || otherDraft.address || undefined;
@@ -167,7 +177,11 @@ function Settings({ registry, can, send, boxes, frame }: {
   return (
     <SettingsApp {...frame} {...header(page, registry, shown)} guide={sheet ? undefined : frame.guide} onBack={back}>
       {page === "AccountList" && !sheet && account !== undefined && showsMailLeaseUpgrade(account) && canOnDesk(accountPage) && (
-        <div className="flex flex-col items-start gap-3">
+        <div
+          className="flex flex-col items-start gap-3"
+          data-story='spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"'
+          data-quint="showsMailLeaseUpgrade"
+        >
           <PageText>Sign in again to use email and calendar.</PageText>
           <Button variant="prominent" size="pill" onClick={() => void sendOnDesk(accountPage)}>Go to Account</Button>
         </div>

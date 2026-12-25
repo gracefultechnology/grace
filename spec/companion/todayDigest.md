@@ -10,7 +10,7 @@ Home is the Companion's first tab. Its top is her photo and name with one line u
 
 ### Only her reminders and appointments enter Today, each within the care plan's detail, and a health score never does
 
-The tablet reports each reminder and appointment of the day with its level of detail and its minute of the day, while sharing is on and the level is one the care plan allows. A reminder starts with no outcome; an appointment never has one. A health or diagnostic score is refused when it arrives, so Home stays within wellness reminders and care coordination and never shows a clinical score. A device that has heard nothing from the household starts with no name, the most private care plan, a tablet that has not reported, nothing waiting and nothing under way.
+The tablet reports each reminder and appointment of the day with its level of detail and its minute of the day, while sharing is on and the level is one the care plan allows. Home takes them from the household's enclave on each refresh: the reminders due on the tablet's own day and the appointments shared for it, each once, at the summary level every care plan allows, and only after her sharing switch has been read. The enclave learns the tablet's time zone whenever the tablet reads its reminders, even when there are none; until it has, the day on this phone's own clock stands in. A reminder starts with no outcome; an appointment never has one. A health or diagnostic score is refused when it arrives, so Home stays within wellness reminders and care coordination and never shows a clinical score. A device that has heard nothing from the household starts with no name, the most private care plan, a tablet that has not reported, nothing waiting and nothing under way.
 
 ```quint
 import calendar as CAL from "../app/calendar"
@@ -129,7 +129,7 @@ pure def stepDisplayNameNeverBlanked(before: TodayDigest, after: TodayDigest): b
 
 ### A reminder's outcome comes only from the tablet, and Home says it in the calendar's Companion words
 
-Reminders are plain generic reminders (no hardcoded medication categories). Only the tablet records how a reminder went, for a reminder it reported: asking, asks again, done, skipped or missed, and whether it was done by her or marked done/skipped/snoozed by a permitted companion (`PrimaryCaregiver`, `CaregiverEditor`, or `CareHelper`) through the shared calendar. Home shows the calendar's Companion word for it, so the phone and the tablet never word an outcome differently and two different outcomes never read the same on Home, and a late Done after Missed is recorded like any other outcome.
+Reminders are plain generic reminders (no hardcoded medication categories). Only the tablet records how a reminder went, for a reminder it reported: asking, asks again, done, skipped or missed, and whether it was done by her or marked done/skipped/snoozed by a permitted companion (`PrimaryCaregiver`, `CaregiverEditor`, or `CareHelper`) through the shared calendar. Home shows the calendar's Companion word for it, so the phone and the tablet never word an outcome differently and two different outcomes never read the same on Home, and a late Done after Missed is recorded like any other outcome. Mark done on Home records that reminder done for that day in the same reminders her tablet reads, so the tablet shows it too, and Home changes as soon as that answer arrives, without waiting for another refresh. Home adds a time to Done, or to asks again, only when it knows that time on her tablet's clock, never the reminder's own time or the time where this phone is.
 
 ```quint
 pure def isMissedReminder(e: DigestEntry): bool = e.kind == ReminderItem and e.outcome.state == CAL::Missed
@@ -156,6 +156,48 @@ pure def alwaysOutcomesAreRecorded(d: TodayDigest): bool =
 pure def lawEachOutcomeHasDistinctWords(left: CAL::OutcomeState, leftMarked: bool, right: CAL::OutcomeState, rightMarked: bool): bool =
   (CAL::companionWord(outcomeOf(left, leftMarked), true) == CAL::companionWord(outcomeOf(right, rightMarked), true)) iff
     (left == right and (left == CAL::Done implies leftMarked == rightMarked))
+```
+
+### An entry that no longer stands on her tablet leaves Home with its missed row
+
+When a reminder or an appointment was removed, moved to another time or day, or is asked again from the start, its entry leaves Home and so does a missed-reminder row about it; every entry of an earlier day leaves once the tablet's day turns, also while Home cannot read the enclave: each refresh first lets an earlier day go, by the tablet's time zone and the time since the last good read. Every entry leaves when this caregiver no longer sees her calendar. Nothing else on Home changes. Home never puts a reminder's title, note or recorded outcome in a push or a log; the push for a reminder she has not answered follows [notifications](notifications.md) and names no title.
+
+```quint
+pure def entryStands(e: DigestEntry, kind: TodayKind, minuteOfDay: int, went: CAL::OutcomeState): bool =
+  e.kind == kind and e.minuteOfDay == minuteOfDay and (went == CAL::Upcoming implies e.outcome == CAL::noOutcome)
+
+pure def canEntryLeft(d: TodayDigest, seq: int, by: DigestActor): bool =
+  by == TabletHost and d.entries.some(e => e.seqNum == seq)
+
+pure def entryLeft(d: TodayDigest, seq: int, by: DigestActor): TodayDigest = {
+  val kept = d.entries.select(e => e.seqNum != seq)
+  { ...d, entries: kept, needs: keepMissedReminderRows(d.needs, kept) }
+}
+
+pure def lawAnEntryThatLeftIsGone(d: TodayDigest, seq: int): bool =
+  entryLeft(d, seq, TabletHost).entries.every(e => e.seqNum != seq)
+```
+
+### Home says nothing is on today only after her day was read
+
+Today says "Nothing on today" only when her sharing switch, her reminders and her appointments were all read on the latest refresh and none is for today. Before the first read it says it is checking, and after a refresh that failed it says it couldn't check, above what was last read for today if anything was. A caregiver without Calendar access is told they can't see her calendar, never that nothing is on.
+
+```quint
+type DayRead = DayNotReadYet | DayWasRead | DayNotRead
+type TodayLine = TodayPaused | TodayNoAccess | TodayEntries | TodayEntriesAsLastRead | TodayNothingOn | TodayNotChecked | TodayChecking
+
+pure def todayLine(d: TodayDigest, mayRead: bool, dayRead: DayRead): TodayLine =
+  if (not(d.sharingEnabled)) TodayPaused
+  else if (not(mayRead)) TodayNoAccess
+  else if (d.entries.length() > 0 and dayRead == DayNotRead) TodayEntriesAsLastRead
+  else if (d.entries.length() > 0) TodayEntries
+  else if (dayRead == DayWasRead) TodayNothingOn
+  else if (dayRead == DayNotRead) TodayNotChecked
+  else TodayChecking
+
+pure def lawNothingOnOnlyAfterHerDayWasRead(d: TodayDigest, mayRead: bool, dayRead: DayRead): bool =
+  todayLine(d, mayRead, dayRead) == TodayNothingOn implies
+    (d.sharingEnabled and mayRead and dayRead == DayWasRead and d.entries.length() == 0)
 ```
 
 ### While the tablet is offline, a reminder not finished at or after its last contact says it is not known
@@ -264,7 +306,7 @@ pure def lawBatteryLowOnlyWhileOnline(d: TodayDigest): bool =
 
 ### Needs you rows stand only for what was observed, and a missed reminder row for a reminder the tablet recorded missed
 
-The household relay raises a row when it observes something waiting on the caregiver: a problem at home she reported (raised with the caregiver's urgent push), her ask for help, a call of hers that went unanswered, or a co-sign. It raises a missed-reminder row only for a reminder the tablet recorded as missed while sharing is on, and the row goes when the tablet records another outcome for it or the entry leaves Home. Each row appears once, and only the relay clears a row, when what it stood for is resolved, such as a call back connecting; a problem at home and her ask are resolved only by the Care Circle closing them, below. The stuck row is never stored: it is the stuck task the tablet reported, "Stuck on a sign-in page · 2:05 pm", with See her screen.
+The household relay raises a row when it observes something waiting on the caregiver: a problem at home she reported (raised with the caregiver's urgent push), her ask for help, a call of hers that went unanswered, or a co-sign. It raises a missed-reminder row only for a reminder the tablet recorded as missed while sharing is on and whose plan [tells the family](../app/calendar.md), and the row goes when the tablet records another outcome for it or the entry leaves Home. Each row appears once, and only the relay clears a row, when what it stood for is resolved, such as a call back connecting; a problem at home and her ask are resolved only by the Care Circle closing them, below. The stuck row is never stored: it is the stuck task the tablet reported, "Stuck on a sign-in page · 2:05 pm", with See her screen.
 
 ```quint
 pure def hasNeed(d: TodayDigest, kind: NeedKind, refId: str, seq: int): bool =
@@ -283,6 +325,11 @@ pure def canRaiseMissedReminder(d: TodayDigest, seq: int, atMin: int, by: Digest
 
 pure def raiseMissedReminder(d: TodayDigest, seq: int, atMin: int, by: DigestActor): TodayDigest =
   { ...d, needs: d.needs.append({ kind: MissedReminderNeed, refId: "reminder", seq: seq, sinceMin: atMin, helperOnCall: "" }) }
+
+pure def raisesMissedRow(e: DigestEntry, tellFamily: bool): bool = tellFamily and isMissedReminder(e)
+
+pure def lawMissedRowOnlyWhenHerPlanTellsTheFamily(e: DigestEntry, tellFamily: bool): bool =
+  raisesMissedRow(e, tellFamily) implies (tellFamily and e.outcome.state == CAL::Missed)
 
 pure def canResolveNeed(d: TodayDigest, kind: NeedKind, refId: str, by: DigestActor): bool =
   by == CloudRelay and kind != HazardNeed and kind != SheAskedNeed and d.needs.some(n => n.kind == kind and n.refId == refId)
@@ -469,8 +516,8 @@ pure def alwaysNowCardNamesWhatItIsAbout(d: TodayDigest): bool =
 
 > As Margaret, I want my chosen care plan and my sharing switch to govern what
 > appears on my family's Home, to clear what they had whenever I tighten it,
-> and my family to see the plan by its plain name, Independent, Together or
-> Managed, only on my page.
+> and my family to see the plan by its plain prototype name — On her own,
+> With her OK, or Without waiting — only on my page.
 
 ### A primary caregiver changes the care plan only outside Independent
 
@@ -484,18 +531,18 @@ pure def lawIndependentCarePlanChangesOnlyByTheSenior(d: TodayDigest, nextMode: 
   (d.careMode == Independent and by != SeniorOwner) implies not(canChangeCarePlanMode(d, nextMode, by))
 ```
 
-### The care plan reads Independent, Together or Managed, each with its one-line meaning, only on her page
+### The care plan reads On her own, With her OK or Without waiting, each with its one-line meaning, only on her page
 
-Her page names the care plan **Independent** ("She approves everything herself"), **Together** ("You help when she says yes") or **Managed** ("Screen help starts by itself unless she says Not now"). The meanings name nobody, so they read the same whatever this caregiver calls her. No header or badge shows the plan anywhere else.
+Her page names the care plan using the prototype's canonical labels — **On her own** (`Independent`, "She approves everything herself"), **With her OK** (`Collaborative`, "You help when she says yes"), or **Without waiting** (`ManagedMemorySupport`, "Screen help starts by itself unless she says Not now"). The meanings name nobody, so they read the same whatever this caregiver calls her. No header or badge shows the plan anywhere else.
 
 ```quint
 type CarePlanPlace = HerPage | AnyHeader
 
 pure def carePlanName(mode: CarePlanMode): str =
   match mode {
-    | Independent => "Independent"
-    | Collaborative => "Together"
-    | ManagedMemorySupport => "Managed"
+    | Independent => "On her own"
+    | Collaborative => "With her OK"
+    | ManagedMemorySupport => "Without waiting"
   }
 
 pure def carePlanMeaning(mode: CarePlanMode): str =
@@ -517,7 +564,7 @@ pure def lawCarePlanOnlyOnHerPage(place: CarePlanPlace): bool =
 
 ### Tightening the care plan or pausing sharing clears what is out of scope
 
-Under `Independent`, only `SummaryOnly` items may appear. `Collaborative` adds `DetailedTimeline`, and `ManagedMemorySupport` adds `FullCareOversight`. Whenever the care plan becomes more restrictive, cached entries are cleared at once so no higher-detail history lingers on the caregiver's phone; when she pauses sharing, Today, any stuck task and every missed-reminder row clear at once.
+Under `Independent`, only `SummaryOnly` items may appear. `Collaborative` adds `DetailedTimeline`, and `ManagedMemorySupport` adds `FullCareOversight`. Whenever the care plan becomes more restrictive, cached entries are cleared at once so no higher-detail history lingers on the caregiver's phone; when she pauses sharing, Today, any stuck task and every missed-reminder row clear at once. Only she changes her sharing choice: a report saved to the household's enclave by anyone else, or by her own tablet without a choice in it, keeps the choice she made.
 
 ```quint
 pure def changeCarePlanMode(d: TodayDigest, nextMode: CarePlanMode, by: DigestActor): TodayDigest = {
@@ -631,6 +678,10 @@ pure val eval_witness_sometimesMissedReminderNeedsYou = (
   ("recordToday", ReminderItem, SummaryOnly, 460, TabletHost),
   ("recordOutcome", 1, CAL::Missed, false, TabletHost),
   ("raiseMissedReminder", 1, 490, CloudRelay))
+
+pure val eval_witness_canEntryLeft = (
+  ("recordToday", ReminderItem, SummaryOnly, 460, TabletHost),
+  ("entryLeft", 1, TabletHost))
 
 pure val eval_witness_sometimesMissedCallNeedsYou = ("raiseNeed", MissedCallNeed, "call-1", 490, CloudRelay)
 

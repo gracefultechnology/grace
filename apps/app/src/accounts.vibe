@@ -1,13 +1,13 @@
-// spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Only the current sign-in attempt can add or renew an account"; spec/app/accounts.md, "Other email connects through its own servers, asking for them when the tablet cannot find them"; spec/app/accounts.md, "Nothing she types to sign in enters the tablet’s state"; spec/app/accounts.md, "Accounts start empty and each address is on the tablet once"; spec/app/accounts.md, "Signing in again renews the same account"; spec/app/accounts.md, "The settings pages go back one step at a time"; spec/app/accounts.md, "Mail settings can be looked up from her address, and fill the form for her to check"; spec/app/proposal.md, "Story: Say yes to exactly what Grace proposes for my calendar"
+// spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Only a provider this tablet can finish is offered"; spec/app/accounts.md, "Only the current sign-in attempt can add or renew an account"; spec/app/accounts.md, "Other email connects through its own servers, asking for them when the tablet cannot find them"; spec/app/accounts.md, "Nothing she types to sign in enters the tablet’s state"; spec/app/accounts.md, "Accounts start empty and each address is on the tablet once"; spec/app/accounts.md, "Signing in again renews the same account"; spec/app/accounts.md, "Removing an email also ends Grace’s access to it at its company"; spec/app/accounts.md, "The settings pages go back one step at a time"; spec/app/accounts.md, "Mail settings can be looked up from her address, and fill the form for her to check"; spec/app/proposal.md, "Story: Say yes to exactly what Grace proposes for my calendar"
 import type { Bare, SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
 import { accountAt, accountWith, type admits as accountAdmits, decodeEvent as decodeAccountEvent, freshName, initial as initialAccounts, lookupFinds, Machine as Accounts, parseState as parseAccounts, stored as storedAccounts, told, type Accounts as Registry, type Event, type FoundServer, type OtherReport, type Provider, type SecretEmailPassword, type Security, type ServerKind, type SheetReport } from "../gen/app__accounts.effect.vibe"
 import { parseState as parseProposal, stored as storedProposal } from "../gen/app__proposal.effect.vibe"
 import { type GraceAccount, Machine as Setup } from "../gen/app__setup.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
-import { Connector, type OtherForm, type ShownPage } from "./connector.vibe"
+import { type Abilities, Connector, type OtherForm, type ShownPage } from "./connector.vibe"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
-import { compatibleStore, heldInMemory, Instances } from "./instances.vibe"
+import { compatibleStore, heldInMemory, Instances, nudges } from "./instances.vibe"
 import { Resolved, serversIn, serversListed, validHostname } from "./mailSettings.ts"
 import { recordAccountsReceipt } from "./receipts.vibe"
 
@@ -27,13 +27,15 @@ const readRows = Schema.decodeUnknownOption(Schema.Array(rawRecord))
 function upgradedAccounts(text: string) {
   const raw = Option.getOrUndefined(readRecord(text))
   if (raw === undefined) return undefined
-  if (parseAccounts(raw) !== undefined) return text
+  if (parseAccounts(raw) !== undefined) return JSON.stringify(raw)
   const rows = Option.getOrUndefined(readRows(raw.accounts))
   const signIn = Option.getOrUndefined(readSignIn(raw.signIn))
   if (rows === undefined || signIn === undefined) return undefined
   const { lookup, incoming, outgoing } = initialAccounts.signIn
   const upgraded = parseAccounts({
     discarding: initialAccounts.discarding,
+    offered: initialAccounts.offered,
+    leaving: initialAccounts.leaving,
     ...raw,
     signIn: { lookup, incoming, outgoing, ...signIn },
     accounts: rows.map((row) => ({ fromName: "", ...row })),
@@ -45,7 +47,7 @@ const proposalKey = "proposal"
 
 function validProposal(text: string) {
   const raw = Option.getOrUndefined(readRecord(text))
-  return raw !== undefined && parseProposal(raw) !== undefined ? text : undefined
+  return raw !== undefined && parseProposal(raw) !== undefined ? JSON.stringify(raw) : undefined
 }
 
 const accountStorage = Layer.unwrap(effect {
@@ -103,6 +105,7 @@ function watched<A>(initial: A) {
   }
 }
 
+const departing = (a: Registry) => a.signIn.stage === "NotSigningIn" ? a.leaving : []
 const signedInAs = (account: GraceAccount) => account.tag === "GraceSignedIn" ? account.accountId : account.tag
 
 const companies: Record<Provider, string> = { Gmail: "Gmail", Outlook: "Outlook", Yahoo: "Yahoo", ICloud: "iCloud", Aol: "AOL", OtherEmail: "Email" }
@@ -114,6 +117,12 @@ export const domainOf = (address: string) => {
   if (at < 0) return ""
   const domain = address.slice(at + 1).trim().toLowerCase()
   return validHostname(domain) ? domain : ""
+}
+
+// spec/app/accounts.md, "Accounts start empty and each address is on the tablet once"
+const spelledAs = (a: Registry, address: string) => {
+  const small = address.toLowerCase()
+  return a.accounts.find((x) => x.address.toLowerCase() === small)?.address ?? small
 }
 
 function nameFor(a: Registry, provider: Provider, address: string): string {
@@ -166,11 +175,12 @@ const records: readonly { readonly service: string; readonly kind: ServerKind; r
 ]
 
 const nothingFound: readonly FoundServer[] = []
+const nothingAllowed: Abilities = { read: false, send: false, calendar: false, contacts: false }
 const unfinished = (attempt: number): SheetReport => ({ attempt, outcome: "Refused", address: "", granted: { mail: false, calendar: false, contacts: false } })
 const refused = (attempt: number): OtherReport => ({ attempt, outcome: "OtherRefused", address: "" })
 const leaving: readonly BarePersonAccountAction[] = ["cancelSignIn", "keepAccount", "goBack", "goBack", "goBack"]
 
-export const signIns = Layer.effect(SignIns, effect {
+export const signIns = (hidden: () => boolean) => Layer.effect(SignIns, effect {
   const registry = try Accounts
   const workspace = try Workspaces
   const setup = try Setup
@@ -195,29 +205,43 @@ export const signIns = Layer.effect(SignIns, effect {
     try owner.set(name)
   }
 
+  effect function endAccess(cloud: Connector.Shape, departed: Registry["leaving"]) {
+    for (const gone of departed) {
+      const inUse = (try registry.get()).accounts.some((a) => a.provider === gone.provider && a.address.toLowerCase() === gone.address.toLowerCase())
+      if (inUse || (try cloud.disconnect(gone))) registry.send({ type: "endAccess", gone }, sentBy("AccountConnector")) catch () => undefined
+    }
+  }
+
   if (connector !== undefined) {
+    registry.send({ type: "offerProviders", offered: [...connector.offered] }, sentBy("AccountHost")) catch () => undefined
     try fork.scoped Stream.runForEach(connector.shown, page.set)
     const signedIn = Stream.changes(Stream.map(setup.changes, ({ graceAccount }) => signedInAs(graceAccount)))
     try fork.scoped Stream.runDrain(Stream.switchMap(signedIn, () => Stream.fromEffect(learnOwner(connector))))
+    const removed = Stream.changesWith(Stream.map(registry.changes, departing), (a, b) => a.length === b.length && a.every((gone, i) => gone.provider === b[i].provider && gone.address === b[i].address))
+    const again = Stream.mapEffect(nudges(workspace, hidden), () => Effect.map(registry.get(), departing))
+    try fork.scoped Stream.runDrain(Stream.switchMap(Stream.merge(removed, again), (gone) => Stream.fromEffect(endAccess(connector, gone))))
   }
 
   effect function renew(id: number) {
     const box = try shelf.mail(id)
     const { owner, provider, account, connection } = try box.get()
-    const use = accountAt(try registry.get(), id).use
-    if (!use.mail) {
+    const known = accountAt(try registry.get(), id)
+    if (!known.use.mail) {
       if (connection !== "Connected") box.send({ type: "endConnection", resultStatus: "Disconnected" }, sentBy("MailConnector")) catch () => undefined
       return
     }
     try box.send({ type: "connect", owner, provider, account }, sentBy("MailUser"))
     const { generation } = try box.get()
-    try box.send({ type: "authorize", generation, verified: true, readGranted: true, sendGranted: true }, sentBy("MailConnector"))
+    const { read, send } = connector === undefined ? nothingAllowed : try connector.can({ provider: known.provider, address: known.address })
+    try box.send({ type: "authorize", generation, verified: true, readGranted: read, sendGranted: send }, sentBy("MailConnector"))
     try box.send({ type: "readMail", kind: "Search", ref: "", approved: true }, sentBy("MailUser"))
   }
 
-  effect function answer(event: ConnectorAccountEvent, otherwise: ConnectorAccountEvent) {
+  effect function answer(event: ConnectorAccountEvent, otherwise: ConnectorAccountEvent, untaken?: Registry["leaving"][number]) {
     const taken = registry.send(event, sentBy("AccountConnector")) catch () => undefined
-    if (taken === undefined) registry.send(otherwise, sentBy("AccountConnector")) catch () => undefined
+    if (taken !== undefined) return
+    if (untaken !== undefined) registry.send({ type: "leaveUntaken", gone: untaken }, sentBy("AccountConnector")) catch () => undefined
+    registry.send(otherwise, sentBy("AccountConnector")) catch () => undefined
   }
 
   effect function leave() {
@@ -234,15 +258,20 @@ export const signIns = Layer.effect(SignIns, effect {
   })
   try fork.scoped Stream.runDrain(Stream.switchMap(notices, (text) => Stream.fromEffect(show(text))))
 
-  effect function visit(attempt: number) {
+  const visit = (attempt: number) => Effect.uninterruptibleMask((restore) => effect {
     const a = try registry.get()
     const { provider, renewing } = a.signIn
-    const sheet = connector === undefined ? unfinished(attempt) : try connector.signIn({ provider, attempt, renewing: accountAt(a, renewing).address })
-    try answer({ type: "sheetResult", sheet, name: nameFor(try registry.get(), provider, sheet.address) }, { type: "sheetResult", sheet: unfinished(attempt), name: "" })
-  }
+    const sheet = connector === undefined ? unfinished(attempt) : try restore(connector.signIn({ provider, attempt, renewing: accountAt(a, renewing).address }))
+    const now = try registry.get()
+    const address = spelledAs(now, sheet.address)
+    const untaken = sheet.outcome === "Allowed" && address !== "" ? { provider, address } : undefined
+    try answer({ type: "sheetResult", sheet: { ...sheet, address }, name: nameFor(now, provider, address) }, { type: "sheetResult", sheet: unfinished(attempt), name: "" }, untaken)
+  })
 
   effect function report(event: "otherResult" | "serversResult", check: OtherReport, fromName: string) {
-    try answer({ type: event, check, name: nameFor(try registry.get(), "OtherEmail", check.address), fromName }, { type: event, check: refused(check.attempt), name: "", fromName: "" })
+    const now = try registry.get()
+    const address = spelledAs(now, check.address)
+    try answer({ type: event, check: { ...check, address }, name: nameFor(now, "OtherEmail", address), fromName }, { type: event, check: refused(check.attempt), name: "", fromName: "" })
   }
 
   const attempts = Stream.changes(Stream.map(registry.changes, (a) => a.signIn.stage === "ProviderPage" ? a.signIn.attempt : -1))

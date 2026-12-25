@@ -2,13 +2,14 @@
 import { BellIcon, cn, MailIcon, Notice, NoticeButton, WifiSignal } from "@repo/ui";
 import { Effect, Exit } from "effect";
 import { Check, CircleAlert } from "lucide-react";
-import { use, useState } from "react";
+import { type ComponentProps, use, useState } from "react";
 import { createPortal } from "react-dom";
 import { type HerAsk, type Notice as Told, type SusanAlertLine, type Waiting, isBackOnline, onScreen, openAppointments } from "../gen/app__notices.ts";
 import { useMachine } from "../gen/app__notices.react.ts";
+import { accountNeedAction, accountNeedWords } from "../gen/app__setup.ts";
 import { enabled, type Workspace } from "../gen/app__workspace.ts";
 import { sentBy } from "./actors.auth.vibe";
-import { emailSettings, selectCanOpenEmailSettings, useAddEmail } from "./needs.ts";
+import { emailSettings, selectCanOpenEmailSettings, useAccountNeed, useAddEmail } from "./needs.ts";
 import { useFamilyCalendar } from "./useFamilyCalendar.tsx";
 import { primaryHelperNameOf } from "./carePlatform.vibe";
 import { NetworkMark } from "./NoInternet.tsx";
@@ -17,6 +18,7 @@ import { NoticeHost, Reply } from "./notices.vibe";
 import { OverPage } from "./PageLayer.tsx";
 import { type HomeReminderNotice, NoticeLayerContext, shallowEqual, useAccounts, useCarePlatform, useCarePlatformActions, useKeyboardHeight, useRuntime, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
 
+type StoryBinding = NonNullable<ComponentProps<typeof Notice>["closeBinding"]>;
 export type Reminders = (subject: string) => HomeReminderNotice | undefined;
 
 const place = "absolute left-[calc(50%+72px)] z-[28] -translate-x-1/2";
@@ -39,7 +41,7 @@ function useNotices() {
 }
 
 // spec/app/notices.md, "One notice shows at a time and the others wait their turn in order"
-export function WindowNotice({ children, onUndo, onClose }: { children: string; onUndo?: () => void; onClose?: () => void }) {
+export function WindowNotice({ children, onUndo, undoBinding, onClose, closeBinding }: { children: string; onUndo?: () => void; undoBinding?: StoryBinding; onClose?: () => void; closeBinding?: StoryBinding }) {
   const layer = use(NoticeLayerContext);
   const keyboard = useKeyboardHeight();
   const { state } = useNotices();
@@ -51,7 +53,7 @@ export function WindowNotice({ children, onUndo, onClose }: { children: string; 
   };
   const notice = (
     <Notice icon={wentWrong(children) ? alert : done} tone={wentWrong(children) ? "error" : "ok"} title={children}
-      actions={onUndo && <NoticeButton onClick={onUndo}>Undo</NoticeButton>} onClose={close} />
+      actions={onUndo && <NoticeButton {...undoBinding} onClick={onUndo}>Undo</NoticeButton>} onClose={close} closeBinding={closeBinding} />
   );
   const style = { bottom: keyboard + 24 };
   if (!layer) return <div data-notice="" className={place} style={style}>{notice}</div>;
@@ -106,6 +108,21 @@ function OfflineWaitingNotice({ onDismiss }: { onDismiss: () => void }) {
       }
       onClose={onDismiss}
     />
+  );
+}
+
+// spec/app/setup.md, "Each state has one sentence and one action"
+function AccountWaitingNotice({ onDismiss }: { onDismiss: () => void }) {
+  const { need, open } = useAccountNeed();
+  if (need === "NoAccountNeed") return null;
+  const step = () => {
+    onDismiss();
+    open();
+  };
+  return (
+    <Notice icon={alert} tone="error" title={accountNeedWords(need)}
+      actions={<NoticeButton prominent data-story='spec/app/setup.md, "Story: Know when my Grace account needs me"' data-quint="accountNeedAction" onClick={step}>{accountNeedAction(need)}</NoticeButton>}
+      onClose={onDismiss} />
   );
 }
 
@@ -265,6 +282,8 @@ function WaitingNoticeCard({ waiting, appointmentCount, reminders, family }: { w
     }
     case "OfflineWaiting":
       return <OfflineWaitingNotice onDismiss={host((h) => h.closeBanner("OfflineBanner"))} />;
+    case "AccountWaiting":
+      return <AccountWaitingNotice onDismiss={host((h) => h.closeBanner("AccountBanner"))} />;
     case "SignInWaiting":
       return <SignInWaitingNotice name={waiting.account} onDismiss={host((h) => h.closeBanner("SignInBanner"))} />;
     case "AddEmailWaiting": {
@@ -344,6 +363,7 @@ function NoticeQueue({ keyboard, reminders, family }: { keyboard: number; remind
   }
   if (shown.tag === "WaitingShown") {
     const waitingKey = shown.waiting.tag === "OfflineWaiting" ? `OfflineWaiting:${state.offlineCause}`
+      : shown.waiting.tag === "AccountWaiting" ? `AccountWaiting:${shown.waiting.need}`
       : shown.waiting.tag === "SignInWaiting" ? `SignInWaiting:${shown.waiting.account}`
       : shown.waiting.tag === "AppointmentWaiting" ? `AppointmentWaiting:${shown.waiting.appointment}`
       : shown.waiting.tag;

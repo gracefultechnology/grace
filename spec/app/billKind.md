@@ -12,6 +12,7 @@ Each balance is known or unknown, so an unknown balance or fee is never zero. Cr
 
 ```quint
 import task as T from "./task"
+import commitment as CM from "./commitment"
 type Balance = { known: bool, amount: int }
 type BillFacts = {
   statement: Balance, minimum: Balance, current: Balance, fee: Balance,
@@ -36,7 +37,7 @@ pure val factsValues = {
     { ...sampleBill, fee: { known: true, amount: 25 }, scheduled: true, funding: List("bank-ref", "other-bank") },
     { ...sampleBill, statement: { known: true, amount: 0 }, minimum: { known: true, amount: 0 }, current: { known: true, amount: 0 },
       fee: { known: false, amount: 0 }, dueDay: 0, nothingDue: true, paymentAllowed: false, funding: List() },
-    { ...sampleBill, fee: { known: false, amount: 0 } },
+    { ...sampleBill, fee: { known: false, amount: 0 } }, { ...sampleBill, funding: List() },
     { ...unread, currency: "USD", minimum: { known: true, amount: 100 }, nothingDue: true },
     { ...unread, currency: "USD", fee: { known: true, amount: -1 } },
     { ...unread, currency: "USD", current: { known: true, amount: -250 }, nothingDue: true },
@@ -57,15 +58,31 @@ pure def lawNoDueIsConsistent(facts: BillFacts): bool =
 
 ### A bill is already being paid, has nothing due, can be paid, or cannot be paid online for a stated reason
 
-A scheduled or pending payment means the bill is already under way and is looked into before anything new. A bill can be paid online only when the provider allows it and offers at least one funding method; otherwise the reason says which of the two is missing.
+A scheduled or pending payment means the bill is already under way and is looked into before anything new. Automatic payments that are on for this bill count as a scheduled payment, because a second one would pay it twice. Only a plain statement that they are on counts, such as "AutoPay: On" or "You're enrolled in AutoPay"; an offer to turn them on, an advertisement and the words on a button do not. A bill can be paid online when the provider allows it; otherwise the reason says so. Where the page has not yet shown an account to pay from, the bill can still be read and checked with her, and no amount is offered until it has.
 
 ```quint
 pure def underWay(facts: BillFacts): bool = facts.scheduled
 pure def nothingDue(facts: BillFacts): bool = facts.nothingDue
-pure def payable(facts: BillFacts): bool = facts.paymentAllowed and facts.funding.length() > 0
-pure def whyNot(facts: BillFacts): str =
-  if (not(facts.paymentAllowed)) "Online payment is unavailable"
-  else if (facts.funding.length() == 0) "No supported funding method is available" else ""
+pure def payable(facts: BillFacts): bool = facts.paymentAllowed
+pure def whyNot(facts: BillFacts): str = if (not(facts.paymentAllowed)) "Online payment is unavailable" else ""
+```
+
+### A later page changes the bill when it is being paid, nothing is due, or it shows a fee or an amount neither read before nor chosen
+
+The website can say more on its next page. A payment scheduled there, automatic payments that are on, nothing due, a fee not read before, or a balance other than the one read before is a change to the bill, and what was read before no longer stands. The amount she chose, with its fee, is no change: the next page repeats it. An account to pay from that shows only later adds to the bill and changes nothing she was asked about.
+
+```quint
+pure def anotherAmount(held: Balance, shown: Balance, chosen: List[int]): bool =
+  held.known and shown.known and shown.amount != held.amount and not(chosen.includes(shown.amount))
+pure def billMovedOn(held: BillFacts, shown: BillFacts, chosen: List[int]): bool =
+  underWay(shown) or nothingDue(shown) or anotherAmount(held.statement, shown.statement, chosen) or
+  anotherAmount(held.minimum, shown.minimum, chosen) or anotherAmount(held.current, shown.current, chosen) or
+  (shown.fee.known and shown.fee.amount > 0 and shown.fee != held.fee)
+pure def addsOnlyFunding(held: BillFacts, shown: BillFacts): bool =
+  shown.funding.length() > 0 and shown.funding != held.funding and shown == { ...held, funding: shown.funding }
+pure def lawAnAccountShownLaterDoesNotMoveTheBill(facts: BillFacts, funding: str): bool =
+  val shown = { ...facts, funding: List(funding) }
+  (not(underWay(facts)) and not(nothingDue(facts))) implies not(billMovedOn(facts, shown, List()))
 ```
 
 ### A payment fits a bill only when nothing is scheduled or settled, payment is allowed, and it is valid, in the bill's currency and from one of its funding methods
@@ -101,4 +118,91 @@ pure def suggestedPay(facts: BillFacts, today: int): T::Proposal =
     funding: facts.funding.nthOr(0, "") }
 pure def lawAnUnknownFeeIsNeverSuggested(facts: BillFacts, today: int): bool =
   not(facts.fee.known) implies not(defaultAvailable(facts, today))
+```
+
+### The amounts offered are the statement balance and the minimum due that the page showed
+
+Once Margaret has said the bill looks right, Grace offers the statement balance today or, when it is still ahead, on the due day, and the minimum due today when it is a different amount, each paid from an account the website itself offers. A balance that was not read is never offered, and a bill already being paid, with nothing due or that cannot be paid online offers nothing. She may always choose something else on the page. A fee the page does not state is said to be not shown, and is checked against the website's own review.
+
+```quint
+pure def owed(balance: Balance): bool = balance.known and balance.amount > 0
+pure def payOn(facts: BillFacts, amount: int, funding: str, day: int): T::Proposal =
+  { amount: amount, fee: if (facts.fee.known) facts.fee.amount else 0, currency: facts.currency, day: day, funding: funding }
+pure def payChoices(facts: BillFacts, funding: str, today: int): List[T::Proposal] =
+  if (not(payable(facts)) or underWay(facts) or nothingDue(facts) or today <= 0 or not(facts.funding.includes(funding))) List()
+  else (if (owed(facts.statement)) List(payOn(facts, facts.statement.amount, funding, today)) else List())
+    .concat(if (owed(facts.statement) and facts.dueDay > today) List(payOn(facts, facts.statement.amount, funding, facts.dueDay)) else List())
+    .concat(if (owed(facts.minimum) and not(owed(facts.statement) and facts.statement.amount == facts.minimum.amount))
+      List(payOn(facts, facts.minimum.amount, funding, today)) else List())
+pure def lawEveryAmountOfferedFitsTheBill(facts: BillFacts, funding: str, today: int): bool =
+  validBill(facts) implies payChoices(facts, funding, today).every(pay => payFits(facts, pay))
+pure def lawABillBeingPaidOffersNoPayment(facts: BillFacts, funding: str, today: int): bool =
+  (underWay(facts) or nothingDue(facts)) implies payChoices(facts, funding, today) == List()
+pure val fundingValues = Set("bank-ref", "other-bank", "")
+```
+
+### A page proves a payment only by saying so beside a number read from it, and a possible failure is not a failure
+
+After Margaret's own tap, Grace reads the page for its result. It proves the payment when it says the payment went through and shows a confirmation number, and it says neither that the payment is still pending nor that it failed. The number is the one on the page: Grace never makes one up. It must be labelled as the confirmation, reference, receipt, order, booking or transaction number, so a help line's phone number, a date, an account number or an invoice number is never taken for it. A thank-you without a number proves nothing, so the result stays "not sure yet" and Grace says "The page says thank you, but I don't see a confirmation number."
+
+A failure counts only when the page states it, such as "Your payment was declined". "We will email you if it is declined", "Your payment will be declined if the card has expired" and a line about the fee for declined payments are neither a failure nor a payment. When a page both states a failure and shows a payment with its number, Grace is not sure and says so. A page on another website, such as a payment company's receipt, counts only when it also shows the amount she agreed to, and it never proves a failure.
+
+A page that says the payment, transfer or approval is still being processed is recorded as pending, with or without a number. A scheduled payment and a booked visit are scheduled. A numbered order that the website is still working on, or that it says could still fail, is accepted and not completed. The same test reads the result of an order, a booking or a cancellation.
+
+```quint
+type PageProof = {
+  saysDone: bool, saysThanks: bool, saysPending: bool, saysFailed: bool, onlyIf: bool,
+  saysScheduled: bool, saysInWork: bool, reference: bool, sameAmount: bool, sameSite: bool
+}
+pure def failureStated(pageProof: PageProof): bool = pageProof.saysFailed and not(pageProof.onlyIf)
+pure def provesPayment(pageProof: PageProof): bool =
+  pageProof.saysDone and pageProof.reference and not(pageProof.saysPending) and not(failureStated(pageProof)) and
+  (pageProof.sameSite or pageProof.sameAmount)
+pure def provesFailure(pageProof: PageProof): bool =
+  failureStated(pageProof) and pageProof.sameSite and not(pageProof.saysDone and pageProof.reference)
+pure def provesPending(pageProof: PageProof): bool =
+  pageProof.saysPending and pageProof.sameSite and not(failureStated(pageProof))
+pure def thanksWithoutANumber(pageProof: PageProof): bool =
+  pageProof.saysThanks and not(pageProof.reference) and not(failureStated(pageProof)) and not(pageProof.saysPending)
+pure def pageOutcome(taskKind: T::TaskKind, pageProof: PageProof): CM::Outcome =
+  if (provesFailure(pageProof)) CM::VerifiedFailure
+  else if (provesPending(pageProof)) CM::Pending
+  else if (not(provesPayment(pageProof))) CM::Unknown
+  else if (taskKind == T::AppointmentBooking or pageProof.saysScheduled) CM::Scheduled
+  else if (pageProof.onlyIf or pageProof.saysInWork) CM::Accepted
+  else CM::Completed
+pure val noNumberWords = "The page says thank you, but I don't see a confirmation number."
+pure val receiptProof: PageProof = {
+  saysDone: true, saysThanks: true, saysPending: false, saysFailed: false, onlyIf: false,
+  saysScheduled: false, saysInWork: false, reference: true, sameAmount: true, sameSite: true
+}
+pure val pageProofValues = Set(
+  receiptProof, { ...receiptProof, reference: false }, { ...receiptProof, saysPending: true },
+  { ...receiptProof, saysFailed: true }, { ...receiptProof, saysFailed: true, onlyIf: true },
+  { ...receiptProof, saysFailed: true, onlyIf: true, reference: false },
+  { ...receiptProof, saysDone: false, saysThanks: false, saysFailed: true, reference: false },
+  { ...receiptProof, sameSite: false }, { ...receiptProof, sameSite: false, sameAmount: false },
+  { ...receiptProof, sameSite: false, saysFailed: true }, { ...receiptProof, sameAmount: false },
+  { ...receiptProof, saysDone: false, saysThanks: false, reference: false },
+  { ...receiptProof, saysScheduled: true }, { ...receiptProof, saysInWork: true },
+  { ...receiptProof, saysInWork: true, reference: false },
+  { ...receiptProof, saysDone: false, saysPending: true, reference: false },
+  { ...receiptProof, saysPending: true, sameSite: false },
+  { ...receiptProof, saysPending: true, saysFailed: true }
+)
+pure def lawWithoutANumberNothingIsPaid(pageProof: PageProof): bool =
+  not(pageProof.reference) implies not(provesPayment(pageProof))
+pure def lawAPossibleFailureIsNotAFailure(pageProof: PageProof): bool = pageProof.onlyIf implies not(provesFailure(pageProof))
+pure def lawAnotherSiteProvesOnlyTheSameAmount(pageProof: PageProof): bool =
+  not(pageProof.sameSite) implies (not(provesFailure(pageProof)) and (provesPayment(pageProof) implies pageProof.sameAmount))
+pure def lawAPageNeverProvesBoth(pageProof: PageProof): bool = not(provesPayment(pageProof) and provesFailure(pageProof))
+pure def lawAGoodResultNeedsItsNumber(taskKind: T::TaskKind, pageProof: PageProof): bool =
+  CM::positiveOutcome(pageOutcome(taskKind, pageProof)) implies (pageProof.reference and pageProof.saysDone)
+pure def lawMixedSignsStayNotSure(taskKind: T::TaskKind, pageProof: PageProof): bool =
+  (failureStated(pageProof) and pageProof.saysDone and pageProof.reference) implies
+    pageOutcome(taskKind, pageProof) == CM::Unknown
+pure def lawAPendingPageIsNeverAGoodResult(taskKind: T::TaskKind, pageProof: PageProof): bool =
+  pageProof.saysPending implies not(CM::positiveOutcome(pageOutcome(taskKind, pageProof)))
+pure def lawWorkStillUnderWayIsNotCompleted(taskKind: T::TaskKind, pageProof: PageProof): bool =
+  (pageProof.onlyIf or pageProof.saysInWork) implies pageOutcome(taskKind, pageProof) != CM::Completed
 ```

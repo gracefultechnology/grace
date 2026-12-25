@@ -4,18 +4,23 @@ The current request includes email, the calendar with reminders, Photos, Documen
 
 The visual direction is the prototype's Figtree typography, soft gradient frame, glass surfaces, lilac conversation and familiar browser. Keep the calendar, email and internet previews, persistent labeled Ask Grace entry, compact bottom assistance, expanded chat, website keyboard state and caption strip. No provider page is restyled. Layout dimensions are responsive to measured usable space and native keyboard insets; prototype canvas dimensions are references, not fixed runtime assumptions. Exact tokens, visual comparison, accessible labels and hardware readability are implementation acceptance criteria.
 
-Home keeps Calendar beside Email and Internet, then Reminders and optional
-Video calling. Photos, [website shortcuts](./shortcuts.md), Documents and
-Passwords follow. A shortcut opens its website in the browser. Only the
+Home keeps Calendar beside Email and Internet, then optional Video calling (when
+`videoCallingEnabled` is on), Reminders, Photos, the eight default [website shortcuts](./shortcuts.md)
+(`YouTube`, `Spotify`, `Instacart`, `Uber`, `TaskRabbit`, `Facebook`, `Instagram`, `Wikipedia`),
+Documents and Passwords — 7 stops on the Home track by default (8 with Video calling enabled),
+matching `prototype/layer/core.js`. A shortcut opens its website in the browser. Only the
 person taps a website's sign-in, payment, booking, order or publishing control.
 Back from any other Home page returns to the first. Existing native services
-stay available. Each card reports only what its owner observed. A service
+(`Music`, `Videos`, `Rides`, `Delivery`, `Services`) stay available by voice,
+calendar, and Companion even while the eight web shortcuts hold the Home track positions.
+Each glance reports only what its owner observed. A service
 that needs setup says “Not set up” and offers “Ask Susan to set this up”.
 Grace can prepare and read back a request. Only Margaret or an authorized
 person using Companion can submit a native service request.
 
 - [Home shortcuts and web app journeys](./shortcuts.md)
 - [Device readiness, Home and native settings](./shell.md)
+- [What this tablet lets Grace do](./deviceEdition.md)
 - [Grace updates on Grace OS and tablets](./updates.md)
 - [Set-up of a new tablet, resumable across restarts](./setup.md)
 - [Wi-Fi selection, private password entry and connection recovery](./network.md)
@@ -25,6 +30,7 @@ person using Companion can submit a native service request.
 - [Website messages, downloads, file choices, site permissions and sign-ins](./websiteRequests.md)
 - [Android Back and launcher Home keys](./deviceKeys.md)
 - [Conversation, voice, typed input and reading continuity](./conversation.md)
+- [Characters she says into a box](./spokenEntry.md)
 - [Hey Grace, sleep wake and unanswered listening](./wake.md)
 - [One assistance task, compact and expanded presentation](./assistant.md)
 - [Shared conversation controls and service-result routing](./interaction.md)
@@ -39,6 +45,7 @@ person using Companion can submit a native service request.
 - [Message folders, read status, Trash and restoration](./emailItem.md)
 - [Calendar occurrences, recurrence, reminders and what happened to each](./calendar.md)
 - [Week and month views, current occurrences and recurring deletion](./calendarView.md)
+- [Whole-number division for dates and card numbers](./wholeNumbers.md)
 - [The calendar question Grace is waiting on and her yes](./proposal.md)
 - [All inboxes, Outbox, account banners and the From address](./mailboxes.md)
 - [Calendars together, tags, the connect banner, an appointment from an email and today's reminders on Home](./calendars.md)
@@ -50,6 +57,7 @@ person using Companion can submit a native service request.
 - [The task kinds: what each needs, its facts and its fill](./taskKinds.md)
 - [A bill as a task kind: its facts and fitting payment](./billKind.md)
 - [Cues on the bill payment pages: what Grace rings next](./billCues.md)
+- [Step guides for well-known websites, used only where they match the page](./siteGuides.md)
 - [A visit as a task kind: its facts and fitting booking](./bookingKind.md)
 - [Generic evidence-grounded website operations](./execution.md)
 - [Bill discovery, choices and verified preparation](./prep.md)

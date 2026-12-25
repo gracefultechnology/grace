@@ -150,6 +150,7 @@ export const CareCircleBodySchema = Schema.Union([
   act("setScreenView", { memberId: NonBlankText, allowed: Schema.Boolean }),
   act("setScreenControl", { memberId: NonBlankText, allowed: Schema.Boolean }),
   act("setVideoCallingEnabled", { on: Schema.Boolean }),
+  act("setRemoteControlEnabled", { on: Schema.Boolean }),
   act("setPhoto", { memberId: NonBlankText, hash: NonBlankText }),
   act("offerSeniorPhoto", { hash: NonBlankText }),
   act("answerSeniorPhoto", { use: Schema.Boolean }),
@@ -265,6 +266,7 @@ export const ConciergeVoiceBodySchema = Schema.Union([
 export const CALLING_EVENT_TYPES: ReadonlySet<string> = new Set([
   "syncCircle",
   "syncVideoCallingEnabled",
+  "syncRemoteControlEnabled",
   "syncSetUp",
   "placeCall",
   "ringFromPhone",
@@ -289,6 +291,8 @@ export const CALLING_EVENT_TYPES: ReadonlySet<string> = new Set([
   "askScreen",
   "withdrawAsk",
   "startSharing",
+  "startManagedShare",
+  "approveShare",
   "refuseShare",
   "tickShare",
   "confirmBiometric",
@@ -310,6 +314,7 @@ export const CALLING_EVENT_TYPES: ReadonlySet<string> = new Set([
 export const CALL_SERVER_ONLY_EVENTS: ReadonlySet<string> = new Set([
   "syncCircle",
   "syncVideoCallingEnabled",
+  "syncRemoteControlEnabled",
   "syncSetUp",
   "confirmRingDelivered",
   "sfuJoined",
@@ -318,6 +323,27 @@ export const CALL_SERVER_ONLY_EVENTS: ReadonlySet<string> = new Set([
   "expireInvite",
   "linkChanged",
   "reconnectExpired",
+]);
+
+export const REMOTE_CONTROL_CALLING_EVENTS: ReadonlySet<string> = new Set([
+  "askScreen",
+  "withdrawAsk",
+  "startSharing",
+  "startManagedShare",
+  "approveShare",
+  "refuseShare",
+  "tickShare",
+  "confirmBiometric",
+  "takeControl",
+  "giveBackControl",
+  "seniorTouch",
+  "startGraceSteps",
+  "resumeGraceSteps",
+  "endGraceSteps",
+  "showScreen",
+  "advanceViewport",
+  "sendScreenMsg",
+  "letGraceHelpTap",
 ]);
 
 export const CallingBodySchema = Schema.Union([
@@ -602,6 +628,21 @@ export const DocumentActionBodySchema = Schema.Union([
   act("archive", { documentId: NonBlankText }),
 ]);
 
+const HouseholdFileId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9-]{8,64}$/));
+const AnnouncedFileFields = {
+  mediaId: HouseholdFileId,
+  name: NonBlankText.check(Schema.isMaxLength(200)),
+  contentType: Schema.String,
+  bytes: Schema.Int,
+  sha256: Hex32Bytes,
+};
+export const MediaBodySchema = Schema.Union([
+  act("announce", { ...AnnouncedFileFields, kind: Schema.Literal("HouseholdPhoto") }),
+  act("announce", { ...AnnouncedFileFields, kind: Schema.Literal("HouseholdPaper"), words: Schema.String }),
+  act("received", { mediaId: HouseholdFileId, deviceId: NonBlankText.check(Schema.isMaxLength(128)), sha256: Hex32Bytes }),
+]);
+export const isHouseholdFileId = Schema.is(HouseholdFileId);
+
 const ReminderDay = Schema.String.check(
   Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/),
   Schema.makeFilter((day: string) => new Date(`${day}T00:00:00Z`).toJSON() === `${day}T00:00:00.000Z`),
@@ -633,8 +674,8 @@ export const ReminderItemSchema = Schema.Struct(ReminderItemFields);
 
 export const RemindersBodySchema = Schema.Union([
   act("upsert", { reminder: ReminderItemSchema, expectedRevision: opt(NonNegativeInt) }),
-  act("complete", { id: NonBlankText, outcomeDate: opt(ReminderDay), expectedRevision: opt(NonNegativeInt) }),
-  act("skip", { id: NonBlankText, outcomeDate: opt(ReminderDay), expectedRevision: opt(NonNegativeInt) }),
+  act("complete", { id: NonBlankText, outcomeDate: opt(ReminderDay), answeredAt: opt(ReminderDeadline), expectedRevision: opt(NonNegativeInt) }),
+  act("skip", { id: NonBlankText, outcomeDate: opt(ReminderDay), answeredAt: opt(ReminderDeadline), expectedRevision: opt(NonNegativeInt) }),
   act("snooze", { id: NonBlankText, outcomeDate: opt(ReminderDay), snoozedUntilIso: ReminderDeadline, expectedRevision: opt(NonNegativeInt) }),
   act("remove", { id: NonBlankText, expectedRevision: opt(NonNegativeInt) }),
   act("replaceAll", { reminders: Schema.Array(ReminderItemSchema), expectedRevision: opt(NonNegativeInt) }),
@@ -720,6 +761,7 @@ export const decodeConciergeOperationsBody = Schema.decodeUnknownOption(Concierg
 export const decodeCompanionSyncBody = Schema.decodeUnknownOption(CompanionSyncBodySchema);
 export const decodeCompanionPairingBody = Schema.decodeUnknownOption(CompanionPairingBodySchema);
 export const decodeCompanionPushTokenBody = Schema.decodeUnknownOption(CompanionPushTokenBodySchema);
+export const decodeMediaBody = Schema.decodeUnknownOption(MediaBodySchema);
 export const decodeDocumentActionBody = Schema.decodeUnknownOption(DocumentActionBodySchema);
 export const decodeRemindersBody = Schema.decodeUnknownOption(RemindersBodySchema);
 export const decodeWellnessBody = Schema.decodeUnknownOption(WellnessBodySchema);
@@ -1047,12 +1089,19 @@ export async function mintLiveKitToken(input: {
   readonly identity: string;
   readonly apiKey?: string;
   readonly apiSecret?: string;
+  readonly canPublishData?: boolean;
+  readonly canPublishScreenShare?: boolean;
   readonly video?: Readonly<Record<string, unknown>>;
 }): Promise<string> {
   const issuer = input.apiKey ?? DEFAULT_LIVEKIT_API_KEY;
   const signingMaterial = input.apiSecret ?? DEFAULT_LIVEKIT_API_SECRET;
   const nowSec = Math.floor(Date.now() / 1000);
   const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" }), "utf8").toString("base64url");
+  const canPublishData = input.canPublishData === true;
+  const canPublishSources =
+    input.canPublishScreenShare === true
+      ? ["camera", "microphone", "screen_share", "screen_share_audio"]
+      : ["camera", "microphone"];
   const payload = Buffer.from(
     JSON.stringify({
       iss: issuer,
@@ -1065,7 +1114,8 @@ export async function mintLiveKitToken(input: {
         room: input.roomName,
         canPublish: true,
         canSubscribe: true,
-        canPublishData: true,
+        canPublishData,
+        canPublishSources,
       },
     }),
     "utf8",

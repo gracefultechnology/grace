@@ -86,7 +86,7 @@ const decodeMailRecord = Schema.decodeUnknownOption(Schema.fromJsonString(Schema
 function currentMailRecord(text: string) {
   try {
     const parsed: unknown = JSON.parse(text)
-    if (parseStoredMail(parsed) !== undefined) return text
+    if (parseStoredMail(parsed) !== undefined) return JSON.stringify(parsed)
   } catch {
     return undefined
   }
@@ -103,26 +103,19 @@ function currentMailRecord(text: string) {
 }
 
 function upgradedCalendar(text: string, account: number) {
-  let changed = false
   try {
     const parsed: unknown = JSON.parse(text, (key: string, value: unknown): unknown => {
       if (key === "" && typeof value === "object" && value !== null && "entries" in value) {
         if ("picker" in value && "feedNeedsSignIn" in value) return value
-        changed = true
         return { picker: "NoPicker", feedNeedsSignIn: false, ...value }
       }
-      if (typeof value === "object" && value !== null && "approvedRevision" in value && !("version" in value)) {
-        changed = true
-        return { ...value, version: "" }
-      }
+      if (typeof value === "object" && value !== null && "approvedRevision" in value && !("version" in value)) return { ...value, version: "" }
       if (key !== "identity" || typeof value !== "object" || value === null || !("occurrenceId" in value) ||
           !("kind" in value) || !("sourceRef" in value) || "sourceAccount" in value) return value
       const sourceAccount = value.kind === "Appointment" && typeof value.sourceRef === "string" && value.sourceRef !== "" ? account : 0
-      changed = true
       return { ...value, sourceAccount }
     })
-    if (parseCalendar(parsed) === undefined) return undefined
-    return changed ? JSON.stringify(parsed) : text
+    return parseCalendar(parsed) === undefined ? undefined : JSON.stringify(parsed)
   } catch {
     return undefined
   }
@@ -422,7 +415,8 @@ export const reading = (hidden: () => boolean) => Layer.effectDiscard(effect {
     effect {
       try box.send({ type: "connect", owner, provider: account.provider, account: account.address }, sentBy("MailUser"))
       const { generation } = try box.get()
-      try box.send({ type: "authorize", generation, verified: true, readGranted: account.use.mail, sendGranted: account.use.mail }, sentBy("MailConnector"))
+      const { read, send } = try connector.can({ provider: account.provider, address: account.address })
+      try box.send({ type: "authorize", generation, verified: true, readGranted: account.use.mail && read, sendGranted: account.use.mail && send }, sentBy("MailConnector"))
       try box.send({ type: "readMail", kind: "Search", ref: "", approved: true }, sentBy("MailUser"))
     } catch () => undefined
   }

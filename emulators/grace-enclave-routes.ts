@@ -4,6 +4,7 @@ import { asRecord, asString, NAMESPACE_HEADER, type ParsedRequest } from "vibest
 import {
   CALL_SERVER_ONLY_EVENTS,
   CALLING_EVENT_TYPES,
+  REMOTE_CONTROL_CALLING_EVENTS,
   DEFAULT_LIVEKIT_API_KEY,
   DEFAULT_LIVEKIT_API_SECRET,
   GENESIS_AUDIT_HASH_HEX,
@@ -67,6 +68,7 @@ import {
   type PushPlatform,
   type VaultMode,
 } from "./grace-enclave-schemas.ts";
+import { handleMediaRoutes } from "./grace-enclave-media.ts";
 
 export type EnclaveAuditEntry = ChainedAuditRecord;
 
@@ -92,6 +94,20 @@ export interface EnclaveDocumentRecord {
   stepUpLeaseUntil: string | null;
   stepUpLeaseRemainingMin: number;
   readonly ciphertextHex: string;
+}
+
+export interface EnclaveHouseholdFile {
+  readonly mediaId: string;
+  readonly sentBy: string;
+  readonly kind: "HouseholdPhoto" | "HouseholdPaper";
+  readonly name: string;
+  readonly contentType: string;
+  readonly bytes: number;
+  readonly sha256: string;
+  state: "MediaExpected" | "MediaAvailable" | "MediaQuarantined";
+  contentBase64: string;
+  availableAt: string;
+  readonly receivedBy: { readonly memberId: string; readonly receivedAt: string }[];
 }
 
 export interface EnclaveCompanionAreaRecord {
@@ -175,6 +191,7 @@ export interface EnclaveHouseholdState {
   circleExtras: Record<string, unknown>;
   householdParity: Record<string, unknown>;
   videoCallingEnabled: boolean;
+  remoteControlEnabled?: boolean;
   calling: Record<string, unknown>;
   vaultEnvelopes: Record<string, Record<string, unknown>>;
   vaultRecovery: {
@@ -186,6 +203,7 @@ export interface EnclaveHouseholdState {
     executorShareCommitmentHex: string | null;
   };
   documents: Record<string, EnclaveDocumentRecord>;
+  householdFiles: EnclaveHouseholdFile[];
   conciergeTasks: Record<string, Record<string, unknown>>;
   conciergeVoice: Record<string, unknown>;
   conciergeVoiceHistory: Record<string, unknown>[];
@@ -254,6 +272,7 @@ export interface GraceEnclaveEmulatorOptions {
   readonly livekitApiKey?: string;
   readonly livekitApiSecret?: string;
   readonly videoCallingEnabled?: boolean;
+  readonly remoteControlEnabled?: boolean;
   readonly apnsOrigin?: string;
   readonly fcmOrigin?: string;
   readonly stripeOrigin?: string;
@@ -277,6 +296,7 @@ export interface RouteContext {
   readonly session: EnclaveSessionInfo;
   readonly options: GraceEnclaveEmulatorOptions;
   readonly reply: ReplyFn;
+  readonly replyFile: (bytes: Buffer, contentType: string) => void;
   readonly namespace?: string;
 }
 
@@ -352,6 +372,21 @@ export function serverVideoCallingEnabled(options: GraceEnclaveEmulatorOptions):
   return raw === "true" || raw === "1";
 }
 
+export function serverRemoteControlEnabled(options: GraceEnclaveEmulatorOptions): boolean {
+  if (!serverVideoCallingEnabled(options)) return false;
+  if (options.remoteControlEnabled !== undefined) return options.remoteControlEnabled;
+  const raw = process.env.GRACE_ENABLE_REMOTE_CONTROL?.trim().toLowerCase();
+  return raw === "true" || raw === "1";
+}
+
+// spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"
+function familyAlerts(hh: EnclaveHouseholdState) {
+  const caregivers = new Set(Object.values(hh.circleMembers).filter((m) =>
+    m.role === "PrimaryCaregiver" && m.status === "ActiveMember" && m.hasCompanion).map((m) => m.memberId));
+  if (!hh.pushTokens.some((t) => t.platform !== "apns_voip" && caregivers.has(t.memberId))) return "NoPhoneForAlerts";
+  return hh.companion["notifications"]?.data["missedRemindersOn"] === false ? "AlertsTurnedOff" : "AlertsOn";
+}
+
 export function appendAudit(
   hh: EnclaveHouseholdState,
   category: AuditCategory,
@@ -389,7 +424,7 @@ export function appendAudit(
   return { record, merkleBatch };
 }
 
-function auditedDeny(
+export function auditedDeny(
   ctx: RouteContext,
   category: AuditCategory,
   actionCode: string,
@@ -401,7 +436,7 @@ function auditedDeny(
   return true;
 }
 
-function parseBodyOrReject<A>(
+export function parseBodyOrReject<A>(
   ctx: RouteContext,
   decode: (input: unknown) => Option.Option<A>,
   detail = "schema_validation_failed",
@@ -663,7 +698,10 @@ export function handleHealthRoute(ctx: RouteContext): boolean {
       legacyUnattestedSmsRemoved: true,
     },
     wormRetentionMinDays: MIN_WORM_RETENTION_DAYS,
-    features: { videoCallingEnabled: serverVideoCallingEnabled(ctx.options) },
+    features: {
+      videoCallingEnabled: serverVideoCallingEnabled(ctx.options),
+      remoteControlEnabled: serverRemoteControlEnabled(ctx.options),
+    },
   });
   return true;
 }
@@ -726,6 +764,7 @@ export function initialCallingState(configured: boolean): EnclaveHouseholdState[
     callId: 0,
     configured,
     videoCallingEnabled: false,
+    remoteControlEnabled: false,
     phase: "NoCall",
     endReason: "NotEnded",
     caller: "",
@@ -792,6 +831,7 @@ export function initialCompanionSync(): EnclaveHouseholdState["companion"] {
 function purgeHouseholdPhi(hh: EnclaveHouseholdState): void {
   hh.hdekStatus = "HdekDestroyed";
   hh.documents = {};
+  hh.householdFiles = [];
   hh.vaultEnvelopes = {};
   hh.vaultRecovery = {
     escrowed: false,
@@ -1091,12 +1131,14 @@ function circleSnapshot(hh: EnclaveHouseholdState) {
     carePlan: hh.carePlan,
     vaultMode: hh.vaultMode,
     videoCallingEnabled: hh.videoCallingEnabled,
+    remoteControlEnabled: hh.videoCallingEnabled && hh.remoteControlEnabled === true,
     members,
     householdParity: hh.householdParity,
     state: {
       carePlan: hh.carePlan,
       vaultMode: hh.vaultMode,
       videoCallingEnabled: hh.videoCallingEnabled,
+      remoteControlEnabled: hh.videoCallingEnabled && hh.remoteControlEnabled === true,
       revision: hh.circleRevision,
       knownIds,
       roles,
@@ -1109,7 +1151,7 @@ function circleSnapshot(hh: EnclaveHouseholdState) {
 
 type CircleMutationResult =
   | { readonly ok: true; readonly issuedInvite?: { readonly memberId: string; readonly inviteToken: string } }
-  | { readonly ok: false; readonly error?: "feature_disabled" };
+  | { readonly ok: false; readonly error?: "feature_disabled" | "remote_control_disabled" };
 
 function maySetScreenAccess(hh: EnclaveHouseholdState, role: EnclaveCallerRole): boolean {
   return role === "SeniorOwner" || (role === "PrimaryCaregiver" && hh.carePlan === "ManagedMemorySupport");
@@ -1147,8 +1189,11 @@ function applyCircleMutation(ctx: RouteContext, body: ReturnType<typeof decodeCa
     if (!maySetScreenAccess(hh, role)) return { ok: false };
     const target = screenAccessTarget(hh, body.memberId);
     if (!target) return { ok: false };
-    if (body.action === "setScreenView" && target.canViewScreen === body.allowed) return { ok: false };
-    if (body.action === "setScreenControl" && (target.canControlScreen === body.allowed || (body.allowed && !hh.videoCallingEnabled))) {
+    if (body.allowed && !serverRemoteControlEnabled(options)) return { ok: false, error: "remote_control_disabled" };
+    if (body.action === "setScreenView" && (target.canViewScreen === body.allowed || (body.allowed && !(hh.videoCallingEnabled && hh.remoteControlEnabled === true)))) {
+      return { ok: false };
+    }
+    if (body.action === "setScreenControl" && (target.canControlScreen === body.allowed || (body.allowed && !(hh.videoCallingEnabled && hh.remoteControlEnabled === true)))) {
       return { ok: false };
     }
   }
@@ -1156,6 +1201,12 @@ function applyCircleMutation(ctx: RouteContext, body: ReturnType<typeof decodeCa
     if (role !== "SeniorOwner" && role !== "PrimaryCaregiver") return { ok: false };
     if (body.on && !serverVideoCallingEnabled(options)) return { ok: false, error: "feature_disabled" };
     if (body.on === hh.videoCallingEnabled) return { ok: false };
+  }
+  if (body.action === "setRemoteControlEnabled") {
+    if (role !== "SeniorOwner" && role !== "PrimaryCaregiver") return { ok: false };
+    if (body.on && !serverRemoteControlEnabled(options)) return { ok: false, error: "remote_control_disabled" };
+    if (body.on && !hh.videoCallingEnabled) return { ok: false };
+    if (body.on === (hh.remoteControlEnabled === true)) return { ok: false };
   }
 
   hh.circleRevision += 1;
@@ -1232,6 +1283,14 @@ function applyCircleMutation(ctx: RouteContext, body: ReturnType<typeof decodeCa
     case "setVideoCallingEnabled":
       hh.videoCallingEnabled = body.on;
       hh.calling.videoCallingEnabled = body.on;
+      if (!body.on) {
+        hh.remoteControlEnabled = false;
+        hh.calling.remoteControlEnabled = false;
+      }
+      return { ok: true };
+    case "setRemoteControlEnabled":
+      hh.remoteControlEnabled = body.on && hh.videoCallingEnabled;
+      hh.calling.remoteControlEnabled = hh.remoteControlEnabled;
       return { ok: true };
     case "setPhoto": {
       const m = hh.circleMembers[body.memberId];
@@ -1329,11 +1388,14 @@ async function buildLiveKitMetadata(hh: EnclaveHouseholdState, session: EnclaveS
   if (!callingList(hh.calling, "people").includes(identity)) return undefined;
   const roomName = liveKitRoomNameForHousehold(hh.householdId);
   const url = options.livekitOrigin ?? "wss://livekit.enclave.invalid";
+  const remoteControlEnabled = serverRemoteControlEnabled(options);
   const token = await mintLiveKitToken({
     roomName,
     identity,
     apiKey: options.livekitApiKey,
     apiSecret: options.livekitApiSecret,
+    canPublishData: remoteControlEnabled,
+    canPublishScreenShare: remoteControlEnabled,
   });
   return { url, roomName, token, identity, transport: liveKitTransportFor(url) };
 }
@@ -1430,6 +1492,7 @@ export async function handleCareCallingRoutes(ctx: RouteContext): Promise<boolea
         carePlan: snap.carePlan,
         vaultMode: snap.vaultMode,
         videoCallingEnabled: snap.videoCallingEnabled,
+        remoteControlEnabled: snap.remoteControlEnabled,
         members: snap.members,
         householdParity: snap.householdParity,
         state: snap.state,
@@ -1440,13 +1503,17 @@ export async function handleCareCallingRoutes(ctx: RouteContext): Promise<boolea
   }
 
   if (req.pathname === "/api/product/enclave/calling") {
-    if (!serverVideoCallingEnabled(options)) {
+    const videoCallingEnabled = serverVideoCallingEnabled(options);
+    const remoteControlEnabled = serverRemoteControlEnabled(options);
+    const features = { videoCallingEnabled, remoteControlEnabled };
+    if (!videoCallingEnabled) {
       return auditedDeny(ctx, "RemoteControl", "calling.feature_disabled", 403, { error: "feature_disabled" });
     }
     if (req.method === "GET") {
       const livekit = await buildLiveKitMetadata(hh, session, options);
       reply(200, {
         householdId,
+        features,
         glance: callingGlanceFor(hh.calling),
         state: hh.calling,
         ...(livekit ? { livekit } : {}),
@@ -1460,6 +1527,7 @@ export async function handleCareCallingRoutes(ctx: RouteContext): Promise<boolea
         const { record } = appendAudit(hh, "RemoteControl", "AllowAudit", actor, actionCode);
         reply(200, {
           householdId,
+          features,
           glance: callingGlanceFor(hh.calling),
           state: hh.calling,
           out: [],
@@ -1533,8 +1601,19 @@ export async function handleCareCallingRoutes(ctx: RouteContext): Promise<boolea
           actorRole: session.actorRole,
         });
       }
+      const isRemoteControlRequest =
+        REMOTE_CONTROL_CALLING_EVENTS.has(eventType) ||
+        ((eventType === "placeCall" || eventType === "ringFromPhone") && rawEvent?.wantsScreen === true);
+      if (isRemoteControlRequest && !remoteControlEnabled) {
+        return auditedDeny(ctx, "RemoteControl", `calling.${eventType}.remote_control_disabled`, 403, {
+          error: "remote_control_disabled",
+        });
+      }
       if (eventType === "syncVideoCallingEnabled") {
         hh.calling.videoCallingEnabled = rawEvent?.on === true;
+      } else if (eventType === "syncRemoteControlEnabled") {
+        hh.remoteControlEnabled = rawEvent?.on === true && hh.videoCallingEnabled;
+        hh.calling.remoteControlEnabled = hh.remoteControlEnabled;
       } else if (eventType === "placeCall" || eventType === "ringFromPhone") {
         if (!hh.videoCallingEnabled) {
           return auditedDeny(ctx, "RemoteControl", `calling.${eventType}.video_calling_disabled`, 403, { error: "calling_rejected" });
@@ -1961,7 +2040,7 @@ export function handleDocumentsRoutes(ctx: RouteContext): boolean {
     }
   }
 
-  return false;
+  return handleMediaRoutes(ctx);
 }
 
 const SYSTEM_ONLY_VERTICAL_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
@@ -2848,6 +2927,14 @@ function websiteReviewFor({ hh, session }: RouteContext) {
   return undefined;
 }
 
+// spec/concierge/billPayGuardrails.md, "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"
+function householdCaregiver({ hh, session }: RouteContext) {
+  if (session.actorRole !== "SeniorOwner") return undefined;
+  const active = Object.values(hh.circleMembers).filter((m) => m.status === "ActiveMember");
+  const asked = active.find((m) => m.role === "PrimaryCaregiver") ?? active.find((m) => m.role === "CaregiverEditor");
+  return asked === undefined ? { answer: "NoCaregiver", name: "" } : { answer: "OkNeeded", name: asked.name };
+}
+
 function reviewWebsiteBill(ctx: RouteContext, action: string, data: Record<string, unknown>, state: Record<string, unknown>): boolean {
   const { hh, session, reply } = ctx;
   const vertical = "bill-pay";
@@ -2897,7 +2984,7 @@ function reviewWebsiteBill(ctx: RouteContext, action: string, data: Record<strin
     return false;
   }
   const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `concierge.bill_pay.${action}`);
-  reply(200, { householdId: hh.householdId, vertical, action, state, websiteReview: websiteReviewFor(ctx), auditSeq: record.seq });
+  reply(200, { householdId: hh.householdId, vertical, action, state, caregiver: householdCaregiver(ctx), websiteReview: websiteReviewFor(ctx), auditSeq: record.seq });
   return true;
 }
 
@@ -3136,7 +3223,7 @@ export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean>
         }
         const rollingAvgCents = typeof vState.rollingAvgCents === "number" && vState.rollingAvgCents > 0 ? vState.rollingAvgCents : 14250;
         vState.rollingAvgCents = rollingAvgCents;
-        reply(200, { householdId, vertical, rollingAvgCents, state: vState, websiteReview: websiteReviewFor(ctx) });
+        reply(200, { householdId, vertical, rollingAvgCents, state: vState, caregiver: householdCaregiver(ctx), websiteReview: websiteReviewFor(ctx) });
         return true;
       }
       if (vertical === "rides" && (hh.rideState || !hh.rideDispatch.length)) {
@@ -3572,7 +3659,7 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
 
   if (req.pathname === "/api/product/enclave/reminders") {
     if (req.method === "GET") {
-      reply(200, { householdId, revision: hh.remindersRevision, serverNowMs: Date.now(), reminders: Object.values(hh.reminders) });
+      reply(200, { householdId, revision: hh.remindersRevision, serverNowMs: Date.now(), familyAlerts: familyAlerts(hh), reminders: Object.values(hh.reminders) });
       return true;
     }
     if (req.method === "POST") {
@@ -3589,9 +3676,15 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
       const day = body.action === "upsert" ? body.reminder.outcomeDate : "outcomeDate" in body ? body.outcomeDate : undefined;
       const sameDay = day === undefined || day === previous?.outcomeDate;
       const snoozes = sameDay && typeof previous?.snoozes === "number" ? previous.snoozes : 0;
+      const priorHistory = previous?.history;
+      const known: Record<string, unknown> = typeof priorHistory === "object" && priorHistory !== null ? { ...priorHistory } : {};
+      // spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"
+      const pastDay = day !== undefined && typeof previous?.outcomeDate === "string" && day < previous.outcomeDate ? day : undefined;
+      const pastAnswer = pastDay !== undefined && (body.action === "complete" || body.action === "skip") &&
+        body.answeredAt !== undefined && known[pastDay] !== "Done" && known[pastDay] !== "Skipped";
       if (
         (body.expectedRevision !== undefined && body.expectedRevision !== hh.remindersRevision) ||
-        (day !== undefined && typeof previous?.outcomeDate === "string" && day < previous.outcomeDate) ||
+        (pastDay !== undefined && !pastAnswer) ||
         (sameDay && (body.action === "skip" || body.action === "snooze") &&
           (previous?.done === true || previous?.outcome === "Done" || previous?.outcome === "Skipped")) ||
         (body.action === "snooze" && snoozes >= 2)
@@ -3602,8 +3695,7 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
           currentRevision: hh.remindersRevision,
         });
       }
-      const priorHistory = previous?.history;
-      const history: Record<string, unknown> = { ...(body.action === "upsert" ? body.reminder.history : {}), ...(typeof priorHistory === "object" && priorHistory !== null ? priorHistory : {}) };
+      const history: Record<string, unknown> = { ...(body.action === "upsert" ? body.reminder.history : {}), ...known };
       if (body.action === "upsert") {
         const reminder = body.reminder;
         const result = reminder.outcome;
@@ -3628,7 +3720,7 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
       } else if (body.action === "complete" || body.action === "skip" || body.action === "snooze") {
         if (!previous) return auditedDeny(ctx, "Phi", `reminders.${body.action}.missing`, 404, { error: "reminder_not_found" });
         if (day && body.action !== "snooze") history[day] = body.action === "complete" ? "Done" : "Skipped";
-        hh.reminders[body.id] = {
+        hh.reminders[body.id] = pastAnswer ? { ...previous, history } : {
           ...previous, history, markedByCaregiver: body.action === "complete" && session.actorRole !== "SeniorOwner",
           outcomeDate: day ?? previous.outcomeDate, done: body.action === "complete",
           outcome: body.action === "snooze" ? undefined : body.action === "complete" ? "Done" : "Skipped",
@@ -3649,6 +3741,7 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
         householdId,
         action: body.action,
         revision: hh.remindersRevision,
+        familyAlerts: familyAlerts(hh),
         reminders: Object.values(hh.reminders),
         auditSeq: record.seq,
       });

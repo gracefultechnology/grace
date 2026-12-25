@@ -277,17 +277,24 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
   return (
     <BrowserWindow aria-label="Internet" className="bg-transparent" {...props}
       tabStrip={
-        <BrowserTabStrip ref={strip} className="pointer-events-auto" selectedId={browser.selected}
-          tabs={visible} overflow={overflow} overflowOpen={showOverflow} onOverflowOpenChange={setListingTabs}
-          onSelectTab={(id) => edit({ tag: "SelectTab", id })} onCloseTab={(id) => edit({ tag: "CloseTab", id })}
-          onNewTab={() => edit({ tag: "NewTab" })} onCloseBrowser={() => { if (can({ type: "closeBrowser" })) void closeBrowser(); }} />
+        <div className="contents" data-story='spec/app/browser.md, "Story: Browse and return to the page I left"' data-quint="closeBrowser">
+          <div className="contents" data-story='spec/app/browser.md, "Story: Browse and return to the page I left"' data-quint="closeTab">
+            <BrowserTabStrip ref={strip} className="pointer-events-auto" selectedId={browser.selected}
+              data-story='spec/app/browser.md, "Story: Browse and return to the page I left"' data-quint="openTab"
+              tabs={visible} overflow={overflow} overflowOpen={showOverflow} onOverflowOpenChange={setListingTabs}
+              onSelectTab={(id) => edit({ tag: "SelectTab", id })} onCloseTab={(id) => edit({ tag: "CloseTab", id })}
+              onNewTab={() => edit({ tag: "NewTab" })} onCloseBrowser={() => { if (can({ type: "closeBrowser" })) void closeBrowser(); }} />
+          </div>
+        </div>
       }
       toolbar={(
         <BrowserToolbar className="pointer-events-auto" canGoBack={offered({ tag: "Back" })} canGoForward={offered({ tag: "Forward" })} canGo={offered(going)}
+          data-story={'spec/app/browserControls.md, "Story: Use every browser control without bypassing Grace\'s interruption boundary"'} data-quint="control"
           reloadable={activeUrl !== ""} onReload={() => edit({ tag: "Reload" })}
           onBack={() => edit({ tag: "Back" })} onForward={() => edit({ tag: "Forward" })} goLabel={goWord} onGo={go}
           trailing={trailingControl}>
           <AddressBar ref={fieldRef} value={hand?.typed ?? address} guided={hand?.typed !== undefined} secureAddress={secureAddress} enterKeyHint="go" aria-invalid={browser.emptyAddressNotice || undefined} notice={browser.emptyAddressNotice ? emptyAddress : fillNotice}
+            data-story='spec/app/browser.md, "Story: Enter a website and understand loading or failure"' data-quint="editAddress"
             onValueChange={(text) => {
               const input: BrowserInput = { tag: "EditAddress", text };
               if (offered(input)) { setAddress(text); void send({ type: "changePage", browserInput: input }); }
@@ -305,7 +312,7 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
         </OverPage>
       )}
       {view === "NewTabView" && (
-        <OverPage className="absolute inset-0 overflow-hidden rounded-b-window">
+        <OverPage className="absolute inset-0 overflow-hidden rounded-b-window" data-story='spec/app/browser.md, "Story: Enter a website and understand loading or failure"' data-quint="navigate">
           <NewTabPage shortcuts={recentTiles} onOpenShortcut={(shortcutUrl) => edit({ tag: "Navigate", url: shortcutUrl })}
             removable onRemoveShortcut={(shortcutUrl) => edit({ tag: "RemoveRecent", url: shortcutUrl })}
             clearable onClear={() => edit({ tag: "RequestClearHistory" })} confirmingClear={browser.clearRequested}

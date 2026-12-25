@@ -74,16 +74,26 @@ public final class GraceAccount extends Plugin {
  }
 
  @PluginMethod public void showPasswordRecovery(PluginCall call) {
-  Activity activity = getActivity();
-  if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
-   call.reject("Password recovery is unavailable");
-   return;
-  }
-  activity.runOnUiThread(() -> {
-   Activity current = getActivity();
-   if (GracePasswordsOwner.accountChanging() || current == null || current.isFinishing() || current.isDestroyed() || !recovery.open()) {
+  ACCOUNT.execute(() -> {
+   try {
+    if (!recoveryAccountReady() || !passwordBackup.available()) {
+     call.reject("Password recovery is unavailable");
+     return;
+    }
+    Activity activity = getActivity();
+    if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+     call.reject("Password recovery is unavailable");
+     return;
+    }
+    activity.runOnUiThread(() -> {
+     Activity current = getActivity();
+     if (GracePasswordsOwner.accountChanging() || !recovery.deviceReady() || current == null || current.isFinishing() || current.isDestroyed() || !recovery.open()) {
+      call.reject("Password recovery is unavailable");
+     } else call.resolve();
+    });
+   } catch (Exception unavailable) {
     call.reject("Password recovery is unavailable");
-   } else call.resolve();
+   }
   });
  }
 
@@ -192,9 +202,23 @@ public final class GraceAccount extends Plugin {
   GraceOwnerRead.accountRequest(getContext(), call, ACCOUNT);
  }
 
+ @PluginMethod public void openPaymentPage(PluginCall call) {
+  GraceOwnerRead.openPaymentPage(getActivity(), call);
+ }
+
  @PluginMethod public void enclaveRequest(PluginCall call) {
   GraceEnclaveRequest.run(getContext(), call);
  }
+
+ @PluginMethod public void beginMailSignIn(PluginCall call) { GraceMicrosoftMail.beginSignIn(call, getActivity()); }
+
+ @PluginMethod public void cancelMailSignIn(PluginCall call) { GraceMicrosoftMail.cancelSignIn(call); }
+
+ @PluginMethod public void mailRequest(PluginCall call) { GraceMicrosoftMail.request(call, getContext()); }
+
+ @PluginMethod public void forgetMail(PluginCall call) { GraceMicrosoftMail.forget(call, getContext()); }
+
+ @PluginMethod public void keepOnlyMail(PluginCall call) { GraceMicrosoftMail.keepOnly(call, getContext()); }
 
  @PluginMethod public void connectGoogle(PluginCall call) {
   GraceGoogleConnection.connect(call, getActivity());
@@ -457,6 +481,26 @@ public final class GraceAccount extends Plugin {
   });
  }
 
+ // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"
+ @PluginMethod public void cleanupLegacySignIn(PluginCall call) {
+  ACCOUNT.execute(() -> {
+   try {
+    if (GracePasswordsOwner.enrollmentInProgress() || GracePasswordsOwner.accountChanging()) {
+     throw new IllegalStateException("Sign-in is in progress");
+    }
+    CloudDeviceAccount account = account(getContext());
+    if (GracePasswordsOwner.stableSession(getContext()) != null) {
+     throw new IllegalStateException("The previous sign-in no longer needs cleanup");
+    }
+    account.retryRevocation();
+    publishStatus(account);
+    call.resolve();
+   } catch (Exception unavailable) {
+    call.reject("Couldn't clear the previous sign-in on this device");
+   }
+  });
+ }
+
  void acceptCallback(Uri data) {
   if (CloudPasswordBackup.isBackupReturn(data)) { acceptPasswordBackup(data); return; }
   ACCOUNT.execute(() -> {
@@ -497,7 +541,7 @@ public final class GraceAccount extends Plugin {
    GraceAgentService.retire();
    return change.call();
   } finally {
-   GracePasswordsOwner.leavingAccountChange();
+   GracePasswordsOwner.leavingAccountChange(context);
    ManagedCalendarReminders.reconcile(context);
    GraceAgentService.finishAccountChange(context);
   }

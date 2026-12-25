@@ -117,9 +117,12 @@ module node {
     const digest = await globalThis.crypto.subtle.digest("SHA-256", copy)
     return Buffer.from(digest).toString("base64")
   }
+  export function readLiveKitTransportEnv(): string | undefined {
+    return typeof process !== "undefined" ? process.env.LIVEKIT_TRANSPORT : undefined
+  }
 }
 
-import { postLiveKitCreateRoom, sha256Base64, signLiveKitJwtHs256, verifyLiveKitJwtHs256 } from node
+import { postLiveKitCreateRoom, readLiveKitTransportEnv, sha256Base64, signLiveKitJwtHs256, verifyLiveKitJwtHs256 } from node
 
 export type LiveKitTransport = "livekit" | "emulator"
 
@@ -154,9 +157,13 @@ export function liveKitRoomNameForHousehold(householdId: string): string {
   return `${LIVEKIT_ROOM_PREFIX}${safe}`
 }
 
-export function liveKitTransportFor(baseUrl: URL): LiveKitTransport {
+export function liveKitTransportFor(baseUrl: URL, env?: EnclaveEnv): LiveKitTransport {
+  const fromEnv = env !== undefined ? (env as Readonly<Record<string, string | undefined>>).LIVEKIT_TRANSPORT : undefined
+  const configured = (fromEnv ?? readLiveKitTransportEnv())?.trim().toLowerCase()
+  if (configured === "emulator") return "emulator"
+  if (configured === "livekit") return "livekit"
   const host = baseUrl.hostname.replace(/^\[|\]$/g, "")
-  return host === "localhost" || host === "127.0.0.1" || host === "::1" || host.endsWith(".invalid") ? "emulator" : "livekit"
+  return host.endsWith(".invalid") ? "emulator" : "livekit"
 }
 
 export async function provisionLiveKitCallGrant(input: {
@@ -165,6 +172,8 @@ export async function provisionLiveKitCallGrant(input: {
   readonly identity: string
   readonly canPublish?: boolean
   readonly canSubscribe?: boolean
+  readonly canPublishData?: boolean
+  readonly canPublishScreenShare?: boolean
   readonly nowEpochSec?: number
 }): Promise<LiveKitCallGrant | undefined> {
   const baseUrl = URL.parse(input.env.LIVEKIT_BAA_URL?.trim() ?? "")
@@ -188,6 +197,11 @@ export async function provisionLiveKitCallGrant(input: {
     },
   })
   await postLiveKitCreateRoom(baseUrl, serviceToken, roomName, JSON.stringify({ householdId: input.householdId }))
+  const canPublishData = input.canPublishData === true
+  const canPublishSources =
+    input.canPublishScreenShare === true
+      ? ["camera", "microphone", "screen_share", "screen_share_audio"]
+      : ["camera", "microphone"]
   const token = await signLiveKitJwtHs256(rawSecret, {
     iss: apiKey,
     sub: input.identity,
@@ -199,7 +213,8 @@ export async function provisionLiveKitCallGrant(input: {
       room: roomName,
       canPublish: input.canPublish ?? true,
       canSubscribe: input.canSubscribe ?? true,
-      canPublishData: true,
+      canPublishData,
+      canPublishSources,
     },
   })
   return {
@@ -207,7 +222,7 @@ export async function provisionLiveKitCallGrant(input: {
     roomName,
     token,
     identity: input.identity,
-    transport: liveKitTransportFor(baseUrl),
+    transport: liveKitTransportFor(baseUrl, input.env),
   }
 }
 

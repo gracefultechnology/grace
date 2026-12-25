@@ -1,6 +1,6 @@
-# Companion shared calendar and calendar sync
+# Companion shared calendar
 
-The Calendar tab of the Companion is her calendar shared with her circle, backed by a per-entry history that is never shortened: the month title (tap it for the month grid), a week strip and the day's list. Each day has one **Reminders** row that sums up that day's reminders with how each went, and appointments are rows of their own; a ride is never its own row. The **+** sheet adds an appointment (when, where, **Getting there**) or a plain generic reminder in the calendar's words: free-text title, optional note and photo, its times, Repeats (Every day, Some days or Once) and `tellFamily` (off by default). There are no hardcoded medication categories; reminding to take medication is simply a normal reminder a user can add. Both Margaret (`SeniorOwner`) on her tablet and permitted companions (`PrimaryCaregiver`, `CaregiverEditor`, `CareHelper`) can symmetrically create, edit, delete, mark done, skip, and snooze reminders, and permitted editors can edit appointments too. Rows show "Added by Susan" with her photo. With **Grace tells** her on (the switch names her as this caregiver calls her: "Grace tells Mom" for Susan), her tablet shows the notice "Susan added Water the plants · Every day at 8 pm" with OK and Take it off; Grace never announces it on her own, and says it only when Margaret opens Grace or asks what's new. The receipt reads "Grace will tell" her, then she "saw it · 2:10 pm" or she "took it off · 2:12 pm", each with the name she is called by. Getting there comes from the [calendar](../app/calendar.md) and the [ride records](../concierge/ridePlanning.md), never from guessing by place name. She can always take an entry off from her tablet, deleting someone else's entry needs a reason kept in its history, and connecting Google Calendar, Apple iCloud, Outlook/M365 or an `.ics` feed from My page never copies a caregiver's personal events into her calendar.
+The Calendar tab of the Companion is her calendar shared with her circle, backed by a per-entry history that is never shortened: the month title (tap it for the month grid), a week strip and the day's list. Each day has one **Reminders** row that sums up that day's reminders with how each went, and appointments are rows of their own; a ride is never its own row. The **+** sheet adds an appointment (when, where, **Getting there**) or a plain generic reminder in the calendar's words: free-text title, optional note and photo, its times, Repeats (Every day, Some days or Once) and `tellFamily` (off by default). There are no hardcoded medication categories; reminding to take medication is simply a normal reminder a user can add. Both Margaret (`SeniorOwner`) on her tablet and permitted companions (`PrimaryCaregiver`, `CaregiverEditor`, `CareHelper`) can symmetrically create, edit, delete, mark done, skip, and snooze reminders, and permitted editors can edit appointments too. Rows show "Added by Susan" with her photo. With **Grace tells** her on (the switch names her as this caregiver calls her: "Grace tells Mom" for Susan), her tablet shows the notice "Susan added Water the plants · Every day at 8 pm" with OK and Take it off; Grace never announces it on her own, and says it only when Margaret opens Grace or asks what's new. The receipt reads "Grace will tell" her, then she "saw it · 2:10 pm" or she "took it off · 2:12 pm", each with the name she is called by. Getting there comes from the [calendar](../app/calendar.md) and the [ride records](../concierge/ridePlanning.md), never from guessing by place name. She can always take an entry off from her tablet, deleting someone else's entry needs a reason kept in its history, and a caregiver's personal events are never copied into her calendar. Grace has no connection to a caregiver's Google Calendar, Apple iCloud, Outlook/M365 or `.ics` feed yet, so the Companion offers none and never says one is connected.
 
 ## Story: Add an appointment or a reminder Margaret sees on her tablet
 
@@ -16,7 +16,7 @@ Creating an appointment or a reminder records its author, kind and title. With G
 import calendar as CAL from "../app/calendar"
 import ridePlanning as RP from "../concierge/ridePlanning"
 
-type CalendarRole = SeniorOwner | PrimaryCaregiver | CaregiverEditor | CareHelper | FamilyMember
+type CalendarRole = SeniorOwner | PrimaryCaregiver | CaregiverEditor | CareHelper | FamilyMember | CalendarProvider
 type EventPhase = NoEvent | ActiveEvent | DeletedEvent
 type EventKind = Appointment | FamilyVisit | Reminder | OtherEvent
 type GraceReceipt = ReceiptNone | GraceWillTell | SheSawIt | SheTookItOff
@@ -157,7 +157,7 @@ pure def alwaysCalendarMetadataValid(c: SharedCalendar): bool =
 
 ### A generic reminder uses the calendar's repeats, has no way of getting there, and works symmetrically from tablet and Companion
 
-A reminder is a plain free-text reminder (title, optional note and photo, `tellFamily` defaulting to `false`) that repeats Every day, on Some days (one or more of Sunday to Saturday) or Once, the same choices her tablet's form offers. Some days needs at least one day, and the other choices carry none. A reminder has no place and no Getting there. Both the senior on her tablet (`SeniorOwner`) and permitted companions (`PrimaryCaregiver`, `CaregiverEditor`, `CareHelper`) can symmetrically create, edit, delete, mark done, skip, and snooze a reminder; `FamilyMember` is read-only.
+A reminder is a plain free-text reminder (title, optional note and photo, `tellFamily` defaulting to `false`) that repeats Every day, on Some days (one or more of Sunday to Saturday) or Once, the same choices her tablet's form offers. As there, telling the family is offered only while an alert can reach them (see [Calendar](../app/calendar.md)). Some days needs at least one day, and the other choices carry none. A reminder has no place and no Getting there. Both the senior on her tablet (`SeniorOwner`) and permitted companions (`PrimaryCaregiver`, `CaregiverEditor`, `CareHelper`) can symmetrically create, edit, delete, mark done, skip, and snooze a reminder; `FamilyMember` is read-only.
 
 ```quint
 pure def canCreateReminder(c: SharedCalendar, title: str, notes: str, photoRef: str, repeats: CAL::Recurrence, days: List[int], tellFamily: bool, graceTells: bool, by: CalendarRole): bool =
@@ -367,23 +367,49 @@ pure def lawDeletingOtherAuthorWithoutReasonRefused(c: SharedCalendar, by: Calen
 
 ## Story: Sync my calendars while keeping my personal events private
 
-> As Susan connecting Google Calendar, Apple iCloud, Outlook/M365 or an ICS
-> feed from My page, I want only events I share to come into Margaret's day, and my
-> personal events to stay mine.
+> As Susan with my own Google Calendar, Apple iCloud, Outlook/M365 or ICS feed,
+> I want to be told a calendar is connected only when it really is, only events I
+> share to come into Margaret's day, and my personal events to stay mine.
+
+This is not offered yet: no provider connection or import exists. My page has no calendar sync section, no Connect button and no field for an item's id, and shows no calendar as connected. A provider and direction stored by an earlier version count as not connected; they hold no events and are left alone, and a caregiver who could have connected one is told once that it never was. Appointments and reminders made in the Companion do not depend on any of this.
+
+### A calendar is connected only by its provider's answer, never by a tap
+
+Only the calendar provider's own answer (`CalendarProvider`) makes a calendar connected. No person's tap does, whatever their role, and until a provider connection exists the Companion offers no calendar sync.
+
+```quint
+pure def stepSyncConnectedOnlyOnAProvidersAnswer(before: SharedCalendar, via: str, after: SharedCalendar): bool =
+  (after.syncConnected and not(before.syncConnected)) implies via == "connectExternalSync"
+
+pure def lawNoTapConnectsACalendar(c: SharedCalendar, provider: ExternalProvider, direction: SyncDirection, by: CalendarRole): bool =
+  by != CalendarProvider implies not(canConnectExternalSync(c, provider, direction, by))
+```
+
+### A calendar an earlier version called connected is corrected once
+
+An earlier version said a calendar was connected although nothing was ever copied. Where the household still stores that provider, the Calendar tab of a primary caregiver or caregiver editor says so, "Google Calendar was never connected. Nothing was copied between it and Margaret's calendar.", until they tap OK on that phone, and not again while the phone stays in the circle.
+
+```quint
+pure def tellsNeverConnected(providerStored: bool, alreadyTold: bool, by: CalendarRole): bool =
+  providerStored and not(alreadyTold) and (by == PrimaryCaregiver or by == CaregiverEditor)
+
+pure def lawNeverConnectedIsToldOnce(providerStored: bool, by: CalendarRole): bool =
+  not(tellsNeverConnected(providerStored, true, by)) and not(tellsNeverConnected(false, false, by))
+```
 
 ### Personal caregiver events from other calendars are never copied into hers
 
-Connecting another calendar records the provider and direction (`BothWays`, `IntoDayOnly`, or `OutToProviderOnly`). An item marked personal is never copied into her calendar, and an `OutToProviderOnly` connection copies nothing in.
+Once an import exists, the provider's answer records the provider and direction (`BothWays`, `IntoDayOnly`, or `OutToProviderOnly`), and items come only from that provider. An item marked personal is never copied into her calendar, and an `OutToProviderOnly` connection copies nothing in.
 
 ```quint
 pure def canConnectExternalSync(c: SharedCalendar, provider: ExternalProvider, direction: SyncDirection, by: CalendarRole): bool =
-  (by == PrimaryCaregiver or by == CaregiverEditor) and not(c.syncConnected)
+  by == CalendarProvider and not(c.syncConnected)
 
 pure def connectExternalSync(c: SharedCalendar, provider: ExternalProvider, direction: SyncDirection, by: CalendarRole): SharedCalendar =
   { ...c, syncConnected: true, syncProvider: provider, syncDirection: direction }
 
 pure def canSyncExternalItem(c: SharedCalendar, extId: str, visibility: ExternalVisibility, by: CalendarRole): bool =
-  c.syncConnected and (by == PrimaryCaregiver or by == CaregiverEditor) and extId != ""
+  c.syncConnected and by == CalendarProvider and extId != ""
 
 pure def syncExternalItem(c: SharedCalendar, extId: str, visibility: ExternalVisibility, by: CalendarRole): SharedCalendar = {
   val mayImport = visibility == SharedWithSenior and c.syncDirection != OutToProviderOnly
@@ -463,12 +489,12 @@ pure val eval_witness_canEditAppointment = (
   ("editAppointment", "Dr. Patel", "Main St Clinic", CAL::FamilyDrives, CaregiverEditor))
 
 pure val eval_witness_sometimesPersonalExternalEventKeptPrivate = (
-  ("connectExternalSync", AppleIcloud, BothWays, PrimaryCaregiver),
-  ("syncExternalItem", "ext-personal", CaregiverPersonal, PrimaryCaregiver))
+  ("connectExternalSync", AppleIcloud, BothWays, CalendarProvider),
+  ("syncExternalItem", "ext-personal", CaregiverPersonal, CalendarProvider))
 
 pure val eval_witness_sometimesSharedExternalEventImported = (
-  ("connectExternalSync", GoogleCal, BothWays, PrimaryCaregiver),
-  ("syncExternalItem", "ext-1", SharedWithSenior, PrimaryCaregiver))
+  ("connectExternalSync", GoogleCal, BothWays, CalendarProvider),
+  ("syncExternalItem", "ext-1", SharedWithSenior, CalendarProvider))
 
 pure val eval_witness_canSetGraceTells = (
   ("createSharedEvent", Appointment, "Dr. Patel", "Main St Clinic", CAL::CarService, false, PrimaryCaregiver),

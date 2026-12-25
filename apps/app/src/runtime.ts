@@ -5,6 +5,7 @@ import { agentPlugin } from "./agentPlugin.ts";
 import { application } from "./app.vibe";
 import { resolveTabletEnclaveOrigin } from "./enclaveClient.vibe";
 import { createInferenceDecisionsClient } from "./inference.egress.vibe";
+import { microsoftPlugin } from "./microsoftPlugin.ts";
 import { createBrowserLocalPiiPort } from "./localPiiSession.ts";
 import { activeAccountPlugin, desktopHost, devicePlugin, passwordClient, wifiPlugin } from "./surfacePlugin.ts";
 import type { Runtime } from "./useApp.ts";
@@ -38,6 +39,7 @@ export function createAppRuntime(native: boolean): Runtime {
     native,
     onboarding: native,
     account,
+    microsoft: microsoftPlugin,
     enclaveOrigin,
     agent: agentPlugin,
     localPii: native ? undefined : createBrowserLocalPiiPort(),

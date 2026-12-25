@@ -11,6 +11,7 @@ import {
   callingGlance,
   callingLive,
   effectiveCanControlScreen,
+  isRemoteControlEnabled,
   isVideoCallingEnabled,
   personOf,
 } from "@repo/shared"
@@ -28,6 +29,7 @@ import {
 import { dispatchHouseholdPushBatch } from "./enclave/push.egress.vibe"
 import { sha256HexUtf8 } from "./enclaveCrypto.ts"
 import { generateRequestId, readBoundedBytes } from "./enclaveRequest.ts"
+import { recheckReminders } from "./reminderClock.vibe"
 import {
   InvalidRequestBody,
   PayloadTooLarge,
@@ -84,6 +86,7 @@ const OWNER_AND_PRIMARY_ONLY_AREAS: ReadonlySet<CompanionSyncArea> = new Set(["p
 const CALL_SERVER_ONLY_EVENTS: ReadonlySet<string> = new Set([
   "syncCircle",
   "syncVideoCallingEnabled",
+  "syncRemoteControlEnabled",
   "syncSetUp",
   "confirmRingDelivered",
   "sfuJoined",
@@ -93,6 +96,37 @@ const CALL_SERVER_ONLY_EVENTS: ReadonlySet<string> = new Set([
   "linkChanged",
   "reconnectExpired",
 ])
+const REMOTE_CONTROL_CALLING_EVENTS: ReadonlySet<string> = new Set([
+  "askScreen",
+  "withdrawAsk",
+  "startSharing",
+  "startManagedShare",
+  "approveShare",
+  "refuseShare",
+  "tickShare",
+  "confirmBiometric",
+  "takeControl",
+  "giveBackControl",
+  "seniorTouch",
+  "startGraceSteps",
+  "resumeGraceSteps",
+  "endGraceSteps",
+  "showScreen",
+  "advanceViewport",
+  "sendScreenMsg",
+  "letGraceHelpTap",
+])
+
+function callingFeaturesFor(env: EnclaveEnv) {
+  const videoCallingEnabled = isVideoCallingEnabled(env.GRACE_ENABLE_VIDEO_CALLING)
+  const remoteControlEnabled = isRemoteControlEnabled(env.GRACE_ENABLE_REMOTE_CONTROL, videoCallingEnabled)
+  return { videoCallingEnabled, remoteControlEnabled }
+}
+
+function rawCallingWantsScreen(event: unknown): boolean {
+  if (typeof event !== "object" || event === null) return false
+  return (event as Record<string, unknown>).wantsScreen === true
+}
 
 function rawCallingEventType(event: unknown): string | undefined {
   if (typeof event !== "object" || event === null) return undefined
@@ -203,6 +237,12 @@ effect function syncCallingWithCircle(circle: CareCircle, current: Call, force: 
     latest = synced.state
     out.push(...synced.out)
   }
+  const wantedRemoteControl = latest.videoCallingEnabled && circle.remoteControlEnabled
+  if (latest.remoteControlEnabled !== wantedRemoteControl) {
+    const synced = try calls.send({ type: "syncRemoteControlEnabled", on: wantedRemoteControl }, callServerSender)
+    latest = synced.state
+    out.push(...synced.out)
+  }
   const ids = circleCallingIds(circle)
   if (force || needsCircleSync(latest, ids)) {
     const synced = try calls.send({ type: "syncCircle", ...ids }, callServerSender)
@@ -223,6 +263,7 @@ effect function provisionCallingLiveKitGrant(
   if (!isLiveKitCallingConfigured(env)) {
     return { ok: true as const, grant: undefined }
   }
+  const features = callingFeaturesFor(env)
   return (effect {
     const grant = try tryPromise({
       try: () =>
@@ -230,6 +271,8 @@ effect function provisionCallingLiveKitGrant(
           env,
           householdId,
           identity,
+          canPublishData: features.remoteControlEnabled,
+          canPublishScreenShare: features.remoteControlEnabled,
         }),
       catch: (cause) => cause instanceof Error ? cause.message : String(cause),
     })
@@ -249,6 +292,7 @@ export effect function handleCallingGet(env: EnclaveEnv, db: EnclaveDbClient, ac
   if (read.kind === "disabled") return read.response
   const payload = {
     householdId: read.householdId,
+    features: callingFeaturesFor(env),
     glance: callingGlance(read.state, ""),
     state: read.state,
   }
@@ -333,6 +377,7 @@ effect function handleCallingJoinPost(
         })
         return enclaveJson(200, {
           householdId: caller.householdId,
+          features: callingFeaturesFor(env),
           glance: callingGlance(latest, ""),
           state: latest,
           out,
@@ -370,6 +415,17 @@ export effect function handleCallingPost(
       return { kind: "responded" as const, response }
     }
     const eventType = "event" in body ? rawCallingEventType(body.event) : undefined
+    const features = callingFeaturesFor(env)
+    const isRemoteControlRequest =
+      eventType !== undefined &&
+      (REMOTE_CONTROL_CALLING_EVENTS.has(eventType) ||
+        ((eventType === "placeCall" || eventType === "ringFromPhone") && "event" in body && rawCallingWantsScreen(body.event)))
+    if (isRemoteControlRequest && !features.remoteControlEnabled) {
+      const response = try auditedDeny(tx, caller.householdId, "RemoteControl", `calling.${eventType}.remote_control_disabled`, "AuditEnclaveService", 403, {
+        error: "remote_control_disabled",
+      })
+      return { kind: "responded" as const, response }
+    }
     const isServerEvent = "action" in body || (eventType !== undefined && CALL_SERVER_ONLY_EVENTS.has(eventType))
     if (isServerEvent && !trustedSystem) {
       const actionName = "action" in body ? body.action : (eventType ?? "call_server_event")
@@ -425,6 +481,7 @@ export effect function handleCallingPost(
           pushTokens,
           payload: {
             householdId: caller.householdId,
+            features,
             glance: callingGlance(stepped.state, ""),
             state: stepped.state,
             out,
@@ -677,6 +734,7 @@ effect function persistCompanionSyncPayload(
   db: EnclaveDbClient,
   account: string,
 ) {
+  const now = try Clock.currentTimeMillis
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     if (!canWriteCompanionArea(caller.actorRole, area, body.action)) {
       return try forbiddenActorDeny(
@@ -747,6 +805,14 @@ effect function persistCompanionSyncPayload(
         storedData = { ...storedData, seen }
       }
     }
+    // spec/companion/todayDigest.md, "Tightening the care plan or pausing sharing clears what is out of scope"
+    if (area === "digest") {
+      try dbQuery(tx, "SELECT household_id FROM grace_households WHERE household_id = $1 FOR UPDATE", [caller.householdId])
+      const { sharingEnabled: kept } = (try loadCompanionSync(tx, caller.householdId, area)).data
+      const { sharingEnabled: claimed, ...report } = storedData
+      const chosen = caller.actorRole === "SeniorOwner" && typeof claimed === "boolean" ? claimed : kept
+      storedData = chosen === undefined ? report : { ...report, sharingEnabled: chosen }
+    }
     if (area === "stations") storedData = try stationsDataToSave(tx, caller.householdId, caller.actorRole, body.data)
     const saved = try persistCompanionSync(tx, caller.householdId, area, storedData, body.expectedRevision)
     if (saved.conflict) {
@@ -758,6 +824,7 @@ effect function persistCompanionSyncPayload(
       })
     }
     if (removedDeviceId !== undefined) try removePhonePushTokens(tx, caller, removedDeviceId)
+    if (area === "notifications") try recheckReminders(tx, caller.householdId, now)
     const audit = try appendPersistedAudit(tx, caller.householdId, {
       category: "Auth",
       resultKind: "AllowAudit",
@@ -816,6 +883,7 @@ export effect function handleCompanionInviteLookup(url: URL, db: EnclaveDbClient
 
 export effect function handleCompanionPushTokenPost(request: Request, db: EnclaveDbClient, account: string) {
   const body = try decodeBodyWith(request, decodeCompanionPushTokenBody)
+  const now = try Clock.currentTimeMillis
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     if (caller.actorRole === "ConciergeAgent") {
       return try forbiddenActorDeny(
@@ -828,6 +896,7 @@ export effect function handleCompanionPushTokenPost(request: Request, db: Enclav
       )
     }
     try upsertPushToken(tx, caller.householdId, caller.memberId, body.deviceId, body.platform, body.token)
+    try recheckReminders(tx, caller.householdId, now)
     const audit = try appendPersistedAudit(tx, caller.householdId, {
       category: "Auth",
       resultKind: "AllowAudit",

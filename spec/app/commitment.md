@@ -182,6 +182,8 @@ pure def sometimesGraceMayPoint(p: Commitment): bool = mayPointAtSubmit(p)
 
 The person is always free to act on the website herself, with or without Grace's pointing. The trusted integration correlates her observed tap with this durable attempt, and that observation is the only way an attempt is submitted. A tap that escaped guidance must be reconciled as an unknown external attempt before more guidance is offered; the browser cannot be assumed to prevent every manual action. A tap while Susan's OK is needed and not given is still her tap: it is recorded as made without Susan's OK, so that Susan is told.
 
+She does not have to report her tap. After Grace has pointed at the button, the reviewed page giving way to a new page in the same tab, or its button going while the page itself says how the request ended, is what her tap does, so it is recorded as a tap that may have been sent, never as paid. Grace then looks at the page a few times while it settles and records only what the page proves. The website may answer at the same address, so a new page there counts too. Going to Edit or Back, a reload she asks Grace for, typing an address or changing tabs is not a tap ([workspace](./workspace.md), "Her tap is seen when the reviewed page gives way after Grace pointed"). "I tapped it on the website" stays for a tap Grace did not see.
+
 ```quint
 pure def canObserveManualSubmit(p: Commitment, observedAttempt: int, by: T::TaskActor): bool =
   p.stage == Guarded and observedAttempt == p.attempt and by == T::Host
@@ -201,15 +203,22 @@ Whether a bill needs Susan's OK is the bill-pay guardrails' `coSignRequired` ([g
 
 A household member can ask their caregiver from this review and check the response here. The tablet ties the acknowledged request to this account, tab, document, terms and attempt. It checks the same browser evidence, current household policy and response again before pointing. Waiting, refusal, a missing or expired answer, or a changed review gives no permission to point. A new request needs a fresh review. A standalone tablet has no household approval to fetch.
 
+Could not check is not the same as needed. Without a household or an active caregiver the check records that no OK is needed, for a bill and for a shop's Pay now alike ([guardrails](../concierge/billPayGuardrails.md), "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"). When the household service cannot be reached the host records nothing: the window stays not yet checked, her yes is not taken, Grace says she cannot check right now, and the review offers to check again. While the first check is still under way the review says only that it is checking, and a review that is not a payment says neither. Before Susan has been asked, the household service may still find that this exact bill needs no OK, and the host then records that. Once she has been asked, only her answer counts.
+
 ```quint
 pure def canCheckOk(p: Commitment, observedAttempt: int, coSignRequired: bool, by: T::TaskActor): bool =
-  (p.stage == Guarded or ((p.stage == Checking or p.stage == Resolved) and p.dispatched)) and p.ok == OkNotChecked and
+  (p.stage == Guarded or ((p.stage == Checking or p.stage == Resolved) and p.dispatched)) and
+  (p.ok == OkNotChecked or (p.stage == Guarded and p.ok == OkNeeded and not(coSignRequired))) and
   observedAttempt == p.attempt and by == T::Host
 pure def checkOk(p: Commitment, observedAttempt: int, coSignRequired: bool, by: T::TaskActor): Commitment =
   { ...p, ok: if (coSignRequired) OkNeeded else NoOkNeeded,
     tappedWithoutOk: p.tappedWithoutOk or (p.stage != Guarded and coSignRequired) }
 pure def alwaysYesOnlyOnceSusansOkIsChecked(p: Commitment): bool =
   p.confirmed implies p.ok != OkNotChecked
+pure def lawOnceAskedOnlySusanAnswers(p: Commitment, observedAttempt: int, coSignRequired: bool, by: T::TaskActor): bool =
+  (p.ok == OkAsked or p.ok == OkGiven or p.ok == OkRefused) implies not(canCheckOk(p, observedAttempt, coSignRequired, by))
+pure def lawNotCheckedTakesNoYes(p: Commitment, observedRevision: int, hasCorrection: bool): bool =
+  p.ok == OkNotChecked implies (not(mayPointAtSubmit(p)) and not(canConfirmReadBack(p, observedRevision, hasCorrection, T::Person)))
 pure def canOkAsked(p: Commitment, observedAttempt: int, by: T::TaskActor): bool =
   p.stage == Guarded and p.ok == OkNeeded and observedAttempt == p.attempt and by == T::Host
 pure def okAsked(p: Commitment, observedAttempt: int, by: T::TaskActor): Commitment = { ...p, ok: OkAsked }
@@ -219,7 +228,8 @@ pure def receiveOk(p: Commitment, observedAttempt: int, approved: bool, by: T::T
   { ...p, ok: if (approved) OkGiven else OkRefused }
 pure def alwaysOkBelongsToAWindow(p: Commitment): bool = p.ok != NoOkNeeded implies p.attempt > 0
 pure def stepOnlyTheCheckOrSusansAnswerLetsGracePoint(before: Commitment, via: str, after: Commitment): bool =
-  ((before.ok == OkNotChecked and after.ok == NoOkNeeded) implies via == "checkOk") and
+  ((before.ok != NoOkNeeded and after.ok == NoOkNeeded) implies
+    (via == "checkOk" and (before.ok == OkNotChecked or (before.ok == OkNeeded and before.stage == Guarded)))) and
   ((before.ok != OkGiven and after.ok == OkGiven) implies via == "receiveOk")
 pure def waitsForSusan(p: Commitment): bool = p.stage == Guarded and p.ok == OkAsked
 pure def sometimesWaitingForSusan(p: Commitment): bool = waitsForSusan(p)
@@ -346,7 +356,7 @@ pure val eval_witness_sometimesWalkthroughCommitmentCompleted = (
 
 ### Leaving the review through Edit before any submit tap returns the commitment to a draft
 
-A bill website's review page offers Edit beside Submit payment, and Edit goes back to the payment form (prototype/Grace Prototype.html:1026, 1044); her "No, something's wrong" to the read-back leads Grace to point at it. The unresolved window is already saved by then, so the attempt is Unknown. The trusted host's verified observation that the person left this attempt's review page through Edit, with no submit tap seen, is evidence that nothing was submitted: it reports that as a NotSubmitted outcome for the current attempt and revision. That outcome returns the commitment to Draft and keeps the attempt count, and the durable store records it before a new review can replace the proposal. Without that observation, for example after a page change with no Edit tap seen, the attempt stays Unknown and is investigated.
+A bill website's review page offers Edit beside Submit payment, and Edit goes back to the payment form (`prototype/grace.js` Chase review page); her "No, something's wrong" to the read-back leads Grace to point at it. The unresolved window is already saved by then, so the attempt is Unknown. The trusted host's verified observation that the person left this attempt's review page through Edit, with no submit tap seen, is evidence that nothing was submitted: it reports that as a NotSubmitted outcome for the current attempt and revision. That outcome returns the commitment to Draft and keeps the attempt count, and the durable store records it before a new review can replace the proposal. Her Cancel before she has said yes to the read-back, while the reviewed page is still in view, unchanged and with its button on it, is the same evidence and is reported the same way. So is a corrected review she asks for before she has said yes, on that same page with the same button still on it and nothing said about a result. Without that observation, for example after a page change with no Edit tap seen or once she has said yes, the attempt stays Unknown, its saved record stays, and Grace replaces it with no other review. The review then offers "Check again": Grace reads the page in view, and a page of the website that still has a step to send shows that nothing was sent.
 
 ```quint
 pure def editReport(p: Commitment, evidence: str): OutcomeReport =

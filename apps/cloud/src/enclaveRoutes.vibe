@@ -17,7 +17,7 @@ import {
   conciergeTasksGetRoute, conciergeTasksPostRoute, conciergeVoiceGetRoute, conciergeVoicePostRoute,
   decodeEvent, deviceHardeningGetRoute, deviceHardeningPostRoute, documentsDeleteRoute, documentsGetRoute,
   documentsPostRoute, enclaveHealthRoute,
-  machine as enclaveMachine, phiRouteEndpoint, privacyShredRoute, providerEventsRoute,
+  machine as enclaveMachine, mediaContentGetRoute, mediaContentPutRoute, mediaDeleteRoute, mediaGetRoute, mediaPostRoute, phiRouteEndpoint, privacyShredRoute, providerEventsRoute,
   remindersGetRoute, remindersPostRoute,
   vaultEnvelopesGetRoute,
   vaultEnvelopesPostRoute, vaultRecoveryGetRoute, vaultRecoveryPostRoute, wellnessGetRoute, wellnessPostRoute,
@@ -66,9 +66,17 @@ import {
   handleDocumentsPost,
 } from "./enclaveRoutesDocuments.vibe"
 import {
+  handleMediaContentGet,
+  handleMediaContentPut,
+  handleMediaDelete,
+  handleMediaGet,
+  handleMediaPost,
+} from "./enclaveRoutesMedia.vibe"
+import {
   CryptoShredUnavailable,
   type EnclaveDependencies,
   type EnclaveSession,
+  HouseholdFileStoreUnavailable,
   InvalidRequestBody,
   PayloadTooLarge,
   SystemActorForbidden,
@@ -143,6 +151,9 @@ export const enclaveMutationRoutes = [
   bindEnclaveMutation(callingPostRoute, decodeEvent, sendEnclaveEvent),
   bindEnclaveMutation(documentsPostRoute, decodeEvent, sendEnclaveEvent),
   bindEnclaveMutation(documentsDeleteRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(mediaPostRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(mediaContentPutRoute, decodeEvent, sendEnclaveEvent),
+  bindEnclaveMutation(mediaDeleteRoute, decodeEvent, sendEnclaveEvent),
   bindEnclaveMutation(vaultEnvelopesPostRoute, decodeEvent, sendEnclaveEvent),
   bindEnclaveMutation(vaultRecoveryPostRoute, decodeEvent, sendEnclaveEvent),
   bindEnclaveMutation(conciergeTasksPostRoute, decodeEvent, sendEnclaveEvent),
@@ -246,6 +257,11 @@ const authenticatedEnclaveDispatchTable = buildEnclaveDispatchTable<EnclaveRoute
   [documentsGetRoute.instance, ({ db, account }) => handleDocumentsGet(db, account)],
   [documentsPostRoute.instance, ({ request, db, account }) => handleDocumentsPost(request, db, account)],
   [documentsDeleteRoute.instance, ({ url, db, account }) => handleDocumentsDelete(url, db, account)],
+  [mediaGetRoute.instance, ({ db, account }) => handleMediaGet(db, account)],
+  [mediaPostRoute.instance, ({ request, db, account }) => handleMediaPost(request, db, account)],
+  [mediaDeleteRoute.instance, ({ url, env, db, account }) => handleMediaDelete(url, env, db, account)],
+  [mediaContentGetRoute.instance, ({ url, env, db, account }) => handleMediaContentGet(url, env, db, account)],
+  [mediaContentPutRoute.instance, ({ request, url, env, db, account }) => handleMediaContentPut(request, url, env, db, account)],
   [companionDigestGetRoute.instance, ({ db, account }) => handleCompanionSyncGet("digest", db, account)],
   [companionDigestPostRoute.instance, ({ request, db, account }) => handleCompanionSyncPost("digest", request, db, account)],
   [companionCalendarGetRoute.instance, ({ db, account }) => handleCompanionSyncGet("calendar", db, account)],
@@ -261,8 +277,8 @@ const authenticatedEnclaveDispatchTable = buildEnclaveDispatchTable<EnclaveRoute
   [companionStationsGetRoute.instance, ({ db, account }) => handleCompanionSyncGet("stations", db, account)],
   [companionStationsPostRoute.instance, ({ request, db, account }) => handleCompanionSyncPost("stations", request, db, account)],
   [companionPushTokenPostRoute.instance, ({ request, db, account }) => handleCompanionPushTokenPost(request, db, account)],
-  [remindersGetRoute.instance, ({ request, db, account }) => handleRemindersGet(request, db, account)],
-  [remindersPostRoute.instance, ({ request, db, account }) => handleRemindersPost(request, db, account)],
+  [remindersGetRoute.instance, ({ request, env, db, account }) => handleRemindersGet(request, env, db, account)],
+  [remindersPostRoute.instance, ({ request, env, db, account }) => handleRemindersPost(request, env, db, account)],
   [wellnessGetRoute.instance, ({ db, account }) => handleWellnessGet(db, account)],
   [wellnessPostRoute.instance, ({ request, env, db, account }) => handleWellnessPost(request, env, db, account)],
   [deviceHardeningGetRoute.instance, ({ url, db, account }) => handleDeviceHardeningGet(url, db, account)],
@@ -288,6 +304,7 @@ function handleEnclaveError<E>(route: string, run: () => Response!E): Response!n
         when CallerMembershipDenied: enclaveJson(403, { error: "care_circle_membership_denied", reason: err.reason });
         when InvalidRequestBody: enclaveJson(400, { error: "invalid_request", detail: err.detail });
         when CryptoShredUnavailable: try logEnclaveFailure(route, "crypto_shred_unavailable", "crypto_shred_port", err.reason, 503);
+        when HouseholdFileStoreUnavailable: try logEnclaveFailure(route, "household_file_store_unavailable", "household_file_store", err.reason, 503);
         when EnclaveDbError: try logEnclaveFailure(route, "enclave_database_error", err.operation, err.detail, 503);
         default: try logEnclaveFailure(route, "enclave_transition_rejected", "typed_error", String(err), 403);
       }

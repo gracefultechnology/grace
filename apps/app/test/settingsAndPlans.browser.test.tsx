@@ -14,6 +14,7 @@ import { App } from "../src/App.tsx";
 import { createAppRuntime } from "../src/runtime.ts";
 import { PasswordBackupConsent } from "../src/PasswordBackupConsent.tsx";
 import { application } from "../src/app.vibe";
+import { Agent } from "../src/agent.vibe";
 import { Conversation } from "../src/conversation.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
 import type { PasswordVault } from "../src/passwords.vibe";
@@ -121,7 +122,8 @@ it('Find a saved file and replace the request before Files loads (spec/app/files
   const lease = "6809777f-9d01-4857-8b5f-5ed6d7376f62";
   const previous = { id: "5860d0a8-b810-4c0e-ad5f-efeaf0d19f7f", kind: "pdf", name: "Lunch notes.pdf", savedAt: 1, pages: 1 };
   const current = { id: "85b46188-fb54-4a7e-a7b8-1f706e7a3b86", kind: "pdf", name: "Garden notes.pdf", savedAt: 2, pages: 1 };
-  type Catalog = { entries: (typeof current)[] };
+  type Catalog = { entries: (typeof current & { from?: string; subject?: string })[] };
+  const kept: { catalog?: Catalog } = {};
   const reads: Array<{ promise: Promise<Catalog>; resolve: (catalog: Catalog) => void }> = [];
   const releases: string[] = [];
   let ownerScope = "a".repeat(64);
@@ -141,6 +143,7 @@ it('Find a saved file and replace the request before Files loads (spec/app/files
       close: () => Promise.resolve(),
       list: (request) => {
         expect(request).toEqual({ lease });
+        if (kept.catalog) return Promise.resolve(kept.catalog);
         let resolve!: (catalog: Catalog) => void;
         const promise = new Promise<Catalog>((resolveCatalog) => { resolve = resolveCatalog; });
         reads.push({ promise, resolve });
@@ -152,6 +155,8 @@ it('Find a saved file and replace the request before Files loads (spec/app/files
       },
       content: () => Promise.reject(new Error("Search does not read file bytes")),
       remove: () => Promise.reject(new Error("Search does not remove files")),
+      restore: () => Promise.reject(new Error("Search does not restore files")),
+      forget: () => Promise.reject(new Error("Search does not remove files")),
     },
   }));
   await mount(runtime);
@@ -165,22 +170,24 @@ it('Find a saved file and replace the request before Files loads (spec/app/files
   const tap = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
   await tap("Ask Grace");
   const request = 'Find the file "Lunch notes".';
-  const offer = async (index: number) => {
+  const lunchNotes = { kind: "findFile", tab: "Documents", query: "Lunch notes" };
+  const offer = async (index: number, actions: (typeof lunchNotes & { person?: string })[]) => {
     await act(() => userEvent.fill(page.getByRole("textbox", { name: "Message to Grace" }), request));
     await tap("Send");
     await expect.poll(() => sentTurn(requests[index]?.body).said).toBe(request);
     await answer(index, { text: "You can find it in Files.", isQuestion: false, answers: [],
-      actions: [{ kind: "findFile", tab: "Documents", query: "Lunch notes" }] });
+      actions });
     await expect.element(page.getByRole("button", { name: "Find in Files", exact: true })).toBeVisible();
   };
-  await offer(0);
+  await offer(0, [lunchNotes]);
   ownerScope = "b".repeat(64);
   await tap("Find in Files");
   await expect.element(page.getByRole("button", { name: "Find in Files", exact: true })).not.toBeInTheDocument();
   expect(runtime.runSync(workspace.get()).device.surface).toBe("Home");
   expect(reads).toHaveLength(1);
   ownerScope = "a".repeat(64);
-  await offer(1);
+  // spec/app/files.md, "Grace's file search reply action binds only the person-admitted search step"
+  await offer(1, [lunchNotes, { ...lunchNotes, query: "Tax return" }, { ...lunchNotes, person: "David" }]);
   expect(reads).toHaveLength(1);
   await tap("Find in Files");
   await expect.poll(() => reads.length).toBe(3);
@@ -202,7 +209,75 @@ it('Find a saved file and replace the request before Files loads (spec/app/files
   await expect.poll(resultIsSelected).toBe(true);
   expect(page.getByRole("button", { name: /Lunch notes/ }).query()).toBeNull();
   expect(releases).toEqual([]);
-});
+
+  const now = new Date();
+  const wednesday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay() - 4, 12);
+  const longAgo = now.getTime() - 500 * 24 * 60 * 60 * 1000;
+  const saved = (number: number, kind: "photo" | "pdf", name: string, savedAt: number, from: string, subject?: string) => ({
+    id: `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`, kind, name, savedAt, pages: kind === "pdf" ? 1 : 0, from, ...(subject ? { subject } : {}),
+  });
+  kept.catalog = { entries: [
+    ...Array.from({ length: 8 }, (_, index) => saved(index + 1, "pdf", `Church letter ${index + 1}.pdf`, now.getTime() - index * 1000, "Church")),
+    saved(9, "pdf", "PSEG_bill_2026.pdf", now.getTime() - 60_000, "PSEG", "Your electric statement"),
+    saved(10, "photo", "IMG_2042.jpg", wednesday.getTime() + 2000, "David"),
+    saved(11, "photo", "IMG_2041.jpg", wednesday.getTime() + 1000, "Susan"),
+    saved(12, "pdf", "Recipe card.pdf", wednesday.getTime(), "Susan"),
+    saved(13, "photo", "IMG_1007.jpg", longAgo + 1000, "Susan"),
+    saved(14, "pdf", "TaxReturn2025.pdf", longAgo, "Main St Accounting"),
+  ] };
+  const file = (name: string) => page.getByRole("button", { name: new RegExp(name) });
+  const isFound = (name: string) => () => Boolean(file(name).query()?.closest('[aria-current="true"]'));
+  const find = async (words: string) => {
+    await act(() => userEvent.fill(page.getByRole("textbox", { name: "Find a file" }), words));
+    await tap("Find");
+  };
+  await tap("Close Documents");
+  // spec/app/files.md, "Grace's file search reply action binds only the person-admitted search step"
+  const lastWednesday = wednesday.toLocaleDateString("en-CA");
+  await act(() => runtime.runPromise(Effect.gen(function* () {
+    const { assistant } = yield* (yield* Workspaces).get();
+    const [found] = yield* (yield* Agent).apply([{ kind: "findFile", tab: "Documents", query: "last Wednesday", person: "Susan",
+      since: lastWednesday, until: lastWednesday, fileKind: "Photo" }], {
+      origin: "Typed", generation: assistant.conversation.generation, workVersion: assistant.workVersion,
+    });
+    expect(found?.outcome).toBe("Applied");
+  })));
+  await expect.element(page.getByRole("region", { name: "Photos", exact: true })).toBeVisible();
+  await expect.poll(isFound("IMG_2041")).toBe(true);
+  expect(isFound("IMG_2042")()).toBe(false);
+  expect(isFound("IMG_1007")()).toBe(false);
+
+  // spec/app/files.md, "Find help distinguishes one match, multiple matches and no match"
+  await find("letters");
+  await expect.element(page.getByRole("region", { name: "Documents", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("region", { name: "Which one?" })).toBeVisible();
+  await expect.element(page.getByText("2 more matched. Add a word to find them.")).toBeVisible();
+  const taxReturn = file("TaxReturn2025");
+  await expect.element(taxReturn).not.toBeInViewport();
+  await find("taxes");
+  await expect.poll(isFound("TaxReturn2025")).toBe(true);
+  await expect.element(taxReturn).toBeInViewport();
+
+  // spec/app/files.md, "She can narrow the list on screen by who sent it, when it was saved and what it is"
+  const filters = page.getByRole("group", { name: "Show only" });
+  await expect.element(filters).toHaveAttribute("data-story", 'spec/app/files.md, "Story: Find and open something I saved"');
+  await expect.element(filters).toHaveAttribute("data-quint", "narrowedTo");
+  await tap("Saved: All dates");
+  await act(() => userEvent.click(page.getByRole("menuitemradio", { name: "This week", exact: true })));
+  await expect.element(taxReturn).not.toBeInTheDocument();
+  await tap("Find");
+  await expect.poll(isFound("TaxReturn2025")).toBe(true);
+  await expect.element(taxReturn).toBeInViewport();
+  await expect.element(page.getByRole("button", { name: "Saved: All dates" })).toBeVisible();
+
+  // spec/app/files.md, "Ordinary words find a file by its name, who sent it, what it was about, its kind and when it was saved"
+  await find("electric bill");
+  await expect.poll(isFound("PSEG_bill_2026")).toBe(true);
+  await find("the photo from Susan last week");
+  await expect.element(page.getByRole("region", { name: "Photos", exact: true })).toBeVisible();
+  await expect.poll(isFound("IMG_2041")).toBe(true);
+  expect(isFound("IMG_2042")()).toBe(false);
+}, 30_000);
 
 it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and remove the chosen file")', async () => {
   const lease = "6809777f-9d01-4857-8b5f-5ed6d7376f62";
@@ -215,6 +290,7 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
   let entries: (typeof photo | typeof attachment)[] = [photo];
   const transfers: string[] = [];
   const removals: string[] = [];
+  const forgotten: string[] = [];
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
     files: {
@@ -255,6 +331,12 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
         entries = [];
         return Promise.resolve();
       },
+      restore: () => Promise.reject(new Error("No photo is restored in this journey")),
+      forget: (request) => {
+        expect(request).toEqual({ lease, id: photo.id });
+        forgotten.push(request.id);
+        return Promise.resolve();
+      },
     },
   }));
   await mount(runtime);
@@ -273,6 +355,12 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
   await expect.poll(() => removals).toEqual([photo.id, photo.id]);
   await expect.element(page.getByRole("button", { name: "Add a photo" })).toBeVisible();
   expect(page.getByRole("button", { name: photo.name }).query()).toBeNull();
+  // spec/app/files.md, "Delete takes the photo or paper away at once, with Undo, and does not delete its source email"
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  await expect.element(undo).toBeVisible();
+  expect(forgotten).toEqual([]);
+  await expect.poll(() => forgotten, { timeout: 15_000 }).toEqual([photo.id]);
+  await expect.element(undo).not.toBeInTheDocument();
 
   const handoff = () => act(() => { incoming = request; notify(); return Promise.resolve(); });
   await tap("Close Photos");
@@ -292,7 +380,7 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
   await expect.element(page.getByRole("button", { name: "Add a file" })).toBeVisible();
   expect(entries).toEqual([attachment]);
   expect(transfers).toEqual([request, request, request]);
-});
+}, 30_000);
 
 it('Use a standalone vault and private typed guidance (spec/app/index.md, "Story: Manage my saved passwords privately")', async () => {
   let lockRequests = 0;

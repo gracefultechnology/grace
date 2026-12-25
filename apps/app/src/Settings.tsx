@@ -1,7 +1,7 @@
 import { maxShortcuts, missingDefaults } from "./shortcuts.vibe";
 // spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"; spec/app/websiteRequests.md, "Story: Stay signed in to my websites"; spec/app/websiteRequests.md, "Website sign-ins last across tabs and Close browser until browsing data is cleared after one confirmation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/shared/careCircle.md, "Story: Set my calling photo"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/app/savedDetails.md, "Home and Grace greet her by her saved name and by nothing else"; spec/app/preferences.md, "Undo restores the last setting choice without changing the microphone"; spec/app/setup.md, "Story: Set up my tablet"
-// spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"; spec/app/updates.md, "Story: Keep Grace and Grace OS up to date safely"; spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"
-import { type ActorRole, personOf, roleOf, statusOf } from "@repo/shared";
+// spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"; spec/app/updates.md, "Story: Keep Grace and Grace OS up to date safely"; spec/app/deviceEdition.md, "Story: Know what Grace can do on this tablet"; spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"
+import { type ActorRole, carePlanName, personOf, roleOf, statusOf } from "@repo/shared";
 import { Alert, Avatar, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, HomeShortcutBadge, Input, ListRow, PageHeading, PageText, Panel, RetryNotice, SettingsAbout, SettingsApp, type SettingsAppProps, SettingsBrightness, SettingsSwitchRow, SettingsTextSize, SettingsVoice, SignalBadge, Spinner, type SettingsPage as PageName, type WakeState } from "@repo/ui";
 import { Effect } from "effect";
 import { Check, CircleAlert, Download, KeyRound, RefreshCw, ShieldCheck, Trash, X } from "lucide-react";
@@ -14,10 +14,11 @@ import { greetingName } from "../gen/app__savedDetails.ts";
 import { canRunAgain, isSetUp, type Setup } from "../gen/app__setup.ts";
 import type { SettingsPage } from "../gen/app__shell.ts";
 import { allowsSilentInstall, showsOsUpdates } from "../gen/app__updates.ts";
+import { wakeNotice } from "../gen/app__wake.ts";
 import { enabled } from "../gen/app__workspace.ts";
-import { useSettingsNeedsYou } from "./needs.ts";
+import { useSettingsRowsNeedingYou } from "./needs.ts";
 import { appointmentWeekday, type HostedAppointment, hostedAppointmentDisplay } from "./calendarDisplay.ts";
-import { dayOf, relative } from "./calendar.vibe";
+import { dayOf, longDate, relative, timeLabel } from "./calendar.vibe";
 import { primaryHelperNameOf } from "./carePlatform.vibe";
 import { EmailAccounts } from "./EmailAccounts.tsx";
 import { GoogleConnection, GraceAccountSettings } from "./GraceAccountSettings.tsx";
@@ -391,7 +392,7 @@ function PeopleWhoHelpPage() {
   } | null>(null);
   const [confirmRevoke, setConfirmRevoke] = useState<{ readonly id: string; readonly name: string } | null>(null);
   const { circle } = care;
-  const videoCallingEnabled = care.remote.videoCallingEnabled;
+  const remoteControlEnabled = care.remoteControlEnabled;
   const helperName = primaryHelperNameOf(circle);
   const activeMembers = circle.knownIds
     .filter((id) => id !== "senior" && statusOf(circle, id) === "ActiveMember")
@@ -413,20 +414,20 @@ function PeopleWhoHelpPage() {
   return (
     <div className="flex flex-col gap-5 pb-6">
       <PageText tone="secondary">
-        {videoCallingEnabled
+        {remoteControlEnabled
           ? "Choose who is in your Care Circle, whether they can see or control your screen, and your spending limits."
-          : "Choose who is in your Care Circle, whether they can see your screen, and your spending limits."}
+          : "Choose who is in your Care Circle and your spending limits."}
       </PageText>
 
       <Panel className="flex items-center justify-between gap-3">
         <div>
           <div className="text-body-lg font-bold text-foreground">Care plan</div>
           <div className="text-body text-muted-foreground">
-            {circle.carePlan === "ManagedMemorySupport" ? "Managed memory support" : "Standard"}
+            {carePlanName(circle.carePlan)}
           </div>
         </div>
         <SignalBadge tone="info" size="sm">
-          {circle.carePlan === "ManagedMemorySupport" ? "Managed" : "Standard"}
+          {carePlanName(circle.carePlan)}
         </SignalBadge>
       </Panel>
 
@@ -454,12 +455,14 @@ function PeopleWhoHelpPage() {
                 </div>
               </div>
 
-              {role !== "ConciergeAgent" ? (
+              {role !== "ConciergeAgent" && remoteControlEnabled ? (
                 <div className="flex flex-col gap-3">
                   <SettingsSwitchRow
                     title="Can see my screen"
                     subtitle={`Let ${person.name} view your screen when you share it.`}
                     checked={person.canViewScreen}
+                    data-story='spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"'
+                    data-quint="setScreenView"
                     onCheckedChange={(on) => {
                       if (on) {
                         setConfirmPermission({ id, name: person.name, permission: "view" });
@@ -468,20 +471,20 @@ function PeopleWhoHelpPage() {
                       }
                     }}
                   />
-                  {videoCallingEnabled ? (
-                    <SettingsSwitchRow
-                      title="Can control my screen"
-                      subtitle={`Let ${person.name} tap or guide on your screen during a video call.`}
-                      checked={person.canControlScreen}
-                      onCheckedChange={(on) => {
-                        if (on) {
-                          setConfirmPermission({ id, name: person.name, permission: "control" });
-                        } else {
-                          void run((service) => service.setCircleScreenControl(id, false));
-                        }
-                      }}
-                    />
-                  ) : null}
+                  <SettingsSwitchRow
+                    title="Can control my screen"
+                    subtitle={`Let ${person.name} tap or guide on your screen during a video call.`}
+                    checked={person.canControlScreen}
+                    data-story='spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"'
+                    data-quint="setScreenControl"
+                    onCheckedChange={(on) => {
+                      if (on) {
+                        setConfirmPermission({ id, name: person.name, permission: "control" });
+                      } else {
+                        void run((service) => service.setCircleScreenControl(id, false));
+                      }
+                    }}
+                  />
                 </div>
               ) : null}
             </Panel>
@@ -877,21 +880,28 @@ function ClearBrowsingDialog({ open, title, onAnswer }: { open: boolean; title: 
 
 function deviceSummary(view: UpdateView): string {
   const version = view.meta.installedVersionName;
-  if (view.machine.osImage) return `Grace OS · ${version}`;
-  if (view.machine.authority === "ManagedDeviceOwner") return `Grace tablet · ${version} · Managed tablet`;
+  if (view.meta.edition === "GraceOsTablet") return `Grace OS · ${version}`;
+  if (view.meta.edition === "ManagedTablet") return `Grace tablet · ${version} · Managed tablet`;
   return `Grace tablet · ${version}`;
 }
 
-const checkedTime = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+// spec/app/shell.md, "About this tablet says when updates were last checked only after the host checked"
+function lastChecked(at: number | undefined, now: number): string {
+  if (at === undefined) return "";
+  const ago = dayOf(now) - dayOf(at);
+  const day = ago === 0 ? "today" : ago === 1 ? "yesterday" : `on ${longDate(dayOf(at))}`;
+  return `Last checked for updates ${day} at ${timeLabel(at)}.`;
+}
 
-function updateStatusSummary(view: UpdateView): string | undefined {
+// spec/app/updates.md, "Grace says up to date only after a check that finished"
+function updateStatusSummary(view: UpdateView, now: number): string {
   const { status, busy } = view.machine;
   const target = view.meta.candidateVersionName;
+  const checked = lastChecked(view.meta.lastCheckedAt, now);
   switch (status) {
-    case "UpToDate":
-      return view.meta.lastCheckedAt !== undefined
-        ? `Everything is up to date. Last checked ${checkedTime.format(new Date(view.meta.lastCheckedAt))}.`
-        : undefined;
+    case "NotSetUp": return "Updates are not set up on this tablet.";
+    case "NotChecked": return checked || "Grace has not checked for updates yet.";
+    case "UpToDate": return `Everything is up to date. ${checked}`.trim();
     case "Checking": return "Checking for updates…";
     case "Available": return target ? `Update ${target} is available.` : "An update is available.";
     case "Downloading": return view.meta.downloadProgressPercent !== undefined ? `Downloading update (${view.meta.downloadProgressPercent}%)…` : "Downloading update…";
@@ -901,7 +911,7 @@ function updateStatusSummary(view: UpdateView): string | undefined {
       return allowsSilentInstall(view.machine.authority, view.machine.installPermissionGranted)
         ? (busy ? "Update ready. It will wait until you finish what you're doing." : target ? `Update ${target} is ready to install.` : "Update is ready to install.")
         : "Allow Grace to install updates in Android settings.";
-    case "Failed": return view.meta.errorMessage ?? "Couldn't check for updates right now.";
+    case "Failed": return `${(view.meta.errorMessage ?? "Couldn't check for updates right now").replace(/\.$/, "")}. ${checked}`.trim();
     default: {
       const _exhaustive: never = status;
       return _exhaustive;
@@ -916,7 +926,10 @@ function authoritySubtitle(view: UpdateView): string {
 }
 
 function osUpdateSubtitle(view: UpdateView): string {
+  const installed = view.meta.osCurrentVersion ? `Grace OS ${view.meta.osCurrentVersion}. ` : "";
   switch (view.machine.osStatus) {
+    case "OsNotSetUp": return `${installed}System updates are not set up on this tablet.`;
+    case "OsNotChecked": return `${installed}Open the system updater to check.`;
     case "OsUpToDate": return view.meta.osCurrentVersion ? `Grace OS ${view.meta.osCurrentVersion} is up to date.` : "Grace OS is up to date.";
     case "OsChecking": return "Checking for system updates…";
     case "OsUpdateAvailable": return view.meta.osTargetVersion ? `Grace OS ${view.meta.osTargetVersion} is available.` : "A system update is available.";
@@ -934,6 +947,7 @@ function osUpdateSubtitle(view: UpdateView): string {
 function UpdateControlRow({ view }: { view: UpdateView }) {
   const runtime = useRuntime();
   const { status, busy, authority, installPermissionGranted } = view.machine;
+  if (status === "NotSetUp") return null;
   const run = (action: (service: Updates["Service"]) => Effect.Effect<void>) => {
     runtime.runFork(Effect.flatMap(Updates, action));
   };
@@ -959,13 +973,13 @@ function UpdateControlRow({ view }: { view: UpdateView }) {
       ? "Tap to install Grace's update now."
       : "Android permission is required before installing.";
     return (
-      <ListRow className="mt-6" title="Install update" subtitle={subtitle}
+      <ListRow className="mt-6" title="Install update" subtitle={subtitle} data-story='spec/app/updates.md, "Story: Keep Grace and Grace OS up to date safely"' data-quint="requestInstall"
         leading={<Download size={26} strokeWidth={2} aria-hidden />}
         onClick={() => run((service) => service.installUpdate())} />
     );
   }
   return (
-    <ListRow className="mt-6" title="Check for updates" subtitle={authoritySubtitle(view)}
+    <ListRow className="mt-6" title="Check for updates" subtitle={authoritySubtitle(view)} data-story='spec/app/updates.md, "Story: Keep Grace and Grace OS up to date safely"' data-quint="checkForUpdate"
       leading={<RefreshCw size={26} strokeWidth={2} aria-hidden />}
       onClick={() => run((service) => service.checkForUpdate())} />
   );
@@ -974,11 +988,12 @@ function UpdateControlRow({ view }: { view: UpdateView }) {
 function SystemUpdateRow({ view }: { view: UpdateView }) {
   const runtime = useRuntime();
   if (!showsOsUpdates(view.machine.osImage)) return null;
-  const busy = view.machine.osStatus === "OsChecking" || view.machine.osStatus === "OsDownloading";
+  const { osStatus } = view.machine;
+  const busy = osStatus === "OsChecking" || osStatus === "OsDownloading";
   return (
-    <ListRow className="mt-4" title="System updates" subtitle={osUpdateSubtitle(view)}
+    <ListRow className="mt-4" title="System updates" subtitle={osUpdateSubtitle(view)} data-story='spec/app/updates.md, "Story: Keep Grace and Grace OS up to date safely"' data-quint="checkOsUpdate"
       leading={busy ? <Spinner size="lg" aria-hidden /> : <ShieldCheck size={26} strokeWidth={2} aria-hidden />}
-      onClick={busy ? undefined : () => { runtime.runFork(Effect.flatMap(Updates, (service) => service.checkOsUpdate())); }} />
+      onClick={busy || osStatus === "OsNotSetUp" ? undefined : () => { runtime.runFork(Effect.flatMap(Updates, (service) => service.checkOsUpdate())); }} />
   );
 }
 
@@ -986,13 +1001,14 @@ function AboutSettingsPage({ canRerunSetup }: { canRerunSetup: boolean }) {
   const runtime = useRuntime();
   const website = useWebsiteRequests();
   const updateView = useUpdates();
+  const [now] = useState(() => Date.now());
   const clear = (confirmed: boolean) => {
     const event = { type: "answerClearBrowsingData", confirmed } as const;
     if (website.can(event)) void website.send(event);
   };
   return (
     <>
-      <SettingsAbout device={deviceSummary(updateView)} status={updateStatusSummary(updateView)} />
+      <SettingsAbout device={deviceSummary(updateView)} status={updateStatusSummary(updateView, now)} />
       <UpdateControlRow view={updateView} />
       <SystemUpdateRow view={updateView} />
       {canRerunSetup && (
@@ -1030,17 +1046,19 @@ function VoiceSettings({ preferences, preview, personName, sampleAllowed }: {
 }) {
   const runtime = useRuntime();
   const status = useWakeStatus();
-  const wake: WakeState = !status.available ? "unavailable" : !preferences.wakeEnabled ? "off" :
-    !status.permitted ? "noMicrophone" : "on";
+  const waiting = wakeNotice(status.available, status.loading === true, status.busy === true);
+  const wake: WakeState = waiting === "WakeNotOnThisTablet" ? "unavailable" : !preferences.wakeEnabled ? "off" :
+    waiting === "WakeLoading" ? "loading" : waiting === "WakeMicrophoneBusy" ? "busy" : !status.permitted ? "noMicrophone" : status.saving ? "saving" : "on";
   const allowMicrophone = () => runtime.runFork(Effect.flatMap(SpeechActions, (speech) => speech.allowWakeMicrophone()));
   return <>
-    <SettingsVoice speeds={speedOptions} speed={preferences.pace}
+    <SettingsVoice data-story='spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"' data-quint="mayArmWake" speeds={speedOptions} speed={preferences.pace}
       onPlaySample={sampleAllowed ? () => void runtime.runPromise(sampleVoice(personName)) : undefined}
       onSpeedChange={(pace) => {
         if (pace === "Slower" || pace === "Normal" || pace === "Faster") preview({ ...preferences, pace });
       }}
       speaks={preferences.voiceOutput} onSpeaksChange={(voiceOutput) => preview({ ...preferences, voiceOutput })}
-      wake={wake} onWakeChange={(wakeEnabled) => preview({ ...preferences, wakeEnabled })} onFixWake={allowMicrophone} />
+      wake={wake} onWakeChange={(wakeEnabled) => preview({ ...preferences, wakeEnabled })} onFixWake={allowMicrophone}
+      renderReason={(words) => <span data-story='spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"' data-quint="wakeNotice">{words}</span>} />
     <PageText className="mt-4">{voiceDisclosure}</PageText>
   </>;
 }
@@ -1049,7 +1067,7 @@ function VoiceSettings({ preferences, preview, personName, sampleAllowed }: {
  * @model spec/app/accounts.md
  * @model spec/app/updates.md */
 export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"div">, "inert" | "aria-hidden"> & { hostedAppointment?: HostedAppointment }) {
-  const needsYou = useSettingsNeedsYou();
+  const needing = useSettingsRowsNeedingYou();
   const { workspace, can, current, send, guide } = useWorkspace();
   const care = useCarePlatform();
   const runtime = useRuntime();
@@ -1077,7 +1095,7 @@ export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"d
     page: names[page],
     labels: { account: setUp ? "Account" : "Set up Grace" },
     onPageChange: choose,
-    needsYou: needsYou ? ["email-calendar"] : [],
+    needsYou: [...(needing.account ? ["account" as const] : []), ...(needing.email ? ["email-calendar" as const] : [])],
     guide: guide((target) => navTargets.get(target)),
     onClose: () => { if (can({ type: "returnToApplication" })) void send({ type: "returnToApplication" }); },
     ...props,
@@ -1113,7 +1131,7 @@ export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"d
       ) : page === "VoiceSettings" ? (
         <>
           <VoiceSettings preferences={preferences} preview={preview} personName={personName} sampleAllowed={can({ type: "samplePreferences" })} />
-          {can(sleepDevice) && <Button variant="tinted" size="pill" className="mt-4" onClick={() => void send(sleepDevice)}>Show sleep screen</Button>}
+          {can(sleepDevice) && <Button data-story='spec/app/shell.md, "Story: Keep control through interruptions"' data-quint="sleep" variant="tinted" size="pill" className="mt-4" onClick={() => void send(sleepDevice)}>Show sleep screen</Button>}
         </>
       ) : page === "PeopleWhoHelpSettings" ? (
         <PeopleWhoHelpPage />

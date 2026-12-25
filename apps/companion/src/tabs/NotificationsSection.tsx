@@ -2,9 +2,10 @@
 import { Alert, Button, Input, Label, SettingsSwitchRow, SignalBadge } from "@repo/ui";
 import { useState } from "react";
 import type { CompanionNotifications } from "../../gen/companion__notifications.ts";
-import { formatLockScreenCopy } from "../companionTypes.ts";
+import { familyAlertsReason, formatLockScreenCopy } from "../companionTypes.ts";
 import {
   useActionFeedback,
+  useCalendarMeta,
   useNotificationPrefs,
   useNotificationsSelector,
   useSeniorLabel,
@@ -19,6 +20,7 @@ export function NotificationsSection() {
   const seniorLabel = useSeniorLabel();
   const uiMeta = useUiMetaState();
   const prefs = useNotificationPrefs();
+  const { familyAlerts } = useCalendarMeta();
   const { error, busy, run } = useActionFeedback();
   const [fromDraft, setFromDraft] = useState<string | undefined>(undefined);
   const [toDraft, setToDraft] = useState<string | undefined>(undefined);
@@ -29,6 +31,7 @@ export function NotificationsSection() {
   return (
     <section
       aria-label="Notifications"
+      data-story='spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"'
       className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -85,7 +88,7 @@ export function NotificationsSection() {
         </div>
         <SettingsSwitchRow
           title="Missed reminders"
-          subtitle="Tell you when she hasn't answered a watched reminder"
+          subtitle={(familyAlerts === "AlertsTurnedOff" ? undefined : familyAlertsReason(familyAlerts)) ?? "Tell you when she hasn't answered a watched reminder"}
           checked={notifications.missedRemindersOn}
           onCheckedChange={(checked) => void run((shell) => shell.setMissedReminders(checked))}
         />
@@ -104,7 +107,12 @@ export function NotificationsSection() {
       ) : null}
 
       {notifications.queuedPushes.length > 0 ? (
-        <div className="flex flex-col gap-1.5" data-lock-screen-preview="true">
+        <div
+          className="flex flex-col gap-1.5"
+          data-lock-screen-preview="true"
+          data-story='spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"'
+          data-quint="payloadFor"
+        >
           <span className="text-detail font-bold text-foreground">Lock-screen preview</span>
           {notifications.queuedPushes.map((push) => (
             <div

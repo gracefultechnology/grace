@@ -7,8 +7,8 @@ import { ListRow } from "./ListRow.tsx";
 
 export type { AccountUses };
 
-/** `connected`: working; `needsSignIn`: its company wants her to sign in again, and what is on the tablet stays. */
-export type AccountStatus = "connected" | "needsSignIn";
+/** `connected`: working; `needsSignIn`: its company wants her to sign in again, and what is on the tablet stays; `notReady`: the tablet cannot sign in to its company yet. */
+export type AccountStatus = "connected" | "needsSignIn" | "notReady";
 
 /** The color that marks one email everywhere it shows: its avatar here, its dot in Email. */
 export type AccountColour = NonNullable<AvatarProps["tone"]>;
@@ -30,7 +30,7 @@ export type EmailAccountRowProps = Omit<ComponentProps<"div">, "children" | "tit
 
 /**
  * One email on the tablet in Settings › Email & calendar: its address, its company and what it brings, or that it
- * needs her to sign in again (prototype `acopen` row).
+ * needs her to sign in again, or that its company is not ready yet (prototype `acopen` row).
  * @model spec/app/accounts.md
  * @design packages/design-system/design.md#windows
  */
@@ -41,8 +41,8 @@ export function EmailAccountRow({ address, provider, uses, status, colour, onOpe
       className={className}
       leading={<Avatar name={address} tone={colour} size={56} aria-hidden />}
       title={<span className="truncate">{address}</span>}
-      subtitle={`${company} · ${status === "needsSignIn" ? "Needs you to sign in again" : usesLine(uses)}`}
-      chevron={status === "connected"}
+      subtitle={`${company} · ${status === "needsSignIn" ? "Needs you to sign in again" : status === "notReady" ? "Not ready yet" : usesLine(uses)}`}
+      chevron={status !== "needsSignIn"}
       trailing={status === "needsSignIn" ? <CircleAlert aria-hidden size={26} strokeWidth={2.2} className="text-warn" /> : undefined}
       onClick={onOpen}
       {...props}

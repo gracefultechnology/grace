@@ -13,7 +13,7 @@ import type { Turn } from "../gen/app__conversation.ts";
 import { type BackAction, type CallOrSheet, declineChoice, deviceBack } from "../gen/app__deviceKeys.ts";
 import { muteChoice, textScalePercent, volumeChoice } from "../gen/app__preferences.ts";
 import { greetingName as savedGreetingName } from "../gen/app__savedDetails.ts";
-import { canResume, managedReadAccountId, mayReadManaged, type Setup } from "../gen/app__setup.ts";
+import { canResume, managedReadAccountId, mayReadManaged, showsGoogleCopy, type Setup } from "../gen/app__setup.ts";
 import type { Connectivity, RailPopover as Popover, Surface } from "../gen/app__shell.ts";
 import { sleepHint } from "../gen/app__wake.ts";
 import { type Event as WebsiteEvent, type WebsiteRequests, presented } from "../gen/app__websiteRequests.ts";
@@ -56,7 +56,7 @@ import { SetupOverlay } from "./SetupOverlay.tsx";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
 import { signalBars } from "./wifi.vibe";
 import { wifiPlugin } from "./surfacePlugin.ts";
-import { IncomingCallOverlay } from "./VideoCalling.tsx";
+import { IncomingCallOverlay, VideoCalling } from "./VideoCalling.tsx";
 import { homeTrack } from "./shortcuts.vibe";
 import { clampShellHomePage, homePhotosHint, homePhotosStatus, homeSection, homeSlideMillis, homeStep, internetStatusShown, passwordsCard, type HomePage, type SavedPasswords } from "../gen/app__shell.ts";
 import {
@@ -110,7 +110,6 @@ import {
 import type { GraceHand } from "./walkthrough.vibe";
 import { site } from "./origin.ts";
 
-const LazyVideoCalling = lazy(() => import("./VideoCalling.tsx").then((module) => ({ default: module.VideoCalling })));
 const LazyReminders = lazy(() => import("./Reminders.tsx").then((module) => ({ default: module.Reminders })));
 const LazyMusic = lazy(() => import("./Music.tsx").then((module) => ({ default: module.Music })));
 const LazyVideos = lazy(() => import("./Videos.tsx").then((module) => ({ default: module.Videos })));
@@ -246,8 +245,6 @@ const selectHomeCardIdentity = (setup: Setup | undefined): HomeCardIdentity =>
   setup !== undefined && managedReadAccountId(setup.graceAccount) !== "" && setup.googleLink.tag === "GoogleLinkConnected"
     ? { accountId: managedReadAccountId(setup.graceAccount), grant: setup.googleLink.grant }
     : undefined;
-const sameHomeCardIdentity = (a: HomeCardIdentity, b: HomeCardIdentity) =>
-  a === b || (a !== undefined && b !== undefined && a.accountId === b.accountId && a.grant === b.grant);
 
 type ManagedReadable = { readonly mail: boolean; readonly calendar: boolean } | undefined;
 const selectManagedReadable = (setup: Setup | undefined): ManagedReadable =>
@@ -257,11 +254,16 @@ const selectManagedReadable = (setup: Setup | undefined): ManagedReadable =>
 const sameManagedReadable = (a: ManagedReadable, b: ManagedReadable) =>
   a === b || (a !== undefined && b !== undefined && a.mail === b.mail && a.calendar === b.calendar);
 
+// spec/app/setup.md, "The tablet keeps one copy of the coming Google appointments, only for the account, sign-in and permission that read it"
 function useHomeCards(): HomeCards | undefined {
-  const identity = useSetupSelector(selectHomeCardIdentity, sameHomeCardIdentity);
   const snapshot = useManagedHomeCardsSnapshot();
-  if (!identity || !snapshot) return undefined;
-  return snapshot.accountId === identity.accountId && snapshot.grant === identity.grant ? snapshot : undefined;
+  const mine = useSetupSelector(useCallback((setup: Setup | undefined) => {
+    const identity = selectHomeCardIdentity(setup);
+    if (!setup || !snapshot) return false;
+    if (identity) return snapshot.accountId === identity.accountId && snapshot.grant === identity.grant;
+    return showsGoogleCopy(setup.graceAccount, setup.googleLink, snapshot.accountId, snapshot.leaseVersion ?? "", snapshot.grant);
+  }, [snapshot]));
+  return mine ? snapshot : undefined;
 }
 
 const selectOwner = (setup: Setup | undefined) => surfaceOwner(setup, window.location.hash);
@@ -372,7 +374,7 @@ function WifiPopover({ anchor, wifiSsid, strength }: { anchor: number; wifiSsid:
       {online && <ListRow className="mt-[18px] bg-muted" leading={<Check size={30} strokeWidth={2.6} aria-hidden className="shrink-0 text-ok" />} title={wifiSsid ?? "Internet connection"}
         subtitle={strength ? `Connected · ${strength} signal` : "Connected"} chevron={wifiSsid !== null} onClick={wifiSsid === null ? undefined : () => leaveFor(networkSettingsEvent, showJoinedNetwork)} />}
       {slice.connectivity === "WifiOnly" && <ListRow className="mt-[18px] bg-muted" leading={<NetworkMark connectivity={slice.connectivity} />} title={wifiSsid ?? "Your Wi-Fi"} subtitle="Connected, but no internet" />}
-      {!online && slice.connectivity !== "WifiOnly" && <p className="mt-3 text-body leading-[26px] font-medium text-muted-foreground">{wifiWords[slice.connectivity]}</p>}
+      {!online && slice.connectivity !== "WifiOnly" && <p className="mt-3 text-body leading-[26px] font-semibold text-muted-foreground">{wifiWords[slice.connectivity]}</p>}
     </RailPopover>
   );
 }
@@ -433,7 +435,8 @@ function RailSection({ onGoHome }: { onGoHome: () => void }) {
   });
   return (
     <>
-      <Rail aria-label="Rail" className={slice.surface === "DeviceSettings" ? "max-sm:hidden" : undefined} battery={battery} time={time} period={period}
+      <Rail aria-label="Rail" data-story='spec/app/shell.md, "Story: Keep control through interruptions"' data-quint="conserveBattery"
+        className={slice.surface === "DeviceSettings" ? "max-sm:hidden" : undefined} battery={battery} time={time} period={period}
         date={railDate.format(now)}
         status={<RailButton icon={wifi.icon} label="Wi-Fi" aria-label={wifi.label} data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"' data-quint="togglePopover" {...toggle("WifiPopover", slice.canWifi)} />}
         callTile={liveCallName && slice.surface !== "VideoCalling" ? (
@@ -441,6 +444,8 @@ function RailSection({ onGoHome }: { onGoHome: () => void }) {
         ) : undefined}
         footer={<RailButton icon={<Gear {...tile} />} label="Settings" dot={needsYou} aria-description={needsYou ? "Needs you" : undefined} selected={!popoverOpen && !slice.covered && slice.surface === "DeviceSettings"} disabled={!slice.canSettings} data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"' data-quint="openNative" onClick={() => void send(visitSettings)} />}
         ask={slice.privateSurface ? undefined : <AskGraceButton selected={!slice.websiteKeyboard && slice.graceOpen} offline={!slice.online} glow={slice.graceOpen || !slice.online ? "off" : "rest"}
+          data-story='spec/app/assistant.md, "Story: Keep control of one task across windows and pauses"'
+          data-quint="open"
           onClick={() => {
             if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent);
             if (slice.canOpenGrace) void send(openGraceEvent);
@@ -675,7 +680,7 @@ function HomeScreenConnected({
     ...(ours && accounts
       ? homeCalendar(accounts, calendars, slice.online, nowMs, updated, actions, shared)
       : {
-          ...owner === "Hosted" ? managedHomeCalendar(cards?.events?.map((event) => hostedAppointmentDate(event).getTime()), readable?.calendar, nowMs, local.map((e) => e.at)) : {},
+          ...owner === "Hosted" ? managedHomeCalendar(cards, readable?.calendar, nowMs, local.map((e) => e.at)) : {},
           events: [...local, ...(cards?.events ?? []).slice(0, 3).map((event, index) => {
             const { date, time } = hostedAppointmentDisplay(event);
             return {
@@ -686,7 +691,7 @@ function HomeScreenConnected({
               weekday: appointmentWeekday(date),
               time,
               next: index === 0,
-              onClick: !cards || !slice.canCalendar ? undefined : () => void runtime.runPromise(Effect.flatMap(ManagedReads, (managed) =>
+              onClick: !cards || !slice.canCalendar || !readable?.calendar ? undefined : () => void runtime.runPromise(Effect.flatMap(ManagedReads, (managed) =>
                 managed.send({ kind: "homeOccurrence", row: { accountId: cards.accountId, grant: cards.grant, id: event.externalId, version: event.etag ?? null } }))),
             };
           })].sort((a, b) => a.at - b.at).slice(0, 3).map(({ at: _at, ...event }) => event),
@@ -937,7 +942,7 @@ function RoutedSurface({ surface, covered }: { surface: Exclude<Surface, "Home" 
   const videoCallingEnabled = useCarePlatformSelector(selectVideoCallingEnabled);
   const cover = under(covered);
   switch (surface) {
-    case "VideoCalling": return videoCallingEnabled ? <LazyVideoCalling {...cover} onClose={onClose} /> : null;
+    case "VideoCalling": return videoCallingEnabled ? <VideoCalling {...cover} onClose={onClose} /> : null;
     case "Reminders": return <LazyReminders {...cover} onClose={onClose} />;
     case "Music": return <LazyMusic {...cover} onClose={onClose} />;
     case "Videos": return <LazyVideos {...cover} onClose={onClose} />;
@@ -948,9 +953,10 @@ function RoutedSurface({ surface, covered }: { surface: Exclude<Surface, "Home" 
 }
 
 const selectVideoCallingEnabled = (snapshot: CarePlatformSnapshot) => snapshot.remote.videoCallingEnabled;
+const selectRemoteControlEnabled = (snapshot: CarePlatformSnapshot) => snapshot.remoteControlEnabled;
 
 const selectRemoteStopSlice = (snapshot: CarePlatformSnapshot) => ({
-  videoCallingEnabled: snapshot.remote.videoCallingEnabled,
+  remoteControlEnabled: snapshot.remoteControlEnabled,
   phase: snapshot.remote.sharePhase,
   countdownRemainingSec: snapshot.remote.countdownLeft,
 });
@@ -958,12 +964,14 @@ const selectRemoteStopSlice = (snapshot: CarePlatformSnapshot) => ({
 function RemoteStopSafeZone({ top }: { top: number }) {
   const slice = useCarePlatformSelector(selectRemoteStopSlice, shallowEqual);
   const { run } = useCarePlatformActions();
-  if (!slice.videoCallingEnabled || !isRemoteStopPillVisible(slice.phase)) return null;
+  if (!slice.remoteControlEnabled || !isRemoteStopPillVisible(slice.phase)) return null;
   return (
     <OverPage className="fixed left-1/2 z-50 -translate-x-1/2" style={{ top }}>
       <StopSafeZonePill
         kind="stop-sharing"
         countdown={slice.phase === "ShareCountdown" ? `${slice.countdownRemainingSec}s` : undefined}
+        data-story='spec/shared/calling.md, "Story: Stop sharing at once and keep talking"'
+        data-quint="seniorKillSwitch"
         onClick={() => void run((care) => care.killRemoteSession("StopSafeZonePill"))}
       />
     </OverPage>
@@ -971,7 +979,7 @@ function RemoteStopSafeZone({ top }: { top: number }) {
 }
 
 const selectRemotePointerSlice = (snapshot: CarePlatformSnapshot) => ({
-  videoCallingEnabled: snapshot.remote.videoCallingEnabled,
+  remoteControlEnabled: snapshot.remoteControlEnabled,
   pointer: snapshot.remotePointer,
   whoName: snapshot.remotePointer
     ? (snapshot.circle.people[snapshot.remotePointer.who]?.name || snapshot.remotePointer.who)
@@ -980,12 +988,14 @@ const selectRemotePointerSlice = (snapshot: CarePlatformSnapshot) => ({
 
 function RemotePointerOverlay() {
   const slice = useCarePlatformSelector(selectRemotePointerSlice, shallowEqual);
-  if (!slice.videoCallingEnabled || slice.pointer === null) return null;
+  if (!slice.remoteControlEnabled || slice.pointer === null) return null;
   return (
     <div
       role="status"
       aria-label={`${slice.whoName} is pointing here`}
       data-remote-pointer={slice.pointer.who}
+      data-story='spec/shared/calling.md, "Story: Help on the screen during a call"'
+      data-quint="sendScreenMsg"
       className="pointer-events-none fixed z-[48] -translate-x-1/2 -translate-y-1/2"
       style={{ left: `${slice.pointer.x}%`, top: `${slice.pointer.y}%` }}
     >
@@ -1007,7 +1017,7 @@ function CompanionJoinOverlay() {
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next && pending !== null) void run((care) => care.answerCompanionJoin(pending.memberId, false)); }}>
       {open && <OverPage aria-hidden className="fixed inset-0 z-[49] pointer-events-none" />}
-      <DialogContent className="gap-4">
+      <DialogContent className="gap-4" data-tablet-only="true">
         <div className="flex flex-col items-center gap-3 text-center">
           <Avatar name={label} size={88} />
           <DialogTitle>{label} wants to join</DialogTitle>
@@ -1037,7 +1047,7 @@ function CompanionJoinOverlay() {
 }
 
 const selectRemoteApprovalSlice = (snapshot: CarePlatformSnapshot) => ({
-  videoCallingEnabled: snapshot.remote.videoCallingEnabled,
+  remoteControlEnabled: snapshot.remoteControlEnabled,
   phase: snapshot.remote.sharePhase,
   requester: snapshot.remote.shareAskedBy,
   helperName: primaryHelperNameOf(snapshot.circle),
@@ -1049,12 +1059,12 @@ const selectRemoteApprovalSlice = (snapshot: CarePlatformSnapshot) => ({
 function RemoteApprovalOverlay() {
   const slice = useCarePlatformSelector(selectRemoteApprovalSlice, shallowEqual);
   const { run } = useCarePlatformActions();
-  const open = slice.videoCallingEnabled && slice.phase === "ShareAsked";
+  const open = slice.remoteControlEnabled && slice.phase === "ShareAsked";
   const requesterLabel = slice.requesterName !== "" ? slice.requesterName : slice.helperName;
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) void run((care) => care.declineRemoteHelp()); }}>
       {open && <OverPage aria-hidden className="fixed inset-0 z-[49] pointer-events-none" />}
-      <DialogContent className="gap-4">
+      <DialogContent className="gap-4" data-tablet-only="true">
         <div className="flex flex-col items-center gap-3 text-center">
           <Avatar name={requesterLabel} size={88} />
           <DialogTitle>Remote Help Request</DialogTitle>
@@ -1066,6 +1076,8 @@ function RemoteApprovalOverlay() {
           <Button
             variant="prominent"
             size="pill"
+            data-story='spec/shared/calling.md, "Story: Help on the screen during a call"'
+            data-quint="startSharing"
             onClick={() => void run((care) => care.approveRemoteHelp())}
           >
             Approve Sharing
@@ -1073,6 +1085,8 @@ function RemoteApprovalOverlay() {
           <Button
             variant="tinted"
             size="pill"
+            data-story='spec/shared/calling.md, "Story: Help on the screen during a call"'
+            data-quint="refuseShare"
             onClick={() => void run((care) => care.declineRemoteHelp())}
           >
             Not now
@@ -1234,13 +1248,14 @@ const selectScreenSlice = (workspace: Workspace | undefined) => {
 };
 
 const selectRemoteApprovalOpen = (snapshot: CarePlatformSnapshot) =>
-  snapshot.remote.videoCallingEnabled && snapshot.remote.sharePhase === "ShareAsked";
+  snapshot.remoteControlEnabled && snapshot.remote.sharePhase === "ShareAsked";
 
 // spec/app/deviceKeys.md, "Back closes the nearest open thing first and leaves only from a resting Home"; spec/app/deviceKeys.md, "After launcher Home only Grace's own window is left for Back"; spec/app/assistant.md, "Story: Keep control of one task across windows and pauses"
 function Screen() {
   const runtime = useRuntime();
   const slice = useWorkspaceSelector(selectScreenSlice, sameOptionalSlice);
   const videoCallingEnabled = useCarePlatformSelector(selectVideoCallingEnabled);
+  const remoteControlEnabled = useCarePlatformSelector(selectRemoteControlEnabled);
   const remoteApprovalOpen = useCarePlatformSelector(selectRemoteApprovalOpen);
   const top = 6;
   const keyboard = useKeyboardHeight();
@@ -1344,7 +1359,7 @@ function Screen() {
         data-benchmark-observable={slice.benchmarkObservable}
         className="fixed inset-0 overflow-clip font-sans text-foreground select-none"
         onPointerDownCapture={(event) => {
-          if (!event.isTrusted || !videoCallingEnabled) return;
+          if (!event.isTrusted || !remoteControlEnabled) return;
           const actions = carePlatformActionsFor(runtime);
           const remote = actions.current().remote;
           if (remote.sharePhase === "Sharing" && remote.controller !== "senior") {
@@ -1373,9 +1388,9 @@ function Screen() {
           <RideHereSheet />
           <DueReminderSheet />
           <CompanionJoinOverlay />
-          {videoCallingEnabled ? <RemoteApprovalOverlay /> : null}
-          {videoCallingEnabled ? <RemotePointerOverlay /> : null}
-          {videoCallingEnabled ? <RemoteStopSafeZone top={16} /> : null}
+          {remoteControlEnabled ? <RemoteApprovalOverlay /> : null}
+          {remoteControlEnabled ? <RemotePointerOverlay /> : null}
+          {remoteControlEnabled ? <RemoteStopSafeZone top={16} /> : null}
           <MusicAudioHost />
         </PortalContainerProvider></NoticeLayerContext>
       </div>

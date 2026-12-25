@@ -66,7 +66,7 @@ const mailAppLabels: MailAppLabels = {
   connectWifi: "Connect",
   loading: "Loading your email",
   connectTitle: "Get your email on this tablet",
-  connectLine: "Sign in to the email you already use, like Gmail or Outlook. Its calendar and contacts can come too.",
+  connectLine: "Sign in to the email you already use, like Gmail. Its calendar and contacts can come too.",
   connect: "Connect your email",
   askGrace: "Ask Grace to help",
 };
@@ -237,13 +237,15 @@ export function MailApp({
   );
 }
 
-export type MailSignInBannerLabels = { title: (name: string) => string; line: (name: string) => string; others: string; signIn: string };
+export type MailSignInBannerLabels = { title: (name: string) => string; line: (name: string) => string; others: string; signIn: string; notReadyTitle: (name: string) => string; notReadyLine: (name: string) => string };
 
 const signInLabels: MailSignInBannerLabels = {
   title: (name) => `${name} needs you to sign in again`,
   line: (name) => `Your ${name} emails are still here. New ones arrive once you sign in.`,
   others: " Your other email is fine.",
   signIn: "Sign in again",
+  notReadyTitle: (name) => `${name} isn’t ready yet`,
+  notReadyLine: (name) => `Your ${name} emails are still here. You can read new ones on its own website.`,
 };
 
 export type MailSignInBannerProps = Omit<BannerProps, "icon" | "title" | "line" | "tone" | "actions"> & {
@@ -251,6 +253,8 @@ export type MailSignInBannerProps = Omit<BannerProps, "icon" | "title" | "line" 
   name: string;
   /** Other email accounts show mail, and they are fine. */
   others?: boolean;
+  /** The tablet cannot sign in to this account’s company yet: it says so in place of asking her to sign in. */
+  notReady?: boolean;
   /** Opens that account's sign-in again; without it the banner offers no Sign in again. */
   onSignIn?: () => void;
   /** Its words, for another language. */
@@ -258,15 +262,15 @@ export type MailSignInBannerProps = Omit<BannerProps, "icon" | "title" | "line" 
 };
 
 /** An email account whose sign-in ended: its mail stays readable, and Sign in again brings new mail (prototype `mailBanners()`). */
-export function MailSignInBanner({ name, others = false, onSignIn, labels, ...props }: MailSignInBannerProps) {
+export function MailSignInBanner({ name, others = false, notReady = false, onSignIn, labels, ...props }: MailSignInBannerProps) {
   const l = { ...signInLabels, ...labels };
   return (
     <Banner
       tone="dark"
       icon={<TriangleAlert size={26} strokeWidth={2.2} />}
-      title={l.title(name)}
-      line={l.line(name) + (others ? l.others : "")}
-      actions={onSignIn && <BannerButton onClick={onSignIn}>{l.signIn}</BannerButton>}
+      title={notReady ? l.notReadyTitle(name) : l.title(name)}
+      line={(notReady ? l.notReadyLine(name) : l.line(name)) + (others ? l.others : "")}
+      actions={!notReady && onSignIn && <BannerButton onClick={onSignIn}>{l.signIn}</BannerButton>}
       {...props}
     />
   );

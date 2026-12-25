@@ -1,4 +1,4 @@
-// spec/companion/index.md, "Story: Be in a call with Margaret from my phone"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"
+// spec/companion/index.md, "Story: Be in a call with Margaret from my phone"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
 import {
   connectLiveKitRoom,
   MAX_LIVEKIT_PARTICIPANTS,
@@ -8,9 +8,60 @@ import {
   type LiveKitRoomSession,
   type LiveKitSessionState,
 } from "@repo/shared";
-import type { ScreenMsg } from "../gen/shared__calling.ts";
+import { Option, Schema } from "effect";
+import type { ScreenMsg, ScreenMsgKind } from "../gen/shared__calling.ts";
 
 export type LiveKitConnect = (options: LiveKitClientOptions) => LiveKitRoomSession;
+
+export type RemoteScreenCommandKind = ScreenMsgKind;
+
+export type RemoteKeyName =
+  | "Backspace"
+  | "Delete"
+  | "Enter"
+  | "Tab"
+  | "Escape"
+  | "ArrowUp"
+  | "ArrowDown"
+  | "ArrowLeft"
+  | "ArrowRight";
+
+export type RemoteNavigateAction = "Back" | "Home";
+
+export type ScreenAckStatus =
+  | "Applied"
+  | "Rejected"
+  | "ProtectedPaused"
+  | "StaleViewport"
+  | "SafeZoneBlocked";
+
+export interface ScreenAckMessage {
+  readonly type: "screenAck";
+  readonly requestId?: string;
+  readonly who: string;
+  readonly kind: string;
+  readonly status: ScreenAckStatus;
+  readonly viewportEpoch: number;
+  readonly latencyMs?: number;
+  readonly error?: string;
+}
+
+export interface ViewportSyncMessage {
+  readonly type: "viewportSync";
+  readonly viewportEpoch: number;
+  readonly width: number;
+  readonly height: number;
+  readonly scrollX?: number;
+  readonly scrollY?: number;
+  readonly protectedScreen: boolean;
+  readonly focusedInputMode?: string | null;
+}
+
+export interface KillSwitchMessage {
+  readonly type: "killSwitch";
+  readonly who: string;
+  readonly reason?: string;
+}
 
 export interface CallMediaGrant {
   readonly url: string;
@@ -30,18 +81,75 @@ export interface CallMediaSnapshot {
   readonly localVideo: MediaStream | null;
   readonly participants: readonly RemoteCallParticipant[];
   readonly screenShare: MediaStream | null;
+  readonly lastAck: ScreenAckMessage | null;
+  readonly viewport: ViewportSyncMessage | null;
+  readonly killSwitchReceivedAt: number | null;
 }
+
+export type ScreenControlWireMsg = ScreenMsg;
 
 export interface ScreenControlMessage {
   readonly type: "screenMsg";
+  readonly requestId?: string;
   readonly who: string;
-  readonly msg: ScreenMsg;
+  readonly msg: ScreenControlWireMsg;
   readonly x: number;
   readonly y: number;
+  readonly toX?: number;
+  readonly toY?: number;
   readonly dx?: number;
   readonly dy?: number;
   readonly text?: string;
+  readonly key?: RemoteKeyName;
+  readonly nav?: RemoteNavigateAction;
 }
+
+export interface CallMediaController {
+  readonly sync: (grant: CallMediaGrant | null, microphone: boolean, camera: boolean) => void;
+  readonly publishScreenControl: (message: ScreenControlMessage) => Promise<boolean>;
+  readonly publishKillSwitch: (who: string, reason?: string) => Promise<boolean>;
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly read: () => CallMediaSnapshot;
+  readonly close: () => void;
+}
+
+const ScreenAckSchema = Schema.fromJsonString(
+  Schema.Struct({
+    type: Schema.Literal("screenAck"),
+    requestId: Schema.optionalKey(Schema.String),
+    who: Schema.String,
+    kind: Schema.String,
+    status: Schema.Literals(["Applied", "Rejected", "ProtectedPaused", "StaleViewport", "SafeZoneBlocked"]),
+    viewportEpoch: Schema.Int,
+    latencyMs: Schema.optionalKey(Schema.Number),
+    error: Schema.optionalKey(Schema.String),
+  }),
+);
+
+const ViewportSyncSchema = Schema.fromJsonString(
+  Schema.Struct({
+    type: Schema.Literal("viewportSync"),
+    viewportEpoch: Schema.Int,
+    width: Schema.Number,
+    height: Schema.Number,
+    scrollX: Schema.optionalKey(Schema.Number),
+    scrollY: Schema.optionalKey(Schema.Number),
+    protectedScreen: Schema.Boolean,
+    focusedInputMode: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+  }),
+);
+
+const KillSwitchSchema = Schema.fromJsonString(
+  Schema.Struct({
+    type: Schema.Literal("killSwitch"),
+    who: Schema.String,
+    reason: Schema.optionalKey(Schema.String),
+  }),
+);
+
+const decodeScreenAck = Schema.decodeUnknownOption(ScreenAckSchema);
+const decodeViewportSync = Schema.decodeUnknownOption(ViewportSyncSchema);
+const decodeKillSwitch = Schema.decodeUnknownOption(KillSwitchSchema);
 
 interface ActiveRoom {
   readonly key: string;
@@ -52,19 +160,17 @@ interface ActiveRoom {
   readonly tracks: Map<string, LiveKitRemoteParticipantTrack>;
 }
 
-const IDLE: CallMediaSnapshot = { state: "idle", localVideo: null, participants: [], screenShare: null };
+const IDLE: CallMediaSnapshot = {
+  state: "idle",
+  localVideo: null,
+  participants: [],
+  screenShare: null,
+  lastAck: null,
+  viewport: null,
+  killSwitchReceivedAt: null,
+};
 const MAX_REMOTE_TILES = MAX_LIVEKIT_PARTICIPANTS;
-
-let connectRoom: LiveKitConnect = connectLiveKitRoom;
-let active: ActiveRoom | null = null;
-let snapshot: CallMediaSnapshot = IDLE;
-const listeners = new Set<() => void>();
 const streamRefs = new WeakMap<MediaStream, (el: HTMLMediaElement | null) => (() => void) | undefined>();
-
-function emit(next: CallMediaSnapshot): void {
-  snapshot = next;
-  for (const listener of listeners) listener();
-}
 
 function configOf(grant: CallMediaGrant): LiveKitConnectionConfig {
   const base = { url: grant.url, roomName: grant.roomName, token: grant.token };
@@ -92,84 +198,119 @@ function applyLocalTrackState(room: ActiveRoom): void {
   for (const track of room.localStream.getVideoTracks()) track.enabled = room.camera;
 }
 
-function closeRoom(): void {
-  const room = active;
-  if (room === null) return;
-  active = null;
-  room.session?.disconnect();
-  emit(IDLE);
-}
-
-function openRoom(grant: CallMediaGrant, key: string, microphone: boolean, camera: boolean): void {
-  const room: ActiveRoom = { key, session: null, microphone, camera, localStream: null, tracks: new Map() };
-  active = room;
-  emit({ ...IDLE, state: "connecting" });
-  const live = () => active === room;
-  room.session = connectRoom({
-    connection: configOf(grant),
-    remoteVideoEl: null,
-    remoteAudioEl: null,
-    microphoneEnabled: microphone,
-    cameraEnabled: camera,
-    onStateChange: (state) => {
-      if (live()) emit({ ...snapshot, state });
-    },
-    onLocalVideoTrack: (_track, stream) => {
-      if (!live()) return;
-      room.localStream = stream;
-      applyLocalTrackState(room);
-      emit({ ...snapshot, localVideo: stream });
-    },
-    onRemoteParticipantTrack: (entry) => {
-      if (!live()) return;
-      room.tracks.set(`${entry.participantIdentity}:${entry.trackSid}`, entry);
-      emit({ ...snapshot, participants: participantsOf(room.tracks) });
-    },
-    onRemoteParticipantTrackRemoved: (participantIdentity, trackSid) => {
-      if (!live()) return;
-      room.tracks.delete(`${participantIdentity}:${trackSid}`);
-      emit({ ...snapshot, participants: participantsOf(room.tracks) });
-    },
-    onRemoteScreenShareTrack: (_track, stream) => {
-      if (live()) emit({ ...snapshot, screenShare: stream });
-    },
-  });
-}
-
 /** @throws {never} */
-export function syncCallMedia(grant: CallMediaGrant | null, microphone: boolean, camera: boolean): void {
-  const key = grant === null ? "" : `${grant.url}|${grant.roomName}|${grant.token}|${grant.transport ?? ""}`;
-  if (active !== null && active.key !== key) closeRoom();
-  if (grant === null) return;
-  if (active === null) {
-    openRoom(grant, key, microphone, camera);
-    return;
-  }
-  if (active.microphone === microphone && active.camera === camera) return;
-  active.microphone = microphone;
-  active.camera = camera;
-  if (active.session?.setMediaEnabled !== undefined) active.session.setMediaEnabled(microphone, camera);
-  else applyLocalTrackState(active);
-}
+export function createCallMediaController(
+  connectRoom: LiveKitConnect = connectLiveKitRoom,
+): CallMediaController {
+  let active: ActiveRoom | null = null;
+  let snapshot: CallMediaSnapshot = IDLE;
+  const listeners = new Set<() => void>();
 
-/** @throws {never} */
-export function publishScreenControl(message: ScreenControlMessage): Promise<boolean> {
-  const session = active?.session ?? null;
-  if (session === null || session.state() !== "connected") return Promise.resolve(false);
-  return session.publishControlData(JSON.stringify(message)).catch(() => false);
-}
-
-/** @throws {never} */
-export function subscribeCallMedia(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
+  const emit = (next: CallMediaSnapshot): void => {
+    snapshot = next;
+    for (const listener of listeners) listener();
   };
-}
 
-/** @throws {never} */
-export function readCallMedia(): CallMediaSnapshot {
-  return snapshot;
+  const close = (): void => {
+    const room = active;
+    if (room === null) return;
+    active = null;
+    room.session?.disconnect();
+    emit(IDLE);
+  };
+
+  const handleControlData = (payload: Uint8Array): void => {
+    const text = new TextDecoder().decode(payload);
+    const ack = decodeScreenAck(text);
+    if (Option.isSome(ack)) {
+      emit({ ...snapshot, lastAck: ack.value });
+      return;
+    }
+    const vp = decodeViewportSync(text);
+    if (Option.isSome(vp)) {
+      emit({ ...snapshot, viewport: vp.value });
+      return;
+    }
+    const ks = decodeKillSwitch(text);
+    if (Option.isSome(ks)) {
+      emit({ ...snapshot, screenShare: null, killSwitchReceivedAt: Date.now() });
+    }
+  };
+
+  const openRoom = (grant: CallMediaGrant, key: string, microphone: boolean, camera: boolean): void => {
+    const room: ActiveRoom = { key, session: null, microphone, camera, localStream: null, tracks: new Map() };
+    active = room;
+    emit({ ...IDLE, state: "connecting" });
+    const live = () => active === room;
+    room.session = connectRoom({
+      connection: configOf(grant),
+      remoteVideoEl: null,
+      remoteAudioEl: null,
+      microphoneEnabled: microphone,
+      cameraEnabled: camera,
+      onStateChange: (state) => {
+        if (live()) emit({ ...snapshot, state });
+      },
+      onLocalVideoTrack: (_track, stream) => {
+        if (!live()) return;
+        room.localStream = stream;
+        applyLocalTrackState(room);
+        emit({ ...snapshot, localVideo: stream });
+      },
+      onRemoteParticipantTrack: (entry) => {
+        if (!live()) return;
+        room.tracks.set(`${entry.participantIdentity}:${entry.trackSid}`, entry);
+        emit({ ...snapshot, participants: participantsOf(room.tracks) });
+      },
+      onRemoteParticipantTrackRemoved: (participantIdentity, trackSid) => {
+        if (!live()) return;
+        room.tracks.delete(`${participantIdentity}:${trackSid}`);
+        emit({ ...snapshot, participants: participantsOf(room.tracks) });
+      },
+      onRemoteScreenShareTrack: (_track, stream) => {
+        if (live()) emit({ ...snapshot, screenShare: stream });
+      },
+      onControlData: (payload) => {
+        if (live()) handleControlData(payload);
+      },
+    });
+  };
+
+  return {
+    sync: (grant, microphone, camera) => {
+      const key = grant === null ? "" : `${grant.url}|${grant.roomName}|${grant.token}|${grant.transport ?? ""}`;
+      if (active !== null && active.key !== key) close();
+      if (grant === null) return;
+      if (active === null) {
+        openRoom(grant, key, microphone, camera);
+        return;
+      }
+      if (active.microphone === microphone && active.camera === camera) return;
+      active.microphone = microphone;
+      active.camera = camera;
+      if (active.session?.setMediaEnabled !== undefined) active.session.setMediaEnabled(microphone, camera);
+      else applyLocalTrackState(active);
+    },
+    publishScreenControl: (message) => {
+      const session = active?.session ?? null;
+      if (session === null || session.state() !== "connected") return Promise.resolve(false);
+      return session.publishControlData(JSON.stringify(message)).catch(() => false);
+    },
+    publishKillSwitch: (who, reason = "helper_stop") => {
+      const session = active?.session ?? null;
+      const packet: KillSwitchMessage = { type: "killSwitch", who, reason };
+      if (session === null || session.state() !== "connected") return Promise.resolve(false);
+      return session.publishControlData(JSON.stringify(packet)).catch(() => false);
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    read: () => snapshot,
+    close,
+  };
 }
 
 /** @throws {never} */
@@ -188,14 +329,4 @@ export function mediaStreamRef(stream: MediaStream): (el: HTMLMediaElement | nul
   };
   streamRefs.set(stream, bind);
   return bind;
-}
-
-/** @throws {never} */
-export function replaceLiveKitConnector(next: LiveKitConnect): () => void {
-  const previous = connectRoom;
-  connectRoom = next;
-  return () => {
-    closeRoom();
-    connectRoom = previous;
-  };
 }

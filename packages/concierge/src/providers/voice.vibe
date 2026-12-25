@@ -168,7 +168,7 @@ export function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, ti
           config.apiUrl,
           config.apiKey,
           `/v2/calls/${encodeURIComponent(ref)}/actions/bridge`,
-          { call_control_id: participant, sfu_url: livekitSfu.origin },
+          { call_control_id: participant },
           timeoutMs,
         ),
       )

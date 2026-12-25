@@ -254,7 +254,7 @@ function resolveSdkUrl(connection: LiveKitConnectionConfig): URL | null {
     !validSdkOrigin(url) ||
     url.username !== "" ||
     url.password !== "" ||
-    url.pathname !== "/" ||
+    url.pathname.includes("..") ||
     url.search !== "" ||
     url.hash !== "" ||
     connection.token.trim() === "" ||
@@ -513,9 +513,12 @@ function connectLiveKitSdkRoom(options: LiveKitClientOptions): LiveKitRoomSessio
 
 /** @throws {never} */
 export function connectLiveKitRoom(options: LiveKitClientOptions): LiveKitRoomSession {
-  return options.connection.transport === "livekit"
-    ? connectLiveKitSdkRoom(options)
-    : connectLiveKitFixture(options)
+  const useTestFixture =
+    options.connection.transport !== "livekit" &&
+    (options.WebSocketImpl !== undefined || options.RTCPeerConnectionImpl !== undefined)
+  return useTestFixture
+    ? connectLiveKitFixture(options)
+    : connectLiveKitSdkRoom(options)
 }
 
 interface FixtureSignalContext {

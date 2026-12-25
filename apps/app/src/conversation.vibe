@@ -1,6 +1,6 @@
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "A turn may start without her words, marked with where it came from"; spec/app/mailboxes.md, "Grace is told what Margaret did with her email, and being told authorizes nothing"; spec/app/calendars.md, "Grace is told what changed in a calendar, and being told authorizes nothing"; spec/app/accounts.md, "Grace is told what happened to the accounts, never what was typed"; spec/app/request.md, "Only a current request from the person's own turn may ask for an action on any surface"; spec/app/conversation.md, "Responses have a written equivalent and only current callbacks change the turn"; spec/app/conversation.md, "A current speech or response failure leaves a usable typed fallback"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/conversation.md, "Each turn sends a bounded window of the transcript"; spec/app/conversation.md, "Offline, every failure is told as no internet"
 import { WebsiteTask } from "./websiteTask.vibe"
-import { Schemas as ConversationSchemas, offlineFailure, speechFailureText, toldByTablet } from "../gen/app__conversation.effect.vibe"
+import { joinLimitMs, joinsNow, joinsRequest, mayBeginReply, movedOnSince, Schemas as ConversationSchemas, offlineFailure, speechFailureText, tappedStepStartsTurn, toldByTablet } from "../gen/app__conversation.effect.vibe"
 import character from "../agent/character.json" with { type: "json" }
 import policy from "../agent/policy.json" with { type: "json" }
 import { GRACE_DOMAIN_GUIDE_TEXT } from "../agent/appGuide.ts"
@@ -8,36 +8,41 @@ import { Digest } from "effect/crypto"
 // spec/app/workspace.md, "Story: Follow one reviewed plan across apps"
 import { Machine as Accounts, type Accounts as Registry } from "../gen/app__accounts.effect.vibe"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
-import { openSelected, sourceAt } from "../gen/app__calendars.effect.vibe"
+import { billAvailable } from "../gen/app__calendar.effect.vibe"
+import { openSelected, showsCalendar, sourceAt } from "../gen/app__calendars.effect.vibe"
 import { entryAt } from "../gen/app__calendarView.effect.vibe"
 import { messageRecord } from "../gen/app__email.effect.vibe"
 import type { Interaction } from "../gen/app__interaction.effect.vibe"
 import { openSource, showsMail, told as mailTold } from "../gen/app__mailboxes.effect.vibe"
 import { audible } from "../gen/app__preferences.effect.vibe"
 import { fromPerson, type Origin } from "../gen/app__request.effect.vibe"
-import { Machine as Setup, webAccountId } from "../gen/app__setup.effect.vibe"
-import { allowsManagedGuidedReading, canConfirmGuidedNameCorrection, guidedDetails, guidedLinkObserved, hasNext, localPasswordCommands, Machine as Workspaces, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, privateSurfaceActive, publicResultLoad, resumeAvailable, replyControlContext, replyControlsCurrent, usedSource, type Event, type GuidedEvidenceUse, type GuidedMail, type GuidedNameCorrection, type GuidedObservation, type GuidedStep, type PrivateTurn } from "../gen/app__workspace.effect.vibe"
-import { Agent, type GraceAction } from "./agent.vibe"
+import { accountDetails, type GraceAccount, Machine as Setup, managedReadAccountId, webAccountId } from "../gen/app__setup.effect.vibe"
+import { allowsManagedGuidedReading, batteryHelpCurrent, batteryHelpWaitMs, canConfirmGuidedNameCorrection, guidedDetails, guidedLinkObserved, hasNext, localPasswordCommands, Machine as Workspaces, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, privateSurfaceActive, publicResultLoad, resumeAvailable, replyControlContext, replyControlsCurrent, usedSource, type Event, type GuidedEvidenceUse, type GuidedMail, type GuidedNameCorrection, type GuidedObservation, type GuidedStep, type PrivateTurn, type Workspace } from "../gen/app__workspace.effect.vibe"
+import { Agent, type Applied, type GraceAction } from "./agent.vibe"
+import { vocabulary } from "./actionVocabulary.ts"
 import { BrowserGuide } from "./browserGuide.vibe"
 import { accountFetch, browserSessionScope, nativeBrowserGuideLease, resolveApiOrigin } from "./graceAccount.vibe"
 import { CalendarNews } from "./calendar.vibe"
-import { confidentialMail, type Help, helpWith, type Last, looker, privateMessageIndex, render, sendable, type Scene, toldOfAccounts, toldOfCalendar, toldOfMail, vocabulary } from "./context.vibe"
+import { confidentialMail, emailAccessOf, type Help, helpWith, type Last, looker, heardLastReply, privateMessageIndex, render, requestWords, sendable, type Scene, toldOfAccounts, toldOfCalendar, toldOfMail } from "./context.vibe"
 import { followAccounts, Instances, tablet } from "./instances.vibe"
 import { HealthGuard, carriesSecret, healthBoundary } from "./healthGuard.vibe"
 import { LocalPii } from "./localPii.vibe"
 import { webView } from "./surfacePlugin.ts"
 import { withhold } from "./private.ts"
 import { Reply, tapOnlyCareActions, unreadable } from "./reply.schema.ts"
-import { answerOffer, offerOpening, opensWebsite, resolveWorkspaceOpeningActions, type HeldOffer, type OfferStep, type OpeningAction } from "./openOffer.ts"
+import { addressOf, answerOffer, herWords, offerOpening, originOf, resolveWorkspaceOpeningActions, websiteToOffer, type HeldOffer, type OfferStep, type WebsiteAction } from "./openOffer.ts"
+import { HomeShortcuts } from "./shortcuts.vibe"
+import { addressesIn, sourcedAddress } from "./siteAddress.ts"
 import { GuidedRecovery } from "./guidedRecovery.vibe"
 import { ManagedReads, guidedAuthority, guidedOwner, type GuidedAuthority } from "./managedReads.vibe"
 import { comparableName, NativePage, guidedPageState } from "./nativePage.vibe"
 import { type LinkObservation, PageId } from "./nativePage.schema.ts"
 import { statementRead } from "./statement.vibe"
 import { Walkthrough } from "./walkthrough.vibe"
-import { PageCues } from "./pageCues.vibe"
+import { type GuideAction, handoffGuide, PageCues, stillAnswers } from "./pageCues.vibe"
 import { fillAnswerOf, targetNames } from "./billPage.ts"
 import { pageStartsTurn, universalPageStartsTurn } from "../gen/app__billCues.ts"
+import { type EndedStep, ReplyControls } from "./replyControls.vibe"
 import { withInferenceBearer } from "./inference.egress.vibe"
 import { sentBy } from "./actors.auth.vibe"
 import { tabletShows } from "./agentTurn.ts"
@@ -49,19 +54,27 @@ export type GuidedCheck = "Confirmed" | "NotFound" | "Several" | "Past" | "Chang
 export type PersonTurn = Extract<Interaction, { tag: "SendDraft" | "ChooseAnswer" }>
 export type SpokenTurn = Extract<Interaction, { tag: "Hear" }>
 
+type AskedTurn = { readonly generation: number; readonly source: TurnSource; readonly since: number }
 type TurnSource = { readonly origin: Exclude<Origin, "AskedForHelp" | "FromPage"> } | { readonly origin: "AskedForHelp" | "FromPage"; readonly context: string }
 
 export service Conversation {
   readonly streaming: SubscriptionRef.SubscriptionRef<StreamingReply>
   setStreaming(next: StreamingReply): void!!
+  beginReply(token: number): boolean!!
+  readonly adding: SubscriptionRef.SubscriptionRef<number>
+  addToRequest(token: number): boolean!!
+  addingEnded(): void!!
+  readonly settlingReply: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
+  readonly agentStarting: SubscriptionRef.SubscriptionRef<boolean>
   contextNotes(): { readonly last: Last; readonly news: readonly string[]; readonly seen: number }!!
   acknowledgeContext(seen: number, nextLast: Last): void!!
+  pointAfterReply(answered: Workspace, text: string, guides: readonly GuideAction[], restore: (value: string) => string): void!!
   say(input: PersonTurn): boolean!!
-  hear(input: SpokenTurn): boolean!!
+  hear(input: SpokenTurn, after?: number): boolean!!
   turnSource(generation: number): TurnSource!!
   checkGuidedRead(): GuidedCheck!!
   confirmSortName(correction: GuidedNameCorrection): boolean!!
-  help(need: Help): void!!
+  help(need: Help, saving?: boolean): void!!
   greet(token: number): (number | undefined)!!
   resume(cut: boolean): boolean!!
   startReadReview(revision: number): boolean!!
@@ -77,6 +90,9 @@ export const helpAsked = "(The person tapped Ask Grace: what they want help with
 const askedForHelp = { tag: "HostTurn", turnOrigin: "AskedForHelp" } as const
 const pageLoaded = { tag: "HostTurn", turnOrigin: "PageEvent" } as const
 export const pageMoved = "The person has not spoken: with their own tap they just moved the website to the new page described above. Say the one next step for this page."
+export const stepDone = "The person has not spoken: they tapped your button, and the website now shows that step is done. Say the one next step."
+export const stepNotDone = "The person has not spoken: they tapped your button, and the tablet told you above how that step ended. Say plainly what happened, then the one next step."
+const followedSteps: ReadonlySet<GraceAction["kind"]> = new Set(["walkthroughStep", "dismissBlocker", "fill"])
 const walkthroughActionKinds: ReadonlySet<GraceAction["kind"]> = new Set([
   "beginTask", "walkthroughStep", "dismissBlocker", "fill", "stageCommitment", "approveCommitment", "declineCommitment",
 ])
@@ -134,14 +150,39 @@ const staticSystem = {
 
 error Unanswered { status: number }
 
-effect function openForHelp(workspace: Workspaces.Shape, helping: Ref.Ref<boolean>, need: Help, accounts: Effect.Effect<Parameters<typeof helpWith>[1]>, ask: (context: string) => Effect.Effect<boolean>) {
-  const text = helpWith(need, try accounts)
+// spec/app/workspace.md, "Device changes and permission changes stop work before the new context is used"; spec/app/conversation.md, "A turn may start without her words, marked with where it came from"
+function helpOwner(account: GraceAccount) {
+  const details = accountDetails(account)
+  return account.tag + ":" + (details.tag === "TabletAccountKnown" ? details.accountId : managedReadAccountId(account))
+}
+
+effect function openForHelp(workspace: Workspaces.Shape, helping: Ref.Ref<boolean>, need: Help, accounts: Accounts.Shape, setup: Setup.Shape, saving: boolean, ask: (context: string, current?: (state: Workspace) => boolean) => Effect.Effect<boolean>) {
+  effect function helpText() {
+    return helpWith(need, try accounts.get(), emailAccessOf(try setup.get(), webView.window.location.hash))
+  }
+  const text = try helpText()
   const context = try Effect.orDie(Effect.try(() => withhold({ text, passwords: [] })))
-  try Ref.set(helping, true)
+  if (try Ref.getAndSet(helping, true)) return
   try Effect.ensuring(effect {
+    const requestedBy = saving ? helpOwner((try setup.get()).graceAccount) : undefined
     workspace.send({ type: "openGrace" }, sentBy("Person")) catch () => undefined
     workspace.send({ type: "interact", input: { tag: "Resize", expanded: false } }, sentBy("Person")) catch () => undefined
-    try ask(context)
+    const opened = try workspace.get()
+    if (saving && requestedBy !== helpOwner((try setup.get()).graceAccount)) return
+    if (!saving || opened.device.reasoningAvailable) {
+      try ask(context)
+      return
+    }
+    const current = (state: Workspace) => batteryHelpCurrent(opened, state) && !webView.hidden()
+    if (!current(opened)) return
+    const settled = Stream.filter(workspace.changes, (w) => w.device.reasoningAvailable || !current(w))
+    const changedOwner = Stream.filter(setup.changes, (s) => helpOwner(s.graceAccount) !== requestedBy)
+    const left = Stream.merge(Stream.fromEventListener(webView.document, "visibilitychange"),
+      Stream.merge(changedOwner, Stream.drop(accounts.changes, 1)))
+    const outcome = Stream.merge(Stream.map(settled, current), Stream.map(left, () => false))
+    const ready = Effect.timeout(Stream.runHead(outcome), batteryHelpWaitMs) catch () => undefined
+    if (ready !== undefined && Option.isSome(ready) && ready.value &&
+        requestedBy === helpOwner((try setup.get()).graceAccount) && text === (try helpText())) try ask(context, current)
   }, Ref.set(helping, false))
 }
 
@@ -159,7 +200,8 @@ function screened(text: string, answers: readonly string[], actions: readonly Gr
   const safe = (words: string) => withhold({ text: words, passwords: [] })
   return {
     text: safe(text),
-    answers: answers.every((answer) => safe(answer) === answer) ? [...answers] : [],
+    // spec/app/execution.md, "The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it"
+    answers: answers.every((answer) => safe(answer) === answer && addressesIn(answer).length === 0) ? [...answers] : [],
     actions: actions.map((action): GraceAction => action.kind === "guide" ? { ...action, title: safe(action.title) } : action)
   }
 }
@@ -666,7 +708,7 @@ effect function resumeReply(workspace: Workspaces.Shape, cut: boolean) {
   return repeated !== undefined
 }
 
-effect function followChatAccess(link: CloudLink | "browser" | undefined, setup: Setup.Shape, workspace: Workspaces.Shape, answer: (access: ChatAccess, token: number) => void!!HttpClient.HttpClient, forget: Effect.Effect<void>) {
+effect function followChatAccess(link: CloudLink | "browser" | undefined, setup: Setup.Shape, workspace: Workspaces.Shape, answer: (access: ChatAccess, token: number) => void!!HttpClient.HttpClient, forget: Effect.Effect<void>, adding: SubscriptionRef.SubscriptionRef<number>) {
   effect function availability(reasoning: boolean) {
     const { device } = try workspace.get()
     if (device.reasoningAvailable === reasoning) return
@@ -675,7 +717,7 @@ effect function followChatAccess(link: CloudLink | "browser" | undefined, setup:
   }
 
   function replies(access: ChatAccess) {
-    const thinking = Stream.changes(Stream.map(workspace.changes, ({ assistant: { conversation: c } }) => c.turn === "Thinking" ? c.generation : -1))
+    const thinking = Stream.changes(Stream.map(Stream.zipLatest(workspace.changes, SubscriptionRef.changes(adding)), ([state, held]) => answersNow(state, held)))
     return Stream.switchMap(thinking, (token) => token < 0 ? Stream.empty : Stream.fromEffect(answer(access, token)))
   }
 
@@ -702,9 +744,11 @@ effect function followChatAccess(link: CloudLink | "browser" | undefined, setup:
   }
 }
 
-export effect function makeOpeningOffers(workspace: Workspaces.Shape, agent: Agent.Shape, setup: Setup.Shape) {
+export effect function makeOpeningOffers(workspace: Workspaces.Shape, agent: Agent.Shape, setup: Setup.Shape, look: (refreshPage?: boolean) => Scene!!) {
+  const homeShortcuts = try Effect.serviceOption(HomeShortcuts)
   const heldOpening = try Ref.make<HeldOffer | undefined>(undefined)
   const skipWatch = try Ref.make(false)
+  const agreed = try Ref.make<string | undefined>(undefined)
 
   try fork.scoped Stream.runForEach(Stream.changes(Stream.map(workspace.changes, (w) => w.assistant.presentation)), effect (presentation) => {
     if (presentation === "Closed") {
@@ -721,12 +765,28 @@ export effect function makeOpeningOffers(workspace: Workspaces.Shape, agent: Age
       workVersion: w.assistant.workVersion,
       origin: "Tapped",
       authority: guidedAuthority(try setup.get(), webView.window.location.hash),
+      agreedAddress: addressOf(held.action),
     })
   })
 
   effect function screen() {
     const w = try workspace.get()
-    return { onInternet: w.device.surface === "Browser", expanded: w.assistant.presentation === "Expanded", skipWatch: try Ref.get(skipWatch) }
+    const onInternet = w.device.surface === "Browser"
+    return { expanded: w.assistant.presentation === "Expanded", skipWatch: try Ref.get(skipWatch), agreed: onInternet ? try Ref.get(agreed) : undefined }
+  }
+
+  effect function wantedAddress(action: WebsiteAction) {
+    const { workspace: w, registry, calendars } = try look(false)
+    const shortcuts = Option.isSome(homeShortcuts) ? (try homeShortcuts.value.get()).items : []
+    return sourcedAddress({
+      site: addressOf(action) ?? "",
+      ...(action.kind === "beginTask" ? { name: action.name ?? "", onBill: action.task === "PayBill" } : { onBill: false }),
+    }, {
+      bills: calendars.filter((calendar) => showsCalendar(registry, calendar.key)).flatMap(({ view }) => view.entries.filter(billAvailable)
+        .map(({ committed, identity }) => ({ title: committed.title, address: identity.billOrigin }))),
+      said: herWords(w.assistant.conversation.messages),
+      shortcuts: shortcuts.map(({ title, url }) => ({ title, address: url })),
+    })
   }
 
   effect function perform(offer: OfferStep, token: number, origin: Origin, authority: GuidedAuthority, audibly: boolean) {
@@ -737,14 +797,16 @@ export effect function makeOpeningOffers(workspace: Workspaces.Shape, agent: Age
       return
     }
     try Ref.set(skipWatch, offer.skipWatch)
+    try Ref.set(agreed, originOf(offer.action))
     const after = try workspace.get()
-    try agent.apply([offer.action], { generation: token, workVersion: after.assistant.workVersion, origin, authority })
+    try agent.apply([offer.action], { generation: token, workVersion: after.assistant.workVersion, origin, authority, agreedAddress: addressOf(offer.action) })
   }
 
   return {
     answer: effect (words: string | undefined, token: number, origin: Origin, authority: GuidedAuthority) => {
       const held = try Ref.getAndSet(heldOpening, undefined)
-      const offer = held !== undefined && words !== undefined && fromPerson(origin) ? answerOffer(held, words, try screen()) : undefined
+      const heardOffer = origin !== "Spoken" || heardLastReply((try workspace.get()).assistant.conversation)
+      const offer = held !== undefined && heardOffer && words !== undefined && fromPerson(origin) ? answerOffer(held, words, try screen()) : undefined
       if (offer === undefined) return false
       try Effect.uninterruptible(effect {
         const before = try workspace.get()
@@ -753,8 +815,15 @@ export effect function makeOpeningOffers(workspace: Workspaces.Shape, agent: Age
       })
       return true
     },
-    offer: effect (action: OpeningAction, token: number, origin: Origin, authority: GuidedAuthority, audibly: boolean) => {
-      try perform(offerOpening(action, try screen()), token, origin, authority, audibly)
+    // spec/app/execution.md, "The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it"
+    offer: effect (action: WebsiteAction, token: number, origin: Origin, authority: GuidedAuthority, audibly: boolean) => {
+      const wanted = try wantedAddress(action)
+      if (wanted.kind === "ask") {
+        workspace.send({ type: "interact", input: { tag: "Respond", token, text: wanted.text, isQuestion: true, answers: [...wanted.answers], audible: audibly } }, sentBy("Host")) catch () => undefined
+        return
+      }
+      const chosen: WebsiteAction = action.kind === "navigate" ? { ...action, url: wanted.address } : { ...action, site: wanted.address }
+      try perform(offerOpening(chosen, try screen()), token, origin, authority, audibly)
     },
   }
 }
@@ -773,17 +842,28 @@ effect function followOpenedWebsites(
 }
 
 // spec/app/billCues.md, "Grace says the next step when the person's tap opens a new page"; spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"
+// spec/app/conversation.md, "A website step she tapped starts one turn when it ends, unless she has moved on"
 effect function followBillPages(
-  link: CloudLink | "browser" | undefined,
   walkthrough: Option.Option<Walkthrough.Shape>,
+  controls: Option.Option<ReplyControls.Shape>,
   workspace: Workspaces.Shape,
-  onMoved: () => boolean!!,
+  noteStep: (step: EndedStep) => void!!,
+  onMoved: (context: string) => boolean!!,
 ) {
-  if (link === undefined || !Option.isSome(walkthrough)) return
+  if (!Option.isSome(walkthrough)) return
   const guide = walkthrough.value
   const seen = try Ref.make("")
-  const waiting = try Ref.make<{ readonly load: string; readonly generation: number } | undefined>(undefined)
-  try fork.scoped Stream.runForEach(workspace.changes, effect (w) => {
+  const waiting = try Ref.make<{ readonly load: string; readonly generation: number; readonly step?: EndedStep } | undefined>(undefined)
+  effect function answerStep({ applied, ringed, tap }: EndedStep) {
+    const { assistant } = try workspace.get()
+    const c = assistant.conversation
+    const graceQuiet = (c.turn === "Ready" && !c.voice) || c.turn === "Listening"
+    const moment = { ringed, chatOpen: assistant.presentation !== "Closed", graceQuiet, movedOn: movedOnSince(c, tap) }
+    if (!graceQuiet && tappedStepStartsTurn({ ...moment, graceQuiet: true })) return
+    try Ref.set(waiting, undefined)
+    if (tappedStepStartsTurn(moment)) try onMoved(applied.outcome === "Applied" ? stepDone : stepNotDone)
+  }
+  effect function follow(w: Workspace, ended?: EndedStep) {
     const tab = activeTab(w.browser)
     const load = w.device.surface === "Browser" && tab.load === "Loaded" ? `${tab.id}:${tab.loadVersion}` : ""
     const c = w.assistant.conversation
@@ -792,9 +872,11 @@ effect function followBillPages(
       ? w.assistant.activity !== "NoTask"
       : w.assistant.activity !== "NoTask" && w.assistant.activity !== "Paused" && w.execution.phase !== "Paused" && (try guide.walkthroughTask())
     if (load !== "" && load !== (try Ref.getAndSet(seen, load)) && active)
-      try Ref.set(waiting, { load, generation: c.generation })
+      try Ref.update(waiting, (kept) => ({ ...kept, load, generation: c.generation }))
+    if (ended !== undefined) try Ref.set(waiting, { load, generation: c.generation, step: ended })
     const pending = try Ref.get(waiting)
     if (pending === undefined) return
+    if (pending.step !== undefined) return try answerStep(pending.step)
     const chatOpen = w.assistant.presentation !== "Closed"
     const graceQuiet = (c.turn === "Ready" && !c.voice) || c.turn === "Listening"
     const sheSpokeSince = c.generation !== pending.generation
@@ -805,8 +887,14 @@ effect function followBillPages(
       : try Effect.orDie(Effect.try(() => universalPageStartsTurn({ guideActive: true, newPage, chatOpen, graceQuiet, sheSpokeSince })))
     if (!shouldStart) return
     try Ref.set(waiting, undefined)
-    try onMoved()
+    try onMoved(pageMoved)
+  }
+  const changes = Stream.map(workspace.changes, (w) => ({ w, step: undefined }))
+  const steps = Option.isNone(controls) ? Stream.empty : Stream.mapEffect(controls.value.ended, effect (step) => {
+    try noteStep(step)
+    return { w: try workspace.get(), step: followedSteps.has(step.applied.action.kind) ? step : undefined }
   })
+  try fork.scoped Stream.runForEach(Stream.merge(changes, steps), ({ w, step }) => follow(w, step))
 }
 
 effect function unappliedAfterReplyCue(
@@ -814,12 +902,12 @@ effect function unappliedAfterReplyCue(
   text: string,
   resolvedActions: readonly GraceAction[],
   applied: Last["notDone"],
+  answered?: Workspace,
 ): Last["notDone"]!! {
   const pointed = resolvedActions.find((action) => action.kind === "guide")
   const personal = applied.find((entry) => entry.outcome === "NeedsPerson")?.action
-  const handoff = personal?.kind === "walkthroughStep"
-    ? { kind: "guide" as const, emphasis: "instruction" as const, target: personal.target, title: personal.operation === "fill" ? "Tap here, then type" : "Tap here" } : undefined
-  const cue = Option.isSome(cues) ? try cues.value.afterReply(text, pointed ?? handoff) : undefined
+  const handoff = personal?.kind === "walkthroughStep" ? handoffGuide(personal.operation, personal.target) : undefined
+  const cue = Option.isSome(cues) ? try cues.value.afterReply(text, pointed ?? handoff, answered) : undefined
   const pointedTarget = pointed?.target.trim().replace(/^\[(.+)\]$/u, "$1").toLowerCase()
   const ringed = pointed !== undefined && (
     (cue?.tag === "ShowCue" && targetNames[cue.target] === pointedTarget) ||
@@ -872,13 +960,18 @@ function withTurnContext(
 effect function privately(workspace: Workspaces.Shape, input: PersonTurn | SpokenTurn | typeof askedForHelp | typeof pageLoaded): ({ words: string; privateTurn: PrivateTurn } | undefined)!! {
   switch (input.tag) {
     case "SendDraft": return { words: (try workspace.get()).assistant.conversation.draft, privateTurn: { tag: "WithheldDraft", revision: input.revision } }
-    case "Hear": return { words: input.text, privateTurn: { tag: "WithheldSpeech", token: input.token } }
+    case "Hear": {
+      const { conversation } = (try workspace.get()).assistant
+      return { words: joinsRequest(conversation) ? `${requestWords(conversation)} ${input.text}` : input.text, privateTurn: { tag: "WithheldSpeech", token: input.token } }
+    }
     default: return undefined
   }
 }
 
 effect function makeStreamingState(workspace: Workspaces.Shape) {
   const streaming = try SubscriptionRef.make<StreamingReply>(undefined)
+  const settling = try Semaphore.make(1)
+  const settlingReply = <A, E, R>(work: Effect.Effect<A, E, R>) => settling.withPermit(work)
   effect function setStreaming(next: StreamingReply) {
     if (next === undefined) {
       try SubscriptionRef.set(streaming, undefined)
@@ -909,7 +1002,54 @@ effect function makeStreamingState(workspace: Workspaces.Shape) {
       else try SubscriptionRef.set(streaming, undefined)
     }
   })
-  return { streaming, setStreaming, clearStreaming }
+  return { streaming, setStreaming, clearStreaming, settlingReply }
+}
+
+export function answersNow({ assistant: { conversation: c } }: Workspace, held: number) {
+  return mayBeginReply(c, c.generation, held === c.generation, 0) ? c.generation : -1
+}
+
+// spec/app/conversation.md, "Words she adds before Grace replies join the same request"
+effect function makeRequestGate(workspace: Workspaces.Shape, asked: Ref.Ref<AskedTurn | undefined>) {
+  const scope = try Scope.Scope
+  const adding = try SubscriptionRef.make(-1)
+  let begun = -1
+  let held = -1
+  effect function sinceFirst() {
+    const now = try Clock.currentTimeMillis
+    return now - ((try Ref.get(asked))?.since ?? now)
+  }
+  effect function beginReply(token: number) {
+    const { conversation: c } = (try workspace.get()).assistant
+    const since = try sinceFirst()
+    return try sync(() => {
+      if (!mayBeginReply(c, token, held === token, since)) return false
+      begun = token
+      return true
+    })
+  }
+  const stillJoins = ({ assistant: { conversation: c } }: Workspace, since: number) => joinsNow(c, begun === c.generation, since)
+  effect function release(token: number) {
+    if (held !== token) return
+    held = -1
+    try SubscriptionRef.set(adding, -1)
+  }
+  effect function addToRequest(token: number) {
+    const state = try workspace.get()
+    const since = try sinceFirst()
+    const holding = held === token
+    const holds = try sync(() => {
+      if (state.assistant.conversation.generation !== token || !stillJoins(state, since)) return false
+      held = token
+      return true
+    })
+    if (holds && !holding) {
+      try SubscriptionRef.set(adding, token)
+      try fork.in(scope) Effect.andThen(Effect.sleep(joinLimitMs - since), release(token))
+    }
+    return holds
+  }
+  return { adding, beginReply, addToRequest, addingEnded: () => release(held), sinceFirst, stillJoins }
 }
 
 effect function makeContextNotes(
@@ -921,20 +1061,25 @@ effect function makeContextNotes(
   look: (reconcile?: boolean) => Scene!!,
 ) {
   const last = try Ref.make<Last>({ notDone: [], unread: [] })
-  const told = try Ref.make<{ readonly next: number; readonly items: readonly { readonly seq: number; readonly text: string }[] }>({ next: 0, items: [] })
-  effect function tell(words: string) {
-    if (words !== "") try Ref.update(told, ({ next, items }) => {
+  const told = try Ref.make<{ readonly next: number; readonly items: readonly { readonly seq: number; readonly text: string; readonly step?: Applied }[] }>({ next: 0, items: [] })
+  effect function tell(words: string, step?: Applied) {
+    if (words !== "" || step !== undefined) try Ref.update(told, ({ next, items }) => {
       const seq = next + 1
-      return { next: seq, items: [...items, { seq, text: words }].slice(-newsLimit) }
+      return { next: seq, items: [...items, { seq, text: words, step }].slice(-newsLimit) }
     })
   }
   if (link !== "browser") try watchNews(scope, registry, shelf, news, look, tell)
   return {
     last,
     told,
+    noteStep: ({ applied }: EndedStep) => applied.outcome === "Applied" ? Effect.void : tell("", applied),
     contextNotes: effect () => {
       const snapshot = try Ref.get(told)
-      return { last: try Ref.get(last), news: snapshot.items.map((item) => item.text), seen: snapshot.next }
+      const kept = try Ref.get(last)
+      return {
+        last: { ...kept, notDone: [...kept.notDone, ...snapshot.items.flatMap(({ step }) => step === undefined ? [] : [step])] },
+        news: snapshot.items.flatMap(({ text }) => text === "" ? [] : [text]), seen: snapshot.next,
+      }
     },
     acknowledgeContext: effect (seen: number, nextLast: Last) => {
       try Ref.update(told, ({ next, items }) => ({ next, items: items.filter((item) => item.seq > seen) }))
@@ -1066,7 +1211,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
   const managed = try ManagedReads
   const accepting = try Semaphore.make(1)
   const helping = try Ref.make(false)
-  const asked = try Ref.make<{ generation: number; source: TurnSource } | undefined>(undefined)
+  const asked = try Ref.make<AskedTurn | undefined>(undefined)
   const look = try looker()
   const registry = try Accounts
   const shelf = try Instances
@@ -1078,9 +1223,11 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
   const walkthrough = try Effect.serviceOption(Walkthrough)
   const cues = try Effect.serviceOption(PageCues)
   const localPii = try Effect.serviceOption(LocalPii)
-  const openingOffers = try makeOpeningOffers(workspace, agent, setup)
-  const { streaming, setStreaming, clearStreaming } = try makeStreamingState(workspace)
-  const { last, told, contextNotes, acknowledgeContext } = try makeContextNotes(link, scope, registry, shelf, news, look)
+  const openingOffers = try makeOpeningOffers(workspace, agent, setup, look)
+  const { streaming, setStreaming, clearStreaming, settlingReply } = try makeStreamingState(workspace)
+  const { adding, beginReply, addToRequest, addingEnded, sinceFirst, stillJoins } = try makeRequestGate(workspace, asked)
+  const agentStarting = try SubscriptionRef.make(false)
+  const { last, told, noteStep, contextNotes, acknowledgeContext } = try makeContextNotes(link, scope, registry, shelf, news, look)
 
   effect function turnSource(generation: number): TurnSource!! {
     const turn = try accepting.withPermit(Ref.get(asked))
@@ -1111,14 +1258,14 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     const authority = guidedAuthority(try setup.get(), webView.window.location.hash)
     const source = try turnSource(token)
     const lastWords = w.assistant.conversation.origin === "HerRequest" ? w.assistant.conversation.messages.findLast((said) => !toldByTablet(said.text)) : undefined
-    if (try openingOffers.answer(lastWords?.author === "HumanMessage" ? lastWords.text : undefined, token, source.origin, authority)) return
-    const snapshot = try Ref.get(told)
-    const news = snapshot.items.map((item) => item.text)
+    const herWords = lastWords?.author === "HumanMessage" ? requestWords(w.assistant.conversation) : undefined
+    if (try settlingReply(openingOffers.answer(herWords, token, source.origin, authority))) return
+    const notes = try contextNotes()
     const help = source.origin === "AskedForHelp" || source.origin === "FromPage" ? "\n" + source.context : ""
-    const rendered = render(scene, try Clock.currentTimeMillis, try Ref.get(last), news, try managed.guidedSelection()).text
+    const rendered = render(scene, try Clock.currentTimeMillis, notes.last, notes.news, try managed.guidedSelection()).text
     const { origin } = w.assistant.conversation
     const started = origin === "HerRequest" ? [] : [{ role: "user", content: origin === "AskedForHelp" ? helpAsked : hostStarted }]
-    const words = lastWords?.author === "HumanMessage" ? lastWords.text : ""
+    const words = herWords ?? ""
     const messagesToSend = withTurnContext([...outgoing, ...started], rendered, help)
     if (privateSurfaceActive(try workspace.get())) return
     if ("accountId" in access && webAccountId((try setup.get()).graceAccount) !== access.accountId) return
@@ -1138,6 +1285,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     const result = try Effect.ensuring(
       effect {
         return Effect.timeout(ask(access, [staticSystem, ...wireMessages], cacheKey, effect (raw) => {
+          if (!(try beginReply(token))) return
           const restoredRaw = piiSession === undefined ? raw : piiSession.restore(raw)
           const extracted = try Effect.orDie(Effect.try(() => extractStreamingReplyText(restoredRaw)))
           if (extracted === undefined) return
@@ -1153,11 +1301,12 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     }
     const said = result?.text === undefined ? undefined : (piiSession === undefined ? result.text : piiSession.restore(result.text))
     const reply = try decoded(said)
+    if (!(try beginReply(token))) return
     if (said === undefined || reply === undefined || result === undefined) return try fail(token, w.assistant.workVersion)
     try clearStreaming(token)
     if (try health.replacesReply(token, reply)) return
     const unread = try Effect.orDie(Effect.try(() => unreadable(said)))
-    try Effect.uninterruptible(respond(token, w.assistant.workVersion, origin === "AskedForHelp" ? undefined : words, reply, unread, snapshot.next, authority, result.telemetry))
+    try settlingReply(Effect.uninterruptible(respond(token, w.assistant.workVersion, origin === "AskedForHelp" ? undefined : words, reply, unread, notes.seen, authority, result.telemetry)))
   }
 
   effect function respond(token: number, workVersion: number, words: string | undefined, reply: typeof Reply.Type, unread: readonly string[], seen: number, authority: GuidedAuthority, telemetry: ReplyTelemetry) {
@@ -1168,10 +1317,10 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
         before.assistant.conversation.turn !== "Thinking") return
     const requested = { ...try request(token, workVersion), authority }
     const resolvedActions = resolveWorkspaceOpeningActions(actions, before)
-    const opening = resolvedActions.filter(opensWebsite)
-    if (opening.length > 0 && fromPerson(requested.origin)) {
-      try logInfo("Grace's reply", { ...telemetry, actions: ["beginTask with site"], herWords: words !== undefined, from: requested.origin })
-      try openingOffers.offer(opening[0], token, requested.origin, authority, audible(before.preferences.session))
+    const opening = websiteToOffer(resolvedActions, before)
+    if (opening !== undefined && fromPerson(requested.origin)) {
+      try logInfo("Grace's reply", { ...telemetry, actions: [opening.kind === "navigate" ? "navigate" : "beginTask with site"], herWords: words !== undefined, from: requested.origin })
+      try openingOffers.offer(opening, token, requested.origin, authority, audible(before.preferences.session))
       try Ref.update(told, ({ next, items }) => ({ next, items: items.filter((item) => item.seq > seen) }))
       return try Ref.set(last, { notDone: [], unread })
     }
@@ -1204,13 +1353,16 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     try Ref.set(last, { notDone, unread })
   }
 
-  function take(input: PersonTurn | SpokenTurn | typeof askedForHelp | typeof pageLoaded, source: TurnSource, by: "Person" | "Host" = "Person") {
+  function take(input: PersonTurn | SpokenTurn | typeof askedForHelp | typeof pageLoaded, source: TurnSource, by: "Person" | "Host" = "Person", current?: (state: Workspace) => boolean) {
     return accepting.withPermit(Effect.uninterruptible(effect {
+      const before = try workspace.get()
+      if (current !== undefined && !current(before)) return false
+      const passed = input.tag === "Hear" && joinsRequest(before.assistant.conversation) ? try sinceFirst() : 0
       const spoken = try privately(workspace, input)
       if (spoken !== undefined && (try carriesSecret(spoken.words))) return try health.submitsPrivately(spoken.privateTurn, spoken.words, by)
-      const taken = workspace.send({ type: "interact", input }, sentBy(by)) catch () => undefined
+      const taken = workspace.send({ type: "interact", input }, sentBy(by), current) catch () => undefined
       if (taken === undefined) return false
-      try Ref.set(asked, { generation: taken.state.assistant.conversation.generation, source })
+      try Ref.set(asked, { generation: taken.state.assistant.conversation.generation, source, since: (try Clock.currentTimeMillis) - passed })
       return true
     }))
   }
@@ -1218,19 +1370,36 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
   try followChatAccess(link, setup, workspace, answer, effect {
     try Ref.set(asked, undefined)
     try Ref.set(last, { notDone: [], unread: [] })
-  })
+  }, adding)
 
   // spec/app/conversation.md, "A turn may start without her words, marked with where it came from"
   try followOpenedWebsites(walkthrough, workspace, (context) => take(pageLoaded, { origin: "FromPage", context }, "Host"))
 
   // spec/app/billCues.md, "Grace says the next step when the person's tap opens a new page"
-  try followBillPages(link, walkthrough, workspace, () => take(pageLoaded, { origin: "FromPage", context: pageMoved }, "Host"))
+  try followBillPages(walkthrough, try Effect.serviceOption(ReplyControls), workspace, noteStep, (context) => take(pageLoaded, { origin: "FromPage", context }, "Host"))
 
   return {
     streaming,
     setStreaming,
+    beginReply,
+    adding,
+    addToRequest,
+    addingEnded,
+    settlingReply,
+    agentStarting,
     contextNotes,
     acknowledgeContext,
+    // spec/app/billCues.md, "A cue rings one target on the page now, as a ring, a labelled ring, a green check or Grace's working ring"
+    pointAfterReply: effect (answered, text, guides, restore) => {
+      const pointing = try Effect.orDie(Effect.try(() => guides.map((guide) => ({
+        action: { ...guide, target: restore(guide.target), title: restore(guide.title), ...(guide.detail === undefined ? {} : { detail: restore(guide.detail) }) },
+        outcome: "OwnerRefused" as const,
+      }))))
+      try fork.in(scope) effect {
+        const notDone = try unappliedAfterReplyCue(cues, text, pointing.map(({ action }) => action), pointing, answered)
+        if (notDone.length > 0 && stillAnswers(answered)(try workspace.get())) try Ref.update(last, (kept) => ({ ...kept, notDone: [...kept.notDone, ...notDone] }))
+      }
+    },
     turnSource,
     startReadReview: recovery.begin,
     resumeReadPlan: () => resumeReadPlanFor(workspace, recovery, website, setup, native),
@@ -1252,8 +1421,15 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
       if (taken && fillBy !== undefined && Option.isSome(walkthrough)) try walkthrough.value.decidePrepFill(fillBy)
       return taken
     },
-    hear: (input) => take(input, { origin: "Spoken" }, "Host"),
-    help: (need) => openForHelp(workspace, helping, need, registry.get(), (context) => take(askedForHelp, { origin: "AskedForHelp", context })),
+    hear: effect (input, after) => {
+      const since = try sinceFirst()
+      return try take(input, { origin: "Spoken" }, "Host", (state) => {
+        const { turn, messages } = state.assistant.conversation
+        return (after === undefined || messages.length === after) && (turn !== "Thinking" || stillJoins(state, since))
+      })
+    },
+    help: (need, saving) => openForHelp(workspace, helping, need, registry, setup, saving === true,
+      (context, current) => take(askedForHelp, { origin: "AskedForHelp", context }, "Person", current)),
     greet: (token) => greet(workspace, helping, token),
     resume: (cut) => resumeReply(workspace, cut)
   }

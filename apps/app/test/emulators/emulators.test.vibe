@@ -1,15 +1,18 @@
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"
+import { decodeServerFrame } from "@elizaos/cloud"
 import { assert, it } from "@effect/vitest"
 import { ExperimentalNodeLocks } from "vibelang-runtime/experimental/platform-node"
 import { inject } from "vitest"
 import { createEmulatorControlClient, NAMESPACE_HEADER } from "vibestack/emulate"
 import policy from "../../agent/policy.json" with { type: "json" }
-import { Connector, connector, SignInPage } from "../../src/connector.vibe"
-import { client, ownerName, visiting } from "../cloud.vibe"
+import { connector } from "../../src/cloudConnector.vibe"
+import { Connector, SignInPage } from "../../src/connector.vibe"
+import { client, ownerName, setListening, signIn, visiting } from "../cloud.vibe"
 
 const cloud = inject("cloud")
 
 schema CloudState { accounts: number; googleRequests: string[]; speechSessions: number; turns: number }
+schema SpeechLease { token: string; wsUrl: string }
 schema SignedInCredential { credentialId: string; secret: string; code: string }
 
 effect function controlClient(origin: string, namespace?: string) {
@@ -80,3 +83,62 @@ it.live('Talk or type without losing the conversation: Grace Cloud control plane
     }))
   }
 })
+
+effect function relaySocket(key: string) {
+  const { token, wsUrl } = try Schema.decodeUnknownEffect(SpeechLease)(try (try sendPost(`${cloud}/api/v1/voice/speech/session`, { authorization: `Bearer ${key}` }, { consent: true })).json)
+  const messages = try Queue.unbounded<unknown>()
+  const socket = try acquireRelease(Effect.try(() => {
+    const opening = new WebSocket(wsUrl)
+    opening.binaryType = "arraybuffer"
+    opening.addEventListener("open", () => { opening.send(JSON.stringify({ t: "hello", token })) })
+    opening.addEventListener("message", ({ data }) => { Queue.offerUnsafe(messages, data) })
+    return opening
+  }), (opened) => sync(() => { opened.close() }))
+  return {
+    speak: (...levels: number[]) => { for (const level of levels) socket.send(new Uint8Array(2048).fill(level)) },
+    sendBytes: (bytes: number) => { socket.send(new Uint8Array(bytes)) },
+    command: (command: object) => { socket.send(JSON.stringify(command)) },
+    next: effect () => {
+      const data = try timeout(Queue.take(messages), "10 seconds")
+      const frame = typeof data === "string" ? decodeServerFrame(data) : data instanceof ArrayBuffer ? decodeServerFrame(new Uint8Array(data)) : undefined
+      if (frame === undefined) return `refused: ${String(data)}`
+      return frame.kind === "stt" ? frame.event : frame.kind === "error" ? frame.code : frame.kind
+    }
+  }
+}
+
+it.live('Talk or type without losing the conversation: the speech relay waits out a pause as long as it is told to and hears nothing before connected (spec/app/conversation.md, "Story: Talk or type without losing the conversation")', () => scoped(effect {
+  provide client {
+    const { secret } = try signIn(cloud)
+    const heard: string[][] = []
+    for (const silentFramesToEnd of [1, 3]) {
+      try setListening(cloud, secret, { connectedAfterMs: 0, silentFramesToEnd })
+      const relay = try relaySocket(secret)
+      const messages = [try relay.next(), try relay.next()]
+      relay.speak(7, 0, 0, 7, 0, 0, 0)
+      relay.sendBytes(3)
+      while (messages.at(-1) !== "RelayProtocol") messages.push(try relay.next())
+      heard.push(messages)
+    }
+    try setListening(cloud, secret, { connectedAfterMs: 300, silentFramesToEnd: 1 })
+    const late = try relaySocket(secret)
+    const lateMessages = [try late.next()]
+    late.speak(7, 0)
+    lateMessages.push(try late.next())
+    late.speak(7)
+    lateMessages.push(try late.next())
+    late.command({ t: "prepare", id: "7" })
+    late.command({ t: "tts", id: "7", text: "Calling now.", flush: true })
+    late.command({ t: "finish", id: "7" })
+    const spoken: string[] = []
+    while (spoken.length < 4) spoken.push(try late.next())
+    try Effect.try(() => assert.deepStrictEqual({ heard, lateMessages, spoken }, {
+      heard: [
+        ["ready", "SttConnected", "StartOfTurn", "EndOfTurn", "StartOfTurn", "EndOfTurn", "RelayProtocol"],
+        ["ready", "SttConnected", "StartOfTurn", "EndOfTurn", "RelayProtocol"],
+      ],
+      lateMessages: ["ready", "SttConnected", "StartOfTurn"],
+      spoken: ["prepared", "audio", "flushed", "complete"],
+    }))
+  }
+}))

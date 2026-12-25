@@ -1,8 +1,18 @@
 (() => {
   "use strict";
 
-  const VIDEO_CALLING_ENABLED = new URLSearchParams(location.search).get("calling") === "1";
+  const PARAMS = new URLSearchParams(location.search);
+  const VIDEO_CALLING_ENABLED = PARAMS.get("calling") === "1";
+  const REMOTE_CONTROL_REQUESTED = PARAMS.get("remoteControl") === "1";
+  const REMOTE_CONTROL_ENABLED = VIDEO_CALLING_ENABLED && REMOTE_CONTROL_REQUESTED;
   const COMPANION_ROLES = ["Admin", "Nurse / Caregiver", "Family"];
+  const NAME_CHOICES = ["Margaret", "Grandma", "Mom", "Other"];
+  const PLANS = [
+    { id: "Independent", label: "On her own", meaning: (name) => `${name} says yes to everything herself, except spending over your limits.` },
+    { id: "Together", label: "With her OK", meaning: (name) => `You can help when ${name} says yes.` },
+    { id: "Managed", label: "Without waiting", meaning: (name) => `You can help on ${name}’s screen 6 seconds after you ask, unless she taps Not now.` },
+  ];
+  const ME = "Susan";
 
   const ICONS = {
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
@@ -37,6 +47,8 @@
     heart: '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
     users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
     eye: '<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+    radio: '<path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.2 19.1 19.1"/>',
+    film: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18M3 7.5h4M3 12h18M3 16.5h4M17 3v18M17 7.5h4M17 16.5h4"/>',
     pointer: '<path d="m4 4 7.07 17 2.51-7.39L21 11.07z"/>',
   };
 
@@ -54,12 +66,33 @@
       .replace(/"/g, "&quot;");
   }
 
-  const PHOTO_CHOICES = [
-    { id: "garden", label: "Garden roses", sub: "Photo · Today", icon: "sun" },
-    { id: "leo", label: "Leo at soccer", sub: "14s clip · Yesterday", icon: "heart" },
-    { id: "dinner", label: "Sunday roast", sub: "Photo · Nov 29", icon: "utensils" },
-    { id: "card", label: "Dr. Patel card", sub: "Photo · Nov 24", icon: "file" },
+  const SEND_KINDS = [
+    { id: "photos", label: "Photos", icon: "camera" },
+    { id: "videos", label: "Videos", icon: "video" },
+    { id: "radio", label: "Radio stations", icon: "radio" },
+    { id: "shows", label: "Shows", icon: "film" },
   ];
+
+  const SEND_CHOICES = {
+    photos: [
+      { id: "garden", kind: "photos", label: "Garden roses", sub: "Photo · Today", icon: "sun" },
+      { id: "dinner", kind: "photos", label: "Sunday roast", sub: "Photo · Nov 29", icon: "utensils" },
+      { id: "recital-pic", kind: "photos", label: "Lily’s recital", sub: "Photo · Yesterday", icon: "heart" },
+      { id: "card", kind: "photos", label: "Dr. Patel card", sub: "Photo · Nov 24", icon: "file" },
+    ],
+    videos: [
+      { id: "leo-soccer", kind: "videos", label: "Leo at soccer", sub: "14s clip · Yesterday", icon: "video" },
+      { id: "lily-piano", kind: "videos", label: "Lily’s piano piece", sub: "38s clip · Today", icon: "video" },
+    ],
+    radio: [
+      { id: "oldies", kind: "radio", label: "Oldies 101", sub: "Radio station · Classics", icon: "radio" },
+      { id: "classical", kind: "radio", label: "Classical 89.5", sub: "Radio station · Calm", icon: "radio" },
+    ],
+    shows: [
+      { id: "baking", kind: "shows", label: "Great British Baking", sub: "Show · Episode 4", icon: "film" },
+      { id: "nature", kind: "shows", label: "Gardeners’ World", sub: "Show · Spring special", icon: "film" },
+    ],
+  };
 
   const ROUTE_CHIPS = [
     { hash: "home", label: "#home" },
@@ -67,7 +100,8 @@
     { hash: "people", label: "#people" },
     { hash: "approvals", label: "#approvals" },
     { hash: "reminders", label: "#reminders" },
-    ...(VIDEO_CALLING_ENABLED ? [{ hash: "mirror", label: "#mirror" }] : []),
+    { hash: "pairing", label: "#pairing" },
+    ...(REMOTE_CONTROL_ENABLED ? [{ hash: "mirror", label: "#mirror" }] : []),
     { hash: "vault", label: "#vault", adminOnly: true },
     { hash: "dark", label: "#dark" },
   ];
@@ -81,7 +115,10 @@
       servicesSub: "approvals",
       vaultSub: "circle",
       seniorName: "Margaret",
-      careMode: "SharedCare",
+      callsHer: "Margaret",
+      callsHerCustom: "",
+      careMode: "Together",
+      pairing: { active: false, step: "InviteOpened", photoSaved: false, notificationsOn: true, paired: true },
       quietHours: false,
       tabletSettings: {
         textSize: "Normal",
@@ -89,10 +126,9 @@
         homeAddress: "48 Elm Street, Springfield",
       },
       tablet: {
-        wifi: "WifiConnected",
-        batteryPct: 84,
-        lastSeen: "9:41 AM",
-        stuckTask: "Riverside Water bill payment review",
+        offline: false,
+        talkedAgo: "20 minutes ago",
+        stuckTask: "Chase bill payment review",
       },
       rhythm: [
         { id: "r1", kind: "sun", title: "Woke up", time: "7:45 AM", tone: "ok" },
@@ -100,21 +136,20 @@
         { id: "r3", kind: "utensils", title: "Breakfast logged", time: "9:00 AM", tone: "info" },
         { id: "r4", kind: "heart", title: "Morning check-in · Feeling good", time: "9:15 AM", tone: "lavender" },
       ],
-      sentToMom: [
-        { id: "s1", label: "Leo's piano recital", caption: "Thought you'd love this!", time: "Yesterday" },
+      sentToHer: [
+        { id: "s1", kind: "photos", label: "Lily’s piano recital", caption: "Thought you’d love this!", time: "Yesterday" },
       ],
       calSearch: "",
-      calSyncConnected: true,
       events: [
         {
           id: "ev1",
           title: "Cardiology checkup with Dr. Patel",
           day: "Today",
           time: "2:00 PM – 3:00 PM",
-          location: "Riverside Clinic, 2nd floor",
-          transport: "Uber Health (WAV)",
+          location: "Main St Clinic, 2nd floor",
+          transport: "Book a ride",
           kind: "Appointment",
-          by: "Anna",
+          by: "Susan",
           receipt: "Grace told Margaret",
           vetoed: false,
           deleted: false,
@@ -122,13 +157,13 @@
         },
         {
           id: "ev2",
-          title: "Dinner with Tom & Leo",
+          title: "Dinner with David & Lily",
           day: "Tomorrow",
           time: "5:30 PM – 7:30 PM",
           location: "Home",
-          transport: "Tom drives",
+          transport: "David drives",
           kind: "Visit",
-          by: "Tom",
+          by: "David",
           receipt: "Will tell Margaret",
           vetoed: false,
           deleted: false,
@@ -140,9 +175,9 @@
           day: "Thu, Dec 4",
           time: "11:00 AM – 12:00 PM",
           location: "Springfield Library",
-          transport: "Anna drives",
+          transport: "Susan drives",
           kind: "Appointment",
-          by: "Anna",
+          by: "Susan",
           receipt: "Grace told Margaret",
           vetoed: false,
           deleted: false,
@@ -156,16 +191,15 @@
           label: "Bill Pay",
           tone: "info",
           icon: "receipt",
-          title: "Riverside Water — November Bill",
-          vendor: "Riverside Municipal Water",
-          amount: "$184.50",
-          anomaly: "56% above average",
+          title: "Chase — November Statement",
+          vendor: "Chase Card Services",
+          amount: "$84.20",
+          anomaly: "",
           requireInspection: true,
           inspected: false,
           privacyNote: "Account number stays masked; Margaret makes the final payment tap.",
           items: [
-            { label: "Base water & sewer service", amount: "$118.20" },
-            { label: "Tier-2 irrigation usage adjustment", amount: "$66.30" },
+            { label: "Statement balance", amount: "$84.20" },
           ],
           status: "pending",
         },
@@ -176,7 +210,7 @@
           tone: "ok",
           icon: "bag",
           title: "Weekly Pantry Staples",
-          vendor: "Whole Foods Delivery",
+          vendor: "Hillside Market",
           amount: "$64.20",
           anomaly: "",
           requireInspection: false,
@@ -194,8 +228,8 @@
           label: "Ride",
           tone: "lavender",
           icon: "car",
-          title: "WAV Ride to Riverside Clinic",
-          vendor: "Uber Health (WAV)",
+          title: "Ride to Main St Clinic",
+          vendor: "Uber",
           amount: "$24.00",
           anomaly: "",
           requireInspection: false,
@@ -214,14 +248,14 @@
           tone: "warn",
           icon: "wrench",
           title: "Kitchen Sink Trap Repair",
-          vendor: "Oakwood Plumbing (Vetted)",
-          amount: "$145.00",
-          anomaly: "Over $50 cap",
+          vendor: "Grace’s vetted plumber",
+          amount: "$165.00",
+          anomaly: "Over $150 cap",
           requireInspection: true,
           inspected: false,
           privacyNote: "Home address stays hidden from vendor until you co-sign.",
           items: [
-            { label: "P-trap seal replacement & labor", amount: "$125.00" },
+            { label: "P-trap seal replacement & labor", amount: "$145.00" },
             { label: "Parts & warranty check", amount: "$20.00" },
           ],
           status: "pending",
@@ -236,28 +270,27 @@
         biometricVerified: true,
         active: false,
         mode: "CoPilotPointer",
+        rcAction: "tap",
+        zoom: "fit",
+        typeDraft: "",
+        lastCommand: "Ready",
         flagSecure: false,
         pointerX: 62,
         pointerY: 48,
-        surface: "Riverside Water — Pay Bill",
+        surface: "Chase — Pay Bill",
       },
       call: {
         phase: "Idle",
         foldedScreenHelp: false,
         rttDraft: "",
         captions: [
-          { who: "Margaret", text: "Hi Anna, I see the water bill on my screen." },
+          { who: "Margaret", text: "Hi Susan, I see the Chase bill on my screen." },
         ],
       },
       vaultUnlocked: true,
       vaultMode: "SeniorAutofillOnly",
       kekEpoch: 4,
       executorRecovery: "Idle",
-      passwords: [
-        { id: "pw1", title: "Riverside Water", subtitle: "margaret.h · riversidewater.example", autofillOnly: true, needsRotation: false },
-        { id: "pw2", title: "Medicare Portal", subtitle: "mhollis41 · medicare.gov", autofillOnly: true, needsRotation: false },
-        { id: "pw3", title: "Main St Pharmacy", subtitle: "margaret.h@mail.com · mainstrx.example", autofillOnly: true, needsRotation: true },
-      ],
       documents: [
         {
           id: "d1",
@@ -275,29 +308,39 @@
         },
       ],
       circle: [
-        { id: "c1", name: "Margaret", role: "SeniorOwner", relation: "Mom", status: "Active", avatar: "a1", canSeeScreen: false, canControlScreen: false },
-        { id: "c2", name: "Anna", role: "Admin", relation: "Daughter", status: "Active", avatar: "a2", canSeeScreen: false, canControlScreen: false },
-        { id: "c3", name: "Tom", role: "Family", relation: "Son", status: "Active", avatar: "a3", canSeeScreen: false, canControlScreen: false },
-        { id: "c4", name: "Rosa", role: "Nurse / Caregiver", relation: "Weekday aide", status: "Active", avatar: "a5", canSeeScreen: false, canControlScreen: false },
+        { id: "c1", name: "Margaret", role: "SeniorOwner", relation: "Senior owner", status: "Active", avatar: "a1", canSeeScreen: false, canControlScreen: false },
+        { id: "c2", name: "Susan", role: "Admin", relation: "Daughter", status: "Active", avatar: "a2", canSeeScreen: false, canControlScreen: false },
+        { id: "c3", name: "David", role: "Family", relation: "Son", status: "Active", avatar: "a3", canSeeScreen: false, canControlScreen: false },
+        { id: "c4", name: "Lily", role: "Family", relation: "Granddaughter", status: "Active", avatar: "a4", canSeeScreen: false, canControlScreen: false },
+        { id: "c5", name: "Rosa", role: "Nurse / Caregiver", relation: "Weekday aide", status: "Active", avatar: "a5", canSeeScreen: false, canControlScreen: false },
       ],
       pushPreview: {
         lockText: "Grace · Open app for update",
         rawPayload: '{"tier":"LogisticsUpdate","badge":1,"phi":null}',
       },
       audit: [
-        { seq: 104, category: "RemoteControl", actor: "Anna", summary: "Biometric session ready (Face ID <= 120s)", hash: "9f4b2c...e1a8", time: "9:40 AM" },
+        { seq: 104, category: "RemoteControl", actor: "Susan", summary: "Biometric session ready (Face ID <= 120s)", hash: "9f4b2c...e1a8", time: "9:40 AM" },
         { seq: 103, category: "Vault", actor: "DeviceHost", summary: "Quarantined scanned note containing PIN before RAG index", hash: "7d3e1a...9c04", time: "9:22 AM" },
         { seq: 102, category: "Phi", actor: "Margaret", summary: "Morning check-in logged (Feeling good · non-SaMD)", hash: "5a81f0...4b22", time: "9:15 AM" },
-        { seq: 101, category: "Auth", actor: "Anna", summary: "Calendar synced (Margaret shared calendar only)", hash: "3c19b4...8810", time: "8:55 AM" },
+        { seq: 101, category: "Auth", actor: "Susan", summary: "Shared calendar opened", hash: "3c19b4...8810", time: "8:55 AM" },
       ],
       sheet: null,
-      sendDraft: { pick: "garden", caption: "", sent: false },
+      sendDraft: { kind: "photos", pick: "garden", caption: "", sent: false },
       toast: null,
     };
   }
 
   let S = createInitialState();
   let toastTimer = null;
+
+  function her() {
+    if (S.callsHer === "Other") return (S.callsHerCustom || "").trim() || S.seniorName;
+    return (S.callsHer || "").trim() || S.seniorName;
+  }
+
+  function herPossessive() {
+    return `${her()}’s`;
+  }
 
   function appendAudit(actor, category, summary) {
     const seq = S.audit.length ? S.audit[0].seq + 1 : 101;
@@ -347,25 +390,32 @@
         S.tab = "home";
         S.homeSub = "services";
         S.servicesSub = "reminders";
+      } else if (part === "pairing") {
+        S.pairing.active = true;
+        S.pairing.step = "InviteOpened";
       } else if (part === "help") {
         if (VIDEO_CALLING_ENABLED) {
+          S.pairing.active = false;
           S.tab = "home";
           S.homeSub = "help";
         }
       } else if (part === "mirror") {
-        if (VIDEO_CALLING_ENABLED) {
+        if (REMOTE_CONTROL_ENABLED) {
+          S.pairing.active = false;
           S.tab = "home";
           S.homeSub = "help";
           S.remote.active = true;
           S.remote.biometricVerified = true;
         }
       } else if (part === "people") {
+        S.pairing.active = false;
         S.tab = "people";
         S.vaultSub = "circle";
       } else if (part === "vault") {
+        S.pairing.active = false;
         if (S.activeRole === "Admin") {
           S.tab = "people";
-          S.vaultSub = "passwords";
+          S.vaultSub = "documents";
         } else {
           S.tab = "people";
           S.vaultSub = "circle";
@@ -375,24 +425,21 @@
   }
 
   function careModeLabel(mode) {
-    if (mode === "MemorySupport") return "Memory Support";
-    if (mode === "Independent") return "Independent";
-    return "Shared Care";
+    const found = PLANS.find((p) => p.id === mode);
+    return found ? found.label : "With her OK";
   }
 
-  function wifiBadge() {
-    if (S.tablet.wifi === "WifiConnected") return { tone: "signal", label: "Online", net: "Strong" };
-    if (S.tablet.wifi === "WifiWeak") return { tone: "warn", label: "Weak Wi-Fi", net: "Weak" };
-    return { tone: "destructive", label: "Offline", net: "Offline" };
+  function carePlanMeaning(mode) {
+    const found = PLANS.find((p) => p.id === mode) || PLANS[1];
+    return found.meaning(her());
   }
 
   function tabBadges() {
     const pendingApprovals = S.approvals.filter((a) => a.status === "pending").length;
-    const pwAlerts = S.activeRole === "Admin" ? S.passwords.filter((p) => p.needsRotation).length : 0;
     return {
-      home: (S.tablet.stuckTask ? 1 : 0) + pendingApprovals + (VIDEO_CALLING_ENABLED && S.remote.active ? 1 : 0),
+      home: (S.tablet.stuckTask ? 1 : 0) + pendingApprovals + (REMOTE_CONTROL_ENABLED && S.remote.active ? 1 : 0),
       calendar: 0,
-      people: pwAlerts + S.documents.filter((d) => d.quarantined).length,
+      people: S.documents.filter((d) => d.quarantined).length,
     };
   }
 
@@ -402,9 +449,9 @@
     return `
       <div data-proto-id="tab-home" style="display:flex;flex-direction:column;gap:12px;">
         <div class="p-seg" role="group" aria-label="Home sections" data-proto-id="home-subtabs">
-          <button type="button" class="p-seg-btn ${S.homeSub === "today" ? "active" : ""}" aria-pressed="${S.homeSub === "today"}" data-act="home-sub" data-sub="today" data-proto-id="sub-today">Today</button>
-          <button type="button" class="p-seg-btn ${S.homeSub === "services" ? "active" : ""}" aria-pressed="${S.homeSub === "services"}" data-act="home-sub" data-sub="services" data-proto-id="sub-services">Services (${pendingCount})</button>
-          ${VIDEO_CALLING_ENABLED ? `<button type="button" class="p-seg-btn ${S.homeSub === "help" ? "active" : ""}" aria-pressed="${S.homeSub === "help"}" data-act="home-sub" data-sub="help" data-proto-id="sub-help">Help${S.remote.active ? " · Live" : ""}</button>` : ""}
+          <button type="button" class="p-seg-btn ${S.homeSub === "today" ? "active" : ""}" aria-pressed="${S.homeSub === "today"}" data-act="home-sub" data-sub="today" data-proto-id="sub-today" data-story='spec/companion/todayDigest.md, "Story: See at a glance whether Margaret is OK"' data-quint="heroLine">Today</button>
+          <button type="button" class="p-seg-btn ${S.homeSub === "services" ? "active" : ""}" aria-pressed="${S.homeSub === "services"}" data-act="home-sub" data-sub="services" data-proto-id="sub-services" data-story='spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"' data-quint="spendingLimits">Services (${pendingCount})</button>
+          ${VIDEO_CALLING_ENABLED ? `<button type="button" class="p-seg-btn ${S.homeSub === "help" ? "active" : ""}" aria-pressed="${S.homeSub === "help"}" data-act="home-sub" data-sub="help" data-proto-id="sub-help" data-story='spec/companion/index.md, "Story: Be in a call with Margaret from my phone"' data-quint="showsCallAndScreenControlUi">Help${REMOTE_CONTROL_ENABLED && S.remote.active ? " · Live" : ""}</button>` : ""}
         </div>
 
         ${S.homeSub === "today" ? renderTodayTab() : S.homeSub === "services" ? renderServicesTab() : VIDEO_CALLING_ENABLED ? renderHelpTab() : renderTodayTab()}
@@ -413,52 +460,50 @@
   }
 
   function renderTodayTab() {
-    const wifi = wifiBadge();
+    const heroText = S.tablet.offline
+      ? "Tablet offline · Updates when it’s back"
+      : `Talked to Grace ${S.tablet.talkedAgo}`;
     return `
       <div data-proto-id="tab-today" style="display:flex;flex-direction:column;gap:12px;">
-        <section class="p-card" aria-label="Tablet status" data-proto-id="card-tablet-status">
+        <section class="p-card" aria-label="${esc(her())} status" data-proto-id="card-tablet-status" data-story='spec/companion/todayDigest.md, "Story: See at a glance whether Margaret is OK"' data-quint="heroLine">
           <div class="p-card-hdr">
-            <h2 class="p-card-title">${esc(S.seniorName)}&rsquo;s Tablet</h2>
-            <button type="button" class="p-badge ${wifi.tone}" data-act="cycle-wifi" data-proto-id="tablet-wifi-badge" style="border:0;cursor:pointer;">
-              <span class="p-badge-dot"></span>${esc(wifi.label)}
+            <div>
+              <h2 class="p-card-title">${esc(her())}</h2>
+              <div class="p-muted">${esc(heroText)}</div>
+            </div>
+            <button type="button" class="p-badge ${S.tablet.offline ? "warn" : "ok"}" data-act="toggle-tablet-offline" data-proto-id="tablet-offline-toggle" data-story='spec/companion/todayDigest.md, "Story: See at a glance whether Margaret is OK"' data-quint="tabletWentOffline" style="border:0;cursor:pointer;">
+              <span class="p-badge-dot"></span>${S.tablet.offline ? "Offline" : "With Grace"}
             </button>
           </div>
-          <div class="c-stats">
-            <div class="c-stat">
-              <span class="c-stat-k">${ico("battery", 13)} Battery</span>
-              <span class="c-stat-v">${S.tablet.batteryPct}%</span>
-            </div>
-            <div class="c-stat">
-              <span class="c-stat-k">${ico("wifi", 13)} Network</span>
-              <span class="c-stat-v">${esc(wifi.net)}</span>
-            </div>
-            <div class="c-stat">
-              <span class="c-stat-k">${ico("clock", 13)} Seen</span>
-              <span class="c-stat-v">${esc(S.tablet.lastSeen)}</span>
-            </div>
+          <div class="c-actions-row">
+            ${VIDEO_CALLING_ENABLED && !S.tablet.offline ? `<button type="button" class="p-btn sm primary" data-act="home-sub" data-sub="help" data-proto-id="hero-video-call" data-story='spec/companion/index.md, "Story: Be in a call with Margaret from my phone"' data-quint="callButtonWords">${ico("video", 14)} Video call</button>` : `<button type="button" class="p-btn sm primary" data-act="call-her-phone" data-proto-id="hero-call-phone">${ico("phone", 14)} Call ${esc(herPossessive())} phone</button>`}
+            ${REMOTE_CONTROL_ENABLED && !S.tablet.offline ? `<button type="button" class="p-btn sm" data-act="open-mirror-now" data-proto-id="hero-see-screen" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="askScreen">${ico("monitor", 14)} See ${esc(herPossessive())} screen</button>` : ""}
           </div>
         </section>
 
         ${S.tablet.stuckTask ? `
-          <section class="p-card warn-tint" aria-label="Stuck task nudge" data-proto-id="card-stuck-nudge">
+          <section class="p-card warn-tint" aria-label="Needs you" data-proto-id="card-stuck-nudge" data-story='spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"' data-quint="needsShown">
             <div class="p-card-hdr">
               <h2 class="p-card-title">${ico("alert", 17)} Needs a hand</h2>
               <span class="p-badge warn">Paused</span>
             </div>
-            <div>${esc(S.seniorName)} paused on <strong>${esc(S.tablet.stuckTask)}</strong></div>
+            <div>${esc(her())} paused on <strong>${esc(S.tablet.stuckTask)}</strong></div>
             <div class="c-actions-row">
-              ${VIDEO_CALLING_ENABLED ? `<button type="button" class="p-btn sm primary" data-act="open-mirror-now" data-proto-id="nudge-help-screen">${ico("monitor", 15)} Help on Screen</button>` : ""}
-              <button type="button" class="p-btn sm" data-act="dismiss-stuck" data-proto-id="nudge-dismiss">Dismiss</button>
+              ${REMOTE_CONTROL_ENABLED ? `<button type="button" class="p-btn sm primary" data-act="open-mirror-now" data-proto-id="nudge-help-screen" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="askScreen">${ico("monitor", 15)} Help on Screen</button>` : ""}
+              <button type="button" class="p-btn sm" data-act="dismiss-stuck" data-proto-id="nudge-dismiss" data-story='spec/companion/todayDigest.md, "Story: See at a glance whether Margaret is OK"' data-quint="clearStuckTask">Dismiss</button>
             </div>
           </section>
         ` : ""}
 
-        <section class="p-card" aria-label="Send to Mom" data-proto-id="card-send-to-mom">
+        <section class="p-card" aria-label="Send to ${esc(her())}" data-proto-id="card-send-to-her" data-story='spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"' data-quint="sendWords">
           <div class="p-card-hdr">
-            <h2 class="p-card-title">${ico("send", 17)} Send to Mom</h2>
-            <button type="button" class="p-btn sm primary" data-act="open-sheet" data-sheet="send-to-mom" data-proto-id="btn-open-send-to-mom">${ico("camera", 14)} Send photo</button>
+            <h2 class="p-card-title">${ico("send", 17)} Send to ${esc(her())}</h2>
+            <button type="button" class="p-btn sm primary" data-act="open-sheet" data-sheet="send-to-her" data-proto-id="btn-open-send-to-her" data-story='spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"' data-quint="sendWords">${ico("camera", 14)} Send</button>
           </div>
-          ${S.sentToMom.slice(0, 2).map((item) => `
+          <div class="c-actions-row">
+            ${SEND_KINDS.map((k) => `<button type="button" class="p-btn sm" data-act="open-send-kind" data-kind="${k.id}" data-proto-id="btn-send-kind-${k.id}" data-story='spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"' data-quint="sendWords">${ico(k.icon, 13)} ${esc(k.label)}</button>`).join("")}
+          </div>
+          ${S.sentToHer.slice(0, 2).map((item) => `
             <div class="c-row">
               <div class="c-row-lead">
                 <span class="c-row-icon ok">${ico("check", 16)}</span>
@@ -472,9 +517,9 @@
           `).join("")}
         </section>
 
-        <section class="p-card" aria-label="Daily rhythm" data-proto-id="card-daily-rhythm">
+        <section class="p-card" aria-label="Daily rhythm" data-proto-id="card-daily-rhythm" data-story="spec/companion/todayDigest.md, &quot;Story: See Margaret's day: her reminders and appointments, and how each went&quot;" data-quint="recordToday">
           <div class="p-card-hdr">
-            <h2 class="p-card-title">${ico("sun", 17)} Daily Rhythm</h2>
+            <h2 class="p-card-title">${ico("sun", 17)} Today</h2>
             <span class="p-badge ok">Non-SaMD</span>
           </div>
           ${S.rhythm.map((entry) => `
@@ -501,16 +546,8 @@
     return `
       <div data-proto-id="tab-calendar" style="display:flex;flex-direction:column;gap:12px;">
         <div class="c-actions-row">
-          <input class="p-input" id="calSearchInput" value="${esc(S.calSearch)}" placeholder="Search ${esc(S.seniorName)}'s schedule" aria-label="Search calendar" data-proto-id="cal-search" style="flex:1;min-width:120px;">
-          <button type="button" class="p-btn sm" data-act="open-sheet" data-sheet="cal-sync" data-proto-id="btn-cal-sync">Sync</button>
-          <button type="button" class="p-btn sm primary" data-act="open-sheet" data-sheet="new-event" data-proto-id="btn-cal-add">${ico("plus", 15)} Add</button>
-        </div>
-
-        <div class="p-card" style="padding:12px 14px;" data-proto-id="cal-sync-status">
-          <div class="p-card-hdr">
-            <span class="p-muted"><strong>Google Calendar</strong> · Margaret (shared)</span>
-            <span class="p-badge ${S.calSyncConnected ? "ok" : "warn"}">${S.calSyncConnected ? "Synced · Private personal" : "Paused"}</span>
-          </div>
+          <input class="p-input" id="calSearchInput" value="${esc(S.calSearch)}" placeholder="Search ${esc(herPossessive())} schedule" aria-label="Search calendar" data-proto-id="cal-search" style="flex:1;min-width:120px;">
+          <button type="button" class="p-btn sm primary" data-act="open-sheet" data-sheet="new-event" data-proto-id="btn-cal-add" data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"' data-quint="createSharedEvent">${ico("plus", 15)} Add</button>
         </div>
 
         ${visible.map((ev) => {
@@ -531,9 +568,9 @@
               ` : `
                 <div class="c-receipt">${ico("check", 14)} ${esc(ev.receipt)}</div>
                 <div class="c-actions-row">
-                  <button type="button" class="p-btn sm" data-act="open-sheet" data-sheet="edit-event" data-id="${esc(ev.id)}" data-proto-id="btn-edit-${esc(ev.id)}">Edit</button>
-                  <button type="button" class="p-btn sm" data-act="sim-veto" data-id="${esc(ev.id)}" data-proto-id="btn-veto-${esc(ev.id)}">Sim Margaret Veto</button>
-                  <button type="button" class="p-btn sm destructive-soft" data-act="open-sheet" data-sheet="del-event" data-id="${esc(ev.id)}" data-proto-id="btn-del-${esc(ev.id)}">Delete</button>
+                  <button type="button" class="p-btn sm" data-act="open-sheet" data-sheet="edit-event" data-id="${esc(ev.id)}" data-proto-id="btn-edit-${esc(ev.id)}" data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"' data-quint="editAppointment">Edit</button>
+                  <button type="button" class="p-btn sm" data-act="sim-veto" data-id="${esc(ev.id)}" data-proto-id="btn-veto-${esc(ev.id)}" data-story="spec/companion/sharedCalendar.md, &quot;Story: Let Margaret take anything off, and give a reason when deleting someone else's entry&quot;" data-quint="seniorTakeItOff">Sim ${esc(her())} Veto</button>
+                  <button type="button" class="p-btn sm destructive-soft" data-act="open-sheet" data-sheet="del-event" data-id="${esc(ev.id)}" data-proto-id="btn-del-${esc(ev.id)}" data-story="spec/companion/sharedCalendar.md, &quot;Story: Let Margaret take anything off, and give a reason when deleting someone else's entry&quot;" data-quint="deleteSharedEvent">Delete</button>
                 </div>
               `}
             </article>
@@ -588,8 +625,8 @@
               ${needsInspect ? `
                 <button type="button" class="p-btn sm warn" data-act="inspect-approval" data-id="${esc(ap.id)}" data-proto-id="btn-inspect-${esc(ap.id)}">${ico("eye", 14)} Confirm Quote</button>
               ` : ""}
-              <button type="button" class="p-btn sm primary" data-act="approve-card" data-id="${esc(ap.id)}" data-proto-id="btn-approve-${esc(ap.id)}" ${needsInspect ? "disabled" : ""}>${ico("check", 14)} Approve</button>
-              <button type="button" class="p-btn sm destructive-soft" data-act="decline-card" data-id="${esc(ap.id)}" data-proto-id="btn-decline-${esc(ap.id)}">${ico("x", 14)} Decline</button>
+              <button type="button" class="p-btn sm primary" data-act="approve-card" data-id="${esc(ap.id)}" data-proto-id="btn-approve-${esc(ap.id)}" data-story='spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"' data-quint="approveSends" ${needsInspect ? "disabled" : ""}>${ico("check", 14)} Approve</button>
+              <button type="button" class="p-btn sm destructive-soft" data-act="decline-card" data-id="${esc(ap.id)}" data-proto-id="btn-decline-${esc(ap.id)}" data-story='spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"' data-quint="approveSends">${ico("x", 14)} Decline</button>
             </div>
           ` : ap.status === "approved" ? `
             <div class="p-card-hdr">
@@ -608,10 +645,10 @@
 
   function renderRemindersSub() {
     return `
-      <section class="p-card" data-proto-id="card-reminders-list">
+      <section class="p-card" data-proto-id="card-reminders-list" data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"' data-quint="createReminder">
         <div class="p-card-hdr">
           <h2 class="p-card-title">${ico("clock", 17)} Reminders</h2>
-          <button type="button" class="p-btn sm primary" data-act="open-sheet" data-sheet="new-reminder" data-proto-id="btn-add-reminder">${ico("plus", 14)} Add</button>
+          <button type="button" class="p-btn sm primary" data-act="open-sheet" data-sheet="new-reminder" data-proto-id="btn-add-reminder" data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"' data-quint="createReminder">${ico("plus", 14)} Add</button>
         </div>
         ${S.reminders.length === 0 ? `<div class="p-muted">No reminders yet.</div>` : S.reminders.map((r) => `
           <div class="c-row" style="flex-direction:column;align-items:stretch;gap:8px;" data-proto-id="reminder-row-${esc(r.id)}">
@@ -666,73 +703,95 @@
     const r = S.remote;
     return `
       <div data-proto-id="tab-help" style="display:flex;flex-direction:column;gap:12px;">
-        <section class="p-card" aria-label="Remote Screen Mirror" data-proto-id="card-remote-mirror">
-          <div class="p-card-hdr">
-            <h2 class="p-card-title">${ico("monitor", 17)} Remote Screen Mirror</h2>
-            <span class="p-badge ${r.flagSecure ? "destructive" : r.active ? "signal" : "neutral"}">
-              ${r.flagSecure ? "FLAG_SECURE" : r.active ? "Live" : "Ready"}
-            </span>
-          </div>
-
-          <div class="p-seg" role="group" aria-label="Remote mode" data-proto-id="mirror-mode-seg">
-            ${[
-              ["ViewOnly", "View"],
-              ["CoPilotPointer", "Co-Pilot"],
-              ["AssistTouch", "Assist"],
-            ].map(([mode, lbl]) => `
-              <button type="button" class="p-seg-btn ${r.mode === mode ? "active" : ""}" aria-pressed="${r.mode === mode}" data-act="remote-mode" data-mode="${mode}" data-proto-id="mirror-mode-${mode.toLowerCase()}">${lbl}</button>
-            `).join("")}
-          </div>
-
-          <div class="c-mirror-viewport" id="mirrorViewport" data-act="mirror-point" data-proto-id="remote-mirror-frame" role="application" aria-label="Live tablet mirror. Click to place co-pilot pointer.">
-            <div class="c-mirror-mock">
-              <div class="c-mirror-rail">
-                <span>9:41</span>
-                <span>Home</span>
-                <span>Vol</span>
-              </div>
-              <div class="c-mirror-page">
-                <div>
-                  <div class="p-muted">${esc(r.surface)}</div>
-                  <strong>$184.50 due Dec 10</strong>
-                </div>
-                <div class="c-actions-row">
-                  <span class="p-badge info">Pay Bill</span>
-                  <span class="p-badge neutral">${r.active ? `Ptr ${r.pointerX}%, ${r.pointerY}%` : "Standby"}</span>
-                </div>
-              </div>
+        ${REMOTE_CONTROL_ENABLED ? `
+          <section class="p-card" aria-label="Remote Screen Mirror" data-proto-id="card-remote-mirror" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="sendScreenMsg">
+            <div class="p-card-hdr">
+              <h2 class="p-card-title">${ico("monitor", 17)} Remote Screen Mirror</h2>
+              <span class="p-badge ${r.flagSecure ? "destructive" : r.active ? "signal" : "neutral"}">
+                ${r.flagSecure ? "FLAG_SECURE" : r.active ? "Live" : "Ready"}
+              </span>
             </div>
+
+            <div class="p-seg" role="group" aria-label="Remote mode" data-proto-id="mirror-mode-seg">
+              ${[
+                ["ViewOnly", "View"],
+                ["CoPilotPointer", "Co-Pilot"],
+                ["AssistTouch", "Assist"],
+              ].map(([mode, lbl]) => `
+                <button type="button" class="p-seg-btn ${r.mode === mode ? "active" : ""}" aria-pressed="${r.mode === mode}" data-act="remote-mode" data-mode="${mode}" data-proto-id="mirror-mode-${mode.toLowerCase()}" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="takeControl">${lbl}</button>
+              `).join("")}
+            </div>
+
+            <div class="c-mirror-viewport" id="mirrorViewport" data-act="mirror-point" data-proto-id="remote-mirror-frame" role="application" aria-label="Live tablet mirror. Click to place co-pilot pointer." style="${r.zoom === "zoom" ? "transform:scale(1.12);transform-origin:center;" : ""}">
+              <div class="c-mirror-mock">
+                <div class="c-mirror-rail">
+                  <span>9:41</span>
+                  <span>Home</span>
+                  <span>Vol</span>
+                </div>
+                <div class="c-mirror-page">
+                  <div>
+                    <div class="p-muted">${esc(r.surface)}</div>
+                    <strong>$84.20 due Dec 10</strong>
+                  </div>
+                  <div class="c-actions-row">
+                    <span class="p-badge info">Pay Bill</span>
+                    <span class="p-badge neutral">${r.active ? `${esc(r.lastCommand)} · ${r.pointerX}%, ${r.pointerY}%` : "Standby"}</span>
+                  </div>
+                </div>
+              </div>
+              ${r.active && !r.flagSecure ? `
+                <div class="c-mirror-pointer" style="left:${r.pointerX}%;top:${r.pointerY}%;" aria-hidden="true"></div>
+              ` : ""}
+              ${r.flagSecure ? `
+                <div class="c-mirror-blackout" data-proto-id="mirror-flag-secure-blackout">
+                  ${ico("lock", 26)}
+                  <strong>Protected screen hidden</strong>
+                  <span style="font-size:12px;opacity:0.85;">FLAG_SECURE banking / passwords blackout active</span>
+                </div>
+              ` : ""}
+            </div>
+
             ${r.active && !r.flagSecure ? `
-              <div class="c-mirror-pointer" style="left:${r.pointerX}%;top:${r.pointerY}%;" aria-hidden="true"></div>
-            ` : ""}
-            ${r.flagSecure ? `
-              <div class="c-mirror-blackout" data-proto-id="mirror-flag-secure-blackout">
-                ${ico("lock", 26)}
-                <strong>Protected screen hidden</strong>
-                <span style="font-size:12px;opacity:0.85;">FLAG_SECURE banking / passwords blackout active</span>
+              <div class="c-actions-row" role="toolbar" aria-label="Remote gesture modes">
+                ${[["tap", "Tap"], ["longpress", "Long-press"], ["drag", "Scroll/Drag"]].map(([id, lbl]) => `
+                  <button type="button" class="p-btn sm ${r.rcAction === id ? "primary" : ""}" aria-pressed="${r.rcAction === id}" data-act="rc-action" data-rc="${id}" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="sendScreenMsg">${lbl}</button>
+                `).join("")}
+                <button type="button" class="p-btn sm" data-act="rc-zoom" aria-pressed="${r.zoom === "zoom"}">${r.zoom === "zoom" ? "Fit" : "Zoom"}</button>
+              </div>
+              <div class="c-actions-row" role="toolbar" aria-label="Remote navigation keys">
+                <button type="button" class="p-btn sm" data-act="rc-scroll" data-dir="up" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="sendScreenMsg">Scroll up</button>
+                <button type="button" class="p-btn sm" data-act="rc-scroll" data-dir="down" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="sendScreenMsg">Scroll down</button>
+                ${["Back", "Home", "Enter", "Backspace"].map((key) => `
+                  <button type="button" class="p-btn sm" data-act="rc-key" data-key="${key}" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="sendScreenMsg">${key}</button>
+                `).join("")}
+              </div>
+              <div class="c-actions-row">
+                <input class="p-input" id="rcTypeInput" value="${esc(r.typeDraft)}" placeholder="Type text to tablet…" aria-label="Type text to tablet" style="flex:1;min-height:38px;">
+                <button type="button" class="p-btn sm primary" data-act="rc-type" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="sendScreenMsg">Type</button>
               </div>
             ` : ""}
-          </div>
 
-          <div class="c-actions-row">
-            ${r.active ? `
-              <button type="button" class="p-btn sm destructive-soft" data-act="remote-stop" data-proto-id="btn-mirror-stop">${ico("x", 14)} Stop Sharing</button>
-            ` : `
-              <button type="button" class="p-btn sm primary" data-act="remote-start" data-proto-id="btn-mirror-start">${ico("pointer", 14)} Start Mirror</button>
-            `}
-            <button type="button" class="p-btn sm ${r.flagSecure ? "destructive" : ""}" data-act="toggle-flag-secure" data-proto-id="btn-toggle-flag-secure">${ico("lock", 14)} ${r.flagSecure ? "Exit Banking Screen" : "FLAG_SECURE Blackout"}</button>
-          </div>
-        </section>
+            <div class="c-actions-row">
+              ${r.active ? `
+                <button type="button" class="p-btn sm destructive" data-act="remote-stop" data-proto-id="btn-mirror-stop" data-story='spec/shared/calling.md, "Story: Stop sharing at once and keep talking"' data-quint="stopSeeing">${ico("x", 14)} Stop Sharing (Kill Switch)</button>
+              ` : `
+                <button type="button" class="p-btn sm primary" data-act="remote-start" data-proto-id="btn-mirror-start" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="startSharing">${ico("pointer", 14)} Start Mirror</button>
+              `}
+              <button type="button" class="p-btn sm ${r.flagSecure ? "destructive" : ""}" data-act="toggle-flag-secure" data-proto-id="btn-toggle-flag-secure" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="showScreen">${ico("lock", 14)} ${r.flagSecure ? "Exit Banking Screen" : "FLAG_SECURE Blackout"}</button>
+            </div>
+          </section>
+        ` : ""}
 
-        <section class="p-card" aria-label="Family Video Call" data-proto-id="card-family-call">
+        <section class="p-card" aria-label="Family Video Call" data-proto-id="card-family-call" data-story='spec/companion/index.md, "Story: Be in a call with Margaret from my phone"' data-quint="callButtonWords">
           <div class="p-card-hdr">
             <h2 class="p-card-title">${ico("video", 17)} Family Video Call</h2>
             <span class="p-badge ${S.call.phase === "Active" ? "ok" : "neutral"}">${esc(S.call.phase)}</span>
           </div>
           ${S.call.phase === "Idle" ? `
             <div class="c-actions-row">
-              <button type="button" class="p-btn sm primary" data-act="call-start" data-mode="Video" data-proto-id="btn-call-video">${ico("video", 15)} Video Call</button>
-              <button type="button" class="p-btn sm" data-act="call-start" data-mode="DropIn" data-proto-id="btn-call-dropin">${ico("phone", 15)} Drop-In</button>
+              <button type="button" class="p-btn sm primary" data-act="call-start" data-mode="Video" data-proto-id="btn-call-video" data-story='spec/shared/calling.md, "Story: Call someone from the tablet"' data-quint="ringFromPhone">${ico("video", 15)} Video Call</button>
+              <button type="button" class="p-btn sm" data-act="call-start" data-mode="DropIn" data-proto-id="btn-call-dropin" data-story='spec/shared/calling.md, "Story: Call someone from the tablet"' data-quint="ringFromPhone">${ico("phone", 15)} Drop-In</button>
             </div>
           ` : `
             <div class="c-line-items">
@@ -745,8 +804,8 @@
               <button type="button" class="p-btn sm primary" data-act="call-send-rtt" data-proto-id="btn-send-rtt">Send</button>
             </div>
             <div class="c-actions-row">
-              <button type="button" class="p-btn sm ok" data-act="call-fold-screen" data-proto-id="btn-fold-screen-help">${ico("monitor", 14)} Fold into Screen Help</button>
-              <button type="button" class="p-btn sm destructive-soft" data-act="call-end" data-proto-id="btn-call-end">End Call</button>
+              ${REMOTE_CONTROL_ENABLED ? `<button type="button" class="p-btn sm ok" data-act="call-fold-screen" data-proto-id="btn-fold-screen-help" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="askScreen">${ico("monitor", 14)} Fold into Screen Help</button>` : ""}
+              <button type="button" class="p-btn sm destructive-soft" data-act="call-end" data-proto-id="btn-call-end" data-story='spec/shared/calling.md, "Story: Answer a call"' data-quint="leaveCall">End Call</button>
             </div>
           `}
         </section>
@@ -756,7 +815,7 @@
 
   function renderVaultTab() {
     const isAdmin = S.activeRole === "Admin";
-    if (!isAdmin && S.vaultSub === "passwords") S.vaultSub = "circle";
+    if (!isAdmin && S.vaultSub === "recovery") S.vaultSub = "circle";
     if (!S.vaultUnlocked) {
       return `
         <section class="p-card" data-proto-id="vault-locked-card">
@@ -768,7 +827,7 @@
     }
 
     const subtabs = [
-      ...(isAdmin ? [["passwords", "Passwords"]] : []),
+      ...(isAdmin ? [["recovery", "Recovery"]] : []),
       ["documents", "Docs"],
       ["circle", "Circle"],
       ["audit", "Audit"],
@@ -778,7 +837,7 @@
       <div data-proto-id="tab-vault" style="display:flex;flex-direction:column;gap:12px;">
         <div class="p-card" style="padding:10px 14px;" data-proto-id="vault-status-bar">
           <div class="p-card-hdr">
-            <span class="p-badge ok"><span class="p-badge-dot"></span>${isAdmin ? `Admin · KEK Epoch #${S.kekEpoch}` : `${esc(S.activeRole)} · Passwords hidden`}</span>
+            <span class="p-badge ok"><span class="p-badge-dot"></span>${isAdmin ? `Admin · KEK Epoch #${S.kekEpoch}` : `${esc(S.activeRole)}`}</span>
             <button type="button" class="p-btn sm" data-act="vault-lock" data-proto-id="btn-vault-lock">${ico("lock", 14)} Lock</button>
           </div>
         </div>
@@ -789,7 +848,7 @@
           `).join("")}
         </div>
 
-        ${S.vaultSub === "passwords" && isAdmin ? renderPasswordsSub()
+        ${S.vaultSub === "recovery" && isAdmin ? renderRecoverySub()
           : S.vaultSub === "documents" ? renderDocumentsSub()
           : S.vaultSub === "circle" ? renderCircleSub()
           : renderAuditSub()}
@@ -797,49 +856,32 @@
     `;
   }
 
-  function renderPasswordsSub() {
+  function renderRecoverySub() {
     return `
-      <section class="p-card" data-proto-id="card-vault-passwords">
+      <section class="p-card" data-proto-id="card-vault-recovery">
         <div class="p-card-hdr">
-          <h2 class="p-card-title">${ico("key", 17)} E2EE Passwords</h2>
-          <button type="button" class="p-btn sm primary" data-act="open-sheet" data-sheet="new-pw" data-proto-id="btn-add-pw">${ico("plus", 14)} Add</button>
+          <h2 class="p-card-title">${ico("key", 17)} Vault recovery</h2>
         </div>
 
         <div class="c-actions-row">
-          <button type="button" class="p-btn sm" data-act="toggle-vault-mode" data-proto-id="btn-vault-mode">Mode: ${esc(S.vaultMode)}</button>
+          <button type="button" class="p-btn sm" data-act="toggle-vault-mode" data-proto-id="btn-vault-mode" data-story='spec/shared/vaultCrypto.md, "Story: Pair the senior tablet and enforce zero-knowledge secret isolation"' data-quint="setSeniorVaultMode">Mode: ${esc(S.vaultMode)}</button>
           ${S.executorRecovery === "Idle" ? `
-            <button type="button" class="p-btn sm warn" data-act="exec-rec-start" data-proto-id="btn-exec-start">72h Recovery</button>
+            <button type="button" class="p-btn sm warn" data-act="exec-rec-start" data-proto-id="btn-exec-start" data-story='spec/shared/vaultCrypto.md, "Story: Execute or veto 72-hour 2-of-2 Shamir Executor Vault Recovery"' data-quint="initiateExecutorRecovery">72h Recovery</button>
           ` : `
-            <button type="button" class="p-btn sm destructive" data-act="exec-rec-veto" data-proto-id="btn-exec-veto">Veto 72h Recovery</button>
+            <button type="button" class="p-btn sm destructive" data-act="exec-rec-veto" data-proto-id="btn-exec-veto" data-story='spec/shared/vaultCrypto.md, "Story: Execute or veto 72-hour 2-of-2 Shamir Executor Vault Recovery"' data-quint="vetoExecutorRecovery">Veto 72h Recovery</button>
           `}
         </div>
 
-        ${S.passwords.map((pw) => `
-          <div class="c-vault-row ${pw.needsRotation ? "needs-rotation" : ""}" data-proto-id="vault-pw-${esc(pw.id)}">
-            <span class="c-row-icon">${ico("key", 17)}</span>
-            <div class="c-row-body">
-              <div class="c-row-title">${esc(pw.title)}</div>
-              <div class="c-row-sub">${esc(pw.subtitle)}</div>
-              <div class="c-badge-wrap">
-                ${pw.needsRotation ? `<span class="p-badge warn">${ico("refresh", 12)} Change password</span>` : ""}
-                ${pw.autofillOnly ? `<span class="p-badge info">${ico("shield", 12)} Autofill only</span>` : ""}
-              </div>
-            </div>
-            ${pw.needsRotation ? `
-              <button type="button" class="p-btn sm primary" data-act="rotate-pw" data-id="${esc(pw.id)}" data-proto-id="btn-rotate-${esc(pw.id)}">Rotated</button>
-            ` : ""}
-          </div>
-        `).join("")}
       </section>
     `;
   }
 
   function renderDocumentsSub() {
     return `
-      <section class="p-card" data-proto-id="card-vault-documents">
+      <section class="p-card" data-proto-id="card-vault-documents" data-story="spec/companion/vaultManager.md, &quot;Story: Choose who sees each of Margaret's documents and whether Grace may use it&quot;" data-quint="setDocumentSwitches">
         <div class="p-card-hdr">
           <h2 class="p-card-title">${ico("file", 17)} Documents &amp; Quarantine</h2>
-          <button type="button" class="p-btn sm warn" data-act="sim-quarantine" data-proto-id="btn-sim-quarantine">Scan Note</button>
+          <button type="button" class="p-btn sm warn" data-act="sim-quarantine" data-proto-id="btn-sim-quarantine" data-story='spec/shared/documentVault.md, "Story: Ingest, sanitize, quarantine secrets, and verify household documents"' data-quint="ingestDocument">Scan Note</button>
         </div>
 
         ${S.documents.map((doc) => `
@@ -869,10 +911,32 @@
 
   function renderCircleSub() {
     return `
-      <section class="p-card" data-proto-id="card-care-circle">
+      <section class="p-card" data-proto-id="card-care-plan" data-story='spec/shared/careCircle.md, "Story: Change care plan mode and vault protection mode with proper authority"' data-quint="changeCarePlanMode">
+        <div class="p-card-hdr">
+          <h2 class="p-card-title">${ico("shield", 17)} How ${esc(her())} gets help</h2>
+          <button type="button" class="p-btn sm" data-act="start-pairing" data-proto-id="btn-open-pairing" data-story="spec/companion/index.md, &quot;Story: Join Margaret's circle&quot;" data-quint="openInvite">Pair flow</button>
+        </div>
+        <div class="p-seg" role="group" aria-label="Care plan" data-proto-id="care-plan-seg">
+          ${PLANS.map((plan) => `
+            <button type="button" class="p-seg-btn ${S.careMode === plan.id ? "active" : ""}" aria-pressed="${S.careMode === plan.id}" data-act="set-care-mode" data-mode="${plan.id}" data-proto-id="plan-${plan.id.toLowerCase()}" data-story='spec/shared/careCircle.md, "Story: Change care plan mode and vault protection mode with proper authority"' data-quint="changeCarePlanMode">${esc(plan.label)}</button>
+          `).join("")}
+        </div>
+        <div class="p-muted">${esc(carePlanMeaning(S.careMode))}</div>
+        <div class="p-field">
+          <label>What do you call her?</label>
+          <div class="p-seg" role="group" aria-label="What do you call her?" data-proto-id="calls-her-seg">
+            ${NAME_CHOICES.map((choice) => `
+              <button type="button" class="p-seg-btn ${S.callsHer === choice ? "active" : ""}" aria-pressed="${S.callsHer === choice}" data-act="set-calls-her" data-name="${esc(choice)}" data-story='spec/shared/careCircle.md, "Story: Choose what my phone calls her"' data-quint="chooseCallsHer">${esc(choice)}</button>
+            `).join("")}
+          </div>
+          ${S.callsHer === "Other" ? `<input class="p-input" id="callsHerCustomInput" value="${esc(S.callsHerCustom)}" placeholder="Her name" aria-label="Custom name for her">` : ""}
+        </div>
+      </section>
+
+      <section class="p-card" data-proto-id="card-care-circle" data-story="spec/shared/careCircle.md, &quot;Story: Invite and verify members of the senior's care circle&quot;" data-quint="acceptInvite">
         <div class="p-card-hdr">
           <h2 class="p-card-title">${ico("users", 17)} Care Circle</h2>
-          <button type="button" class="p-btn sm primary" data-act="open-sheet" data-sheet="invite" data-proto-id="btn-invite-member">${ico("plus", 14)} Invite</button>
+          <button type="button" class="p-btn sm primary" data-act="open-sheet" data-sheet="invite" data-proto-id="btn-invite-member" data-story="spec/shared/careCircle.md, &quot;Story: Invite and verify members of the senior's care circle&quot;" data-quint="mayInviteRole">${ico("plus", 14)} Invite</button>
         </div>
 
         ${S.circle.map((m) => `
@@ -886,22 +950,20 @@
                 </div>
               </div>
               ${m.role === "Nurse / Caregiver" && m.status === "Active" ? `
-                <button type="button" class="p-btn sm destructive-soft" data-act="revoke-member" data-id="${esc(m.id)}" data-proto-id="btn-revoke-${esc(m.id)}">Revoke</button>
+                <button type="button" class="p-btn sm destructive-soft" data-act="revoke-member" data-id="${esc(m.id)}" data-proto-id="btn-revoke-${esc(m.id)}" data-story="spec/shared/careCircle.md, &quot;Story: Invite and verify members of the senior's care circle&quot;" data-quint="revokeMember">Revoke</button>
               ` : `
                 <span class="p-badge ${m.status === "Revoked" ? "destructive" : "ok"}">${esc(m.status)}</span>
               `}
             </div>
-            ${m.role !== "SeniorOwner" && m.status === "Active" ? `
-              <div class="p-switch-row" data-act="toggle-perm-see" data-id="${esc(m.id)}" data-proto-id="switch-see-${esc(m.id)}">
-                <span>Can see Margaret&rsquo;s screen</span>
+            ${m.role !== "SeniorOwner" && m.status === "Active" && REMOTE_CONTROL_ENABLED ? `
+              <div class="p-switch-row" data-act="toggle-perm-see" data-id="${esc(m.id)}" data-proto-id="switch-see-${esc(m.id)}" data-story='spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"' data-quint="setScreenView">
+                <span>Can see ${esc(herPossessive())} screen</span>
                 <button type="button" role="switch" class="p-switch" aria-checked="${Boolean(m.canSeeScreen)}" aria-label="Can see screen"><span class="p-switch-thumb"></span></button>
               </div>
-              ${VIDEO_CALLING_ENABLED ? `
-                <div class="p-switch-row" data-act="toggle-perm-control" data-id="${esc(m.id)}" data-proto-id="switch-control-${esc(m.id)}">
-                  <span>Can control Margaret&rsquo;s screen</span>
-                  <button type="button" role="switch" class="p-switch" aria-checked="${Boolean(m.canControlScreen)}" aria-label="Can control screen"><span class="p-switch-thumb"></span></button>
-                </div>
-              ` : ""}
+              <div class="p-switch-row" data-act="toggle-perm-control" data-id="${esc(m.id)}" data-proto-id="switch-control-${esc(m.id)}" data-story='spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"' data-quint="setScreenControl">
+                <span>Can control ${esc(herPossessive())} screen</span>
+                <button type="button" role="switch" class="p-switch" aria-checked="${Boolean(m.canControlScreen)}" aria-label="Can control screen"><span class="p-switch-thumb"></span></button>
+              </div>
             ` : ""}
           </div>
         `).join("")}
@@ -909,9 +971,67 @@
     `;
   }
 
+  function renderPairingView() {
+    const step = S.pairing.step;
+    const grants = [
+      ...(VIDEO_CALLING_ENABLED ? [`Can video call ${her()}`] : []),
+      ...(REMOTE_CONTROL_ENABLED ? [`Can see ${herPossessive()} screen (default off)`, `Can control ${herPossessive()} screen (default off)`] : []),
+      `Can see and change ${herPossessive()} calendar`,
+      `Gets alerts when ${her()} needs you`,
+    ];
+    let body = "";
+    if (step === "InviteOpened") {
+      body = `
+        <h2 class="p-card-title">${esc(S.seniorName)} invited you to help her</h2>
+        <div class="p-muted">${esc(S.seniorName)} says yes on her tablet before you join. You confirm with Face ID.</div>
+        <div class="c-line-items">${grants.map((g) => `<div class="c-line-item"><span>${esc(g)}</span></div>`).join("")}</div>
+        <div class="p-field">
+          <label>What do you call her?</label>
+          <div class="p-seg" role="group" aria-label="What do you call her?">
+            ${NAME_CHOICES.map((choice) => `
+              <button type="button" class="p-seg-btn ${S.callsHer === choice ? "active" : ""}" aria-pressed="${S.callsHer === choice}" data-act="set-calls-her" data-name="${esc(choice)}" data-story='spec/shared/careCircle.md, "Story: Choose what my phone calls her"' data-quint="chooseCallsHer">${esc(choice)}</button>
+            `).join("")}
+          </div>
+          ${S.callsHer === "Other" ? `<input class="p-input" id="callsHerCustomInput" value="${esc(S.callsHerCustom)}" placeholder="Her name" aria-label="Custom name for her">` : ""}
+        </div>
+        <button type="button" class="p-btn primary full" data-act="pair-step" data-next="PhotoStep" data-story="spec/companion/index.md, &quot;Story: Join Margaret's circle&quot;" data-quint="joinCircle">Join</button>
+      `;
+    } else if (step === "PhotoStep") {
+      body = `
+        <h2 class="p-card-title">Your photo</h2>
+        <div class="p-muted">${esc(her())} sees it when you ask to join.</div>
+        <button type="button" class="p-btn primary full" data-act="pair-step" data-next="AwaitingSeniorYes" data-photo="1" data-story="spec/companion/index.md, &quot;Story: Join Margaret's circle&quot;" data-quint="photoStored">${ico("camera", 16)} Take photo &amp; continue</button>
+        <button type="button" class="p-btn full" data-act="pair-step" data-next="AwaitingSeniorYes" data-story="spec/companion/index.md, &quot;Story: Join Margaret's circle&quot;" data-quint="skipPhoto">Later</button>
+      `;
+    } else if (step === "AwaitingSeniorYes") {
+      body = `
+        <h2 class="p-card-title">Waiting for ${esc(her())}</h2>
+        <div class="p-muted">Her tablet is asking her now to approve Susan joining her circle.</div>
+        <button type="button" class="p-btn primary full" data-act="pair-step" data-next="NotificationsStep" data-story="spec/companion/index.md, &quot;Story: Join Margaret's circle&quot;" data-quint="seniorAnswerJoin">Simulate ${esc(her())} taps Yes on tablet</button>
+        <button type="button" class="p-btn full" data-act="pair-cancel">Cancel</button>
+      `;
+    } else {
+      body = `
+        <h2 class="p-card-title">Get ${esc(herPossessive())} alerts</h2>
+        <div class="p-muted">A missed reminder, a request for your OK, or when she asks for you. Problems at home always come through.</div>
+        <button type="button" class="p-btn primary full" data-act="pair-finish" data-alerts="1" data-story="spec/companion/index.md, &quot;Story: Join Margaret's circle&quot;" data-quint="notificationsAnswered">Turn on</button>
+        <button type="button" class="p-btn full" data-act="pair-finish" data-alerts="0" data-story="spec/companion/index.md, &quot;Story: Join Margaret's circle&quot;" data-quint="skipNotifications">Not now</button>
+      `;
+    }
+    return `
+      <section class="p-card" data-proto-id="card-pairing-flow" data-story="spec/companion/index.md, &quot;Story: Join Margaret's circle&quot;" data-quint="openInvite">
+        <div class="p-card-hdr">
+          <span class="p-badge lavender">Pairing · ${esc(step)}</span>
+          <button type="button" class="p-icon-btn" data-act="pair-cancel" aria-label="Close pairing">${ico("x", 16)}</button>
+        </div>
+        ${body}
+      </section>
+    `;
+  }
+
   function renderAuditSub() {
     return `
-      <section class="p-card" data-proto-id="card-zero-phi-push">
+      <section class="p-card" data-proto-id="card-zero-phi-push" data-story='spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"' data-quint="payloadFor">
         <div class="p-card-hdr">
           <h2 class="p-card-title">Zero-PHI Push Preview</h2>
           <span class="p-badge ok">0 PHI</span>
@@ -922,7 +1042,7 @@
         </div>
       </section>
 
-      <section class="p-card" data-proto-id="card-worm-activity">
+      <section class="p-card" data-proto-id="card-worm-activity" data-story='spec/companion/vaultManager.md, "Story: Read what happened in the household"' data-quint="inspectAuditLog">
         <div class="p-card-hdr">
           <h2 class="p-card-title">WORM Audit Activity</h2>
           <span class="p-badge info">6-Yr</span>
@@ -945,14 +1065,21 @@
     if (!S.sheet) return "";
     let body = "";
 
-    if (S.sheet.type === "send-to-mom") {
+    if (S.sheet.type === "send-to-her") {
+      const kind = S.sendDraft.kind || "photos";
+      const choices = SEND_CHOICES[kind] || SEND_CHOICES.photos;
       body = `
         <div class="p-card-hdr">
-          <h2 class="p-card-title">${ico("send", 17)} Send to Mom</h2>
+          <h2 class="p-card-title">${ico("send", 17)} Send to ${esc(her())}</h2>
           <button type="button" class="p-icon-btn" data-act="close-sheet" aria-label="Close">${ico("x", 16)}</button>
         </div>
+        <div class="p-seg" role="group" aria-label="What to send">
+          ${SEND_KINDS.map((k) => `
+            <button type="button" class="p-seg-btn ${kind === k.id ? "active" : ""}" aria-pressed="${kind === k.id}" data-act="send-kind" data-kind="${k.id}" data-story='spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"' data-quint="sendWords">${esc(k.label)}</button>
+          `).join("")}
+        </div>
         <div class="c-photo-grid">
-          ${PHOTO_CHOICES.map((p) => `
+          ${choices.map((p) => `
             <button type="button" class="c-photo-tile ${S.sendDraft.pick === p.id ? "selected" : ""}" data-act="send-pick" data-pick="${p.id}" data-proto-id="send-tile-${p.id}">
               <span class="c-row-icon ${S.sendDraft.pick === p.id ? "ok" : "info"}">${ico(p.icon, 20)}</span>
               <strong>${esc(p.label)}</strong>
@@ -961,23 +1088,10 @@
           `).join("")}
         </div>
         <div class="p-field">
-          <label for="sendCaptionInput">Caption</label>
-          <input class="p-input" id="sendCaptionInput" value="${esc(S.sendDraft.caption)}" placeholder="Add a short note for Margaret">
+          <label for="sendCaptionInput">Note</label>
+          <input class="p-input" id="sendCaptionInput" value="${esc(S.sendDraft.caption)}" placeholder="Add a short note for ${esc(her())}">
         </div>
-        <button type="button" class="p-btn primary full" data-act="send-to-mom-submit" data-proto-id="btn-send-to-mom-go">${ico("send", 16)} Send to Margaret&rsquo;s Tablet</button>
-      `;
-    } else if (S.sheet.type === "cal-sync") {
-      body = `
-        <div class="p-card-hdr">
-          <h2 class="p-card-title">External Calendar Sync</h2>
-          <button type="button" class="p-icon-btn" data-act="close-sheet" aria-label="Close">${ico("x", 16)}</button>
-        </div>
-        <div class="p-muted">Only &ldquo;Margaret (shared)&rdquo; syncs. Personal caregiver events stay strictly private.</div>
-        <div class="c-row">
-          <div><strong>Google Calendar</strong><div class="p-muted">anna.miller@gmail.com</div></div>
-          <span class="p-badge ok">Synced</span>
-        </div>
-        <button type="button" class="p-btn primary full" data-act="cal-sim-import" data-proto-id="btn-cal-import">Simulate Incoming Google Event</button>
+        <button type="button" class="p-btn primary full" data-act="send-to-her-submit" data-proto-id="btn-send-to-her-go" data-story='spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"' data-quint="sendWords">${ico("send", 16)} Send to ${esc(herPossessive())} Tablet</button>
       `;
     } else if (S.sheet.type === "new-event" || S.sheet.type === "edit-event") {
       const ev = S.sheet.type === "edit-event" ? S.events.find((x) => x.id === S.sheet.id) : null;
@@ -989,15 +1103,15 @@
         <div class="p-field"><label for="neTitle">Title</label><input class="p-input" id="neTitle" value="${esc(ev ? ev.title : "Dental checkup with Dr. Lin")}"></div>
         <div class="p-field"><label for="neDay">Day</label><input class="p-input" id="neDay" value="${esc(ev ? ev.day : "Wed, Dec 3")}"></div>
         <div class="p-field"><label for="neTime">Time</label><input class="p-input" id="neTime" value="${esc(ev ? ev.time : "1:00 PM – 2:00 PM")}"></div>
-        <div class="p-field"><label for="neLoc">Location</label><input class="p-input" id="neLoc" value="${esc(ev ? ev.location : "Riverside Dental")}"></div>
+        <div class="p-field"><label for="neLoc">Location</label><input class="p-input" id="neLoc" value="${esc(ev ? ev.location : "Main St Dental")}"></div>
         <div class="p-field">
-          <label for="neTrans">Transport</label>
+          <label for="neTrans">Getting there</label>
           <select class="p-select" id="neTrans">
-            ${["Uber Health (WAV)", "Anna drives", "Tom drives"].map((opt) => `<option ${ev && ev.transport === opt ? "selected" : ""}>${opt}</option>`).join("")}
+            ${["Book a ride", "Susan drives", "David drives", "She gets there herself"].map((opt) => `<option ${ev && ev.transport === opt ? "selected" : ""}>${opt}</option>`).join("")}
           </select>
         </div>
-        ${ev ? "" : `<label style="display:flex;align-items:center;gap:8px;font-weight:600;"><input type="checkbox" id="neTell" checked> Tell Margaret via Grace</label>`}
-        <button type="button" class="p-btn primary full" data-act="cal-save-event" data-id="${esc(ev ? ev.id : "")}" data-proto-id="btn-save-event">${ev ? "Save Changes" : "Add &amp; Sync"}</button>
+        ${ev ? "" : `<label style="display:flex;align-items:center;gap:8px;font-weight:600;"><input type="checkbox" id="neTell" checked> Tell ${esc(her())} via Grace</label>`}
+        <button type="button" class="p-btn primary full" data-act="cal-save-event" data-id="${esc(ev ? ev.id : "")}" data-proto-id="btn-save-event" data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"' data-quint="${ev ? "editAppointment" : "createSharedEvent"}">${ev ? "Save Changes" : "Add"}</button>
       `;
     } else if (S.sheet.type === "new-reminder" || S.sheet.type === "edit-reminder") {
       const rem = S.sheet.type === "edit-reminder" ? S.reminders.find((x) => x.id === S.sheet.id) : null;
@@ -1021,7 +1135,7 @@
       `;
     } else if (S.sheet.type === "del-event") {
       const ev = S.events.find((x) => x.id === S.sheet.id);
-      const reqReason = ev && ev.by !== "Anna";
+      const reqReason = ev && ev.by !== ME;
       body = `
         <div class="p-card-hdr">
           <h2 class="p-card-title">Delete Event</h2>
@@ -1033,17 +1147,6 @@
           <input class="p-input" id="delReasonInput" placeholder="Rescheduled to next week">
         </div>
         <button type="button" class="p-btn destructive full" data-act="cal-delete-confirm" data-id="${esc(S.sheet.id)}" data-proto-id="btn-confirm-del">Confirm Delete</button>
-      `;
-    } else if (S.sheet.type === "new-pw" && S.activeRole === "Admin") {
-      body = `
-        <div class="p-card-hdr">
-          <h2 class="p-card-title">Add E2EE Login</h2>
-          <button type="button" class="p-icon-btn" data-act="close-sheet" aria-label="Close">${ico("x", 16)}</button>
-        </div>
-        <div class="p-field"><label for="npTitle">Service</label><input class="p-input" id="npTitle" value="Electric Company Portal"></div>
-        <div class="p-field"><label for="npUser">Username</label><input class="p-input" id="npUser" value="margaret.h@mail.com"></div>
-        <div class="p-muted">Wrapped on-device to HPKE KEK Epoch #${S.kekEpoch} (Autofill only).</div>
-        <button type="button" class="p-btn primary full" data-act="pw-save" data-proto-id="btn-save-pw">Encrypt &amp; Save</button>
       `;
     } else if (S.sheet.type === "invite") {
       body = `
@@ -1075,10 +1178,10 @@
   }
 
   function renderSafeZone() {
-    if (!VIDEO_CALLING_ENABLED || !S.remote.active) return "";
+    if (!REMOTE_CONTROL_ENABLED || !S.remote.active) return "";
     return `
       <div class="c-safe-zone" data-proto-id="companion-safe-zone">
-        <button type="button" class="p-stop-pill" data-safe-zone="stop-sharing" data-act="remote-stop" data-proto-id="safe-zone-stop-sharing">
+        <button type="button" class="p-stop-pill" data-safe-zone="stop-sharing" data-act="remote-stop" data-proto-id="safe-zone-stop-sharing" data-story='spec/shared/calling.md, "Story: Stop sharing at once and keep talking"' data-quint="stopSeeing">
           ${ico("x", 17)} Stop Sharing
         </button>
       </div>
@@ -1099,7 +1202,7 @@
             const active = S.tab === t.id;
             const count = badges[t.id] || 0;
             return `
-              <button type="button" class="c-tab" data-act="nav-tab" data-tab="${t.id}" data-proto-id="tab-btn-${t.id}" ${active ? 'aria-current="page"' : ""}>
+              <button type="button" class="c-tab" data-act="nav-tab" data-tab="${t.id}" data-proto-id="tab-btn-${t.id}" data-story='spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"' data-quint="tabRoute" ${active ? 'aria-current="page"' : ""}>
                 <span class="c-tab-icon">
                   ${ico(t.icon, 20)}
                   ${count > 0 ? `<span class="c-tab-badge" aria-hidden="true">${count}</span>` : ""}
@@ -1119,11 +1222,12 @@
     bar.innerHTML = ROUTE_CHIPS.filter((c) => !c.adminOnly || S.activeRole === "Admin").map((c) => {
       const isActive =
         (c.hash === "dark" && S.dark) ||
-        (c.hash === "mirror" && VIDEO_CALLING_ENABLED && S.tab === "home" && S.homeSub === "help" && S.remote.active) ||
+        (c.hash === "pairing" && S.pairing.active) ||
+        (c.hash === "mirror" && REMOTE_CONTROL_ENABLED && S.tab === "home" && S.homeSub === "help" && S.remote.active) ||
         (c.hash === "approvals" && S.tab === "home" && S.homeSub === "services" && S.servicesSub === "approvals") ||
         (c.hash === "reminders" && S.tab === "home" && S.homeSub === "services" && S.servicesSub === "reminders") ||
-        (c.hash === "vault" && S.activeRole === "Admin" && S.tab === "people" && S.vaultSub === "passwords") ||
-        (c.hash === S.tab && !["mirror", "approvals", "reminders", "vault", "dark"].includes(c.hash));
+        (c.hash === "vault" && S.activeRole === "Admin" && S.tab === "people" && S.vaultSub === "documents") ||
+        (c.hash === S.tab && !S.pairing.active && !["mirror", "approvals", "reminders", "vault", "dark", "pairing"].includes(c.hash));
       return `<button type="button" class="c-route-chip ${isActive ? "active" : ""}" data-act="jump-route" data-route="${c.hash}" data-proto-id="route-${c.hash}">${c.label}</button>`;
     }).join("");
   }
@@ -1146,8 +1250,9 @@
     screen.classList.toggle("dark", S.dark);
     screen.classList.toggle("light", !S.dark);
 
-    const content =
-      S.tab === "home" ? renderHomeTab()
+    const content = S.pairing.active
+      ? renderPairingView()
+      : S.tab === "home" ? renderHomeTab()
       : S.tab === "calendar" ? renderCalendarTab()
       : renderVaultTab();
 
@@ -1155,16 +1260,16 @@
       <div class="c-status-bar" aria-hidden="true">
         <span class="p-num">9:41</span>
         <span class="c-notch"></span>
-        <span>5G · 92%</span>
+        <span>5G</span>
       </div>
 
       <header class="c-header" data-proto-id="companion-header">
         <div class="c-header-left">
-          <h2 class="c-header-name">${esc(S.seniorName)}</h2>
+          <h2 class="c-header-name">${esc(her())}</h2>
           <span class="p-badge lavender" data-proto-id="companion-care-badge">${ico("shield", 13)} ${esc(S.activeRole)}</span>
         </div>
         <div class="c-header-actions">
-          <button type="button" class="p-icon-btn" data-act="open-sheet" data-sheet="send-to-mom" aria-label="Send to Mom" data-proto-id="hdr-send-to-mom">${ico("send", 16)}</button>
+          <button type="button" class="p-icon-btn" data-act="open-sheet" data-sheet="send-to-her" aria-label="Send to ${esc(her())}" data-proto-id="hdr-send-to-her" data-story='spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"' data-quint="sendWords">${ico("send", 16)}</button>
           <button type="button" class="p-icon-btn" data-act="toggle-theme" aria-label="Toggle theme" data-proto-id="hdr-theme-toggle">${ico(S.dark ? "sun" : "moon", 16)}</button>
         </div>
       </header>
@@ -1207,17 +1312,61 @@
     }
 
     if (act === "nav-tab") {
+      S.pairing.active = false;
       S.tab = target.dataset.tab;
       S.sheet = null;
       render();
       return;
     }
 
-    if (act === "cycle-wifi") {
-      const order = ["WifiConnected", "WifiWeak", "WifiOffline"];
-      const next = order[(order.indexOf(S.tablet.wifi) + 1) % order.length];
-      S.tablet.wifi = next;
-      showToast(`Tablet network: ${wifiBadge().label}`);
+    if (act === "toggle-tablet-offline") {
+      S.tablet.offline = !S.tablet.offline;
+      showToast(S.tablet.offline ? "Tablet offline" : "Tablet back with Grace");
+      render();
+      return;
+    }
+
+    if (act === "call-her-phone") {
+      showToast(`Dialing ${herPossessive()} phone`);
+      render();
+      return;
+    }
+
+    if (act === "start-pairing") {
+      S.pairing.active = true;
+      S.pairing.step = "InviteOpened";
+      S.sheet = null;
+      render();
+      return;
+    }
+
+    if (act === "pair-step") {
+      if (target.dataset.photo === "1") S.pairing.photoSaved = true;
+      S.pairing.step = target.dataset.next || "NotificationsStep";
+      render();
+      return;
+    }
+
+    if (act === "pair-cancel") {
+      S.pairing.active = false;
+      render();
+      return;
+    }
+
+    if (act === "pair-finish") {
+      S.pairing.notificationsOn = target.dataset.alerts === "1";
+      S.pairing.paired = true;
+      S.pairing.active = false;
+      appendAudit(ME, "Auth", `Paired with ${S.seniorName} as ${her()} (alerts ${S.pairing.notificationsOn ? "on" : "off"})`);
+      showToast(`Paired with ${her()}`);
+      render();
+      return;
+    }
+
+    if (act === "set-calls-her") {
+      S.callsHer = target.dataset.name || S.seniorName;
+      appendAudit(ME, "Auth", `Updated companion display name to "${her()}"`);
+      showToast(`Companion calls her ${her()}`);
       render();
       return;
     }
@@ -1227,8 +1376,7 @@
       if (COMPANION_ROLES.includes(nextRole)) {
         S.activeRole = nextRole;
         if (S.activeRole !== "Admin") {
-          if (S.vaultSub === "passwords") S.vaultSub = "circle";
-          if (S.sheet && S.sheet.type === "new-pw") S.sheet = null;
+          if (S.vaultSub === "recovery") S.vaultSub = "circle";
         }
         showToast(`Switched companion role to ${S.activeRole}`);
         render();
@@ -1237,6 +1385,7 @@
     }
 
     if (act === "toggle-perm-see") {
+      if (!REMOTE_CONTROL_ENABLED) return;
       const m = S.circle.find((x) => x.id === target.dataset.id);
       if (m) {
         m.canSeeScreen = !m.canSeeScreen;
@@ -1248,7 +1397,7 @@
     }
 
     if (act === "toggle-perm-control") {
-      if (!VIDEO_CALLING_ENABLED) return;
+      if (!REMOTE_CONTROL_ENABLED) return;
       const m = S.circle.find((x) => x.id === target.dataset.id);
       if (m) {
         m.canControlScreen = !m.canControlScreen;
@@ -1267,12 +1416,12 @@
     }
 
     if (act === "open-mirror-now") {
-      if (!VIDEO_CALLING_ENABLED) return;
+      if (!REMOTE_CONTROL_ENABLED) return;
       S.tab = "home";
       S.homeSub = "help";
       S.remote.active = true;
       S.remote.biometricVerified = true;
-      appendAudit("Anna", "RemoteControl", "Launched Co-Pilot screen help from stuck-task nudge");
+      appendAudit(ME, "RemoteControl", "Launched Co-Pilot screen help from stuck-task nudge");
       showToast("Live Co-Pilot mirror started");
       render();
       return;
@@ -1305,43 +1454,41 @@
       return;
     }
 
+    if (act === "open-send-kind") {
+      const kind = target.dataset.kind || "photos";
+      const list = SEND_CHOICES[kind] || SEND_CHOICES.photos;
+      S.sendDraft.kind = kind;
+      S.sendDraft.pick = list[0].id;
+      S.sheet = { type: "send-to-her", id: null };
+      render();
+      return;
+    }
+
+    if (act === "send-kind") {
+      const kind = target.dataset.kind || "photos";
+      const list = SEND_CHOICES[kind] || SEND_CHOICES.photos;
+      S.sendDraft.kind = kind;
+      S.sendDraft.pick = list[0].id;
+      render();
+      return;
+    }
+
     if (act === "send-pick") {
       S.sendDraft.pick = target.dataset.pick;
       render();
       return;
     }
 
-    if (act === "send-to-mom-submit") {
+    if (act === "send-to-her-submit") {
       const captionInput = document.getElementById("sendCaptionInput");
       const caption = captionInput ? captionInput.value.trim() : S.sendDraft.caption;
-      const picked = PHOTO_CHOICES.find((p) => p.id === S.sendDraft.pick) || PHOTO_CHOICES[0];
-      S.sentToMom.unshift({ id: `s${Date.now()}`, label: picked.label, caption, time: "Just now" });
+      const list = SEND_CHOICES[S.sendDraft.kind || "photos"] || SEND_CHOICES.photos;
+      const picked = list.find((p) => p.id === S.sendDraft.pick) || list[0];
+      S.sentToHer.unshift({ id: `s${Date.now()}`, kind: picked.kind, label: picked.label, caption, time: "Just now" });
       S.sendDraft.caption = "";
       S.sheet = null;
-      appendAudit("Anna", "Phi", `Sent "${picked.label}" to Margaret's tablet`);
-      showToast(`Sent "${picked.label}" to Margaret's tablet`);
-      render();
-      return;
-    }
-
-    if (act === "cal-sim-import") {
-      S.events.unshift({
-        id: `ev${Date.now()}`,
-        title: "Physical therapy session",
-        day: "Fri, Dec 5",
-        time: "10:00 AM – 11:00 AM",
-        location: "Oakwood Rehab",
-        transport: "Uber Health (WAV)",
-        kind: "Appointment",
-        by: "Google Sync",
-        receipt: "Will tell Margaret",
-        vetoed: false,
-        deleted: false,
-        deleteReason: "",
-      });
-      S.sheet = null;
-      appendAudit("GoogleSync", "Phi", "Imported shared Google event (personal events isolated)");
-      showToast("Imported shared Google Calendar event");
+      appendAudit(ME, "Phi", `Sent "${picked.label}" (${picked.kind}) to ${S.seniorName}'s tablet`);
+      showToast(`Sent "${picked.label}" to ${herPossessive()} tablet`);
       render();
       return;
     }
@@ -1352,7 +1499,7 @@
       const day = (document.getElementById("neDay")?.value || "").trim() || "Wed, Dec 3";
       const time = (document.getElementById("neTime")?.value || "").trim() || "1:00 PM – 2:00 PM";
       const location = (document.getElementById("neLoc")?.value || "").trim() || "Home";
-      const transport = document.getElementById("neTrans")?.value || "Anna drives";
+      const transport = document.getElementById("neTrans")?.value || "Susan drives";
       const tell = Boolean(document.getElementById("neTell")?.checked);
       if (editId) {
         const existing = S.events.find((x) => x.id === editId);
@@ -1370,14 +1517,14 @@
           location,
           transport,
           kind: "Appointment",
-          by: "Anna",
-          receipt: tell ? "Will tell Margaret" : "On calendar only",
+          by: ME,
+          receipt: tell ? `Will tell ${S.seniorName}` : "On calendar only",
           vetoed: false,
           deleted: false,
           deleteReason: "",
         });
         appendAudit(S.activeRole, "Phi", `Added shared event "${title}"`);
-        showToast(`Added "${title}" to Margaret's calendar`);
+        showToast(`Added "${title}" to ${herPossessive()} calendar`);
       }
       S.sheet = null;
       render();
@@ -1459,16 +1606,16 @@
     if (act === "cal-delete-confirm") {
       const ev = S.events.find((x) => x.id === target.dataset.id);
       const reason = (document.getElementById("delReasonInput")?.value || "").trim();
-      if (ev && ev.by !== "Anna" && !reason) {
+      if (ev && ev.by !== ME && !reason) {
         showToast(`Reason required to delete ${ev.by}'s event`);
         render();
         return;
       }
       if (ev) {
         ev.deleted = true;
-        ev.deleteReason = reason || "Removed by Anna";
+        ev.deleteReason = reason || `Removed by ${ME}`;
         S.sheet = null;
-        appendAudit("Anna", "Phi", `Deleted "${ev.title}" (${ev.deleteReason})`);
+        appendAudit(ME, "Phi", `Deleted "${ev.title}" (${ev.deleteReason})`);
         showToast(`Deleted "${ev.title}"`);
         render();
       }
@@ -1495,8 +1642,8 @@
       const ap = S.approvals.find((x) => x.id === target.dataset.id);
       if (ap && (!ap.requireInspection || ap.inspected)) {
         ap.status = "approved";
-        appendAudit("Anna", "Phi", `Co-signed ${ap.title} (${ap.amount}); awaiting Margaret final tap`);
-        showToast(`Co-signed ${ap.amount} — waiting on Margaret's final tap`);
+        appendAudit(ME, "Phi", `Co-signed ${ap.title} (${ap.amount}); awaiting ${S.seniorName} final tap`);
+        showToast(`Co-signed ${ap.amount} — waiting on ${herPossessive()} final tap`);
         render();
       }
       return;
@@ -1506,7 +1653,7 @@
       const ap = S.approvals.find((x) => x.id === target.dataset.id);
       if (ap) {
         ap.status = "declined";
-        appendAudit("Anna", "Phi", `Declined ${ap.title} (${ap.amount})`);
+        appendAudit(ME, "Phi", `Declined ${ap.title} (${ap.amount})`);
         showToast(`Declined ${ap.title}`);
         render();
       }
@@ -1526,8 +1673,8 @@
 
     if (act === "set-care-mode") {
       S.careMode = target.dataset.mode;
-      appendAudit("Anna", "Auth", `CarePlanMode changed to ${S.careMode}`);
-      showToast(`Care mode: ${careModeLabel(S.careMode)}`);
+      appendAudit(ME, "Auth", `CarePlanMode changed to ${S.careMode} (${careModeLabel(S.careMode)})`);
+      showToast(`Care plan: ${careModeLabel(S.careMode)}`);
       render();
       return;
     }
@@ -1540,16 +1687,64 @@
     }
 
     if (act === "remote-mode") {
-      if (!VIDEO_CALLING_ENABLED) return;
+      if (!REMOTE_CONTROL_ENABLED) return;
       S.remote.mode = target.dataset.mode;
       render();
       return;
     }
 
+    if (act === "rc-action") {
+      if (!REMOTE_CONTROL_ENABLED) return;
+      S.remote.rcAction = target.dataset.rc || "tap";
+      S.remote.lastCommand = `Mode: ${S.remote.rcAction}`;
+      render();
+      return;
+    }
+
+    if (act === "rc-zoom") {
+      if (!REMOTE_CONTROL_ENABLED) return;
+      S.remote.zoom = S.remote.zoom === "zoom" ? "fit" : "zoom";
+      render();
+      return;
+    }
+
+    if (act === "rc-scroll") {
+      if (!REMOTE_CONTROL_ENABLED || !S.remote.active || S.remote.flagSecure) return;
+      const dir = target.dataset.dir === "up" ? "up" : "down";
+      S.remote.lastCommand = `Scroll ${dir}`;
+      appendAudit(ME, "RemoteControl", `Sent Scroll(${dir}) to live tablet mirror`);
+      showToast(`Scrolled tablet ${dir}`);
+      render();
+      return;
+    }
+
+    if (act === "rc-key") {
+      if (!REMOTE_CONTROL_ENABLED || !S.remote.active || S.remote.flagSecure) return;
+      const key = target.dataset.key || "Back";
+      S.remote.lastCommand = `Key: ${key}`;
+      appendAudit(ME, "RemoteControl", `Sent PressKey(${key}) to live tablet mirror`);
+      showToast(`Pressed ${key} on tablet`);
+      render();
+      return;
+    }
+
+    if (act === "rc-type") {
+      if (!REMOTE_CONTROL_ENABLED || !S.remote.active || S.remote.flagSecure) return;
+      const input = document.getElementById("rcTypeInput");
+      const text = (input ? input.value : S.remote.typeDraft).trim();
+      if (!text) return;
+      S.remote.typeDraft = "";
+      S.remote.lastCommand = `Typed text`;
+      appendAudit(ME, "RemoteControl", "Sent TypeText to non-secret field on live mirror");
+      showToast("Typed text to tablet");
+      render();
+      return;
+    }
+
     if (act === "remote-start") {
-      if (!VIDEO_CALLING_ENABLED) return;
+      if (!REMOTE_CONTROL_ENABLED) return;
       S.remote.active = true;
-      appendAudit("Anna", "RemoteControl", `Started ${S.remote.mode} live tablet mirror`);
+      appendAudit(ME, "RemoteControl", `Started ${S.remote.mode} live tablet mirror`);
       showToast(`Remote mirror active (${S.remote.mode})`);
       render();
       return;
@@ -1558,15 +1753,16 @@
     if (act === "remote-stop") {
       S.remote.active = false;
       S.remote.flagSecure = false;
-      appendAudit("Anna", "RemoteControl", "Stopped remote screen sharing via safe-zone control");
+      appendAudit(ME, "RemoteControl", "Stopped remote screen sharing via kill switch");
       showToast("Screen sharing stopped");
       render();
       return;
     }
 
     if (act === "toggle-flag-secure") {
+      if (!REMOTE_CONTROL_ENABLED) return;
       S.remote.flagSecure = !S.remote.flagSecure;
-      S.remote.surface = S.remote.flagSecure ? "Passwords (FLAG_SECURE)" : "Riverside Water — Pay Bill";
+      S.remote.surface = S.remote.flagSecure ? "Passwords (FLAG_SECURE)" : "Chase — Pay Bill";
       if (S.remote.flagSecure) {
         appendAudit("DeviceHost", "RemoteControl", "Hardware FLAG_SECURE blacked out remote mirror & blocked input");
         showToast("FLAG_SECURE blackout engaged");
@@ -1578,6 +1774,7 @@
     }
 
     if (act === "mirror-point") {
+      if (!REMOTE_CONTROL_ENABLED) return;
       if (!S.remote.active) S.remote.active = true;
       if (S.remote.flagSecure) {
         showToast("Input blocked while FLAG_SECURE is active");
@@ -1589,6 +1786,7 @@
       const y = Math.max(10, Math.min(90, Math.round(((event.clientY - rect.top) / rect.height) * 100)));
       S.remote.pointerX = x;
       S.remote.pointerY = y;
+      S.remote.lastCommand = S.remote.rcAction === "longpress" ? "Long-press" : S.remote.rcAction === "drag" ? "Drag" : "Tap";
       render();
       return;
     }
@@ -1597,8 +1795,8 @@
       if (!VIDEO_CALLING_ENABLED) return;
       S.call.phase = "Active";
       const mode = target.dataset.mode;
-      S.call.captions.push({ who: "Anna", text: mode === "DropIn" ? "Drop-in connected — hi Mom!" : "Video call connected." });
-      appendAudit("Anna", "Phi", `Started trusted family ${mode} call`);
+      S.call.captions.push({ who: ME, text: mode === "DropIn" ? `Drop-in connected — hi ${her()}!` : "Video call connected." });
+      appendAudit(ME, "Phi", `Started trusted family ${mode} call`);
       showToast(`${mode} call active`);
       render();
       return;
@@ -1608,7 +1806,7 @@
       const rttInput = document.getElementById("rttInput");
       const text = (rttInput ? rttInput.value : S.call.rttDraft).trim();
       if (text) {
-        S.call.captions.push({ who: "Anna (RTT)", text });
+        S.call.captions.push({ who: `${ME} (RTT)`, text });
         S.call.rttDraft = "";
         render();
       }
@@ -1616,10 +1814,11 @@
     }
 
     if (act === "call-fold-screen") {
+      if (!REMOTE_CONTROL_ENABLED) return;
       S.call.foldedScreenHelp = true;
       S.remote.active = true;
       S.remote.mode = "CoPilotPointer";
-      appendAudit("Anna", "RemoteControl", "Folded active family video call into Co-Pilot Screen Help");
+      appendAudit(ME, "RemoteControl", "Folded active family video call into Co-Pilot Screen Help");
       showToast("Folded video call into Co-Pilot Screen Help");
       render();
       return;
@@ -1641,14 +1840,14 @@
 
     if (act === "vault-unlock") {
       S.vaultUnlocked = true;
-      appendAudit("Anna", "Auth", "Household Vault unlocked via Face ID + attestation");
+      appendAudit(ME, "Auth", "Household Vault unlocked via Face ID + attestation");
       showToast("Vault unlocked");
       render();
       return;
     }
 
     if (act === "vault-sub") {
-      if (target.dataset.sub === "passwords" && S.activeRole !== "Admin") return;
+      if (target.dataset.sub === "recovery" && S.activeRole !== "Admin") return;
       S.vaultSub = target.dataset.sub;
       render();
       return;
@@ -1657,39 +1856,15 @@
     if (act === "toggle-vault-mode") {
       if (S.activeRole !== "Admin") return;
       S.vaultMode = S.vaultMode === "SeniorAutofillOnly" ? "SeniorFull" : "SeniorAutofillOnly";
-      appendAudit("Anna", "Vault", `Switched senior VaultMode to ${S.vaultMode}`);
+      appendAudit(ME, "Vault", `Switched senior VaultMode to ${S.vaultMode}`);
       showToast(`VaultMode: ${S.vaultMode}`);
-      render();
-      return;
-    }
-
-    if (act === "rotate-pw") {
-      if (S.activeRole !== "Admin") return;
-      const pw = S.passwords.find((x) => x.id === target.dataset.id);
-      if (pw) {
-        pw.needsRotation = false;
-        appendAudit("Anna", "Vault", `Confirmed password rotation for ${pw.title}`);
-        showToast(`${pw.title} marked rotated`);
-        render();
-      }
-      return;
-    }
-
-    if (act === "pw-save") {
-      if (S.activeRole !== "Admin") return;
-      const title = (document.getElementById("npTitle")?.value || "").trim() || "New Login";
-      const user = (document.getElementById("npUser")?.value || "").trim() || "margaret.h@mail.com";
-      S.passwords.unshift({ id: `pw${Date.now()}`, title, subtitle: user, autofillOnly: true, needsRotation: false });
-      S.sheet = null;
-      appendAudit("Anna", "Vault", `Added E2EE login "${title}" (Epoch #${S.kekEpoch}, 0 plaintext logged)`);
-      showToast(`Encrypted "${title}" to Household Vault`);
       render();
       return;
     }
 
     if (act === "exec-rec-start") {
       S.executorRecovery = "DelayActive";
-      appendAudit("Anna", "Vault", "Initiated 72h 2-of-2 Shamir Executor Vault Recovery");
+      appendAudit(ME, "Vault", "Initiated 72h 2-of-2 Shamir Executor Vault Recovery");
       showToast("72h Executor Recovery started (vetoable)");
       render();
       return;
@@ -1708,7 +1883,7 @@
       const scope = target.dataset.scope;
       if (doc && scope && Object.hasOwn(doc.scopes, scope)) {
         doc.scopes[scope] = !doc.scopes[scope];
-        appendAudit("Anna", "Phi", `Updated ${doc.title} scope ${scope}=${String(doc.scopes[scope])}`);
+        appendAudit(ME, "Phi", `Updated ${doc.title} scope ${scope}=${String(doc.scopes[scope])}`);
         render();
       }
       return;
@@ -1733,8 +1908,7 @@
       if (member) {
         member.status = "Revoked";
         S.kekEpoch += 1;
-        S.passwords.forEach((p) => { p.needsRotation = true; });
-        appendAudit("Anna", "Vault", `Revoked ${member.name} · rotated KEK Epoch #${S.kekEpoch}`);
+        appendAudit(ME, "Vault", `Revoked ${member.name} · rotated KEK Epoch #${S.kekEpoch}`);
         showToast(`Revoked ${member.name} · KEK Epoch #${S.kekEpoch}`);
         render();
       }
@@ -1744,9 +1918,9 @@
     if (act === "invite-save") {
       const name = (document.getElementById("invName")?.value || "").trim() || "New Member";
       const role = document.getElementById("invRole")?.value || "FamilyMember";
-      S.circle.push({ id: `c${Date.now()}`, name, role, relation: "Invited", status: "Active", avatar: "a6" });
+      S.circle.push({ id: `c${Date.now()}`, name, role, relation: "Invited", status: "Active", avatar: "a6", canSeeScreen: false, canControlScreen: false });
       S.sheet = null;
-      appendAudit("Anna", "Auth", `Invited ${name} (${role}) to Care Circle`);
+      appendAudit(ME, "Auth", `Invited ${name} (${role}) to Care Circle`);
       showToast(`Invited ${name} to Care Circle`);
       render();
     }
@@ -1777,6 +1951,10 @@
       }
     } else if (el.id === "rttInput") {
       S.call.rttDraft = el.value;
+    } else if (el.id === "rcTypeInput") {
+      S.remote.typeDraft = el.value;
+    } else if (el.id === "callsHerCustomInput") {
+      S.callsHerCustom = el.value;
     } else if (el.id === "sendCaptionInput") {
       S.sendDraft.caption = el.value;
     } else if (el.id === "tabletHomeAddr") {

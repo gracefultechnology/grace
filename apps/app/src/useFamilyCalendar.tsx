@@ -14,7 +14,17 @@ export function useFamilyCalendar() {
   const event = family.find((row) => row.key === opened);
   const close = () => setOpened("");
   const dialog = event && <BrowserDialog title={event.title} onEscape={close}
-    actions={<Button variant="prominent" size="pill" onClick={close}>Close</Button>}>
+    actions={
+      <Button
+        variant="prominent"
+        size="pill"
+        data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"'
+        data-quint="createSharedEvent"
+        onClick={close}
+      >
+        Close
+      </Button>
+    }>
     <BrowserDialogText>{formatLongDate(dayOf(event.at))} · {timeLabel(event.at)}</BrowserDialogText>
     {event.place && <BrowserDialogText>{event.place}</BrowserDialogText>}
     <BrowserDialogText>Shared by {event.author || "your family"} in Companion</BrowserDialogText>

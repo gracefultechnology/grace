@@ -1,6 +1,7 @@
-// spec/kinds/nativeBridge.md, "Every native call targets one of Grace's 17 registered Capacitor plugins"; spec/kinds/nativeBridge.md, "A native call's sender is admitted by its step's guard, or empty where it drives no step or its machine names no sender"
+// spec/kinds/nativeBridge.md, "Every native call targets one of Grace's 21 registered Capacitor plugins"; spec/kinds/nativeBridge.md, "A native call's sender is admitted by its step's guard, or empty where it drives no step or its machine names no sender"
 import { Capacitor } from "@capacitor/core"
 import type { Accepted, Bound, Sender } from "../../gen/_machine.ts"
+import { instances as accountsInstances } from "../../gen/app__accounts.effect.vibe"
 import { instances as calendarViewInstances } from "../../gen/app__calendarView.effect.vibe"
 import { instances as conversationInstances } from "../../gen/app__conversation.effect.vibe"
 import { instances as filesInstances } from "../../gen/app__files.effect.vibe"
@@ -83,6 +84,7 @@ export const queryNativeCall = <
 
 export const nativeBridgeCalls: readonly NativeCallInstance[] = [
   ...setupInstances.NativeCall,
+  ...accountsInstances.NativeCall,
   ...calendarViewInstances.NativeCall,
   ...conversationInstances.NativeCall,
   ...filesInstances.NativeCall,

@@ -1,7 +1,6 @@
 package technology.graceful.grace;
 
 import android.Manifest;
-import android.app.Activity;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -16,10 +15,10 @@ import android.net.wifi.WifiInfo;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.PowerManager;
-import android.view.Window;
-import android.view.WindowManager;
 import androidx.core.content.ContextCompat;
 import ai.eliza.plugins.wifi.WiFiStateReader;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -33,12 +32,25 @@ public class GraceDevicePlugin extends Plugin {
  private static final String VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION";
  private static final String MUTE_CHANGED = "android.media.STREAM_MUTE_CHANGED_ACTION";
  private static final String STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE";
+ private final ExecutorService hardeningExecutor = Executors.newSingleThreadExecutor(task -> {
+  Thread thread = new Thread(task, "GraceDeviceHardening");
+  thread.setDaemon(true);
+  return thread;
+ });
  private AudioManager audio;
  private final BroadcastReceiver reports = new BroadcastReceiver() {
   @Override public void onReceive(Context context, Intent intent) {
    String action = intent.getAction();
    if (GraceDeviceOwner.LOCK_TASK_CHANGED.equals(action)) {
     getBridge().triggerWindowJSEvent("android-lock-task-changed");
+   } else if (GraceDeviceOwner.ACTION_VAULT_AUTO_LOCKED.equals(action)) {
+    notifyListeners("vaultAutoLocked", new JSObject().put("idleSeconds", intent.getLongExtra("idleSeconds", 180L)));
+   } else if (GraceDeviceOwner.ACTION_AMBIENT_PRIVACY_BLANKED.equals(action)) {
+    notifyListeners("ambientPrivacyBlanked", new JSObject().put("idleSeconds", intent.getLongExtra("idleSeconds", 300L)));
+   } else if (GraceDeviceOwner.ACTION_REMOTE_LOCK_APPLIED.equals(action)) {
+    notifyListeners("remoteLockApplied", new JSObject().put("reportedStolen", true));
+   } else if (GraceDeviceOwner.ACTION_REMOTE_WIPE_COMPLETED.equals(action)) {
+    notifyListeners("remoteWipeCompleted", new JSObject().put("wipePhase", "FullyWipedPhase"));
    } else if (VOLUME_CHANGED.equals(action) || MUTE_CHANGED.equals(action)) {
     if (intent.getIntExtra(STREAM_TYPE, MEDIA) == MEDIA) notifyListeners("volume", volume());
    } else notifyListeners("screen", new JSObject().put("on", Intent.ACTION_SCREEN_ON.equals(action)));
@@ -52,11 +64,16 @@ public class GraceDevicePlugin extends Plugin {
   changes.addAction(VOLUME_CHANGED);
   changes.addAction(MUTE_CHANGED);
   changes.addAction(GraceDeviceOwner.LOCK_TASK_CHANGED);
+  changes.addAction(GraceDeviceOwner.ACTION_VAULT_AUTO_LOCKED);
+  changes.addAction(GraceDeviceOwner.ACTION_AMBIENT_PRIVACY_BLANKED);
+  changes.addAction(GraceDeviceOwner.ACTION_REMOTE_LOCK_APPLIED);
+  changes.addAction(GraceDeviceOwner.ACTION_REMOTE_WIPE_COMPLETED);
   ContextCompat.registerReceiver(getContext(), reports, changes, ContextCompat.RECEIVER_NOT_EXPORTED);
  }
 
  @Override protected void handleOnDestroy() {
   getContext().unregisterReceiver(reports);
+  hardeningExecutor.shutdownNow();
   super.handleOnDestroy();
  }
 
@@ -64,21 +81,123 @@ public class GraceDevicePlugin extends Plugin {
   audio.adjustStreamVolume(MEDIA, up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER, 0);
  }
 
- @PluginMethod public void getDevice(PluginCall call) {
+ // spec/app/shell.md, "Low battery pauses background work and lets Android sleep"
+ @PluginMethod public void setPowerDemand(PluginCall call) {
+  Boolean agent = call.getBoolean("agent");
+  Boolean idle = call.getBoolean("idle");
+  if (agent == null || idle == null || (agent && idle)) {
+   call.reject("Invalid power demand", "invalid-demand");
+   return;
+  }
   getBridge().executeOnMainThread(() -> {
-   Activity activity = getActivity();
-   if (activity == null) {
+   if (!(getActivity() instanceof MainActivity activity) || activity.isDestroyed()) {
     call.reject("Device unavailable", "device_unavailable");
     return;
    }
-   call.resolve(new JSObject()
+   activity.setPowerDemand(agent, idle);
+   call.resolve();
+  });
+ }
+
+ @PluginMethod public void getDevice(PluginCall call) {
+  getBridge().executeOnMainThread(() -> {
+   if (!(getActivity() instanceof MainActivity activity)) {
+    call.reject("Device unavailable", "device_unavailable");
+    return;
+   }
+   call.resolve(GraceDeviceEdition.facts(activity)
     .put("volume", volume())
     .put("brightness", brightness(activity))
     .put("lockTaskActive", GraceDeviceOwner.pinned(activity))
-    .put("osImage", GraceImageCapability.isActive(activity))
-    .put("managed", GraceDeviceOwner.manages(activity))
     .put("battery", battery())
-    .put("screenOn", getContext().getSystemService(PowerManager.class).isInteractive()));
+    .put("screenOn", getContext().getSystemService(PowerManager.class).isInteractive())
+    .put("idleSeconds", GraceDeviceOwner.idleSeconds())
+    .put("vaultAutoLocked", GraceDeviceOwner.isVaultAutoLocked())
+    .put("ambientPrivacyBlanked", GraceDeviceOwner.isAmbientPrivacyBlanked())
+    .put("mtlsProvisioned", GraceEnclaveRequest.hasMtlsClientCertificate()));
+  });
+ }
+
+ // spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"
+ @PluginMethod public void getAttestationReport(PluginCall call) {
+  Context context = getContext();
+  if (context == null) {
+   call.reject("Device unavailable", "device_unavailable");
+   return;
+  }
+  String nonce = call.getString("nonce");
+  Long cloudProjectNumber = call.getLong("cloudProjectNumber");
+  hardeningExecutor.execute(() -> {
+   try {
+    call.resolve(GraceAttestation.buildReport(context.getApplicationContext(), nonce, cloudProjectNumber));
+   } catch (Exception failed) {
+    call.reject("Attestation unavailable", "attestation_unavailable");
+   }
+  });
+ }
+
+ @PluginMethod public void reportAttestationResult(PluginCall call) {
+  Context context = getContext();
+  if (context == null) {
+   call.reject("Device unavailable", "device_unavailable");
+   return;
+  }
+  boolean verified = Boolean.TRUE.equals(call.getBoolean("verified", false));
+  String kind = call.getString("attestation", "AttestFailed");
+  boolean avbOk = Boolean.TRUE.equals(call.getBoolean("avbOk", false));
+  GraceAttestation.applyAttestationResult(context.getApplicationContext(), verified, kind, avbOk);
+  call.resolve(new JSObject()
+   .put("vaultAllowed", GraceAttestation.isVaultAllowed(context))
+   .put("remoteControlAllowed", GraceAttestation.isRemoteControlAllowed(context)));
+ }
+
+ // spec/platform/deviceHardening.md, "Story: Enforce two-tier tablet auto-lock and Keystore-first remote crypto-wipe"
+ @PluginMethod public void recordUserActivity(PluginCall call) {
+  Context context = getContext();
+  if (context == null) {
+   call.reject("Device unavailable", "device_unavailable");
+   return;
+  }
+  if (GraceDeviceOwner.isWipedOrStolenLocked(context)) {
+   call.reject("Device is locked", "device_locked");
+   return;
+  }
+  GraceDeviceOwner.recordUserActivity(context);
+  call.resolve(new JSObject()
+   .put("idleSeconds", GraceDeviceOwner.idleSeconds())
+   .put("ambientPrivacyBlanked", GraceDeviceOwner.isAmbientPrivacyBlanked()));
+ }
+
+ @PluginMethod public void applyRemoteLock(PluginCall call) {
+  Context context = getContext();
+  if (context == null) {
+   call.reject("Device unavailable", "device_unavailable");
+   return;
+  }
+  long offlineDays = call.getLong("offlineDays", 0L);
+  GraceDeviceOwner.remoteLockStolenDevice(context, Math.max(0L, offlineDays));
+  call.resolve(new JSObject()
+   .put("reportedStolen", true)
+   .put("offlineDays", GraceDeviceOwner.offlineDays(context)));
+ }
+
+ @PluginMethod public void performRemoteWipe(PluginCall call) {
+  Context context = getContext();
+  if (context == null) {
+   call.reject("Device unavailable", "device_unavailable");
+   return;
+  }
+  boolean factoryReset = Boolean.TRUE.equals(call.getBoolean("factoryReset", false));
+  hardeningExecutor.execute(() -> {
+   boolean wiped = GraceDeviceOwner.performKeystoreFirstRemoteWipe(context.getApplicationContext(), factoryReset);
+   if (wiped) {
+    call.resolve(new JSObject()
+     .put("keystoreDestroyed", true)
+     .put("localFilesErased", GraceDeviceOwner.localFilesErased(context))
+     .put("wipePhase", GraceDeviceOwner.wipePhase(context)));
+   } else {
+    call.reject("Keystore destruction failed before local wipe", "wipe_failed");
+   }
   });
  }
 
@@ -166,20 +285,17 @@ public class GraceDevicePlugin extends Plugin {
 
  @PluginMethod public void setBrightness(PluginCall call) {
   Integer percent = call.getInt("percent");
-  if (percent == null || percent < 0 || percent > 100) {
+  Integer night = call.getInt("night", percent);
+  if (percent == null || percent < 0 || percent > 100 || night < 0 || night > 100) {
    call.reject("The brightness is outside 0 to 100 percent", "invalid-percent");
    return;
   }
   getBridge().executeOnMainThread(() -> {
-   Activity activity = getActivity();
-   if (activity == null) {
+   if (!(getActivity() instanceof MainActivity activity)) {
     call.reject("Device unavailable", "device_unavailable");
     return;
    }
-   Window window = activity.getWindow();
-   WindowManager.LayoutParams attributes = window.getAttributes();
-   attributes.screenBrightness = percent / 100f;
-   window.setAttributes(attributes);
+   activity.chooseBrightness(percent / 100f, night / 100f);
    call.resolve(brightness(activity));
   });
  }
@@ -188,15 +304,16 @@ public class GraceDevicePlugin extends Plugin {
   return new JSObject().put("step", audio.getStreamVolume(MEDIA)).put("min", audio.getStreamMinVolume(MEDIA)).put("max", audio.getStreamMaxVolume(MEDIA)).put("muted", audio.isStreamMute(MEDIA));
  }
 
- private JSObject brightness(Activity activity) {
-  float level = activity.getWindow().getAttributes().screenBrightness;
+ private JSObject brightness(MainActivity activity) {
+  float level = activity.chosenBrightness();
   return level < 0 ? new JSObject() : new JSObject().put("percent", Math.round(level * 100));
  }
 
  private JSObject battery() {
   BatteryManager battery = getContext().getSystemService(BatteryManager.class);
-  int percent = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
-  JSObject facts = new JSObject().put("charging", battery.isCharging());
+  GracePower power = GracePower.get(getContext());
+  int percent = power.percent();
+  JSObject facts = new JSObject().put("charging", battery.isCharging()).put("saving", power.saving());
   return percent < 0 ? facts : facts.put("percent", percent);
  }
 }

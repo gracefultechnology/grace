@@ -6,7 +6,7 @@ import type { Browser, Page } from "playwright";
 import { defineCommand, type CommandResult } from "../runner.ts";
 import { protoMeta } from "./descriptors.ts";
 
-export const CAMILLA_SHA256 = "fe46c8335994571f096834bde3d908c3f8f4d50d518b2d637fe2a6c219103def";
+export const CAMILLA_SHA256 = "93a9c910f0a16909a30cc5cf6fb869d4e003e322c5b48d2e94fd763c80bcd09c";
 export const CAMILLA_CHANGED = "Camilla's prototype changed: review her change, then re-pin.";
 
 export const protoPaths = {
@@ -82,17 +82,25 @@ function cssVariables(prefix: string, group: unknown): readonly string[] {
 
 export function layerStyle(tokens: unknown, css: string): string {
   const root = isRecord(tokens) ? tokens : {};
-  const color = isRecord(root.color) ? root.color.light : undefined;
+  const lightColor = isRecord(root.color) ? root.color.light : undefined;
+  const darkColor = isRecord(root.color) ? root.color.dark : undefined;
   const motion = isRecord(root.motion) ? root.motion : {};
   const variables = [
-    ...cssVariables("", color),
+    ...cssVariables("", lightColor),
     ...cssVariables("r-", root.rounded),
     ...cssVariables("font-", root.font),
     ...cssVariables("duration-", motion.duration),
     ...cssVariables("ease-", motion.ease),
     ...(typeof root.radius === "string" ? [`--gx-radius:${root.radius}`] : []),
   ];
-  return `:root{${variables.join(";")}}\n${css.trim()}`;
+  const darkVariables = cssVariables("", darkColor);
+  const darkBlocks = darkVariables.length > 0
+    ? [
+        `.dark,[data-theme="dark"]{${darkVariables.join(";")}}`,
+        `@media (prefers-color-scheme:dark){:root:not(.light):not([data-theme="light"]){${darkVariables.join(";")}}}`,
+      ]
+    : [];
+  return [`:root{${variables.join(";")}}`, ...darkBlocks, css.trim()].join("\n");
 }
 
 function browserDomainLibrary(): string {
@@ -249,8 +257,9 @@ interface ProbePage {
   readonly errors: string[];
 }
 
-async function openPage(browser: Browser, url: string): Promise<ProbePage> {
+async function openPage(browser: Browser, url: string, fixedTime?: Date): Promise<ProbePage> {
   const page = await browser.newPage({ viewport: VIEWPORT });
+  if (fixedTime) await page.clock.install({ time: fixedTime });
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.addInitScript(() => {
@@ -317,7 +326,7 @@ async function camillaJourney(page: Page, view: JourneyView): Promise<readonly s
   await step(async () => {
     await page.fill("#field", "Help me pay my Chase bill");
     await page.press("#field", "Enter");
-    await page.getByText("Yes, open Chase").click({ timeout: 20_000 });
+    await page.getByText("Yes, open chase.com").click({ timeout: 20_000 });
     await page.waitForSelector('#pg [data-f="password"]', { timeout: 60_000 });
   });
   await step(async () => {
@@ -502,9 +511,9 @@ async function pageChecks(probe: ProbePage, shotsDir: string | undefined, shots:
   }
   return [
     {
-      name: "fivePages",
+      name: "homeStops",
       ok: failures.length === 0,
-      detail: failures.length === 0 ? `Arrows, dots, swipe and rail Home reach positions 1 to 7. Compact mode keeps the position. Peeks measure ${peeks.join(", ")}px.` : failures.join("; "),
+      detail: failures.length === 0 ? `Arrows, dots, swipe and rail Home reach stops 1 to 7 (8 with ?calling=1). Compact mode keeps the position. Peeks measure ${peeks.join(", ")}px.` : failures.join("; "),
     },
   ];
 }
@@ -577,6 +586,7 @@ async function ownerRulesCheck(probe: ProbePage): Promise<CheckOutcome> {
 async function mirrorCheck(browser: Browser, url: string): Promise<CheckOutcome> {
   const enabled = new URL(url);
   enabled.searchParams.set("calling", "1");
+  enabled.searchParams.set("remoteControl", "1");
   const probe = await openPage(browser, enabled.href);
   const { page } = probe;
   const see = page.getByRole("switch", { name: /^Can see my screen/ });
@@ -627,7 +637,7 @@ async function mirrorCheck(browser: Browser, url: string): Promise<CheckOutcome>
 }
 
 async function medicineTimesCheck(browser: Browser, url: string): Promise<CheckOutcome> {
-  const probe = await openPage(browser, url);
+  const probe = await openPage(browser, url, new Date(2026, 11, 14, 7, 5, 0));
   const scenario = probe.page.getByRole("button", { name: /^(?:Pills are due|Reminder is due)$/ });
   const legacy = (await scenario.textContent())?.trim() === "Pills are due";
   const read = () => probe.page.evaluate(() => {

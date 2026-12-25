@@ -11,6 +11,7 @@ export type SettingsSwitchRowProps = Omit<ListRowProps, "title" | "trailing" | "
   /** Called with the new value when the row or its switch is tapped. */
   onCheckedChange?: (checked: boolean) => void;
   disabled?: boolean;
+  switchBinding?: { "data-story": string; "data-quint": string };
 };
 
 /**
@@ -18,7 +19,7 @@ export type SettingsSwitchRowProps = Omit<ListRowProps, "title" | "trailing" | "
  * flips it (prototype `.a-row` with `.a-sw`).
  * @design packages/design-system/design.md#windows
  */
-export function SettingsSwitchRow({ title, subtitle, checked, onCheckedChange, disabled, className, ...props }: SettingsSwitchRowProps) {
+export function SettingsSwitchRow({ title, subtitle, checked, onCheckedChange, disabled, switchBinding, className, ...props }: SettingsSwitchRowProps) {
   const id = useId();
   return (
     <ListRow
@@ -28,7 +29,7 @@ export function SettingsSwitchRow({ title, subtitle, checked, onCheckedChange, d
         </label>
       }
       subtitle={subtitle ? <span className="whitespace-normal">{subtitle}</span> : undefined}
-      trailing={<Switch id={id} checked={checked} onCheckedChange={onCheckedChange} disabled={disabled} />}
+      trailing={<Switch id={id} checked={checked} onCheckedChange={onCheckedChange} disabled={disabled} {...switchBinding} />}
       className={cn(!disabled && "active:scale-[.99]", className)}
       {...props}
       onClick={undefined}

@@ -10,10 +10,14 @@ import { pathToFileURL } from "node:url";
 import {
   createDesktopFilesStore,
   createDesktopVaultStore,
+  forwardBoundaryRoute,
+  googleSignInOrigin,
   installEmulatedNetworkBoundaryRoutes,
   isHopByHopHeader,
+  opensWebsiteWindow,
   proxyApiHttpRequest,
   proxyApiWebSocketUpgrade,
+  refusesEmbeddedSignIn,
   type DesktopFilesStore,
   type DesktopVaultStore,
   type PlaywrightRoutablePage,
@@ -78,6 +82,42 @@ export type LlmAuditCall = {
   readonly rawAssistantJson: string;
 };
 
+export type DesktopPrivateViewController = {
+  readonly isProtected: () => boolean;
+  readonly activeViews: () => readonly string[];
+  readonly verificationRequests: () => readonly string[];
+  readonly dispatch: (method: string, payload: Record<string, unknown>) => { readonly protected: boolean; readonly views: readonly string[] } | undefined;
+};
+
+export function createDesktopPrivateViewController(): DesktopPrivateViewController {
+  const protectedViews = new Set<string>();
+  const verificationRequests: string[] = [];
+
+  return {
+    isProtected: () => protectedViews.size > 0,
+    activeViews: () => [...protectedViews].sort(),
+    verificationRequests: () => [...verificationRequests],
+    dispatch: (method: string, payload: Record<string, unknown>) => {
+      if (method === "protect") {
+        const view = asString(payload.view) || "default";
+        const active = payload.active === true || payload.protected === true;
+        if (active) {
+          protectedViews.add(view);
+        } else {
+          protectedViews.delete(view);
+        }
+        return { protected: protectedViews.size > 0, views: [...protectedViews].sort() };
+      }
+      if (method === "openVerificationApp") {
+        const app = asString(payload.app) || "email";
+        verificationRequests.push(app);
+        return undefined;
+      }
+      return undefined;
+    },
+  };
+}
+
 export type AppSimTelemetry = {
   readonly usage: WalkthroughTokenUsage;
   readonly piiLeakDetected: boolean;
@@ -90,6 +130,8 @@ export type AppSimTelemetry = {
   readonly apiTurns: number;
   readonly lastFrameUrl: string;
   readonly privateVerificationRequests: readonly string[];
+  readonly privateViewProtected: boolean;
+  readonly privateViewViews: readonly string[];
 };
 
 export type AppSimHostOptions = {
@@ -130,6 +172,11 @@ export type PlaywrightFrameLike = {
   name(): string;
 };
 
+type SystemBrowserContext = {
+  newPage(): Promise<PlaywrightRoutablePage & { goto(url: string): Promise<unknown> }>;
+  close(): Promise<void>;
+};
+
 export type PlaywrightPageHostLike = PlaywrightRoutablePage & {
   mainFrame(): PlaywrightFrameLike;
   frames(): PlaywrightFrameLike[];
@@ -142,6 +189,8 @@ export type PlaywrightPageHostLike = PlaywrightRoutablePage & {
   on(event: string, listener: (...args: unknown[]) => void): void;
   context(): {
     newCDPSession(page: PlaywrightPageHostLike): Promise<CdpSessionLike>;
+    route?: PlaywrightRoutablePage["route"];
+    browser?(): { newContext(options: { ignoreHTTPSErrors: boolean }): Promise<SystemBrowserContext> } | null;
     addCookies?(
       cookies: readonly {
         readonly name: string;
@@ -532,17 +581,40 @@ function decodeCdpFrameNode(raw: unknown): CdpFrameNode | undefined {
   };
 }
 
+const ELIZA_BROWSER_ASSET_PATHS = [
+  "vendor/eliza/packages/os/browser/src/page-command.mjs",
+  "vendor/eliza/packages/os/browser/src/page-guidance.mjs",
+  "vendor/eliza/packages/os/android/browser-surface/resources/read-page.js",
+] as const;
+
+export function assertElizaBrowserSourcesAvailable(rootDir: string): {
+  readonly pageCommandPath: string;
+  readonly pageGuidancePath: string;
+  readonly readPagePath: string;
+} {
+  const missing = ELIZA_BROWSER_ASSET_PATHS.filter((rel) => !existsSync(path.join(rootDir, rel)));
+  if (missing.length > 0) {
+    throw new Error(
+      `Eliza browser sources are missing (${missing.join(", ")}). Initialize the submodule with "git submodule update --init --recursive vendor/eliza" before starting the desktop simulator.`,
+    );
+  }
+  return {
+    pageCommandPath: path.join(rootDir, ELIZA_BROWSER_ASSET_PATHS[0]),
+    pageGuidancePath: path.join(rootDir, ELIZA_BROWSER_ASSET_PATHS[1]),
+    readPagePath: path.join(rootDir, ELIZA_BROWSER_ASSET_PATHS[2]),
+  };
+}
+
 async function loadElizaBrowserSources(rootDir: string): Promise<ElizaBrowserSources> {
-  const browserSrcDir = path.join(rootDir, "vendor/eliza/packages/os/browser/src");
-  const cmdMod: unknown = await import(pathToFileURL(path.join(browserSrcDir, "page-command.mjs")).href);
-  const guideMod: unknown = await import(pathToFileURL(path.join(browserSrcDir, "page-guidance.mjs")).href);
+  const { pageCommandPath, pageGuidancePath, readPagePath } = assertElizaBrowserSourcesAvailable(rootDir);
+  const cmdMod: unknown = await import(pathToFileURL(pageCommandPath).href);
+  const guideMod: unknown = await import(pathToFileURL(pageGuidancePath).href);
   if (!isRecord(cmdMod) || typeof cmdMod.pageCommand !== "function") {
     throw new Error("Eliza page-command.mjs export pageCommand missing");
   }
   if (!isRecord(guideMod) || typeof guideMod.pageGuidance !== "function" || typeof guideMod.walkthroughGuidanceHud !== "function") {
     throw new Error("Eliza page-guidance.mjs exports missing");
   }
-  const readPagePath = path.join(rootDir, "vendor/eliza/packages/os/android/browser-surface/resources/read-page.js");
   const readPageSource = readFileSync(readPagePath, "utf8");
   return {
     pageCommandSource: Function.prototype.toString.call(cmdMod.pageCommand),
@@ -709,7 +781,7 @@ function buildDesktopHostInitScript(config: {
     presentSurface(options: Record<string, unknown>) {
       const target = typeof options.id === "string" ? options.id : null;
       for (const [id, entry] of frames) entry.iframe.hidden = id !== target;
-      return Promise.resolve();
+      return target === null ? Promise.resolve() : hostCall("presentSurface", { id: target });
     },
     pauseSurface: noop,
     resumeSurface: noop,
@@ -747,7 +819,7 @@ function buildDesktopHostInitScript(config: {
     answerSitePermission: () => Promise.resolve({ granted: false, outcome: "denied" }),
     saveDownload: (options: Record<string, unknown>) => hostCall("saveDownload", options),
     openExternalLink: () => Promise.reject(Object.assign(new Error("External application unavailable"), { code: "EXTERNAL_APP_UNAVAILABLE" })),
-    openIdentityProvider: noop,
+    openIdentityProvider: (options: Record<string, unknown>) => hostCall("openIdentityProvider", options),
     purgeProfiles(options: Record<string, unknown>) {
       for (const id of [...frames.keys()]) ensureRemoved(id);
       return hostCall("purgeProfiles", options);
@@ -775,11 +847,21 @@ function buildDesktopHostInitScript(config: {
     content: (input: Record<string, unknown>) => filesCall("content", input),
     saveAttachments: (input: Record<string, unknown>) => filesCall("saveAttachments", input),
     remove: (input: Record<string, unknown>) => filesCall("remove", input),
+    restore: (input: Record<string, unknown>) => filesCall("restore", input),
+    forget: (input: Record<string, unknown>) => filesCall("forget", input),
     commit: (input: Record<string, unknown>) => filesCall("commit", input),
   };
 
   const privateView = {
-    protect: (input: Record<string, unknown>) => privateViewCall("protect", input),
+    protect: async (input: Record<string, unknown>) => {
+      const state = await privateViewCall("protect", input);
+      if (state && typeof state === "object" && "protected" in state) {
+        const record = state as { protected?: unknown; views?: unknown };
+        document.documentElement.dataset.gracePrivateProtected = record.protected === true ? "true" : "false";
+        document.documentElement.dataset.gracePrivateViews = Array.isArray(record.views) ? record.views.join(",") : "";
+      }
+      return state;
+    },
     setHostSurface: () => Promise.resolve(),
     openVerificationApp: (input: Record<string, unknown>) => privateViewCall("openVerificationApp", input),
   };
@@ -809,6 +891,7 @@ type HostRuntimeState = {
   readonly downloadsDir: string;
   readonly vaultStore: DesktopVaultStore;
   readonly filesStore: DesktopFilesStore;
+  readonly privateView: DesktopPrivateViewController;
   readonly emulators: DevelopEmulatorsHandle;
   appOrigin: string;
   sourcesPromise: Promise<ElizaBrowserSources> | null;
@@ -827,8 +910,8 @@ type HostRuntimeState = {
   readonly trajectory: TrajectoryEntry[];
   readonly llmCalls: LlmAuditCall[];
   readonly extractedFacts: Record<string, unknown>;
-  readonly privateVerificationRequests: string[];
   readonly attachedSessions: CdpSessionLike[];
+  systemBrowser?: SystemBrowserContext;
   onBeforeAction?: (info: { readonly subaction: string; readonly label: string }) => Promise<void>;
   onAfterAction?: (info: { readonly subaction: string; readonly label: string }) => Promise<void>;
 };
@@ -933,7 +1016,9 @@ type PageBridgeContext = {
   readonly frameIdToSurface: Map<string, string>;
   readonly pendingChoosers: Map<string, PlaywrightFileChooserLike>;
   readonly pendingDownloads: Map<string, { readonly surfaceId: string; readonly filename: string; readonly saved: Promise<boolean> }>;
+  readonly pendingSignIns: Map<string, { readonly requestId: string; readonly url: string }>;
   readonly pushToGrace: (event: string, payload: Record<string, unknown>) => void;
+  readonly openInSystemBrowser: (url: string) => Promise<void>;
   readonly resolveSurfaceFrame: (surfaceId: string) => Promise<CdpFrameNode["frame"]>;
   readonly evaluateInFrameWorld: (frame: CdpFrameNode["frame"], expression: string) => Promise<unknown>;
   activeSurfaceId: string;
@@ -1101,8 +1186,12 @@ async function dispatchSurfaceBridgeCall(
     bridge.knownSurfaceIds.add(surfaceId);
     bridge.activeSurfaceId = surfaceId;
     const rawUrl = asString(payload.url);
-    const resolvedUrl = rawUrl ? mapUrlThroughOriginProxies(bridge.state, rawUrl) : rawUrl;
+    const resolvedUrl = !rawUrl || refusesEmbeddedSignIn(rawUrl) ? rawUrl : mapUrlThroughOriginProxies(bridge.state, rawUrl);
     return resolvedUrl ? { resolvedUrl } : {};
+  }
+  if (method === "presentSurface") {
+    if (bridge.knownSurfaceIds.has(surfaceId)) bridge.activeSurfaceId = surfaceId;
+    return {};
   }
   if (method === "destroySurface" || method === "reconcileOwner" || method === "purgeProfiles") {
     if (method === "destroySurface") {
@@ -1113,12 +1202,14 @@ async function dispatchSurfaceBridgeCall(
       }
       bridge.surfaceToFrameId.delete(surfaceId);
       bridge.knownSurfaceIds.delete(surfaceId);
+      bridge.pendingSignIns.delete(surfaceId);
       return {};
     }
     bridge.worlds.clear();
     bridge.surfaceToFrameId.clear();
     bridge.frameIdToSurface.clear();
     bridge.knownSurfaceIds.clear();
+    bridge.pendingSignIns.clear();
     return method === "purgeProfiles" ? { clean: true } : {};
   }
   if (method === "goBack" || method === "goForward" || method === "reloadSurface") {
@@ -1149,7 +1240,18 @@ async function dispatchSurfaceBridgeCall(
     return {};
   }
   if (method === "answerDialog") return {};
+  // spec/app/websiteRequests.md, "A refused sign-in is explained with the option to continue in the tablet's browser"
+  if (method === "openIdentityProvider") {
+    const waiting = bridge.pendingSignIns.get(surfaceId);
+    if (!waiting || waiting.requestId !== asString(payload.requestId)) throw new Error("This sign-in page is no longer waiting");
+    bridge.pendingSignIns.delete(surfaceId);
+    await bridge.openInSystemBrowser(waiting.url);
+    return { status: "dispatched" };
+  }
   if (method === "readPage") {
+    if (bridge.state.privateView.isProtected()) {
+      throw new Error("Screen capture and page observation are blocked while private view protection is active");
+    }
     const frame = await bridge.resolveSurfaceFrame(surfaceId);
     const selector = asString(payload.selector);
     if (!originAllowed(frame.url, bridge.state.allowedOrigins, bridge.state.options.allowSameSiteSubdomains ?? true)) {
@@ -1170,6 +1272,10 @@ async function dispatchSurfaceBridgeCall(
     };
   }
   if (method === "controlPage") {
+    const subaction = asString(payload.subaction);
+    if (bridge.state.privateView.isProtected() && (subaction === "observe" || subaction === "read" || subaction === "screenshot")) {
+      throw new Error("Screen capture and page observation are blocked while private view protection is active");
+    }
     return handleControlPageBridge(bridge, surfaceId, payload);
   }
   return {};
@@ -1222,6 +1328,58 @@ function handlePageDownload(bridge: PageBridgeContext, rawDownload: unknown): vo
   bridge.pushToGrace("downloadRequested", { id: bridge.activeSurfaceId, requestId, fileName: filename });
 }
 
+function reportWebsiteNavigation(bridge: PageBridgeContext): void {
+  const { state, session, worlds, knownSurfaceIds, surfaceToFrameId, frameIdToSurface, pendingSignIns, pushToGrace } = bridge;
+  const frameUrls = new Map<string, string>();
+  const emitNavigationChanged = (surfaceId: string, url: string, progress: number) => {
+    state.lastFrameUrl = url;
+    pushToGrace("navigationChanged", {
+      id: surfaceId,
+      exists: true,
+      currentUrl: url,
+      progress,
+      pageError: null,
+      securityBlocked: false,
+      canGoBack: true,
+      canGoForward: false,
+    });
+  };
+
+  session.on("Page.frameNavigated", (evt) => {
+    const frame = isRecord(evt.frame) ? evt.frame : null;
+    if (!frame) return;
+    const frameId = asString(frame.id);
+    const frameName = asString(frame.name);
+    const url = asString(frame.url);
+    if (!url || url === "about:blank") return;
+    const surfaceId = frameIdToSurface.get(frameId) ?? (frameName && knownSurfaceIds.has(frameName) ? frameName : undefined);
+    if (!surfaceId) return;
+    surfaceToFrameId.set(surfaceId, frameId);
+    frameIdToSurface.set(frameId, surfaceId);
+    frameUrls.set(frameId, url);
+    worlds.delete(frameId);
+    pendingSignIns.delete(surfaceId);
+    emitNavigationChanged(surfaceId, url, 50);
+  });
+
+  session.on("Page.frameStoppedLoading", (evt) => {
+    const frameId = asString(evt.frameId);
+    const surfaceId = frameIdToSurface.get(frameId);
+    const url = frameUrls.get(frameId);
+    if (!surfaceId || !url) return;
+    emitNavigationChanged(surfaceId, url, 100);
+  });
+
+  session.on("Page.navigatedWithinDocument", (evt) => {
+    const frameId = asString(evt.frameId);
+    const url = asString(evt.url);
+    const surfaceId = frameIdToSurface.get(frameId);
+    if (!surfaceId || !url) return;
+    frameUrls.set(frameId, url);
+    emitNavigationChanged(surfaceId, url, 100);
+  });
+}
+
 async function attachSimPage(state: HostRuntimeState, page: PlaywrightPageHostLike): Promise<void> {
   const sources = await getHostSources(state);
   const ctx = page.context();
@@ -1231,11 +1389,8 @@ async function attachSimPage(state: HostRuntimeState, page: PlaywrightPageHostLi
       { name: "eliza-session", value: state.simToken, url: state.appOrigin, httpOnly: true, secure: true, sameSite: "Lax" },
     ]);
   }
-  await installEmulatedNetworkBoundaryRoutes({
-    page,
-    googleOrigin: state.emulators.google.origin,
-    stripeOrigin: state.emulators.stripe.origin,
-  });
+  await state.systemBrowser?.close().catch(() => undefined);
+  state.systemBrowser = undefined;
 
   const session = await ctx.newCDPSession(page);
   state.attachedSessions.push(session);
@@ -1245,6 +1400,7 @@ async function attachSimPage(state: HostRuntimeState, page: PlaywrightPageHostLi
   const frameIdToSurface = new Map<string, string>();
   const pendingChoosers = new Map<string, PlaywrightFileChooserLike>();
   const pendingDownloads = new Map<string, { readonly surfaceId: string; readonly filename: string; readonly saved: Promise<boolean> }>();
+  const pendingSignIns = new Map<string, { readonly requestId: string; readonly url: string }>();
 
   await session.send("Page.enable");
 
@@ -1258,6 +1414,24 @@ async function attachSimPage(state: HostRuntimeState, page: PlaywrightPageHostLi
       },
       [event, payload] as const,
     ).catch(() => undefined);
+  };
+
+  const refuseSignIn = (surfaceId: string, url: string) => {
+    const requestId = `idp-${randomUUID()}`;
+    pendingSignIns.set(surfaceId, { requestId, url });
+    pushToGrace("identityProviderRequested", { id: surfaceId, requestId, provider: "google", url });
+  };
+
+  const openInSystemBrowser = async (url: string): Promise<void> => {
+    state.systemBrowser ??= await ctx.browser?.()?.newContext({ ignoreHTTPSErrors: true });
+    if (!state.systemBrowser) throw new Error("No browser on this device opens this sign-in page");
+    const opened = await state.systemBrowser.newPage();
+    await installEmulatedNetworkBoundaryRoutes({
+      page: opened,
+      googleOrigin: state.originProxies.get(googleSignInOrigin) ?? state.emulators.google.origin,
+      stripeOrigin: state.emulators.stripe.origin,
+    });
+    await opened.goto(url);
   };
 
   const resolveSurfaceFrame = async (surfaceId: string): Promise<CdpFrameNode["frame"]> => {
@@ -1348,59 +1522,72 @@ async function attachSimPage(state: HostRuntimeState, page: PlaywrightPageHostLi
     frameIdToSurface,
     pendingChoosers,
     pendingDownloads,
+    pendingSignIns,
     pushToGrace,
+    openInSystemBrowser,
     resolveSurfaceFrame,
     evaluateInFrameWorld,
     activeSurfaceId: "1",
     stepCounter: 0,
   };
 
-  const frameUrls = new Map<string, string>();
-  const emitNavigationChanged = (surfaceId: string, url: string, progress: number) => {
-    state.lastFrameUrl = url;
-    pushToGrace("navigationChanged", {
-      id: surfaceId,
-      exists: true,
-      currentUrl: url,
-      progress,
-      pageError: null,
-      securityBlocked: false,
-      canGoBack: true,
-      canGoForward: false,
-    });
+  reportWebsiteNavigation(bridge);
+
+  const { frameTree: ownTree } = await session.send("Page.getFrameTree");
+  const ownFrameId = isRecord(ownTree) && isRecord(ownTree.frame) ? ownTree.frame.id : undefined;
+  const websiteShowing = async (frameId: string): Promise<string | undefined> => {
+    if (frameId === ownFrameId) return undefined;
+    const committed = frameIdToSurface.get(frameId);
+    if (committed !== undefined) return committed;
+    const { frameTree } = await session.send("Page.getFrameTree");
+    const websites: readonly unknown[] = isRecord(frameTree) && Array.isArray(frameTree.childFrames) ? frameTree.childFrames : [];
+    const name = websites.map((child) => (isRecord(child) && isRecord(child.frame) ? child.frame : {})).find((frame) => frame.id === frameId)?.name;
+    return typeof name === "string" && knownSurfaceIds.has(name) ? name : undefined;
   };
-
-  session.on("Page.frameNavigated", (evt) => {
-    const frame = isRecord(evt.frame) ? evt.frame : null;
-    if (!frame) return;
-    const frameId = asString(frame.id);
-    const frameName = asString(frame.name);
-    const url = asString(frame.url);
-    if (!url || url === "about:blank") return;
-    const surfaceId = frameIdToSurface.get(frameId) ?? (frameName && knownSurfaceIds.has(frameName) ? frameName : undefined);
-    if (!surfaceId) return;
-    surfaceToFrameId.set(surfaceId, frameId);
-    frameIdToSurface.set(frameId, surfaceId);
-    frameUrls.set(frameId, url);
-    worlds.delete(frameId);
-    emitNavigationChanged(surfaceId, url, 50);
+  const settleDocumentRequest = async (evt: Record<string, unknown>): Promise<void> => {
+    const requestId = asString(evt.requestId);
+    const url = isRecord(evt.request) ? asString(evt.request.url) : "";
+    const website = refusesEmbeddedSignIn(url) ? await websiteShowing(asString(evt.frameId)) : undefined;
+    if (website === undefined) {
+      await session.send("Fetch.continueRequest", { requestId });
+      return;
+    }
+    await session.send("Fetch.failRequest", { requestId, errorReason: "Aborted" });
+    refuseSignIn(website, url);
+  };
+  session.on("Fetch.requestPaused", (evt) => {
+    void settleDocumentRequest(evt).catch(() => undefined);
+  });
+  await session.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document" }] });
+  await installEmulatedNetworkBoundaryRoutes({
+    page,
+    googleOrigin: state.emulators.google.origin,
+    stripeOrigin: state.emulators.stripe.origin,
+    refuseSignIn,
   });
 
-  session.on("Page.frameStoppedLoading", (evt) => {
-    const frameId = asString(evt.frameId);
-    const surfaceId = frameIdToSurface.get(frameId);
-    const url = frameUrls.get(frameId);
-    if (!surfaceId || !url) return;
-    emitNavigationChanged(surfaceId, url, 100);
-  });
-
-  session.on("Page.navigatedWithinDocument", (evt) => {
-    const frameId = asString(evt.frameId);
-    const url = asString(evt.url);
-    const surfaceId = frameIdToSurface.get(frameId);
-    if (!surfaceId || !url) return;
-    frameUrls.set(frameId, url);
-    emitNavigationChanged(surfaceId, url, 100);
+  const openWindowInPlace = async (url: string): Promise<void> => {
+    const surfaceId = bridge.activeSurfaceId;
+    const tapped = await evaluateInFrameWorld(await resolveSurfaceFrame(surfaceId), "navigator.userActivation.hasBeenActive");
+    if (tapped !== true) return;
+    await page.evaluate(
+      ([id, address]) => {
+        const website = [...document.querySelectorAll("iframe")].find((frame) => frame.dataset.page === id);
+        if (website) website.src = address;
+      },
+      [surfaceId, mapUrlThroughOriginProxies(state, url)] as const,
+    );
+  };
+  await ctx.route?.("**/*", async (route) => {
+    const request = route.request();
+    const url = request.url();
+    if (!opensWebsiteWindow(request, state.appOrigin)) {
+      await (refusesEmbeddedSignIn(url) ? forwardBoundaryRoute(route, state.emulators.google.origin) : route.fallback?.());
+      return;
+    }
+    await route.fulfill({ status: 204 });
+    if (refusesEmbeddedSignIn(url)) refuseSignIn(bridge.activeSurfaceId, url);
+    else await openWindowInPlace(url).catch(() => undefined);
   });
 
   page.on("filechooser", (rawChooser: unknown) => {
@@ -1447,11 +1634,7 @@ async function attachSimPage(state: HostRuntimeState, page: PlaywrightPageHostLi
     }
     const method = asString(methodRaw);
     const payload = isRecord(payloadRaw) ? payloadRaw : {};
-    if (method === "openVerificationApp") {
-      const app = asString(payload.app) || "email";
-      state.privateVerificationRequests.push(app);
-    }
-    return undefined;
+    return state.privateView.dispatch(method, payload);
   });
 
   await page.addInitScript(buildDesktopHostInitScript as (arg: unknown) => void, {
@@ -1483,7 +1666,9 @@ function buildHostTelemetry(state: HostRuntimeState): AppSimTelemetry {
     latestSnapshot: state.latestRawSnapshot,
     apiTurns: state.apiTurns,
     lastFrameUrl: state.lastFrameUrl,
-    privateVerificationRequests: [...state.privateVerificationRequests],
+    privateVerificationRequests: state.privateView.verificationRequests(),
+    privateViewProtected: state.privateView.isProtected(),
+    privateViewViews: state.privateView.activeViews(),
   };
 }
 
@@ -1586,6 +1771,7 @@ export async function startAppSimHost(options: AppSimHostOptions): Promise<AppSi
     downloadsDir: mkdtempSync(path.join(tmpdir(), "grace-app-sim-dl-")),
     vaultStore: createDesktopVaultStore(),
     filesStore: createDesktopFilesStore(),
+    privateView: createDesktopPrivateViewController(),
     emulators,
     appOrigin,
     sourcesPromise: null,
@@ -1604,7 +1790,6 @@ export async function startAppSimHost(options: AppSimHostOptions): Promise<AppSi
     trajectory: [],
     llmCalls: [],
     extractedFacts: {},
-    privateVerificationRequests: [],
     attachedSessions: [],
     ...(options.onBeforeAction ? { onBeforeAction: options.onBeforeAction } : {}),
     ...(options.onAfterAction ? { onAfterAction: options.onAfterAction } : {}),
@@ -1622,6 +1807,7 @@ export async function startAppSimHost(options: AppSimHostOptions): Promise<AppSi
     for (const session of state.attachedSessions.splice(0, state.attachedSessions.length)) {
       await session.detach().catch(() => undefined);
     }
+    await state.systemBrowser?.close().catch(() => undefined);
     await new Promise<void>((resolve) => {
       server.closeAllConnections();
       server.close(() => resolve());

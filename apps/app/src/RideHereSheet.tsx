@@ -47,6 +47,8 @@ export function RideHereSheet() {
               <Button
                 variant="prominent"
                 size="pill"
+                data-story='spec/concierge/ridePlanning.md, "Story: Ride day"'
+                data-quint="reportRideEvent"
                 onClick={() => {
                   setAcknowledgedId(carHereRide.id);
                   void run((care) => care.reportRideHereAck(carHereRide.id, "comingOut"));
@@ -58,6 +60,8 @@ export function RideHereSheet() {
               <Button
                 variant="tinted"
                 size="pill"
+                data-story='spec/concierge/ridePlanning.md, "Story: Ride day"'
+                data-quint="reportRideEvent"
                 onClick={() => {
                   setAcknowledgedId(carHereRide.id);
                   void run((care) => care.reportRideHereAck(carHereRide.id, "needAMinute"));

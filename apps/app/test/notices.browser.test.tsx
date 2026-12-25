@@ -103,7 +103,8 @@ it("Due reminder on Home", async () => {
         entries = [];
         return Promise.resolve({ id: selected });
       },
-      addListener: (_event, listener) => {
+      addListener: (event, listener) => {
+        if (event !== "managedDueChanged") return Promise.resolve({ remove: () => Promise.resolve() });
         changed = listener;
         return Promise.resolve({ remove: () => { changed = undefined; return Promise.resolve(); } });
       },

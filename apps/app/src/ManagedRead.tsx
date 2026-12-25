@@ -1,10 +1,11 @@
-// spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/email.md, "Story: Write or reply and confirm before sending"
+// spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/files.md, "A file that cannot be added says why in one plain line"
 import { Alert, BrowserDialog, BrowserDialogText, Button, CalendarEventRow, CalendarMonth, CalendarNav, CalendarWeekStrip, EmptyState, Input, MailAttachment, MailFolderNav, MailLink, MailMessageRow, PageHeading, PageText, RetryNotice, SearchField, SegmentedControl, Textarea } from "@repo/ui";
 import { Effect, Exit } from "effect";
 import { type ReactNode, useMemo, useState, useTransition } from "react";
 import type { Recurrence } from "../gen/app__calendar.ts";
 import { emptyContent, initial as initialMailbox, step as stepMailbox, worthPreserving, type DraftContent, type Mailbox } from "../gen/app__email.ts";
-import { type GraceAccount, type Setup, managedReadAccountId, mayChangeManaged, mayReadManaged, maySendManagedMail, skipsMonthsWithoutItsDay } from "../gen/app__setup.ts";
+import { isRefusal, refusalLine } from "../gen/app__files.ts";
+import { accountNeedAction, accountNeedWords, type GraceAccount, type Setup, tabletSignInRejected, managedReadAccountId, mayChangeManaged, mayReadManaged, maySendManagedMail, skipsMonthsWithoutItsDay } from "../gen/app__setup.ts";
 import { actionableMailBody, inboxTrashVersion, keepMailDraft, localMailDraft, ManagedReads, type EventRow, type LocalMailDraft, type MailReply, type ManagedFolder, type ManagedSnapshot, type ManagedWrite, type AppointmentChange, type ReadView } from "./managedReads.vibe";
 import { messageLinkParts } from "./messageLinks.vibe";
 import { calendarGrid } from "./calendarDisplay.ts";
@@ -189,7 +190,17 @@ function MailDraft({ accountId, email, grant, reply, open, onEditing }: {
           setNoticeReviewing(false);
           setMailbox((box) => stepMailbox(box, { type: "editDraft", content: box.draft }, "MailUser"));
         }}>Edit draft</Button>
-        <Button variant="prominent" size="pill" loading={pending} onClick={() => send(false)}>Confirm and send</Button>
+        <Button
+          variant="prominent"
+          size="pill"
+          loading={pending}
+          data-story='spec/app/setup.md, "Story: Read the Google mail and calendar I connected"'
+          data-quint="maySendManagedMail"
+          data-tablet-only="true"
+          onClick={() => send(false)}
+        >
+          Confirm and send
+        </Button>
       </div>
     ) : <>
       <RetryNotice role="status">Grace couldn’t confirm whether Gmail accepted this email. Check Sent before sending another copy.</RetryNotice>
@@ -275,7 +286,7 @@ function AppointmentEditor({ event, selectedDay, seriesFor, proposal, reviewing,
       <PageText>{shown?.location}</PageText>
       <div className="flex flex-wrap gap-3">
         <Button variant="tinted" size="pill" disabled={pending} onClick={() => review(undefined)}>Back</Button>
-        <Button variant={removing ? "tinted-warn" : "prominent"} size="pill" loading={pending} onClick={() => write(reviewing)}>
+        <Button data-tablet-only="true" variant={removing ? "tinted-warn" : "prominent"} size="pill" loading={pending} onClick={() => write(reviewing)}>
           {removing ? "Confirm removal" : "Confirm appointment"}
         </Button>
       </div>
@@ -463,13 +474,20 @@ function dedupeAttachments<T extends { readonly partId: string; readonly name: s
   return Array.from(seen.entries());
 }
 
-function WaitingView({ view, reason, pending, failed, run }: {
+function WaitingView({ view, reason, rejected, pending, failed, run }: {
+  rejected: boolean;
   view: ReadView;
   reason: Extract<ManagedSnapshot, { kind: "waiting" }>["reason"];
   pending: boolean;
   failed: boolean;
   run: (command: ReadCommand) => void;
 }) {
+  if (rejected) {
+    return <EmptyState title={accountNeedWords("SignInAgainNeeded")}>
+      <Button variant="prominent" size="pill" loading={pending} data-story='spec/app/setup.md, "Story: Know when my Grace account needs me"' data-quint="accountNeedAction" onClick={() => run({ kind: "account" })}>{accountNeedAction("SignInAgainNeeded")}</Button>
+      {failed && <RetryNotice role="alert">Grace couldn’t finish that request.</RetryNotice>}
+    </EmptyState>;
+  }
   if (reason === "leaseUpgrade") {
     return <EmptyState title="Sign in again to use email and calendar">
       <Button variant="prominent" size="pill" loading={pending} onClick={() => run({ kind: "account" })}>Go to Account</Button>
@@ -532,9 +550,15 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
       : "Grace couldn’t save that reminder choice." });
     else if (!Exit.isSuccess(result) || !result.value) setFailed({
       key: projection, retry: command.kind === "mailFolder" ? command : undefined,
-      text: command.kind === "saveAttachment" || command.kind === "savePhotos" ? "Grace couldn’t save that. Try again." : "Grace couldn’t open that. Try again.",
+      text: "Grace couldn’t open that. Try again.",
     });
     else setFailed(undefined);
+  });
+  const save = (allPhotos: boolean) => startTransition(async () => {
+    setFailed(undefined);
+    const result = await runtime.runPromiseExit(Effect.flatMap(ManagedReads, (reads) => reads.saveShown(allPhotos)));
+    const outcome = Exit.isSuccess(result) ? result.value : "WriteFailed";
+    if (outcome !== "FilesSaved") setFailed({ key: projection, text: isRefusal(outcome) && outcome !== "AddFailed" ? refusalLine(outcome) : "Grace couldn’t save that. Try again." });
   });
   const notice = writeNotice?.key === projection ? writeNotice : undefined;
   const exact = editor?.key === projection ? editor : undefined;
@@ -573,7 +597,7 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
   </div>;
 
   if (snapshot.kind === "waiting" && snapshot.view === view && snapshot.reason !== "checking") {
-    const waiting = <WaitingView view={view} reason={snapshot.reason} pending={pending} failed={failed !== undefined} run={run} />;
+    const waiting = <WaitingView view={view} reason={snapshot.reason} rejected={person !== undefined && tabletSignInRejected(person)} pending={pending} failed={failed !== undefined} run={run} />;
     return view === "Calendar" ? <TabletAgenda today={today}>{waiting}</TabletAgenda> : waiting;
   }
 
@@ -638,8 +662,8 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
           ))}
           {photos.length > 1 && selected.historyId && !isAndroid() && (snapshot.photosSaved
             ? <PageText role="status">{snapshot.photosSaved} photos saved to Photos</PageText>
-            : <Button variant="tinted" size="pill" disabled={pending || photos.some((part) => !part.supported || part.size > 5 * 1024 * 1024)}
-                onClick={() => run({ kind: "savePhotos" })}>Save all photos to Photos</Button>)}
+            : <Button variant="tinted" size="pill" disabled={pending || photos.some((part) => !part.supported)}
+                onClick={() => save(true)}>Save all photos to Photos</Button>)}
           {snapshot.attachment && <section aria-label="Original attachment" className="flex flex-col items-start gap-3">
             <PageHeading>{snapshot.attachment.name}</PageHeading>
             {snapshot.attachment.mimeType.startsWith("image/") &&
@@ -658,7 +682,7 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
               </Button>
               {snapshot.attachment.file && !isAndroid() && (snapshot.attachment.file.saved
                 ? <PageText role="status">{snapshot.attachment.mimeType.startsWith("image/") ? "Saved to Photos" : "Saved to Documents"}</PageText>
-                : <Button variant="tinted" size="pill" disabled={pending} onClick={() => run({ kind: "saveAttachment" })}>{snapshot.attachment.mimeType.startsWith("image/") ? "Save to Photos" : "Save to Documents"}</Button>)}
+                : <Button variant="tinted" size="pill" disabled={pending} onClick={() => save(false)}>{snapshot.attachment.mimeType.startsWith("image/") ? "Save to Photos" : "Save to Documents"}</Button>)}
               {snapshot.attachment.deviceTransfer && isAndroid() &&
                 <Button variant="tinted" size="pill" asChild>
                   <a href={`${webOrigin}/android/files/import#${snapshot.attachment.deviceTransfer}`} referrerPolicy="no-referrer">{snapshot.attachment.mimeType.startsWith("image/") ? "Save to Photos" : "Save to Documents"}</a>

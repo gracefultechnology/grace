@@ -15,7 +15,27 @@ import {
 
 const MAX_SCP_BYTES = 5120;
 const LIVE_HEALTH_TIMEOUT_MS = 10_000;
-const ENCLAVE_ONLY_BINDINGS = ["DATABASE_URL", "TELNYX_BAA_API_KEY", "CARRIER_WEBHOOK_SECRET"];
+const ENCLAVE_ONLY_BINDINGS = [
+  "DATABASE_URL",
+  "TLS_CERT_PEM",
+  "TLS_KEY_PEM",
+  "ENCLAVE_SYSTEM_SECRET",
+  "TELNYX_BAA_API_KEY",
+  "TELNYX_BAA_API_URL",
+  "TELNYX_CONNECTION_ID",
+  "CARRIER_WEBHOOK_SECRET",
+  "LIVEKIT_BAA_URL",
+  "LIVEKIT_API_KEY",
+  "LIVEKIT_API_SECRET",
+  "KMS_API_KEY",
+  "KMS_ENDPOINT_URL",
+  "KMS_HDEK_ALIAS_PREFIX",
+  "S3_API_KEY",
+  "S3_ENDPOINT_URL",
+  "S3_PHI_BUCKET",
+  "AWS_SECRET_ACCESS_KEY",
+  "AWS_SESSION_TOKEN",
+] as const;
 
 const ScpDocumentSchema = Schema.Struct({
   Version: Schema.NonEmptyString,
@@ -55,7 +75,7 @@ const StoppedTaskSchema = Schema.Struct({
 });
 const decodeStoppedTask = Schema.decodeUnknownOption(Schema.fromJsonString(StoppedTaskSchema));
 
-type EnclaveCheckArea = "android-tls" | "infra-iac" | "edge-bindings" | "live-health";
+type EnclaveCheckArea = "android-tls" | "companion-android-tls" | "infra-iac" | "edge-bindings" | "live-health";
 
 interface EnclaveCheckItem {
   readonly id: string;
@@ -89,13 +109,34 @@ function readOptionalFile(filePath: string): string | undefined {
   }
 }
 
+function isStrictNetworkSecurityXml(xml: string | undefined): boolean {
+  if (xml === undefined) return false;
+  const withoutDebugOverrides = xml.replace(/<debug-overrides>[\s\S]*?<\/debug-overrides>/gi, "");
+  return /cleartextTrafficPermitted="false"/.test(withoutDebugOverrides)
+    && !/cleartextTrafficPermitted="true"/.test(withoutDebugOverrides);
+}
+
 function checkAndroidTls(rootDir: string): EnclaveCheckItem {
   const xml = readOptionalFile(path.join(rootDir, "apps/app/android/res/xml/network_security.xml"));
-  const passed = xml !== undefined
-    && /cleartextTrafficPermitted="false"/.test(xml)
-    && !/cleartextTrafficPermitted="true"/.test(xml);
+  const passed = isStrictNetworkSecurityXml(xml);
   const detail = passed ? "network_security.xml disables cleartext" : "network_security.xml is missing or permits cleartext";
   return { id: "android-tls-no-cleartext", area: "android-tls", passed, detail, warnings: [] };
+}
+
+function checkCompanionAndroidTls(rootDir: string): EnclaveCheckItem {
+  const companionXmlPath = path.join(rootDir, "apps/companion/android/app/src/main/res/xml/network_security_config.xml");
+  const fallbackXmlPath = path.join(rootDir, "apps/companion/android/app/src/main/res/xml/network_security.xml");
+  const xml = readOptionalFile(companionXmlPath) ?? readOptionalFile(fallbackXmlPath);
+  const manifest = readOptionalFile(path.join(rootDir, "apps/companion/android/app/src/main/AndroidManifest.xml"));
+  const manifestAllowsCleartext = manifest !== undefined && /android:usesCleartextTraffic="true"/.test(manifest);
+  const xmlOk = isStrictNetworkSecurityXml(xml);
+  const passed = xmlOk && !manifestAllowsCleartext;
+  const detail = passed
+    ? "apps/companion/android network_security_config.xml disables cleartext"
+    : manifestAllowsCleartext
+      ? "apps/companion/android AndroidManifest.xml enables android:usesCleartextTraffic=\"true\""
+      : "apps/companion/android network_security_config.xml is missing or permits cleartext";
+  return { id: "companion-android-tls-no-cleartext", area: "companion-android-tls", passed, detail, warnings: [] };
 }
 
 function zoneOneRecordsAreGrayCloud(mainTf: string): boolean {
@@ -435,6 +476,7 @@ export const enclaveCommand = defineCommand({
 
     const checks: EnclaveCheckItem[] = [
       checkAndroidTls(ctx.rootDir),
+      checkCompanionAndroidTls(ctx.rootDir),
       checkInfraIac(ctx.rootDir),
       checkEdgeBindings(ctx.rootDir),
     ];

@@ -1,11 +1,15 @@
 // spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/app/calendar.md, "The detail offers I did it only while it can be answered, and each outcome has one word"
 import {
+  type FamilyAlerts,
+  type HerAnswer,
   type OutcomeState,
   type ReminderRepeatsRecurrence,
   type Calendar,
   approveSave, create, initial, noIdentity, noDetails, save, maxSnoozes, noOutcome, laterFor, missedAfter, reaskAfter, maxAsked,
+  asksAtItsTime, asksOnceMore, repeatsFromNextWeek,
   canMarkMissed, markMissed, canShowReminder, showReminder, canRemindAgain, remindAgain,
   canMarkDone, markDone, canSnooze, snooze, canSkipReminder, skipReminder,
+  afterWaitingChange, answeredAs, answerFate, householdAfter,
 } from "../../gen/app__calendar.ts";
 
 import { initial as calendarView } from "../../gen/app__calendarView.ts";
@@ -18,6 +22,7 @@ export type TabletReminder = {
   readonly id: string;
   readonly planId: string;
   readonly startDate?: string;
+  readonly startDateGuessed?: boolean;
   readonly outcomeDate?: string;
   readonly notes?: string;
   readonly photoRef?: string;
@@ -74,6 +79,22 @@ export function reminderTabletStatus(reminder: TabletReminder, helperName = "you
       return "Skipped today";
     case "Missed":
       return "Not done yet";
+  }
+}
+
+// spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"
+export function familyAlertsReason(alerts: FamilyAlerts, helperName: string): string | undefined {
+  switch (alerts) {
+    case "AlertsOn":
+      return undefined;
+    case "NoPhoneForAlerts":
+      return `${helperName} can’t be told yet. ${helperName}’s phone isn’t set up for Grace’s alerts.`;
+    case "AlertsTurnedOff":
+      return `${helperName} isn’t told. Missed reminder alerts are off on ${helperName}’s phone.`;
+    case "AlertsNotOpen":
+      return `${helperName} can’t be told yet. Grace can’t send these alerts yet.`;
+    case "AlertsUnknown":
+      return `Grace can’t check right now if ${helperName} can be told.`;
   }
 }
 
@@ -165,13 +186,91 @@ function withAnswer(r: TabletReminder, entry: Calendar, n: number): TabletRemind
   };
 }
 
-export function answerReminder(r: TabletReminder, now: number, action: "complete" | "skip" | "snooze") {
+export function answerReminder(r: TabletReminder, now: number, action: ReminderAction) {
   const n = reminderDay(r.outcomeDate) ?? dayOf(now);
   const entry = occurrence(r, n, now);
   if (action === "complete" && canMarkDone(entry, "ByTap", "CalendarUser")) return withAnswer(r, markDone(entry, "ByTap", "CalendarUser"), n);
   if (action === "skip" && canSkipReminder(entry, "ByTap", "CalendarUser")) return withAnswer(r, skipReminder(entry, "ByTap", "CalendarUser"), n);
   if (action === "snooze" && canSnooze(entry, now + laterFor, "CalendarUser")) return withAnswer(r, snooze(entry, now + laterFor, "CalendarUser"), n);
   return undefined;
+}
+
+export type ReminderAction = "complete" | "skip" | "snooze";
+export type WaitingReminder =
+  | { readonly kind: "answer"; readonly id: string; readonly action: ReminderAction; readonly day: string; readonly plan: string; readonly until?: string; readonly at: number }
+  | { readonly kind: "add"; readonly id: string; readonly reminder: TabletReminder; readonly at: number }
+  | { readonly kind: "edit"; readonly id: string; readonly before: TabletReminder; readonly after: TabletReminder; readonly at: number }
+  | { readonly kind: "remove"; readonly id: string; readonly at: number };
+export type AppliedReminder = { readonly reminders: readonly TabletReminder[]; readonly changed?: TabletReminder; readonly earlierDay?: boolean };
+
+const herAnswer: Readonly<Record<ReminderAction, HerAnswer>> = { complete: "AnsweredDone", skip: "AnsweredNotToday", snooze: "AnsweredLater" };
+
+const planOf = (r: TabletReminder) => ({ timeLabel: r.timeLabel, startDate: r.startDate, startDateGuessed: r.startDateGuessed, recurrence: r.recurrence, days: r.days });
+const planKey = (r: TabletReminder, first: string) => JSON.stringify([reminderMinutes(r.timeLabel), first, r.recurrence, [...r.days]]);
+export const reminderPlanKey = (r: TabletReminder) => planKey(r, r.startDateGuessed ? "" : r.startDate ?? "");
+
+// spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"
+function changedReminder(held: TabletReminder, before: TabletReminder, after: TabletReminder): TabletReminder | undefined {
+  const from = (key: (r: TabletReminder) => string) =>
+    afterWaitingChange(key(before), key(after), key(held)) === key(held) ? held : after;
+  const guessed = before.startDateGuessed || held.startDateGuessed;
+  const firstDay = (r: TabletReminder) => guessed && (r !== after || after.startDate === before.startDate) ? "" : r.startDate ?? "";
+  const title = from((r) => r.title);
+  const notes = from((r) => r.notes ?? "");
+  const telling = from((r) => String(r.tellFamily));
+  const plan = from((r) => planKey(r, firstDay(r)));
+  if ([title, notes, telling, plan].every((r) => r === held)) return undefined;
+  return {
+    ...held, title: title.title, notes: notes.notes, tellFamily: telling.tellFamily,
+    ...(plan === held ? {} : { ...planOf(plan), ...clearedAnswer }),
+  };
+}
+
+function answeredLater(held: TabletReminder, waiting: Extract<WaitingReminder, { kind: "answer" }>): Omit<AppliedReminder, "reminders"> | undefined {
+  const day = reminderDay(waiting.day);
+  if (day === undefined) return undefined;
+  const moment = (iso: string | undefined) => {
+    const at = Date.parse(iso ?? "");
+    return Number.isFinite(at) ? at : 0;
+  };
+  const answer = { answer: herAnswer[waiting.action], day, until: moment(waiting.until), plan: waiting.plan };
+  const household = {
+    day: reminderDay(held.outcomeDate) ?? 0, state: held.outcome, snoozes: held.snoozes,
+    snoozedUntil: moment(held.snoozedUntilIso), earlier: held.history?.[waiting.day] ?? "Upcoming" as const,
+    plan: reminderPlanKey(held),
+  };
+  const fate = answerFate(household, answer);
+  if (fate === "DropAnswer") return undefined;
+  const state = answeredAs(answer.answer);
+  const history = state === "Done" || state === "Skipped" ? { ...held.history, [waiting.day]: state } : held.history;
+  if (fate === "RecordEarlierDay") return { changed: { ...held, history }, earlierDay: true };
+  const next = householdAfter(household, answer);
+  return {
+    changed: {
+      ...held, ...clearedAnswer, asked: undefined, outcome: next.state, outcomeDate: waiting.day, snoozes: next.snoozes, history,
+      ...(waiting.action === "snooze" && waiting.until !== undefined ? { snoozedUntilIso: waiting.until, snoozedUntilLabel: clockLabel(next.snoozedUntil) } : {}),
+    },
+  };
+}
+
+export function applyWaiting(reminders: readonly TabletReminder[], waiting: WaitingReminder): AppliedReminder | undefined {
+  const held = reminders.find((r) => r.id === waiting.id);
+  if (waiting.kind === "add") return held ? undefined : { reminders: [...reminders, waiting.reminder], changed: waiting.reminder };
+  if (!held) return undefined;
+  if (waiting.kind === "remove") return { reminders: reminders.filter((r) => r !== held) };
+  const next = waiting.kind === "edit" ? { changed: changedReminder(held, waiting.before, waiting.after) } : answeredLater(held, waiting);
+  const changed = next?.changed;
+  return changed && { ...next, changed, reminders: reminders.map((r) => r === held ? changed : r) };
+}
+
+export function withWaiting(reminders: readonly TabletReminder[], waiting: readonly WaitingReminder[]) {
+  let current = reminders;
+  const kept = waiting.filter((item) => {
+    const applied = applyWaiting(current, item);
+    if (applied) current = applied.reminders;
+    return applied !== undefined;
+  });
+  return { reminders: current, waiting: kept };
 }
 
 // spec/app/calendar.md, "Grace asks at the time, and once more half an hour later"
@@ -222,6 +321,7 @@ export function appointmentTimes(entries: readonly Calendar[]) {
   return [...new Set(times)].sort((a, b) => a - b);
 }
 
+// spec/app/calendar.md, "A sleeping tablet looks for changed reminders about every fifteen minutes"
 export function reminderAlarms(plans: readonly TabletReminder[], now: number, appointments: readonly number[]) {
   const today = dayOf(now);
   const alarms = new Map<number, { at: number; weekly: boolean }>();
@@ -244,12 +344,10 @@ export function reminderAlarms(plans: readonly TabletReminder[], now: number, ap
       if (!occurrence) continue;
       const time = instant(n, minutes);
       const weekly = plan.recurrence !== "Once";
-      const repeatFromNextWeek = weekly && (time <= now || occurrence.outcome !== "Upcoming");
-      if (occurrence.outcome === "Upcoming") add(time, weekly);
-      if (["Upcoming", "Reminded", "Snoozed"].includes(occurrence.outcome) && (occurrence.asked ?? 0) < maxAsked) {
-        const snooze = occurrence.snoozedUntilIso ? Date.parse(occurrence.snoozedUntilIso) : 0;
-        if (time + reaskAfter > snooze) add(time + reaskAfter, weekly && !repeatFromNextWeek);
-      }
+      const repeatFromNextWeek = repeatsFromNextWeek(weekly, occurrence.outcome, time, now);
+      const later = Date.parse(occurrence.snoozedUntilIso ?? "") || 0;
+      if (asksAtItsTime(occurrence.outcome, time, now)) add(time, weekly);
+      if (asksOnceMore(occurrence.outcome, occurrence.asked ?? 0, time, later, now)) add(time + reaskAfter, weekly && !repeatFromNextWeek);
       if (repeatFromNextWeek) {
         const following = instant(n + 7, minutes);
         add(following, true);

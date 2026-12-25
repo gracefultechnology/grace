@@ -436,8 +436,8 @@ pure val commitmentsValues = Set(List(),
 ## Story: Keep my private screens to myself while I share my screen
 
 > As Margaret sharing my screen with Susan in a video call, I want Passwords,
-> my Documents and the page that says who may help me hidden from
-> her and her taps there refused, and
+> my Documents, the tablet's file picker and the page that says who may help
+> me hidden from her and her taps there refused, and
 > on a website the password, card and code boxes masked, so that each device
 > acts only as itself.
 
@@ -445,8 +445,9 @@ pure val commitmentsValues = Set(List(),
 
 [Video calling](../shared/calling.md) reads only this to decide whether the
 screen Susan sees is a protected one. Passwords, Documents and
-Settings › People who help are protected screens; anything else, a website
-included, is an ordinary screen, where calling masks the website's secret
+Settings › People who help are protected screens, and so are the tablet's file
+picker while it is open over any screen and any other app while it is in front
+of Grace; anything else, a website included, is an ordinary screen, where calling masks the website's secret
 boxes and drops remote input into them, and the [browser](./browser.md)
 keeps Grace from reading a page while a password or code box has focus.
 
@@ -461,6 +462,15 @@ pure def lawPrivateAppsAreProtected(device: S::Shell): bool =
   (device.surface == S::Passwords or device.surface == S::Documents or
     (device.surface == S::DeviceSettings and device.settingsPage == S::PeopleWhoHelpSettings)) iff
     CL::isProtectedScreen(screenKindOf(device))
+pure def screenShownOf(device: S::Shell, filePickerOpen: bool, graceInFront: bool): CL::ScreenKind =
+  if (filePickerOpen) CL::FilePickerScreen
+  else if (not(graceInFront)) CL::OtherAppScreen
+  else screenKindOf(device)
+pure def lawAnOpenFilePickerIsProtected(device: S::Shell, filePickerOpen: bool, graceInFront: bool): bool =
+  (filePickerOpen implies CL::isProtectedScreen(screenShownOf(device, filePickerOpen, graceInFront))) and
+  ((not(filePickerOpen) and graceInFront) implies screenShownOf(device, filePickerOpen, graceInFront) == screenKindOf(device))
+pure def lawAnotherAppInFrontIsProtected(device: S::Shell, filePickerOpen: bool, graceInFront: bool): bool =
+  not(graceInFront) implies CL::isProtectedScreen(screenShownOf(device, filePickerOpen, graceInFront))
 ```
 
 ## Story: Share the photo I am viewing through my chosen mailbox
@@ -654,7 +664,7 @@ pure val linkValues = Set(emailLink, "https://elsewhere.example", "")
 
 ### A Home event row opens its own occurrence in Calendar, and a stale row opens nothing
 
-The prototype's Home (`prototype/index.html`, line 2420) opens
+The prototype's Home (`prototype/grace.js` `homeCards`) opens
 Calendar on the tapped event's detail. A Home event row names the calendar's
 owner, the calendar, the occurrence, its
 revision and the calendar generation it was drawn from. Tapping it while the
@@ -731,7 +741,7 @@ pure val eventRowValues = Set(
 
 ### Close lets the visible app put its own state away before going Home
 
-The prototype's Close (`prototype/Grace Prototype.html`, line 2156) saves a
+The prototype's Close (`prototype/grace.js` `axClose`) saves a
 composer that has something in it as a draft, clears the Photos or Documents preview and the
 Calendar detail and form, and goes Home in one step. Here the app on screen
 puts its state away first, through its own operation, and only then does the

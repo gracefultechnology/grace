@@ -21,17 +21,18 @@ lemma raise_ensures(n: Notices, source: Source, offer: Offer, subject: string, t
   ensures (inv(n) ==> canRaise(n, source, offer, subject, told, observed, by_) ==> stepGraceSpeaksOnlyWhenAskedOrAReminderIsDue(n, "raise", raise(n, source, offer, subject, told, observed, by_)))
   ensures (inv(n) ==> canRaise(n, source, offer, subject, told, observed, by_) ==> stepAndroidOnlyInTheBackground(n, raise(n, source, offer, subject, told, observed, by_)))
 {
+  hide *;
+  reveal canRaise, raise;
   if inv(n) && canRaise(n, source, offer, subject, told, observed, by_) {
     if inFront(n) {
-      var after := raise(n, source, offer, subject, told, observed, by_);
-      var q := withoutNews(n.shown, n);
-      NewsDropped(n);
-      NewsDroppedFields(n);
-      NewsDroppedShown(n);
-      NumbersKeptFilter(n, q, (x: Notice) => !(isBackOnline(x)));
-      Joined(source, offer, subject, told, n.nextId, q);
-      NumbersKeptAppend(q, after, Notice(n.nextId, source, offer, subject, told));
+      NoticeJoins(n, source, offer, subject, told, "raise");
+    } else {
+      assert raise(n, source, offer, subject, told, observed, by_) == n by { reveal withNotice; }
+      LineFacts(n);
+      LineKept(n, n, "raise");
     }
+    LineFacts(n);
+    reveal inv, stepBackOnlineIsToldOnce, stepADropTakesBackOnlineAway, stepOnlyReconnectingSaysBackOnline;
   }
 }
 
@@ -58,9 +59,10 @@ lemma expire_ensures(n: Notices, id: int, elapsed: int, by_: NoticeActor)
   ensures (inv(n) ==> canExpire(n, id, elapsed, by_) ==> stepGraceSpeaksOnlyWhenAskedOrAReminderIsDue(n, "expire", expire(n, id, elapsed, by_)))
   ensures (inv(n) ==> canExpire(n, id, elapsed, by_) ==> stepAndroidOnlyInTheBackground(n, expire(n, id, elapsed, by_)))
 {
+  hide *;
+  reveal inv, expire;
   if inv(n) && canExpire(n, id, elapsed, by_) {
-    lawClosingLeavesTheRestInOrder_ensures(n);
-    NumbersKeptSuffix(n, expire(n, id, elapsed, by_));
+    ShownCloses(n, "expire");
   }
 }
 
@@ -87,9 +89,10 @@ lemma act_ensures(n: Notices, id: int, by_: NoticeActor)
   ensures (inv(n) ==> canAct(n, id, by_) ==> stepGraceSpeaksOnlyWhenAskedOrAReminderIsDue(n, "act", act(n, id, by_)))
   ensures (inv(n) ==> canAct(n, id, by_) ==> stepAndroidOnlyInTheBackground(n, act(n, id, by_)))
 {
+  hide *;
+  reveal inv, act;
   if inv(n) && canAct(n, id, by_) {
-    lawClosingLeavesTheRestInOrder_ensures(n);
-    NumbersKeptSuffix(n, act(n, id, by_));
+    ShownCloses(n, "act");
   }
 }
 
@@ -116,9 +119,10 @@ lemma closeToast_ensures(n: Notices, id: int, by_: NoticeActor)
   ensures (inv(n) ==> canCloseToast(n, id, by_) ==> stepGraceSpeaksOnlyWhenAskedOrAReminderIsDue(n, "closeToast", closeToast(n, id, by_)))
   ensures (inv(n) ==> canCloseToast(n, id, by_) ==> stepAndroidOnlyInTheBackground(n, closeToast(n, id, by_)))
 {
+  hide *;
+  reveal inv, closeToast;
   if inv(n) && canCloseToast(n, id, by_) {
-    lawClosingLeavesTheRestInOrder_ensures(n);
-    NumbersKeptSuffix(n, closeToast(n, id, by_));
+    ShownCloses(n, "closeToast");
   }
 }
 
@@ -145,14 +149,23 @@ lemma withdraw_ensures(n: Notices, id: int, by_: NoticeActor)
   ensures (inv(n) ==> canWithdraw(n, id, by_) ==> stepGraceSpeaksOnlyWhenAskedOrAReminderIsDue(n, "withdraw", withdraw(n, id, by_)))
   ensures (inv(n) ==> canWithdraw(n, id, by_) ==> stepAndroidOnlyInTheBackground(n, withdraw(n, id, by_)))
 {
+  hide *;
+  reveal inv, withdraw, inFront;
   if inv(n) && canWithdraw(n, id, by_) {
     var p := (x: Notice) => leaves(x, id);
+    var after := withdraw(n, id, by_);
     var m := n.(waiting := ProofLib.Filter(p, n.waiting));
+    assert after == withShown(ProofLib.Filter(p, n.shown), m) by { reveal withoutNotice, ProofLib.Filter; }
     lawRemovingLeavesTheRestInOrder_ensures(id, n);
-    NumbersKeptFilter(n, withdraw(n, id, by_), p);
-    ShownFilter(p, n.shown);
+    assert queued(after) == ProofLib.Filter(p, queued(n)) by { reveal lawRemovingLeavesTheRestInOrder, ProofLib.Filter; }
+    LineFacts(n);
+    ShownFilter(p, n.shown) by { reveal alwaysOneToastAtATime; }
     WithShownInvariants(ProofLib.Filter(p, n.shown), m);
+    WithShownFields(ProofLib.Filter(p, n.shown), m);
+    NumbersKeptFilter(n, after, p);
     if !inFront(n) { ProofLib.FilterNil(p, queued(n)); }
+    LineKept(n, after, "withdraw");
+    OldNoticesOnly(n, after, "withdraw");
   }
 }
 
@@ -179,9 +192,23 @@ lemma cover_ensures(n: Notices, blocked: bool, by_: NoticeActor)
   ensures (inv(n) ==> canCover(n, blocked, by_) ==> stepGraceSpeaksOnlyWhenAskedOrAReminderIsDue(n, "cover", cover(n, blocked, by_)))
   ensures (inv(n) ==> canCover(n, blocked, by_) ==> stepAndroidOnlyInTheBackground(n, cover(n, blocked, by_)))
 {
+  hide *;
+  reveal inv, cover, inFront;
   if inv(n) && canCover(n, blocked, by_) {
+    var after := cover(n, blocked, by_);
+    LineFacts(n);
     lawCoveringKeepsTheLine_ensures(n, blocked, by_);
-    NumbersKeptSame(n, cover(n, blocked, by_));
+    assert queued(after) == queued(n) by { reveal lawCoveringKeepsTheLine; }
+    if blocked {
+      reveal alwaysOneToastAtATime, alwaysAWaitingToastShowsWhenItCan;
+      assert inFront(after) == inFront(n);
+    } else {
+      WithShownInvariants(n.shown, n.(blocked := false)) by { reveal alwaysOneToastAtATime; }
+      WithShownFields(n.shown, n.(blocked := false));
+    }
+    NumbersKeptSame(n, after);
+    LineKept(n, after, "cover");
+    OldNoticesOnly(n, after, "cover");
   }
 }
 
@@ -250,38 +277,46 @@ lemma observeConnection_ensures(n: Notices, online: bool, by_: NoticeActor)
   ensures (inv(n) ==> canObserveConnection(n, online, by_) ==> stepGraceSpeaksOnlyWhenAskedOrAReminderIsDue(n, "observeConnection", observeConnection(n, online, by_)))
   ensures (inv(n) ==> canObserveConnection(n, online, by_) ==> stepAndroidOnlyInTheBackground(n, observeConnection(n, online, by_)))
 {
+  hide *;
+  reveal inv, observeConnection, inFront, queued;
   if inv(n) && canObserveConnection(n, online, by_) {
     var after := observeConnection(n, online, by_);
+    LineFacts(n);
     if online && !n.online {
       var back := n.(online := true, told := ProofLib.Filter((b: Banner) => forgetOffline(b), n.told),
         toldToday := ProofLib.Filter((b: Banner) => forgetOffline(b), n.toldToday));
       NumbersKeptSame(n, back);
-      if inFront(back) && !back.blocked && !back.expanded && |queued(back)| == 0 && sheetShows(back) == NoSheet && bannerOf(back) == NoWaiting {
-        var q := withoutNews(back.shown, back);
-        NewsDropped(back);
-        NewsDroppedFields(back);
-        NewsDroppedShown(back);
-        NumbersKeptFilter(back, q, (x: Notice) => !(isBackOnline(x)));
-        Joined(Connectivity, NoOffer, "online", Happened, n.nextId, q);
-        NumbersKeptAppend(q, after, Notice(n.nextId, Connectivity, NoOffer, "online", Happened));
-      } else {
-        NumbersKeptSame(n, after);
+      assert alwaysOneToastAtATime(back) && alwaysAWaitingToastShowsWhenItCan(back) by {
+        reveal alwaysOneToastAtATime, alwaysAWaitingToastShowsWhenItCan;
       }
+      LineKept(n, back, "observeConnection");
+      assert after == sayBackOnline("online", back) by { reveal ProofLib.Filter; }
+      if after != back {
+        assert inFront(back) && after == withNotice(Connectivity, NoOffer, "online", Happened, back) by { reveal sayBackOnline; }
+        assert offerFits(Connectivity, NoOffer) by { reveal offerFits; }
+        NoticeJoins(back, Connectivity, NoOffer, "online", Happened, "observeConnection");
+      }
+      assert after.online;
     } else if !online && n.online {
       var p := (x: Notice) => droppedLine(x, false);
       var m := n.(online := false, waiting := ProofLib.Filter(p, n.waiting));
+      assert after == withShown(ProofLib.Filter(p, n.shown), m) by { reveal ProofLib.Filter; }
       QueuedWithShown(ProofLib.Filter(p, n.shown), m);
       FilterConcat(p, n.shown, n.waiting);
+      reveal alwaysOneToastAtATime;
       ShownFilter(p, n.shown);
       WithShownInvariants(ProofLib.Filter(p, n.shown), m);
+      WithShownFields(ProofLib.Filter(p, n.shown), m);
       if !inFront(n) { ProofLib.FilterNil(p, queued(n)); }
       NumbersKeptFilter(n, after, p);
-      forall x | x in queued(after)
-        ensures !isBackOnline(x)
-      {
-        ProofLib.FilterMember(p, queued(n), x);
-      }
+      LineKept(n, after, "observeConnection");
+      assert forall x :: x in queued(after) ==> !isBackOnline(x) by { reveal droppedLine; }
+    } else {
+      assert after == n;
+      LineKept(n, n, "observeConnection");
     }
+    reveal stepBackOnlineIsToldOnce, stepADropTakesBackOnlineAway, stepOnlyReconnectingSaysBackOnline;
+    reveal stepGraceSpeaksOnlyWhenAskedOrAReminderIsDue, stepAndroidOnlyInTheBackground;
   }
 }
 
@@ -341,17 +376,39 @@ lemma remind_ensures(n: Notices, subject: string, by_: NoticeActor)
   ensures (inv(n) ==> canRemind(n, subject, by_) ==> stepGraceSpeaksOnlyWhenAskedOrAReminderIsDue(n, "remind", remind(n, subject, by_)))
   ensures (inv(n) ==> canRemind(n, subject, by_) ==> stepAndroidOnlyInTheBackground(n, remind(n, subject, by_)))
 {
+  hide *;
+  reveal inv, inFront;
   if inv(n) && canRemind(n, subject, by_) {
     var after := remind(n, subject, by_);
     var due := n.(reminders := n.reminders + [subject]);
     var quiet := withoutNews(due.shown, due);
+    if n.place.Background? && !n.managed {
+      assert after == quiet.(androidNotifications := n.androidNotifications + [subject]) by { reveal remind; }
+    } else {
+      assert after == quiet by { reveal remind; }
+    }
+    LineFacts(n);
+    assert queued(due) == queued(n) by { reveal queued; }
+    assert alwaysOneToastAtATime(due) by { reveal alwaysOneToastAtATime; }
+    NumbersKeptSame(n, due);
     NewsDropped(due);
     NewsDroppedFields(due);
     NewsDroppedShown(due);
     if !inFront(n) { ProofLib.FilterNil((x: Notice) => !(isBackOnline(x)), queued(due)); }
-    NumbersKeptSame(n, due);
     NumbersKeptFilter(due, quiet, (x: Notice) => !(isBackOnline(x)));
+    assert queued(after) == queued(quiet) by { reveal queued; }
     NumbersKeptSame(quiet, after);
+    WaitingRulesHold(after);
+    OldNoticesOnly(n, after, "remind");
+    ReminderQueued(n, after, subject);
+    assert alwaysOneToastAtATime(after) && alwaysAWaitingToastShowsWhenItCan(after) by {
+      reveal alwaysOneToastAtATime, alwaysAWaitingToastShowsWhenItCan;
+    }
+    assert alwaysEachActionFitsItsSource(after) by { reveal alwaysEachActionFitsItsSource; }
+    assert alwaysNoToastInTheBackground(after) by { reveal alwaysNoToastInTheBackground; }
+    assert stepGraceSpeaksOnlyWhenAskedOrAReminderIsDue(n, "remind", after) by {
+      reveal stepGraceSpeaksOnlyWhenAskedOrAReminderIsDue;
+    }
   }
 }
 
@@ -411,8 +468,18 @@ lemma move_ensures(n: Notices, place: Place, by_: NoticeActor)
     if place.Background? || place.Asleep? {
       PostedReminders(n);
     } else {
+      hide *;
+      reveal inv, move, inFront;
+      var m := n.(place := place);
+      var after := move(n, place, by_);
+      LineFacts(n);
       lawMovingInFrontKeepsTheLine_ensures(n, place, by_);
-      NumbersKeptSame(n, move(n, place, by_));
+      assert queued(after) == queued(n) by { reveal lawMovingInFrontKeepsTheLine; }
+      WithShownInvariants(n.shown, m) by { reveal alwaysOneToastAtATime; }
+      WithShownFields(n.shown, m);
+      NumbersKeptSame(n, after);
+      LineKept(n, after, "move");
+      OldNoticesOnly(n, after, "move");
     }
   }
 }
@@ -420,13 +487,11 @@ lemma move_ensures(n: Notices, place: Place, by_: NoticeActor)
 lemma lawRemovingLeavesTheRestInOrder_ensures(id: int, n: Notices)
   ensures (lawRemovingLeavesTheRestInOrder(id, n) == true)
 {
+  hide *;
+  reveal lawRemovingLeavesTheRestInOrder, withoutNotice, queued, ProofLib.Filter;
   var p := (x: Notice) => leaves(x, id);
   FilterConcat(p, n.shown, n.waiting);
-  var fw := ProofLib.Filter(p, n.waiting);
-  if |fw| > 0 {
-    assert [fw[0]] + fw[1..] == fw;
-  }
-  assert [] + fw == fw;
+  QueuedWithShown(ProofLib.Filter(p, n.shown), n.(waiting := ProofLib.Filter(p, n.waiting)));
 }
 
 lemma lawAWithdrawnNoticeIsGone_ensures(n: Notices, id: int, by_: NoticeActor)
@@ -451,17 +516,17 @@ lemma lawDismissedEverywhere_ensures(n: Notices, subject: string, by_: NoticeAct
 lemma lawCoveringKeepsTheLine_ensures(n: Notices, blocked: bool, by_: NoticeActor)
   ensures (lawCoveringKeepsTheLine(n, blocked, by_) == true)
 {
-  if |n.waiting| > 0 {
-    assert [n.waiting[0]] + n.waiting[1..] == n.waiting;
-  }
+  hide *;
+  reveal lawCoveringKeepsTheLine, cover, queued;
+  if !blocked { QueuedWithShown(n.shown, n.(blocked := false)); }
 }
 
 lemma lawMovingInFrontKeepsTheLine_ensures(n: Notices, place: Place, by_: NoticeActor)
   ensures (lawMovingInFrontKeepsTheLine(n, place, by_) == true)
 {
-  if |n.waiting| > 0 {
-    assert [n.waiting[0]] + n.waiting[1..] == n.waiting;
-  }
+  hide *;
+  reveal lawMovingInFrontKeepsTheLine, move, queued;
+  if place.Home? || place.OtherScreen? { QueuedWithShown(n.shown, n.(place := place)); }
 }
 
 lemma FilterConcat(p: Notice -> bool, a: seq<Notice>, b: seq<Notice>)
@@ -628,8 +693,15 @@ lemma PostedReminders(n: Notices)
 lemma QueuedWithShown(sh: seq<Notice>, m: Notices)
   ensures queued(withShown(sh, m)) == sh + m.waiting
 {
-  if |m.waiting| > 0 { assert [m.waiting[0]] + m.waiting[1..] == m.waiting; }
-  assert [] + m.waiting == m.waiting;
+  hide *;
+  reveal queued;
+  if |sh| == 0 && !m.blocked && inFront(m) && |m.waiting| > 0 {
+    assert withShown(sh, m) == m.(shown := [m.waiting[0]], waiting := m.waiting[1..]) by { reveal withShown; }
+    assert [m.waiting[0]] + m.waiting[1..] == m.waiting;
+    assert sh + m.waiting == m.waiting;
+  } else {
+    assert withShown(sh, m) == m.(shown := sh) by { reveal withShown; }
+  }
 }
 
 lemma NewsDropped(n: Notices)
@@ -637,16 +709,18 @@ lemma NewsDropped(n: Notices)
   ensures queued(withoutNews(n.shown, n)) == notNews(queued(n))
   ensures withoutNews(n.shown, n).nextId == n.nextId
 {
+  hide *;
+  reveal queued, notNews, withoutNews, ProofLib.Filter;
   var p := (x: Notice) => !(isBackOnline(x));
-  assert notNews(n.shown) == ProofLib.Filter(p, n.shown);
-  assert notNews(n.waiting) == ProofLib.Filter(p, n.waiting);
-  assert notNews(queued(n)) == ProofLib.Filter(p, queued(n));
-  QueuedWithShown(notNews(n.shown), n.(waiting := notNews(n.waiting)));
+  var m := n.(waiting := notNews(n.waiting));
+  QueuedWithShown(notNews(n.shown), m);
+  WithShownFields(notNews(n.shown), m);
   FilterConcat(p, n.shown, n.waiting);
 }
 
 lemma WithShownFields(sh: seq<Notice>, m: Notices)
   ensures withShown(sh, m).place == m.place
+  ensures withShown(sh, m).nextId == m.nextId
   ensures withShown(sh, m).blocked == m.blocked
   ensures withShown(sh, m).inCall == m.inCall
   ensures withShown(sh, m).managed == m.managed
@@ -660,6 +734,8 @@ lemma WithShownFields(sh: seq<Notice>, m: Notices)
   ensures withShown(sh, m).app == m.app
   ensures withShown(sh, m).susanAlert == m.susanAlert
   ensures withShown(sh, m).online == m.online
+  ensures withShown(sh, m).accountNeed == m.accountNeed
+  ensures withShown(sh, m).accountShown == m.accountShown
   ensures withShown(sh, m).signIn == m.signIn
   ensures withShown(sh, m).noEmail == m.noEmail
   ensures withShown(sh, m).expanded == m.expanded
@@ -668,35 +744,27 @@ lemma WithShownFields(sh: seq<Notice>, m: Notices)
   ensures withShown(sh, m).screenSaysOffline == m.screenSaysOffline
   ensures withShown(sh, m).offlineCause == m.offlineCause
 {
+  hide *;
+  if |sh| == 0 && !m.blocked && inFront(m) && |m.waiting| > 0 {
+    assert withShown(sh, m) == m.(shown := [m.waiting[0]], waiting := m.waiting[1..]) by { reveal withShown; }
+  } else {
+    assert withShown(sh, m) == m.(shown := sh) by { reveal withShown; }
+  }
 }
 
 lemma WithShownInvariants(sh: seq<Notice>, m: Notices)
   requires |sh| <= 1
   ensures alwaysOneToastAtATime(withShown(sh, m))
   ensures alwaysAWaitingToastShowsWhenItCan(withShown(sh, m))
-  ensures withShown(sh, m).place == m.place
-  ensures withShown(sh, m).blocked == m.blocked
-  ensures withShown(sh, m).inCall == m.inCall
-  ensures withShown(sh, m).managed == m.managed
-  ensures withShown(sh, m).carHere == m.carHere
-  ensures withShown(sh, m).reminders == m.reminders
-  ensures withShown(sh, m).dueSheet == m.dueSheet
-  ensures withShown(sh, m).androidNotifications == m.androidNotifications
-  ensures withShown(sh, m).spoken == m.spoken
-  ensures withShown(sh, m).speakReminders == m.speakReminders
-  ensures withShown(sh, m).asks == m.asks
-  ensures withShown(sh, m).app == m.app
-  ensures withShown(sh, m).susanAlert == m.susanAlert
-  ensures withShown(sh, m).online == m.online
-  ensures withShown(sh, m).signIn == m.signIn
-  ensures withShown(sh, m).noEmail == m.noEmail
-  ensures withShown(sh, m).expanded == m.expanded
-  ensures withShown(sh, m).told == m.told
-  ensures withShown(sh, m).toldToday == m.toldToday
-  ensures withShown(sh, m).screenSaysOffline == m.screenSaysOffline
-  ensures withShown(sh, m).offlineCause == m.offlineCause
+  ensures m.blocked ==> withShown(sh, m).shown == sh
 {
-  WithShownFields(sh, m);
+  hide *;
+  reveal inFront, alwaysOneToastAtATime, alwaysAWaitingToastShowsWhenItCan;
+  if |sh| == 0 && !m.blocked && inFront(m) && |m.waiting| > 0 {
+    assert withShown(sh, m) == m.(shown := [m.waiting[0]], waiting := m.waiting[1..]) by { reveal withShown; }
+  } else {
+    assert withShown(sh, m) == m.(shown := sh) by { reveal withShown; }
+  }
 }
 
 lemma NewsDroppedFields(n: Notices)
@@ -714,6 +782,8 @@ lemma NewsDroppedFields(n: Notices)
   ensures withoutNews(n.shown, n).app == n.app
   ensures withoutNews(n.shown, n).susanAlert == n.susanAlert
   ensures withoutNews(n.shown, n).online == n.online
+  ensures withoutNews(n.shown, n).accountNeed == n.accountNeed
+  ensures withoutNews(n.shown, n).accountShown == n.accountShown
   ensures withoutNews(n.shown, n).signIn == n.signIn
   ensures withoutNews(n.shown, n).noEmail == n.noEmail
   ensures withoutNews(n.shown, n).expanded == n.expanded
@@ -729,6 +799,7 @@ lemma NewsDroppedShown(n: Notices)
   requires alwaysOneToastAtATime(n)
   ensures alwaysOneToastAtATime(withoutNews(n.shown, n))
   ensures alwaysAWaitingToastShowsWhenItCan(withoutNews(n.shown, n))
+  ensures n.blocked && |n.shown| == 0 ==> |withoutNews(n.shown, n).shown| == 0
 {
   var p := (x: Notice) => !(isBackOnline(x));
   assert notNews(n.shown) == ProofLib.Filter(p, n.shown);
@@ -754,10 +825,18 @@ lemma Joined(source: Source, offer: Offer, subject: string, told: Told, id: int,
   ensures joined(source, offer, subject, told, id, q).asks == q.asks
   ensures joined(source, offer, subject, told, id, q).app == q.app
   ensures joined(source, offer, subject, told, id, q).susanAlert == q.susanAlert
+  ensures alwaysOneToastAtATime(q) && q.blocked ==> joined(source, offer, subject, told, id, q).shown == q.shown
+  ensures joined(source, offer, subject, told, id, q).online == q.online
 {
+  hide *;
+  reveal joined, queued, alwaysOneToastAtATime;
   var x := Notice(id, source, offer, subject, told);
-  QueuedWithShown(q.shown, q.(waiting := q.waiting + [x], nextId := id + 1));
+  var m := q.(waiting := q.waiting + [x], nextId := id + 1);
+  assert joined(source, offer, subject, told, id, q) == withShown(q.shown, m);
+  QueuedWithShown(q.shown, m);
   assert q.shown + (q.waiting + [x]) == (q.shown + q.waiting) + [x];
+  WithShownFields(q.shown, m);
+  if alwaysOneToastAtATime(q) { WithShownInvariants(q.shown, m); }
 }
 
 lemma lawANewNoticeJoinsTheEndOfTheLine_ensures(source: Source, offer: Offer, subject: string, told: Told, n: Notices)
@@ -767,4 +846,143 @@ lemma lawANewNoticeJoinsTheEndOfTheLine_ensures(source: Source, offer: Offer, su
     NewsDropped(n);
     Joined(source, offer, subject, told, n.nextId, withoutNews(n.shown, n));
   }
+}
+
+lemma lawClosingLeavesTheRestInOrder_ensures(n: Notices)
+  ensures (lawClosingLeavesTheRestInOrder(n) == true)
+{
+  hide *;
+  reveal lawClosingLeavesTheRestInOrder;
+  QueuedWithShown([], n);
+  assert [] + n.waiting == n.waiting;
+}
+
+lemma lawOnlyTheCalendarDismisses_ensures(n: Notices, id: int, elapsed: int, by_: NoticeActor)
+  ensures (lawOnlyTheCalendarDismisses(n, id, elapsed, by_) == true)
+{
+  hide *;
+  reveal lawOnlyTheCalendarDismisses, expire, act, closeToast;
+  WithShownFields([], n);
+}
+
+lemma WaitingRulesHold(m: Notices)
+  requires m.blocked ==> |m.shown| == 0
+  ensures alwaysNothingCoversADecision(m)
+  ensures alwaysOneCauseInOrder(m)
+  ensures alwaysAWaitingNoticeNeverRepeatsTheAppOnScreen(m)
+  ensures alwaysOneSlotForNotices(m)
+  ensures alwaysNoSheetDuringACall(m)
+  ensures alwaysTheCarComesFirst(m)
+  ensures alwaysASheetIsADueReminder(m)
+  ensures alwaysADueSheetWakesASleepingTablet(m)
+{
+}
+
+lemma LineKept(n: Notices, m: Notices, via: string)
+  requires inv(n)
+  requires alwaysOneToastAtATime(m) && alwaysAWaitingToastShowsWhenItCan(m) && alwaysEachNoticeHasItsOwnNumber(m)
+  requires forall x :: x in queued(m) ==> offerFits(x.source, x.offer)
+  requires m.blocked ==> |m.shown| == 0
+  requires !inFront(m) ==> |queued(m)| == 0
+  requires m.place == n.place || inFront(m)
+  requires m.managed == n.managed && m.spoken == n.spoken
+  requires m.reminders == n.reminders && m.dueSheet == n.dueSheet && m.androidNotifications == n.androidNotifications
+  ensures inv(m)
+  ensures stepGraceSpeaksOnlyWhenAskedOrAReminderIsDue(n, via, m)
+  ensures stepAndroidOnlyInTheBackground(n, m)
+{
+  hide *;
+  reveal inv, inFront, isDue, alwaysEachActionFitsItsSource, alwaysNoToastInTheBackground;
+  reveal alwaysNotificationsAreDueReminders, alwaysEveryDueReminderReachesAndroidInTheBackground;
+  reveal alwaysAManagedTabletPostsNothingToAndroid;
+  reveal stepGraceSpeaksOnlyWhenAskedOrAReminderIsDue, stepAndroidOnlyInTheBackground;
+  WaitingRulesHold(m);
+}
+
+lemma LineFacts(n: Notices)
+  requires inv(n)
+  ensures alwaysOneToastAtATime(n) && alwaysAWaitingToastShowsWhenItCan(n) && alwaysEachNoticeHasItsOwnNumber(n)
+  ensures forall x :: x in queued(n) ==> offerFits(x.source, x.offer) && x.id < n.nextId
+  ensures n.blocked ==> |n.shown| == 0
+  ensures !inFront(n) ==> |queued(n)| == 0
+{
+  hide *;
+  reveal inv, alwaysEachActionFitsItsSource, alwaysNothingCoversADecision, alwaysNoToastInTheBackground;
+  Numbered(n);
+}
+
+lemma OldNoticesOnly(n: Notices, m: Notices, via: string)
+  requires inv(n)
+  requires forall x :: x in queued(m) ==> x in queued(n)
+  requires via != "observeConnection"
+  ensures stepBackOnlineIsToldOnce(n, via, m)
+  ensures stepADropTakesBackOnlineAway(n, via, m)
+  ensures stepOnlyReconnectingSaysBackOnline(n, via, m)
+{
+  hide *;
+  reveal stepBackOnlineIsToldOnce, stepADropTakesBackOnlineAway, stepOnlyReconnectingSaysBackOnline;
+  LineFacts(n);
+}
+
+lemma ShownCloses(n: Notices, via: string)
+  requires inv(n) && via != "observeConnection"
+  ensures inv(withShown([], n))
+  ensures stepBackOnlineIsToldOnce(n, via, withShown([], n))
+  ensures stepADropTakesBackOnlineAway(n, via, withShown([], n))
+  ensures stepOnlyReconnectingSaysBackOnline(n, via, withShown([], n))
+  ensures stepGraceSpeaksOnlyWhenAskedOrAReminderIsDue(n, via, withShown([], n))
+  ensures stepAndroidOnlyInTheBackground(n, withShown([], n))
+{
+  hide *;
+  reveal inFront, queued;
+  var m := withShown([], n);
+  LineFacts(n);
+  WithShownFields([], n);
+  WithShownInvariants([], n);
+  QueuedWithShown([], n);
+  assert [] + n.waiting == n.waiting;
+  NumbersKeptSuffix(n, m);
+  assert m.blocked ==> |m.shown| == 0 by { reveal withShown; }
+  LineKept(n, m, via);
+  OldNoticesOnly(n, m, via);
+}
+
+lemma NoticeJoins(n: Notices, source: Source, offer: Offer, subject: string, told: Told, via: string)
+  requires inv(n) && inFront(n) && offerFits(source, offer)
+  ensures inv(withNotice(source, offer, subject, told, n))
+  ensures stepGraceSpeaksOnlyWhenAskedOrAReminderIsDue(n, via, withNotice(source, offer, subject, told, n))
+  ensures stepAndroidOnlyInTheBackground(n, withNotice(source, offer, subject, told, n))
+  ensures forall y :: y in queued(withNotice(source, offer, subject, told, n)) ==> y == Notice(n.nextId, source, offer, subject, told) || (y in queued(n) && !isBackOnline(y))
+  ensures withNotice(source, offer, subject, told, n).online == n.online
+{
+  hide *;
+  reveal inFront;
+  var x := Notice(n.nextId, source, offer, subject, told);
+  var q := withoutNews(n.shown, n);
+  var m := withNotice(source, offer, subject, told, n);
+  assert m == joined(source, offer, subject, told, n.nextId, q) by { reveal withNotice; }
+  LineFacts(n);
+  NewsDropped(n);
+  NewsDroppedFields(n);
+  NewsDroppedShown(n);
+  NumbersKeptFilter(n, q, (z: Notice) => !(isBackOnline(z)));
+  Joined(source, offer, subject, told, n.nextId, q);
+  NumbersKeptAppend(q, m, x);
+  LineKept(n, m, via);
+}
+
+lemma ReminderQueued(n: Notices, m: Notices, subject: string)
+  requires inv(n)
+  requires m.place == n.place && m.managed == n.managed && m.dueSheet == n.dueSheet
+  requires m.reminders == n.reminders + [subject]
+  requires m.androidNotifications ==
+    (if n.place.Background? && !n.managed then n.androidNotifications + [subject] else n.androidNotifications)
+  ensures alwaysNotificationsAreDueReminders(m)
+  ensures alwaysEveryDueReminderReachesAndroidInTheBackground(m)
+  ensures alwaysAManagedTabletPostsNothingToAndroid(m)
+  ensures stepAndroidOnlyInTheBackground(n, m)
+{
+  hide *;
+  reveal inv, isDue, alwaysNotificationsAreDueReminders, alwaysEveryDueReminderReachesAndroidInTheBackground;
+  reveal alwaysAManagedTabletPostsNothingToAndroid, stepAndroidOnlyInTheBackground;
 }

@@ -529,6 +529,7 @@ effect function prepareAndQuoteRide(
       (try callHandler(handler, {
         method: "POST",
         path: ridesPath,
+        headers: { "x-grace-system-secret": systemSecret },
         body: { action: "quoteRide", id, provider: "UberHealth", fareCents: quote.fareCents, fareMaxCents: quote.fareCents + 200, returnFareCents: 0, pickupEtaMin: 5, quoteRef: quote.quoteRef, expiresAt: 1800 },
       })).status,
       200,
@@ -647,6 +648,7 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
       try expectDeep(cancelled.status, 200, "cancel after server restart must succeed using persisted provider ownership")
 
       try expectDeep((try callHandler(restartedHandler, { method: "POST", path: "/api/product/enclave/concierge/grocery", account: "acc_f_primary", body: { action: "setUpStore", kind: "Groceries", channel: "InstacartList" } })).status, 200)
+      try expectDeep((try callHandler(restartedHandler, { method: "POST", path: "/api/product/enclave/concierge/grocery", account: "acc_f_primary", body: { action: "configureGroceryPolicy", spendCapCents: 10000, askEveryTime: false, policy: "PickSimilar" } })).status, 200)
       try expectDeep((try callHandler(restartedHandler, { method: "POST", path: "/api/product/enclave/concierge/grocery", body: { action: "buildReviewableCart", id: "g-link-1", kind: "Groceries", channel: "InstacartList", itemCount: 2, totalCents: 2400, totalKnown: true, restricted: false, deliveryNote: "Porch" } })).status, 200)
       const linkRes = try callHandler(restartedHandler, {
         method: "POST",
@@ -662,6 +664,8 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
       const handoff = linkRes.body.handoff as Record<string, unknown>
       try expectDeep(handoff.stopAtLink, true)
       try expectDeep(typeof handoff.url === "string" && handoff.url.startsWith("https://connect.dev.instacart.tools/"), true)
+      const linkState = linkRes.body.state as { readonly orders: ReadonlyArray<{ readonly id: string; readonly phase: string }> }
+      try expectDeep(linkState.orders.find((o) => o.id === "g-link-1")?.phase, "AtCheckout")
 
       try expectDeep((try callHandler(restartedHandler, { method: "POST", path: billPayPath, body: { action: "createPlaidLinkToken" } })).status, 200)
       try expectDeep((try callHandler(restartedHandler, { method: "POST", path: billPayPath, body: { action: "exchangePlaidPublicToken", publicToken: "public-sandbox-1" } })).status, 200)
@@ -727,6 +731,50 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
       try expectDeep((try post({ ...policy, autoLimitCents: 100 }, "acc_f_primary")).status, 200)
       try expectDeep((try read()).body.websiteReview, undefined)
       try expectDeep((try post(yes, "acc_f_primary")).status, 409)
+    }),
+  )
+
+  // spec/concierge/billPayGuardrails.md, "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"
+  it.effect("answers no household, no caregiver, OK needed or no OK needed from the household's active members", () =>
+    runWithFulfillmentStore((upstream) => effect {
+      const handler = try buildHandler(makeEnv(upstream.origin))
+      const store = try Store
+      const change = (sql: string) => store.transaction(effect (tx) => {
+        try tx.query(sql)
+      })
+      const read = (account = "acc_f_senior") => callHandler(handler, { method: "GET", path: billPayPath, account })
+      const evaluate = (payeeRef: string) => callHandler(handler, {
+        method: "POST", path: billPayPath, account: "acc_f_senior", body: { action: "evaluateWebsiteBill", payeeRef, amountCents: 8450 },
+      })
+
+      const stranger = try read("acc_f_stranger")
+      try expectDeep([stranger.status, stranger.body.reason], [403, "care_circle_membership_required"])
+      try expectDeep(stranger.body.caregiver, undefined)
+      const signedOut = try callHandler(handler, { method: "GET", path: billPayPath, unauthenticated: true })
+      try expectDeep([signedOut.status === 200, signedOut.body.caregiver], [false, undefined])
+
+      try expectDeep((try read()).body.caregiver, { answer: "OkNeeded", name: "Susan" })
+      try expectDeep((try read("acc_f_primary")).body.caregiver, undefined)
+      try expectDeep((try evaluate("https://utility.example")).body.caregiver, { answer: "OkNeeded", name: "Susan" })
+
+      try expectDeep((try callHandler(handler, {
+        method: "POST", path: billPayPath, account: "acc_f_primary",
+        body: { action: "configureBillPolicy", autoLimitCents: 20000, askEveryTime: false, carePlan: "Collaborative" },
+      })).status, 200)
+      try change("UPDATE grace_concierge_verticals SET state_json = jsonb_set(jsonb_set(state_json, '{payeeVerified}', 'true'), '{serverRecord,payeeRef}', '\"https://utility.example\"') WHERE household_id = 'hh_fulfill' AND vertical = 'bill-pay'")
+      const routine = try evaluate("https://utility.example")
+      try expectDeep(routine.body.caregiver, { answer: "NoOkNeeded", name: "Susan" })
+      const kept = try read()
+      try expectDeep(kept.body.caregiver, { answer: "NoOkNeeded", name: "Susan" })
+      try expectDeep(kept.body.websiteReview, routine.body.websiteReview)
+      try expectDeep((try evaluate("https://other.example")).body.caregiver, { answer: "OkNeeded", name: "Susan" })
+
+      try change("UPDATE grace_care_circle_members SET member_status = 'RevokedMember' WHERE member_id = 'primary'")
+      try expectDeep((try read()).body.caregiver, { answer: "NoCaregiver", name: "" })
+      const revoked = try read("acc_f_primary")
+      try expectDeep([revoked.status, revoked.body.reason], [403, "care_circle_member_revoked"])
+      try change("UPDATE grace_care_circle_members SET actor_role = 'CaregiverEditor' WHERE member_id = 'family_1'")
+      try expectDeep((try read()).body.caregiver, { answer: "OkNeeded", name: "David" })
     }),
   )
 
@@ -916,7 +964,11 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
             },
           })
           try expectDeep(liveQuote.status, 200)
-          const booked = try callHandler(handler, { method: "POST", path: ridesPath, body: { action: "bookRide", id: "ride-e2e-1" } })
+          const booked = try callHandler(handler, {
+            method: "POST",
+            path: ridesPath,
+            body: { action: "bookRide", id: "ride-e2e-1", rider: { firstName: "Margaret", phone: "+15550192834" } },
+          })
           try expectDeep(booked.status, 200)
           const rideOp = booked.body.operation as Record<string, unknown>
           try expectDeep(rideOp.phase, "OpAccepted")
@@ -968,28 +1020,29 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
           try observeRide("in_progress", "uber-e2e-late-pickup", "Arrived")
 
           try expectDeep((try callHandler(handler, { method: "POST", path: "/api/product/enclave/concierge/grocery", account: "acc_f_primary", body: { action: "setUpStore", kind: "Groceries", channel: "InstacartList" } })).status, 200)
+          try expectDeep((try callHandler(handler, { method: "POST", path: "/api/product/enclave/concierge/grocery", account: "acc_f_primary", body: { action: "configureGroceryPolicy", spendCapCents: 10000, askEveryTime: false, policy: "PickSimilar" } })).status, 200)
           try expectDeep((try callHandler(handler, { method: "POST", path: "/api/product/enclave/concierge/grocery", body: { action: "buildReviewableCart", id: "g-e2e-1", kind: "Groceries", channel: "InstacartList", itemCount: 1, totalCents: 1200, totalKnown: true, restricted: false, deliveryNote: "Front" } })).status, 200)
           const icLink = try callHandler(handler, {
             method: "POST",
             path: "/api/product/enclave/concierge/grocery",
             body: { action: "createShoppingListLink", id: "g-e2e-1", title: "Milk run", items: [{ name: "Milk", quantity: 1 }] },
           })
-          try expectDeep(icLink.status, 200)
+          try expectDeep(icLink.status, 200, JSON.stringify(icLink.body))
           try expectDeep((icLink.body.handoff as Record<string, unknown>).stopAtLink, true)
 
           const plaidLink = try callHandler(handler, { method: "POST", path: billPayPath, body: { action: "createPlaidLinkToken" } })
-          try expectDeep(plaidLink.status, 200)
+          try expectDeep(plaidLink.status, 200, JSON.stringify(plaidLink.body))
           const plaidEx = try callHandler(handler, { method: "POST", path: billPayPath, body: { action: "exchangePlaidPublicToken", publicToken: "public-sandbox-e2e" } })
-          try expectDeep(plaidEx.status, 200)
+          try expectDeep(plaidEx.status, 200, JSON.stringify(plaidEx.body))
           const itemRef = (plaidEx.body.result as Record<string, unknown>).itemRef as string
           const plaidSync = try callHandler(handler, { method: "POST", path: billPayPath, body: { action: "syncPlaidTransactions", itemRef } })
-          try expectDeep(plaidSync.status, 200)
+          try expectDeep(plaidSync.status, 200, JSON.stringify(plaidSync.body))
 
           try expectDeep((try callHandler(handler, { method: "POST", path: billPayPath, account: "acc_f_primary", body: { action: "configureBillPolicy", autoLimitCents: 20000, askEveryTime: false, carePlan: "Independent" } })).status, 200)
           try expectDeep((try callHandler(handler, { method: "POST", path: billPayPath, body: { action: "evaluateBill", payeeRef: "power-co", amountCents: 4500, rollingAvgCents: 4500, payeeVerified: true, portalSupported: false, preferDigitalCheck: true, fundingTokenRef: "tok-e2e" } })).status, 200)
           try expectDeep((try callHandler(handler, { method: "POST", path: billPayPath, account: "acc_f_primary", body: { action: "caregiverCoSignBill" } })).status, 200)
           const paid = try callHandler(handler, { method: "POST", path: billPayPath, body: { action: "dispatchPayment" } })
-          try expectDeep(paid.status, 200)
+          try expectDeep(paid.status, 200, JSON.stringify(paid.body))
           const billOp = paid.body.operation as Record<string, unknown>
           const cbWh = try tryPromise(() =>
             emus.triggerWebhook(emus.checkbookPlaidOrigin, {

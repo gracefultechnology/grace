@@ -1,5 +1,5 @@
 // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
-import { browserClient, sitePost } from "../../test/client.mjs";
+import { browserClient, mountTwinPage, sitePost } from "../../test/client.mjs";
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { startTwinServer } from "../../src/index.mjs";
@@ -120,6 +120,51 @@ test("Uber twin supports login, logout, pickup/dropoff autocomplete, fare quotes
       body: JSON.stringify({}),
     });
     assert.equal((await logoutRes.json()).state.signedIn, false);
+  } finally {
+    await srv.close();
+  }
+});
+
+// spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
+test("Uber twin aligns CANONICAL_URL with /, supports /go/home, wires rider switcher, and handles /go/pickup and /go/drop routes", async () => {
+  assert.equal(uberSite.CANONICAL_URL, "https://m.uber.com/");
+  const srv = await startTwinServer({ site: uberSite, seed: 8 });
+  const visit = browserClient(srv.origin);
+  try {
+    assert.equal((await visit(`${srv.origin}/`)).status, 200);
+    assert.equal((await visit(`${srv.origin}/go/home`)).status, 200);
+
+    const homePage = await mountTwinPage(srv.origin, "/", visit);
+    try {
+      const riderBtn = await homePage.waitFor(() => homePage.document.getElementById("ub-rider-btn"));
+      assert.match(riderBtn.textContent || "", /For me/);
+      riderBtn.click();
+      const guestOption = await homePage.waitFor(() => homePage.document.querySelector('[data-set-rider="For a family member"]'));
+      guestOption.click();
+      await homePage.waitFor(() => (homePage.document.getElementById("ub-rider-btn")?.textContent || "").includes("For a family member"));
+      const stateSnap = await (await visit(`${srv.origin}/__control/state`)).json();
+      assert.equal(stateSnap.state.riderFor, "For a family member");
+    } finally {
+      await homePage.close();
+    }
+
+    const pickupPage = await mountTwinPage(srv.origin, "/go/pickup", visit);
+    try {
+      const workspace = await pickupPage.waitFor(() => pickupPage.document.querySelector('[data-uber-route="pickup"]'));
+      assert.ok(workspace);
+      assert.ok(pickupPage.document.querySelector('[aria-label="Pickup suggestions"]'));
+    } finally {
+      await pickupPage.close();
+    }
+
+    const dropPage = await mountTwinPage(srv.origin, "/go/drop", visit);
+    try {
+      const workspace = await dropPage.waitFor(() => dropPage.document.querySelector('[data-uber-route="drop"]'));
+      assert.ok(workspace);
+      assert.ok(dropPage.document.querySelector('[aria-label="Dropoff suggestions"]'));
+    } finally {
+      await dropPage.close();
+    }
   } finally {
     await srv.close();
   }

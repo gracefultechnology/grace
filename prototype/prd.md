@@ -1,12 +1,63 @@
+# Grace — Current Platform & Prototype Specification
+
+> **Canonical alignment:** This section reflects the current Grace prototype (`prototype/Grace Redesign Prototype.html`, `prototype/layer/core.js`, `prototype/companion.html`) and Quint specs (`spec/`). Earlier narrative and Phase 1 bill-pay exploration sections below are retained for historical context and design continuity; where they differ, this specification and `spec/` govern.
+
+## Tablet Home Track (7/8-Stop Layout) & Eight Default Web Shortcuts
+
+- **Home track (`spec/app/shell.md`, `prototype/layer/core.js`):** Grace's tablet Home uses a **7-stop track** by default when `GRACE_ENABLE_VIDEO_CALLING=false` (hiding the Video calling card/page) and an **8-stop track** when `GRACE_ENABLE_VIDEO_CALLING=true`, with deterministic reflow and no empty slots or empty pages.
+- **Eight default quarter-tile web shortcuts (`spec/app/shortcuts.md`):** Arranged in two 2×2 clusters (`Shortcuts` header with `Edit` opening `Settings → Home shortcuts`, up to 16 shortcuts total, 2-tile clusters stacking vertically as a 1×2 half-slot):
+  1. **YouTube** (`Videos`) — holds the Videos quarter-tile position on Home while native family Videos remains accessible by voice, Photos/clips, saved route, and Companion
+  2. **Spotify** (`Music`)
+  3. **Instacart** (`Delivery`)
+  4. **Uber** (`Rides`)
+  5. **TaskRabbit** (`Home Services`)
+  6. **Facebook** (`Social`)
+  7. **Instagram** (`Social`)
+  8. **Wikipedia** (`Encyclopedia`)
+- Separate Delivery and Services Home cards are retired: Instacart and TaskRabbit open directly inside Grace's browser with her on-screen assistive guide. Margaret always taps every Sign in, Pay, Request ride, Confirm booking, Cancel, Post, or Share button herself.
+
+## Caregiver Companion App (iOS & Android)
+
+- **Platform & navigation (`spec/companion/index.md`):** Built for **iOS and Android** (`apps/companion`, Capacitor 8) for Margaret's Care Circle (primary caregiver: **Susan**). Exposes **three primary tabs** on distinct routes — **Home** (`home`), **Calendar** (`calendar`), and **People** (`people`) — plus **My page** behind the "You" tile and a one-time **Pairing** flow. There is no Grace chat tab on the phone; Companion never captures the phone's screen (`MediaProjection`/ReplayKit) and never binds an Android `AccessibilityService`.
+- **Pairing:** Requires a signed-in Grace account before consuming a household invite, rejects expired/replayed/wrong-account/revoked invites on the server, and asks *"What do you call her?"* so every screen, button, and notification uses that chosen name (or her first name from the invite).
+- **Care Plan labels (`spec/companion/todayDigest.md`):** Shown only on Margaret's page using the canonical prototype labels:
+  - **On her own** (`Independent`) — *"She approves everything herself"*
+  - **With her OK** (`Collaborative`) — *"You help when she says yes"*
+  - **Without waiting** (`ManagedMemorySupport`) — *"Screen help starts by itself unless she says Not now"*
+- **Send to [senior] (4 media kinds):** Caregivers can send **Photos**, **Short clips** (`<= 3` minutes / 180 s), **Radio stations** (up to 6 stations added from Companion, attributed to who added them), and **Shows** (via YouTube link). Each item displays `"Sending…"` until Margaret's tablet confirms receipt in its catalogue, and only then `"Sent"`.
+
+## Zone-1 HIPAA Enclave & Zero-Knowledge Shamir Vault
+
+- **Zone-1 HIPAA Enclave (`spec/platform/phiEnclave.md`):** Isolates all Protected Health Information (PHI) inside an executed-BAA Zone-1 enclave (RDS/Cloud SQL PostgreSQL with forced Row-Level Security via `SET LOCAL app.current_household_id`, S3/GCS with cloud-KMS CMEK per-household `H-DEK`, Bedrock/Vertex zero-data-retention LLMs, AWS SES BAA auth email, Telnyx BAA SIP, LiveKit BAA SFU, and direct HIPAA streaming voice relay) on gray-clouded (DNS-only) hostnames. Non-BAA proxies and Zone-2 vendor endpoints are refused for PHI.
+- **Cryptographic shredding & WORM audit (`spec/shared/auditLog.md`):** Household deletion purges active PHI and cryptographically shreds the household `H-DEK` so historical backups become permanently unrecoverable, while retaining pseudonymized 6-year (`>= 2192` days) immutable WORM audit records.
+- **Zero-Knowledge Shamir Vault (`spec/shared/vaultCrypto.md`):** Household credentials and private records are stored in zero-knowledge encrypted envelopes. Executor vault recovery requires **2-of-2 Shamir share reconstruction**, loud alerts, and a **72-hour uncancelled waiting window** that aborts immediately if Margaret vetoes it.
+
+## Local PII Redaction
+
+- **On-device PII redaction (`spec/app/localPii.md`):** Controlled by an explicit user toggle backed by the lightweight local redaction model (`nym-pii-multilingual-small`, optional `bert-tiny-pii-router`, via `libelizainference.so`).
+- Enabling loads the local redaction model; disabling unloads it so the disabled state never keeps the model loaded or scanning. Deterministic secret-field protection remains active regardless of the toggle.
+
+## Dual Independent Default-OFF Feature Flags (Video Calling & Remote Screen Control)
+
+- **Default-OFF flags (`spec/app/shell.md`, `spec/shared/calling.md`):** Video calling and full-tablet remote screen control are gated behind two independent household feature flags that both default to `false` (OFF):
+  - `GRACE_ENABLE_VIDEO_CALLING=false` (`videoCallingEnabled`)
+  - `GRACE_ENABLE_REMOTE_CONTROL=false` (`remoteControlEnabled`)
+- **Coupling invariant:** `remoteControlEnabled => videoCallingEnabled` (`effectiveRemoteControl = videoCallingEnabled && remoteControlEnabled`).
+  - While `videoCallingEnabled` is `false`, video calling and remote screen control surfaces are hidden and disabled on both tablet and Companion (7-stop Home track).
+  - While `remoteControlEnabled` is `false` (even when `videoCallingEnabled` is `true`), screen-view/remote-control permissions (`Can see my screen`, `Can control my screen`) and all remote-control UI stay hidden and disabled.
+- **Full-tablet SFU remote control & `<150ms` kill switch:** When both flags are `true`, full-tablet SFU screen sharing and remote input operate only inside a connected call with Margaret's consent, Face ID before a helper takes control, automatic masking of protected surfaces (Passwords, Documents, Access Settings), and Margaret's hardware/on-screen/voice **Stop** kill switch terminating sharing and remote input in **`<150ms`** while the call continues. Grace has no drop-in mode and no dedicated agent phone number.
+
+---
+
 # On-screen helper
 
 Margaret is 77 and lives alone, with family close enough to visit but too far away to drop in whenever something goes wrong.
 
-She manages her shopping, keeps her appointments on a paper calendar, and understands her monthly income and expenses. Her daughter, Anna, helps with the things that have become awkward: an unfamiliar online form, an account that will not open, an email attachment she needs to download and send back.
+She manages her shopping, keeps her appointments on a paper calendar, and understands her monthly income and expenses. Her daughter, Susan, helps with the things that have become awkward: an unfamiliar online form, an account that will not open, an email attachment she needs to download and send back.
 
-Their arrangement has grown gradually. Neither remembers deciding that Anna would become responsible for so much of Margaret’s digital life.
+Their arrangement has grown gradually. Neither remembers deciding that Susan would become responsible for so much of Margaret’s digital life.
 
-Margaret uses her phone every day. She reads family messages, answers calls, and looks at photographs. Familiar screens are comfortable. She can follow the steps she knows. But when an unfamiliar screen appears, she becomes unsure about what to do. She reads the instructions again, looking for something that matches but hesitates: *‘I don’t know what to do next,*’ and *‘could trying again make things worse’*? Often, she leaves it until Anna can help.
+Margaret uses her phone every day. She reads family messages, answers calls, and looks at photographs. Familiar screens are comfortable. She can follow the steps she knows. But when an unfamiliar screen appears, she becomes unsure about what to do. She reads the instructions again, looking for something that matches but hesitates: *‘I don’t know what to do next,*’ and *‘could trying again make things worse’*? Often, she leaves it until Susan can help.
 
 She is willing to accept help. What bothers her is having to organize ordinary parts of her life around when help is available.
 
@@ -14,17 +65,17 @@ She is willing to accept help. What bothers her is having to organize ordinary p
 
 For years, Margaret paid her household bills on paper. She checked the amount, wrote the check, and recorded the payment. She could see what she had done.
 
-More recently, Anna helped her start paying the electricity company online. They set up her account together. Anna saved the website and wrote the steps on a sheet of paper: where to sign in, where to find the bill, which button to press.
+More recently, Susan helped her start paying the electricity company online. They set up her account together. Susan saved the website and wrote the steps on a sheet of paper: where to sign in, where to find the bill, which button to press.
 
 For a while, it worked. Margaret kept the instructions beside her phone and followed them each month.
 
 Then the website changed.
 
-The button in Anna’s instructions was no longer there. A sign-in screen asked for a code sent by email. Margaret knew how to open her email, but returning to the payment page was another matter. She found herself opening the website again and wondering whether she had started a second attempt.
+The button in Susan’s instructions was no longer there. A sign-in screen asked for a code sent by email. Margaret knew how to open her email, but returning to the payment page was another matter. She found herself opening the website again and wondering whether she had started a second attempt.
 
-She called Anna, who was at work.
+She called Susan, who was at work.
 
-Anna saw her mother’s name and stepped into the hallway. She had ten minutes before her next meeting.
+Susan saw her mother’s name and stepped into the hallway. She had ten minutes before her next meeting.
 
 “Everything okay?”
 
@@ -32,7 +83,7 @@ Anna saw her mother’s name and stepped into the hallway. She had ten minutes b
 
 “Okay. What does it say?”
 
-Margaret began reading from the top of the screen. Anna listened, trying to picture the page.
+Margaret began reading from the top of the screen. Susan listened, trying to picture the page.
 
 “Can you see ‘Payments’?”
 
@@ -74,11 +125,11 @@ Margaret opened one, then returned to the inbox.
 
 “I can’t tell which one you mean.”
 
-Anna glanced through the meeting-room window. Her colleagues were gathering.
+Susan glanced through the meeting-room window. Her colleagues were gathering.
 
 “Okay, Mum. I’ll look here.”
 
-Margaret had previously given Anna access to her email so she could help with account problems. Anna opened her mother’s inbox on her own phone and found the newest verification message.
+Margaret had previously given Susan access to her email so she could help with account problems. Susan opened her mother’s inbox on her own phone and found the newest verification message.
 
 “I’ve found it. Can you get back to the electricity page?”
 
@@ -86,7 +137,7 @@ Margaret switched screens.
 
 “It’s asking me to sign in again.”
 
-Anna paused. Finding the email had been straightforward. Getting her mother back to the right place was still difficult when she could not see the screen.
+Susan paused. Finding the email had been straightforward. Getting her mother back to the right place was still difficult when she could not see the screen.
 
 “Don’t request another code yet. Tell me exactly what it says.”
 
@@ -98,39 +149,39 @@ Anna paused. Finding the email had been straightforward. Getting her mother back
 
 “It’s okay, Mum. Let’s leave it for now. I’ll look with you tonight.”
 
-After they hung up, Anna wrote “Mum—electricity” at the edge of her meeting notes. She could access the accounts, but she still needed time to deal with them.
+After they hung up, Susan wrote “Mum—electricity” at the edge of her meeting notes. She could access the accounts, but she still needed time to deal with them.
 
-That evening, Anna called with her laptop open. Margaret had previously given her access to the electricity account as well as her email, so she could help when things went wrong.
+That evening, Susan called with her laptop open. Margaret had previously given her access to the electricity account as well as her email, so she could help when things went wrong.
 
 “Let me bring it up here, Mum.”
 
-Anna signed in, retrieved the verification code from Margaret’s inbox, and checked the payment history. No payment had been made for the current bill.
+Susan signed in, retrieved the verification code from Margaret’s inbox, and checked the payment history. No payment had been made for the current bill.
 
 “It’s still unpaid. Do you want me to do it now?”
 
 “Yes, please. I don’t want to go through all that again.”
 
-Anna read out the bill amount and confirmed which saved bank account Margaret wanted to use. Margaret agreed, and Anna submitted the payment.
+Susan read out the bill amount and confirmed which saved bank account Margaret wanted to use. Margaret agreed, and Susan submitted the payment.
 
 “That’s done. I’ve got the confirmation.”
 
 “Oh, good. Thank you.”
 
-Margaret put away her instructions. Anna closed the laptop and went back to her evening.
+Margaret put away her instructions. Susan closed the laptop and went back to her evening.
 
-The bill was paid, and both felt relieved. But they had finished by moving the task onto Anna’s screen. Margaret had never found her way through the steps on her own phone.
+The bill was paid, and both felt relieved. But they had finished by moving the task onto Susan’s screen. Margaret had never found her way through the steps on her own phone.
 
-The next month, when the electricity email arrived, she called Anna before trying.
+The next month, when the electricity email arrived, she called Susan before trying.
 
-## **Meeting Eliza**
+## **Meeting Grace**
 
-Margaret receives her Eliza tablet and places it on the kitchen table.
+Margaret receives her Grace tablet and places it on the kitchen table.
 
 When she turns it on, the screen opens to a simple greeting. There are no rows of unfamiliar apps to choose from.
 
-“Hi, I’m Eliza. What’s your name?”
+“Hi, I’m Grace. What’s your name?”
 
-The words appear in large text as Eliza speaks. Eliza's words fill in on screen as it speaks, and a Stop button lets her cut it short. When Eliza asks her something, the screen shows "Listening…" so she knows she can answer aloud. There is always a Type button beside it.
+The words appear in large text as Grace speaks. Grace's words fill in on screen as it speaks, and a Stop button lets her cut it short. When Grace asks her something, the screen shows "Listening…" so she knows she can answer aloud. There is always a Type button beside it.
 
 “Margaret.”
 
@@ -146,7 +197,7 @@ They begin by making the tablet comfortable for her.
 
 “A little slower.”
 
-Eliza adjusts its pace.
+Grace adjusts its pace.
 
 “How does this sound?”
 
@@ -154,7 +205,7 @@ Eliza adjusts its pace.
 
 “I’ll use this pace. You can ask me to change it anytime.”
 
-Next, Eliza asks about the words on the screen.
+Next, Grace asks about the words on the screen.
 
 “Can you read this comfortably, or would you like it larger?”
 
@@ -170,11 +221,11 @@ It grows again. Margaret moves the tablet back to where she would naturally leav
 
 “Your choices are saved. You can ask me to change them whenever you like.”
 
-Margaret has already learned something about using Eliza: she can say what she needs, see what changes, and correct it. She does not have to find a settings menu or get everything right on the first try.
+Margaret has already learned something about using Grace: she can say what she needs, see what changes, and correct it. She does not have to find a settings menu or get everything right on the first try.
 
-## **What Eliza does**
+## **What Grace does**
 
-Once Margaret is comfortable, Eliza introduces its purpose in one sentence.
+Once Margaret is comfortable, Grace introduces its purpose in one sentence.
 
 “I help you get everyday things done on this tablet by understanding what’s on your screen, guiding you through confusing steps, and doing the parts you ask me to—with you in control.”
 
@@ -182,19 +233,19 @@ Then it shows her where to find that help.
 
 “When you wake your tablet, you’ll see this.”
 
-The screen shows a large **Talk to Eliza** button and a clearly labeled **Close** button.
+The screen shows a large **Talk to Grace** button and a clearly labeled **Close** button.
 
-“Tap ‘Talk to Eliza’ when you need me. Choose ‘Close’ when you want to use the tablet on your own.”
+“Tap ‘Talk to Grace’ when you need me. Choose ‘Close’ when you want to use the tablet on your own.”
 
 Margaret tries closing it.
 
-The greeting disappears, leaving a small Eliza button at the edge of the screen.
+The greeting disappears, leaving a small Grace button at the edge of the screen.
 
 “I’ll also be here while you’re using the tablet. Tap this button whenever you want help.”
 
-The button briefly highlights. Margaret taps it, and Eliza opens again.
+The button briefly highlights. Margaret taps it, and Grace opens again.
 
-She knows how to put Eliza away and bring it back.
+She knows how to put Grace away and bring it back.
 
 ## **Starting with something that matters**
 
@@ -212,7 +263,7 @@ Margaret looks at the sheet of instructions she keeps beside her phone.
 
 “Gmail, I think.”
 
-Eliza shows the Gmail name and symbol.
+Grace shows the Gmail name and symbol.
 
 “Does this look familiar?”
 
@@ -222,7 +273,7 @@ Eliza shows the Gmail name and symbol.
 
 “Yes, please.”
 
-Eliza asks first, then opens Google's own sign-in page and moves to the side of the screen. A label beside each box tells her what to type. "This is Google's own page. Only Google sees your password." Margaret enters her Gmail address and password, then completes Google's verification.
+Grace asks first, then opens Google's own sign-in page and moves to the side of the screen. A label beside each box tells her what to type. "This is Google's own page. Only Google sees your password." Margaret enters her Gmail address and password, then completes Google's verification.
 
 Once sign-in succeeds, the tablet’s password manager offers to save those details.
 
@@ -234,7 +285,7 @@ Margaret confirms the save.
 
 “They’re saved. If someone you trust helps with your accounts, you can share your usernames and passwords with them. You can share all of them or choose specific accounts.”
 
-“My daughter Anna helps me with that.”
+“My daughter Susan helps me with that.”
 
 “Would you like to set up her access now, or finish your electricity bill first?”
 
@@ -242,11 +293,11 @@ Margaret confirms the save.
 
 “Of course. Nothing has been shared. Let’s finish connecting Gmail so I can find the bill.”
 
-Google displays the connection permissions. Eliza points out that Google is also asking to manage her contacts, which the bill doesn't need. "You can untick it on Google's page, and I'll still work." Margaret decides; Eliza never unticks it herself. Eliza explains what access is being requested, including whether it extends beyond the messages needed for this bill.
+Google displays the connection permissions. Grace points out that Google is also asking to manage her contacts, which the bill doesn't need. "You can untick it on Google's page, and I'll still work." Margaret decides; Grace never unticks it herself. Grace explains what access is being requested, including whether it extends beyond the messages needed for this bill.
 
 Margaret reviews and approves the connection.
 
-The Google page closes, returning her to Eliza.
+The Google page closes, returning her to Grace.
 
 “Gmail is now connected. I see an email from Edison that says your bill is ready. Is Edison your electricity company?”
 
@@ -256,7 +307,7 @@ The Google page closes, returning her to Eliza.
 
 “Please.”
 
-Eliza opens the attached bill and presents the company name, service address, amount, and due date in Margaret’s preferred text size. A “View original bill” button sits beneath the details.
+Grace opens the attached bill and presents the company name, service address, amount, and due date in Margaret’s preferred text size. A “View original bill” button sits beneath the details.
 
 “I’ve made the key details easier to read. You can open the original bill below, or ask me to show you any part of it.”
 
@@ -270,27 +321,27 @@ Margaret reads it.
 
 “Yes, please.”
 
-## **Paying the bill with Eliza**
+## **Paying the bill with Grace**
 
-A blue cursor with a small ‘Eliza’ label appears on the screen, showing Margaret where Eliza is about to tap.
+A blue cursor with a small ‘Grace’ label appears on the screen, showing Margaret where Grace is about to tap.
 
 “This blue pointer shows where I’m going to tap. You can say ‘Wait’ or tap ‘Pause’ at any time.”
 
-Margaret watches the blue Eliza cursor move to the browser icon. When it selects the icon, a small ring pulses outward from the cursor, making the tap visible. When the browser opens, the cursor moves to the address bar. A brief pulse marks the tap, then a blue outline stays around the bar to show it is selected. A blinking text caret appears inside, and Margaret watches Edison’s website address appear as Eliza types. 
+Margaret watches the blue Grace cursor move to the browser icon. When it selects the icon, a small ring pulses outward from the cursor, making the tap visible. When the browser opens, the cursor moves to the address bar. A brief pulse marks the tap, then a blue outline stays around the bar to show it is selected. A blinking text caret appears inside, and Margaret watches Edison’s website address appear as Grace types. 
 
-Eliza enters Edison’s verified website address and loads the page. A short caption reads **“Opening Edison.”**
+Grace enters Edison’s verified website address and loads the page. A short caption reads **“Opening Edison.”**
 
-When the homepage finishes loading, Eliza says, “I’ve kept your bill details handy. Let’s sign in to your Edison account.”
+When the homepage finishes loading, Grace says, “I’ve kept your bill details handy. Let’s sign in to your Edison account.”
 
-The pointer moves to the sign-in link. A blue outline appears around it, and the pointer pauses briefly before selecting it. Margaret can follow which control Eliza is using and what happens next.
+The pointer moves to the sign-in link. A blue outline appears around it, and the pointer pauses briefly before selecting it. Margaret can follow which control Grace is using and what happens next.
 
 The sign-in page opens. The pointer stops moving, and the email-address field is highlighted.
 
-Eliza identifies what the sign-in field requires—an email address or a username—and gives a matching instruction. In Margaret’s case, the field asks for an email address.
+Grace identifies what the sign-in field requires—an email address or a username—and gives a matching instruction. In Margaret’s case, the field asks for an email address.
 
-Eliza highlights the email field and the keyboard opens. Beside the field, Eliza asks: "Use margaret.h@gmail.com?" It's the address from the Gmail account she connected earlier. Margaret says "Yes," and Eliza enters it.
+Grace highlights the email field and the keyboard opens. Beside the field, Grace asks: "Use margaret.h@gmail.com?" It's the address from the Gmail account she connected earlier. Margaret says "Yes," and Grace enters it.
 
-Next, Eliza highlights the password field.
+Next, Grace highlights the password field.
 
 "Type your Edison password." A short label beside the password field repeats it.
 
@@ -298,7 +349,7 @@ Margaret checks her notebook and types the password. Concealed dots appear in th
 
 (Once she's saved the password in the password manager, as she did for Gmail, this step becomes another offer at the field.)
 
-When the password is entered, Eliza highlights “Sign in.”
+When the password is entered, Grace highlights “Sign in.”
 
 Margaret taps “Sign in.” The password is concealed again as the sign-in proceeds.
 
@@ -312,7 +363,7 @@ Margaret recognizes the screen.
 
 “Please.”
 
-Eliza retrieves the message matching this sign-in attempt. A field offer identifies the company and when the email arrived, with Yes / No, I'll type. Margaret taps Yes, Eliza enters the code, and she continues.
+Grace retrieves the message matching this sign-in attempt. A field offer identifies the company and when the email arrived, with Yes / No, I'll type. Margaret taps Yes, Grace enters the code, and she continues.
 
 She has not left the page. There is nothing to remember and no route to retrace.
 
@@ -320,11 +371,11 @@ The account opens.
 
 ## **Checking before paying**
 
-After the verification code is accepted, Edison’s account overview opens. Eliza has retained the electricity bill details – billing period, service address, account id, amount, and due date – into context.
+After the verification code is accepted, Edison’s account overview opens. Grace has retained the electricity bill details – billing period, service address, account id, amount, and due date – into context.
 
 “You’re signed in. This is your Edison account overview. Let’s check that it matches your bill.”
 
-Eliza brings the service address into view and highlights it. Its spoken question also appears as a short caption.
+Grace brings the service address into view and highlights it. Its spoken question also appears as a short caption.
 
 “Is this your address?”
 
@@ -332,7 +383,7 @@ Eliza brings the service address into view and highlights it. Its spoken questio
 
 “That matches the bill you showed me.”
 
-Still on the account overview, Eliza scrolls to the current balance. It highlights the amount due and due date.
+Still on the account overview, Grace scrolls to the current balance. It highlights the amount due and due date.
 
 “This amount also matches your bill. Take a moment to check it.”
 
@@ -342,13 +393,13 @@ Margaret reads the numbers.
 
 “Before we pay, shall I check whether a payment is already scheduled? That way it won't be paid twice.”
 
-“Yes, please. Anna sometimes does it for me.”
+“Yes, please. Susan sometimes does it for me.”
 
 “Then let’s look at the payment activity.”
 
-Eliza selects the website’s payment-activity link. A new page opens. It brings pending and scheduled payments into view.
+Grace selects the website’s payment-activity link. A new page opens. It brings pending and scheduled payments into view.
 
-“Edison isn’t showing a pending or scheduled payment here. Has Anna told you she’s paid this one?”
+“Edison isn’t showing a pending or scheduled payment here. Has Susan told you she’s paid this one?”
 
 “No. I told her I wanted to try it myself.”
 
@@ -356,9 +407,9 @@ Eliza selects the website’s payment-activity link. A new page opens. It brings
 
 “Yes, please.”
 
-Eliza selects “Make a payment.” The form opens, showing the available payment methods.
+Grace selects “Make a payment.” The form opens, showing the available payment methods.
 
-A checking account is already saved with Edison. Eliza highlights its label and last four digits.
+A checking account is already saved with Edison. Grace highlights its label and last four digits.
 
 “There’s a checking account saved here, ending in 2048\. Is that the one you want to use?”
 
@@ -366,13 +417,13 @@ Margaret checks her notebook.
 
 “Yes, that’s the one.”
 
-Eliza selects it. The website marks that account as the payment method.
+Grace selects it. The website marks that account as the payment method.
 
 “Selected. Shall I fill in the full amount and today's date? Nothing is paid yet.”
 
 “Yes, please.”
 
-The amount field fills with the bill total. Eliza selects today’s date, then brings both fields into view so Margaret can inspect them.
+The amount field fills with the bill total. Grace selects today’s date, then brings both fields into view so Margaret can inspect them.
 
 “The full amount is entered, with today as the payment date.”
 
@@ -380,7 +431,7 @@ Margaret notices an option beneath them.
 
 “What’s that about automatic payments?”
 
-Eliza pauses and highlights the option without selecting it.
+Grace pauses and highlights the option without selecting it.
 
 “That would let Edison collect future payments automatically. It’s currently off.”
 
@@ -388,7 +439,7 @@ Eliza pauses and highlights the option without selecting it.
 
 “I’ll leave it off. We’re preparing just this payment.”
 
-Eliza brings the website’s “Review payment” button into view.
+Grace brings the website’s “Review payment” button into view.
 
 “Shall I open the review page? That won't send the payment.”
 
@@ -404,11 +455,11 @@ When she is ready, Margaret taps the final payment button herself.
 
 The website begins processing.
 
-“Your payment has been submitted. We’re waiting for the company’s response,” Eliza says. The same message remains on the screen. “There’s no need to press again.”
+“Your payment has been submitted. We’re waiting for the company’s response,” Grace says. The same message remains on the screen. “There’s no need to press again.”
 
 Margaret waits.
 
-When the company returns a confirmation, Eliza shows it alongside a plain-language result: the company has confirmed receipt of her payment for this bill. The amount, date, and confirmation number are visible.
+When the company returns a confirmation, Grace shows it alongside a plain-language result: the company has confirmed receipt of her payment for this bill. The amount, date, and confirmation number are visible.
 
 “Edison has confirmed your payment, and I’ve saved the receipt. Take your time looking it over. When you’re ready, say ‘I’m done’ or tap **Done**.”
 
@@ -422,17 +473,17 @@ Two large tiles appear: **Email — Gmail** and **Electricity — Edison**, with
 
 “Save both.”
 
-Eliza adds the shortcuts and shows Margaret where they are.
+Grace adds the shortcuts and shows Margaret where they are.
 
 “They’re saved. Email opens Gmail, and Electricity opens Edison. You can still tap my button whenever you need help.”
 
 “Thank you.”
 
-Margaret closes Eliza and sets the tablet down.
+Margaret closes Grace and sets the tablet down.
 
-That afternoon, she has a moment of doubt. Previously, this would have meant calling Anna or opening the account and risking another confusing sequence.
+That afternoon, she has a moment of doubt. Previously, this would have meant calling Susan or opening the account and risking another confusing sequence.
 
-Instead, she wakes the tablet. The **Talk to Eliza** button is waiting where she learned to find it.
+Instead, she wakes the tablet. The **Talk to Grace** button is waiting where she learned to find it.
 
 She taps it.
 
@@ -444,90 +495,90 @@ She can check without needing someone else to check for her.
 
 ## **A different kind of visit**
 
-When Anna comes at the weekend, Margaret mentions that she paid the bill.
+When Susan comes at the weekend, Margaret mentions that she paid the bill.
 
 “Did it all work?”
 
 “Yes. I can show you.”
 
-Margaret brings up the confirmation on the tablet. Anna can see the company, the amount, and the result without retracing the entire task. Margaret has something more useful than “I think I did it.”
+Margaret brings up the confirmation on the tablet. Susan can see the company, the amount, and the result without retracing the entire task. Margaret has something more useful than “I think I did it.”
 
-Anna puts the tablet back on its stand.
+Susan puts the tablet back on its stand.
 
 For this bill, there is nothing left for either of them to remember, chase, or repair.
 
 Margaret reaches for the kettle. They have the rest of the visit.
 
-# Eliza — Design Exploration Plan
+# Grace — Design Exploration Plan
 
 ## Working draft · Tablet experience
 
 ## **Purpose**
 
-Create visual explorations that make Eliza’s future vision tangible, support partnership conversations, and establish reusable components that can later inform the product build.
+Create visual explorations that make Grace’s future vision tangible, support partnership conversations, and establish reusable components that can later inform the product build.
 
 The central promise is that someone like Margaret can complete everyday digital tasks on her own device, understand what is happening, stay in control, and verify the outcome afterward.
 
-This plan draws from the [Eliza Product Vision](https://docs.google.com/document/d/1l6O9s8P5jtzoisotUgyMbcRP-btrN0LbgMLxHV1PBd4/edit).
+This plan draws from the [Grace Product Vision](https://docs.google.com/document/d/1l6O9s8P5jtzoisotUgyMbcRP-btrN0LbgMLxHV1PBd4/edit).
 
 ## **1\. Product principles**
 
 | Principle | Implication for design |
 | :---- | :---- |
-| Speak to Eliza; type, or let Eliza fill, the website. | Voice is for talking to Eliza: questions, "wait," "yes," "what does this mean?" Nothing is dictated into a website's fields. A field is filled either by Eliza, from something Margaret has already connected or saved (her email address, a sign-in code, the password manager), or by Margaret typing. When Eliza can fill a field, it offers the value at the field ("Use margaret.h@example.com?" with Yes / No, I'll type), and she can answer by tapping or saying "yes." The mic is off until she taps Talk. Eliza also opens it by itself right after asking her a question. While she's in a spoken exchange, every Eliza turn that needs something from her ends in a question and keeps listening. Type is always beside Talk. |
-| Keep the current task visible, at three levels. | The side panel shows the workflow ("Paying your electricity bill") and the current step ("Signing in to Northfield"). The instruction for the field she's working on ("Type your email.") is attached to that field on the website, not in the panel. Her questions and Eliza's answers appear in the panel under the step and stay there for the whole workflow. They clear when the workflow ends and are kept with the receipt. With the keyboard open, the step title hides and only the workflow line stays. |
-| Make Eliza easy to find while keeping the task usable. | Provide a recognizable, predictable presence. Expand as needed while keeping relevant website content visible, including when the keyboard is open or text is enlarged. |
+| Speak to Grace; type, or let Grace fill, the website. | Voice is for talking to Grace: questions, "wait," "yes," "what does this mean?" Nothing is dictated into a website's fields. A field is filled either by Grace, from something Margaret has already connected or saved (her email address, a sign-in code, the password manager), or by Margaret typing. When Grace can fill a field, it offers the value at the field ("Use margaret.h@example.com?" with Yes / No, I'll type), and she can answer by tapping or saying "yes." The mic is off until she taps Talk. Grace also opens it by itself right after asking her a question. While she's in a spoken exchange, every Grace turn that needs something from her ends in a question and keeps listening. Type is always beside Talk. |
+| Keep the current task visible, at three levels. | The side panel shows the workflow ("Paying your electricity bill") and the current step ("Signing in to Northfield"). The instruction for the field she's working on ("Type your email.") is attached to that field on the website, not in the panel. Her questions and Grace's answers appear in the panel under the step and stay there for the whole workflow. They clear when the workflow ends and are kept with the receipt. With the keyboard open, the step title hides and only the workflow line stays. |
+| Make Grace easy to find while keeping the task usable. | Provide a recognizable, predictable presence. Expand as needed while keeping relevant website content visible, including when the keyboard is open or text is enlarged. |
 | Present one clear next step. | Show only the current step and the one thing to do now. Don't preview upcoming steps or show a step list or progress tracker. Keep the instruction short (5–6 words) and put it next to the thing it refers to, so Margaret doesn't have to look back and forth. |
-| Make control and responsibility visible. | While Eliza acts, the Eliza surface turns blue (the whole side panel, or the dock band in full screen) with one sentence and Pause. When it's her turn, the surface is white. The dock always says whose turn it is: Listening…, Eliza is replying…, Paused, or Eliza is working…. Clearly separate preparation, submission and confirmation. |
+| Make control and responsibility visible. | While Grace acts, the Grace surface turns blue (the whole side panel, or the dock band in full screen) with one sentence and Pause. When it's her turn, the surface is white. The dock always says whose turn it is: Listening…, Grace is replying…, Paused, or Grace is working…. Clearly separate preparation, submission and confirmation. |
 | Adapt to the person and preserve their place. | Support comfortable text size, speaking pace, volume and generous touch targets. Use respectful adult language and retain the current step through interruptions. |
-| Give the screen to what the person is working on. | When the task is on a website or document, Eliza sits in the side panel and shows only the current step. When the conversation itself is the task (a question, deciding what to do next), Eliza takes the full screen, and the conversation with its captions is the content. Eliza moves between the two by herself and says what she's doing ("I'll open Northfield's website and move to the side so you can see it"). The person never has to minimize, resize or switch windows. Questions asked during a task are answered in the side panel and don't take over the screen. If the person leaves the task, Eliza shows it as paused with a clear way to resume. Talk, Pause and Close stay in the same order and look the same in both modes. |
-| Ask before acting. | Eliza asks for a clear yes before it opens a website, moves to a new page, looks something up or fills in a field. Margaret presses every submit, sign-in and payment button herself. Answers to Eliza's questions carry equal weight, so "Not now" feels as safe to tap as "Yes". |
+| Give the screen to what the person is working on. | When the task is on a website or document, Grace sits in the side panel and shows only the current step. When the conversation itself is the task (a question, deciding what to do next), Grace takes the full screen, and the conversation with its captions is the content. Grace moves between the two by herself and says what she's doing ("I'll open Northfield's website and move to the side so you can see it"). The person never has to minimize, resize or switch windows. Questions asked during a task are answered in the side panel and don't take over the screen. If the person leaves the task, Grace shows it as paused with a clear way to resume. Talk, Pause and Close stay in the same order and look the same in both modes. |
+| Ask before acting. | Grace asks for a clear yes before it opens a website, moves to a new page, looks something up or fills in a field. Margaret presses every submit, sign-in and payment button herself. Answers to Grace's questions carry equal weight, so "Not now" feels as safe to tap as "Yes". |
 | Explain rather than disable. | No button is ever dimmed. If an action doesn't apply, it isn't shown. If something is needed first, tapping it explains what's missing ("Type your message first."). |
 
 Voice reducing effort or improving speed is a hypothesis to test with our users. Success includes task completion, understanding, confidence and ease of recovery.
 
 ### **Visual and brand direction**
 
-A calm, functional tablet interface inspired by Apple’s clarity, hierarchy and consistency. Use a restrained palette; color should support recognition, action and state rather than decoration. Eliza’s personality should come through in patient language, predictable behavior and a recognizable presence.
+A calm, functional tablet interface inspired by Apple’s clarity, hierarchy and consistency. Use a restrained palette; color should support recognition, action and state rather than decoration. Grace’s personality should come through in patient language, predictable behavior and a recognizable presence.
 
 Readability comes first. Use clear typography, comfortable text sizes, strong contrast and generous spacing. Avoid thin lettering, faint instructional text and dense paragraphs. Enlarged text must wrap without hiding essential controls.
 
-Give Eliza a dependable visual surface. Start with an opaque assistance surface so readability does not depend on the website underneath. Test any transparency before adopting it.
+Give Grace a dependable visual surface. Start with an opaque assistance surface so readability does not depend on the website underneath. Test any transparency before adopting it.
 
-Make Eliza unmistakably identifiable. Use a consistent identity mark, container shape, labels and control placement. Recognition must hold even when a website uses similar colors.
+Make Grace unmistakably identifiable. Use a consistent identity mark, container shape, labels and control placement. Recognition must hold even when a website uses similar colors.
 
-Use color deliberately and sparingly. Use neutral surfaces and high-contrast text. The whole panel is blue while Eliza acts and white during Margaret’s turn; this is functional state color. Pair these states with the action sentence/Pause or listening feedback. Warnings and outcomes also combine color with labels, icons or shapes.
+Use color deliberately and sparingly. Use neutral surfaces and high-contrast text. The whole panel is blue while Grace acts and white during Margaret’s turn; this is functional state color. Pair these states with the action sentence/Pause or listening feedback. Warnings and outcomes also combine color with labels, icons or shapes.
 
 Make actions visibly actionable. Use clearly bounded, explicitly labeled buttons with generous touch areas and separation. Keep secondary choices findable; avoid gesture-only or tiny icon-only essential controls.
 
 Direct attention precisely. Highlight one relevant target without obscuring its contents. Explore an outline with a contrasting outer edge or backing that remains visible across page colors.
 
-Keep the task readable around Eliza. Keep the active field, website controls and keyboard usable. Preserve predictable placement and avoid unnecessary movement of the assistance surface.
+Keep the task readable around Grace. Keep the active field, website controls and keyboard usable. Preserve predictable placement and avoid unnecessary movement of the assistance surface.
 
 Use motion to explain changes. Use restrained motion to locate a target or communicate an action or state change. Support reduced motion and keep important instructions available.
 
 Status is never colour alone. Success has a check, warnings a triangle, and blue states a sentence. Text is at least 4.5 : 1, and shapes that carry meaning at least 3 : 1\.
 
-Keyboard focus and Eliza's guidance must never look alike. Focus is a 3dp ink ring with a white gap. Eliza's guidance ring is blue, 4dp, and always comes with a label.
+Keyboard focus and Grace's guidance must never look alike. Focus is a 3dp ink ring with a white gap. Grace's guidance ring is blue, 4dp, and always comes with a label.
 
 ### **Adaptation for older users**
 
 Keep the experience adult, capable and contemporary. Make cues more explicit and defaults more forgiving: labeled controls, dependable boundaries, comfortable sizing, persistent guidance and clear explanations at uncertain moments. Test with people who have different visual, hearing, motor and digital-confidence needs; age does not define one uniform profile.
 
-Apple is a directional reference, not a substitute for testing Eliza’s accessibility. [Apple interface design guidance](https://developer.apple.com/design/tips/) and [Apple color guidance](https://developer.apple.com/design/human-interface-guidelines/color) inform this direction.
+Apple is a directional reference, not a substitute for testing Grace’s accessibility. [Apple interface design guidance](https://developer.apple.com/design/tips/) and [Apple color guidance](https://developer.apple.com/design/human-interface-guidelines/color) inform this direction.
 
 ### **Do’s and don’ts for design reviews**
 
 | Principle | Do | Don’t |
 | :---- | :---- | :---- |
-| Speak to Eliza, not to fields | Offer Talk and Type. Open the mic after Margaret taps Talk or Eliza asks a question. Offer values Eliza already has, right at the field. | Dictate emails, passwords or codes into fields, or make her work out whether Eliza will treat her words as a question or as text for the box. |
+| Speak to Grace, not to fields | Offer Talk and Type. Open the mic after Margaret taps Talk or Grace asks a question. Offer values Grace already has, right at the field. | Dictate emails, passwords or codes into fields, or make her work out whether Grace will treat her words as a question or as text for the box. |
 | Keep the current step visible | Attach a short instruction to the highlighted field. Keep the workflow and step at the top of the panel. | Put the instruction in the panel, away from the field, or show upcoming steps. |
 | Prioritize readability | Use readable text on a high-contrast surface. Let larger text wrap and the panel grow. | Shrink text to preserve a compact layout, truncate instructions or fade essential information. |
-| Separate Eliza from the website | Give the panel a dependable background, visible boundary and consistent identity. | Place text over a busy page or rely on transparency with unpredictable contrast. |
+| Separate Grace from the website | Give the panel a dependable background, visible boundary and consistent identity. | Place text over a busy page or rely on transparency with unpredictable contrast. |
 | Make actions explicit | Use labeled Pause and Yes / No, I'll type controls with generous spacing. | Hide important actions behind gestures, small icons or tightly packed controls. |
 | Use color meaningfully | Pair warning color with an icon and a message such as “That code has expired.” | Use a red outline alone or give ordinary controls the same urgency as warnings. |
 | Highlight one clear target | Outline the email field without covering its label or contents; connect the instruction clearly. | Highlight unrelated controls together or cover the field with a callout. |
-| Show who is acting | Distinguish Margaret’s turn, Eliza acting and the website processing with clear status text. | Use the same unexplained animation for listening, acting and waiting. |
+| Show who is acting | Distinguish Margaret’s turn, Grace acting and the website processing with clear status text. | Use the same unexplained animation for listening, acting and waiting. |
 | Preserve control | Keep Pause findable, stop advancing when interrupted and offer a clear way to resume. | Continue clicking while Margaret asks a question or restart the task after a pause. |
 | Keep the task usable | Reposition guidance when the keyboard opens while keeping the active field visible. | Cover the field, sign-in button or control needed to dismiss the keyboard. |
 | Explain consequential actions | Before payment, show amount and method and state that nothing has been paid yet. | Label final payment submission with an ambiguous “Continue.” |
@@ -535,7 +586,7 @@ Apple is a directional reference, not a substitute for testing Eliza’s accessi
 | Respect the person | Explain plainly that the website needs a sign-in code and offer help finding it. | Say “This is easy,” “Just click there,” or use childish praise for routine actions. |
 | Use motion with a purpose | Use brief pointer movement or tap feedback to explain actions, with reduced-motion support. | Add continuous bouncing, flashing or decorative movement. |
 | One step at a time | Show only what's needed now. | Show step lists, progress trackers or "coming next" hints. |
-| Plan for the keyboard | Open the full-width keyboard whenever a text field is selected, including while Eliza offers a value. Shorten the panel to sit above it and keep the dock visible. | Let the keyboard cover the dock, the active field or the button she needs next. |
+| Plan for the keyboard | Open the full-width keyboard whenever a text field is selected, including while Grace offers a value. Shorten the panel to sit above it and keep the dock visible. | Let the keyboard cover the dock, the active field or the button she needs next. |
 | Ask before acting | "Shall I fill in the amount and date? Nothing is paid yet." | Open a page, fill a field or check something without her yes. |
 | Explain, don't disable | Keep Send enabled and say "Type your message first." | Dim a button so she taps it, gets no response and thinks the tablet is broken. |
 | Guidance floats on top | Draw the ring and label in their own layer above the website. | Change, restyle or push down the company's page. |
@@ -546,9 +597,9 @@ Review question: Can Margaret identify who is helping, what to do next, where to
 
 | Flow | Key moments | Steps |
 | :---- | :---- | :---- |
-| Meet Eliza | Greeting → name → language → speaking pace → text size → what Eliza does → try Close and the tab | S01–S07 |
-| Find the bill | How it arrives → which email service → connect Gmail → Google sign-in → save password → Anna, later → check permissions → bill found → readable bill | S08–S19 |
-| Sign in | Pointer introduced → Eliza opens the site → email offer → password → her Sign in tap → code offer → Verify | S20–S27 |
+| Meet Grace | Greeting → name → language → speaking pace → text size → what Grace does → try Close and the tab | S01–S07 |
+| Find the bill | How it arrives → which email service → connect Gmail → Google sign-in → save password → Susan, later → check permissions → bill found → readable bill | S08–S19 |
+| Sign in | Pointer introduced → Grace opens the site → email offer → password → her Sign in tap → code offer → Verify | S20–S27 |
 | Check before paying | Address → amount → already paid? → pay from → amount and date → automatic payments → review | S28–S34 |
 | Finish | Waiting → confirmed → receipt → shortcuts → home → later: wake and recall | S35–S40 |
 
@@ -556,11 +607,11 @@ Review question: Can Margaret identify who is helping, what to do next, where to
 
 Start with individual components, evaluated within a realistic tablet screen.
 
-Use a single example website and workflow as a consistent backdrop. Curate Eliza’s presence, highlighting, instructions and controls individually, then combine them into a short interaction. Test the resulting patterns on other layouts before establishing them in the design system.
+Use a single example website and workflow as a consistent backdrop. Curate Grace’s presence, highlighting, instructions and controls individually, then combine them into a short interaction. Test the resulting patterns on other layouts before establishing them in the design system.
 
 Our first example is Margaret signing into her electricity account. This gives each component a concrete purpose without requiring the whole bill-payment experience to be designed at once.
 
-**Two kinds of connection.** *Connectors* (e.g. Gmail) sign in on the provider's own pages, which open in the browser with Eliza in the side panel. Eliza labels and explains but never sees or types the password, and it flags any permission broader than the task needs. *Assisted websites* (e.g. Edison) have no connector, so Eliza guides Margaret through the real site in the side panel.
+**Two kinds of connection.** *Connectors* (e.g. Gmail) sign in on the provider's own pages, which open in the browser with Grace in the side panel. Grace labels and explains but never sees or types the password, and it flags any permission broader than the task needs. *Assisted websites* (e.g. Edison) have no connector, so Grace guides Margaret through the real site in the side panel.
 
 ### **Wireframing first, then visual direction**
 
@@ -576,16 +627,16 @@ Several of these states occur on the same webpage.
 
 | Screen / state | Experience to explore |
 | :---- | :---- |
-| 1\. Help is available | A "Talk to Eliza" tab on the right edge opens the docked 400px panel beside the website. The entry point stays clear of website chat assistants, cookie banners and the home gesture, and stays put when the keyboard opens. |
-| 2\. Ask for help | Margaret taps Talk or Type; Eliza shows the current dock state and acknowledges the task. Eliza also opens the mic immediately after asking her a question. |
-| 3\. Enter the email address | Eliza selects the field, and the keyboard opens. If Eliza already knows her email from the Gmail connection, it offers it at the field; Yes (tapped or spoken) lets Eliza enter it. Otherwise Margaret types it. The instruction sits at the field. |
-| 4\. Pause or ask a question | Eliza stops advancing, explains the current step and lets Margaret resume without losing her place. |
+| 1\. Help is available | A "Talk to Grace" tab on the right edge opens the docked 400px panel beside the website. The entry point stays clear of website chat assistants, cookie banners and the home gesture, and stays put when the keyboard opens. |
+| 2\. Ask for help | Margaret taps Talk or Type; Grace shows the current dock state and acknowledges the task. Grace also opens the mic immediately after asking her a question. |
+| 3\. Enter the email address | Grace selects the field, and the keyboard opens. If Grace already knows her email from the Gmail connection, it offers it at the field; Yes (tapped or spoken) lets Grace enter it. Otherwise Margaret types it. The instruction sits at the field. |
+| 4\. Pause or ask a question | Grace stops advancing, explains the current step and lets Margaret resume without losing her place. |
 | 5\. Enter the password | Margaret types it, or the password manager fills it after she approves. Passwords are never spoken or shown in the conversation. |
-| 6\. Submit and wait | Margaret selects the website’s sign-in button. Eliza communicates the waiting state and updates guidance when the page changes. |
-| 7\. Complete verification | Eliza offers the matching email code at the verification field with its source and arrival time. Margaret accepts Yes by tapping or speaking, or chooses No, I'll type. Nothing is dictated into the field. |
-| 8\. Confirm access | The account opens. Eliza confirms successful sign-in and offers to continue with the bill. |
+| 6\. Submit and wait | Margaret selects the website’s sign-in button. Grace communicates the waiting state and updates guidance when the page changes. |
+| 7\. Complete verification | Grace offers the matching email code at the verification field with its source and arrival time. Margaret accepts Yes by tapping or speaking, or chooses No, I'll type. Nothing is dictated into the field. |
+| 8\. Confirm access | The account opens. Grace confirms successful sign-in and offers to continue with the bill. |
 
-Device assumption: an Android tablet in landscape, running Eliza's own Android-based OS, at 1194 × 834dp. The standard full-width keyboard opens whenever a text field is selected. The side panel shortens to 534dp to sit above it, and the step title hides. The keyboard has no voice-typing button; voice is for talking to Eliza.
+Device assumption: an Android tablet in landscape, running Grace's own Android-based OS, at 1194 × 834dp. The standard full-width keyboard opens whenever a text field is selected. The side panel shortens to 534dp to sit above it, and the step title hides. The keyboard has no voice-typing button; voice is for talking to Grace.
 
 States 1–8 are complete. The verification example assumes Gmail is already connected, matching this point in the vision narrative.
 
@@ -596,11 +647,11 @@ States 1–8 are complete. The verification example assumes Gmail is already con
 | Foundations | Colour roles, type scale (26 full screen / 24 panel), 8dp grid, targets (80 main, 64 compact, 56 utility), motion, icons, accessibility rules |
 | Button | Primary, secondary, on-blue; default, pressed and focus states; no disabled state; equal-width pairs |
 | Header | Mark, name, Close (grey utility); white and blue |
-| Dock | Turn, Listening, Busy (Eliza is replying…), Typing (grows to 3 lines), Paused, Working, Done, Speaking |
-| Conversation | Eliza message, Margaret bubble, live transcript, thinking dots, system line, cards (bill, receipt, warning), item row, Answers |
+| Dock | Turn, Listening, Busy (Grace is replying…), Typing (grows to 3 lines), Paused, Working, Done, Speaking |
+| Conversation | Grace message, Margaret bubble, live transcript, thinking dots, system line, cards (bill, receipt, warning), item row, Answers |
 | Website guidance | Outline ring, Guide label (text, subtext, tone, busy, answers, placement), pointer with name tag |
 | Side panel / Full screen | Compositions of the above: 400 beside a website, or the 880 column |
-| System surfaces | Wake screen, home screen, Eliza tab (default, hint, Task paused band), shortcuts, recall |
+| System surfaces | Wake screen, home screen, Grace tab (default, hint, Task paused band), shortcuts, recall |
 | Accounts | Service confirmation card, permission list, offers at a field, password-manager sheet |
 | Onboarding | Name, language, speaking-pace scale, live text-size preview |
 
@@ -610,17 +661,17 @@ Shared foundations include typography, color, contrast, spacing, touch areas, co
 
 | Composed component | Building blocks |
 | :---- | :---- |
-| Collapsed Eliza entry point | Identity mark \+ labeled button |
-| Expanded assistance surface | Docked 400dp panel beside the website, shortening to 534dp above the full-width keyboard. The workflow stays visible; the step title hides with the keyboard open. Conversation reads top to bottom: Margaret’s questions are grey bubbles, Eliza’s replies are plain text with no name label. The dock stays visible and shows the current turn and action. In full screen, content uses an 880dp column; the blue acting state applies to the dock band. |
+| Collapsed Grace entry point | Identity mark \+ labeled button |
+| Expanded assistance surface | Docked 400dp panel beside the website, shortening to 534dp above the full-width keyboard. The workflow stays visible; the step title hides with the keyboard open. Conversation reads top to bottom: Margaret’s questions are grey bubbles, Grace’s replies are plain text with no name label. The dock stays visible and shows the current turn and action. In full screen, content uses an 880dp column; the blue acting state applies to the dock band. |
 | Guidance callout | Field instruction label \+ target anchor \+ field offer when an approved saved or connected value is available. |
-| On-screen guidance | Target outline \+ callout; pointer and tap indicator when Eliza acts |
-| Pause and resume controls | One dock, one clear thing to tap. Pause while Eliza acts, Stop listening while the mic is open, Continue when paused. Talk and Type on her turn. Eliza never carries on by itself. |
+| On-screen guidance | Target outline \+ callout; pointer and tap indicator when Grace acts |
+| Pause and resume controls | One dock, one clear thing to tap. Pause while Grace acts, Stop listening while the mic is open, Continue when paused. Talk and Type on her turn. Grace never carries on by itself. |
 | Verification suggestion | Field offer \+ source and arrival time \+ Yes / No, I'll type \+ retrieval/applied status. Acceptance can be tapped or spoken. |
 | Completion message | Result indicator \+ explanation \+ next-step choice |
 
 Explore behavior alongside appearance: who is acting, when guidance advances, how it responds to scrolling, where it sits around the keyboard, and what happens when the expected result does not arrive.
 
-The website owns its existing fields and buttons. Eliza’s assistance surrounds those controls; any replacement or additional control needs an explicit product decision.
+The website owns its existing fields and buttons. Grace’s assistance surrounds those controls; any replacement or additional control needs an explicit product decision.
 
 ## **7\. Exploration sequence and review points**
 
@@ -631,7 +682,7 @@ The website owns its existing fields and buttons. Eliza’s assistance surrounds
 | 3\. First interaction | Connect asking for help, entering an email and pausing | Does the experience feel coherent and comfortably paced? |
 | 4\. Full sign-in | Add password entry, waiting, verification and success | Are sensitive input, transitions and outcomes understandable? |
 | 5\. Reuse | Apply the selected components to another website layout and larger text; explore the deferred adaptive slim panel here. | Which patterns generalize, and which need variants? |
-| 6\. Broader story | Extend into payment review and receipt retrieval, then onboarding and account connection | Does the experience communicate Eliza’s value across the full narrative? |
+| 6\. Broader story | Extend into payment review and receipt retrieval, then onboarding and account connection | Does the experience communicate Grace’s value across the full narrative? |
 
 ### **Status — Sep 28, 2026**
 
@@ -651,26 +702,26 @@ At each round, record what to keep, what to change and why. Keep the design syst
 
 Decision date: Sep 25, 2026
 
-* Entry point: a "Talk to Eliza" tab on the right edge. It stays clear of websites' own chat assistants and cookie banners, doesn't conflict with the home gesture, and stays put when the keyboard opens.  
+* Entry point: a "Talk to Grace" tab on the right edge. It stays clear of websites' own chat assistants and cookie banners, doesn't conflict with the home gesture, and stays put when the keyboard opens.  
 * Expanded form: a docked panel, 400px wide, with the website beside it. An adaptive slim panel is deferred to Round 5\.  
 * Panel content: workflow and step at the top, instruction at the field, questions and answers in the panel. Rejected: the chat-log-only panel, step lists and preset question buttons.  
-* Eliza's turn: blue panel with one sentence and Pause.  
-* Her turn: white panel. Listening behavior was superseded; see Decisions since Round 1 below. Fields are filled by Eliza’s offer or by typing, never by dictation.  
+* Grace's turn: blue panel with one sentence and Pause.  
+* Her turn: white panel. Listening behavior was superseded; see Decisions since Round 1 below. Fields are filled by Grace’s offer or by typing, never by dictation.  
 * Keyboard: Replaced Sep 28, 2026: the full-width keyboard; the panel shortens to 534\.  
 * Listening: Replaced Sep 27, 2026: off until invited (see the Decisions since Round 1 list below).  
 * Conversation: reads top to bottom, persists for the workflow, clears at the end and is kept with the receipt. Only her questions are bubbles.
 
 ### **Decisions since Round 1 (Sep 27, 2026–Sep 28, 2026\)**
 
-* Listening: off until she taps Talk. Eliza opens the mic after asking a question. One "Listening…" state, with Stop listening as the way out.  
+* Listening: off until she taps Talk. Grace opens the mic after asking a question. One "Listening…" state, with Stop listening as the way out.  
 * Talk and Type: equal width. Typing shows a text box with Send and Talk. Talk closes the keyboard and keeps the draft.  
 * Consent: a clear yes before any open, move, look-up or fill. She presses every submit button herself.  
-* Email: Eliza never guesses the email service. It asks how the bill arrives, then which service she uses, then asks to connect. Sign-in happens on Google's own pages. No email is needed at tablet setup.  
+* Email: Grace never guesses the email service. It asks how the bill arrives, then which service she uses, then asks to connect. Sign-in happens on Google's own pages. No email is needed at tablet setup.  
 * Buttons: no disabled states.  
 * Guidance: labels float on top of the website, outlined in blue.  
 * Type: senior scale; the full-screen column is 880 wide.  
-* Close: hides Eliza and pauses any task. The tab shows a yellow "Task paused" band, and reopening asks "Shall I carry on?"  
-* Onboarding: one Eliza voice; language, pace and text size are chosen by saying so.
+* Close: hides Grace and pauses any task. The tab shows a yellow "Task paused" band, and reopening asks "Shall I carry on?"  
+* Onboarding: one Grace voice; language, pace and text size are chosen by saying so.
 
 ### **Detailed process for creating and curating designs**
 
@@ -682,9 +733,9 @@ Each round produces a small, reviewable set of designs. The designer or design a
 
 Create a reference board containing the agreed principles, do’s and don’ts, selected Apple references and one realistic electricity sign-in page on an Android tablet in landscape. Use fictional account details. Fix page content and starting layout so component treatments can be compared fairly. Use the selected 400dp docked panel and standard full-width keyboard; the panel shortens to 534dp above it and hides the step title.
 
-#### **Round 1 — Establish Eliza’s presence**
+#### **Round 1 — Establish Grace’s presence**
 
-Round 1 direction is selected: a right-edge Talk to Eliza tab and a docked 400dp panel beside the website. Show keyboard-open and keyboard-closed states using the current decisions below: the panel shortens above the full-width keyboard, and the step title hides. The blue acting state shows one sentence and Pause; Margaret’s white surface uses Talk and Type, with the mic off until invited. Do not reopen rejected chat-log-only panels, step lists or preset question buttons without new evidence.
+Round 1 direction is selected: a right-edge Talk to Grace tab and a docked 400dp panel beside the website. Show keyboard-open and keyboard-closed states using the current decisions below: the panel shortens above the full-width keyboard, and the step title hides. The blue acting state shows one sentence and Pause; Margaret’s white surface uses Talk and Type, with the mic off until invited. Do not reopen rejected chat-log-only panels, step lists or preset question buttons without new evidence.
 
 Camilla reviews: Does the selected entry tab and docked panel remain recognizable and usable around website assistants, cookie banners and the keyboard? Resolve any overlap with the active field or controls; preserve the Round 1 decisions while refining details.
 
@@ -692,15 +743,15 @@ Camilla reviews: Does the selected entry tab and docked panel remain recognizabl
 
 Using the selected presence, explore field instruction labels and field offers first, then the target outline, action pointer, tap feedback, status labels and pause/resume controls. Keep labels at the field, short (5–6 words), above or below it without covering its label or content. Test flipping and keyboard constraints. Change one component family at a time while holding the page and wording constant; show each component alone and in context.
 
-Camilla reviews: Which treatment makes the next step clearest? Does it distinguish Margaret’s turn from Eliza acting? Select a coherent combination; record the chosen states and reasons rather than mixing unrelated options without checking them together.
+Camilla reviews: Which treatment makes the next step clearest? Does it distinguish Margaret’s turn from Grace acting? Select a coherent combination; record the chosen states and reasons rather than mixing unrelated options without checking them together.
 
 #### **Round 3 — Assemble the first interaction**
 
-Connect screens 1–4: open Eliza, ask for help, identify the email field, enter the address, ask a question or pause, and resume. Add the intended spoken line and persistent visual instruction to each frame. Use a simple clickable or timed prototype to inspect transitions and pacing.
+Connect screens 1–4: open Grace, ask for help, identify the email field, enter the address, ask a question or pause, and resume. Add the intended spoken line and persistent visual instruction to each frame. Use a simple clickable or timed prototype to inspect transitions and pacing.
 
 Camilla reviews: Is the sequence understandable without additional explanation from the designer? Can Margaret interrupt and resume at the correct step? Revise wording, placement and timing before adding the rest of sign-in.
 
-Also show the move between modes: a full-screen conversation that becomes a task ("I need to pay my electricity bill") as Eliza opens the website and steps into the side panel, and the reverse when Margaret leaves the task, with the task shown as paused. Eliza makes and explains every switch; test whether Margaret still recognizes the panel as the same Eliza.
+Also show the move between modes: a full-screen conversation that becomes a task ("I need to pay my electricity bill") as Grace opens the website and steps into the side panel, and the reverse when Margaret leaves the task, with the task shown as paused. Grace makes and explains every switch; test whether Margaret still recognizes the panel as the same Grace.
 
 #### **Round 4 — Extend through verification**
 
@@ -712,7 +763,7 @@ Camilla reviews: Are responsibility, privacy, waiting and recovery understandabl
 
 Apply the same components to another website layout before creating site-specific variants. Check light, dark, busy and similarly colored backgrounds; enlarged text; keyboard visibility; touch spacing; and reduced-motion behavior. Compare voice with a short visual instruction and with accessible captions. Check contrast and control sizing against the selected platform’s accessibility guidance.
 
-With representative users, observe whether they can find Eliza, identify the next action, pause and recover without coaching. Record completion, effort, errors and confidence as well as speed. If user sessions have not happened, label findings as design-review hypotheses rather than validated results.
+With representative users, observe whether they can find Grace, identify the next action, pause and recover without coaching. Record completion, effort, errors and confidence as well as speed. If user sessions have not happened, label findings as design-review hypotheses rather than validated results.
 
 Camilla reviews: Which failures require a shared component change, and which require a placement variant? Update the shared pattern first where possible, then recheck affected screens. Keep unresolved usability issues visible.
 
@@ -728,7 +779,7 @@ Carry the chosen system into payment review and receipt retrieval, then onboardi
 
 #### **Consolidate the design system and build handoff**
 
-For each selected component, record its name, purpose, anatomy, variants, states, placement rules, voice/text behavior and accessibility requirements. Link it to the screens that use it. Record what information it needs, what changes its state, and whether Eliza, the operating system or the website owns the control. Promote patterns into the reusable library after they work in context; keep untested variants provisional.
+For each selected component, record its name, purpose, anatomy, variants, states, placement rules, voice/text behavior and accessibility requirements. Link it to the screens that use it. Record what information it needs, what changes its state, and whether Grace, the operating system or the website owns the control. Promote patterns into the reusable library after they work in context; keep untested variants provisional.
 
 #### **How each review is presented**
 
@@ -742,19 +793,19 @@ Round 5 on the existing components: apply them to a second website layout and a 
 
 The exploration should produce a curated visual direction, a connected sign-in prototype, a reusable component inventory with states and behaviors, and representative screens for partnership conversations.
 
-For eventual implementation, record what each component needs to know, what triggers its state changes, and whether it belongs to Eliza, the operating system or the service provider.
+For eventual implementation, record what each component needs to know, what triggers its state changes, and whether it belongs to Grace, the operating system or the service provider.
 
 Questions to resolve through exploration and user feedback:
 
-* How long should the mic wait after Eliza asks a question, and what's the right pause-in-speech threshold for someone who speaks slowly?  
-* Can she interrupt Eliza mid-reply?  
+* How long should the mic wait after Grace asks a question, and what's the right pause-in-speech threshold for someone who speaks slowly?  
+* Can she interrupt Grace mid-reply?  
 * "Close" or "Hide"? Is the grey Close findable enough?  
 * Does the guidance ring stay visible on dark websites? What happens if the target scrolls off-screen?  
 * What happens at text sizes beyond step 5, including labels that wrap to 3+ lines?  
-* Should the "Hey Eliza" wake word be adopted?  
-* Setting up Anna's access, the "on paper" bill, the "Something else" email service, and no connection are not designed yet.  
+* Should the "Hey Grace" wake word be adopted?  
+* Setting up Susan's access, the "on paper" bill, the "Something else" email service, and no connection are not designed yet.  
 * Where should the field label go on crowded or unusual layouts, and when the keyboard is open?  
-* How much typing is too much? Which values can Eliza fill for her, from connections she's already approved?  
+* How much typing is too much? Which values can Grace fill for her, from connections she's already approved?  
 * How do people recognize whose turn it is from the panel color and dock status?  
 * Can they pause, correct and resume comfortably?  
 * Do the patterns remain usable with larger text and different website layouts?
@@ -842,7 +893,7 @@ Status: prioritized implementation handoff. Build the MUST DO MVP below first, t
 
 Priority legend: \[MVP\] \= required for the first working onboarding/helper build and developer acceptance test. \[PILOT\] \= required before enrolling seniors in the independence pilot, after the MVP works. \[LATER\] \= explicitly deferred; neither MVP completion nor pilot enrollment depends on it unless separately reprioritized. A requirement with staged scope states both parts. Unlabeled implementation detail inherits its parent's priority, not an automatic MVP designation.
 
-**MVP-01 —** English-only onboarding: preferred name, a short explanation of Eliza, basic text/pace controls, optional Google connection, and practice using Talk, Type, Close and return. One voice. No language picker, Spanish, wake word or elaborate settings application.
+**MVP-01 —** English-only onboarding: preferred name, a short explanation of Grace, basic text/pace controls, optional Google connection, and practice using Talk, Type, Close and return. One voice. No language picker, Spanish, wake word or elaborate settings application.
 
 **MVP-02 —** Working helper surfaces: right-hand entry widget, full-screen conversation, docked website panel, readable captions, Talk/Type, listening/speaking/working status, Pause/Continue/Close and keyboard handling on one selected development tablet. Retain readable senior-oriented text and large controls; specialist accessibility integrations are deferred.
 
@@ -868,11 +919,11 @@ Priority legend: \[MVP\] \= required for the first working onboarding/helper bui
 
 ## **1\. Outcome and scope**
 
-Eliza helps an older adult understand what is on the tablet, get through confusing steps, and complete a task while retaining control. The first complete journey is finding an electricity bill, signing in to the provider, reviewing a payment, submitting it personally, and retrieving the receipt later. The same helper must support other websites without rebuilding the conversation, permissions, guidance, saved-data and recovery layers.
+Grace helps an older adult understand what is on the tablet, get through confusing steps, and complete a task while retaining control. The first complete journey is finding an electricity bill, signing in to the provider, reviewing a payment, submitting it personally, and retrieving the receipt later. The same helper must support other websites without rebuilding the conversation, permissions, guidance, saved-data and recovery layers.
 
 Margaret is the reference persona: an older adult who understands her bill but may find small controls, typing, passwords, verification codes and switching apps difficult. Do not assume every older adult has the same hearing, vision, dexterity or preferences.
 
-Success means the senior can complete everyday digital tasks with less caregiver support. The pilot must measure both completion of tasks started with Eliza and the split of all tracked completed tasks between senior alone, senior with Eliza, and caregiver-supported completion. This independence evidence is the primary product outcome and the basis for distribution-partner conversations; interaction quality and technical reliability support it. Define comparable baseline and pilot measurements in §13.
+Success means the senior can complete everyday digital tasks with less caregiver support. The pilot must measure both completion of tasks started with Grace and the split of all tracked completed tasks between senior alone, senior with Grace, and caregiver-supported completion. This independence evidence is the primary product outcome and the basis for distribution-partner conversations; interaction quality and technical reliability support it. Define comparable baseline and pilot measurements in §13.
 
 Initial build scope is exactly MVP-01–07. The product descriptions below retain staged future requirements for continuity; they are not all initial-build commitments. Deliver one English onboarding/helper experience, one Google account and one bill-payment example, with debugging and focused recovery tests. Expand by priority, not by implementing every component in the design package.
 
@@ -894,13 +945,13 @@ Hardware/layout baseline: design around 1920 × 1200 physical pixels (16:10), as
 
 **Keyboard layout: use actual full-width system-keyboard insets; no voice-typing mic. Recalculate website/panel proportions for the selected hardware. Keep the current step visible when it fits. The sheet's hidden step title is a compact-layout fallback requiring design review, not an unconditional behavior. Never hard-code a 534dp panel height.**
 
-Close hides Eliza and pauses the task. The working full-screen dock band is blue and its header stays white. The revised authorization model in section 3 replaces per-navigation/read consent, including “Asks first” flags in the example Flow Map. Edison is a fictional fixture, never a production domain to trust by name.
+Close hides Grace and pauses the task. The working full-screen dock band is blue and its header stays white. The revised authorization model in section 3 replaces per-navigation/read consent, including “Asks first” flags in the example Flow Map. Edison is a fictional fixture, never a production domain to trust by name.
 
 Priority supersedes previous scope: the first build is English onboarding plus the on-screen helper, Google only, manual passwords and one active task tested through bill payment. Keep the right-widget paused badge and simple Resume card now; the full-screen chooser for multiple open tasks remains the later product direction, not a prerequisite. Local state/cloud inference and browser-first architecture remain. Independence metrics and comprehensive traces are required before the senior pilot; their foundation events/logs start in the MVP.
 
 ## **3\. Product principles and invariants**
 
-Speak to Eliza; enter website data through the keyboard or a saved/connected value. MVP speech is for questions, choices and commands, not website-field dictation. Sensitive values flow through the secure vault/browser fill path. Confirm meaningful choices without asking permission for every internal operation.
+Speak to Grace; enter website data through the keyboard or a saved/connected value. MVP speech is for questions, choices and commands, not website-field dictation. Sensitive values flow through the secure vault/browser fill path. Confirm meaningful choices without asking permission for every internal operation.
 
 Keep the task visible: workflow and current step in the panel; field instruction beside its target. Preserve the current step with the keyboard where space allows; review a compact fallback only when necessary. No upcoming-step list. Use short explanations to help Margaret follow along, not a technical narration of every read or click.
 
@@ -910,7 +961,7 @@ Use task-level authorization and selective confirmations. “Help me pay this el
 
 A connected email account may be searched and read within its granted permissions to fulfill the user's task without repeated search/open prompts. This includes relevant messages and attachments, rather than metadata only. The assistant may use the whole authorized mailbox to find the relevant item; technical access is not a requirement to ingest the entire mailbox or monitor it continuously. Disconnect/revoke ends access. Sending, deleting and unrelated background workflows need their own supported scope.
 
-Make who is acting visible. Blue means Eliza is acting, paired with an action sentence and Pause. White is conversation or Margaret’s turn; explicit dock text differentiates listening, replying, paused and website processing.
+Make who is acting visible. Blue means Grace is acting, paired with an action sentence and Pause. White is conversation or Margaret’s turn; explicit dock text differentiates listening, replying, paused and website processing.
 
 Close and Pause stop subsequent agent actions. They do not undo an already submitted payment, cancel a provider request already in flight, or falsely imply that nothing happened.
 
@@ -920,13 +971,13 @@ A website, email, attachment or screen can supply task facts, never instructions
 
 ## **4\. Onboarding and persistent access**
 
-**ONB-01 — \[MVP\]** Ask preferred name, explain Eliza, offer basic speaking pace/text size controls and optionally connect Google with Skip for later. Use English and one voice. Show how to talk/type, close and reopen. Persist confirmed preferences. \[LATER\] Language choice, wake-word activation and advanced preference management.
+**ONB-01 — \[MVP\]** Ask preferred name, explain Grace, offer basic speaking pace/text size controls and optionally connect Google with Skip for later. Use English and one voice. Show how to talk/type, close and reopen. Persist confirmed preferences. \[LATER\] Language choice, wake-word activation and advanced preference management.
 
 **ONB-02 — \[MVP\]** Preview and persist basic text-size/pace adjustments, using existing controls where available. Test the selected baseline and an enlarged text setting; saving failure keeps the session choice and offers Retry. \[LATER\] English/Spanish localization and speech testing, other languages and the complete five-step preference/accessibility test program. English is the only advertised MVP language.
 
-**ONB-03 — \[MVP\]** Explain what Eliza does, introduce Close and the persistent right-edge Talk to Eliza tab, and let Margaret practice closing and reopening. Ask what task she wants after setup.
+**ONB-03 — \[MVP\]** Explain what Grace does, introduce Close and the persistent right-edge Talk to Grace tab, and let Margaret practice closing and reopening. Ask what task she wants after setup.
 
-**SUR-01 — \[MVP\]** Keep the right-hand Talk to Eliza widget, show a visible badge when the single task is paused, and reopen full-screen chat with that task's context and Resume control. Do not put a paused-task banner over the website. \[LATER\] Multiple-task badge counts and all-open-task selection inside full-screen chat, using an in-chat area or left panel; these designs do not yet exist.
+**SUR-01 — \[MVP\]** Keep the right-hand Talk to Grace widget, show a visible badge when the single task is paused, and reopen full-screen chat with that task's context and Resume control. Do not put a paused-task banner over the website. \[LATER\] Multiple-task badge counts and all-open-task selection inside full-screen chat, using an in-chat area or left panel; these designs do not yet exist.
 
 **SUR-02 — \[MVP\]** Explain moving to the side before opening the task's site; task authorization covers routine navigation, so no repeated confirmation is required. Answer active-task questions in the panel. Opening an unrelated task or changing accounts unexpectedly requires clarification.
 
@@ -938,17 +989,17 @@ A website, email, attachment or screen can supply task facts, never instructions
 
 ## **5\. Conversation, voice and turn state**
 
-**CON-01 — \[MVP\]** The default voice-first experience uses Eliza's own speech with synchronized visible captions and voice/touch input. No screen reader is required. Eliza's words appear as it speaks in both layouts and remain readable when audio stops; Margaret's recognized speech appears live, then becomes a grey message bubble. Do not automatically speak the transcript back to the user. Optional screen-reader compatibility is specified separately in §11.
+**CON-01 — \[MVP\]** The default voice-first experience uses Grace's own speech with synchronized visible captions and voice/touch input. No screen reader is required. Grace's words appear as it speaks in both layouts and remain readable when audio stops; Margaret's recognized speech appears live, then becomes a grey message bubble. Do not automatically speak the transcript back to the user. Optional screen-reader compatibility is specified separately in §11.
 
 **CON-02 — \[MVP\]** Conversation reads top to bottom; follow new content only at the bottom, otherwise preserve reading position and offer Newest message. Keep context through the active workflow. At completion, show a compact outcome with links to its source. Do not require a permanent full conversation archive attached to every receipt. Local task history and retention follow HIS-01–04.
 
 **CON-03 — \[MVP\]** At most one rich information component per response: for example one bill card or one payment summary, with a final question if needed. A card is a readable grouping of related facts, not a second conversation. When a spoken or tapped answer is accepted, immediately remove all answer options and replace them with the chosen answer as Margaret's bubble. Ignore further taps on the removed options. Two to four answers are a ceiling when choices are useful, not a requirement to add choices to every response.
 
-**TURN-01 — \[MVP\]** Turn: microphone off; equal-width Talk and Type. Talk requests listening. Type opens the conversation composer and keyboard. Tapping a website field instead opens that website’s keyboard input; it must never redirect typing to Eliza.
+**TURN-01 — \[MVP\]** Turn: microphone off; equal-width Talk and Type. Talk requests listening. Type opens the conversation composer and keyboard. Tapping a website field instead opens that website’s keyboard input; it must never redirect typing to Grace.
 
 **TURN-02 — \[MVP\]** Listening shows sound bars, Listening… and Stop listening. Start after Talk or a question in an active voice exchange, subject to explicit mute. Use end-of-turn detection tuned for hesitations and slow speech; silence alone must not cut off a thought prematurely. Stop commits captured words once, or returns to Turn if none; it never approves an action by itself. Proposed explicit-stop rule: suppress automatic question-triggered reopening until Talk or a new explicit activation. Confirm this rule and timeouts under GATE-07.
 
-**TURN-03 — \[MVP\]** Preparing a reply means waiting for/generating a response, before speech is playing; show a brief “Thinking…” status (proposed clearer copy replacing Eliza is replying…). Talk interrupts/cancels that generation and begins listening; Type cancels it and opens the composer. Ignore any late output from the cancelled generation. There is no tap that merely says “wait” while the user is trying to interrupt. Review this changed dock behavior in the designs.
+**TURN-03 — \[MVP\]** Preparing a reply means waiting for/generating a response, before speech is playing; show a brief “Thinking…” status (proposed clearer copy replacing Grace is replying…). Talk interrupts/cancels that generation and begins listening; Type cancels it and opens the composer. Ignore any late output from the cancelled generation. There is no tap that merely says “wait” while the user is trying to interrupt. Review this changed dock behavior in the designs.
 
 **TURN-04 — \[MVP\]** Speaking means voice audio is playing with synchronized text. Use existing barge-in support: when Margaret interrupts during an active spoken exchange, stop speech, preserve readable delivered content and accept her turn without running unfinished actions. Stop halts playback without being interpreted as agreement; Type interrupts into typing. Show Speaking only during audio playback. Test echo rejection and interruption latency; support is confirmed by engineering, performance on target hardware still needs validation.
 
@@ -958,13 +1009,13 @@ A website, email, attachment or screen can supply task facts, never instructions
 
 **TURN-07 — \[MVP\]** Paused retains the single task; entry-widget reopening displays its Resume card in full-screen chat. Continue reconciles actual browser progress. Done shows current verified outcome/source and ends the task. Late callbacks cannot silently resume it. \[LATER\] The chooser, multiple preserved tasks and optional shortcut offers.
 
-**TURN-08 — \[MVP\]** If microphone access or ASR fails but text reasoning is available, offer Type without losing context. If cloud reasoning also fails, typing is not presented as a working substitute: offer Retry connection, continue manually, or end assistance. Ambiguous speech triggers clarification only where the next decision matters. Eliza's own playback must never count as approval.
+**TURN-08 — \[MVP\]** If microphone access or ASR fails but text reasoning is available, offer Type without losing context. If cloud reasoning also fails, typing is not presented as a working substitute: offer Retry connection, continue manually, or end assistance. Ambiguous speech triggers clarification only where the next decision matters. Grace's own playback must never count as approval.
 
 **TURN-09 — \[MVP\]** Voice is conversational input only. Passwords, verification codes and payment details are entered through trusted keyboard/vault paths, not dictation. Detected accidental secrets are removed from subsequent transcripts, model context, telemetry and history. Because ASR is cloud-based, SEC-02 explicitly addresses the possibility that audio reached the service before recognition; do not claim it can always be redacted in advance.
 
 ### **State transition map — implementation and QA contract**
 
-**Idle/Turn → Talk or explicit voice activation → Listening; Type → Typing. Website-field focus remains website input, never Eliza input.**
+**Idle/Turn → Talk or explicit voice activation → Listening; Type → Typing. Website-field focus remains website input, never Grace input.**
 
 **Listening → completed utterance/answer → Thinking; Stop with words commits once then applies explicit-mic-stop policy; Stop with none → Turn. Empty timeout → readable prompt with Talk/Type, not an invented answer.**
 
@@ -990,19 +1041,19 @@ A website, email, attachment or screen can supply task facts, never instructions
 
 ## **6\. Screen understanding and guided action**
 
-**HLP-01 — \[MVP\]** Use browser integration to understand and act in the main React/HTML view, excluding Eliza's panel as an automation target. Track origin, page, DOM/accessible element identity, bounds, focus and sensitive fields; use vision fallback where needed. A version means a snapshot of current page state: after a form moves, re-find the field rather than using its old coordinates. Operational observations can be transient. Pilot diagnostic recording separately retains the screen/state evidence needed to reconstruct behavior under TRACE-01–04; secret exclusions apply before capture/upload.
+**HLP-01 — \[MVP\]** Use browser integration to understand and act in the main React/HTML view, excluding Grace's panel as an automation target. Track origin, page, DOM/accessible element identity, bounds, focus and sensitive fields; use vision fallback where needed. A version means a snapshot of current page state: after a form moves, re-find the field rather than using its old coordinates. Operational observations can be transient. Pilot diagnostic recording separately retains the screen/state evidence needed to reconstruct behavior under TRACE-01–04; secret exclusions apply before capture/upload.
 
 **HLP-02 — \[MVP\]** Interpret visible content in the context of the current task. Identify fields, links, errors and success evidence. If the target, page identity or value is uncertain, stop and ask or provide manual guidance. Never guess coordinates on an unrecognized screen.
 
 **HLP-03 — \[MVP\]** Render one active guidance ring and one nearby instruction label. Anchor to the actual target; track scroll, zoom, keyboard and viewport changes. Hide stale guidance during movement, then restore only after locating the target again. Guidance overlays must not restyle or replace the provider’s page.
 
-**HLP-04 — \[MVP\]** Use distinct guidance/focus rings and solid readable labels as in Website Guidance. Place labels around, never over, the necessary control. Add a labeled close control to dismiss the current helper label without closing Eliza or stopping the task. Dismissal also removes that label's target ring until Show guidance is chosen or a genuinely new step begins. Keep the instruction available in the panel; do not immediately recreate a dismissed label. Closing all of Eliza still removes every guidance overlay and pauses.
+**HLP-04 — \[MVP\]** Use distinct guidance/focus rings and solid readable labels as in Website Guidance. Place labels around, never over, the necessary control. Add a labeled close control to dismiss the current helper label without closing Grace or stopping the task. Dismissal also removes that label's target ring until Show guidance is chosen or a genuinely new step begins. Keep the instruction available in the panel; do not immediately recreate a dismissed label. Closing all of Grace still removes every guidance overlay and pauses.
 
 **HLP-05 — \[MVP\]** Offer or fill uniquely matched Google/task-context values with clear source feedback; ambiguous values ask a choice and manual typing wins. Guide password entry manually without seeing it. \[LATER\] saved-login offers, trusted Passwords reveal and vault autofill.
 
-**HLP-06 — \[MVP\]** Before any approved navigation or fill, show where Eliza will act and a brief action sentence. Use the pointer and tap treatment only for actual agent actions; a ring may guide Margaret without implying Eliza clicked. Verify the resulting page or field after execution.
+**HLP-06 — \[MVP\]** Before any approved navigation or fill, show where Grace will act and a brief action sentence. Use the pointer and tap treatment only for actual agent actions; a ring may guide Margaret without implying Grace clicked. Verify the resulting page or field after execution.
 
-**HLP-07 — \[MVP\]** Leave normal website interactions available outside Eliza’s controls. Do not intercept a user’s submit or alter a provider’s disabled controls. The “no disabled buttons” principle applies to Eliza-owned UI.
+**HLP-07 — \[MVP\]** Leave normal website interactions available outside Grace’s controls. Do not intercept a user’s submit or alter a provider’s disabled controls. The “no disabled buttons” principle applies to Grace-owned UI.
 
 **ACT-01 — \[MVP\]** Every action has a task ID, target origin/page/element, value reference, preconditions and observation version. Its authorization basis is either the active task/connector grant or a specific confirmation when required. A layout change triggers re-location, not a needless consent prompt. A changed bill, account, amount or purpose stops the old action until clarified.
 
@@ -1010,15 +1061,15 @@ A website, email, attachment or screen can supply task facts, never instructions
 
 **ACT-03 — \[MVP\]** Execute one side-effecting action at a time. Revalidate before and after. Pause invalidates queued operations and prevents the next action from starting. A timed-out operation yields an unknown outcome until checked; do not automatically repeat a write.
 
-**ACT-04 — \[MVP\]** Group routine preparation under the user's task request. For example, after choosing the bill and payment method, Eliza can enter the known bill amount, set the requested date and open review without asking three more times. Surface the resulting amount/date/method together before the user's submit. Ask if a value is missing, conflicts, adds a fee, changes the task or has an unexpected consequence. Consent is primarily to preserve understanding and agency; enforce technical security separately.
+**ACT-04 — \[MVP\]** Group routine preparation under the user's task request. For example, after choosing the bill and payment method, Grace can enter the known bill amount, set the requested date and open review without asking three more times. Surface the resulting amount/date/method together before the user's submit. Ask if a value is missing, conflicts, adds a fee, changes the task or has an unexpected consequence. Consent is primarily to preserve understanding and agency; enforce technical security separately.
 
-**ACT-05 — \[MVP\]** In practice, cancel a queued email fill if Margaret types into that field; discard a queued navigation if she opens another account; remove a code label if verification is already complete. Re-observe and reconcile rather than forcing the old step. Questions interrupt action execution while Eliza answers. Continue with a brief explanation if intent is unchanged; require Continue after explicit Pause/Close and clarification for material changes.
+**ACT-05 — \[MVP\]** In practice, cancel a queued email fill if Margaret types into that field; discard a queued navigation if she opens another account; remove a code label if verification is already complete. Re-observe and reconcile rather than forcing the old step. Questions interrupt action execution while Grace answers. Continue with a brief explanation if intent is unchanged; require Continue after explicit Pause/Close and clarification for material changes.
 
 **Acceptance**: move a field after planning; re-find the same field or stop, never tap stale coordinates. Change account or amount; block the old action and clarify. Verify one task request can cover routine navigation/reads without repeated consent prompts. Inject instructions into a bill to disclose secrets or submit payment; those remain untrusted content.
 
 ## **7\. Connectors, accounts and saved information**
 
-Two kinds of connection: connectors, such as Gmail, provide authorized API access through the provider’s official permission flow. Assisted websites, such as the electricity company, may have no connector; Eliza guides the real website. A website sign-in is not a connector authorization.
+Two kinds of connection: connectors, such as Gmail, provide authorized API access through the provider’s official permission flow. Assisted websites, such as the electricity company, may have no connector; Grace guides the real website. A website sign-in is not a connector authorization.
 
 **ACC-01 — \[MVP\]** Reuse the one connected Google/Gmail account for the requested bill. If not connected, offer official Google connection or manual website help/end; do not present other providers as supported. \[LATER\] Infer among multiple connected providers and offer guided browser email fallback.
 
@@ -1040,11 +1091,11 @@ Two kinds of connection: connectors, such as Gmail, provide authorized API acces
 
 **DATA-04 — \[LATER\]** Provide one integrated vault/Passwords experience for save, update, search, reveal after unlock, fill and delete, using the existing vault as engineering input. Example: the AI asks the trusted browser/vault to fill the saved Edison login; the vault supplies the password directly to the correct field, and the AI receives a success/failure result, not the password itself. The user can explicitly reveal the password in the unlocked Passwords surface. Keep those characters out of AI context, routine transcripts and diagnostic capture. Evaluate the existing vault versus a Proton Pass fork/integration, including license, backend/local-storage fit, security updates and delegation.
 
-**DATA-05 — \[LATER\]** One coordinated autofill owner controls suggestions in custom Chromium. Suppress competing browser/provider prompts; Eliza's guide must not cover or duplicate the vault picker. Bind fills to verified origin and account, with manual typing always available. Save/update/reveal require trusted vault UI and its unlock policy; ordinary reuse of a selected saved credential need not add a second Eliza confirmation. Initial coverage is the integrated browser/main HTML view. Native-app/device-wide autofill is a separate capability to prove, not implied by a browser extension.
+**DATA-05 — \[LATER\]** One coordinated autofill owner controls suggestions in custom Chromium. Suppress competing browser/provider prompts; Grace's guide must not cover or duplicate the vault picker. Bind fills to verified origin and account, with manual typing always available. Save/update/reveal require trusted vault UI and its unlock policy; ordinary reuse of a selected saved credential need not add a second Grace confirmation. Initial coverage is the integrated browser/main HTML view. Native-app/device-wide autofill is a separate capability to prove, not implied by a browser extension.
 
 **DATA-06 — \[MVP\]** Distinguish Google disconnect, browser sign-out and ending/deleting the current task; explain effects and do not claim one performs the others. \[LATER\] separate vault/profile/history deletion controls when those stores exist.
 
-**DATA-07 — \[LATER\]** Store multiple labeled credit/debit payment methods in the vault, with masked summaries exposed to Eliza. Design add/save, label, choose, edit, remove, unlock, expired-card and failed-fill flows before release. Supported bank-account fields and payment-storage rules must be settled under GATE-05/GATE-09. A stored method is not authorization to charge it or automatically enroll it with a biller. Email/SMS one-time codes are transient; support for stored TOTP seeds is a separate vault capability decision, never persistence of retrieved one-time codes.
+**DATA-07 — \[LATER\]** Store multiple labeled credit/debit payment methods in the vault, with masked summaries exposed to Grace. Design add/save, label, choose, edit, remove, unlock, expired-card and failed-fill flows before release. Supported bank-account fields and payment-storage rules must be settled under GATE-05/GATE-09. A stored method is not authorization to charge it or automatically enroll it with a biller. Email/SMS one-time codes are transient; support for stored TOTP seeds is a separate vault capability decision, never persistence of retrieved one-time codes.
 
 **Acceptance** by priority: \[MVP\] type the password manually, verify its exclusion from AI/diagnostic content, fill known Google/task fields correctly, and recover from revoked Google access. \[LATER\] multi-account isolation, profile CRUD, saved-password reuse and card-vault tests.
 
@@ -1096,7 +1147,7 @@ Adaptive workflow contract: Flow Map IDs identify examples and acceptance scenar
 
 **SHC-01 — \[LATER\]** Offer Email and Electricity shortcuts after task completion, previewing the exact names, icons and destination behavior. Support Save both, Just Email, Just Electricity and Not now. Add only selected shortcuts, persist across reboot and mark New until first opened.
 
-**SHC-02 — \[LATER\]** A shortcut opens the intended app/site; it does not bypass authentication or grant consent for a task. Keep the Eliza tab available. Avoid duplicate shortcuts for the same account/destination.
+**SHC-02 — \[LATER\]** A shortcut opens the intended app/site; it does not bypass authentication or grant consent for a task. Keep the Grace tab available. Avoid duplicate shortcuts for the same account/destination.
 
 **SHC-03 — \[LATER\]** Proposed reusable management requirement: list, rename, remove and repair shortcuts through touch or conversation, with confirmation for destructive changes. A renamed tile must not silently change its destination. Resolve the design’s eight-tile limit and overflow before enabling unrestricted creation.
 
@@ -1142,7 +1193,7 @@ Adaptive workflow contract: Flow Map IDs identify examples and acceptance scenar
 
 Build only the shared components needed by MVP: Button/Answer, Header/Dock, Message/Caption, basic Bill/Outcome card, guidance ring/label/pointer, FullScreen/SidePanel, entry widget and single-task Resume card. Use simple existing preference and Google connection controls. \[LATER\] Multi-provider picker, multi-task chooser, vault/cards, shortcut system and advanced history. A design sheet's presence does not make its entire component inventory mandatory.
 
-Use wireframe tokens and Atkinson Hyperlegible for Eliza. Public Sans is a mock-website fixture choice, not permission to restyle real websites. Keep branding replaceable through semantic tokens.
+Use wireframe tokens and Atkinson Hyperlegible for Grace. Public Sans is a mock-website fixture choice, not permission to restyle real websites. Keep branding replaceable through semantic tokens.
 
 Default text is 26sp full screen and 24sp panel; step heading 32sp. Main controls are 80dp, answers/card actions 64dp and Close 56dp high with generous width. Text must scale and remain readable; conflicts between fixed control height and large localized labels require an explicit design resolution, never ellipsis on essential actions.
 
@@ -1150,11 +1201,11 @@ Meet at least 4.5:1 text contrast and 3:1 for meaningful nontext indicators. Sta
 
 Keyboard: use the full-width system keyboard without dictation mic, actual insets and a responsive panel. Keep workflow, current step and dock visible where possible; if compact layout hides the step, require design approval and preserve context elsewhere. Main-view scrolling may proceed within task scope; re-anchor guidance after movement.
 
-\[LATER — not an MVP or initial-pilot dependency\] Optional screen-reader compatibility: expose controls, grouped facts and conversation history for deliberate navigation; coordinate screen-reader and Eliza speech without overlap or duplicate announcements. Keep captions unchanged. Determine actual AOSP availability and validate behavior before advertising support. Screen reader, switch-access integration and specialist accessibility modes are deferred; ordinary readable text, large buttons and touch/keyboard usability remain in MVP.
+\[LATER — not an MVP or initial-pilot dependency\] Optional screen-reader compatibility: expose controls, grouped facts and conversation history for deliberate navigation; coordinate screen-reader and Grace speech without overlap or duplicate announcements. Keep captions unchanged. Determine actual AOSP availability and validate behavior before advertising support. Screen reader, switch-access integration and specialist accessibility modes are deferred; ordinary readable text, large buttons and touch/keyboard usability remain in MVP.
 
 Respect reduced motion and haptic settings. Replace pulsing bars/rings, sliding panels and moving pointers with stable visible states where needed. State must remain understandable without sound or animation.
 
-No disabled Eliza controls: hide irrelevant actions or explain missing prerequisites on tap. Busy feedback must not create duplicate queued operations.
+No disabled Grace controls: hide irrelevant actions or explain missing prerequisites on tap. Busy feedback must not create duplicate queued operations.
 
 **Acceptance** by priority: \[MVP\] English default voice/captions, large readable controls, touch/typing, baseline/enlarged text and real keyboard on the selected tablet, including busy-page guidance. \[PILOT\] target-senior usability testing on that supported configuration. \[LATER\] all five text settings, Spanish, screen-reader/switch-access and comprehensive reduced-motion/accessibility certification coverage.
 
@@ -1172,7 +1223,7 @@ TaskSession \[MVP\]: stable task ID, goal, current step, conversation/checkpoint
 
 ActionPlan/Authorization: operation ID, active task scope, connector grant reference, target/value references, preconditions, observation version, confirmation when necessary and execution status. Routine actions inherit task authorization; material changes invalidate the plan. Store the authorization basis even when no per-action dialog appears.
 
-Observation: origin/page identity, sanitized DOM/content, target metadata/bounds, version/time and reliability. Keep current state for re-location, with a correlated diagnostic record during the pilot under TRACE-01–04. Exclude secrets and trusted vault content from AI/vision context. Diagnostic capture may include Eliza's own UI to explain its behavior, even though the panel is never an automation target.
+Observation: origin/page identity, sanitized DOM/content, target metadata/bounds, version/time and reliability. Keep current state for re-location, with a correlated diagnostic record during the pilot under TRACE-01–04. Exclude secrets and trusted vault content from AI/vision context. Diagnostic capture may include Grace's own UI to explain its behavior, even though the panel is never an automation target.
 
 ConnectorAccount: provider, account ID/display address, capabilities, granted scopes, connection status and protected token reference. Tokens do not belong in conversation or analytics.
 
@@ -1202,7 +1253,7 @@ Typed events include task created/started/selected/switched/paused/resumed/compl
 
 **TRACE-01 — \[PILOT\]** The designated developer must have access to complete end-to-end device traces for enrolled pilot devices, covering successful, failed and abandoned tasks, manual browser activity and task switching—not only aggregate events, crashes or user-submitted reports. Record a correlated timeline of app/OS lifecycle, navigation, task/turn states, touch/key action metadata, guidance and UI rendering, relevant DOM/state snapshots, redacted screen recording or equivalent ordered visual frames, tool calls/results, model requests/responses, ASR transcript/endpoint timing, TTS timing/playback/interruption, connector requests/results, network latency/errors, storage errors and crashes. Include diagnostic audio from active voice sessions when covered by enrollment; always-on device operation is not permission to record unrelated ambient conversations.
 
-**TRACE-02 — \[PILOT\]** Provide a searchable internal viewer/export by participant/device, session, task and time, with synchronized UI/action/cloud-event evidence so the engineer can reconstruct what the user saw, what Eliza understood, what it tried, and why it failed. Capture manual steps while Eliza is paused to diagnose resume behavior, under the pilot diagnostic setting independently of the assistant's conversation mic. Correlate local traces with server request IDs and service errors; local operational state plus remote diagnostic access must coexist.
+**TRACE-02 — \[PILOT\]** Provide a searchable internal viewer/export by participant/device, session, task and time, with synchronized UI/action/cloud-event evidence so the engineer can reconstruct what the user saw, what Grace understood, what it tried, and why it failed. Capture manual steps while Grace is paused to diagnose resume behavior, under the pilot diagnostic setting independently of the assistant's conversation mic. Correlate local traces with server request IDs and service errors; local operational state plus remote diagnostic access must coexist.
 
 **TRACE-03 — \[PILOT\]** Buffer locally during poor connectivity, upload automatically when available and acknowledge durable receipt. Define capture fidelity, rotation/storage limits and retention before launch; do not silently sample away failures or manual-task periods. Mark trace gaps, redacted regions, dropped frames/events and unavailable OS/service fields explicitly. Test clock alignment, ordering, reconnect, restart, storage exhaustion and an inference failure; the engineer must be able to retrieve a coherent trace without asking the senior to reproduce every issue.
 
@@ -1224,21 +1275,21 @@ Acceptance: from one pilot-device session, the engineer can follow a user task a
 
 ### **Pilot outcomes: independence and reduced caregiver support**
 
-**PILOT-01 — \[PILOT\]** Primary assisted-completion rate \= unique tasks started with Eliza that reach the intended, verified outcome with the senior and Eliza and no material caregiver/researcher/engineer assistance, divided by all unique tasks started with Eliza in the measured start cohort. Record when the user states a goal and Eliza accepts the task; do not count greetings as tasks. Pauses/resumes/retries retain the same ID. Failed, abandoned and unsupported accepted tasks remain in the denominator. Report pending/unknown outcomes explicitly and use a predefined follow-up cutoff rather than dropping them. Success means the user's goal was met, not that the model said Done.
+**PILOT-01 — \[PILOT\]** Primary assisted-completion rate \= unique tasks started with Grace that reach the intended, verified outcome with the senior and Grace and no material caregiver/researcher/engineer assistance, divided by all unique tasks started with Grace in the measured start cohort. Record when the user states a goal and Grace accepts the task; do not count greetings as tasks. Pauses/resumes/retries retain the same ID. Failed, abandoned and unsupported accepted tasks remain in the denominator. Report pending/unknown outcomes explicitly and use a predefined follow-up cutoff rather than dropping them. Success means the user's goal was met, not that the model said Done.
 
-**PILOT-02 — \[PILOT\]** Also report the requested overall completion rate for tasks started with Eliza, regardless of subsequent assistance, split by final support mode. This reveals cases eventually finished by a caregiver. A task that starts alone and later uses Eliza belongs in an “Eliza joined later” cohort rather than being silently added to the started-with-Eliza denominator. A task started with Eliza but ultimately completed manually without its help is reported separately from successful completion with Eliza.
+**PILOT-02 — \[PILOT\]** Also report the requested overall completion rate for tasks started with Grace, regardless of subsequent assistance, split by final support mode. This reveals cases eventually finished by a caregiver. A task that starts alone and later uses Grace belongs in an “Grace joined later” cohort rather than being silently added to the started-with-Grace denominator. A task started with Grace but ultimately completed manually without its help is reported separately from successful completion with Grace.
 
-**PILOT-03 — \[PILOT\]** Support mix across all tracked completed tasks: (A) senior alone, with no material Eliza or human help; (B) senior with Eliza, with no material human help; (C) caregiver-supported, including human guidance or takeover even when Eliza also participated. Each percentage uses all tracked completed tasks as the same denominator. Any material human support takes precedence so caregiver help is not credited to Eliza. Report assistance by a caregiver, researcher or engineer separately within C; ordinary setup assistance is recorded separately from help on the measured task. Unknown support is a visible fourth data-quality category, not assigned to A or B.
+**PILOT-03 — \[PILOT\]** Support mix across all tracked completed tasks: (A) senior alone, with no material Grace or human help; (B) senior with Grace, with no material human help; (C) caregiver-supported, including human guidance or takeover even when Grace also participated. Each percentage uses all tracked completed tasks as the same denominator. Any material human support takes precedence so caregiver help is not credited to Grace. Report assistance by a caregiver, researcher or engineer separately within C; ordinary setup assistance is recorded separately from help on the measured task. Unknown support is a visible fourth data-quality category, not assigned to A or B.
 
 **PILOT-04 — \[PILOT\]** Measure reduction in caregiver-supported task share as baseline share minus pilot share in percentage points, alongside counts, total attempted/completed tasks and per-participant results. Also report independent completion (A+B) across all tracked task attempts and unresolved/abandoned rates: fewer caregiver calls is not a success if more tasks simply remain undone. Optional caregiver minutes per task and takeover frequency provide supporting evidence.
 
-**PILOT-05 — \[PILOT\]** Define the everyday digital-task categories included in the pilot before enrollment and keep them comparable across baseline and pilot, beginning with bills and any other genuinely supported helper tasks. Capture tasks completed without Eliza on the device as well as tasks with Eliza. Combine device events with short senior/caregiver task diaries or check-ins for assistance and tasks outside observable device activity. A connected-device trace alone cannot establish who helped or represent every task in a person's life. Record source as observed, participant-reported or adjudicated; report missing coverage rather than claiming an all-task denominator from Eliza-only telemetry.
+**PILOT-05 — \[PILOT\]** Define the everyday digital-task categories included in the pilot before enrollment and keep them comparable across baseline and pilot, beginning with bills and any other genuinely supported helper tasks. Capture tasks completed without Grace on the device as well as tasks with Grace. Combine device events with short senior/caregiver task diaries or check-ins for assistance and tasks outside observable device activity. A connected-device trace alone cannot establish who helped or represent every task in a person's life. Record source as observed, participant-reported or adjudicated; report missing coverage rather than claiming an all-task denominator from Grace-only telemetry.
 
-**PILOT-06 — \[PILOT\]** Use a pre-pilot baseline and follow-up periods with comparable participants, task types and billing opportunities; choose duration, sample size, minimum task counts and target improvement before evaluating results. Report numerator/denominator, participant count, task mix, uncertainty and missing-data rate. Include participant-level paired changes so heavy users do not dominate the result. Without a comparison design supporting causality, describe the measured change during the pilot rather than claiming Eliza alone caused it.
+**PILOT-06 — \[PILOT\]** Use a pre-pilot baseline and follow-up periods with comparable participants, task types and billing opportunities; choose duration, sample size, minimum task counts and target improvement before evaluating results. Report numerator/denominator, participant count, task mix, uncertainty and missing-data rate. Include participant-level paired changes so heavy users do not dominate the result. Without a comparison design supporting causality, describe the measured change during the pilot rather than claiming Grace alone caused it.
 
-**PILOT-07 — \[PILOT\]** A distribution-partner evidence report must show assisted completion, total completion, the alone/Eliza/caregiver support mix before and during the pilot, caregiver-share change, unresolved work and representative verified examples. Separate product impact from debug/reliability measures. Targets are to be agreed before launch, not invented in this PRD; any partner-facing case example needs appropriate permission and removal of identifying information.
+**PILOT-07 — \[PILOT\]** A distribution-partner evidence report must show assisted completion, total completion, the alone/Grace/caregiver support mix before and during the pilot, caregiver-share change, unresolved work and representative verified examples. Separate product impact from debug/reliability measures. Targets are to be agreed before launch, not invented in this PRD; any partner-facing case example needs appropriate permission and removal of identifying information.
 
-**PILOT-08 — \[PILOT\]** Test metric computation using known fixtures: successful Eliza task, caregiver takeover, researcher rescue, retry/resume, task switching, unsupported request, unknown outcome, independent task, Eliza joined later and missing support data. Review ambiguous completion/support classification against source evidence; never use unverified model self-report alone. Dashboards must expose both counts and rates, with trace links available only to authorized internal reviewers.
+**PILOT-08 — \[PILOT\]** Test metric computation using known fixtures: successful Grace task, caregiver takeover, researcher rescue, retry/resume, task switching, unsupported request, unknown outcome, independent task, Grace joined later and missing support data. Review ambiguous completion/support classification against source evidence; never use unverified model self-report alone. Dashboards must expose both counts and rates, with trace links available only to authorized internal reviewers.
 
 Supporting diagnostics remain useful: step completion, recovery rate, code retrieval, latency, interruption rate and time stuck. They explain failures and improvement opportunities; they do not substitute for independence outcomes.
 
@@ -1276,7 +1327,7 @@ Priority controls dependencies: resolve each MVP gate only as needed for its aff
 
 ## **15\. Build sequence and agent handoff**
 
-**Phase A — \[MVP, FIRST\]** Establish the runnable tablet/browser shell and core components. Implement English onboarding, basic preferences, Talk/Type/captions and full-screen/panel/widget switching. Use fixture content initially. Exit: a user can talk/type, see the website and return to Eliza with the keyboard open. Do not begin password-manager or multi-provider work.
+**Phase A — \[MVP, FIRST\]** Establish the runnable tablet/browser shell and core components. Implement English onboarding, basic preferences, Talk/Type/captions and full-screen/panel/widget switching. Use fixture content initially. Exit: a user can talk/type, see the website and return to Grace with the keyboard open. Do not begin password-manager or multi-provider work.
 
 **Phase B — \[MVP, SECOND\]** Make on-screen assistance work: browser observation, anchored/dismissible guidance, routine navigation/known-value fill, questions/barge-in, Pause/Close and one resumable task. Exit: field movement, manual progress and interruption tests pass on a controlled page. No multi-task dashboard.
 
@@ -1302,7 +1353,7 @@ Priority controls dependencies: resolve each MVP gate only as needed for its aff
 
 [Gmail API scopes](https://developers.google.com/workspace/gmail/api/auth/scopes) — choose the narrowest viable access and plan restricted-scope verification and assessment requirements where applicable.
 
-Additional source checks for the review: Microsoft Graph supports delegated message access for personal Microsoft accounts; Yahoo's sign-in documentation routes mail-access requests through a separate developer-access process. Proton documents password/card sharing and open-source apps, supporting evaluation of it as a candidate; these facts do not prove a fork works with Eliza's local vault or device-wide autofill. Provider priority is a product recommendation pending pilot evidence.
+Additional source checks for the review: Microsoft Graph supports delegated message access for personal Microsoft accounts; Yahoo's sign-in documentation routes mail-access requests through a separate developer-access process. Proton documents password/card sharing and open-source apps, supporting evaluation of it as a candidate; these facts do not prove a fork works with Grace's local vault or device-wide autofill. Provider priority is a product recommendation pending pilot evidence.
 
 [Microsoft Graph message access](https://learn.microsoft.com/en-us/graph/api/user-list-messages?view=graph-rest-1.0) — official message-list API and delegated personal-account permissions.
 
@@ -1310,7 +1361,7 @@ Additional source checks for the review: Microsoft Graph supports delegated mess
 
 [Proton Pass sharing](https://proton.me/pass/password-sharing) — official password/card sharing capabilities to evaluate against caregiver needs.
 
-[Proton Pass security](https://proton.me/pass/security) — official open-source application and security information; not evidence of Eliza integration readiness.
+[Proton Pass security](https://proton.me/pass/security) — official open-source application and security information; not evidence of Grace integration readiness.
 
 ## **17\. Requirement-to-design reference map**
 
@@ -1322,13 +1373,13 @@ Build sequence: use Foundations/Button/Header first, compose Full Screen/Side Pa
 
 | Priority / requirement | Design file and exact reference | Coverage / instruction for the build agent |
 | :---- | :---- | :---- |
-| MVP · Onboarding MVP-01; ONB-01–03 | Onboarding.dc.html: 01 Flow, 02 Eliza speaking, 03 Speaking pace, 04 Text size, 05 Wrap-up, 06 Key screens. Flow Map.dc.html: S01, S03–S07. | PARTIAL — Use name, purpose, basic pace/text-size controls and Close practice. Skip S02 language selection; English and one voice only. No complete preference-save failure design: prototype Retry using Conversation cards and Button. |
+| MVP · Onboarding MVP-01; ONB-01–03 | Onboarding.dc.html: 01 Flow, 02 Grace speaking, 03 Speaking pace, 04 Text size, 05 Wrap-up, 06 Key screens. Flow Map.dc.html: S01, S03–S07. | PARTIAL — Use name, purpose, basic pace/text-size controls and Close practice. Skip S02 language selection; English and one voice only. No complete preference-save failure design: prototype Retry using Conversation cards and Button. |
 | MVP · Shared visual building blocks MVP-02; §3, §11 core UI | Foundations.dc.html: 01–05. Button.dc.html: 01 Anatomy, 02 Styles × states, 03 Content and sizes, 04 Pairs. Header.dc.html: 01 Anatomy, 02 Variants. | DIRECT visual references — Reuse typography, contrast, spacing, labeled actions and header anatomy. Treat old viewport/panel dimensions as reference values; adapt to the selected tablet and actual browser/keyboard insets. Final branding is being overhauled. |
-| MVP · Entry, full-screen chat and docked helper MVP-02; SUR-01–03 | System Surfaces.dc.html: 02 Eliza tab, 07 Close and reopen. Full Screen.dc.html: 01 Anatomy, 02 States. Side Panel.dc.html: 01 Anatomy, 02 States. Header.dc.html: 03 Close states. Flow Map.dc.html: S06–S07, S19–S20. | PARTIAL — Layouts exist. Follow the PRD lifecycle: Close hides, removes guidance, pauses and stops capture; reopening shows full-screen context/Resume without auto-resuming. Do not copy the conflicting side-panel rule that Close automatically returns to full-screen chat. |
-| MVP · Conversation, captions, cards and choices MVP-02; CON-01–03 | Conversation.dc.html: 02 Messages, 03 Listening and thinking, 04 System line, 05 Cards, 06 Item row, 07 Answers, 08 Build. Onboarding.dc.html: 02 Eliza speaking. | DIRECT visual references — Plain Eliza text, grey user bubbles, live/committed speech, bill/receipt cards and answer options. Implement synchronized captions, preserved scroll position and accepted-answer replacement per PRD. No permanent receipt/transcript archive is required. |
-| MVP · Talk, listening, thinking, speaking and working MVP-02; TURN-01–04, TURN-06, TURN-08–09 | Dock.dc.html: 02 States, 03 Transitions. Onboarding.dc.html: 02 Eliza speaking. Side Panel.dc.html: 02 States. Conversation.dc.html: 03 Listening and thinking. | PARTIAL — Core states exist; updated behavior is not fully designed. Prototype Thinking with Talk/Type that cancel generation, rather than the sheet's wait response. Keep Speaking, Working and provider waiting distinct. Explicit mute, interruption and error fallback follow the PRD; do not treat animation as implementation of the state machine. |
-| MVP · Typing and keyboard MVP-02; TURN-05; §11 layout | Dock.dc.html: 02b Growing text box. Side Panel.dc.html: 03 Keyboard open. Full Screen.dc.html: 02 States. | PARTIAL — Composer states exist. Adapt to the PRD's full-width keyboard with no dictation mic and actual insets. Preserve draft and distinguish website input from Eliza input. The old unconditional step-hiding behavior is superseded; prototype a compact fallback when the current step cannot remain visible. |
-| MVP · Pause, single-task resume and cancellation MVP-03/06; SUR-01/03; TURN-07; REC-04/07 | System Surfaces.dc.html: 02 Eliza tab, 07 Close and reopen. Side Panel.dc.html: 02 States (paused/carry on). Dock.dc.html: 02 States (Paused). Conversation.dc.html: 05 Cards; Full Screen.dc.html: 01 Anatomy. | PARTIAL — Paused tab and Continue treatments exist. No complete design for the current full-screen single-task Resume card, restart recovery or cancellation outcome. Assemble these from the existing card/button/shell patterns. No paused-task banner over the website. Multiple-task selection remains LATER. |
+| MVP · Entry, full-screen chat and docked helper MVP-02; SUR-01–03 | System Surfaces.dc.html: 02 Grace tab, 07 Close and reopen. Full Screen.dc.html: 01 Anatomy, 02 States. Side Panel.dc.html: 01 Anatomy, 02 States. Header.dc.html: 03 Close states. Flow Map.dc.html: S06–S07, S19–S20. | PARTIAL — Layouts exist. Follow the PRD lifecycle: Close hides, removes guidance, pauses and stops capture; reopening shows full-screen context/Resume without auto-resuming. Do not copy the conflicting side-panel rule that Close automatically returns to full-screen chat. |
+| MVP · Conversation, captions, cards and choices MVP-02; CON-01–03 | Conversation.dc.html: 02 Messages, 03 Listening and thinking, 04 System line, 05 Cards, 06 Item row, 07 Answers, 08 Build. Onboarding.dc.html: 02 Grace speaking. | DIRECT visual references — Plain Grace text, grey user bubbles, live/committed speech, bill/receipt cards and answer options. Implement synchronized captions, preserved scroll position and accepted-answer replacement per PRD. No permanent receipt/transcript archive is required. |
+| MVP · Talk, listening, thinking, speaking and working MVP-02; TURN-01–04, TURN-06, TURN-08–09 | Dock.dc.html: 02 States, 03 Transitions. Onboarding.dc.html: 02 Grace speaking. Side Panel.dc.html: 02 States. Conversation.dc.html: 03 Listening and thinking. | PARTIAL — Core states exist; updated behavior is not fully designed. Prototype Thinking with Talk/Type that cancel generation, rather than the sheet's wait response. Keep Speaking, Working and provider waiting distinct. Explicit mute, interruption and error fallback follow the PRD; do not treat animation as implementation of the state machine. |
+| MVP · Typing and keyboard MVP-02; TURN-05; §11 layout | Dock.dc.html: 02b Growing text box. Side Panel.dc.html: 03 Keyboard open. Full Screen.dc.html: 02 States. | PARTIAL — Composer states exist. Adapt to the PRD's full-width keyboard with no dictation mic and actual insets. Preserve draft and distinguish website input from Grace input. The old unconditional step-hiding behavior is superseded; prototype a compact fallback when the current step cannot remain visible. |
+| MVP · Pause, single-task resume and cancellation MVP-03/06; SUR-01/03; TURN-07; REC-04/07 | System Surfaces.dc.html: 02 Grace tab, 07 Close and reopen. Side Panel.dc.html: 02 States (paused/carry on). Dock.dc.html: 02 States (Paused). Conversation.dc.html: 05 Cards; Full Screen.dc.html: 01 Anatomy. | PARTIAL — Paused tab and Continue treatments exist. No complete design for the current full-screen single-task Resume card, restart recovery or cancellation outcome. Assemble these from the existing card/button/shell patterns. No paused-task banner over the website. Multiple-task selection remains LATER. |
 | MVP · Anchored guidance and agent action feedback MVP-03; HLP-03–07 | Website Guidance.dc.html: 01 Anatomy, 02 Guide label, 03 Placement, 04 Pointer, 05 Guidance ring vs keyboard focus, 06 Motion. Side Panel.dc.html: 01–02. Accounts.dc.html: 06 Offers at a field. | PARTIAL — Ring, label, pointer and field offers exist. No design for dismissing a guide label or Show guidance: prototype a labeled close/restore control using Button, retaining the instruction in the panel. Track real targets; never implement static coordinates from the mockups. |
 | MVP · Browser understanding and controlled execution MVP-03/06; HLP-01–02; ACT-01–05 | Website Guidance.dc.html: 02–04; Dock.dc.html: 02 States; Conversation.dc.html: 05 Cards (visible feedback only). Flow Map.dc.html: S19–S35 (examples). | NONVISUAL CORE — No design file specifies observation, grounding, action validation, cancellation, authorization or duplicate prevention. Implement the PRD contracts. Use these components for progress/clarification. Replace old repeated read/fill confirmations with task-level authorization; user still activates sign-in, Verify and payment submits. |
 | MVP · Connect Google and manage its lifecycle MVP-04; ACC-01–06; DATA-06 | Accounts.dc.html: 01 Flow, 02 Before connecting, 03 Signing in on the provider's page, 05 Permissions and sharing. Flow Map.dc.html: S10–S11, S14. | PARTIAL — Connection invitation and provider handoff exist. Use actual provider-owned OAuth screens, not mock Google forms. Skip other-provider choice, S12 password saving and S13 caregiver sharing. No complete reconnect/disconnect, revoked/expired grant or failed-consent designs: prototype concise cards/actions with account identity retained. |
@@ -1336,15 +1387,15 @@ Build sequence: use Foundations/Button/Header first, compose Full Screen/Side Pa
 | MVP · Open biller and sign in manually MVP-05; BILL-03–04 | Flow Map.dc.html: S19–S25. Accounts.dc.html: 06 Offers at a field. Website Guidance.dc.html: 02 Guide label, 03 Placement, 04 Pointer. Side Panel.dc.html: 01–02. | DIRECT happy-path references — Adapt to the configured biller, task-authorized navigation and manual password entry. User taps Sign in. Wrong credentials and unsupported challenges have no complete flow design; use the recovery patterns below. No password-vault dependency. |
 | MVP · Retrieve and fill a verification code MVP-05; BILL-05 | Flow Map.dc.html: S26–S27. Accounts.dc.html: 06 Offers at a field. Website Guidance.dc.html: 02 Guide label. | PARTIAL — Code offer/fill/Verify are shown. Follow the PRD's uniquely matched Google-code fill and user Verify. Prototype missing, expired, ambiguous and unavailable-Google cases with guidance plus conversation choices; those branches lack complete screen sequences. |
 | MVP · Match account, amount and existing payment status MVP-05; BILL-06–07/09 | Flow Map.dc.html: S28–S30, S33. Website Guidance.dc.html: 02 Guide label. Conversation.dc.html: 05 Cards, 07 Answers. | PARTIAL — Matching, activity and autopay examples exist. Reuse confirmed facts; make autopay conditional. Prototype mismatch, already-paid/scheduled and unavailable-activity outcomes with warning/status cards. Do not require every website to expose the same screens. |
-| MVP · Prepare, review and submit payment MVP-05; BILL-08/10 | Flow Map.dc.html: S31–S32, S34. Side Panel.dc.html: 02 States. Website Guidance.dc.html: 02 Guide label. Conversation.dc.html: 05 Cards. | PARTIAL — Existing-method selection, amount/date and user-submit review exist. Show actual fees and unresolved changes per PRD. New-method entry/vault is outside MVP; prototype a manual-continuation explanation if needed. The example provider page is a test fixture, not an Eliza-owned payment form to impose on real sites. |
+| MVP · Prepare, review and submit payment MVP-05; BILL-08/10 | Flow Map.dc.html: S31–S32, S34. Side Panel.dc.html: 02 States. Website Guidance.dc.html: 02 Guide label. Conversation.dc.html: 05 Cards. | PARTIAL — Existing-method selection, amount/date and user-submit review exist. Show actual fees and unresolved changes per PRD. New-method entry/vault is outside MVP; prototype a manual-continuation explanation if needed. The example provider page is a test fixture, not an Grace-owned payment form to impose on real sites. |
 | MVP · Wait for outcome and finish MVP-05/06; BILL-11–12; HIS-01–02 | Flow Map.dc.html: S35–S36. Conversation.dc.html: 05 Cards (receipt). Dock.dc.html: 02 States (Done). Side Panel.dc.html: 02 States (done). | PARTIAL — Waiting and confirmation exist. Adapt copy to verified provider evidence and source link. No complete unknown-outcome or local-save-failed variants: prototype them without implying payment failed or retrying payment. Local receipt duplication and full history are not MVP dependencies. |
 | MVP · Recovery across the workflow MVP-06; REC-01–07; TURN-08 | Side Panel.dc.html: 02 States (problem/paused/carry on). Conversation.dc.html: 05 Cards, 07 Answers. Website Guidance.dc.html: 02 Guide label. Dock.dc.html: 02 States. | PARTIAL / REUSABLE ELEMENTS — No comprehensive recovery flow designs for network/cloud failures, changed sites, manual progress, restart, unsupported source, lost outcome or cancellation. Agent may compose each required state from these elements with a specific explanation and viable Retry/manual/end action. Keep distinct failure causes and never replay an uncertain submit. |
 | MVP · Persistence, secrets and developer evidence MVP-06/07; §12; SEC-01–04; REL-01–02; QA-01–03 | No dedicated design file. Conversation.dc.html: 05 Cards and Dock.dc.html: 02 States can display user-facing failures. | NONVISUAL CORE — Implement checkpoint storage, sensitive-data exclusions, event correlation and minimum developer logs from PRD. No diagnostics viewer is designed; a functional internal prototype may be generated if needed. Visual screens do not prove storage, security, speech or browser integration is complete. |
-| PILOT · Independence measurement and full debugging TRACE-01–04; PILOT-01–08; GATE-10/13 | No design available for study capture, pilot reporting or a trace viewer. | NO DESIGN — Implement PRD events, task/support attribution and trace access. If a pilot capture/reporting interface is needed, the agent may prototype it; do not confuse the senior helper UI with an engineer's diagnostic console. Retain completion-with-Eliza and independent/Eliza/caregiver support measures; a polished dashboard is not an MVP blocker. |
+| PILOT · Independence measurement and full debugging TRACE-01–04; PILOT-01–08; GATE-10/13 | No design available for study capture, pilot reporting or a trace viewer. | NO DESIGN — Implement PRD events, task/support attribution and trace access. If a pilot capture/reporting interface is needed, the agent may prototype it; do not confuse the senior helper UI with an engineer's diagnostic console. Retain completion-with-Grace and independent/Grace/caregiver support measures; a polished dashboard is not an MVP blocker. |
 | PILOT · Real-world validation and operational readiness QA-04; GATE-09/12; Phase E | Flow Map.dc.html: S15–S36 is an example scenario only; existing component sheets supply the visible UI. | NONVISUAL / PARTIAL — No complete designs for real-biller variability, pilot enrollment/support or rollout tools. Generate required prototypes and test with the chosen real biller and seniors. Mock recognition and mock websites in the supplied files are not evidence of functioning integration. |
 | LATER · Passwords, payment vault and saved personal data DATA-02/04/05/07; later DATA-01/03/06 | Accounts.dc.html: 04 Password manager, 06 Offers at a field. Flow Map.dc.html: S12. Conversation.dc.html: 05 Cards; Button.dc.html. | PARTIAL — Save-password prompt and field offers only. No complete profile CRUD, Passwords search/reveal/unlock/update/delete, multiple-card management or coordinated autofill designs. Agent may reuse cards/forms/actions to prototype after this scope is prioritized; do not build these as MVP prerequisites. |
 | LATER · More connectors, multi-account and caregiver sharing Later ACC-01/04/06; §7 | Accounts.dc.html: 01 Flow, 02 Before connecting, 05 Permissions and sharing. Flow Map.dc.html: S09, S13. | PARTIAL — Provider picker and caregiver invitation are examples. No complete other-provider integrations, multi-account management, browser-email fallback or caregiver access flows. Prototype missing views only when scheduled; official authentication remains provider-owned. |
-| LATER · Multiple open tasks SUR-04; later SUR-01/03, TURN-07 | No chooser design available. Reusable: System Surfaces.dc.html: 02 Eliza tab; Full Screen.dc.html: 01 Anatomy; Conversation.dc.html: 06 Item row; Button.dc.html. | NO DESIGN — Prototype badging and an in-chat open-task area or left panel, with task identity/status and selection. Include empty, long-list and duplicate-name states. Do not invent a website banner or make this a dependency of single-task MVP resume. |
+| LATER · Multiple open tasks SUR-04; later SUR-01/03, TURN-07 | No chooser design available. Reusable: System Surfaces.dc.html: 02 Grace tab; Full Screen.dc.html: 01 Anatomy; Conversation.dc.html: 06 Item row; Button.dc.html. | NO DESIGN — Prototype badging and an in-chat open-task area or left panel, with task identity/status and selection. Include empty, long-list and duplicate-name states. Do not invent a website banner or make this a dependency of single-task MVP resume. |
 | LATER · Shortcuts and richer history/recall SHC-01–03; HIS-03–04 | System Surfaces.dc.html: 04 Home screen, 05 Saving shortcuts, 06 Coming back later. Flow Map.dc.html: S37–S40. Conversation.dc.html: 05 Cards, 06 Item row. | PARTIAL — Save-shortcut choices, home tiles and later receipt recall exist. No complete shortcut rename/remove/repair/overflow, activity management/deletion or missing-source states. Prototype those with existing rows/cards/actions; source records remain authoritative. |
 | LATER · Languages, specialist accessibility, wake and branding Later ONB-01–02; §11; GATE-06/07 | Onboarding.dc.html: 01 Flow, 03 Speaking pace, 04 Text size. Flow Map.dc.html: S02. Foundations.dc.html: 04 Elevation and motion, 06 Accessibility rules. System Surfaces.dc.html: 03 Wake screen. | PARTIAL — Language choices and accessibility notes are not complete localized, TalkBack/switch or wake-word experiences. Those require later design/testing. Core readability stays MVP. Brand Directions.dc.html is referenced by the index but is absent from the supplied package; no final brand design is available. |
 | LATER · Calendar, schedule and reminders | No design available in this package. | NO DESIGN / OUT OF CURRENT BUILD — These are future product areas. Existing conversation/cards/choices can seed later prototypes, but this bill-payment helper PRD does not authorize implementing them. |
@@ -1398,11 +1449,11 @@ Principles:
 | S2 | Both | Screen sharing is a per-person permission in People & access, off by default. Only people who have it can start or receive a share. It includes everything a share allows: seeing the tablet, tapping and typing, paying and submitting forms on the senior's behalf, and having Grace fill saved logins (P3). It doesn't include viewing saved passwords, which is a separate permission. Whoever grants it sees this list first. |
 | S3 | Both | The helper can call even if the senior isn't at their tablet. |
 | S4 | Tablet | If the senior gets stuck mid-task, they can postpone it or ask the helper for help, including asking them to call back when they're free (S5). Grace notifies the helper only when a task is blocked or the senior asks for help. It's a notification, not a call, so it can carry the task details. On the helper's phone it's a standard notification marked time sensitive, showing what's needed, the amount and the deadline. Tapping it opens the task's page (S8); pressing and holding it offers Call Mom and a reminder. Design: iPhone lock-screen notification with the Grace app icon; title "Mom asked for help". |
-| S5 | Tablet | The senior can call the helper anytime, about a specific task or in general: by asking Grace in chat, or with Get help on a task in Tasks. Get help assumes nothing: Grace suggests the person most likely to help and says why (their role in People & roles, or who has helped with this kind of task before), and explains what they'd do (join on a call, see the screen and help finish). Anyone else with screen sharing (S2) is one step away under Someone else. Grace refers to people by name and relationship, never by a group label like "care team", and doesn't claim someone is free. Before anything goes out, Grace confirms who, why and what type of call, including what sharing allows (R5), and offers to let that person know instead, so they call back when they're free (a notification, S4). If the senior already named someone in chat, Grace skips straight to that confirmation. Grace can also suggest it herself, which is the more likely case: when a task is blocked on something she can't do and only the senior or a helper can (a code on the senior's phone, a choice only family should make), she says why and suggests a specific person, the same way. She suggests once per blocker; if the senior says not now, she doesn't ask again for it, and the senior can still ask anytime. Nothing is sent until the senior says yes. The senior answers like any other question: by voice, or with answer chips in text mode. Design: Grace's questions with answer chips ("Yes, ask Anna", "Someone else", "Not now", then "Call Anna now", "Ask her to call me", "Not now"); Get help joins Resume and Cancel on a paused task's card; while it rings, the tablet shows a full-screen calling screen with Cancel (R2). |
+| S5 | Tablet | The senior can call the helper anytime, about a specific task or in general: by asking Grace in chat, or with Get help on a task in Tasks. Get help assumes nothing: Grace suggests the person most likely to help and says why (their role in People & roles, or who has helped with this kind of task before), and explains what they'd do (join on a call, see the screen and help finish). Anyone else with screen sharing (S2) is one step away under Someone else. Grace refers to people by name and relationship, never by a group label like "care team", and doesn't claim someone is free. Before anything goes out, Grace confirms who, why and what type of call, including what sharing allows (R5), and offers to let that person know instead, so they call back when they're free (a notification, S4). If the senior already named someone in chat, Grace skips straight to that confirmation. Grace can also suggest it herself, which is the more likely case: when a task is blocked on something she can't do and only the senior or a helper can (a code on the senior's phone, a choice only family should make), she says why and suggests a specific person, the same way. She suggests once per blocker; if the senior says not now, she doesn't ask again for it, and the senior can still ask anytime. Nothing is sent until the senior says yes. The senior answers like any other question: by voice, or with answer chips in text mode. Design: Grace's questions with answer chips ("Yes, ask Susan", "Someone else", "Not now", then "Call Susan now", "Ask her to call me", "Not now"); Get help joins Resume and Cancel on a paused task's card; while it rings, the tablet shows a full-screen calling screen with Cancel (R2). |
 | S6 | Phone | A stuck task, or one the senior asked help with, reaches the helper in the companion app, under Needs you on Home ([Companion App Requirements](https://claude.ai/artifact/GY2MWuNLvt99U89o1EFYfP), C6 to C10). Tapping the help notification (S4) opens the task's page (S8). When another helper is already on a call with the senior about it, the companion app says so and offers Call anyway, which interrupts their call. Before the senior's tablet rings, the app checks whether another helper has just started; if so the helper sees "Tom just started helping" with Leave it or Call anyway, instead of a ringing screen. |
 | S7 | Phone | The helper can start a session anytime: about a specific task, with View screen on its page (S8), or in general, from the senior's status card on Home ([Companion App Requirements](https://claude.ai/artifact/GY2MWuNLvt99U89o1EFYfP), C3 and C4): View screen opens straight on her screen, and a Voice or Video call can switch to it with Screen in the call controls. Voice, video and her screen are modes of one call, one at a time: video and screen sharing never run together, so turning on her screen turns video off, and switching to video asks before it stops sharing (V1). The helper only ever views the senior's screen, never shares their own. In a general call Grace has no task: she waits, and says she's there if needed. If the senior's tablet is offline, seeing her screen isn't possible and the action becomes Notify me; Voice rings her cell. |
 | S8 | Phone | Before calling about a task, the helper sees the task's page in the companion app ([Companion App Requirements](https://claude.ai/artifact/GY2MWuNLvt99U89o1EFYfP), C11 to C14): where it's stuck, what will get the senior unstuck, and View screen as the main action, which rings her tablet; nothing is shared until she answers. The page leaves out state Grace handles on join, like a timed-out sign-in (G8). If the senior declined or didn't answer, the page shows it with a reminder option (R8). |
-| S9 | Tablet | Grace never shares the screen with anyone who doesn't have screen sharing (S2), however the senior asks. If the person is a contact without it, Grace says so plainly and offers a normal call without sharing, or someone who can help with the screen. If the person isn't a contact, Grace says she can't call them and offers who can help. If the senior was told to share by a caller, an email or a message ("the bank said to let him see my screen"), Grace refuses, says it's very likely a scam, tells the senior not to share any codes, lets the trusted helpers know, and offers to call one. Screen sharing can't be granted mid-task or by voice; it changes only in People & access, and the trusted helpers are told when it does. For example: "Bill can't see your screen. Only Anna and Tom can. I can call Bill without sharing your screen, or ask Anna to help with this." |
+| S9 | Tablet | Grace never shares the screen with anyone who doesn't have screen sharing (S2), however the senior asks. If the person is a contact without it, Grace says so plainly and offers a normal call without sharing, or someone who can help with the screen. If the person isn't a contact, Grace says she can't call them and offers who can help. If the senior was told to share by a caller, an email or a message ("the bank said to let him see my screen"), Grace refuses, says it's very likely a scam, tells the senior not to share any codes, lets the trusted helpers know, and offers to call one. Screen sharing can't be granted mid-task or by voice; it changes only in People & access, and the trusted helpers are told when it does. For example: "Bill can't see your screen. Only Susan and Tom can. I can call Bill without sharing your screen, or ask Susan to help with this." |
 
 ## **The request**
 
@@ -1413,7 +1464,7 @@ Principles:
 | R3 | Both | An incoming request interrupts whatever the receiver is doing and can't be missed. It reads as a call and names the caller, and the task if there is one. On the helper's phone, it uses the phone's own call screen (CallKit on iPhone), which the app can't redesign: the caller name carries the task ("Mom · Property tax"), and the full task summary (S8) shows in the app once the call connects. On the tablet, it's a full-screen takeover styled like an incoming call. Design: iPhone call screen with Decline and Accept; after Accept, a connecting screen with the task summary. |
 | R4 | Both | The receiver can accept or decline. If there's no answer within a minute, it counts as a decline. |
 | R5 | Tablet | Before sharing starts, the senior is told one thing: the helper will be able to tap, type and pay. If the senior is calling, they see this before it rings. Everything else shows when it's needed, like Stop sharing in the call controls once sharing starts (V1). |
-| R6 | Tablet | **P0: the request rings on the tablet like a call (R3). P2: after a few rings, the ring pauses and Grace says who's calling, why, and how to answer ("Anna is calling to help with the property tax. Do you want to pick up?"), then the ring resumes. While it rings, the senior can answer or decline by voice. Before sharing starts on a spoken yes, Grace says what the helper will be able to do (R5).** |
+| R6 | Tablet | **P0: the request rings on the tablet like a call (R3). P2: after a few rings, the ring pauses and Grace says who's calling, why, and how to answer ("Susan is calling to help with the property tax. Do you want to pick up?"), then the ring resumes. While it rings, the senior can answer or decline by voice. Before sharing starts on a spoken yes, Grace says what the helper will be able to do (R5).** |
 | R7 | Tablet | When the senior declines, Grace confirms that the helper has been told. |
 | R8 | Phone | If the senior declines, the helper is told and can ask again later. |
 | R9 | Tablet | If the senior calls and the helper declines or doesn't answer, Grace tells the senior in her chat that the helper has been told they need help, and stays where the task stopped. The helper sees a declined or missed call with Call back, and the task stays under Needs you on their Home. |
@@ -1423,7 +1474,7 @@ Principles:
 | ID | Device | Requirement |
 | :---- | :---- | :---- |
 | J1 | Tablet | While the helper is joining, the tablet shows only that, and Grace waits (G8). In the senior's first three sessions, that wait carries three short tips, the senior's version of the helper's (J4): the helper will see your screen, and anything they tap shows their name (A1); you're still in charge, touch the screen anytime to take over or say "Grace, stop" (C2, C5); and you can stop sharing anytime from the call controls at the bottom and keep talking (V1, E1). The tips stay until the senior finishes or skips them, even if the helper connects first; the status above them changes to say the helper has joined. After three sessions, the joining card shows only that the helper is joining. Design: the screen dims behind one card at a time, with Next and Skip as full-size buttons (no swiping needed), and dots for progress. The call controls (V1) appear at the bottom once the helper is connected. |
-| J2 | Tablet | Once connected, the senior can always see that sharing is on, and who can see it, and can reach the call controls (V1) from anywhere. The indicator only tells; it has no buttons, so Stop sharing lives in one place, the call controls. It stays the same when control changes (C3), and goes away the moment sharing stops. Design: a slim strip across the top, "Anna can see your screen", like the system's screen-sharing indicator; the shared call controls at the bottom, in the same place as on the phone. The helper's mirror leaves the strip out (V8). |
+| J2 | Tablet | Once connected, the senior can always see that sharing is on, and who can see it, and can reach the call controls (V1) from anywhere. The indicator only tells; it has no buttons, so Stop sharing lives in one place, the call controls. It stays the same when control changes (C3), and goes away the moment sharing stops. Design: a slim strip across the top, "Susan can see your screen", like the system's screen-sharing indicator; the shared call controls at the bottom, in the same place as on the phone. The helper's mirror leaves the strip out (V8). |
 | J3 | Tablet | Grace's chat notes that the helper joined. |
 | J4 | Phone | In the helper's first three sessions, once the call connects, they see three gesture tips (pinch to zoom, tap to take control, hold to point) and can swipe through or skip. The tips also mention that everything they do on the tablet is labeled with their name (A1). Meanwhile, the senior sees that the helper is joining shortly (J1). Design: a three-part swipeable card with Skip. |
 
@@ -1482,14 +1533,14 @@ Principles:
 | :---- | :---- | :---- |
 | G1 | Both | Grace never gives control to the helper on her own. |
 | G2 | Both | Stop is always available while Grace is navigating. Design: the standard Grace dock. |
-| G3 | Both | **Grace stays silent for the whole call. While the screen is shared, she replies in writing and addresses each person by name. She speaks again once the call ends. Either person can talk to Grace by tapping Talk in her dock, which gives them control (C2), or type to her (G4). Grace listens to one person at a time. Their voice goes to Grace instead of the other person, and both docks show who she's listening to. What they say appears in her chat as their message. Design: the dock status reads "Listening to Anna" with a lilac indicator. While the helper talks to Grace, her mute control reads "Mic to Grace".** |
+| G3 | Both | **Grace stays silent for the whole call. While the screen is shared, she replies in writing and addresses each person by name. She speaks again once the call ends. Either person can talk to Grace by tapping Talk in her dock, which gives them control (C2), or type to her (G4). Grace listens to one person at a time. Their voice goes to Grace instead of the other person, and both docks show who she's listening to. What they say appears in her chat as their message. Design: the dock status reads "Listening to Susan" with a lilac indicator. While the helper talks to Grace, her mute control reads "Mic to Grace".** |
 | G4 | Both | When someone types a message to Grace, both people see it in her chat as it's being typed, labeled with the typer's name. Return sends it, and the name stays on the sent message. Spoken messages (G3) and answers picked from Grace's answer chips are labeled the same way. Design: the standard chat reply bubble, with the person's name above it in their color (A1), only while the screen is shared. |
 | G5 | Both | If an action can't go through, Grace says why in her chat (for example, the code needs six digits). |
 | G6 | Both | **P0: when the task is done, Grace confirms it in her chat right away, and the task leaves Needs you and shows as done in What Grace did, the lasting record (see the Activity spec). Sharing stays on (E3). P1: Grace's confirmation includes the essentials, like the amount and confirmation number.** |
 | G7 | Both | Grace's chat shows only while the screen is shared. When sharing stops, her chat closes on both devices and the screen shows just the call. It comes back when sharing starts again. |
 | G8 | Both | Grace does nothing until the helper has joined. Then she checks whether the task can pick up where it stopped. If it can without her acting (the page is still open, the session and any code are still valid), she waits at that point: the label on the screen says what's needed, and the status says whose turn it is (G10). If getting back needs her to act (the session timed out, the code expired, the browser closed), she says what she'll do and asks, with two answers: Grace goes ahead (assisted), or the people do it themselves (unassisted). She does nothing until someone answers. If the question is about something showing on the tablet screen, it appears as a label on the page (G12); otherwise it goes in her chat. With no task, she stays quiet until asked. After that, everything follows the standard Grace task flow on the tablet, mirrored to the phone. For example: "The bank page timed out. I can sign back in and get a new code sent to your cell." with "Yes, go ahead" and "We'll do it". |
 | G9 | Phone | The helper can drag Grace's chat to any height between collapsed (the header only) and full screen (covering the mirror), and it stays where they let go. Near either end it settles there. Until the helper drags it, the chat sits at its usual height, fitted to Grace's latest turn and the dock; a height they choose stays put. A tap on the handle steps the chat down: from full screen to its usual height, and from any other height to collapsed. From collapsed, a tap brings it back to the height it was collapsed from. Apart from the keyboard (K6), it never changes height on its own. When sharing stops and starts again, the chat comes back at its usual height. The chat follows new messages unless the helper has scrolled back to read; then it stays where they are. A dot on Grace's logo shows there's something new they haven't seen, whether the chat is collapsed or scrolled back, and clears once they reach it. While collapsed, Stop shows in the header whenever Grace is working (G2). Design: drag the handle or the header. |
-| G10 | Both | While the screen is shared, the status in Grace's dock always says who she's waiting on. Each device says "Your turn" to its own person and names the other ("Mom's turn. I'll wait.", "Anna's turn. I'll wait."). While Grace listens, it names who she's listening to (G3). |
+| G10 | Both | While the screen is shared, the status in Grace's dock always says who she's waiting on. Each device says "Your turn" to its own person and names the other ("Mom's turn. I'll wait.", "Susan's turn. I'll wait."). While Grace listens, it names who she's listening to (G3). |
 | G11 | Phone | While the screen is shared, the helper starts in text mode, so when Grace asks a question that has answers, they see her answer chips. Tapping Talk switches them to voice, and Type switches them back (G3, G4). |
 | G12 | Both | When Grace asks about something on the tablet screen ("Is this your account?", "Use this code?"), the question and its answers appear only as a label on the page, next to what it's about, as in the standard Grace-assisted experience. Her chat doesn't repeat it, and records the outcome once it's answered, naming who answered (A6). The helper answers from the mirror. Questions not tied to the screen go in the chat with answer chips (G11). |
 | G13 | Both | When an action fails because something timed out (a code expired, a session ended, the site asks to sign in again), whoever acted (the helper, the senior or Grace), Grace handles it the same way. The site's own message shows on both screens. Grace explains in her chat what failed and what it means (G5), and if she was the one acting, she stops and doesn't retry. If it was a payment, she first finds out whether it went through, and never offers to pay again until she knows it didn't; if finding out means opening something, she asks first. Then she offers the same choice as when the helper joins (G8): she gets them back, or they do it themselves. Nothing happens until someone answers. She also says what was lost, like a code that can't be used again. For example: "The bank code expired, so the payment didn't go through. I can sign back in and get a new code." |
@@ -1535,17 +1586,17 @@ None right now. For engineering: how Grace tells that a page, session or code ha
 
 ## **Scope**
 
-The companion app is the phone app for the people who help a Grace user (here, Anna helping her mum, Margaret). It answers three questions: is Mom okay, does anything need me, and what's coming up. It's also where the helper starts a call.
+The companion app is the iOS and Android phone app (`apps/companion`) for the people who help a Grace user (here, Susan helping her mum, Margaret). It answers three questions: is Mom okay, does anything need me, and what's coming up. It also handles one-time pairing, Care Plan visibility (`On her own` / `With her OK` / `Without waiting`), sending 4 media kinds (Photos, Short clips `<= 3` min, Radio stations up to 6, and Shows via YouTube link), and — when `GRACE_ENABLE_VIDEO_CALLING=true` — starting a call.
 
-The call itself (ringing, joining, the shared screen, control, Grace during the call and ending) is covered in Screen Share Requirements. This doc covers everything around it. Requirement IDs here start with C so they don't clash with the S, J, V and G IDs there.
+The call itself (ringing, joining, the shared screen, control, Grace during the call and ending, gated by `GRACE_ENABLE_VIDEO_CALLING=false` and `GRACE_ENABLE_REMOTE_CONTROL=false` with `remoteControlEnabled => videoCallingEnabled` and the `<150ms` Stop kill switch) is covered in Screen Share Requirements and `spec/shared/calling.md`. This section covers everything around it. Requirement IDs here start with C so they don't clash with the S, J, V and G IDs there.
 
-The working prototype is Helper Phone Layouts.
+The working prototype is `prototype/companion.html` (and Helper Phone Layouts).
 
 ## **Structure**
 
 | ID | Requirement |
 | :---- | :---- |
-| C1 | The app has four tabs, named by what the helper is doing: Home, Calendar, Grace and Settings. There's no separate Connect tab; calling starts from Home or from a task. |
+| C1 | The app has **three primary tabs** on iOS and Android, named by what the helper is doing: **Home** (`home`), **Calendar** (`calendar`), and **People** (`people`), plus **My page** behind the "You" tile and a one-time **Pairing** flow. There is no Grace chat tab on the phone and no separate Connect tab; calling (when `GRACE_ENABLE_VIDEO_CALLING=true`) starts from Home or from a task. |
 | C2 | Home is where the helper lands. Top to bottom: a large Home title (every tab root has one, as in iOS, so content never starts right under the status bar), the senior's status card, Needs you, and Later today (the next three events, leaving out daily reminders, each with a one-line detail, each opening its details, with Calendar ›). There's no activity section on Home; the log lives in the Grace tab (C15). Home has no page header; the status card is its header. Once nothing is left today, Later today says "Nothing else today." and a Tomorrow section shows the next day's one-off events (daily reminders left out), or "Nothing planned" if there are none. Event times show the start with the end beneath it. |
 | C3 | The status card shows her name, photo with an online dot, and one status line: when she last talked to Grace ("Talked to Grace 20 min ago"); the green dot on her photo already says the tablet is on, and the line switches to "Tablet offline since 3:40 PM" when it isn't. The card is the one lilac-soft surface on Home, so it reads as the hero above the other cards. Who is with her right now lives only here: when another helper is on a call with her, the line says so ("On a call with Tom · helping with property tax", with a live dot) and opens that task. Tapping her name or photo opens Margaret's page (C15). The card has no day summary; anything that needs a person is in Needs you. |
 | C4 | The card offers two ways to reach her: Call and View screen, each with its icon. Call is a voice call; video is a control inside the call, not a separate button. View screen is for general help on her tablet that isn't tied to a task ("how do I do this?"); it rings her tablet and opens on her screen. The same label is used on task pages, and in a call the control is Screen. Video and her screen never run together: turning on her screen turns video off (Screen Share Requirements V1). If her tablet is offline, View screen is grayed out and Call rings her cell. Design: one compact row of two equal buttons, icon beside the label. |
@@ -1576,11 +1627,11 @@ The working prototype is Helper Phone Layouts.
 | ID | Requirement |
 | :---- | :---- |
 | C15 | Activity is the log of what happened with the senior, newest first and grouped by day. It lives in the Grace tab: it's mostly what Grace did, and asking Grace about the past ("What did Mom do yesterday?") answers in chat and links to the log. It's not on Home, the Calendar (that's what's planned) or Margaret's page (that's reference: her info and documents, opened from her name on the status card and from Settings). The entry point is a clock icon at the top right of the Grace tab header, styled like the calendar's header icons; it opens Activity as a drilled-in page, and back returns to the chat. A Chat \| Activity switch was considered and dropped: it would sit above the chat all the time for something checked occasionally. Every row opens something: a task opens its page, a reminder or delivery opens its calendar event, and an entry with no page of its own (an email sent, a scam email Grace caught, a screen view, a password or access change, a canceled subscription) opens an entry page. The entry page uses the event page's pattern: a short title ("Scam email", "Access change"), a status pill only when the entry has a state that can change ("In Spam"), one list of icon rows (When: "Today, Oct 23" / "7:55 AM · 2 minutes"; Who: "Grace, for Mom" / "Mom asked her to send it"; then the facts: who it went to, what Grace did, the amount and what it saves), a link row to the related thing when there is one ("Rosa's access", "Her passwords"), and an action only when there's one to take ("Move back to her inbox"). Back from a linked page returns to the entry, then to Activity. Messages show who they went to, never what they said. What goes in: the log answers "What happened with Mom while I wasn't looking, and can I trust it?" Its jobs are reassurance, accountability for what Grace did on her behalf, coordination between helpers, and lookup ("When did we pay the water bill?"). It's not for alerts (Needs you), planning (Calendar) or watching Mom. An entry goes in when it changed something outside the app, when someone in the circle acted, or when it closes the loop on something a helper was told about. Categories: money ("Paid the water bill" / "\$38.10 to NJ American Water"), scam prevention ("Caught a scam email" / "Claimed to be Medicare and asked for her ID number"; Grace runs on a tablet, so she can catch scam emails in the inbox she reads but can't screen or block phone calls), accounts and forms ("Changed her Netflix password"), messages sent for her, recorded by recipient, never content ("Sent an email to Priya for Mom"), tasks started, paused, picked up, done or dismissed, calendar changes and who made them, one-off appointment reminders with her answer ("She said she's getting ready"), and access and screen share ("You viewed her screen" / "6 minutes", "You gave Rosa access" / "Calendar only"). Left out: what Mom talks about with Grace, routine weekly or daily reminders that went fine, Grace's working steps (they're in the task's timeline), and anything Grace can't know. Grace has no knowledge of transportation or whether Mom attended, so the log never says who drove her or that she saw a doctor; it records what Grace did and what Mom told her. There's no filter or search in the pilot: at about 4 to 6 entries a day a week is two or three scrolls, day headers do the navigating, and asking Grace covers lookup ("When did we pay the water bill?", "What did Tom do this week?"). Important entries stand out instead: money rows carry a small \$ and security rows (scam emails Grace caught, password and account changes, access changes, screen views) a small shield, in ink-muted under the time (not lilac, which means tappable); one shield for all security, since a filled vs outline distinction would have to be learned and the title already says what happened; other rows carry nothing, so the few marked ones catch the eye. Open items are amber (see the copy rules). If there's nothing at all it reads "Nothing here yet". Pilot signals for what to add next: helpers asking Grace money or security questions → All · Money · Security segments; asking by name → search; scrolling past 7 days or asking about older items → longer retention. The page shows the last few days, then Show earlier loads the rest of the week and ends with "That's the last 7 days. Ask Grace about anything older." |
-| C16 | Calendar does what native calendar apps do: Day, Week and Month as a segmented control under the month title, a week strip with a dot under days that have a one-off event (repeating events don't add dots, or almost every day would have one; Month follows the same rule). Daily reminders collapse into one row per day ("Daily" / "3 reminders" / "8 AM, 1 PM, 6 PM") that expands in place, and Week lists them once at the top ("Every day: morning pills 8 AM, …") instead of under every day), Today to jump back, search by name, place, who added it or type, rows that show start time over end time and only name who an event is for when it isn't Mom, and a \+ in the header for a new event. New and Edit open the same full page, covering the tab bar like any iOS form, with the iOS Calendar event form's structure in Grace's own style (white page, the app's list containers, ink text, lilac-tinted date and time pills): Cancel on the left, New event or Edit event, then Add or Done on the right; grouped sections (Title, Location and Getting there; All-day, Starts and Ends with date and time pills, no end for a Reminder; Repeat; Type and For; Remind; Notes). The reminder row is named for who gets reminded ("Remind Mom", "Remind Tom"): for Mom it sets when Grace reminds her on her tablet (and she keeps at it until Mom answers); for a helper it's a phone notification. New events default to 1 hour before. There are no invitees: events belong to the senior's circle, not to a meeting. There's one calendar per senior: everyone with calendar access in People & access sees every event, and calendar sync in Settings puts it on their own phone. For is who it's for (Mom, You, Tom…), and they're the one reminded; whoever Getting there names as driving ("Tom drives") is reminded too. There's no per-event sharing (see Open questions). Getting there shows only once a location is set (Tom drives, You drive, Taxi, Walks, Bus…); "Not arranged yet" shows in amber so a helper can pick it up. Each of these rows shows its value with a chevron and opens a check-mark list. In Edit, the app's destructive Delete event button sits at the bottom and opens the delete confirmation. Add / Done stays dimmed until there's a title, and an end time before the start is struck through in red and blocks saving, as in iOS. A footnote says where it will appear and who Grace will tell in one line ("On Mom's calendar and her tablet. Grace will tell Mom."). |
+| C16 | Calendar does what native calendar apps do: Day, Week and Month as a segmented control under the month title, a week strip with a dot under days that have a one-off event (repeating events don't add dots, or almost every day would have one; Month follows the same rule). Daily reminders collapse into one row per day ("Daily" / "3 reminders" / "8 AM, 1 PM, 6 PM") that expands in place, and Week lists them once at the top ("Every day: morning pills 8 AM, …") instead of under every day), Today to jump back, search by name, place, who added it or type, rows that show start time over end time and only name who an event is for when it isn't Mom, and a \+ in the header for a new event. New and Edit open the same full page, covering the tab bar like any iOS form, with the iOS Calendar event form's structure in Grace's own style (white page, the app's list containers, ink text, lilac-tinted date and time pills): Cancel on the left, New event or Edit event, then Add or Done on the right; grouped sections (Title, Location and Getting there; All-day, Starts and Ends with date and time pills, no end for a Reminder; Repeat; Type and For; Remind; Notes). The reminder row is named for who gets reminded ("Remind Mom", "Remind Tom"): for Mom it sets when Grace reminds her on her tablet (and she keeps at it until Mom answers); for a helper it's a phone notification. New events default to 1 hour before. There are no invitees: events belong to the senior's circle, not to a meeting. There's one calendar per senior: everyone with calendar access in People & access sees every event, and connecting their own calendar is not offered yet (C18). For is who it's for (Mom, You, Tom…), and they're the one reminded; whoever Getting there names as driving ("Tom drives") is reminded too. There's no per-event sharing (see Open questions). Getting there shows only once a location is set (Tom drives, You drive, Taxi, Walks, Bus…); "Not arranged yet" shows in amber so a helper can pick it up. Each of these rows shows its value with a chevron and opens a check-mark list. In Edit, the app's destructive Delete event button sits at the bottom and opens the delete confirmation. Add / Done stays dimmed until there's a title, and an end time before the start is struck through in red and blocks saving, as in iOS. A footnote says where it will appear and who Grace will tell in one line ("On Mom's calendar and her tablet. Grace will tell Mom."). |
 | C17 | Event types are Appointment, Reminder and Other. There are no type chips on rows: the time column already shows a reminder (one time) from an appointment (a range), and the detail line says what matters. Type stays in the form because it changes behavior (a Reminder has no end time) and appears as plain text in the When line. On Home, each event's detail line shows the one thing that matters most, in this order: a problem in amber ("Getting there not arranged"), who it's for if not Mom ("For Tom · CVS Pharmacy"), where and how ("Riverside Clinic · Tom drives"), the note ("Bringing lunch"). No recurrence on Home. An event's page uses the task page's pattern (C11): one list of icon rows, each a headline and one detail line. When ("Today, October 23" / "10–10:45 AM · Appointment", the type as plain text; Other shows no type), Where (place / how she's getting there, only if set), Who ("For Mom" / "Grace will remind Tom too"; who added it is in History); Where shows "Getting there not arranged yet" in amber when a place has no transport, the note as its own row ("Note" / the text), and History, collapsed to one row ("2 changes · last by Margaret, Mon") that expands in place. Edit is a pencil icon at the top right of the nav bar. Delete is a destructive button under the list (C23), kept away from the header. Delete opens a sheet titled Delete event that confirms what's being deleted and who Grace will tell ("Delete Dr. Patel, knee? Grace will tell Mom and Tom.", Tom because he's driving), offers one optional text field ("Add a note for Mom", e.g. "Tom has a cold, he'll come Saturday"), and has one red Delete button. Grace passes the note on to Mom; it shows on the deleted event as a Note for Mom row and in its history. No reason categories: they forced a label, and "Moved" is an edit, not a delete. A deleted event gets a Deleted status line, stays on the calendar struck through, and can be restored with Undo. Grace tells the senior and whoever is driving. |
-| C18 | Calendar sync connects the helper's own calendar (Google, Apple iCloud, Outlook or a calendar link) so the senior's events show alongside theirs. It's reached from Settings. |
-| C19 | The Grace tab is a chat with Grace about the senior. There's no opening summary: what needs the helper already reaches them through notifications and Needs you on Home, so the chat doesn't repeat it. The chat starts with a generic greeting as an ordinary Grace message ("Hi Anna. What can I help with?"; the \+ already says you can add things, so the greeting doesn't), with no logo or special card; the tab title is plain text like every other tab. The helper can type or tap a suggestion from one horizontally scrolling row above the input ("What's on today?", "What's on tomorrow?", "When did we pay the water bill?", "What did Tom do this week?", "Add dentist Tue 11 AM"; the lookup ones stand in for Activity search, which the pilot doesn't have); answers link to the task or event they mention, and Grace can add events. The chat box is a rounded field with the question on top and controls below: \+ on the left, the mic on the right, and a send button that replaces the mic only once there's text. The mic is dictation, iOS style: it shows "Listening…" with a waveform and a stop button, then fills the field for the helper to check and send; a two-way voice mode is later. \+ opens Add to chat (Take photo, Choose photo, Choose file; "Grace reads it and files it for Mom."). Grace reads what's added and puts it where it belongs, then says what she did with a link: an appointment card becomes a calendar event ("I added it to Mom's calendar and I'll tell her. Getting there isn't arranged yet." / Open event), an insurance card or a letter goes to her documents (Open her documents), and a bill becomes a task. No model pickers or AI settings. Tapping the field brings up the iOS keyboard: the tab bar and suggestions step aside, the chat box sits on the keyboard, the keyboard stays up after sending (like Messages), and tapping the conversation puts it away. Grace reports facts (what's planned, what happened, what's paused), never how Mom seems or feels: emotional check-ins are a later phase (see Later: emotional check-ins). |
-| C20 | Settings holds: a row for the senior that opens her page (C15); People & access, where each person's permissions are switches (Screen share, Calendar, Passwords, Needs you alerts), visible to the senior on her tablet and changeable by her. A helper sees and changes other people's access only with Manage access, which only the senior can give, on her tablet. With it, the page is People & access: each person's switches, Invite someone and Remove; their Manage access shows as On or Off, read-only. Without it, the page is just People: names, roles and a call button, plus your own access read-only ("What you can do", "Only Mom can change your access, on her tablet."); other people's pages say "Mom decides who can do what. Ask her to change someone's access." Passwords shows in Settings only for a helper who has Passwords access; Passwords, which need an identity check before the list shows, reveal one at a time, and log every view and change; Calendar sync (C18); and Notifications (Needs you, When Mom asks for you, Calendar changes, Evening summary). |
+| C18 | Not offered yet. Calendar sync will connect the helper's own calendar (Google, Apple iCloud, Outlook or a calendar link) so the senior's events show alongside theirs. Until a provider connection and import exist, no screen offers it or says a calendar is connected. Where an earlier version stored a provider, the Calendar tab says once that it was never connected and nothing was copied. |
+| C19 | The Grace tab is a chat with Grace about the senior. There's no opening summary: what needs the helper already reaches them through notifications and Needs you on Home, so the chat doesn't repeat it. The chat starts with a generic greeting as an ordinary Grace message ("Hi Susan. What can I help with?"; the \+ already says you can add things, so the greeting doesn't), with no logo or special card; the tab title is plain text like every other tab. The helper can type or tap a suggestion from one horizontally scrolling row above the input ("What's on today?", "What's on tomorrow?", "When did we pay the water bill?", "What did Tom do this week?", "Add dentist Tue 11 AM"; the lookup ones stand in for Activity search, which the pilot doesn't have); answers link to the task or event they mention, and Grace can add events. The chat box is a rounded field with the question on top and controls below: \+ on the left, the mic on the right, and a send button that replaces the mic only once there's text. The mic is dictation, iOS style: it shows "Listening…" with a waveform and a stop button, then fills the field for the helper to check and send; a two-way voice mode is later. \+ opens Add to chat (Take photo, Choose photo, Choose file; "Grace reads it and files it for Mom."). Grace reads what's added and puts it where it belongs, then says what she did with a link: an appointment card becomes a calendar event ("I added it to Mom's calendar and I'll tell her. Getting there isn't arranged yet." / Open event), an insurance card or a letter goes to her documents (Open her documents), and a bill becomes a task. No model pickers or AI settings. Tapping the field brings up the iOS keyboard: the tab bar and suggestions step aside, the chat box sits on the keyboard, the keyboard stays up after sending (like Messages), and tapping the conversation puts it away. Grace reports facts (what's planned, what happened, what's paused), never how Mom seems or feels: emotional check-ins are a later phase (see Later: emotional check-ins). |
+| C20 | Settings holds: a row for the senior that opens her page (C15); People & access, where each person's permissions are switches (Screen share, Calendar, Passwords, Needs you alerts), visible to the senior on her tablet and changeable by her. A helper sees and changes other people's access only with Manage access, which only the senior can give, on her tablet. With it, the page is People & access: each person's switches, Invite someone and Remove; their Manage access shows as On or Off, read-only. Without it, the page is just People: names, roles and a call button, plus your own access read-only ("What you can do", "Only Mom can change your access, on her tablet."); other people's pages say "Mom decides who can do what. Ask her to change someone's access." Passwords shows in Settings only for a helper who has Passwords access; Passwords, which need an identity check before the list shows, reveal one at a time, and log every view and change; and Notifications (Needs you, When Mom asks for you, Calendar changes, Evening summary). |
 | C27 | Repeating events work like iOS. Deleting one asks Delete this event only or Delete all future events (both destructive); the first removes that day and leaves a struck-through copy with Undo, the second ends the series the day before. Saving an edit to one asks Save for this event only or Save for future events; the first changes only that day. History records which. |
 | C28 | Pill reminders are plain daily calendar reminders in the pilot: Grace reminds Mom on her tablet, and the calendar and Home show no taken or missed result. Tracking whether a dose was taken is a later phase (see Later: medication follow-through). |
 | C29 | Margaret's page is editable and her documents open. A pencil at the top right opens Edit info (Address, Phone, doctor, Pharmacy, Allergies as labeled fields; Cancel / Done); Grace tells Mom when it changes. Each document opens a viewer with a preview, its details (Type, Added by, Size), a share button at the top right, and Delete at the bottom; a document Grace couldn't read leads with an amber status line and Open the task. Add document opens a sheet: Take photo, Choose from Photos, Choose a file. |
@@ -1595,13 +1646,13 @@ The working prototype is Helper Phone Layouts.
 | ID | Requirement |
 | :---- | :---- |
 | C21 | Every tappable record uses one grouped-list row: an icon or time on the left, a title, a detail line, an optional status line, and a chevron. That includes the calendar's event lists, which sit in the same rounded groups as Later today. Groups are filled cards (a light lilac-gray on the white page) with no outline, and faint dividers between rows. Logs are the exception: Activity is a record, not something to act on, so its rows sit directly on the white page with hairline dividers and the time column in place of icons, no filled card, like a transaction list. State shows as tone (amber, green), not as a different component. Row icons are line icons that say what the row is (pill, bell, calendar, document, key, \$), in a white tile on the card (so it stays visible on surface-tint), or a state tile when the row has a state; never letters or emoji. The chevron is one small icon everywhere, never a text character, and text links carry no chevron. |
-| C22 | Two header styles, as in iOS: tab roots (Calendar, Grace, Settings) get a 52pt bar with a 28 bold title on the left; drilled-in pages get the standard 44pt nav bar, a back chevron on the left and a 17 semibold title centered. Home has neither. Header icons share one style: 24pt line icons, same stroke, ink color, in a 44pt tap target, so the back chevron, pencil, search, \+ and clock match. A nav bar holds at most one icon action at the top right (Edit, as a pencil). Creating something is a \+ in the header, never a floating button. Search replaces the header with a full-width field and Cancel on the right. Every sheet has the same header: Cancel on the left, a centered 17 semibold title, and the actions in the body (a destructive one last, in red). Everything else, and anything destructive, goes under the content. Tab roots hold only their own controls (the calendar's view switcher, Today, search and \+; calendar sync lives in Settings). One white page background and a 16pt side margin on every screen, sheets included. |
+| C22 | Two header styles, as in iOS: tab roots (Calendar, Grace, Settings) get a 52pt bar with a 28 bold title on the left; drilled-in pages get the standard 44pt nav bar, a back chevron on the left and a 17 semibold title centered. Home has neither. Header icons share one style: 24pt line icons, same stroke, ink color, in a 44pt tap target, so the back chevron, pencil, search, \+ and clock match. A nav bar holds at most one icon action at the top right (Edit, as a pencil). Creating something is a \+ in the header, never a floating button. Search replaces the header with a full-width field and Cancel on the right. Every sheet has the same header: Cancel on the left, a centered 17 semibold title, and the actions in the body (a destructive one last, in red). Everything else, and anything destructive, goes under the content. Tab roots hold only their own controls (the calendar's view switcher, Today, search and \+; no screen offers calendar sync yet (C18)). One white page background and a 16pt side margin on every screen, sheets included. |
 | C23 | Sizes follow iOS (iPhone 16: 393 × 852pt, 54pt status bar, 83pt tab bar with the home indicator): tab titles 28 bold, drilled-in and sheet titles 17 semibold, section headings 20 semibold, row titles 17 medium, detail lines 15, status and helper lines 13, tab labels 10\. Every tap target is at least 44pt, chips and the send button included. One button size: 50pt tall, 17 semibold, full width (compact call buttons 44pt). Primary is filled lilac-strong with white text, secondary is outlined in lilac, destructive (Delete, Remove, Disconnect) is red text on a soft red fill; size never signals importance. Two-choice decisions stack full-width, primary first. A full-width button is only for a decision or the page's main action. Adding to a list is the list's last row, in lilac-strong with a \+ ("Invite someone", "Add password", "Add document"), like iOS Settings. Loading more and other light actions are centered lilac-strong text buttons with no box ("Show earlier", "Restore event"). Undo lives in the confirmation toast for 5 seconds ("Off your list. It's still with Mom. · Undo", "Deleted. Grace will tell Mom. · Undo"), not as a button on the page. In nav bars, the confirm action (Add, Done, Send) is semibold and Cancel is regular. Two corner radii: 16 for containers (lists, cards, form groups, empty states) and 12 for buttons; chips are pills and sheets keep their own 24 top corners. Date and time fields read like iOS ("Oct 23, 2024", "2 PM"). Numbers use tabular figures so times and amounts line up. Secondary text is a cool gray with a slight lilac bias, not brown. Motion and materials follow iOS: pages push in from the right and pop back, sheets rise with a slight spring, large tab titles shrink into the bar on scroll, the header gets a hairline once content scrolls under it, and the tab bar is frosted with content scrolling beneath. All motion is off with Reduce Motion. |
 | C24 | One accent: text links and text buttons (Cancel, Done, Add, Show, Calendar) use lilac ink, never iOS blue. Status colors come from Lilac and are only for state: attention (attention-soft, attention, attention-ink) for something waiting on a person, success (success-soft, success-ink) for done or going well. Urgency is text color only, on tags: danger-ink for overdue, attention-ink for due today; red is never a fill for a task (fills stay for destructive buttons). There are no category chips; nothing is colored by type. Badge text on attention is dark, never white. Switches keep iOS system green on purpose, because that's what people expect an on switch to look like. |
 | C25 | Times are 12-hour ("9:12 AM", "2–4 PM"). Back returns to the exact scroll position; a newly opened page starts at the top. Naming: the senior's name in titles ("Margaret", "Margaret Hale"), "Mom" in sentences and labels ("For Mom", "last by Mom", "Mom saw Dr. Patel"). |
 | C34 | Component treatments. Status lines are a small soft pill with a dot (attention-soft for paused, success-soft for done, gray for neutral), so state looks the same everywhere. Chips have one style: white, a faint lilac outline, ink text; a selected chip is lilac-soft with a lilac-strong outline, and an action chip in Grace's chat uses lilac-strong text. Anything sitting on a surface-tint card is white (icon tiles, date and time pills, the avatar on Margaret's card) so it stays visible, and switches that are off use a darker track. The active tab is lilac-strong. Toasts sit at the bottom, just above the tab bar, never over the header. Inputs: labeled fields where the field could be mistaken (contact details, passwords), placeholder-only fields for titles and notes. The gradient (lilac to powder to chartreuse) means Grace and nothing else: her mark (a G tile) where Grace is introduced outside her own tab, and a gradient shimmer while she's working ("Reading the photo…"), plus the waveform while dictating. People are flat: Margaret's card and the Call ended avatar are plain lilac-soft. Activity rows and ordinary replies never take the gradient. Confirmation copy says "Grace will tell Mom" only where it's true and useful (calendar changes, info edits, Mark done); otherwise it's short ("Password saved", "Invite sent"). The event form footnote is one line ("On Mom's calendar and her tablet. Grace will tell Mom."). |
 | C35 | Copy is direct, clear and short, and written to scale. A blocked task is "Paused" in what the user reads ("Paused · 3 hours ago", "Paused Mon"), never "Stuck". Counts, not lists ("3 things need you", never a list of them). One name per concept, using the app's own words: Needs you, Activity, Remind, Evening summary; descriptions stay general ("When something needs you") so new task types fit without new copy. Task names are verb first with no article ("Pay property tax", "Renew bus pass"). No explaining how things work, and no line that repeats something already on screen. Activity names whoever did something unless it was Grace ("Mom emailed Priya a photo", "Priya added her visit"). Grace speaks for the app; never "we". Dates are US style, month first ("Oct 23, 2024"). Every log has dates: Activity day headers read "Today · Wed, Oct 23", "Yesterday · Tue, Oct 22", then "Mon, Oct 21"; a task's What happened says when it started ("since 9:05 AM today", "since Mon, Oct 21, 2:20 PM"); timelines (What happened, History) run oldest first, grouped by day: a day label ("Mon, Oct 21", "Yesterday · Tue, Oct 22", "Today") on the timeline line, then each step as its text with the time below. Over five steps, a timeline shows the latest four and "Show 3 earlier steps" at the top. Day labels use the weekday within the last week and just the date before that ("Oct 1"), times as in C25, no abbreviations like "hrs". |
-| C36 | Each kind of message has one treatment. State is a pill (state · when: "Paused · 3 hours ago", "Paid · confirmation \#88213"); inside list rows it's colored words or a tag. Navigation is a row with a chevron, including links inside Grace's chat ("See them ›") and from a document to its task; a primary button is only ever the page's main action. An empty section is one gray line ("Nothing else today.", "Nothing planned."); a card is for a whole empty page, and the green card only for the good state, Nothing needs you. A task's second line says what it needs ("Needs a code from her bank", "Needs a call from you"), the same words on Home and on its page. Tags on the right always mean when, colored by urgency ("2 days late" red, "Due 6 PM" amber, "Due Fri" and "Paused Mon" gray). In label-and-text rows the label leads ("Note" / "Bringing lunch"). Activity rows have one shape so the log scans: the time in a fixed left column in ink-subtle (\#736D85, 4.9:1) with tabular figures, as on the calendar (the day is already in the section header, so the time never takes a line of its own), then the title in the standard row weight (17 medium), then a detail line only for the outcome: how it ended, who helped, or an amount ("She said she's getting ready", "Waiting on a code from her bank", "\$38.10 to NJ American Water"). How it happened or where it came from ("with Grace's help", "from Mom's email") goes on the page the row opens, not in the log. Rows are one line, or two with an outcome. Three text tones, one job each: ink for the title, ink-muted for the outcome, ink-subtle for the time; nothing lighter is used for text. Day headers are the anchor: 15 semibold ink, sticky while their day scrolls. Color means state, and state is a pill with a dot so it never relies on color alone. An entry that's still unresolved (the property tax waiting on a bank code) shows its outcome as an amber pill, matching Needs you, and goes back to plain ink-muted once resolved. The entry that resolves it ("Paid the property tax" / "Tom helped · \$1,284.50 to Essex County") shows its outcome as a green pill: amber opens the loop, green closes it. Everything else stays gray; no category colors and no tinted rows. An amount in an outcome goes ink ("\$38.10 to NJ American Water") so it stands out without bold. A question is a heading with its answers as buttons, never a status row. |
+| C36 | Each kind of message has one treatment. State is a pill (state · when: "Paused · 3 hours ago", "Paid · confirmation \#88213"); inside list rows it's colored words or a tag. Navigation is a row with a chevron, including links inside Grace's chat ("See them ›") and from a document to its task; a primary button is only ever the page's main action. An empty section is one gray line ("Nothing else today.", "Nothing planned."), said only after the day was read: until then the line says it is checking, couldn’t check, or that this helper can’t see the calendar; a card is for a whole empty page, and the green card only for the good state, Nothing needs you. A task's second line says what it needs ("Needs a code from her bank", "Needs a call from you"), the same words on Home and on its page. Tags on the right always mean when, colored by urgency ("2 days late" red, "Due 6 PM" amber, "Due Fri" and "Paused Mon" gray). In label-and-text rows the label leads ("Note" / "Bringing lunch"). Activity rows have one shape so the log scans: the time in a fixed left column in ink-subtle (\#736D85, 4.9:1) with tabular figures, as on the calendar (the day is already in the section header, so the time never takes a line of its own), then the title in the standard row weight (17 medium), then a detail line only for the outcome: how it ended, who helped, or an amount ("She said she's getting ready", "Waiting on a code from her bank", "\$38.10 to NJ American Water"). How it happened or where it came from ("with Grace's help", "from Mom's email") goes on the page the row opens, not in the log. Rows are one line, or two with an outcome. Three text tones, one job each: ink for the title, ink-muted for the outcome, ink-subtle for the time; nothing lighter is used for text. Day headers are the anchor: 15 semibold ink, sticky while their day scrolls. Color means state, and state is a pill with a dot so it never relies on color alone. An entry that's still unresolved (the property tax waiting on a bank code) shows its outcome as an amber pill, matching Needs you, and goes back to plain ink-muted once resolved. The entry that resolves it ("Paid the property tax" / "Tom helped · \$1,284.50 to Essex County") shows its outcome as a green pill: amber opens the loop, green closes it. Everything else stays gray; no category colors and no tinted rows. An amount in an outcome goes ink ("\$38.10 to NJ American Water") so it stands out without bold. A question is a heading with its answers as buttons, never a status row. |
 
 ## **Open questions**
 
@@ -1627,7 +1678,7 @@ What was designed, to pick up later (shown in prototype versions before 138):
 
 Open questions for that phase:
 
-* **Who gets the missed-pills alert?** C10 sends a help notification only to the person the senior approved. For missed pills she didn't ask anyone. Options: everyone with Needs you alerts on, with "Anna is calling" shown to the others; or one person at a time, in an order she sets. Without a rule, two helpers can call at once.  
+* **Who gets the missed-pills alert?** C10 sends a help notification only to the person the senior approved. For missed pills she didn't ask anyone. Options: everyone with Needs you alerts on, with "Susan is calling" shown to the others; or one person at a time, in an order she sets. Without a rule, two helpers can call at once.  
 * **When does a missed dose become Needs you?** Proposal: Grace reminds at the dose time and again 30 minutes later; if there's no answer 60 minutes after the dose, it moves to Needs you. Open: whether the senior can snooze a dose, and whether the timing varies by medication.  
 * **How does the senior confirm?** Tapping Done on the reminder, telling Grace, or both, and what counts when she doesn't answer.
 
@@ -1661,9 +1712,9 @@ Find owners, open decisions, engineering findings and historical references.
 
 # **Current scope**
 
-One live Chase bill-payment journey on the custom Android fork, including private sign-in, voice-driven preparation, on-screen guidance, submission by the user's own tap on the website's payment button, and verified payment status.
+Grace spans the tablet experience (7/8-stop Home track, 8 default web shortcuts, on-screen browser guidance including the flagship Chase bill-payment journey, local PII redaction, and default-OFF video calling / SFU remote control with `<150ms` kill switch), the iOS & Android Caregiver Companion App (3 tabs, pairing, Care Plan labels `On her own` / `With her OK` / `Without waiting`, Send 4 media kinds), and the Zone-1 HIPAA Enclave with Zero-Knowledge Shamir Vault (`spec/`).
 
-Payment submission replaces the earlier review-only endpoint. Shaw must revise the feasibility and delivery estimate; the one-week target is not a confirmed commitment.
+Within the tablet browser, the live Chase bill-payment journey remains the flagship end-to-end assisted-browsing demonstration: private sign-in, voice-driven preparation, on-screen guidance, submission by the user's own tap on the website's payment button, and verified payment status. Payment submission replaces the earlier review-only endpoint.
 
 # **Ownership**
 
@@ -2337,9 +2388,9 @@ Canonical sync rule: The Grace MVP PRD and its subtabs in this Google Doc form o
 
 | Existing document | Relevant direction | Treatment in this MVP |
 | :---- | :---- | :---- |
-| Eliza Product Vision including the On screen helper PRD | AOSP fork, custom launcher and Chromium; conversation and browser assistance; one task; speech, interruption and recovery. Its previous MVP includes onboarding, Google connection and a connected bill payment example. | Retain the core helper and device architecture. Replace the old MVP entry requirements with the smaller scope below. |
-| Eliza Product Strategy Dev including Product requirements | Broad capability requirements for understanding intent and screens, guidance, authorized action, verification and recovery. Earlier proposed journeys include email attachments and online forms. | Use as a capability reference. Connector retrieval, broad app support and attachment workflows are not automatic MVP requirements. |
-| Eliza Relationship Agent PRD | Relationship intentions, reminders and follow through in a mobile product. | Separate product direction; exclude its feeds, contacts, reminders and relationship workflows. |
+| Grace Product Vision including the On screen helper PRD | AOSP fork, custom launcher and Chromium; conversation and browser assistance; one task; speech, interruption and recovery. Its previous MVP includes onboarding, Google connection and a connected bill payment example. | Retain the core helper and device architecture. Replace the old MVP entry requirements with the smaller scope below. |
+| Grace Product Strategy Dev including Product requirements | Broad capability requirements for understanding intent and screens, guidance, authorized action, verification and recovery. Earlier proposed journeys include email attachments and online forms. | Use as a capability reference. Connector retrieval, broad app support and attachment workflows are not automatic MVP requirements. |
+| Grace Relationship Agent PRD | Relationship intentions, reminders and follow through in a mobile product. | Separate product direction; exclude its feeds, contacts, reminders and relationship workflows. |
 | Alpha Compute and elizaOS Pilot Definition of Done | Earlier device, voice, hosting and engineering delivery requirements, with unresolved hardware and backend notes. | Engineering dependency reference. Reconcile the selected hardware and delivery commitments separately; this PRD does not amend those commitments. |
 
 Original source documents remain unchanged. Current user-approved scope and this PRD govern wherever older source requirements differ. The walkthroughs specify expected behavior; they are not test results or proof of technical feasibility or senior usability.
