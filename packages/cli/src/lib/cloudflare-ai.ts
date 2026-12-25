@@ -123,8 +123,8 @@ export function defaultWranglerConfigPaths(explicitPath?: string): readonly stri
 function readAccountIdFromWranglerFiles(rootDir?: string): string {
   if (!rootDir) return "";
   const files = [
-    path.join(rootDir, "packages/cloud-worker/wrangler.jsonc"),
-    path.join(rootDir, "packages/cloud-worker/wrangler.toml"),
+    path.join(rootDir, "apps/cloud/wrangler.jsonc"),
+    path.join(rootDir, "apps/cloud/wrangler.toml"),
     path.join(rootDir, "wrangler.jsonc"),
     path.join(rootDir, "wrangler.toml"),
   ];

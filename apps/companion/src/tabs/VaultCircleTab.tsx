@@ -389,12 +389,18 @@ export function VaultCircleTab() {
           <AboutHerSection seniorLabel={seniorLabel} canEdit={editor !== undefined} run={run} busy={busy} />
           <CircleSection seniorLabel={seniorLabel} />
 
-          <section aria-label="Her things" className="flex flex-col gap-4 rounded-card border border-border bg-card p-5 shadow-float">
+          <section
+            aria-label="Her things"
+            data-story='spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"'
+            className="flex flex-col gap-4 rounded-card border border-border bg-card p-5 shadow-float"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="m-0 text-body font-bold text-foreground">Her things</h2>
               <Button
                 variant="outline"
                 size="sm"
+                data-story='spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"'
+                data-quint="sendWords"
                 className="min-h-11 rounded-full"
                 onClick={() => setSendOpen(true)}
               >
@@ -469,7 +475,11 @@ export function VaultCircleTab() {
           <ServicesSettingsSection seniorLabel={seniorLabel} />
           <NotificationsSection />
 
-          <section aria-label="This phone" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
+          <section
+            aria-label="This phone"
+            data-story={'spec/companion/index.md, "Story: Join Margaret\'s circle"'}
+            className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float"
+          >
             <h2 className="m-0 text-body font-bold text-foreground">This phone</h2>
             {identity.auth.tag === "IdentitySignedIn" ? (
               <div className="flex flex-wrap items-center justify-between gap-2">

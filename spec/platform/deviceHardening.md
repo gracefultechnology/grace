@@ -351,3 +351,23 @@ pure val eval_witness_canRecordActivity = (
   ("recordActivity", DeviceOwnerAgent)
 )
 ```
+
+### Device attestation, auto-lock and remote-wipe bridge calls use only GraceDevice and GraceAttestation
+
+The app asks Android for a hardware attestation, reports its result and
+reports that the tablet is in use only through these two plugins. The calls
+that lock a stolen tablet and wipe it are defined here for the same reason,
+so that no other path can do either. The household service can record the
+primary administrator's request to wipe a tablet, but nothing carries that
+request to the tablet yet: no part of the app calls the lock or the wipe.
+
+```quint
+import nativeBridge as NB from "../kinds/nativeBridge"
+
+pure val graceDeviceAttestationReportCall: NB::NativeCall = { plugin: "GraceDevice", method: "getAttestationReport", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Keychain), machine: reflected }
+pure val graceDeviceReportAttestationCall: NB::NativeCall = { plugin: "GraceDevice", method: "reportAttestationResult", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Keychain), machine: reflected }
+pure val graceDeviceRecordActivityCall: NB::NativeCall = { plugin: "GraceDevice", method: "recordUserActivity", does: "recordActivity", as: senderName(DeviceOwnerAgent), platforms: Set(NB::Android), permissions: Set(NB::None), machine: reflected }
+pure val graceDeviceApplyRemoteLockCall: NB::NativeCall = { plugin: "GraceDevice", method: "applyRemoteLock", does: "remoteLockStolenDevice", as: senderName(PrimaryAdmin), platforms: Set(NB::Android), permissions: Set(NB::None), machine: reflected }
+pure val graceDevicePerformRemoteWipeCall: NB::NativeCall = { plugin: "GraceDevice", method: "performRemoteWipe", does: "destroyHardwareKeystore", as: senderName(PrimaryAdmin), platforms: Set(NB::Android), permissions: Set(NB::Keychain), machine: reflected }
+pure val graceAttestationBuildReportCall: NB::NativeCall = { plugin: "GraceAttestation", method: "buildReport", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Keychain), machine: reflected }
+```

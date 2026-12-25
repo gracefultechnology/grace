@@ -22,6 +22,7 @@ const HealthResponse = Schema.Struct({
   actorRole: Schema.optionalKey(Schema.String),
   features: Schema.optionalKey(Schema.Struct({
     videoCallingEnabled: Schema.optionalKey(Schema.Boolean),
+    remoteControlEnabled: Schema.optionalKey(Schema.Boolean),
   })),
 })
 

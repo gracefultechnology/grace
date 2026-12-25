@@ -131,7 +131,7 @@ function openChase() {
 
 function tileHtml(id) {
   const site = pageOf(id);
-  return `<button class="gx-tile" data-ax="gx-site:${esc(id)}" aria-label="${esc(`${site.name}, ${site.host}`)}"><span class="gx-fav" style="background:${site.color}">${esc(site.letter)}</span>${esc(site.name)}</button>`;
+  return `<button class="gx-tile" data-ax="gx-site:${esc(id)}" data-story='spec/app/browser.md, "Story: Enter a website and understand loading or failure"' data-quint="navigate" aria-label="${esc(`${site.name}, ${site.host}`)}"><span class="gx-fav" style="background:${site.color}">${esc(site.letter)}</span>${esc(site.name)}</button>`;
 }
 
 function paintRecent(pg) {
@@ -636,6 +636,8 @@ LAYER.dialog('website-ask', () => {
   const rows = X.files.docs.slice(0, 3).map((doc, index) => `<button class="a-row" data-ax="gx-web-pick:${index}" style="width:100%;margin-top:12px;border:0;text-align:left;font-family:inherit;cursor:pointer"><span class="a-b">${esc(doc.name)}</span></button>`).join('');
   return `<h2 class="a-h">Grace · Documents</h2><p class="a-s">This is the tablet’s own file picker.</p>${rows}<div class="a-btns"><button class="a-btn" data-ax="gx-web-cancel">Cancel</button></div>`;
 });
+
+LAYER.protect(() => clinic.asking === 'picker');
 
 LAYER.act('web-ask', (kind) => {
   clinic.asking = kind;

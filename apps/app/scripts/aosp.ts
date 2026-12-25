@@ -37,6 +37,9 @@ const GRACE_DEFAULT_PERMISSIONS = [
   "android.permission.ACCESS_COARSE_LOCATION",
   "android.permission.ACCESS_FINE_LOCATION",
 ];
+const REMOTE_AGENT_MODULE = "GraceRemoteAgent";
+const REMOTE_AGENT_PACKAGE = "technology.graceful.grace.remoteagent";
+const REMOTE_AGENT_PERMISSIONS_REL = "etc/permissions/privapp-permissions-grace-remote-agent.xml";
 const GRACE_PRIVILEGED_PERMISSIONS = ["android.permission.INSTALL_SELF_UPDATES"];
 
 const TargetName = Schema.Literals(["cuttlefish_x86_64", "cuttlefish_arm64", "pixel10a", "pixel10", "pixel_tablet"]);
@@ -223,6 +226,21 @@ function stageVerifiedBootTemplates(target: TargetConfig, pending: string): read
   return written;
 }
 
+function stageRemoteAgent(pending: string): void {
+  const agentSource = path.join(productDir, "priv-app", REMOTE_AGENT_MODULE);
+  if (!fs.existsSync(path.join(agentSource, "Android.bp")) || !fs.existsSync(path.join(agentSource, "AndroidManifest.xml"))) {
+    throw new Error(`Missing ${REMOTE_AGENT_MODULE} source under ${agentSource}`);
+  }
+  const permissionsSource = path.join(productDir, REMOTE_AGENT_PERMISSIONS_REL);
+  if (!fs.existsSync(permissionsSource)) {
+    throw new Error(`Missing privileged permissions allowlist at ${permissionsSource}`);
+  }
+  fs.cpSync(agentSource, path.join(pending, "priv-app", REMOTE_AGENT_MODULE), { recursive: true });
+  const permissionsDest = path.join(pending, REMOTE_AGENT_PERMISSIONS_REL);
+  fs.mkdirSync(path.dirname(permissionsDest), { recursive: true });
+  fs.copyFileSync(permissionsSource, permissionsDest);
+}
+
 function renderProductMakefile(target: TargetConfig, options: { readonly hasBrowser: boolean; readonly hasSystemUpdater: boolean }): string {
   const characteristics = target.characteristics === "tablet" ? "tablet,nosdcard" : "nosdcard";
   const lines = [
@@ -238,6 +256,8 @@ function renderProductMakefile(target: TargetConfig, options: { readonly hasBrow
     `PRODUCT_MODEL := ${target.model}`,
     `PRODUCT_CHARACTERISTICS := ${characteristics}`,
     `PRODUCT_PACKAGE_OVERLAYS += vendor/${identity.brand}/overlay`,
+    `PRODUCT_PACKAGES += ${REMOTE_AGENT_MODULE}`,
+    `PRODUCT_COPY_FILES += vendor/${identity.brand}/${REMOTE_AGENT_PERMISSIONS_REL}:$(TARGET_COPY_OUT_PRODUCT)/${REMOTE_AGENT_PERMISSIONS_REL}`,
     `PRODUCT_PRODUCT_PROPERTIES += persist.sys.timezone=America/New_York`,
     ...(target.isPixel ? [] : ["PRODUCT_VIRTUAL_AB_COMPRESSION_METHOD := lz4"]),
     ...(options.hasSystemUpdater ? [`$(call inherit-product, vendor/${identity.brand}/system-updater/product.mk)`] : []),
@@ -367,6 +387,7 @@ async function run(): Promise<void> {
     }
 
     fs.cpSync(path.join(productDir, "overlay"), path.join(pending, "overlay"), { recursive: true });
+    stageRemoteAgent(pending);
     fs.copyFileSync(path.join(productDir, target.descriptorFile), path.join(pending, "product-descriptor.json"));
 
     if (target.isPixel) {
@@ -455,6 +476,11 @@ async function run(): Promise<void> {
       locationMode: 3,
       imageCapabilityFeature: `${appId}.aosp_image`,
       imageProvisioningOverlay: !args.development,
+      remoteAgent: {
+        module: REMOTE_AGENT_MODULE,
+        packageName: REMOTE_AGENT_PACKAGE,
+        permissionsXml: REMOTE_AGENT_PERMISSIONS_REL,
+      },
       systemUpdater: target.isPixel,
       otaEnrolled,
       verifiedBootFiles,

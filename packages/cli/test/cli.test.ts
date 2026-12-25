@@ -81,11 +81,16 @@ import {
   type PrototypeSyncReport,
   type UnsignedDrRestoreManifest,
 } from "../src/index.ts";
-import { CAMILLA_CHANGED, buildPrototype, checkBytes, firstDifference, protoPaths, readCamilla, readLayerSources } from "../src/commands/proto.ts";
+import { CAMILLA_CHANGED, buildPrototype, checkBytes, firstDifference, layerStyle, protoPaths, readCamilla, readLayerSources } from "../src/commands/proto.ts";
+import { shouldIncludeWebArenaSuite } from "../src/commands/benchmark.ts";
+import { resolveTourAppsConnected } from "../src/commands/tour.ts";
+import { parseVerifyLiveStage } from "../src/commands/verify-live.ts";
+import { assertElizaBrowserSourcesAvailable, createDesktopPrivateViewController } from "../src/lib/app-sim-host.ts";
+import { assertElizaWalkthroughAvailable, isWalkthroughOutcomeOk } from "../src/lib/walkthrough-runner.ts";
 import { readSource, serve } from "../src/tour/apps.ts";
 import { playVideo, stillProblem } from "../src/tour/footage.ts";
 import { launchBrowser, morningZone, recordTake } from "../src/tour/recorder.ts";
-import type { Expectation, Step, Steps, Target } from "../src/tour/scenes.ts";
+import { scenes as tourScenes, type Expectation, type Step, type Steps, type Target } from "../src/tour/scenes.ts";
 
 const templateRoot = path.resolve(import.meta.dirname, "../../..");
 const TAKES_AT_ONCE = 8;
@@ -954,9 +959,101 @@ describe("project CLI", () => {
         command: "privacy",
         data: { householdId: "hh_custom", mode: "live", hdekStatus: "HdekDestroyed" },
       });
+
+      const dryRunMissingToken = await runRecorded([
+        "privacy",
+        "crypto-shred",
+        "--household",
+        "42",
+        "--dry-run",
+        "--enclave-url",
+        `http://127.0.0.1:${String(address.port)}`,
+        "--json",
+      ]);
+      expect(dryRunMissingToken.exitCode).toBe(2);
     } finally {
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
+      });
+    }
+
+    let destructiveCalledDuringDryRun = false;
+    let dryRunHealthCalled = false;
+    const dryRunServer = http.createServer((req, res) => {
+      if (req.url === "/api/product/enclave/privacy/shred") {
+        destructiveCalledDuringDryRun = true;
+        res.writeHead(500);
+        res.end();
+        return;
+      }
+      if (req.url === "/api/product/enclave/privacy/shred/dry-run") {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      if (req.url === "/api/product/enclave/health") {
+        dryRunHealthCalled = true;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            status: "ok",
+            householdId: "hh_42",
+            hdekStatus: "HdekActive",
+            rlsEnforced: true,
+            wormRetentionMinDays: minRetentionDays,
+          }),
+        );
+        return;
+      }
+      if (req.url === "/api/product/enclave/audit/chain") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            verification: { ok: true, count: 7, headHashHex: "b".repeat(64) },
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => {
+      dryRunServer.listen(0, "127.0.0.1", () => resolve());
+    });
+    try {
+      const addr = dryRunServer.address();
+      if (addr === null || typeof addr === "string") throw new Error("Expected TCP address");
+      const liveDryRun = await runRecorded([
+        "privacy",
+        "crypto-shred",
+        "--household",
+        "42",
+        "--dry-run",
+        "--enclave-url",
+        `http://127.0.0.1:${String(addr.port)}`,
+        "--token",
+        "eliza_session_test_token",
+        "--json",
+      ]);
+      expect(liveDryRun.exitCode).toBe(0);
+      expect(destructiveCalledDuringDryRun).toBe(false);
+      expect(dryRunHealthCalled).toBe(true);
+      expect(parseJson(liveDryRun.out)).toMatchObject({
+        ok: true,
+        command: "privacy",
+        data: {
+          householdId: 42,
+          mode: "dry-run",
+          dryRun: true,
+          simulated: false,
+          hdekStatus: "HdekActive",
+          auditSeq: 7,
+          auditHashHex: "b".repeat(64),
+        },
+      });
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        dryRunServer.close((err) => (err ? reject(err) : resolve()));
       });
     }
 
@@ -987,8 +1084,11 @@ describe("project CLI", () => {
   });
 
   test("enclave check reads the real artifacts, and fails on broken workspaces or strict warnings", async () => {
+    const hasCompanionTlsConfig = fs.existsSync(
+      path.join(templateRoot, "apps/companion/android/app/src/main/res/xml/network_security_config.xml"),
+    );
     const live = await runRecorded(["enclave", "check", "--strict", "--json"]);
-    expect(live.exitCode).toBe(0);
+    expect(live.exitCode).toBe(hasCompanionTlsConfig ? 0 : 1);
     const parsed = parseJson(live.out) as {
       readonly ok: boolean;
       readonly command: string;
@@ -1004,22 +1104,31 @@ describe("project CLI", () => {
         }[];
       };
     };
-    expect(parsed.ok).toBe(true);
+    expect(parsed.ok).toBe(hasCompanionTlsConfig);
     expect(parsed.command).toBe("enclave");
-    expect(parsed.data.ok).toBe(true);
+    expect(parsed.data.ok).toBe(hasCompanionTlsConfig);
     expect(parsed.data.strict).toBe(true);
     expect(parsed.data.warnings).toEqual([]);
     expect(parsed.data.checks.map((check) => check.area)).toEqual([
       "android-tls",
+      "companion-android-tls",
       "infra-iac",
       "edge-bindings",
     ]);
-    expect(parsed.data.checks.every((check) => check.passed)).toBe(true);
+    expect(parsed.data.checks.find((check) => check.area === "android-tls")?.passed).toBe(true);
+    expect(parsed.data.checks.find((check) => check.area === "companion-android-tls")?.passed).toBe(hasCompanionTlsConfig);
+    expect(parsed.data.checks.find((check) => check.area === "infra-iac")?.passed).toBe(true);
+    expect(parsed.data.checks.find((check) => check.area === "edge-bindings")?.passed).toBe(true);
 
     await withTempDir(async (brokenRoot) => {
       fs.mkdirSync(path.join(brokenRoot, "apps/app/android/res/xml"), { recursive: true });
       fs.writeFileSync(
         path.join(brokenRoot, "apps/app/android/res/xml/network_security.xml"),
+        '<network-security-config><base-config cleartextTrafficPermitted="true" /></network-security-config>',
+      );
+      fs.mkdirSync(path.join(brokenRoot, "apps/companion/android/app/src/main/res/xml"), { recursive: true });
+      fs.writeFileSync(
+        path.join(brokenRoot, "apps/companion/android/app/src/main/res/xml/network_security_config.xml"),
         '<network-security-config><base-config cleartextTrafficPermitted="true" /></network-security-config>',
       );
       fs.mkdirSync(path.join(brokenRoot, "apps/cloud/src"), { recursive: true });
@@ -1029,7 +1138,14 @@ describe("project CLI", () => {
           env: {
             production: {
               routes: [{ pattern: "enclave.graceforseniors.com", custom_domain: true }],
-              vars: { DATABASE_URL: "postgres://zone-one" },
+              vars: {
+                DATABASE_URL: "postgres://zone-one",
+                LIVEKIT_BAA_URL: "wss://rtc.graceforseniors.com",
+                TELNYX_CONNECTION_ID: "conn_123",
+                TLS_KEY_PEM: "secret-key",
+                KMS_API_KEY: "kms-secret",
+                S3_API_KEY: "s3-secret",
+              },
             },
           },
         }),
@@ -1043,16 +1159,27 @@ describe("project CLI", () => {
       const byArea = Object.fromEntries(brokenParsed.data.checks.map((check) => [check.area, check.passed]));
       expect(byArea).toEqual({
         "android-tls": false,
+        "companion-android-tls": false,
         "infra-iac": false,
         "edge-bindings": false,
       });
       const edgeCheck = brokenParsed.data.checks.find((check) => check.area === "edge-bindings");
       expect(edgeCheck?.detail).toContain("enclave.graceforseniors.com");
       expect(edgeCheck?.detail).toContain("DATABASE_URL");
+      expect(edgeCheck?.detail).toContain("LIVEKIT_BAA_URL");
+      expect(edgeCheck?.detail).toContain("TELNYX_CONNECTION_ID");
+      expect(edgeCheck?.detail).toContain("TLS_KEY_PEM");
+      expect(edgeCheck?.detail).toContain("KMS_API_KEY");
+      expect(edgeCheck?.detail).toContain("S3_API_KEY");
     });
 
     await withTempDir(async (warnRoot) => {
       fs.cpSync(path.join(templateRoot, "apps/app/android/res/xml"), path.join(warnRoot, "apps/app/android/res/xml"), { recursive: true });
+      fs.mkdirSync(path.join(warnRoot, "apps/companion/android/app/src/main/res/xml"), { recursive: true });
+      fs.writeFileSync(
+        path.join(warnRoot, "apps/companion/android/app/src/main/res/xml/network_security_config.xml"),
+        '<network-security-config><base-config cleartextTrafficPermitted="false" /></network-security-config>',
+      );
       fs.cpSync(path.join(templateRoot, "infra/hipaa-enclave"), path.join(warnRoot, "infra/hipaa-enclave"), { recursive: true });
       fs.mkdirSync(path.join(warnRoot, "apps/cloud"), { recursive: true });
       fs.writeFileSync(path.join(warnRoot, "apps/cloud/wrangler.jsonc"), JSON.stringify({ workers_dev: true }));
@@ -1083,40 +1210,40 @@ describe("project CLI", () => {
       );
       const jsoncClean = await runRecorded(["enclave", "check", "--strict", "--json"], warnRoot, warnRoot);
       expect(jsoncClean.exitCode).toBe(0);
+
+      let emitCfRay = false;
+      const healthServer = http.createServer((req, res) => {
+        if (req.url === "/health") {
+          const headers: Record<string, string> = { "content-type": "application/json" };
+          if (emitCfRay) headers["cf-ray"] = "8a1b2c3d-IAD";
+          res.writeHead(200, headers);
+          res.end(JSON.stringify({ status: "ok", zone: "zone-1-hipaa-phi-enclave" }));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+      await new Promise<void>((resolve) => {
+        healthServer.listen(0, "127.0.0.1", () => resolve());
+      });
+      try {
+        const addr = healthServer.address();
+        if (addr === null || typeof addr === "string") throw new Error("Expected TCP address");
+        const baseUrl = `http://127.0.0.1:${String(addr.port)}`;
+        const liveOk = await runRecorded(["enclave", "check", "--strict", "--enclave-url", baseUrl, "--json"], warnRoot, warnRoot);
+        expect(liveOk.exitCode).toBe(0);
+        emitCfRay = true;
+        const liveCfFail = await runRecorded(["enclave", "check", "--strict", "--enclave-url", baseUrl, "--json"], warnRoot, warnRoot);
+        expect(liveCfFail.exitCode).toBe(1);
+      } finally {
+        await new Promise<void>((resolve, reject) => {
+          healthServer.close((err) => (err ? reject(err) : resolve()));
+        });
+      }
     });
 
     const emptyEnclaveUrl = await runRecorded(["enclave", "check", "--enclave-url", "", "--json"]);
     expect(emptyEnclaveUrl.exitCode).toBe(2);
-
-    let emitCfRay = false;
-    const healthServer = http.createServer((req, res) => {
-      if (req.url === "/health") {
-        const headers: Record<string, string> = { "content-type": "application/json" };
-        if (emitCfRay) headers["cf-ray"] = "8a1b2c3d-IAD";
-        res.writeHead(200, headers);
-        res.end(JSON.stringify({ status: "ok", zone: "zone-1-hipaa-phi-enclave" }));
-        return;
-      }
-      res.writeHead(404);
-      res.end();
-    });
-    await new Promise<void>((resolve) => {
-      healthServer.listen(0, "127.0.0.1", () => resolve());
-    });
-    try {
-      const addr = healthServer.address();
-      if (addr === null || typeof addr === "string") throw new Error("Expected TCP address");
-      const baseUrl = `http://127.0.0.1:${String(addr.port)}`;
-      const liveOk = await runRecorded(["enclave", "check", "--strict", "--enclave-url", baseUrl, "--json"]);
-      expect(liveOk.exitCode).toBe(0);
-      emitCfRay = true;
-      const liveCfFail = await runRecorded(["enclave", "check", "--strict", "--enclave-url", baseUrl, "--json"]);
-      expect(liveCfFail.exitCode).toBe(1);
-    } finally {
-      await new Promise<void>((resolve, reject) => {
-        healthServer.close((err) => (err ? reject(err) : resolve()));
-      });
-    }
   });
 
   test("enclave migrate runs the one-off task and reports what AWS observed", async () => {
@@ -1733,11 +1860,37 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     expect(await runCli({ argv: ["deploy", "--url", "", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: emptyUrl.io })).toBe(2);
     expect(parseJson(emptyUrl.out())).toMatchObject({ ok: false, command: "deploy", error: "Flag --url requires a non-empty URL." });
 
+    const invalidStage = createRecorder();
+    expect(await runCli({ argv: ["verify-live", "--stage", "bogus", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: invalidStage.io })).toBe(2);
+    expect(parseJson(invalidStage.out())).toMatchObject({ ok: false, command: "verify-live" });
+    expect(parseVerifyLiveStage("staging")).toBe("staging");
+    expect(parseVerifyLiveStage("prod")).toBe("production");
+    expect(parseVerifyLiveStage("typo")).toBeUndefined();
+
     let includeApproveHeaders = true;
+    let serveHealth = true;
+    let emitEnclaveCfRay = false;
     const server = http.createServer((req, res) => {
-      if (req.url === "/api/health") {
+      if (req.url === "/") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end("<!doctype html><html><body>Companion</body></html>");
+        return;
+      }
+      if (req.url === "/concierge") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end("<!doctype html><html><body>Concierge</body></html>");
+        return;
+      }
+      if (req.url === "/api/health" && serveHealth) {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ status: "ok" }));
+        return;
+      }
+      if (req.url === "/health" && serveHealth) {
+        const headers: Record<string, string> = { "content-type": "application/json" };
+        if (emitEnclaveCfRay) headers["cf-ray"] = "test-cf-ray";
+        res.writeHead(200, headers);
+        res.end(JSON.stringify({ status: "ok", zone: "zone-1-hipaa-phi-enclave" }));
         return;
       }
       if (req.url === "/api/auth/providers") {
@@ -1761,7 +1914,12 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       }
       if (req.url === "/.well-known/assetlinks.json") {
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify([{ target: { package_name: "technology.graceful.grace" } }]));
+        res.end(
+          JSON.stringify([
+            { target: { package_name: "technology.graceful.grace" } },
+            { target: { package_name: "technology.graceful.companion" } },
+          ]),
+        );
         return;
       }
       res.writeHead(404);
@@ -1777,9 +1935,43 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     try {
       const { port } = server.address() as AddressInfo;
       const base = `http://127.0.0.1:${String(port)}`;
+      const deployVerifyOk = createRecorder();
+      expect(await runCli({
+        argv: ["deploy", "--verify", "--url", base, "--json"],
+        commands,
+        rootDir: templateRoot,
+        cwd: templateRoot,
+        io: deployVerifyOk.io,
+      })).toBe(0);
+      serveHealth = false;
+      const deployVerifyBareRootFails = createRecorder();
+      expect(await runCli({
+        argv: ["deploy", "--verify", "--url", base, "--json"],
+        commands,
+        rootDir: templateRoot,
+        cwd: templateRoot,
+        io: deployVerifyBareRootFails.io,
+      })).toBe(1);
+      serveHealth = true;
+
       const live = createRecorder();
       expect(await runCli({
-        argv: ["verify-live", "--stage", "staging", "--api-url", base, "--web-url", base, "--json"],
+        argv: [
+          "verify-live",
+          "--stage",
+          "staging",
+          "--api-url",
+          base,
+          "--web-url",
+          base,
+          "--companion-url",
+          base,
+          "--concierge-url",
+          base,
+          "--enclave-url",
+          base,
+          "--json",
+        ],
         commands,
         rootDir: templateRoot,
         cwd: templateRoot,
@@ -1792,8 +1984,21 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
           stage: "staging",
           api: { ok: true },
           web: { ok: true },
+          companion: { ok: true },
+          concierge: { ok: true },
+          enclave: { ok: true, zoneOk: true, cfProxyDetected: false },
         },
       });
+      emitEnclaveCfRay = true;
+      const enclaveProxyFail = createRecorder();
+      expect(await runCli({
+        argv: ["verify-live", "--stage", "staging", "--api-url", base, "--web-url", base, "--enclave-url", base, "--json"],
+        commands,
+        rootDir: templateRoot,
+        cwd: templateRoot,
+        io: enclaveProxyFail.io,
+      })).toBe(1);
+      emitEnclaveCfRay = false;
       includeApproveHeaders = false;
       const missingHeaders = createRecorder();
       expect(await runCli({
@@ -4415,5 +4620,107 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     } finally {
       await startedLive.stopAll();
     }
+  });
+
+  test("CLI guards enforce vendor/eliza availability, vault lock, privateView state, autonomous scoring, dark tokens, wrangler path, webarena suite, and tour scenes", async () => {
+    await withTempDir((emptyRoot) => {
+      expect(() => assertElizaBrowserSourcesAvailable(emptyRoot)).toThrow(/git submodule update --init --recursive vendor\/eliza/);
+      expect(() => assertElizaWalkthroughAvailable(emptyRoot)).toThrow(/git submodule update --init --recursive vendor\/eliza/);
+
+      fs.mkdirSync(path.join(emptyRoot, "apps/cloud"), { recursive: true });
+      fs.writeFileSync(
+        path.join(emptyRoot, "apps/cloud/wrangler.jsonc"),
+        `{ "account_id": "0123456789abcdef0123456789abcdef" }`,
+      );
+      const creds = resolveCloudflareCredentials({
+        rootDir: emptyRoot,
+        apiToken: "test-cf-token",
+      });
+      expect(creds.accountId).toBe("0123456789abcdef0123456789abcdef");
+
+      expect(shouldIncludeWebArenaSuite({ suite: "all", rootDir: emptyRoot, cwd: emptyRoot })).toBe(false);
+      expect(
+        shouldIncludeWebArenaSuite({
+          suite: "all",
+          rootDir: emptyRoot,
+          cwd: emptyRoot,
+          upstreamFlag: "/tmp/upstream",
+        }),
+      ).toBe(true);
+      fs.mkdirSync(path.join(emptyRoot, ".cache/webarena-upstream"), { recursive: true });
+      fs.mkdirSync(path.join(emptyRoot, ".cache/webarena-venv/bin"), { recursive: true });
+      fs.writeFileSync(path.join(emptyRoot, ".cache/webarena-venv/bin/python"), "");
+      expect(shouldIncludeWebArenaSuite({ suite: "all", rootDir: emptyRoot, cwd: emptyRoot })).toBe(true);
+      return Promise.resolve();
+    });
+
+    const vault = createDesktopVaultStore();
+    const entryId = vault.seed({
+      label: "City Water",
+      origin: "https://water.example.test",
+      username: "senior@example.test",
+      password: "secret-password",
+    });
+    expect(vault.dispatch("list", {})).toHaveLength(1);
+    vault.dispatch("lock", {});
+    expect(() => vault.dispatch("list", {})).toThrow(/Vault is locked/);
+    expect(() => vault.dispatch("reveal", { id: entryId })).toThrow(/Vault is locked/);
+    expect(() => vault.dispatch("copy", { id: entryId })).toThrow(/Vault is locked/);
+    vault.dispatch("unlock", {});
+    expect(vault.dispatch("reveal", { id: entryId, expectedRevision: 1 })).toMatchObject({ hidesAfterMs: 10_000, id: entryId });
+    expect(vault.dispatch("copy", { id: entryId, expectedRevision: 1 })).toMatchObject({ clearsAfterMs: 30_000, id: entryId });
+    expect(() => vault.dispatch("reveal", { id: entryId, expectedRevision: 99 })).toThrow(/conflict/);
+
+    const privateView = createDesktopPrivateViewController();
+    expect(privateView.isProtected()).toBe(false);
+    expect(privateView.dispatch("protect", { view: "vault", active: true })).toEqual({ protected: true, views: ["vault"] });
+    expect(privateView.dispatch("protect", { view: "browser", active: true })).toEqual({ protected: true, views: ["browser", "vault"] });
+    expect(privateView.isProtected()).toBe(true);
+    expect(privateView.dispatch("protect", { view: "vault", active: false })).toEqual({ protected: true, views: ["browser"] });
+    expect(privateView.dispatch("protect", { view: "browser", active: false })).toEqual({ protected: false, views: [] });
+    expect(privateView.isProtected()).toBe(false);
+
+    expect(
+      isWalkthroughOutcomeOk({ status: "needs_person", piiLeakDetected: false, videoValid: true, autoApproveCommits: true }),
+    ).toBe(false);
+    expect(
+      isWalkthroughOutcomeOk({ status: "needs_commit_approval", piiLeakDetected: false, videoValid: true, autoApproveCommits: true }),
+    ).toBe(false);
+    expect(
+      isWalkthroughOutcomeOk({
+        status: "needs_person",
+        piiLeakDetected: false,
+        videoValid: true,
+        autoApproveCommits: false,
+        expectAutonomousPass: true,
+      }),
+    ).toBe(false);
+    expect(
+      isWalkthroughOutcomeOk({ status: "completed", piiLeakDetected: false, videoValid: true, autoApproveCommits: true }),
+    ).toBe(true);
+    expect(
+      isWalkthroughOutcomeOk({ status: "needs_commit_approval", piiLeakDetected: false, videoValid: true, autoApproveCommits: false }),
+    ).toBe(true);
+
+    const styled = layerStyle(
+      { color: { light: { background: "oklch(1 0 0)" }, dark: { background: "oklch(0.197 0.016 296.4)" } } },
+      ".card{color:var(--gx-foreground)}",
+    );
+    expect(styled).toContain(":root{--gx-background:oklch(1 0 0)}");
+    expect(styled).toContain('.dark,[data-theme="dark"]{--gx-background:oklch(0.197 0.016 296.4)}');
+    expect(styled).toContain("@media (prefers-color-scheme:dark)");
+
+    const serializedScenes = JSON.stringify(tourScenes, (_key, value: unknown) => (value instanceof RegExp ? value.source : value));
+    expect(serializedScenes).not.toContain("Drop-In");
+    expect(serializedScenes).not.toContain("has no iOS or Android project");
+    expect(serializedScenes).toContain("YouTube");
+    expect(serializedScenes).toContain("Wikipedia");
+    expect(resolveTourAppsConnected({})).toBe(false);
+    expect(
+      resolveTourAppsConnected({
+        GRACE_ENCLAVE_URL: "https://enclave.graceforseniors.com",
+        GRACE_CLOUD_URL: "https://api.graceforseniors.com",
+      }),
+    ).toBe(true);
   });
 });

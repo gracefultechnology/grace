@@ -23,7 +23,7 @@ import { graceTurns } from "./graceTurns.vibe"
 import { graceSpeech } from "./graceSpeech.vibe"
 import { wakePlugin, type WakePort } from "./graceSpeechPlatform.ts"
 import type { EmbeddedAgent } from "./agentPlugin.ts"
-import { machine as pageLayers } from "../gen/app__surface.effect.vibe"
+import { canReportKeyboard, Machine as PageLayers, machine as pageLayers } from "../gen/app__surface.effect.vibe"
 import { machine as mailChoices } from "../gen/app__mailboxes.effect.vibe"
 import { machine as websiteRequests } from "../gen/app__websiteRequests.effect.vibe"
 import { Machine as Workspaces, needsAgent } from "../gen/app__workspace.effect.vibe"
@@ -43,8 +43,9 @@ import { instances, reading } from "./instances.vibe"
 import { mailing } from "./mail.vibe"
 import { nativePage } from "./nativePage.vibe"
 import { activeAccountPlugin, type SurfacePlugin, type WiFiPlugin, type PasswordBackupPlugin, type PrivateViewPlugin, privateViewPlugin, webView } from "./surfacePlugin.ts"
+import { websiteTouch } from "./care/websiteTouch.vibe"
 import { carePlatform, CarePlatform, isRemoteSessionStoppable, type CareBoundary } from "./carePlatform.vibe"
-import { videoCallingFlag } from "./videoCallingFlag.ts"
+import { remoteControlFlag, videoCallingFlag } from "./videoCallingFlag.ts"
 import { websiteTask } from "./websiteTask.vibe"
 import { walkthrough } from "./walkthrough.vibe"
 import { pageCues } from "./pageCues.vibe"
@@ -130,15 +131,20 @@ const connectivity = (wifi: WiFiPlugin | undefined) => Layer.effectDiscard(effec
   })
 })
 
+// spec/app/surface.md, "The keyboard's height is the host's report, held by the layer"
 /** The keyboard as the native page plugin reports it; where there is none the browser resizes the interface itself. */
 const keyboard = (plugin: SurfacePlugin | undefined) => Layer.effect(Keyboard, effect {
+  const layer = try PageLayers
   const height = try SubscriptionRef.make(0)
   if (plugin !== undefined) try fork.scoped Stream.runForEach(
     Stream.callback<number>((queue) => acquireRelease(
-      Effect.orDie(tryPromise(() => plugin.addListener("keyboardChanged", (e) => { Queue.offerUnsafe(queue, e.visible ? e.height : 0) }))),
+      Effect.orDie(tryPromise(() => plugin.addListener("keyboardChanged", (e) => { Queue.offerUnsafe(queue, e.visible ? Math.ceil(e.height) : 0) }))),
       (handle) => promise(() => handle.remove())
     )),
-    (h) => SubscriptionRef.set(height, h)
+    effect (h) => {
+      if (canReportKeyboard(try layer.get(), h)) try Effect.orDie(layer.send({ type: "reportKeyboard", height: h }))
+      try SubscriptionRef.set(height, h)
+    }
   )
   return { height: SubscriptionRef.changes(height) }
 })
@@ -175,7 +181,9 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const storage = fileStorage(platform.native, platform.files ?? filesPlugin)
   const kept = Layer.orDie(Layer.provide(Layer.provideMerge(instances, accounts), tabletStorage))
   const records = platform.native ? platform.preferences ?? preferenceRecords : undefined
-  const workspaceAndRequests = Layer.provide(websiteTask, Layer.merge(preferenceWorkspace(records, videoCallingFlag(platform.care?.videoCallingEnabled)), websiteRequests()))
+  const videoEnabled = videoCallingFlag(platform.care?.videoCallingEnabled)
+  const remoteEnabled = remoteControlFlag(platform.care?.remoteControlEnabled ?? platform.care?.call?.remoteControlEnabled, videoEnabled)
+  const workspaceAndRequests = Layer.provide(websiteTask, Layer.merge(preferenceWorkspace(records, videoEnabled, remoteEnabled), websiteRequests()))
   const machines = Layer.provideMerge(library, Layer.mergeAll(storage, workspaceAndRequests, pageLayers(), nativePage(plugin, platform.display ?? preferenceDevice), kept, setup(), localPiiMachine(), updatesMachine(), passwordViews(), mailChoices(), Layer.provide(savedDetails, tabletStorage)))
   const withShortcuts = Layer.provideMerge(Layer.provide(homeShortcuts, tabletStorage), machines)
   const onboarded = Layer.provideMerge(Layer.mergeAll(Layer.provide(setupOnboarding, tabletStorage), handoffs), withShortcuts)
@@ -193,7 +201,7 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
     recoverable,
   )
   const walked = Layer.provideMerge(pageCues, Layer.provideMerge(Layer.provide(walkthrough, tabletStorage), enclaved))
-  const cared = Layer.provideMerge(Layer.provide(carePlatform(platform.privateView ?? privateViewPlugin, platform.care, activeReminders, platform.native ? platform.waitingReminders ?? reminderRecords : undefined, platform.native ? platform.keptReminders ?? keptReminderRecords : undefined), tabletStorage), walked)
+  const cared = Layer.provideMerge(Layer.provide(carePlatform(platform.privateView ?? privateViewPlugin, platform.care, activeReminders, platform.native ? platform.waitingReminders ?? reminderRecords : undefined, platform.native ? platform.keptReminders ?? keptReminderRecords : undefined), Layer.merge(tabletStorage, Layer.provide(websiteTouch, walked))), walked)
   const noticed = Layer.provideMerge(Layer.provide(notices(wifi, activeReminders, platform.native ? platform.display ?? preferenceDevice : undefined), tabletStorage), cared)
   const deviceAccount = platform.native || platform.account !== undefined
   const shell = Layer.provideMerge(Layer.mergeAll(pageHost, started(platform.onboarding === true), persistPreferences(records), connectivity(wifi), keyboard(plugin), services(cloud, platform.native ? platform.microsoft : undefined), browserGuide(platform.native, host.guideDecision), graceAccount(deviceAccount, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup, platform.display ?? preferenceDevice, platform.native ? platform.privateView : undefined)), noticed)

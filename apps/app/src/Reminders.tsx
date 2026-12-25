@@ -429,7 +429,7 @@ export function Reminders({ onClose, ...cover }: Covered & { onClose: () => void
                       className="min-w-0 flex-1 cursor-pointer text-left outline-none focus-visible:rounded-sm focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-solid focus-visible:outline-ring"
                     >
                       <span className="block text-lead leading-[30px] font-bold text-chrome">{reminder.title}</span>
-                      <span className="mt-0.5 block text-body leading-[26px] font-medium text-muted-foreground">
+                      <span className="mt-0.5 block text-body leading-[26px] font-semibold text-muted-foreground">
                         {reminderRecurrenceLabel(reminder)}
                         {reminderOffersDone(reminder) && ` · ${reminderTabletStatus(reminder, helperName)}`}
                       </span>

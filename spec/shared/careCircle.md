@@ -1,6 +1,6 @@
 # Care Circle: people, access, care plans and a problem at home
 
-Every Grace household revolves around one senior, Margaret, supported by an invitation-only Care Circle: her daughter Susan, the primary caregiver (Admin), and the other people Margaret lets in. Each person's role, photo, independent screen viewing (`canViewScreen`) and screen control (`canControlScreen`) permissions and Companion pairing, the household's care plan, vault mode and `videoCallingEnabled` feature flag (default `false`, gating both video calling and screen control), the problems at home that Margaret reported and the alerts sent to Susan's phone live here, and every device reads them from here: the tablet, the Companion and the cloud concierge. Both the tablet (`SeniorOwner`) and the Admin companion (`PrimaryCaregiver`) share symmetric parity over circle management, care plans, spending limits, activity/audit logs, documents, photos and saved details. Passwords belong to those two only, and the Companion does not offer them yet. This model anchors who may do what for [audit logging](./auditLog.md), [the shared vault](./vaultCrypto.md), [documents](./documentVault.md) and [video calls with screen help](./calling.md). There is no emergency responder and no emergency, 911 or SOS path: when something is wrong at home, Margaret tells Grace and Grace tells Susan.
+Every Grace household revolves around one senior, Margaret, supported by an invitation-only Care Circle: her daughter Susan, the primary caregiver (Admin), and the other people Margaret lets in. Each person's role, photo, independent screen viewing (`canViewScreen`) and screen control (`canControlScreen`) permissions and Companion pairing, the household's care plan, vault mode and two independent default-OFF feature flags — `videoCallingEnabled` (default `false`) and `remoteControlEnabled` (default `false`, requiring `videoCallingEnabled`) — the problems at home that Margaret reported and the alerts sent to Susan's phone live here, and every device reads them from here: the tablet, the Companion and the cloud concierge. Both the tablet (`SeniorOwner`) and the Admin companion (`PrimaryCaregiver`) share symmetric parity over circle management, care plans, spending limits, activity/audit logs, documents, photos and saved details. Passwords belong to those two only, and the Companion does not offer them yet. This model anchors who may do what for [audit logging](./auditLog.md), [the shared vault](./vaultCrypto.md), [documents](./documentVault.md) and [video calls with screen help](./calling.md). There is no emergency responder and no emergency, 911 or SOS path: when something is wrong at home, Margaret tells Grace and Grace tells Susan.
 
 ## Story: Invite and verify members of the senior's care circle
 
@@ -31,6 +31,7 @@ type CareCircle = {
   carePlan: CarePlanMode,
   vaultMode: VaultMode,
   videoCallingEnabled: bool,
+  remoteControlEnabled: bool,
   knownIds: Set[str],
   roles: str -> ActorRole,
   statuses: str -> MemberStatus,
@@ -52,6 +53,7 @@ pure val initial: CareCircle = {
   carePlan: Independent,
   vaultMode: SeniorFull,
   videoCallingEnabled: false,
+  remoteControlEnabled: false,
   knownIds: Set("senior", "primary"),
   roles: Map().put("senior", SeniorOwner).put("primary", PrimaryCaregiver),
   statuses: Map().put("senior", ActiveMember).put("primary", ActiveMember),
@@ -122,7 +124,8 @@ pure def alwaysOnlySeniorHoldsOwnerRole(c: CareCircle): bool =
   c.knownIds.forall(id => roleOf(c, id) == SeniorOwner implies id == "senior")
 
 pure def alwaysCountersNonNegative(c: CareCircle): bool =
-  c.revision >= 0 and c.seniorVetoCount >= 0 and c.alertsSent >= 0
+  c.revision >= 0 and c.seniorVetoCount >= 0 and c.alertsSent >= 0 and
+    (c.remoteControlEnabled implies c.videoCallingEnabled)
 
 pure def stepKnownMembersNeverDisappear(before: CareCircle, after: CareCircle): bool =
   before.knownIds.subseteq(after.knownIds) and after.revision >= before.revision
@@ -323,14 +326,14 @@ pure val eval_witness_canDeclineManagedPlan = (
 
 ### Each care plan has one short name
 
-People see the care plans as "Independent", "Together" and "Managed", shown with their meaning only on Margaret's page in the Companion.
+People see the care plans in the prototype's plain labels — **"On her own"** (`Independent`), **"With her OK"** (`Collaborative`), and **"Without waiting"** (`ManagedMemorySupport`) — shown with their meaning only on Margaret's page in the Companion.
 
 ```quint
 pure def carePlanName(plan: CarePlanMode): str =
   match plan {
-    | Independent => "Independent"
-    | Collaborative => "Together"
-    | ManagedMemorySupport => "Managed"
+    | Independent => "On her own"
+    | Collaborative => "With her OK"
+    | ManagedMemorySupport => "Without waiting"
   }
 ```
 
@@ -345,20 +348,38 @@ pure def carePlanName(plan: CarePlanMode): str =
 
 ### Every person starts with both screen viewing and screen control off, and the feature flag defaults to off
 
-Every invited person gets a name, no photo yet, no Companion yet, `canViewScreen: false`, and `canControlScreen: false`. `videoCallingEnabled` defaults to `false`: while it is `false`, both video calling and remote screen control are hidden and disabled on both tablet and Companion.
+Every invited person gets a name, no photo yet, no Companion yet, `canViewScreen: false`, and `canControlScreen: false`. Both `videoCallingEnabled` and `remoteControlEnabled` default to `false`, with `remoteControlEnabled implies videoCallingEnabled` (`effectiveRemoteControl = videoCallingEnabled and remoteControlEnabled`). While `videoCallingEnabled` is `false`, video calling and remote screen control are hidden and disabled on both tablet and Companion. While `remoteControlEnabled` is `false` (even when `videoCallingEnabled` is `true`), both `Can see my/her screen` and `Can control my/her screen` switches stay hidden and disabled.
 
 ```quint
+pure def effectiveRemoteControl(c: CareCircle): bool =
+  c.videoCallingEnabled and c.remoteControlEnabled
+
 pure def canSetVideoCallingEnabled(c: CareCircle, on: bool, by: ActorRole): bool =
   (by == SeniorOwner or by == PrimaryCaregiver) and on != c.videoCallingEnabled
 
 pure def setVideoCallingEnabled(c: CareCircle, on: bool, by: ActorRole): CareCircle = {
   ...c,
   videoCallingEnabled: on,
+  remoteControlEnabled: if (on) c.remoteControlEnabled else false,
   revision: c.revision + 1
 }
 
+pure def canSetRemoteControlEnabled(c: CareCircle, on: bool, by: ActorRole): bool =
+  (by == SeniorOwner or by == PrimaryCaregiver) and on != c.remoteControlEnabled and
+    (on implies c.videoCallingEnabled)
+
+pure def setRemoteControlEnabled(c: CareCircle, on: bool, by: ActorRole): CareCircle = {
+  ...c,
+  remoteControlEnabled: on,
+  revision: c.revision + 1
+}
+
+pure def effectiveCanViewScreen(c: CareCircle, memberId: str): bool =
+  effectiveRemoteControl(c) and memberId != "senior" and isActiveMember(c, memberId) and
+    roleOf(c, memberId) != ConciergeAgent and personOf(c, memberId).canViewScreen
+
 pure def effectiveCanControlScreen(c: CareCircle, memberId: str): bool =
-  c.videoCallingEnabled and memberId != "senior" and isActiveMember(c, memberId) and
+  effectiveRemoteControl(c) and memberId != "senior" and isActiveMember(c, memberId) and
     roleOf(c, memberId) != ConciergeAgent and personOf(c, memberId).canControlScreen
 
 pure def lawInvitedAccessDefaultsOff(c: CareCircle, memberId: str, name: str, role: ActorRole, by: ActorRole): bool =
@@ -394,7 +415,18 @@ pure def lawRevokedMemberIsNeverCallable(c: CareCircle, memberId: str): bool =
 pure def lawVideoCallingDisabledBlocksCallingAndControl(c: CareCircle, memberId: str, by: ActorRole): bool =
   not(c.videoCallingEnabled) implies
     not(callable(c, memberId)) and
+      not(effectiveRemoteControl(c)) and
+      not(canSetRemoteControlEnabled(c, true, by)) and
+      not(effectiveCanViewScreen(c, memberId)) and
       not(effectiveCanControlScreen(c, memberId)) and
+      not(canSetScreenView(c, memberId, true, by)) and
+      not(canSetScreenControl(c, memberId, true, by))
+
+pure def lawRemoteControlDisabledBlocksScreenAccess(c: CareCircle, memberId: str, by: ActorRole): bool =
+  not(effectiveRemoteControl(c)) implies
+    not(effectiveCanViewScreen(c, memberId)) and
+      not(effectiveCanControlScreen(c, memberId)) and
+      not(canSetScreenView(c, memberId, true, by)) and
       not(canSetScreenControl(c, memberId, true, by))
 
 pure def sometimesSomeoneCallable(c: CareCircle): bool = callable(c, "editor1")
@@ -409,7 +441,7 @@ pure val eval_witness_sometimesSomeoneCallable = (
 
 ### Only the senior, or the primary caregiver under the Managed care plan, toggles screen viewing or screen control independently, and every change is announced
 
-The senior toggles anyone's `canViewScreen` or `canControlScreen` independently; under `ManagedMemorySupport` the primary caregiver may too. Nobody else can, nobody can change the senior's own entry, and the concierge never holds either permission. Enabling `canControlScreen` is additionally blocked while `videoCallingEnabled` is `false`. Granting or revoking `canViewScreen` never changes `canControlScreen`, and granting or revoking `canControlScreen` never changes `canViewScreen`. Every change records which permission changed and to what, at that revision, so the senior and the other helpers are told.
+The senior toggles anyone's `canViewScreen` or `canControlScreen` independently; under `ManagedMemorySupport` the primary caregiver may too. Nobody else can, nobody can change the senior's own entry, and the concierge never holds either permission. Enabling either `canViewScreen` or `canControlScreen` is additionally blocked while `effectiveRemoteControl(c)` (`videoCallingEnabled and remoteControlEnabled`) is `false`. Granting or revoking `canViewScreen` never changes `canControlScreen`, and granting or revoking `canControlScreen` never changes `canViewScreen`. Every change records which permission changed and to what, at that revision, so the senior and the other helpers are told.
 
 ```quint
 pure def maySetAccess(c: CareCircle, by: ActorRole): bool =
@@ -419,6 +451,7 @@ pure def canSetScreenView(c: CareCircle, memberId: str, allowed: bool, by: Actor
   maySetAccess(c, by) and memberId != "senior" and c.knownIds.contains(memberId) and
     statusOf(c, memberId) != RevokedMember and
     roleOf(c, memberId) != ConciergeAgent and
+    (allowed implies effectiveRemoteControl(c)) and
     personOf(c, memberId).canViewScreen != allowed
 
 pure def setScreenView(c: CareCircle, memberId: str, allowed: bool, by: ActorRole): CareCircle = {
@@ -434,7 +467,7 @@ pure def canSetScreenControl(c: CareCircle, memberId: str, allowed: bool, by: Ac
   maySetAccess(c, by) and memberId != "senior" and c.knownIds.contains(memberId) and
     statusOf(c, memberId) != RevokedMember and
     roleOf(c, memberId) != ConciergeAgent and
-    (allowed implies c.videoCallingEnabled) and
+    (allowed implies effectiveRemoteControl(c)) and
     personOf(c, memberId).canControlScreen != allowed
 
 pure def setScreenControl(c: CareCircle, memberId: str, allowed: bool, by: ActorRole): CareCircle = {
@@ -483,12 +516,15 @@ pure def sometimesAccessRaisedBySenior(c: CareCircle): bool =
   personOf(c, "editor1").canControlScreen
 
 pure val eval_witness_sometimesScreenViewWithoutControl = (
+  ("setVideoCallingEnabled", true, SeniorOwner),
+  ("setRemoteControlEnabled", true, SeniorOwner),
   ("inviteMember", "editor1", "Ed", CaregiverEditor, PrimaryCaregiver),
   ("setScreenView", "editor1", true, SeniorOwner)
 )
 
 pure val eval_witness_sometimesAccessRaisedBySenior = (
   ("setVideoCallingEnabled", true, SeniorOwner),
+  ("setRemoteControlEnabled", true, SeniorOwner),
   ("inviteMember", "editor1", "Ed", CaregiverEditor, PrimaryCaregiver),
   ("setScreenControl", "editor1", true, SeniorOwner)
 )
@@ -620,7 +656,8 @@ pure val eval_witness_sometimesHelperCallsHerMom = ("chooseCallsHer", "primary",
 > as every open problem is one their trade fixes; a gas smell pauses every
 > visit, and Services reads "home paused". On Susan's phone the row names me by
 > the word she chose for me, as in "Mom reported a gas smell · 9:41 am" with
-> "Video call Mom" when she calls me Mom. When it is dealt with, I tell Grace
+> "Video call Mom" when video calling is enabled (or calling her phone when
+> video calling is off) when she calls me Mom. When it is dealt with, I tell Grace
 > so, as in "Grace, the water's fixed", or Susan closes it from that row on
 > her phone.
 

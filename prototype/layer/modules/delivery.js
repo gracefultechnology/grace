@@ -338,7 +338,7 @@ function shopView() {
   const placed = order && order.stage === 'placed';
   const shown = lines.filter((line) => delivery.showMore || line.kind !== 'extra' || line.inCart);
   const more = shown.length < lines.length ? `<button class="a-btn" data-ax="gx-ds-more" data-t="ds-more">${axi('plus', 22, 2.4)}Show more groceries</button>` : '';
-  const tile = (line) => `<button class="gx-ds-item${line.inCart ? '' : ' out'}" data-ax="gx-ds-line:${line.id}" data-t="ds-line-${line.id}" aria-pressed="${line.inCart}" aria-label="${esc(line.inCart ? `Take ${line.name.toLowerCase()} off your list` : `Add ${line.name.toLowerCase()} to your list`)}">${foodArt(line.id, 76)}<span class="gx-ds-tick">${line.inCart ? axi('check', 22, 3) : ''}${esc(line.name)}</span></button>`;
+  const tile = (line) => `<button class="gx-ds-item${line.inCart ? '' : ' out'}" data-ax="gx-ds-line:${line.id}" data-t="ds-line-${line.id}" data-story='spec/concierge/groceryAndErrands.md, "Story: Restock the usual"' data-quint="changeCart" aria-pressed="${line.inCart}" aria-label="${esc(line.inCart ? `Take ${line.name.toLowerCase()} off your list` : `Add ${line.name.toLowerCase()} to your list`)}">${foodArt(line.id, 76)}<span class="gx-ds-tick">${line.inCart ? axi('check', 22, 3) : ''}${esc(line.name)}</span></button>`;
   const onList = shown.filter((line) => line.inCart);
   const offList = shown.filter((line) => !line.inCart);
   const tiles = `${orderBanner()}<h3 class="a-h2">On your list${onList.length ? ` (${onList.length})` : ''}</h3>${onList.length ? `<div class="gx-ds-items" role="group" aria-label="On your list">${onList.map(tile).join('')}</div>` : '<div class="a-s">Nothing on your list yet</div>'}${offList.length ? `<h3 class="a-h2">Tap to add</h3><div class="gx-ds-items" role="group" aria-label="Tap to add" data-t="ds-add-more">${offList.map(tile).join('')}</div>` : ''}`;
@@ -348,8 +348,8 @@ function shopView() {
   }
   const needsOk = overLimit() && !approved;
   const button = needsOk
-    ? `<button class="a-btn prom" data-ax="gx-ds-ask-susan" data-t="ds-ask-susan" data-final${count ? '' : ' aria-disabled="true"'}>Ask Susan to OK it</button>`
-    : `<button class="a-btn prom" data-ax="gx-ds-checkout" data-t="ds-checkout"${count ? '' : ' aria-disabled="true"'}>${esc(CHECK_OUT)}</button>`;
+    ? `<button class="a-btn prom" data-ax="gx-ds-ask-susan" data-t="ds-ask-susan" data-story='spec/concierge/groceryAndErrands.md, "Story: Over the limit"' data-quint="submitGroceryCart" data-final${count ? '' : ' aria-disabled="true"'}>Ask Susan to OK it</button>`
+    : `<button class="a-btn prom" data-ax="gx-ds-checkout" data-t="ds-checkout" data-story='spec/concierge/groceryAndErrands.md, "Story: Restock the usual"' data-quint="submitGroceryCart"${count ? '' : ' aria-disabled="true"'}>${esc(CHECK_OUT)}</button>`;
   const note = approved ? `<div class="a-s" style="display:flex;align-items:center;gap:12px">${susan(40)}Susan said yes</div>`
     : needsOk ? `<div class="a-s">${spendLimitCents('delivery') ? `Over ${money(spendLimitCents('delivery'))}, so Susan OKs it first.` : 'Susan OKs every order first.'}</div>` : '';
   return `<div class="gx-ds-shop${X.ts === 'Largest' ? ' gx-ds-big' : ''}"><div class="gx-ds-groups">${tiles}</div><div class="gx-ds-side"><aside class="a-panel gx-ds-sum" aria-label="Your order">${head}${count ? `<div class="gx-ds-total">${money(total)}</div><div class="a-s">${itemsWord(count)}</div>` : '<div class="a-s">Tap what you need.</div>'}<div class="a-s">${esc(withCapitalFirst(`can come ${dayWords(deliveryWindow().day)},`))} <span style="white-space:nowrap">${esc(windowWords(deliveryWindow()))}</span>${esc(afterWords(deliveryWindow()))}</div>${note}${button}${more}</aside></div></div>`;

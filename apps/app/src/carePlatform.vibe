@@ -85,7 +85,7 @@ import type { ReminderPlugin } from "./accountPlugin.ts"
 import type { KeptReminderRecords, ReminderRecords } from "./preferencesPlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 import { companionSchedule, type CompanionCalendarEvent } from "./care/companionCalendar.ts"
-import { circleHandlers, conciergeHandlers, mediaHandlers, memoryHandlers, syncSavedStations, type StationStore } from "./care/domains.vibe"
+import { circleHandlers, conciergeHandlers, createDocumentVaultKeyStore, mediaHandlers, memoryHandlers, syncSavedStations, type DecryptedDocumentEnvelope, type StationStore } from "./care/domains.vibe"
 import { createLiveCall, type LiveCall, type LiveCallControl } from "./care/liveCall.ts"
 import { builtInStationStreams } from "./care/stations.ts"
 import {
@@ -104,7 +104,7 @@ import { familyAlertsIn, isObject, localPlans, parseHydratedReminders, reminderP
 import { keptReminders } from "./care/keptReminders.vibe"
 import { waitingReminders } from "./care/waitingReminders.vibe"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
-import { type RemoteHelpRequest, applyRemoteCallingPayload, applyScreenControl, liveCallWanted, remoteHandlers, visibleRemotePointer, wireWorkspaceAndKillListeners } from "./care/remote.vibe"
+import { type RemoteHelpRequest, WebsiteTouch, applyRemoteCallingPayload, applyScreenControl, executeKillSwitchLocked, liveCallWanted, remoteHandlers, visibleRemotePointer, wireWorkspaceAndKillListeners } from "./care/remote.vibe"
 import { currentDocument, type RemotePointer } from "./care/screenControl.ts"
 import { wellnessHandlers } from "./care/wellness.vibe"
 import {
@@ -114,8 +114,8 @@ import {
   createEnclaveClient,
   type EnclaveSyncClient,
 } from "./enclaveClient.vibe"
-import { videoCallingFlag } from "./videoCallingFlag.ts"
-import type { PrivateViewPlugin } from "./surfacePlugin.ts"
+import { remoteControlFlag, videoCallingFlag } from "./videoCallingFlag.ts"
+import { activeScreenCapture, type PrivateViewPlugin, type ScreenCapturePlugin } from "./surfacePlugin.ts"
 
 export type { CarePlatformSnapshot, RideBookingDraft, RemoteHelpRequest, NewMedicineInput, NewReminderInput, VideoClipInfo }
 export { isRemoteSessionStoppable, isRemoteStopPillVisible } from "./care/remote.vibe"
@@ -127,6 +127,8 @@ export type CareBoundary = {
   readonly householdId?: string
   readonly pollIntervalMs?: number
   readonly videoCallingEnabled?: boolean
+  readonly remoteControlEnabled?: boolean
+  readonly screenCapture?: ScreenCapturePlugin
   readonly liveCall?: LiveCall
   readonly call?: Call
   readonly circle?: CareCircle
@@ -212,6 +214,7 @@ export service CarePlatform {
   declineSavedDetail(factKey: string, version: number): CarePlatformSnapshot!!
   forgetSavedDetail(factKey: string, version: number): CarePlatformSnapshot!!
   forgetAllSavedDetails(): CarePlatformSnapshot!!
+  decryptSharedDocument(ciphertextHex: string): DecryptedDocumentEnvelope!unknown
   shareMediaWithFamily(req: { readonly kind: "photo" | "document"; readonly id: string; readonly name: string; readonly recipientId: string; readonly content?: Uint8Array }): CarePlatformSnapshot!!
   proposeTabletReminder(input: NewReminderInput): CarePlatformSnapshot!!
   answerTabletReminder(id: string, input: NewReminderInput | null): CarePlatformSnapshot!!
@@ -303,6 +306,7 @@ export service CarePlatform {
 
 const snapshotKeys = [
   "remote",
+  "remoteControlEnabled",
   "livekit",
   "liveCall",
   "remotePointer",
@@ -435,6 +439,7 @@ effect function createCareDomain(
   dispatchContext: ConciergeDispatchContext,
   boundary: CareBoundary,
   videoCallingEnabled: boolean,
+  remoteControlEnabled: boolean,
 ): CareDomain!! {
   const medicinesRef = try Ref.make<Medicines>(boundary.medicines ?? medicationsInitial)
   const refillChannelRef = try Ref.make<boolean>(false)
@@ -455,11 +460,18 @@ effect function createCareDomain(
       deviceHardening: DeviceHardeningService,
     })
     const domain: CareDomain = { ...services, medicinesRef, refillChannelRef }
+    const effectiveRemote = videoCallingEnabled && remoteControlEnabled
     if ((try domain.remote.state()).videoCallingEnabled !== videoCallingEnabled) {
       domain.remote.send({ type: "syncVideoCallingEnabled", on: videoCallingEnabled }, sharedSentBy("CallServer")) catch () => undefined
     }
+    if ((try domain.remote.state()).remoteControlEnabled !== effectiveRemote) {
+      domain.remote.send({ type: "syncRemoteControlEnabled", on: effectiveRemote }, sharedSentBy("CallServer")) catch () => undefined
+    }
     if ((try domain.circle.state()).videoCallingEnabled !== videoCallingEnabled) {
       domain.circle.setVideoCallingEnabled(videoCallingEnabled, sharedSentBy("SeniorOwner")) catch () => undefined
+    }
+    if ((try domain.circle.state()).remoteControlEnabled !== effectiveRemote) {
+      domain.circle.receiveWithReceipts({ type: "setRemoteControlEnabled", on: effectiveRemote }, sharedSentBy("SeniorOwner")) catch () => undefined
     }
     return domain
   }
@@ -608,6 +620,52 @@ effect function hydrateConciergeVerticals(input: {
   return true
 }
 
+effect function applyHydratedCompanionMedia(
+  mediaPayload: Record<string, unknown>,
+  videos: CareDomain["videos"],
+  clipsMetaRef: Ref.Ref<Readonly<Record<string, VideoClipInfo>>>,
+) {
+  const hydratedMedia = hydrateClipsFromPayload(mediaPayload)
+  if (hydratedMedia.clipIds.length === 0 && hydratedMedia.shows.length === 0) return
+  videos.send({ type: "setUpVideos" }, sentBy("VideoHost")) catch () => undefined
+  if (hydratedMedia.clipIds.length > 0) {
+    videos.send({ type: "observeClips", clips: [...hydratedMedia.clipIds] }, sentBy("VideoHost")) catch () => undefined
+    const existingMeta = try Ref.get(clipsMetaRef)
+    try Ref.set(clipsMetaRef, { ...existingMeta, ...hydratedMedia.clipsMeta })
+  }
+  for (const show of hydratedMedia.shows) {
+    videos.send({ type: "addShow", show }, sentBy("VideoHost")) catch () => undefined
+  }
+}
+
+effect function applyEnclaveHealthFeatures(
+  features: { readonly videoCallingEnabled?: boolean; readonly remoteControlEnabled?: boolean },
+  boundary: CareBoundary,
+  remote: CareDomain["remote"],
+  circle: CareDomain["circle"],
+  remoteControlEnabledRef: Ref.Ref<boolean>,
+) {
+  const serverVideo = features.videoCallingEnabled
+  const serverRemote = features.remoteControlEnabled
+  if (serverVideo !== undefined && (boundary.videoCallingEnabled === undefined || serverVideo === false)) {
+    remote.send({ type: "syncVideoCallingEnabled", on: serverVideo }, sharedSentBy("CallServer")) catch () => undefined
+    circle.setVideoCallingEnabled(serverVideo, sharedSentBy("SeniorOwner")) catch () => undefined
+  }
+  const effectiveVideo = (try remote.state()).videoCallingEnabled
+  const nextRemote = effectiveVideo && (
+    serverRemote !== undefined
+      ? (boundary.remoteControlEnabled === undefined ? serverRemote : boundary.remoteControlEnabled && serverRemote)
+      : (try Ref.get(remoteControlEnabledRef))
+  )
+  try Ref.set(remoteControlEnabledRef, nextRemote)
+  if ((try remote.state()).remoteControlEnabled !== nextRemote) {
+    remote.send({ type: "syncRemoteControlEnabled", on: nextRemote }, sharedSentBy("CallServer")) catch () => undefined
+  }
+  if ((try circle.state()).remoteControlEnabled !== nextRemote) {
+    circle.receiveWithReceipts({ type: "setRemoteControlEnabled", on: nextRemote }, sharedSentBy("SeniorOwner")) catch () => undefined
+  }
+}
+
 effect function hydrateCareFromEnclave(input: {
   readonly enclave: EnclaveSyncClient
   readonly startCaller: string
@@ -615,6 +673,7 @@ effect function hydrateCareFromEnclave(input: {
   readonly boundary: CareBoundary
   readonly domain: CareDomain
   readonly householdIdRef: Ref.Ref<string>
+  readonly remoteControlEnabledRef: Ref.Ref<boolean>
   readonly householdReachRef: Ref.Ref<HouseholdReach>
   readonly pendingPairingRef: Ref.Ref<PendingCompanionJoin | null>
   readonly answeredPairingRef: Ref.Ref<{ readonly memberId: string; readonly revision: number } | null>
@@ -637,6 +696,7 @@ effect function hydrateCareFromEnclave(input: {
     boundary,
     domain,
     householdIdRef,
+    remoteControlEnabledRef,
     householdReachRef,
     pendingPairingRef,
     answeredPairingRef,
@@ -708,6 +768,9 @@ effect function hydrateCareFromEnclave(input: {
     if (typeof healthPayload.householdId === "string" || typeof healthPayload.householdId === "number") {
       try Ref.set(householdIdRef, String(healthPayload.householdId))
     }
+    if (healthPayload.features !== undefined) {
+      try applyEnclaveHealthFeatures(healthPayload.features, boundary, remote, circle, remoteControlEnabledRef)
+    }
     const currentReach = try Ref.get(householdReachRef)
     try Ref.set(householdReachRef, householdAnswered(currentReach, startCaller))
     try refresh()
@@ -762,7 +825,7 @@ effect function hydrateCareFromEnclave(input: {
       try markRefused()
       return
     }
-    try applyRemoteCallingPayload(remote, livekitRef, callingPayload)
+    try applyRemoteCallingPayload(remote, livekitRef, callingPayload, try Ref.get(remoteControlEnabledRef))
   }
 
   if (isCurrent() && requestAllowed("/api/product/enclave/documents")) {
@@ -844,18 +907,7 @@ effect function hydrateCareFromEnclave(input: {
       return
     }
     if (mediaPayload !== undefined) {
-      const hydratedMedia = hydrateClipsFromPayload(mediaPayload)
-      if (hydratedMedia.clipIds.length > 0 || hydratedMedia.shows.length > 0) {
-        videos.send({ type: "setUpVideos" }, sentBy("VideoHost")) catch () => undefined
-        if (hydratedMedia.clipIds.length > 0) {
-          videos.send({ type: "observeClips", clips: [...hydratedMedia.clipIds] }, sentBy("VideoHost")) catch () => undefined
-          const existingMeta = try Ref.get(clipsMetaRef)
-          try Ref.set(clipsMetaRef, { ...existingMeta, ...hydratedMedia.clipsMeta })
-        }
-        for (const show of hydratedMedia.shows) {
-          videos.send({ type: "addShow", show }, sentBy("VideoHost")) catch () => undefined
-        }
-      }
+      try applyHydratedCompanionMedia(mediaPayload, videos, clipsMetaRef)
     }
   }
 
@@ -947,6 +999,7 @@ function bindCarePlatformService(
     declineSavedDetail: (factKey, version) => via((m) => m.declineSavedDetail(factKey, version)),
     forgetSavedDetail: (factKey, version) => via((m) => m.forgetSavedDetail(factKey, version)),
     forgetAllSavedDetails: () => via((m) => m.forgetAllSavedDetails()),
+    decryptSharedDocument: (ciphertextHex) => Effect.flatMap(currentMethods(), (m) => m.decryptSharedDocument(ciphertextHex)),
     shareMediaWithFamily: (req) => via((m) => m.shareMediaWithFamily(req)),
     proposeTabletReminder: (input) => via((m) => m.proposeTabletReminder(input)),
     answerTabletReminder: (id, input) => via((m) => m.answerTabletReminder(id, input)),
@@ -1032,19 +1085,23 @@ effect function watchCompanionPairingPolls(
 
 effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | undefined, keptRecords: KeptReminderRecords | undefined) {
   const sharedEnclave = try Effect.serviceOption(HouseholdEnclave)
+  const website = Option.getOrUndefined(try Effect.serviceOption(WebsiteTouch))
   const enclave = boundary.enclave ?? (Option.isSome(sharedEnclave)
     ? sharedEnclave.value.client
     : createEnclaveClient(undefined, boundary.sessionToken))
   if (boundary.sessionToken !== undefined) enclave.setSessionToken(boundary.sessionToken)
   const dispatchContext: ConciergeDispatchContext = {}
   const videoCallingEnabled = videoCallingFlag(boundary.videoCallingEnabled)
+  const initialRemoteControlEnabled = remoteControlFlag(boundary.remoteControlEnabled ?? boundary.call?.remoteControlEnabled, videoCallingEnabled)
+  const remoteControlEnabledRef = try Ref.make<boolean>(initialRemoteControlEnabled)
+  const screenCapture = boundary.screenCapture ?? activeScreenCapture()
 
   const sharedSavedDetails = try Effect.serviceOption(SavedDetailsMachine)
   const savedDetails = Option.isSome(sharedSavedDetails) && boundary.savedDetails === undefined
     ? sharedSavedDetails.value
     : try Effect.provide(SavedDetailsMachine, savedDetailsMachine(boundary.savedDetails))
 
-  const initialDomain = try createCareDomain(enclave, dispatchContext, boundary, videoCallingEnabled)
+  const initialDomain = try createCareDomain(enclave, dispatchContext, boundary, videoCallingEnabled, initialRemoteControlEnabled)
   const domainRef = try Ref.make<CareDomain>(initialDomain)
   const initialCaller = enclave.accountBound ? enclave.currentAccountId() : (enclave.currentAccountId() || "fixture")
   const initialEpoch = enclave.currentEpoch()
@@ -1070,6 +1127,8 @@ effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | u
   const remoteOutcomes = new Map<string, string>()
   const remoteOutcome = (r: TabletReminder) => `${r.outcomeDate ?? ""}/${r.outcome}/${r.snoozes}`
   const householdIdRef = try Ref.make<string>(boundary.householdId ?? "")
+  const documentKeyCacheRef = try Ref.make<Readonly<Record<string, string>>>({})
+  const documentKeyStore = createDocumentVaultKeyStore(householdIdRef, storage, documentKeyCacheRef)
   const morningMood = try Ref.make<string | null>(null)
   const lastNotice = try Ref.make<string | null>(null)
   const syncDegradedRef = try Ref.make<boolean>(false)
@@ -1083,11 +1142,15 @@ effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | u
 
   const read = effect {
     const d = try Ref.get(domainRef)
+    const remoteState = try d.remote.state()
+    const effectiveRemoteControl = remoteState.videoCallingEnabled && remoteState.remoteControlEnabled && (try Ref.get(remoteControlEnabledRef))
+    const rawPointer = try Ref.get(remotePointerRef)
     return try all({
-      remote: d.remote.state(),
+      remote: Effect.succeed(remoteState),
+      remoteControlEnabled: Effect.succeed(effectiveRemoteControl),
       livekit: Ref.get(livekitRef),
       liveCall: sync(() => liveCall.view()),
-      remotePointer: Effect.zipWith(d.remote.state(), Ref.get(remotePointerRef), visibleRemotePointer),
+      remotePointer: Effect.succeed(visibleRemotePointer(remoteState, rawPointer, effectiveRemoteControl)),
       circle: d.circle.state(),
       auditLog: d.auditLog.state(),
       music: d.music.get(),
@@ -1123,7 +1186,7 @@ effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | u
   effect function refresh(notice?: string | null): CarePlatformSnapshot!! {
     if (notice !== undefined) try Ref.set(lastNotice, notice)
     const settled: CarePlatformSnapshot = try read
-    try sync(() => liveCall.reconcile(liveCallWanted(settled.remote, settled.livekit)))
+    try sync(() => liveCall.reconcile(liveCallWanted(settled.remote, settled.livekit, settled.remoteControlEnabled)))
     const built: CarePlatformSnapshot = try read
     const previous = try SubscriptionRef.get(stateRef)
     if (snapshotKeys.every((key) => Object.is(previous[key], built[key]))) return previous
@@ -1146,11 +1209,11 @@ effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | u
     kept: keptReminders(enclave, keptRecords),
   })
   return {
-    sharedEnclave, enclave, dispatchContext, videoCallingEnabled, savedDetails, initialDomain, domainRef, initialCaller,
+    sharedEnclave, enclave, dispatchContext, videoCallingEnabled, remoteControlEnabledRef, screenCapture, documentKeyStore, savedDetails, initialDomain, domainRef, initialCaller,
     initialEpoch, householdReachRef, pendingPairingRef, answeredPairingRef, livekitRef, stationStore, clipsMetaRef, rideDraftRef,
     storage, companionEvents, companionRevision, remindersRef, dueReminderRef, reminderDraft, reminderRevision, familyAlertsRef,
     remoteOutcomes, remoteOutcome, householdIdRef, morningMood, lastNotice, syncDegradedRef, syncErrorRef,
-    hydrationFiberRef, scope, gate, liveCall, remotePointerRef, stateRef, refresh, recordSyncDegraded, pollIntervalMs, waiting
+    hydrationFiberRef, scope, gate, liveCall, remotePointerRef, stateRef, refresh, recordSyncDegraded, pollIntervalMs, waiting, website
   }
 }
 
@@ -1417,12 +1480,25 @@ export const carePlatform = (
   effect {
     const runtime = try careRuntime(boundary, records, keptRecords)
     const {
-      sharedEnclave, enclave, dispatchContext, videoCallingEnabled, savedDetails, initialDomain, domainRef, initialCaller,
+      sharedEnclave, enclave, dispatchContext, videoCallingEnabled, remoteControlEnabledRef, screenCapture, documentKeyStore, savedDetails, initialDomain, domainRef, initialCaller,
       initialEpoch, householdReachRef, pendingPairingRef, answeredPairingRef, livekitRef, stationStore, clipsMetaRef, rideDraftRef,
       storage, companionEvents, companionRevision, remindersRef, dueReminderRef, reminderDraft, reminderRevision, familyAlertsRef,
       remoteOutcomes, householdIdRef, morningMood, lastNotice, syncDegradedRef, syncErrorRef, hydrationFiberRef, scope,
-      gate, liveCall, remotePointerRef, stateRef, refresh, recordSyncDegraded, pollIntervalMs, waiting
+      gate, liveCall, remotePointerRef, stateRef, refresh, recordSyncDegraded, pollIntervalMs, waiting, website
     } = runtime
+
+    const isVideoCallingEnabled = () => effect {
+      const d = try Ref.get(domainRef)
+      return (try d.remote.state()).videoCallingEnabled
+    }
+    const isRemoteControlEnabled = () => effect {
+      const d = try Ref.get(domainRef)
+      const remoteState = try d.remote.state()
+      return remoteState.videoCallingEnabled && remoteState.remoteControlEnabled && (try Ref.get(remoteControlEnabledRef))
+    }
+
+    const mayReach = (path: string) => Effect.map(Ref.get(householdReachRef), (reach) =>
+      (!enclave.accountBound || reach.status === "HouseholdConnected") && householdRequestAllowed(reach, reach.caller, path))
 
     const run: RunCareEffect = (action, refusalNotice = "That action isn’t available right now") =>
       gate.withPermits(1)(effect {
@@ -1435,11 +1511,11 @@ export const carePlatform = (
       return {
         syncCircleToCalling: circleDomain.syncCircleToCalling,
         methods: {
-          ...remoteHandlers(d.remote, livekitRef, d.music, d.videos, gate, scope, privacy, enclave, refresh, run),
+          ...remoteHandlers(d.remote, livekitRef, d.music, d.videos, gate, scope, privacy, screenCapture, isRemoteControlEnabled, enclave, refresh, run),
           ...wellnessHandlers(d.wellness, d.nonSamd, morningMood, enclave, run),
           ...circleDomain.handlers,
           ...mediaHandlers(d.music, d.videos, enclave, stationStore, run),
-          ...memoryHandlers(savedDetails, enclave, run),
+          ...memoryHandlers(savedDetails, enclave, run, documentKeyStore),
           ...reminderPlans(remindersRef, dueReminderRef, reminderRevision, familyAlertsRef, reminderDraft, storage, enclave, boundary.reminders !== undefined, waiting, refresh, run),
           ...conciergeHandlers(d.circle, d.rides, d.grocery, { service: d.medications, ref: d.medicinesRef, refillChannel: d.refillChannelRef, drugLookup: d.drugLookup }, d.homeServices, d.auditLog, rideDraftRef, householdIdRef, enclave, dispatchContext, run, recordSyncDegraded),
           // spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"
@@ -1514,24 +1590,18 @@ export const carePlatform = (
       gate,
       scope,
       privacy,
+      screenCapture,
+      liveCall,
       enclave,
       refresh,
       boundary.remoteRequests ?? Stream.empty,
       pollIntervalMs,
-      videoCallingEnabled,
-      () => effect {
-        if (!videoCallingEnabled) return false
-        const reach = try Ref.get(householdReachRef)
-        return (!enclave.accountBound || reach.status === "HouseholdConnected")
-          && householdRequestAllowed(reach, reach.caller, "/api/product/enclave/calling")
-      },
+      isVideoCallingEnabled,
+      isRemoteControlEnabled,
+      () => effect { return (try isVideoCallingEnabled()) && (try mayReach("/api/product/enclave/calling")) },
       recordSyncDegraded,
       () => Effect.flatMap(Ref.get(domainRef), (d) => syncSavedStations(enclave, d.music, stationStore)),
-      () => effect {
-        const reach = try Ref.get(householdReachRef)
-        return (!enclave.accountBound || reach.status === "HouseholdConnected")
-          && householdRequestAllowed(reach, reach.caller, "/api/product/enclave/companion/stations")
-      },
+      () => mayReach("/api/product/enclave/companion/stations"),
     )
     try fork.scoped Stream.runForEach(
       Stream.callback<void>((queue) => acquireRelease(
@@ -1547,7 +1617,14 @@ export const carePlatform = (
       )),
       (control) => gate.withPermits(1)(effect {
         const d = try Ref.get(domainRef)
-        if (try applyScreenControl(d.remote, remotePointerRef, control, currentDocument())) try refresh()
+        const remoteOn = try isRemoteControlEnabled()
+        if (try applyScreenControl(d.remote, remotePointerRef, control, currentDocument(), scope, {
+          remoteControlEnabled: remoteOn,
+          liveCall,
+          screenCapture,
+          website,
+          onKillSwitch: (trigger) => executeKillSwitchLocked(d.remote, scope, privacy, screenCapture, enclave, trigger, refresh),
+        })) try refresh()
       }),
     )
     try initialHandlers.syncCircleToCalling()
@@ -1570,6 +1647,7 @@ export const carePlatform = (
         boundary: hydrateBoundary,
         domain,
         householdIdRef,
+        remoteControlEnabledRef,
         householdReachRef,
         pendingPairingRef,
         answeredPairingRef,
@@ -1605,7 +1683,7 @@ export const carePlatform = (
           try Ref.set(hydrationFiberRef, null)
         }
         const nextBundle = try gate.withPermits(1)(effect {
-          const freshDomain = try createCareDomain(enclave, dispatchContext, {}, videoCallingEnabled)
+          const freshDomain = try createCareDomain(enclave, dispatchContext, {}, videoCallingEnabled, try Ref.get(remoteControlEnabledRef))
           const freshHandlers = buildHandlers(freshDomain)
           try freshHandlers.syncCircleToCalling()
           try Ref.set(domainRef, freshDomain)

@@ -22,6 +22,7 @@ import {
   careCircleLive,
   defaultCryptoBackend,
   hashChainEntry,
+  isRemoteControlEnabled,
   isVideoCallingEnabled,
   minRetentionDays,
   personOf,
@@ -123,7 +124,13 @@ export effect function handleHealth(env: EnclaveEnv, db: EnclaveDbClient, accoun
       legacyUnattestedSmsRemoved: true,
     },
     wormRetentionMinDays: Math.max(minRetentionDays, minWormRetentionDays),
-    features: { videoCallingEnabled: isVideoCallingEnabled(env.GRACE_ENABLE_VIDEO_CALLING) },
+    features: {
+      videoCallingEnabled: isVideoCallingEnabled(env.GRACE_ENABLE_VIDEO_CALLING),
+      remoteControlEnabled: isRemoteControlEnabled(
+        env.GRACE_ENABLE_REMOTE_CONTROL,
+        isVideoCallingEnabled(env.GRACE_ENABLE_VIDEO_CALLING),
+      ),
+    },
   })
 }
 
@@ -894,6 +901,28 @@ export effect function handleCirclePost(
         })
         return { kind: "responded" as const, response }
       }
+      if (
+        body.action === "setRemoteControlEnabled" &&
+        body.on &&
+        !isRemoteControlEnabled(env.GRACE_ENABLE_REMOTE_CONTROL, isVideoCallingEnabled(env.GRACE_ENABLE_VIDEO_CALLING))
+      ) {
+        const response = try auditedDeny(tx, caller.householdId, "Auth", "circle.setRemoteControlEnabled.remote_control_disabled", "AuditEnclaveService", 403, {
+          error: "remote_control_disabled",
+          action: body.action,
+        })
+        return { kind: "responded" as const, response }
+      }
+      if (
+        (body.action === "setScreenView" || body.action === "setScreenControl") &&
+        body.allowed &&
+        !isRemoteControlEnabled(env.GRACE_ENABLE_REMOTE_CONTROL, isVideoCallingEnabled(env.GRACE_ENABLE_VIDEO_CALLING))
+      ) {
+        const response = try auditedDeny(tx, caller.householdId, "Auth", `circle.${body.action}.remote_control_disabled`, "AuditEnclaveService", 403, {
+          error: "remote_control_disabled",
+          action: body.action,
+        })
+        return { kind: "responded" as const, response }
+      }
       const current = try loadCareCircleState(tx, caller.householdId, env)
       provide careCircleLive(current) {
         const circle = try CareCircleService
@@ -913,6 +942,7 @@ export effect function handleCirclePost(
             when { action: "seniorVeto" }: try circle.seniorVeto(try admit(by, ["SeniorOwner"]));
             when { action: "pairCompanion", let memberId }: try circle.pairCompanion(memberId, by);
             when { action: "setVideoCallingEnabled", let on }: try circle.setVideoCallingEnabled(on, try admit(by, ["SeniorOwner", "PrimaryCaregiver"]));
+            when { action: "setRemoteControlEnabled", let on }: try circle.setRemoteControlEnabled(on, try admit(by, ["SeniorOwner", "PrimaryCaregiver"]));
             when { action: "setScreenView", let memberId, let allowed }: try circle.setScreenView(memberId, allowed, try admit(by, ["SeniorOwner", "PrimaryCaregiver"]));
             when { action: "setScreenControl", let memberId, let allowed }: try circle.setScreenControl(memberId, allowed, try admit(by, ["SeniorOwner", "PrimaryCaregiver"]));
             when { action: "setPhoto", let memberId, let hash }: try circle.setPhoto(memberId, hash, by);
@@ -960,7 +990,9 @@ export effect function handleCirclePost(
             }
             try persistCircleHouseholdSettings(tx, caller.householdId, next)
           } else if (body.action === "setVideoCallingEnabled") {
-            try persistCircleHouseholdSettings(tx, caller.householdId, next, !body.on)
+            try persistCircleHouseholdSettings(tx, caller.householdId, next, !body.on, body.on ? undefined : true)
+          } else if (body.action === "setRemoteControlEnabled") {
+            try persistCircleHouseholdSettings(tx, caller.householdId, next, undefined, !body.on)
           } else {
             try persistCircleHouseholdSettings(tx, caller.householdId, next)
           }

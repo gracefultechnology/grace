@@ -4,12 +4,16 @@ The current request includes email, the calendar with reminders, Photos, Documen
 
 The visual direction is the prototype's Figtree typography, soft gradient frame, glass surfaces, lilac conversation and familiar browser. Keep the calendar, email and internet previews, persistent labeled Ask Grace entry, compact bottom assistance, expanded chat, website keyboard state and caption strip. No provider page is restyled. Layout dimensions are responsive to measured usable space and native keyboard insets; prototype canvas dimensions are references, not fixed runtime assumptions. Exact tokens, visual comparison, accessible labels and hardware readability are implementation acceptance criteria.
 
-Home keeps Calendar beside Email and Internet, then Reminders and optional
-Video calling. Photos, [website shortcuts](./shortcuts.md), Documents and
-Passwords follow. A shortcut opens its website in the browser. Only the
+Home keeps Calendar beside Email and Internet, then optional Video calling (when
+`videoCallingEnabled` is on), Reminders, Photos, the eight default [website shortcuts](./shortcuts.md)
+(`YouTube`, `Spotify`, `Instacart`, `Uber`, `TaskRabbit`, `Facebook`, `Instagram`, `Wikipedia`),
+Documents and Passwords — 7 stops on the Home track by default (8 with Video calling enabled),
+matching `prototype/layer/core.js`. A shortcut opens its website in the browser. Only the
 person taps a website's sign-in, payment, booking, order or publishing control.
 Back from any other Home page returns to the first. Existing native services
-stay available. Each card reports only what its owner observed. A service
+(`Music`, `Videos`, `Rides`, `Delivery`, `Services`) stay available by voice,
+calendar, and Companion even while the eight web shortcuts hold the Home track positions.
+Each glance reports only what its owner observed. A service
 that needs setup says “Not set up” and offers “Ask Susan to set this up”.
 Grace can prepare and read back a request. Only Margaret or an authorized
 person using Companion can submit a native service request.

@@ -377,15 +377,31 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       const actor = "IdentityProvider"
       const ts = "1765000000"
       const sig = signSystemActor(systemSecret, actor, ts)
-      const verifiedHmac = try invokeRoute({
-        method: "POST",
-        path: "/api/product/enclave/concierge/human-desk",
-        body: { action: "verifyAgentPosture", agentId: "agent-hmac-1", fido2Ok: true, vdiOk: true },
-        account: "acc_p7_concierge",
-        headers: {
-          "x-grace-system-actor": actor,
-          "x-grace-system-timestamp": ts,
-          "x-grace-system-signature": `sha256=${sig}`,
+      const hmacHeaders = {
+        "x-grace-system-actor": actor,
+        "x-grace-system-timestamp": ts,
+        "x-grace-system-signature": `sha256=${sig}`,
+      }
+      const postureNowIso = new Date(try Clock.currentTimeMillis).toISOString()
+      const verifyPostureHmac = (extra: Readonly<Record<string, unknown>>) =>
+        invokeRoute({
+          method: "POST",
+          path: "/api/product/enclave/concierge/human-desk",
+          body: { action: "verifyAgentPosture", agentId: "agent-hmac-1", fido2Ok: true, vdiOk: true, ...extra },
+          account: "acc_p7_concierge",
+          headers: hmacHeaders,
+        })
+      const barePostureBlocked = try verifyPostureHmac({})
+      try expectDeep([barePostureBlocked.status, barePostureBlocked.body.error], [403, "posture_evidence_invalid"])
+      const verifiedHmac = try verifyPostureHmac({
+        evidence: {
+          fido2CredentialId: "cred-hmac-1",
+          authenticatorDataHex: "ab".repeat(37),
+          clientDataHashHex: "cd".repeat(32),
+          fido2SignatureHex: "ef".repeat(32),
+          vdiSessionId: "vdi-hmac-1",
+          vdiPostureDigestHex: "12".repeat(32),
+          verifiedAtIso: postureNowIso,
         },
       })
       try expectDeep(verifiedHmac.status, 200)
@@ -467,7 +483,7 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
 
       const defaultHealth = try invokeRoute({ method: "GET", path: "/api/product/enclave/health", account: "acc_p7_senior" })
       try expectDeep(defaultHealth.status, 200)
-      try expectDeep(defaultHealth.body.features, { videoCallingEnabled: false })
+      try expectDeep(defaultHealth.body.features, { videoCallingEnabled: false, remoteControlEnabled: false })
       const defaultCallingGet = try invokeRoute({ method: "GET", path: "/api/product/enclave/calling", account: "acc_p7_senior" })
       try expectDeep([defaultCallingGet.status, defaultCallingGet.body.error], [403, "feature_disabled"])
       const defaultCallingPost = try invokeRoute({ method: "POST", path: "/api/product/enclave/calling", body: { action: "joinCall" }, account: "acc_p7_senior" })
@@ -475,9 +491,9 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       const defaultWebhook = try invokeRoute({ method: "POST", path: "/api/product/enclave/webhooks/livekit", body: { event: "room_finished" }, unauthenticated: true })
       try expectDeep([defaultWebhook.status, defaultWebhook.body.error], [403, "feature_disabled"])
       const defaultControlBlocked = try invokeRoute({ method: "POST", path: "/api/product/enclave/circle", body: { action: "setScreenControl", memberId: "editor", allowed: true }, account: "acc_p7_senior" })
-      try expectDeep([defaultControlBlocked.status, defaultControlBlocked.body.error], [403, "care_circle_rejected"])
-      const defaultViewAllowed = try invokeRoute({ method: "POST", path: "/api/product/enclave/circle", body: { action: "setScreenView", memberId: "helper", allowed: true }, account: "acc_p7_senior" })
-      try expectDeep(defaultViewAllowed.status, 200)
+      try expectDeep([defaultControlBlocked.status, defaultControlBlocked.body.error], [403, "remote_control_disabled"])
+      const defaultViewBlocked = try invokeRoute({ method: "POST", path: "/api/product/enclave/circle", body: { action: "setScreenView", memberId: "helper", allowed: true }, account: "acc_p7_senior" })
+      try expectDeep([defaultViewBlocked.status, defaultViewBlocked.body.error], [403, "remote_control_disabled"])
 
       const egressServer = try Effect.promise(() => startLoopbackProviderServer(() => undefined))
       try (effect {
@@ -497,7 +513,20 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         GOOGLE_PLACES_API_KEY: "places-test",
       })
       const enabledHealth = try invokeRoute({ method: "GET", path: "/api/product/enclave/health", account: "acc_p7_senior", env: fullEnv })
-      try expectDeep(enabledHealth.body.features, { videoCallingEnabled: true })
+      try expectDeep(enabledHealth.body.features, { videoCallingEnabled: true, remoteControlEnabled: false })
+      const remoteOffAskBlocked = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/calling",
+        body: { event: { type: "askScreen", who: "primary" } },
+        account: "acc_p7_primary",
+        env: fullEnv,
+      })
+      try expectDeep([remoteOffAskBlocked.status, remoteOffAskBlocked.body.error], [403, "remote_control_disabled"])
+      const bothFlagsEnv = baseEnv({ ...fullEnv, GRACE_ENABLE_REMOTE_CONTROL: "true" })
+      const bothHealth = try invokeRoute({ method: "GET", path: "/api/product/enclave/health", account: "acc_p7_senior", env: bothFlagsEnv })
+      try expectDeep(bothHealth.body.features, { videoCallingEnabled: true, remoteControlEnabled: true })
+      const remoteOnViewAllowed = try invokeRoute({ method: "POST", path: "/api/product/enclave/circle", body: { action: "setScreenView", memberId: "helper", allowed: true }, account: "acc_p7_senior", env: bothFlagsEnv })
+      try expectDeep(remoteOnViewAllowed.status, 200)
 
       const syncCall = try invokeRoute({
         method: "POST",
@@ -529,13 +558,14 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep(livekit.url, egressServer.origin)
       try expectDeep(livekit.roomName, "grace-call-hh_pass7")
       try expectDeep(livekit.identity, "senior")
-      try expectDeep(livekit.transport, "emulator")
+      try expectDeep(livekit.transport, "livekit")
       const jwtParts = livekit.token.split(".")
       try expectDeep(jwtParts.length, 3)
       const jwtPayload = decodeJwtPayload(livekit.token)
       try expectDeep(jwtPayload.iss, "LK_TEST_KEY")
       try expectDeep(jwtPayload.sub, "senior")
       try expectDeep((jwtPayload.video as Record<string, unknown>).roomJoin, true)
+      try expectDeep((jwtPayload.video as Record<string, unknown>).canPublishData, false)
 
       const primaryPoll = try invokeRoute({
         method: "GET",
@@ -545,7 +575,7 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       })
       try expectDeep(primaryPoll.status, 200)
       const primaryLk = primaryPoll.body.livekit as { readonly identity: string; readonly transport: string; readonly token: string }
-      try expectDeep([primaryLk.identity, primaryLk.transport, decodeJwtPayload(primaryLk.token).sub], ["primary", "emulator", "primary"])
+      try expectDeep([primaryLk.identity, primaryLk.transport, decodeJwtPayload(primaryLk.token).sub], ["primary", "livekit", "primary"])
       try expectDeep(egressServer.requests.some((r) => r.url === "/twirp/livekit.RoomService/CreateRoom"), true)
       try expectDeep(egressServer.requests.some((r) => r.url === "/3/device/apns-voip-tok-1"), true)
       try expectDeep(egressServer.requests.some((r) => r.url === "/v1/projects/grace-companion/messages:send"), true)
@@ -1051,10 +1081,30 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep([wellComplete.status, wellComplete.body.error], [200, undefined], "wellComplete")
       try expectDeep((wellComplete.body.state as Record<string, unknown>).checkInStatus, "CheckInCompleted")
 
-      const leaseIssued = try invokeRoute({
+      const attestNowIso = new Date(try Clock.currentTimeMillis).toISOString()
+      const bareLeaseDenied = try invokeRoute({
         method: "POST",
         path: "/api/product/enclave/device/hardening",
         body: { action: "issueAttestedLease", att: "AospKeyAttestAvbVerified", avbOk: true },
+        headers: { "x-grace-system-secret": systemSecret },
+      })
+      try expectDeep([bareLeaseDenied.status, bareLeaseDenied.body.error], [403, "attestation_evidence_invalid"])
+      const leaseIssued = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/device/hardening",
+        body: {
+          action: "issueAttestedLease",
+          att: "AospKeyAttestAvbVerified",
+          avbOk: true,
+          evidence: {
+            nonce: "nonce-grace-aosp-0001",
+            token: "attest-token-aosp-0001",
+            certificateChainSha256Hex: "aa".repeat(32),
+            signatureHex: "bb".repeat(32),
+            verifiedBootDigestHex: "cc".repeat(32),
+            issuedAtIso: attestNowIso,
+          },
+        },
         headers: { "x-grace-system-secret": systemSecret },
       })
       try expectDeep([leaseIssued.status, leaseIssued.body.error], [200, undefined], "leaseIssued")
@@ -1219,7 +1269,7 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       const joinedState = joined.body.state as Record<string, unknown>
       const joinedLk = joined.body.livekit as Record<string, unknown>
       try expectDeep(joinedState.phase, "Live")
-      try expectDeep([joinedLk.identity, joinedLk.transport, joinedLk.roomName], ["primary", "emulator", "grace-call-hh_pass7"])
+      try expectDeep([joinedLk.identity, joinedLk.transport, joinedLk.roomName], ["primary", "livekit", "grace-call-hh_pass7"])
       try expectDeep(typeof joinedLk.token === "string" && joinedLk.token.split(".").length === 3, true)
 
       const linkLostWh = try sendWebhook({ event: "participant_connection_aborted", room: roomMeta, participant: { identity: "primary" } })
@@ -1249,23 +1299,31 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         },
         account: "acc_p7_senior",
       })).status, 200, "senior prepareRide")
+      const seniorQuoteBody = {
+        action: "quoteRide",
+        id: "ride-senior-1",
+        provider: "UberHealth",
+        fareCents: 1850,
+        fareMaxCents: 2150,
+        returnFareCents: 0,
+        pickupEtaMin: 6,
+        quoteRef: "quote-ride-senior-1",
+        expiresAt: 1000,
+      }
+      const seniorInjectedQuoteDenied = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/concierge/rides",
+        body: seniorQuoteBody,
+        account: "acc_p7_senior",
+      })
+      try expectDeep([seniorInjectedQuoteDenied.status, seniorInjectedQuoteDenied.body.error], [403, "forbidden_actor"])
       const seniorQuoted = try invokeRoute({
         method: "POST",
         path: "/api/product/enclave/concierge/rides",
-        body: {
-          action: "quoteRide",
-          id: "ride-senior-1",
-          provider: "UberHealth",
-          fareCents: 1850,
-          fareMaxCents: 2150,
-          returnFareCents: 0,
-          pickupEtaMin: 6,
-          quoteRef: "quote-ride-senior-1",
-          expiresAt: 1000,
-        },
-        account: "acc_p7_senior",
+        body: seniorQuoteBody,
+        account: "acc_p7_concierge",
       })
-      try expectDeep([seniorQuoted.status, seniorQuoted.body.error], [200, undefined], "senior quoteRide")
+      try expectDeep([seniorQuoted.status, seniorQuoted.body.error], [200, undefined], "concierge quoteRide")
       try expectDeep((seniorQuoted.body.quote as Record<string, unknown>).fareCents, 1850)
 
       try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "setUpServices", homeAddress: "123 Oak St" }, account: "acc_p7_primary" })).status, 200)

@@ -38,6 +38,7 @@ export type LiveCall = {
   readonly reconcile: (wanted: LiveCallWanted) => void;
   readonly subscribe: (listener: () => void) => () => void;
   readonly onControl: (listener: (control: LiveCallControl) => void) => () => void;
+  readonly publishControl?: (payload: Uint8Array | string) => Promise<boolean>;
   readonly close: () => void;
 };
 
@@ -189,6 +190,7 @@ export function createLiveCall(connect: ConnectLiveKit = connectLiveKitRoom): Li
         controlListeners.delete(listener);
       };
     },
+    publishControl: (payload) => session ? session.publishControlData(payload) : Promise.resolve(false),
     close: disconnect,
   };
 }

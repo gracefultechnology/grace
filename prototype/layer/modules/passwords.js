@@ -191,12 +191,12 @@ function listPage() {
   if (!vault.items.length) {
     return `<div class="gx-pw">${paymentEntry}${LAYER.ui.empty({ icon: 'lock', title: 'No passwords yet', line: 'Grace can save them when you sign in.', action: `<button class="a-btn prom" data-ax="gx-pw-add" data-t="pw-add">${axi('plus', 22, 2.4)}Add a password</button>` })}</div>`;
   }
-  const rows = vault.items.map((item) => `<div class="a-row" role="button" tabindex="0" data-ax="gx-pw-open:${item.id}" data-t="pw-${item.id}">${siteAvatar(item, 56)}<div style="min-width:0"><div class="a-ttl">${esc(item.site)}</div><div class="a-sub">${esc(item.user)}</div></div><span class="chev">${axi('chevR', 28, 2.2)}</span></div>`).join('');
+  const rows = vault.items.map((item) => `<div class="a-row" role="button" tabindex="0" data-ax="gx-pw-open:${item.id}" data-t="pw-${item.id}" data-story='spec/app/index.md, "Story: Manage my saved passwords privately"' data-quint="selectLogin">${siteAvatar(item, 56)}<div style="min-width:0"><div class="a-ttl">${esc(item.site)}</div><div class="a-sub">${esc(item.user)}</div></div><span class="chev">${axi('chevR', 28, 2.2)}</span></div>`).join('');
   return `<div class="gx-pw"><div class="gx-pw-list">${paymentEntry}${rows}</div>${footRows()}</div>`;
 }
 
 function footRows() {
-  return `<div class="gx-pw-foot gx-pw"><div class="a-row" role="button" tabindex="0" data-ax="gx-pw-page:autofill" data-t="pw-autofill"><span class="gx-pw-mark">${axi('key', 28, 2)}</span><div class="a-ttl">Let Grace fill passwords</div><span class="chev">${axi('chevR', 28, 2.2)}</span></div><div class="a-row" role="button" tabindex="0" data-ax="gx-pw-page:backup" data-t="pw-backup"><span class="gx-pw-mark">${axi('cloud', 28, 2)}</span><div style="min-width:0"><div class="a-ttl">${esc(backupTitle())}</div><div class="a-sub">${esc(backupWords())}</div></div><span class="chev">${axi('chevR', 28, 2.2)}</span></div></div>`;
+  return `<div class="gx-pw-foot gx-pw"><div class="a-row" role="button" tabindex="0" data-ax="gx-pw-page:autofill" data-t="pw-autofill" data-story='spec/app/index.md, "Story: Manage my saved passwords privately"' data-quint="mayUseChosenLogin"><span class="gx-pw-mark">${axi('key', 28, 2)}</span><div class="a-ttl">Let Grace fill passwords</div><span class="chev">${axi('chevR', 28, 2.2)}</span></div><div class="a-row" role="button" tabindex="0" data-ax="gx-pw-page:backup" data-t="pw-backup" data-story='spec/app/index.md, "Story: Manage my saved passwords privately"' data-quint="reportBackupReady"><span class="gx-pw-mark">${axi('cloud', 28, 2)}</span><div style="min-width:0"><div class="a-ttl">${esc(backupTitle())}</div><div class="a-sub">${esc(backupWords())}</div></div><span class="chev">${axi('chevR', 28, 2.2)}</span></div></div>`;
 }
 
 function detailPage(item, shown) {
@@ -204,7 +204,7 @@ function detailPage(item, shown) {
   return `<div class="gx-pw"><div class="gx-pw-facts">
     <div class="a-row"><div class="a-sub">Website</div><span class="gx-pw-value">${esc(item.address)}</span></div>
     <div class="a-row"><div class="a-sub">Username</div><span class="gx-pw-value">${esc(item.user)}</span></div>
-    <div class="a-row gx-pw-reveal" role="button" tabindex="0" aria-label="${shown ? 'Password shown. Tap to hide' : 'Password. Tap to show'}" data-ax="gx-pw-show" data-t="pw-show"><div class="a-sub">Password</div>${secret}</div>
+    <div class="a-row gx-pw-reveal" role="button" tabindex="0" aria-label="${shown ? 'Password shown. Tap to hide' : 'Password. Tap to show'}" data-ax="gx-pw-show" data-t="pw-show" data-story='spec/app/index.md, "Story: Manage my saved passwords privately"' data-quint="selectedLogin"><div class="a-sub">Password</div>${secret}</div>
   </div>
   <div class="gx-pw-actions a-btns"><button class="a-btn" data-ax="gx-pw-change" data-t="pw-change">${axi('pencil', 22, 2.2)}Change</button><button class="a-btn warn" data-ax="gx-pw-delete" data-t="pw-delete">${axi('trash', 22, 2.2)}Delete</button></div></div>`;
 }
@@ -225,7 +225,7 @@ function formPage() {
 }
 
 function autofillPage() {
-  return `<div class="gx-pw"><div class="a-row" role="switch" aria-checked="${vault.fill}" aria-label="Let Grace fill passwords" tabindex="0" data-ax="gx-pw-fill" data-t="pw-fill"><div class="a-b" style="min-width:0">Grace fills your saved password when a website asks. You still tap Sign in yourself.</div><span class="a-sw${vault.fill ? '' : ' off'}"></span></div></div>`;
+  return `<div class="gx-pw"><div class="a-row" role="switch" aria-checked="${vault.fill}" aria-label="Let Grace fill passwords" tabindex="0" data-ax="gx-pw-fill" data-t="pw-fill" data-story='spec/app/index.md, "Story: Manage my saved passwords privately"' data-quint="mayUseChosenLogin"><div class="a-b" style="min-width:0">Grace fills your saved password when a website asks. You still tap Sign in yourself.</div><span class="a-sw${vault.fill ? '' : ' off'}"></span></div></div>`;
 }
 
 const BACKED_UP_AT = 362;

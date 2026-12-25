@@ -54,7 +54,7 @@ async function openHomeApp(pageNumber: number, cardPattern: RegExp, regionName: 
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
 it("Video calling uses real media elements without Answer preview, sends Bearer auth to enclave, and updates People who help", async () => {
   const enclave = fakeEnclave();
-  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true }) });
+  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true, remoteControlEnabled: true }) });
 
   await openHomeApp(2, /^Video calling\b/, "Video calling");
 
@@ -249,7 +249,7 @@ it("Music uses real audio element with StreamFailed retry, lets her reorder and 
       { id: "wbgo", name: "WBGO Jazz 88.3", genre: "jazz", streamUrl: "https://ais-sa8.cdnstream1.com/3630_128.mp3", addedBy: "" },
     ],
   });
-  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true }) });
+  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true, remoteControlEnabled: true }) });
   await expect.poll(() => enclave.savedStations.data.onTablet).toEqual(["npr-news", "station-wfmt", "wbgo"]);
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
@@ -776,7 +776,7 @@ it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen co
   const rail = page.getByRole("navigation", { name: "Rail" });
   await act(() => userEvent.click(rail.getByRole("button", { name: "Settings", exact: true })));
   await act(() => userEvent.click(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "People who help" })));
-  await expect.element(page.getByText("Can see my screen").first()).toBeVisible();
+  expect(page.getByText("Can see my screen").query()).toBeNull();
   expect(page.getByText("Can control my screen").query()).toBeNull();
   await expect.element(page.getByText("Invite someone to help")).toBeVisible();
   await expect.element(page.getByText("Spending limits")).toBeVisible();

@@ -86,6 +86,7 @@ it("Exercises all 3 companion tabs end to end", async () => {
     session: connectedAs("PrimaryCaregiver"),
     enclaveLayer: acceptingEnclave,
     videoCallingEnabled: true,
+    remoteControlEnabled: true,
   });
 
   await expect
@@ -227,7 +228,8 @@ it("Pairing from NotConnected transitions live, persists session, and removes cl
   await userEvent.type(page.getByLabelText("Invite code"), "JOIN42");
   await page.getByRole("button", { name: "Open invite" }).click();
   await expect.element(page.getByText("Susan invited you to Margaret's circle")).toBeVisible();
-  await expect.element(page.getByText("Can see Margaret's screen")).toBeVisible();
+  await expect.element(page.getByText("Can see Margaret's calendar")).toBeVisible();
+  await expect.element(page.getByText("Can see Margaret's screen")).not.toBeInTheDocument();
   await page.getByRole("button", { name: "Join" }).click();
   await page.getByRole("button", { name: "Choose photo" }).click();
   await page.getByRole("button", { name: "Save photo" }).click();
@@ -545,12 +547,13 @@ it("Home handles hazards, co-sign, bills, and missed reminders", async () => {
   expect(deliveries.orders[0]?.coSignedBy).toBe("CaregiverInCompanion");
 });
 
-async function mountAsMargaret(videoCallingEnabled = false) {
+async function mountAsMargaret(videoCallingEnabled = false, remoteControlEnabled = false) {
   const runtime = await mountCompanion({
     bridge: permissiveNativeBridge(),
     session: connectedAs("PrimaryCaregiver"),
     enclaveLayer: acceptingEnclave,
     videoCallingEnabled,
+    remoteControlEnabled,
   });
   await runtime.runPromise(
     Effect.flatMap(TodayDigestMachine, (m) => m.send({ type: "renameSeniorProfile", nextName: "Margaret" }, testSender("SeniorOwner"))),
@@ -560,7 +563,7 @@ async function mountAsMargaret(videoCallingEnabled = false) {
 
 // spec/companion/index.md, "Story: Be in a call with Margaret from my phone"
 it("CallOverlay answers incoming calls, supports screen control and keeps StopSafeZonePill persistent", async () => {
-  const runtime = await mountAsMargaret(true);
+  const runtime = await mountAsMargaret(true, true);
   await placeAndAnswerIncomingCall(runtime);
 
   await runtime.runPromise(
@@ -749,7 +752,10 @@ it("Default-OFF videoCallingEnabled hides all video calling and screen control U
   await expect.element(page.getByRole("button", { name: /Take control/i })).not.toBeInTheDocument();
 
   await page.getByRole("button", { name: /^People/ }).click();
-  await expect.element(page.getByRole("switch", { name: "Can see screen" }).first()).toBeVisible();
+  await expect.element(page.getByRole("radio", { name: "On her own" })).toBeVisible();
+  await expect.element(page.getByRole("radio", { name: "With her OK" })).toBeVisible();
+  await expect.element(page.getByRole("radio", { name: "Without waiting" })).toBeVisible();
+  await expect.element(page.getByRole("switch", { name: "Can see screen" })).not.toBeInTheDocument();
   await expect.element(page.getByRole("switch", { name: "Can control screen" })).not.toBeInTheDocument();
 });
 

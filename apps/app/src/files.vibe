@@ -73,7 +73,7 @@ export function refusedAs(cause: unknown): FileFeedback | undefined {
 const picture = Schema.String.check(Schema.isMaxLength(encodedFileLimit + 32), Schema.isPattern(/^data:(?:image\/(?:jpeg|png|webp)|application\/pdf);base64,[A-Za-z0-9+/]+=*$/))
 export schema Preview { id: fileId; page: Schema.Int; image: picture }
 export schema ScannedPage { id: fileId; cut: Schema.Boolean; image: picture }
-schema Content { id: fileId; mimeType: Schema.NonEmptyString; data: Schema.NonEmptyString }
+export schema Content { id: fileId; mimeType: Schema.NonEmptyString; data: Schema.NonEmptyString }
 export const completion = Schema.decodeUnknownEffect(Schema.Struct({ id: fileId }))
 
 export service FileStorage {

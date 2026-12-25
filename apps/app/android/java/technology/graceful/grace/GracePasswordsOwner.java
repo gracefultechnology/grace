@@ -138,7 +138,7 @@ final class GracePasswordsOwner {
  static boolean accountChanging() { return changingAccount; }
 
  static synchronized boolean admitted(Context context) {
-  if (changingAccount || enrollment != null || !hasNoPriorOwner(context)) return false;
+  if (changingAccount || enrollment != null || !hasNoPriorOwner(context) || !GraceAttestation.isVaultAllowed(context)) return false;
   try {
    var current = stableSession(context);
    String stored = custody(context).read(OWNER);

@@ -2,7 +2,7 @@ import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest"
 import { NodeFileSystem } from "@effect/platform-node"
 import { Store, storeLayer, toText } from "@elizaos/cloud-worker"
 import { OutboundVoiceProvider, ProviderBoundaryError } from "@repo/concierge"
-import { AuditLogService, bytesToHex, defaultCryptoBackend, splitSecret2of2, verifyAuditChain, zeroize } from "@repo/shared"
+import { AuditLogService, bytesToHex, combineShares2of2, defaultCryptoBackend, hexToBytes, splitSecret2of2, verifyAuditChain, zeroize } from "@repo/shared"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { TestClock } from "effect/testing"
 import { auditEnclaveService } from "../../src/callers.auth.vibe"
@@ -638,7 +638,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
       const store = try Store
       const applied = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(applied.length, 15)
+      try expectDeep(applied, [...initialEnclaveMigrations, ...enclaveUpgradeMigrations])
 
       const hhId = "hh_rds_consolidated"
       try store.transaction(effect (tx) => {
@@ -667,13 +667,27 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         try tx.query("SELECT set_config('app.current_household_id', $1, true)", [hhId])
         try tx.query("SELECT set_config('app.current_actor_role', 'FamilyMember', true)")
         const familyVaultRows = (try tx.query("SELECT item_id FROM grace_vault_envelopes")).length
-        return { tenantNums, idxRows, familyVaultRows }
+        try tx.query("SELECT set_config('app.current_actor_role', 'CaregiverEditor', true)")
+        const editorVaultRows = (try tx.query("SELECT item_id FROM grace_vault_envelopes")).length
+        return { tenantNums, idxRows, familyVaultRows, editorVaultRows }
       })
       try expectDeep(policyProbes, {
         tenantNums: [1, 2],
         idxRows: ["idx_grace_care_circle_revoked_account_key", "idx_grace_vault_envelopes_household_kind"],
         familyVaultRows: 0,
+        editorVaultRows: 0,
       })
+
+      const editorVaultInsertBlocked = try exit(store.transaction(effect (tx) => {
+        try tx.query("SET LOCAL ROLE grace_app")
+        try tx.query("SELECT set_config('app.current_household_id', $1, true)", [hhId])
+        try tx.query("SELECT set_config('app.current_actor_role', 'CaregiverEditor', true)")
+        try tx.query(
+          "INSERT INTO grace_vault_envelopes (household_id, item_id, envelope_kind, origin, vault_epoch, dek_iv_hex, wrapped_dek_hex, wrapped_dek_tag_hex, item_iv_hex, ciphertext_hex, auth_tag_hex) VALUES ($1, 'editor_forged', 'sealedItem', 'https://bank.example', 1, $2, $3, $4, $2, 'cafebabe', $4)",
+          [hhId, "00".repeat(12), "11".repeat(32), "22".repeat(16)],
+        )
+      }))
+      try expectDeep(Exit.isFailure(editorVaultInsertBlocked), true)
 
       const truncateAuditBlocked = try exit(store.transaction(effect (tx) => {
         try tx.query("TRUNCATE TABLE grace_audit_log")
@@ -729,7 +743,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         `)
       })
       const upgraded = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(upgraded.length, 15)
+      try expectDeep(upgraded, [...initialEnclaveMigrations, ...enclaveUpgradeMigrations])
       try verifyCareCircleInviteTokenRls("hh_legacy_upgrade")
     }
 
@@ -1706,22 +1720,49 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, and Concierge Voice
       })
       try expectDeep(advanceRejected.status, 400)
 
-      const completePayload = {
+      const plaintextCompleteRejected = try callEnclave(
+        "POST",
+        "/api/product/enclave/vault/recovery",
+        {
+          action: "complete",
+          executorShare: { index: 1, bytesHex: shareAHex, commitmentHex: shareA.commitmentHex },
+          enclaveShare: { index: 2, bytesHex: shareBHex, commitmentHex: shareB.commitmentHex },
+        },
+        { account: "acc_alpha_exec" },
+      )
+      try expectDeep([plaintextCompleteRejected.status, plaintextCompleteRejected.body.error], [400, "plaintext_share_combination_forbidden"])
+
+      const zkCompletePayload = {
         action: "complete",
-        executorShare: { index: 1, bytesHex: shareAHex, commitmentHex: shareA.commitmentHex },
-        enclaveShare: { index: 2, bytesHex: shareBHex, commitmentHex: shareB.commitmentHex },
+        executorShareCommitmentHex: shareA.commitmentHex,
       }
-      const tooEarly = try callEnclave("POST", "/api/product/enclave/vault/recovery", completePayload, { account: "acc_alpha_exec" })
+      const tooEarly = try callEnclave("POST", "/api/product/enclave/vault/recovery", zkCompletePayload, { account: "acc_alpha_exec" })
       try expectDeep(tooEarly.status, 403)
 
       try store.transaction(effect (tx) => {
         try tx.query("UPDATE grace_vault_recovery SET initiated_at = NOW() - interval '73 hours' WHERE household_id = 'hh_alpha'")
       })
 
-      const completed = try callEnclave("POST", "/api/product/enclave/vault/recovery", completePayload, { account: "acc_alpha_exec" })
+      const completed = try callEnclave("POST", "/api/product/enclave/vault/recovery", zkCompletePayload, { account: "acc_alpha_exec" })
       try expectDeep(completed.status, 200)
       try expectDeep(completed.body.recoveryPhase, "RecoveryCompleted")
-      try expectDeep(completed.body.recoveredKekFingerprintHex, expectedKekFingerprint)
+      try expectDeep(completed.body.clientReconstructionRequired, true)
+      try expectDeep(completed.body.enclaveShareCiphertextHex, shareBHex)
+      try expectDeep(completed.body.enclaveShareCommitmentHex, shareB.commitmentHex)
+      try expectDeep(completed.body.recoveredKekFingerprintHex, undefined)
+      const clientRecoveredKek = try Effect.try(() =>
+        combineShares2of2(
+          { index: 1, bytes: hexToBytes(shareAHex), commitmentHex: shareA.commitmentHex },
+          {
+            index: 2,
+            bytes: hexToBytes(String(completed.body.enclaveShareCiphertextHex ?? "")),
+            commitmentHex: String(completed.body.enclaveShareCommitmentHex ?? ""),
+          },
+        ),
+      )
+      const clientRecoveredFingerprint = try Effect.try(() => defaultCryptoBackend.sha256Hex(clientRecoveredKek))
+      zeroize(clientRecoveredKek)
+      try expectDeep(clientRecoveredFingerprint, expectedKekFingerprint)
 
       const recoveryStatus = try callEnclave("GET", "/api/product/enclave/vault/recovery", undefined, { account: "acc_alpha_exec" })
       try expectDeep(recoveryStatus.status, 200)
@@ -2394,9 +2435,14 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge ver
         200,
       )
 
-      const callingEnv: EnclaveEnv = { ...defaultEnclaveEnv, GRACE_ENABLE_VIDEO_CALLING: "true" }
+      const callingOnlyEnv: EnclaveEnv = { ...defaultEnclaveEnv, GRACE_ENABLE_VIDEO_CALLING: "true" }
+      const callingEnv: EnclaveEnv = { ...callingOnlyEnv, GRACE_ENABLE_REMOTE_CONTROL: "true" }
       try expectDeep((try callEnclave("POST", "/api/product/enclave/circle", { action: "pairCompanion", memberId: "primary" }, { env: callingEnv })).status, 200)
       try expectDeep((try callEnclave("POST", "/api/product/enclave/circle", { action: "pairCompanion", memberId: "editor_p6" }, { account: "acc_alpha_editor", env: callingEnv })).status, 200)
+      const viewBlockedRemoteOff = try callEnclave("POST", "/api/product/enclave/circle", { action: "setScreenView", memberId: "editor_p6", allowed: true }, { account: "acc_alpha_senior", env: callingOnlyEnv })
+      try expectDeep([viewBlockedRemoteOff.status, viewBlockedRemoteOff.body.error], [403, "remote_control_disabled"])
+      const controlBlockedRemoteOff = try callEnclave("POST", "/api/product/enclave/circle", { action: "setScreenControl", memberId: "editor_p6", allowed: true }, { account: "acc_alpha_senior", env: callingOnlyEnv })
+      try expectDeep([controlBlockedRemoteOff.status, controlBlockedRemoteOff.body.error], [403, "remote_control_disabled"])
       const viewGranted = try callEnclave("POST", "/api/product/enclave/circle", { action: "setScreenView", memberId: "editor_p6", allowed: true }, { account: "acc_alpha_senior", env: callingEnv })
       try expectDeep(viewGranted.status, 200)
       const editorAfterView = ((viewGranted.body.state as Record<string, unknown>).people as Record<string, Record<string, unknown>>).editor_p6
@@ -2558,7 +2604,9 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge ver
         try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/rides", { action: "setUpRideVendor", provider: "UberHealth" }, { env: loopbackEnv })).status, 200)
         try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/rides", { action: "configureRides", fareCapCents: 5000, askEveryTime: false, mobility: "Standard", riderPhone: "MobilePhone" }, { env: loopbackEnv })).status, 200)
         try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/rides", { action: "prepareRide", id: "r1", purpose: "Errand", destination: "Market", calendarRef: "", whenMode: "Now", whenMin: 600, travelMin: 15, returnMode: "NoReturn", returnAtMin: 0, driverNote: "Front door" }, { account: "acc_alpha_senior", env: loopbackEnv })).status, 200)
-        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/rides", { action: "quoteRide", id: "r1", provider: "UberHealth", fareCents: 1800, fareMaxCents: 2200, returnFareCents: 0, pickupEtaMin: 5, quoteRef: "q1", expiresAt: 1000 }, { account: "acc_alpha_concierge", env: loopbackEnv })).status, 200)
+        const unevidencedQuote = try callEnclave("POST", "/api/product/enclave/concierge/rides", { action: "quoteRide", id: "r1", provider: "UberHealth", fareCents: 1800, fareMaxCents: 2200, returnFareCents: 0, pickupEtaMin: 5, quoteRef: "q1", expiresAt: 1000 }, { account: "acc_alpha_concierge", env: loopbackEnv })
+        try expectDeep([unevidencedQuote.status, unevidencedQuote.body.error], [400, "ride_quote_unevidenced"])
+        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/rides", { action: "quoteRide", id: "r1", provider: "UberHealth", fareCents: 1800, fareMaxCents: 2200, returnFareCents: 0, pickupEtaMin: 5, quoteRef: "quote-r1", expiresAt: 1000 }, { account: "acc_alpha_concierge", env: loopbackEnv })).status, 200)
         const bookedRide = try callEnclave("POST", "/api/product/enclave/concierge/rides", { action: "bookRide", id: "r1" }, { account: "acc_alpha_senior", env: loopbackEnv })
         try expectDeep(bookedRide.status, 200)
         try expectDeep((try callEnclave("GET", "/api/product/enclave/concierge/rides", undefined, { env: loopbackEnv })).status, 200)
@@ -2588,7 +2636,24 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge ver
         try expectDeep(searchedPlaces.status, 200)
         try expectDeep((try callEnclave("GET", "/api/product/enclave/concierge/home-services", undefined, { env: loopbackEnv })).status, 200)
 
-        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/human-desk", { action: "verifyAgentPosture", agentId: "agent-1", fido2Ok: true, vdiOk: true }, { env: loopbackEnv, headers: { "x-grace-system-secret": systemSecret } })).status, 200)
+        const postureNowIso = new Date(try Clock.currentTimeMillis).toISOString()
+        const barePostureDenied = try callEnclave("POST", "/api/product/enclave/concierge/human-desk", { action: "verifyAgentPosture", agentId: "agent-1", fido2Ok: true, vdiOk: true }, { env: loopbackEnv, headers: { "x-grace-system-secret": systemSecret } })
+        try expectDeep([barePostureDenied.status, barePostureDenied.body.error], [403, "posture_evidence_invalid"])
+        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/human-desk", {
+          action: "verifyAgentPosture",
+          agentId: "agent-1",
+          fido2Ok: true,
+          vdiOk: true,
+          evidence: {
+            fido2CredentialId: "cred-agent-1",
+            authenticatorDataHex: "ab".repeat(37),
+            clientDataHashHex: "cd".repeat(32),
+            fido2SignatureHex: "ef".repeat(32),
+            vdiSessionId: "vdi-session-1",
+            vdiPostureDigestHex: "12".repeat(32),
+            verifiedAtIso: postureNowIso,
+          },
+        }, { env: loopbackEnv, headers: { "x-grace-system-secret": systemSecret } })).status, 200)
         try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/human-desk", { action: "claimEscalatedTicket", ticketId: "t1" }, { account: "acc_alpha_concierge", env: loopbackEnv })).status, 200)
         try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/human-desk", { action: "grantJitTaskContext" }, { env: loopbackEnv, headers: { "x-grace-system-secret": systemSecret } })).status, 200)
         const vaultDenied = try callEnclave("POST", "/api/product/enclave/concierge/human-desk", { action: "requestPasswordVaultAccess" }, { account: "acc_alpha_concierge", env: loopbackEnv })

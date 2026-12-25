@@ -127,6 +127,8 @@ function GrocerySetup({ deliveries, onDone }: { deliveries: Deliveries; onDone?:
           variant="prominent"
           size="pill"
           disabled={!online || !validLimit}
+          data-story='spec/concierge/groceryAndErrands.md, "Story: Set up stores and the spending limit"'
+          data-quint="configureGroceryPolicy"
           onClick={() =>
             void run((care) =>
               care.saveGrocerySetup({ ...(chosen ? {} : { channel }), spendCapCents: limitCents, askEveryTime, policy }),
@@ -167,13 +169,31 @@ function OrderPanel({ order, onCancel }: { order: DeliveryOrder; onCancel: (id: 
       ) : null}
       {order.phase === "Unobserved" ? (
         <div className="flex flex-wrap gap-2.5">
-          <Button variant="tinted" size="pill" onClick={() => void run((care) => care.answerGroceryDidItCome(order.id, "AllCame"))}>
+          <Button
+            variant="tinted"
+            size="pill"
+            data-story='spec/concierge/groceryAndErrands.md, "Story: Restock the usual"'
+            data-quint="answerDidItCome"
+            onClick={() => void run((care) => care.answerGroceryDidItCome(order.id, "AllCame"))}
+          >
             Yes, it came
           </Button>
-          <Button variant="tinted" size="pill" onClick={() => void run((care) => care.answerGroceryDidItCome(order.id, "SomeMissing"))}>
+          <Button
+            variant="tinted"
+            size="pill"
+            data-story='spec/concierge/groceryAndErrands.md, "Story: Restock the usual"'
+            data-quint="answerDidItCome"
+            onClick={() => void run((care) => care.answerGroceryDidItCome(order.id, "SomeMissing"))}
+          >
             Something missing
           </Button>
-          <Button variant="tinted-warn" size="pill" onClick={() => void run((care) => care.answerGroceryDidItCome(order.id, "NoneCame"))}>
+          <Button
+            variant="tinted-warn"
+            size="pill"
+            data-story='spec/concierge/groceryAndErrands.md, "Story: Restock the usual"'
+            data-quint="answerDidItCome"
+            onClick={() => void run((care) => care.answerGroceryDidItCome(order.id, "NoneCame"))}
+          >
             Didn’t come
           </Button>
         </div>
@@ -262,6 +282,8 @@ function GroceriesSection({ onCancel }: { onCancel: (id: string) => void }) {
                       size="compact-icon"
                       aria-label={`Take ${line.name} off your usual list`}
                       disabled={!online}
+                      data-story='spec/concierge/groceryAndErrands.md, "Story: Set up stores and the spending limit"'
+                      data-quint="removeStaple"
                       onClick={() => void run((care) => care.removeGroceryStaple(line.name))}
                     >
                       <Trash2 size={18} aria-hidden />
@@ -282,6 +304,8 @@ function GroceriesSection({ onCancel }: { onCancel: (id: string) => void }) {
             variant="tinted"
             size="pill"
             disabled={!online || stapleName.trim() === "" || deliveries.staples.some((s) => s.name === stapleName.trim())}
+            data-story='spec/concierge/groceryAndErrands.md, "Story: Set up stores and the spending limit"'
+            data-quint="setStaple"
             onClick={() => {
               const name = stapleName.trim();
               void run((care) => care.addGroceryStaple(name, Number(stapleDays))).then(() => setStapleName(""));
@@ -333,6 +357,9 @@ function GroceriesSection({ onCancel }: { onCancel: (id: string) => void }) {
               variant="prominent"
               size="pill"
               disabled={!online || itemCount === 0 || note === "" || openOrder !== undefined}
+              data-story='spec/concierge/groceryAndErrands.md, "Story: Restock the usual"'
+              data-quint="buildReviewableCart"
+              data-tablet-only="true"
               onClick={() =>
                 void run((care) =>
                   care.buildGroceryCart({ id: `order-${deliveries.orders.length + 1}`, channel, itemCount, deliveryNote: note }),
@@ -440,7 +467,14 @@ function MedicineRefillsSection({
 
                 <div className="flex flex-wrap items-center gap-3">
                   {offer.kind === "ItCame" ? (
-                    <Button variant={isPrimary ? "prominent" : "tinted"} size="pill" onClick={() => void run((care) => care.completeMedicationRefill(med.medId))}>
+                    <Button
+                      variant={isPrimary ? "prominent" : "tinted"}
+                      size="pill"
+                      data-story='spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"'
+                      data-quint="completeRefill"
+                      data-tablet-only="true"
+                      onClick={() => void run((care) => care.completeMedicationRefill(med.medId))}
+                    >
                       <Check size={22} aria-hidden />
                       {offer.label}
                     </Button>
@@ -449,6 +483,9 @@ function MedicineRefillsSection({
                       variant={isPrimary ? "prominent" : "tinted"}
                       size="pill"
                       disabled={!online}
+                      data-story='spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"'
+                      data-quint="requestPharmacyRefill"
+                      data-tablet-only="true"
                       onClick={() => void run((care) => care.requestMedicationRefill(med.medId, offer.fulfilment))}
                     >
                       Refill
@@ -541,6 +578,8 @@ export function Delivery({ onClose, ...cover }: Covered & { onClose: () => void 
               <Button
                 variant="tinted-warn"
                 size="pill"
+                data-story='spec/concierge/groceryAndErrands.md, "Story: Restock the usual"'
+                data-quint="observeOrderCancelled"
                 onClick={() => {
                   if (cancelOrderId) void run((care) => care.cancelGroceryOrder(cancelOrderId));
                   setCancelOrderId(null);

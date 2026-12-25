@@ -38,12 +38,42 @@ const SESSION_COOKIE = 'ig_twin_session';
 
 const STATIC_ASSETS = new Set(['/instagram.css', '/instagram.js', '/icons.js']);
 
-function isSpaRoute(pathname) {
-  if (pathname === '/' || pathname === '/accounts/login' || pathname === '/accounts/login/') return true;
-  if (pathname === '/explore' || pathname === '/explore/') return true;
-  if (/^\/p\/[^/]+\/?$/.test(pathname)) return true;
-  if (/^\/[a-zA-Z0-9._]+\/?$/.test(pathname) && pathname !== '/stub' && pathname !== '/stub/') return true;
-  return false;
+function renderNotFoundPage(title = "Sorry, this page isn't available.") {
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Page not found • Instagram</title>
+    <link rel="stylesheet" href="/instagram.css">
+  </head>
+  <body class="__ig-light-mode _aa4c">
+    <main style="max-width:520px;margin:80px auto;padding:24px;text-align:center;" data-testid="not-found-page">
+      <h1 style="font-size:22px;margin:0 0 12px;">${title}</h1>
+      <p style="color:#737373;margin:0 0 20px;">The link you followed may be broken, or the page may have been removed.</p>
+      <a href="/" style="color:#0095F6;font-weight:600;text-decoration:none;">Go back to Instagram</a>
+    </main>
+  </body>
+</html>`;
+}
+
+function isKnownSpaRoute(pathname, state) {
+  if (pathname === '/' || pathname === '/accounts/login' || pathname === '/accounts/login/') return 'ok';
+  if (pathname === '/explore' || pathname === '/explore/') return 'ok';
+  const postMatch = pathname.match(/^\/p\/([^/]+)\/?$/);
+  if (postMatch) {
+    let postId = postMatch[1];
+    try {
+      postId = decodeURIComponent(postId);
+    } catch {
+      return 'not-found';
+    }
+    return state.hasPost(postId) ? 'ok' : 'not-found';
+  }
+  const handleMatch = pathname.match(/^\/([a-zA-Z0-9._]+)\/?$/);
+  if (handleMatch && pathname !== '/stub' && pathname !== '/stub/') {
+    return state.hasProfile(handleMatch[1]) ? 'ok' : 'not-found';
+  }
+  return 'none';
 }
 
 function requireSignedIn(state, cookies) {
@@ -67,8 +97,13 @@ export async function handleRequest(req, res, state, ctx) {
     if (STATIC_ASSETS.has(pathname)) {
       return serveStaticFile(res, PUBLIC_DIR, pathname.slice(1));
     }
-    if (isSpaRoute(pathname)) {
+    const routeStatus = isKnownSpaRoute(pathname, state);
+    if (routeStatus === 'ok') {
       return serveStaticFile(res, PUBLIC_DIR, 'index.html');
+    }
+    if (routeStatus === 'not-found') {
+      sendHtml(res, renderNotFoundPage(), 404);
+      return true;
     }
     return false;
   }
@@ -126,6 +161,16 @@ export async function handleRequest(req, res, state, ctx) {
   if (req.method === 'POST' && saveMatch) {
     requireSignedIn(state, cookies);
     const result = state.toggleSave(decodeURIComponent(saveMatch[1]));
+    if (!result.ok) throw new HttpFault(result.error, 404);
+    sendJson(res, result);
+    return true;
+  }
+
+  const reportMatch = pathname.match(/^\/api\/instagram\/posts\/([^/]+)\/report$/);
+  if (req.method === 'POST' && reportMatch) {
+    requireSignedIn(state, cookies);
+    const body = await readJsonBody(req);
+    const result = state.reportPost(decodeURIComponent(reportMatch[1]), body.reason);
     if (!result.ok) throw new HttpFault(result.error, 404);
     sendJson(res, result);
     return true;

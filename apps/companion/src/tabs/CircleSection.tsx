@@ -1,4 +1,4 @@
-// spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/companion/todayDigest.md, "The care plan reads Independent, Together or Managed, each with its one-line meaning, only on her page"
+// spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/companion/todayDigest.md, "The care plan reads On her own, With her OK or Without waiting, each with its one-line meaning, only on her page"
 import {
   Alert,
   Button,
@@ -40,9 +40,9 @@ import { PRIMARY_ROLES, hashPhotoFile, roleIn } from "../companionTypes.ts";
 import {
   useActionFeedback,
   useCareCircleSelector,
+  useRemoteControlEnabled,
   useSession,
   useTodayDigestSelector,
-  useVideoCallingEnabled,
 } from "../useCompanion.ts";
 
 const selectCircle = (circle: CareCircle) => circle;
@@ -268,7 +268,7 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
   const session = useSession();
   const circle = useCareCircleSelector(selectCircle);
   const today = useTodayDigestSelector(selectToday);
-  const videoCallingEnabled = useVideoCallingEnabled();
+  const remoteControlEnabled = useRemoteControlEnabled();
   const { error, busy, run } = useActionFeedback();
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteName, setInviteName] = useState("");
@@ -304,6 +304,8 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
       <section
         aria-label={`How ${nameForHer} gets help`}
         data-care-plan-section="her-page"
+        data-story='spec/shared/careCircle.md, "Story: Change care plan mode and vault protection mode with proper authority"'
+        data-quint="changeCarePlanMode"
         className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float"
       >
         <h2 className="m-0 text-body font-bold text-foreground">How {nameForHer} gets help</h2>
@@ -316,15 +318,16 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
         />
         <p className="m-0 text-detail text-muted-foreground">{carePlanMeaning(today.careMode)}</p>
         {primary !== undefined && today.careMode === "Independent" && !canChangeCarePlanMode(today, "Collaborative", primary) ? (
-          <p className="m-0 text-detail text-muted-foreground">Only she can change this while Independent.</p>
+          <p className="m-0 text-detail text-muted-foreground">Only she can change this while On her own.</p>
         ) : null}
         {circle.managedPlanRequested ? (
-          <Alert variant="info">Waiting for {nameForHer} to say yes to Managed on her tablet.</Alert>
+          <Alert variant="info">Waiting for {nameForHer} to say yes to Without waiting on her tablet.</Alert>
         ) : null}
       </section>
 
       <section
         aria-label="Care Circle"
+        data-story={'spec/shared/careCircle.md, "Story: Invite and verify members of the senior\'s care circle"'}
         className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -333,6 +336,8 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
             <Button
               variant={inviteOpen ? "outline" : "prominent"}
               size="sm"
+              data-story={'spec/shared/careCircle.md, "Story: Invite and verify members of the senior\'s care circle"'}
+              data-quint="mayInviteRole"
               className="min-h-11 rounded-full"
               onClick={() => setInviteOpen((open) => !open)}
             >
@@ -436,10 +441,13 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
                     ) : null}
                   </div>
                 </div>
-                {role !== "SeniorOwner" ? (
-                  <div className="flex flex-col gap-2 text-detail text-muted-foreground">
+                {role !== "SeniorOwner" && remoteControlEnabled ? (
+                  <div
+                    className="flex flex-col gap-2 text-detail text-muted-foreground"
+                    data-story='spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"'
+                  >
                     <span>
-                      {screenPermissionWords(person.canViewScreen, videoCallingEnabled && person.canControlScreen, nameForHer)}
+                      {screenPermissionWords(person.canViewScreen, person.canControlScreen, nameForHer)}
                       {!canEditAccess ? " · she sets this" : ""}
                     </span>
                     {canEditAccess && primary !== undefined && status !== "RevokedMember" && role !== "ConciergeAgent" ? (
@@ -451,15 +459,13 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
                           enabled={!busy && canSetScreenView(circle, memberId, !person.canViewScreen, primary)}
                           onChange={(next) => void run((shell) => shell.setMemberScreenView(memberId, next))}
                         />
-                        {videoCallingEnabled ? (
-                          <ScreenPermissionSwitch
-                            id={`screen-control-${memberId}`}
-                            label="Can control screen"
-                            checked={person.canControlScreen}
-                            enabled={!busy && canSetScreenControl(circle, memberId, !person.canControlScreen, primary)}
-                            onChange={(next) => void run((shell) => shell.setMemberScreenControl(memberId, next))}
-                          />
-                        ) : null}
+                        <ScreenPermissionSwitch
+                          id={`screen-control-${memberId}`}
+                          label="Can control screen"
+                          checked={person.canControlScreen}
+                          enabled={!busy && canSetScreenControl(circle, memberId, !person.canControlScreen, primary)}
+                          onChange={(next) => void run((shell) => shell.setMemberScreenControl(memberId, next))}
+                        />
                       </div>
                     ) : null}
                   </div>

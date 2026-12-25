@@ -160,7 +160,7 @@
     const v = S.voice;
     const currentIdx = VOICE_STEPS.findIndex((s) => s.id === v.phase);
     return `
-      <section class="p-card" id="voice" data-proto-id="panel-voice-pool">
+      <section class="p-card" id="voice" data-proto-id="panel-voice-pool" data-story='spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"' data-quint="placeOutboundCall">
         <div class="p-card-hdr">
           <h2 class="p-card-title">${ico("phone", 18)} Outbound Voice Pool State Machine</h2>
           <span class="p-badge ${v.refused ? "warn" : v.phase === "Idle" ? "neutral" : "signal"}" data-proto-id="voice-phase-badge">${v.refused ? "Refused → Human" : esc(v.phase)}</span>
@@ -186,13 +186,13 @@
         </div>
 
         <div class="c-actions-row">
-          <button type="button" class="p-btn sm primary" data-act="voice-step" data-step="PoolLease" data-proto-id="btn-voice-lease">1. Lease DID</button>
-          <button type="button" class="p-btn sm" data-act="voice-step" data-step="FccDisclosure" data-proto-id="btn-voice-fcc">2. 3s FCC</button>
-          <button type="button" class="p-btn sm" data-act="voice-step" data-step="HoldMonitor" data-proto-id="btn-voice-hold">3. Hold Monitor</button>
-          <button type="button" class="p-btn sm warn" data-act="voice-step" data-step="Refused" data-proto-id="btn-voice-refused">4. Refused → Desk</button>
-          <button type="button" class="p-btn sm ok" data-act="voice-step" data-step="WarmConference" data-proto-id="btn-voice-bridge">5. Warm Bridge</button>
-          <button type="button" class="p-btn sm" data-act="voice-step" data-step="Completed" data-proto-id="btn-voice-end">6. End &amp; Purge</button>
-          <button type="button" class="p-btn sm destructive-soft" data-act="voice-cold-inbound" data-proto-id="btn-voice-cold-inbound">Sim Cold Inbound</button>
+          <button type="button" class="p-btn sm primary" data-act="voice-step" data-step="PoolLease" data-proto-id="btn-voice-lease" data-story='spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"' data-quint="placeOutboundCall">1. Lease DID</button>
+          <button type="button" class="p-btn sm" data-act="voice-step" data-step="FccDisclosure" data-proto-id="btn-voice-fcc" data-story='spec/concierge/outboundVoice.md, "Story: Disclose AI identity and transcription consent before conversation"' data-quint="deliverOpeningDisclosure">2. 3s FCC</button>
+          <button type="button" class="p-btn sm" data-act="voice-step" data-step="HoldMonitor" data-proto-id="btn-voice-hold" data-story='spec/concierge/outboundVoice.md, "Story: Handle clinic hold queues, warm conferences and zero-PHI voicemails"' data-quint="enterHoldMonitor">3. Hold Monitor</button>
+          <button type="button" class="p-btn sm warn" data-act="voice-step" data-step="Refused" data-proto-id="btn-voice-refused" data-story='spec/concierge/outboundVoice.md, "Story: Handle clinic hold queues, warm conferences and zero-PHI voicemails"' data-quint="escalateCallToHuman">4. Refused → Desk</button>
+          <button type="button" class="p-btn sm ok" data-act="voice-step" data-step="WarmConference" data-proto-id="btn-voice-bridge" data-story='spec/concierge/outboundVoice.md, "Story: Handle clinic hold queues, warm conferences and zero-PHI voicemails"' data-quint="bridgeWarmConference">5. Warm Bridge</button>
+          <button type="button" class="p-btn sm" data-act="voice-step" data-step="Completed" data-proto-id="btn-voice-end" data-story='spec/concierge/outboundVoice.md, "Story: Handle clinic hold queues, warm conferences and zero-PHI voicemails"' data-quint="endCall">6. End &amp; Purge</button>
+          <button type="button" class="p-btn sm destructive-soft" data-act="voice-cold-inbound" data-proto-id="btn-voice-cold-inbound" data-story='spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"' data-quint="handlePoolInboundCall">Sim Cold Inbound</button>
         </div>
 
         <div class="e-log" data-proto-id="voice-transcript">
@@ -211,7 +211,7 @@
   function renderHumanDeskPanel() {
     const hd = S.humanDesk;
     return `
-      <section class="p-card" id="desk" data-proto-id="panel-human-desk">
+      <section class="p-card" id="desk" data-proto-id="panel-human-desk" data-story='spec/concierge/humanDesk.md, "Story: Verify FIDO2 and VDI posture and grant JIT task-scoped context"' data-quint="claimEscalatedTicket">
         <div class="p-card-hdr">
           <h2 class="p-card-title">${ico("shield", 18)} HIPAA Human Desk (FIDO2 / VDI)</h2>
           <span class="p-badge destructive" data-proto-id="desk-deny-count">Vault Denies: ${hd.vaultDenyCount}</span>
@@ -231,12 +231,12 @@
               <div class="p-muted">Password Vault Policy: <strong style="color:var(--destructive);">${esc(tk.vaultAccess)}</strong></div>
               <div class="c-actions-row">
                 ${tk.status === "Queued" ? `
-                  <button type="button" class="p-btn sm primary" data-act="hd-claim" data-id="${esc(tk.id)}" data-proto-id="btn-claim-${esc(tk.id)}">Claim (FIDO2 + VDI)</button>
+                  <button type="button" class="p-btn sm primary" data-act="hd-claim" data-id="${esc(tk.id)}" data-proto-id="btn-claim-${esc(tk.id)}" data-story='spec/concierge/humanDesk.md, "Story: Verify FIDO2 and VDI posture and grant JIT task-scoped context"' data-quint="claimEscalatedTicket">Claim (FIDO2 + VDI)</button>
                 ` : ""}
                 ${tk.status === "Open" ? `
-                  <button type="button" class="p-btn sm ok" data-act="hd-close" data-id="${esc(tk.id)}" data-proto-id="btn-close-${esc(tk.id)}">Close &amp; Revoke JIT</button>
+                  <button type="button" class="p-btn sm ok" data-act="hd-close" data-id="${esc(tk.id)}" data-proto-id="btn-close-${esc(tk.id)}" data-story='spec/concierge/humanDesk.md, "Story: Revoke context immediately on close or reassignment and hard-deny Shared Password Vault"' data-quint="closeTicket">Close &amp; Revoke JIT</button>
                 ` : ""}
-                <button type="button" class="p-btn sm destructive-soft" data-act="hd-vault-deny" data-id="${esc(tk.id)}" data-proto-id="btn-vault-deny-${esc(tk.id)}">Test Vault → DENY</button>
+                <button type="button" class="p-btn sm destructive-soft" data-act="hd-vault-deny" data-id="${esc(tk.id)}" data-proto-id="btn-vault-deny-${esc(tk.id)}" data-story='spec/concierge/humanDesk.md, "Story: Revoke context immediately on close or reassignment and hard-deny Shared Password Vault"' data-quint="requestPasswordVaultAccess">Test Vault → DENY</button>
               </div>
             </div>
           `).join("")}
@@ -249,7 +249,7 @@
     const sh = S.shred;
     const shredded = sh.status === "DryRunShredded";
     return `
-      <section class="p-card ${shredded ? "warn-tint" : ""}" id="shred" data-proto-id="panel-crypto-shred">
+      <section class="p-card ${shredded ? "warn-tint" : ""}" id="shred" data-proto-id="panel-crypto-shred" data-story="spec/platform/phiEnclave.md, &quot;Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits&quot;" data-quint="executeCryptoShred">
         <div class="p-card-hdr">
           <h2 class="p-card-title">${ico("flame", 18)} H-DEK Crypto-Shred Dry Run</h2>
           <span class="p-badge ${shredded ? "warn" : "ok"}" data-proto-id="shred-status-badge">${shredded ? "Dry-Run Shredded" : "Key Active"}</span>
@@ -276,7 +276,7 @@
         </div>
 
         <div class="c-actions-row">
-          <button type="button" class="p-btn sm destructive" data-act="run-shred" data-proto-id="btn-run-crypto-shred">${ico("key", 14)} Run H-DEK Shred Dry Run</button>
+          <button type="button" class="p-btn sm destructive" data-act="run-shred" data-proto-id="btn-run-crypto-shred" data-story="spec/platform/phiEnclave.md, &quot;Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits&quot;" data-quint="executeCryptoShred">${ico("key", 14)} Run H-DEK Shred Dry Run</button>
           ${shredded ? `<button type="button" class="p-btn sm" data-act="restore-shred" data-proto-id="btn-restore-shred">Restore Dry-Run Key</button>` : ""}
         </div>
       </section>
@@ -290,14 +290,14 @@
       : S.audit.filter((a) => a.category === S.auditFilter);
 
     return `
-      <section class="p-card e-panel-wide" id="audit" data-proto-id="panel-worm-audit">
+      <section class="p-card e-panel-wide" id="audit" data-proto-id="panel-worm-audit" data-story='spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"' data-quint="appendAudit">
         <div class="p-card-hdr" style="flex-wrap:wrap;">
           <h2 class="p-card-title">${ico("lock", 18)} Immutable 6-Year WORM Audit Log (${S.audit.length})</h2>
           <div class="c-actions-row">
             <span class="p-badge ${S.chainVerified ? "ok" : "destructive"}" data-proto-id="audit-chain-badge">
               ${ico("check", 13)} ${S.chainVerified ? "Hash Chain Verified · 2190d WORM · 0 Secrets" : "Chain Mismatch"}
             </span>
-            <button type="button" class="p-btn sm" data-act="verify-chain" data-proto-id="btn-verify-chain">Verify Chain</button>
+            <button type="button" class="p-btn sm" data-act="verify-chain" data-proto-id="btn-verify-chain" data-story='spec/shared/auditLog.md, "Story: Enforce immutable 6-year HIPAA WORM retention floor"' data-quint="sealMerkleBatch">Verify Chain</button>
           </div>
         </div>
 
@@ -392,7 +392,7 @@
         }
       } else if (step === "WarmConference") {
         v.phase = "WarmConference";
-        v.transcript.push({ who: "LiveKit", text: "Warm conference bridged with clinic scheduler, Anna & Margaret." });
+        v.transcript.push({ who: "LiveKit", text: "Warm conference bridged with clinic scheduler, Susan & Margaret." });
       } else if (step === "Completed") {
         v.phase = "Idle";
         v.rawAudioSec = 0;

@@ -24,6 +24,32 @@ const MEDIA_OPTIONS: SegmentedOption[] = [
   { value: "VideoShow", label: "Shows" },
 ];
 
+function RecentMediaList({
+  items,
+}: {
+  readonly items: readonly { readonly id: string; readonly title: string; readonly tabletReported: boolean }[];
+}) {
+  if (items.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-2 pt-2">
+      <span className="text-detail font-bold text-foreground">Recent items</span>
+      <ul className="m-0 flex list-none flex-col gap-2 p-0">
+        {items.map((item) => (
+          <li
+            key={item.id}
+            className="flex items-center justify-between gap-2 rounded-tile bg-surface-subtle px-3.5 py-2 text-detail"
+          >
+            <span className="font-semibold text-foreground">{item.title}</span>
+            <SignalBadge tone={item.tabletReported ? "ok" : "info"} size="sm">
+              {sendWords(item.tabletReported)}
+            </SignalBadge>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export function SendMediaSheet({
   open,
   onOpenChange,
@@ -120,6 +146,8 @@ export function SendMediaSheet({
               size="md"
               loading={busy}
               disabled={busy || !clipValid}
+              data-story='spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"'
+              data-quint="sendWords"
               className="min-h-12 rounded-full text-control font-bold"
               onClick={() => {
                 void run((shell) =>
@@ -168,6 +196,8 @@ export function SendMediaSheet({
               size="md"
               loading={busy}
               disabled={busy || !stationValid}
+              data-story='spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"'
+              data-quint="sendWords"
               className="min-h-12 rounded-full text-control font-bold"
               onClick={() => {
                 void run((shell) => shell.addRadioStation({ name: stationName, streamUrl })).then((exit) => {
@@ -243,6 +273,8 @@ export function SendMediaSheet({
               size="md"
               loading={busy}
               disabled={busy || !showValid}
+              data-story='spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"'
+              data-quint="sendWords"
               className="min-h-12 rounded-full text-control font-bold"
               onClick={() => {
                 void run((shell) => shell.sendVideoShow({ title: showTitle, youtubeUrl })).then((exit) => {
@@ -259,24 +291,7 @@ export function SendMediaSheet({
           </div>
         ) : null}
 
-        {media.items.length > 0 ? (
-          <div className="flex flex-col gap-2 pt-2">
-            <span className="text-detail font-bold text-foreground">Recent items</span>
-            <ul className="m-0 flex list-none flex-col gap-2 p-0">
-              {media.items.map((item) => (
-                <li
-                  key={item.id}
-                  className="flex items-center justify-between gap-2 rounded-tile bg-surface-subtle px-3.5 py-2 text-detail"
-                >
-                  <span className="font-semibold text-foreground">{item.title}</span>
-                  <SignalBadge tone={item.tabletReported ? "ok" : "info"} size="sm">
-                    {sendWords(item.tabletReported)}
-                  </SignalBadge>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
+        <RecentMediaList items={media.items} />
       </DialogContent>
     </Dialog>
   );

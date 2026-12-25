@@ -45,6 +45,7 @@ export function makeCircleActions(
   today: TodayDigestMachine.Shape,
   circle: CareCircleMachine.Shape,
   enclave: EnclaveClient.Shape,
+  isRemoteControlActive: () => boolean = () => false,
 ) {
   return {
     effect hydrateHousehold() {
@@ -156,6 +157,7 @@ export function makeCircleActions(
     },
     effect setMemberScreenView(memberId: string, allowed: boolean) {
       const by = try actorFor(sessionSvc, "circle", PRIMARY_ROLES)
+      if (allowed) try ensureAllowed(isRemoteControlActive(), "Remote screen control is turned off.")
       try ensureAllowed(
         canSetScreenView(try circle.get(), memberId, allowed, by),
         "Only she can change who sees her screen unless the plan is Managed.",
@@ -165,6 +167,7 @@ export function makeCircleActions(
     },
     effect setMemberScreenControl(memberId: string, allowed: boolean) {
       const by = try actorFor(sessionSvc, "circle", PRIMARY_ROLES)
+      try ensureAllowed(!allowed || isRemoteControlActive(), "Remote screen control is turned off.")
       try ensureAllowed(
         canSetScreenControl(try circle.get(), memberId, allowed, by),
         "Only she can change who controls her screen unless the plan is Managed, and only while video calling is on.",

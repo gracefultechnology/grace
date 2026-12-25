@@ -323,6 +323,7 @@ export interface LiveKitConnection {
 export interface CompanionCallMediaState {
   readonly livekit: LiveKitConnection | null;
   readonly lastCoords: { readonly x: number; readonly y: number } | null;
+  readonly remoteControlEnabled: boolean;
 }
 
 export interface TodaySource {

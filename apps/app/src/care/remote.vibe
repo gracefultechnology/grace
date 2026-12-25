@@ -1,14 +1,31 @@
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
-import { type Call, type CallingService, type KillTrigger, type ScreenKind, type SharePhase, evaluateRemoteCommand, maxKillTeardownMs, ringTimeoutSec, sealCallContext, sentBy as sharedSentBy } from "@repo/shared"
+import { type Call, type CallingService, type KillTrigger, type ScreenKind, type ScreenTarget, type SharePhase, evaluateRemoteCommand, maxKillTeardownMs, ringTimeoutSec, sealCallContext, sentBy as sharedSentBy } from "@repo/shared"
+import { screenShownOf } from "../../gen/app__handoffs.effect.vibe"
 import type { Machine as MusicMachine } from "../../gen/app__music.effect.vibe"
 import type { Machine as VideosMachine } from "../../gen/app__videos.effect.vibe"
 import { Machine as Workspaces, privateSurfaceActive, type Workspace } from "../../gen/app__workspace.effect.vibe"
 import { sentBy } from "../actors.auth.vibe"
 import { isVerifiedEnclavePayload, type EnclavePayload, type EnclaveSyncClient } from "../enclaveClient.vibe"
-import type { PrivateViewPlugin, RemoteKillSwitchEvent } from "../surfacePlugin.ts"
-import type { LiveCallControl, LiveCallWanted } from "./liveCall.ts"
+import type { FilePickerEvent, GraceInFrontEvent, NativeRemoteActionInput, PrivateViewPlugin, RemoteKillSwitchEvent, RemoteSessionTerminatedEvent, ScreenCapturePlugin } from "../surfacePlugin.ts"
+import type { LiveCall, LiveCallControl, LiveCallWanted } from "./liveCall.ts"
 import type { CarePlatformSnapshot, LiveKitConnection, RefreshCare, RunCareEffect } from "./model.vibe"
-import { classifyScreenTarget, dispatchScreenControl, parseScreenControl, type RemotePointer } from "./screenControl.ts"
+import {
+  classifyScreenTarget,
+  currentDocument,
+  dispatchScreenControl,
+  dispatchWorkspaceNavigate,
+  encodeScreenAck,
+  encodeViewportSync,
+  focusForNativeText,
+  parseKillSwitchMessage,
+  parseScreenControl,
+  readViewportSync,
+  safeZoneBounds,
+  strictestTarget,
+  type RemotePointer,
+  type ScreenAckStatus,
+  type ScreenControl,
+} from "./screenControl.ts"
 
 export type RemoteHelpRequest = { readonly who: string }
 
@@ -46,32 +63,173 @@ function stringsOf(value: unknown): readonly string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string" && entry !== "") : []
 }
 
-export function liveCallWanted(call: Call, livekit: LiveKitConnection | null): LiveCallWanted {
+function toNativeRemoteAction(control: ScreenControl, doc: Document | undefined): NativeRemoteActionInput | undefined {
+  const safeZoneRect = safeZoneBounds(doc)
+  const base = {
+    ...(control.requestId !== undefined ? { actionId: control.requestId } : {}),
+    normalized: true,
+    ...(safeZoneRect !== undefined ? { safeZoneRect } : {}),
+  }
+  switch (control.msg.kind) {
+    case "Point":
+      return undefined
+    case "Tap":
+      return { ...base, kind: "tap", x: control.x, y: control.y }
+    case "LongPress":
+      return { ...base, kind: "longPress", x: control.x, y: control.y, ...(control.durationMs !== undefined ? { durationMs: control.durationMs } : {}) }
+    case "Drag":
+      return {
+        ...base,
+        kind: "drag",
+        x: control.x,
+        y: control.y,
+        x2: control.toX ?? control.x,
+        y2: control.toY ?? control.y,
+        ...(control.durationMs !== undefined ? { durationMs: control.durationMs } : {}),
+      }
+    case "Scroll":
+      return { ...base, kind: "scroll", x: control.x, y: control.y, dx: control.dx, dy: control.dy }
+    case "TypeText":
+      return control.text !== "" ? { ...base, kind: "typeText", text: control.text } : undefined
+    case "PressKey":
+      return control.key !== undefined ? { ...base, kind: "pressKey", keyCode: control.key } : undefined
+    case "Navigate":
+      return control.nav !== undefined ? { ...base, kind: "navigate", navigateTarget: control.nav } : undefined
+  }
+}
+
+export function liveCallWanted(call: Call, livekit: LiveKitConnection | null, remoteControlEnabled = false): LiveCallWanted {
   return {
     connection: call.videoCallingEnabled && call.phase === "Live" ? livekit : null,
     microphone: !call.micOff.includes("senior"),
     camera: !call.camOff.includes("senior"),
-    screen: call.sharePhase === "Sharing" && !call.videoRedacted,
+    screen: call.videoCallingEnabled && remoteControlEnabled && call.sharePhase === "Sharing" && !call.videoRedacted,
   }
 }
 
-export function visibleRemotePointer(call: Call, pointer: RemotePointer | null): RemotePointer | null {
-  return pointer !== null && call.sharePhase === "Sharing" && !call.videoRedacted && call.viewers.includes(pointer.who) ? pointer : null
+export function visibleRemotePointer(call: Call, pointer: RemotePointer | null, remoteControlEnabled = false): RemotePointer | null {
+  return remoteControlEnabled && pointer !== null && call.sharePhase === "Sharing" && !call.videoRedacted && call.viewers.includes(pointer.who) ? pointer : null
 }
 
 // spec/app/handoffs.md, "Story: Keep my private screens to myself while I share my screen"
-function screenKindOf(state: Workspace): ScreenKind {
-  if (privateSurfaceActive(state)) return "PasswordsScreen"
-  if (state.device.surface === "Documents") return "DocumentsScreen"
-  if (state.device.surface === "DeviceSettings" && state.device.settingsPage === "PeopleWhoHelpSettings") return "AccessSettings"
-  return "OrdinaryScreen"
+function screenKindOf(state: Workspace, filePickerOpen: boolean, graceInFront: boolean): ScreenKind {
+  return privateSurfaceActive(state) ? "PasswordsScreen" : screenShownOf(state.device, filePickerOpen, graceInFront)
 }
 
-effect function applyRemoteRedaction(privacy: PrivateViewPlugin | undefined, active: boolean) {
+effect function applyRemoteRedaction(
+  privacy: PrivateViewPlugin | undefined,
+  screenCapture: ScreenCapturePlugin | undefined,
+  active: boolean,
+  reason = "ProtectedSurface",
+) {
   if (privacy !== undefined) {
     timeout(tryPromise(() => privacy.protect({ view: "remoteRedacted", active })), "2 seconds") catch effect (error) =>
       try logWarning("Remote screen redaction change failed", error)
   }
+  if (screenCapture !== undefined) {
+    timeout(tryPromise(() => screenCapture.pauseForProtectedScreen({ paused: active, reason })), "2 seconds") catch effect (error) =>
+      try logWarning("Remote screen capture pause change failed", error)
+  }
+}
+
+effect function startNativeScreenCapture(
+  screenCapture: ScreenCapturePlugin | undefined,
+  videoCallingEnabled: boolean,
+  remoteControlEnabled: boolean,
+) {
+  if (screenCapture === undefined || !videoCallingEnabled || !remoteControlEnabled) return
+  timeout(
+    tryPromise(() => screenCapture.startRemoteSession({ videoCallingEnabled, remoteControlEnabled })),
+    "5 seconds",
+  ) catch effect (error) => try logWarning("Native remote screen capture could not start", error)
+}
+
+function normalizeKillTrigger(trigger: string): KillTrigger {
+  if (trigger === "HardwareVolumeChord1s" || trigger === "LocalVoiceStopCommand") return trigger
+  return "StopSafeZonePill"
+}
+
+export effect function executeKillSwitchLocked(
+  remote: CallingService.Shape,
+  scope: Scope.Scope,
+  privacy: PrivateViewPlugin | undefined,
+  screenCapture: ScreenCapturePlugin | undefined,
+  enclave: EnclaveSyncClient,
+  trigger: KillTrigger,
+  refresh: RefreshCare,
+  nativeTeardownMs?: number,
+): CarePlatformSnapshot!! {
+  const before = try remote.state()
+  if (!isRemoteSessionStoppable(before.sharePhase)) return try refresh()
+  const startedAt = try Clock.currentTimeMillis
+  const terminator = nativeTeardownMs === undefined ? privacy?.terminateRemoteSession?.bind(privacy) : undefined
+  const nativePromise: Promise<{ teardownMs: number }> | undefined = terminator === undefined
+    ? undefined
+    : Effect.try(() => terminator({ trigger })) catch effect (error) => {
+        try logWarning("Remote kill native teardown could not start", error)
+        return undefined
+      }
+  const captureStopPromise = screenCapture === undefined
+    ? undefined
+    : Effect.try(() => screenCapture.stopRemoteSession({ trigger })) catch effect (error) => {
+        try logWarning("Native screen capture teardown could not start", error)
+        return undefined
+      }
+  const measured = Math.max(1, Math.round((try Clock.currentTimeMillis) - startedAt))
+  const reported = nativeTeardownMs !== undefined && nativeTeardownMs > 0 ? Math.round(nativeTeardownMs) : undefined
+  const teardownMs = reported ?? measured
+  const slaBreached = teardownMs >= maxKillTeardownMs
+  let killRecorded = false
+  if (!slaBreached) {
+    killRecorded = Effect.as(remote.send({ type: "seniorKillSwitch", trigger, teardownMs }, sharedSentBy("Tablet")), true) catch effect (error) => {
+      try logError("Remote kill switch rejected (teardown " + String(teardownMs) + "ms)", error)
+      return false
+    }
+  } else {
+    try logError("Remote kill switch SLA breach (teardown " + String(teardownMs) + "ms >= " + String(maxKillTeardownMs) + "ms)", { trigger, teardownMs })
+  }
+  if (!killRecorded) {
+    remote.send({ type: "stopSharing" }, sharedSentBy("Tablet")) catch effect (error) =>
+      try logError("Remote kill fallback stop failed", error)
+  }
+  if (nativePromise !== undefined) {
+    const running = nativePromise
+    try fork.in(scope) effect {
+      const outcome: { teardownMs: number } | undefined = tryPromise(() => running) catch effect (error) => {
+        try logWarning("Remote kill native teardown failed", error)
+        return undefined
+      }
+      if (outcome !== undefined && outcome.teardownMs >= maxKillTeardownMs) {
+        try logError("Remote kill native teardown exceeded 150ms SLA", outcome.teardownMs)
+        enclave.appendAudit({ category: "RemoteControl", resultKind: "AllowAudit", actionCode: "tablet_remote_kill_sla_breach_" + trigger }) catch effect (error) =>
+          try logWarning("Enclave remote kill audit sync failed", error)
+      }
+    }
+  } else if (terminator === undefined && nativeTeardownMs === undefined && before.videoRedacted) {
+    try fork.in(scope) applyRemoteRedaction(privacy, screenCapture, false)
+  }
+  if (captureStopPromise !== undefined) {
+    const runningCapture = captureStopPromise
+    try fork.in(scope) effect {
+      const outcome = tryPromise(() => runningCapture) catch effect (error) => {
+        try logWarning("Native screen capture teardown failed", error)
+        return undefined
+      }
+      if (outcome !== undefined && outcome.teardownMs >= maxKillTeardownMs) {
+        try logError("Native screen capture teardown exceeded 150ms SLA", outcome.teardownMs)
+      }
+    }
+  }
+  const actionCode = slaBreached || !killRecorded
+    ? "tablet_remote_kill_sla_breach_" + trigger
+    : "tablet_remote_kill_" + trigger
+  if (enclave.configured) {
+    try fork.in(scope) effect {
+      enclave.appendAudit({ category: "RemoteControl", resultKind: "AllowAudit", actionCode }) catch effect (error) =>
+        try logWarning("Enclave remote kill audit sync failed", error)
+    }
+  }
+  return try refresh(null)
 }
 
 effect function executeKillSwitch(
@@ -79,72 +237,20 @@ effect function executeKillSwitch(
   gate: Semaphore.Semaphore,
   scope: Scope.Scope,
   privacy: PrivateViewPlugin | undefined,
+  screenCapture: ScreenCapturePlugin | undefined,
   enclave: EnclaveSyncClient,
   trigger: KillTrigger,
   refresh: RefreshCare,
   nativeTeardownMs?: number,
 ): CarePlatformSnapshot!! {
-  return try gate.withPermits(1)(effect {
-    const before = try remote.state()
-    if (!isRemoteSessionStoppable(before.sharePhase)) return try refresh()
-    const startedAt = try Clock.currentTimeMillis
-    const terminator = nativeTeardownMs === undefined ? privacy?.terminateRemoteSession?.bind(privacy) : undefined
-    const nativePromise: Promise<{ teardownMs: number }> | undefined = terminator === undefined
-      ? undefined
-      : Effect.try(() => terminator({ trigger })) catch effect (error) => {
-          try logWarning("Remote kill native teardown could not start", error)
-          return undefined
-        }
-    const measured = Math.max(1, Math.round((try Clock.currentTimeMillis) - startedAt))
-    const reported = nativeTeardownMs !== undefined && nativeTeardownMs > 0 ? Math.round(nativeTeardownMs) : undefined
-    const teardownMs = reported ?? measured
-    const slaBreached = teardownMs >= maxKillTeardownMs
-    let killRecorded = false
-    if (!slaBreached) {
-      killRecorded = Effect.as(remote.send({ type: "seniorKillSwitch", trigger, teardownMs }, sharedSentBy("Tablet")), true) catch effect (error) => {
-        try logError("Remote kill switch rejected (teardown " + String(teardownMs) + "ms)", error)
-        return false
-      }
-    } else {
-      try logError("Remote kill switch SLA breach (teardown " + String(teardownMs) + "ms >= " + String(maxKillTeardownMs) + "ms)", { trigger, teardownMs })
-    }
-    if (!killRecorded) {
-      remote.send({ type: "stopSharing" }, sharedSentBy("Tablet")) catch effect (error) =>
-        try logError("Remote kill fallback stop failed", error)
-    }
-    if (nativePromise !== undefined) {
-      const running = nativePromise
-      try fork.in(scope) effect {
-        const outcome: { teardownMs: number } | undefined = tryPromise(() => running) catch effect (error) => {
-          try logWarning("Remote kill native teardown failed", error)
-          return undefined
-        }
-        if (outcome !== undefined && outcome.teardownMs >= maxKillTeardownMs) {
-          try logError("Remote kill native teardown exceeded 150ms SLA", outcome.teardownMs)
-          enclave.appendAudit({ category: "RemoteControl", resultKind: "AllowAudit", actionCode: "tablet_remote_kill_sla_breach_" + trigger }) catch effect (error) =>
-            try logWarning("Enclave remote kill audit sync failed", error)
-        }
-      }
-    } else if (terminator === undefined && nativeTeardownMs === undefined && before.videoRedacted) {
-      try fork.in(scope) applyRemoteRedaction(privacy, false)
-    }
-    const actionCode = slaBreached || !killRecorded
-      ? "tablet_remote_kill_sla_breach_" + trigger
-      : "tablet_remote_kill_" + trigger
-    if (enclave.configured) {
-      try fork.in(scope) effect {
-        enclave.appendAudit({ category: "RemoteControl", resultKind: "AllowAudit", actionCode }) catch effect (error) =>
-          try logWarning("Enclave remote kill audit sync failed", error)
-      }
-    }
-    return try refresh(null)
-  })
+  return try gate.withPermits(1)(executeKillSwitchLocked(remote, scope, privacy, screenCapture, enclave, trigger, refresh, nativeTeardownMs))
 }
 
 export effect function applyRemoteCallingPayload(
   remote: CallingService.Shape,
   livekitRef: Ref.Ref<LiveKitConnection | null>,
   payload: EnclavePayload | undefined,
+  remoteControlEnabled = false,
 ): boolean!! {
   if (!isVerifiedEnclavePayload(payload)) return false
   let changed = false
@@ -166,7 +272,7 @@ export effect function applyRemoteCallingPayload(
 
   if (remotePhase === "Ringing" && remoteCaller !== "" && remoteCaller !== "senior" && (local.phase === "NoCall" || local.phase === "Ended")) {
     const ok = Effect.as(
-      remote.receive({ type: "ringFromPhone", who: remoteCaller, wantsScreen: remoteSharePhase === "ShareAsked", privateContext: "" }, sharedSentBy("Phone")),
+      remote.receive({ type: "ringFromPhone", who: remoteCaller, wantsScreen: remoteControlEnabled && remoteSharePhase === "ShareAsked", privateContext: "" }, sharedSentBy("Phone")),
       true,
     ) catch () => false
     if (ok) changed = true
@@ -180,12 +286,12 @@ export effect function applyRemoteCallingPayload(
       if (ok) changed = true
     }
   }
-  if (remoteSharePhase === "ShareAsked" && remoteShareAskedBy !== "" && local.sharePhase === "NotSharing" && local.phase === "Live") {
+  if (remoteControlEnabled && remoteSharePhase === "ShareAsked" && remoteShareAskedBy !== "" && local.sharePhase === "NotSharing" && local.phase === "Live") {
     const ok = Effect.as(remote.receive({ type: "askScreen", who: remoteShareAskedBy }, sharedSentBy("Phone")), true) catch () => false
     if (ok) changed = true
   }
   if (try mirrorRemoteMedia(remote, remoteState)) changed = true
-  if (try mirrorRemoteSharing(remote, remoteState, remoteSharePhase)) changed = true
+  if (remoteControlEnabled && (try mirrorRemoteSharing(remote, remoteState, remoteSharePhase))) changed = true
   if (try mirrorRemoteEnd(remote, remoteState, remotePhase)) changed = true
   const after = try remote.state()
   if (after.phase !== "Live" && after.phase !== "Ringing" && (try Ref.get(livekitRef)) !== null) {
@@ -269,22 +375,127 @@ effect function mirrorRemoteEnd(remote: CallingService.Shape, remoteState: Recor
   return (try remote.state()).phase !== local.phase
 }
 
+export service WebsiteTouch {
+  look(doc: Document | undefined, control: ScreenControl): { readonly target: ScreenTarget; readonly mark: string }!!
+}
+
 export effect function applyScreenControl(
   remote: CallingService.Shape,
   pointerRef: Ref.Ref<RemotePointer | null>,
   control: LiveCallControl,
   doc: Document | undefined,
+  scope: Scope.Scope,
+  options?: {
+    readonly remoteControlEnabled?: boolean
+    readonly liveCall?: LiveCall
+    readonly screenCapture?: ScreenCapturePlugin
+    readonly website?: WebsiteTouch.Shape
+    readonly onKillSwitch?: (trigger: KillTrigger) => CarePlatformSnapshot!!
+  },
 ): boolean!! {
+  const killPacket = parseKillSwitchMessage(control.payload, control.from)
+  if (killPacket !== undefined) {
+    if (options?.onKillSwitch !== undefined) {
+      try options.onKillSwitch("StopSafeZonePill")
+    } else {
+      remote.send({ type: "stopSharing" }, sharedSentBy("Tablet")) catch () => undefined
+    }
+    return true
+  }
   const parsed = parseScreenControl(control.payload, control.from)
   if (parsed === undefined) return false
-  const target = doc === undefined ? parsed.msg.target : classifyScreenTarget(doc, parsed)
-  const msg = { ...parsed.msg, target }
+  const startedAt = try Clock.currentTimeMillis
   const before = try remote.state()
+  const publishAck = (status: ScreenAckStatus, error?: string) => effect {
+    const latencyMs = Math.max(0, Math.round((try Clock.currentTimeMillis) - startedAt))
+    const encoded = encodeScreenAck({
+      ...(parsed.requestId !== undefined ? { requestId: parsed.requestId } : {}),
+      who: parsed.who,
+      kind: parsed.msg.kind,
+      status,
+      viewportEpoch: before.viewportEpoch,
+      latencyMs,
+      ...(error !== undefined ? { error } : {}),
+    })
+    const publishControl = options?.liveCall?.publishControl
+    if (publishControl !== undefined) {
+      tryPromise(() => publishControl(encoded)) catch () => false
+    }
+  }
+  const publishViewport = (protectedScreen: boolean, viewportEpoch: number) => effect {
+    const publishControl = options?.liveCall?.publishControl
+    if (publishControl === undefined) return
+    const encoded = encodeViewportSync(readViewportSync(doc, viewportEpoch, protectedScreen))
+    tryPromise(() => publishControl(encoded)) catch () => false
+  }
+  if (options?.remoteControlEnabled === false || !before.videoCallingEnabled) {
+    try publishAck("Rejected", "remote_control_disabled")
+    return false
+  }
+  const launcherTarget = doc === undefined ? strictestTarget("TabletOnlyControl", parsed.msg.target) : classifyScreenTarget(doc, parsed)
+  const website = parsed.msg.targetViewportEpoch !== before.viewportEpoch || before.videoRedacted ? undefined : options?.website
+  const seen = website === undefined ? undefined : try website.look(doc, parsed)
+  const target = seen === undefined ? launcherTarget : strictestTarget(launcherTarget, seen.target)
+  const msg = { ...parsed.msg, target }
   const verdict = evaluateRemoteCommand(before, parsed.who, msg)
   const recorded = Effect.as(remote.receive({ type: "sendScreenMsg", who: parsed.who, msg }, sharedSentBy("Phone")), true) catch () => false
-  if (verdict !== "AcceptedCommand" && verdict !== "PointedOnly") return recorded
-  try Ref.set(pointerRef, { who: parsed.who, x: parsed.x, y: parsed.y })
-  if (verdict === "AcceptedCommand" && doc !== undefined) dispatchScreenControl(doc, { ...parsed, msg })
+  if (before.videoRedacted) {
+    try publishAck("ProtectedPaused", "protected_screen")
+    try publishViewport(true, before.viewportEpoch)
+    return recorded
+  }
+  if (target === "StopPillZone") {
+    try publishAck("SafeZoneBlocked", "stop_safe_zone")
+    return recorded
+  }
+  if (parsed.msg.targetViewportEpoch !== before.viewportEpoch) {
+    try publishAck("StaleViewport", "stale_viewport_epoch")
+    try publishViewport(false, before.viewportEpoch)
+    return recorded
+  }
+  if (verdict !== "AcceptedCommand" && verdict !== "PointedOnly") {
+    try publishAck("Rejected", verdict)
+    return recorded
+  }
+  try Ref.set(pointerRef, { who: parsed.who, x: parsed.x, y: parsed.y, kind: parsed.msg.kind })
+  const settle = (applied: boolean, error = "target_not_actionable") => effect {
+    const after = try remote.state()
+    try publishAck(applied ? "Applied" : "Rejected", applied ? undefined : error)
+    if (parsed.msg.kind !== "Point") {
+      try publishViewport(after.videoRedacted, after.viewportEpoch)
+    }
+  }
+  let applied = parsed.msg.kind === "Point"
+  if (verdict === "AcceptedCommand") {
+    const accepted = { ...parsed, msg }
+    const screenCapture = options?.screenCapture
+    const session = screenCapture === undefined
+      ? undefined
+      : (timeout(tryPromise(() => screenCapture.getRemoteSessionStatus()), "2 seconds") catch () => undefined)
+    const seenAgain = website === undefined ? undefined : try website.look(doc, parsed)
+    const targetNow = [seenAgain?.target ?? target, doc === undefined ? target : classifyScreenTarget(doc, parsed)].reduce(strictestTarget, target)
+    const stands = seenAgain?.mark === seen?.mark &&
+      evaluateRemoteCommand(try remote.state(), parsed.who, { ...msg, target: targetNow }) === "AcceptedCommand"
+    if (!stands) {
+      applied = false
+    } else if (screenCapture !== undefined && session?.active === true) {
+      const typable = msg.kind !== "TypeText" || doc === undefined || focusForNativeText(doc, accepted)
+      const nativeInput = typable ? toNativeRemoteAction(accepted, doc) : undefined
+      if (nativeInput !== undefined) {
+        const answer = Effect.try(() => screenCapture.injectRemoteAction(nativeInput)) catch () => undefined
+        try fork.in(scope) effect {
+          const injected = tryPromise(() => Promise.resolve(answer)) catch () => undefined
+          try settle(injected?.accepted === true, injected?.reason)
+        }
+        return true
+      }
+    } else if (doc !== undefined) {
+      applied = dispatchScreenControl(doc, accepted, {
+        onNavigate: (nav) => dispatchWorkspaceNavigate(nav, doc),
+      })
+    }
+  }
+  try settle(applied)
   return true
 }
 
@@ -294,11 +505,14 @@ export effect function wireWorkspaceAndKillListeners(
   gate: Semaphore.Semaphore,
   scope: Scope.Scope,
   privacy: PrivateViewPlugin | undefined,
+  screenCapture: ScreenCapturePlugin | undefined,
+  liveCall: LiveCall,
   enclave: EnclaveSyncClient,
   refresh: RefreshCare,
   inbound: Stream.Stream<RemoteHelpRequest>,
   pollIntervalMs: number,
-  videoCallingEnabled: boolean,
+  isVideoCallingEnabled: () => boolean!!,
+  isRemoteControlEnabled: () => boolean!!,
   canPollCalling: () => boolean!!,
   recordSyncDegraded?: (area: string | null) => void!!,
   syncStations?: () => boolean!unknown,
@@ -306,26 +520,43 @@ export effect function wireWorkspaceAndKillListeners(
 ) {
   const workspace = try Workspaces
   let mirroredScreen: ScreenKind = "OrdinaryScreen"
-  try fork.scoped Stream.runForEach(workspace.changes, effect (state) => {
-    const nextScreen = screenKindOf(state)
+  const listenPrivacy = privacy?.addListener?.bind(privacy)
+  const filePicker = listenPrivacy === undefined ? Stream.never : Stream.callback<FilePickerEvent>((queue) => acquireRelease(
+    tryPromise(() => listenPrivacy("filePickerChanged", (event) => { Queue.offerUnsafe(queue, event) })),
+    (handle) => Effect.ignore(tryPromise(() => handle.remove())),
+  ).pipe(Effect.ignore))
+  const inFront = listenPrivacy === undefined ? Stream.never : Stream.callback<GraceInFrontEvent>((queue) => acquireRelease(
+    tryPromise(() => listenPrivacy("graceInFrontChanged", (event) => { Queue.offerUnsafe(queue, event) })),
+    (handle) => Effect.ignore(tryPromise(() => handle.remove())),
+  ).pipe(Effect.ignore))
+  const covers = Stream.zipLatest(
+    Stream.concat(Stream.succeed({ open: false }), filePicker),
+    Stream.concat(Stream.succeed({ inFront: true }), inFront),
+  )
+  const screens = Stream.zipLatestWith(workspace.changes, covers, (state, [picker, grace]) => screenKindOf(state, picker.open, grace.inFront))
+  try fork.scoped Stream.runForEach(screens, effect (nextScreen) => {
     if (nextScreen !== mirroredScreen) {
       mirroredScreen = nextScreen
       const remote = try currentRemote()
       const updated = remote.send({ type: "showScreen", kind: nextScreen }, sharedSentBy("Tablet")) catch () => undefined
-      if (updated !== undefined) {
-        try applyRemoteRedaction(privacy, updated.state.videoRedacted)
-      } else {
-        try applyRemoteRedaction(privacy, nextScreen !== "OrdinaryScreen")
+      const redacted = updated !== undefined ? updated.state.videoRedacted : nextScreen !== "OrdinaryScreen"
+      try applyRemoteRedaction(privacy, screenCapture, redacted, nextScreen)
+      const publishControl = liveCall.publishControl
+      if ((try isRemoteControlEnabled()) && publishControl !== undefined) {
+        const epoch = updated !== undefined ? updated.state.viewportEpoch : (try remote.state()).viewportEpoch
+        const encoded = encodeViewportSync(readViewportSync(currentDocument(), epoch, redacted))
+        tryPromise(() => publishControl(encoded)) catch () => false
       }
       try refresh()
     }
   })
-  if (videoCallingEnabled) try fork.scoped Stream.runForEach(inbound, (request) => gate.withPermits(1)(effect {
+  try fork.scoped Stream.runForEach(inbound, (request) => gate.withPermits(1)(effect {
+    if (!(try isVideoCallingEnabled()) || !(try isRemoteControlEnabled())) return
     const remote = try currentRemote()
     remote.receive({ type: "askScreen", who: request.who }, sharedSentBy("Phone")) catch effect (error) => try logWarning("Remote help request refused", error)
     try refresh(null)
   }))
-  if (videoCallingEnabled && enclave.configured && pollIntervalMs > 0) {
+  if (enclave.configured && pollIntervalMs > 0) {
     try fork.scoped Stream.runForEach(Stream.tick(Duration.millis(pollIntervalMs)), () => effect {
       if (!(try canPollCalling())) return
       const pollEpoch = enclave.currentEpoch()
@@ -344,7 +575,7 @@ export effect function wireWorkspaceAndKillListeners(
           return
         }
         const remote = try currentRemote()
-        const changed = try applyRemoteCallingPayload(remote, livekitRef, polled.payload)
+        const changed = try applyRemoteCallingPayload(remote, livekitRef, polled.payload, try isRemoteControlEnabled())
         if (recordSyncDegraded !== undefined) {
           try recordSyncDegraded(null)
           try refresh()
@@ -369,17 +600,28 @@ export effect function wireWorkspaceAndKillListeners(
       })
     })
   }
-  const listen = privacy?.addListener?.bind(privacy)
-  if (listen !== undefined) {
+  if (listenPrivacy !== undefined) {
     try fork.scoped Stream.runForEach(
       Stream.callback<RemoteKillSwitchEvent>((queue) => acquireRelease(
-        tryPromise(() => listen("remoteKillSwitch", (event) => { Queue.offerUnsafe(queue, event) })),
+        tryPromise(() => listenPrivacy("remoteKillSwitch", (event) => { Queue.offerUnsafe(queue, event) })),
         (handle) => Effect.ignore(tryPromise(() => handle.remove())),
       ).pipe(Effect.ignore)),
-      (event) => Effect.flatMap(currentRemote(), (remote) => Effect.asVoid(executeKillSwitch(remote, gate, scope, privacy, enclave, event.trigger, refresh, event.teardownMs))),
+      (event) => Effect.flatMap(currentRemote(), (remote) => Effect.asVoid(executeKillSwitch(remote, gate, scope, privacy, screenCapture, enclave, event.trigger, refresh, event.teardownMs))),
+    )
+  }
+  const listenCapture = screenCapture?.addListener?.bind(screenCapture)
+  if (listenCapture !== undefined) {
+    try fork.scoped Stream.runForEach(
+      Stream.callback<RemoteSessionTerminatedEvent>((queue) => acquireRelease(
+        tryPromise(() => listenCapture("remoteSessionTerminated", (event) => { Queue.offerUnsafe(queue, event) })),
+        (handle) => Effect.ignore(tryPromise(() => handle.remove())),
+      ).pipe(Effect.ignore)),
+      (event) => Effect.flatMap(currentRemote(), (remote) => Effect.asVoid(executeKillSwitch(remote, gate, scope, privacy, screenCapture, enclave, normalizeKillTrigger(event.trigger), refresh, event.teardownMs))),
     )
   }
 }
+
+error RemoteControlDisabled {}
 
 export function remoteHandlers(
   remote: CallingService.Shape,
@@ -389,11 +631,13 @@ export function remoteHandlers(
   gate: Semaphore.Semaphore,
   scope: Scope.Scope,
   privacy: PrivateViewPlugin | undefined,
+  screenCapture: ScreenCapturePlugin | undefined,
+  isRemoteControlEnabled: () => boolean!!,
   enclave: EnclaveSyncClient,
   refresh: RefreshCare,
   run: RunCareEffect,
 ) {
-  const killRemoteSession = (trigger: KillTrigger) => executeKillSwitch(remote, gate, scope, privacy, enclave, trigger, refresh)
+  const killRemoteSession = (trigger: KillTrigger) => executeKillSwitch(remote, gate, scope, privacy, screenCapture, enclave, trigger, refresh)
 
   effect function syncMediaCallState(inCall: boolean, ringing: boolean) {
     const m = try music.get()
@@ -420,11 +664,13 @@ export function remoteHandlers(
       return true
     },
     placeCall: (callee: string, wantsScreen = false) => run(effect () => {
-      try remote.send({ type: "placeCall", callee, wantsScreen, privateContext: sealCallContext("") }, sharedSentBy("Tablet"))
+      const remoteOn = try isRemoteControlEnabled()
+      const requestScreen = wantsScreen && remoteOn
+      try remote.send({ type: "placeCall", callee, wantsScreen: requestScreen, privateContext: sealCallContext("") }, sharedSentBy("Tablet"))
       try syncMediaCallState(false, true)
-      const response = try postCallingEnclave({ type: "placeCall", callee, wantsScreen, privateContext: "" })
+      const response = try postCallingEnclave({ type: "placeCall", callee, wantsScreen: requestScreen, privateContext: "" })
       if (response !== undefined) {
-        try applyRemoteCallingPayload(remote, livekitRef, response)
+        try applyRemoteCallingPayload(remote, livekitRef, response, remoteOn)
       }
     }, "Couldn’t start that video call right now"),
     observeSfuJoined: (who: string) => run(effect () => {
@@ -443,19 +689,23 @@ export function remoteHandlers(
       try postCallingEnclave({ type: "ringFromPhone", who: caller, wantsScreen: false, privateContext: "" })
     }, "Couldn’t receive incoming call"),
     answerCall: (shareMode: "talk" | "see" | "help" = "talk") => run(effect () => {
+      const remoteOn = try isRemoteControlEnabled()
       const before = try remote.state()
       try remote.send({ type: "answerCall" }, sharedSentBy("Tablet"))
       const answerResponse = try postCallingEnclave({ type: "answerCall" })
       if (answerResponse !== undefined) {
-        try applyRemoteCallingPayload(remote, livekitRef, answerResponse)
+        try applyRemoteCallingPayload(remote, livekitRef, answerResponse, remoteOn)
       }
       if (enclave.configured) {
         const joined = enclave.postCalling({ action: "joinCall" }) catch () => undefined
-        try applyRemoteCallingPayload(remote, livekitRef, joined)
+        try applyRemoteCallingPayload(remote, livekitRef, joined, remoteOn)
       }
-      if ((shareMode === "see" || shareMode === "help") && before.caller !== "") {
+      if (remoteOn && (shareMode === "see" || shareMode === "help") && before.caller !== "") {
         const shared = remote.send({ type: "startSharing", viewerIds: [before.caller] }, sharedSentBy("Tablet")) catch () => undefined
-        if (shared !== undefined && shared.state.videoRedacted) try applyRemoteRedaction(privacy, true)
+        if (shared !== undefined) {
+          if (shared.state.videoRedacted) try applyRemoteRedaction(privacy, screenCapture, true)
+          try startNativeScreenCapture(screenCapture, shared.state.videoCallingEnabled, remoteOn)
+        }
         try postCallingEnclave({ type: "startSharing", viewerIds: [before.caller] })
       }
       const after = try remote.state()
@@ -474,6 +724,9 @@ export function remoteHandlers(
       try postCallingEnclave({ type: "cancelCall", who: "senior" })
     }, "Couldn’t cancel the call right now"),
     hangUp: () => run(effect () => {
+      if (screenCapture !== undefined) {
+        timeout(tryPromise(() => screenCapture.stopRemoteSession({ trigger: "CallEnded" })), "2 seconds") catch () => undefined
+      }
       try remote.send({ type: "leaveCall", who: "senior" }, sharedSentBy("Tablet"))
       try Ref.set(livekitRef, null)
       try syncMediaCallState(false, false)
@@ -493,10 +746,13 @@ export function remoteHandlers(
     }, "Couldn’t invite that person right now"),
     turnDownJoin: (person: string) => run(effect () => {
       try remote.send({ type: "turnDownJoin", person }, sharedSentBy("Tablet"))
+      try postCallingEnclave({ type: "turnDownJoin", person })
     }, "Couldn’t update that join request"),
     startScreenSharing: (viewerIds: readonly string[]) => run(effect () => {
+      if (!(try isRemoteControlEnabled())) throw new RemoteControlDisabled()
       const next = try remote.send({ type: "startSharing", viewerIds: [...viewerIds] }, sharedSentBy("Tablet"))
-      if (next.state.videoRedacted) try applyRemoteRedaction(privacy, true)
+      if (next.state.videoRedacted) try applyRemoteRedaction(privacy, screenCapture, true)
+      try startNativeScreenCapture(screenCapture, next.state.videoCallingEnabled, true)
       try postCallingEnclave({ type: "startSharing", viewerIds: [...viewerIds] })
     }, "Couldn’t share your screen right now"),
     seniorTouched: () => run(effect () => {
@@ -506,16 +762,21 @@ export function remoteHandlers(
       try postCallingEnclave({ type: "seniorTouch" })
     }),
     letGraceHelpTap: () => run(effect () => {
+      if (!(try isRemoteControlEnabled())) throw new RemoteControlDisabled()
       try remote.send({ type: "letGraceHelpTap" }, sharedSentBy("Tablet"))
+      try postCallingEnclave({ type: "letGraceHelpTap" })
     }, "Grace Help can’t tap right now"),
     // spec/shared/calling.md, "Story: Keep calls quiet at night"
     setQuietHours: (on: boolean) => run(effect () => {
       try remote.send({ type: "setQuietHours", on }, sharedSentBy("Tablet"))
+      try postCallingEnclave({ type: "setQuietHours", on })
     }, "Couldn’t change quiet hours right now"),
     approveRemoteHelp: () => run(effect () => {
+      if (!(try isRemoteControlEnabled())) throw new RemoteControlDisabled()
       const asked = try remote.state()
       const next = try remote.send({ type: "startSharing", viewerIds: [asked.shareAskedBy] }, sharedSentBy("Tablet"))
-      if (next.state.videoRedacted) try applyRemoteRedaction(privacy, true)
+      if (next.state.videoRedacted) try applyRemoteRedaction(privacy, screenCapture, true)
+      try startNativeScreenCapture(screenCapture, next.state.videoCallingEnabled, true)
       try postCallingEnclave({ type: "startSharing", viewerIds: [asked.shareAskedBy] })
     }),
     declineRemoteHelp: () => run(effect () => {

@@ -143,7 +143,6 @@ export function makeBaaOutboundVoiceProvider(env: EnclaveEnv) {
       }
       try callTelnyx(env, "bridgeConference", `/v2/calls/${encodeURIComponent(callRef)}/actions/bridge`, {
         call_control_id: participantRef,
-        sfu_url: parsedSfu.origin,
       })
       return { callRef, participantRef, bridged: true as const }
     },

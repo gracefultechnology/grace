@@ -3,7 +3,7 @@ import type { Accepted, SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
 import {
   anyFile, apply, drawnWidth, sizeWithin, wholeSize, type admits as fileAdmits, type FileDays, type FileKind, type FileNeed, type Files, type FileText, type Event, type SavedFile, enabled, fileAt, findFileAction, foundFiles,
-  graceFilesCancelScanCall, graceFilesCaptureCall, graceFilesCloseCall, graceFilesFinishScanCall, graceFilesForgetCall, graceFilesListCall, graceFilesOpenCall, graceFilesPreviewCall, graceFilesRemoveCall, graceFilesRestoreCall,
+  graceFilesCancelScanCall, graceFilesCaptureCall, graceFilesCloseCall, graceFilesContentCall, graceFilesFinishScanCall, graceFilesForgetCall, graceFilesListCall, graceFilesOpenCall, graceFilesPreviewCall, graceFilesRemoveCall, graceFilesRestoreCall,
   graceFilesScanPageCall, initial, isPaged, isScanOf, noScan, pageKept, pagePhotographed, type PaperScan, kindWords, needFor, photos as libraryPhotos, sameApp, sameAsset, savedWords, savesScan, takesPage, type step, validCatalog, type ValidCatalog,
 } from "../gen/app__files.effect.vibe"
 import { enabled as deskEnabled, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
@@ -16,7 +16,7 @@ import { invokeNativeCall, nativePlatformFor, queryNativeCall, runNativeCall } f
 import { Handoffs } from "./handoffs.vibe"
 import { Mail } from "./mail.vibe"
 import { type AccountBridge } from "./accountPlugin.ts"
-import { adding, completion, FileCatalog as Catalog, FileEntry as Entry, fileId, FileLease as Lease, FileStorage, Library, filesAccount, accountRefreshes, Preview, refusedAs, savedFile, ScannedPage, type Origin, whileAdding } from "./files.vibe"
+import { adding, completion, Content, FileCatalog as Catalog, FileEntry as Entry, fileId, FileLease as Lease, FileStorage, Library, filesAccount, accountRefreshes, Preview, refusedAs, savedFile, ScannedPage, type Origin, whileAdding } from "./files.vibe"
 import { recordFilesReceipt } from "./receipts.vibe"
 import { cancelFileSpeech, speakFileText } from "./filesPlugin.ts"
 
@@ -523,6 +523,23 @@ function createSlideshowAndShareOps(
     const targetEntry = fileAt(ready.model, command.id)
     const itemName = command.name ?? targetEntry.name
     const itemKind: "photo" | "document" = command.fileKind ?? (isPaged(targetEntry.kind) ? "document" : "photo")
+    let contentBytes: Uint8Array | undefined
+    if (itemKind === "document" && port !== undefined) {
+      const rawContent = runNativeCall(
+        graceFilesContentCall.instance,
+        nativePlatformFor(graceFilesContentCall.instance),
+        () => tryPromise(() => port.content({ lease: ready.lease, id: command.id })),
+      ) catch () => undefined
+      const decoded = rawContent === undefined ? undefined : (Schema.decodeUnknownEffect(Content)(rawContent) catch () => undefined)
+      if (decoded !== undefined) {
+        contentBytes = Effect.try(() => {
+          const binary = atob(decoded.data)
+          const bytes = new Uint8Array(binary.length)
+          for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+          return bytes
+        }) catch () => undefined
+      }
+    }
     let succeeded = false
     if (Option.isSome(careOption)) {
       const afterShare = try careOption.value.shareMediaWithFamily({
@@ -530,6 +547,7 @@ function createSlideshowAndShareOps(
         id: command.id,
         name: itemName,
         recipientId: command.member,
+        content: contentBytes,
       })
       succeeded = afterShare.lastNotice === null
     }

@@ -937,7 +937,9 @@ effect function prepareRideQuoteAction(
     account,
     action,
     trustedSystem,
-    (role) => role === "SeniorOwner" || role === "PrimaryCaregiver" || role === "ConciergeAgent" || trustedSystem,
+    action === "quoteRide"
+      ? (role) => role === "ConciergeAgent" || trustedSystem
+      : (role) => role === "SeniorOwner" || role === "PrimaryCaregiver" || role === "ConciergeAgent" || trustedSystem,
   )
 }
 
@@ -1102,11 +1104,21 @@ effect function handleRidesExternalDispatchPost(
   })
   if (admitted.kind === "responded") return admitted.response
 
+  const bookOpts =
+    body.action === "bookRide"
+      ? {
+          ...admitted.dispatchOpts,
+          ...(body.pickup === undefined ? {} : { pickup: body.pickup }),
+          ...(body.dropoff === undefined ? {} : { dropoff: body.dropoff }),
+          ...(body.rider === undefined ? {} : { rider: body.rider }),
+        }
+      : admitted.dispatchOpts
+
   const externalOutcome = try captureExternalOutcome(effect {
     provide Layer.provideMerge(ridePlanningLive(admitted.current), verticalProvidersLayer(env, deps)) {
       const rides = try RidePlanningService
       if (body.action === "bookRide") {
-        const booked = try rides.bookRide(body.id, admitted.by, admitted.dispatchOpts)
+        const booked = try rides.bookRide(body.id, admitted.by, bookOpts)
         const dispatchReceipts: readonly RideDispatchReceipt[] =
           booked.homeReceipt === undefined ? [booked.receipt] : [booked.receipt, booked.homeReceipt]
         return {
@@ -1161,7 +1173,7 @@ effect function handleRidesExternalDispatchPost(
       const rides = try RidePlanningService
       return effect {
         const next = body.action === "bookRide"
-          ? (try rides.bookRide(body.id, admitted.by, admitted.dispatchOpts)).state
+          ? (try rides.bookRide(body.id, admitted.by, bookOpts)).state
           : (try rides.cancelRide(body.id, admitted.by, admitted.dispatchOpts)).state
         const auditSeq = try persistAndAuditVertical(tx, caller, "rides", `concierge.rides.${body.action}`, next)
         return verticalOkJson(caller.householdId, "rides", body.action, next, externalOutcome.value.result, auditSeq, {
@@ -1191,6 +1203,14 @@ export effect function handleConciergeRidesPost(
   if (body.action === "quoteRide") {
     const prepared = try prepareRideQuoteAction(db, account, "quoteRide", trustedSystem)
     if (prepared.kind === "responded") return prepared.response
+    const cleanQuoteRef = body.quoteRef.trim()
+    if (cleanQuoteRef.length < 3 || body.fareCents <= 0 || body.fareMaxCents < body.fareCents) {
+      return try withHouseholdTransaction(db, account, (caller, tx) =>
+        auditedDeny(tx, caller.householdId, "Phi", "concierge.rides.quoteRide.unevidenced", "AuditEnclaveService", 400, {
+          error: "ride_quote_unevidenced",
+        }),
+      )
+    }
 
     const resolvedQuote = {
       id: body.id,
@@ -1199,7 +1219,7 @@ export effect function handleConciergeRidesPost(
       fareMaxCents: Math.max(body.fareCents, body.fareMaxCents),
       returnFareCents: body.returnFareCents,
       pickupEtaMin: body.pickupEtaMin,
-      quoteRef: body.quoteRef,
+      quoteRef: cleanQuoteRef,
       expiresAt: body.expiresAt,
     }
 
@@ -1374,25 +1394,55 @@ effect function handleGroceryShoppingListLinkPost(
       ...(linkOutcome.value.expiresAt === undefined ? {} : { expiresAt: linkOutcome.value.expiresAt }),
       stopAtLink: true,
     }
-    const acked = try completeOperationAck(
+    const ackCheck = try settleAckAndCheckSnapshot(
       tx,
       caller.householdId,
-      admitted.operation.operationId,
+      "grocery",
+      "createShoppingListLink",
+      admitted.operation,
       linkOutcome.value.linkRef,
       { handoffUrl: linkOutcome.value.url, stopAtLink: true },
+      fresh,
+      admitted.snapshotJson,
+      { handoff },
+      { glance: deliveryGlance(fresh), handoff },
     )
-    const audit = try appendPersistedAudit(tx, caller.householdId, {
-      category: "Phi",
-      resultKind: "AllowAudit",
-      actionCode: "concierge.grocery.createShoppingListLink",
-      by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
-    })
-    return verticalOkJson(caller.householdId, "grocery", "createShoppingListLink", fresh, { handoff }, audit.record.seq, {
-      glance: deliveryGlance(fresh),
-      handoff,
-      operation: acked === undefined ? serializeProviderOperation(admitted.operation) : serializeProviderOperation(acked.operation),
-      correlationId: admitted.operation.correlationId,
-    })
+    if (ackCheck.kind === "responded") return ackCheck.response
+    const order = fresh.orders.find((o) => o.id === body.id)
+    if (order === undefined) {
+      return try rejectVerticalTransition(tx, caller.householdId, "grocery", "createShoppingListLink")
+    }
+    const replayDeps = Layer.mergeAll(
+      replayGroceryMerchantLayer({
+        orderRef: linkOutcome.value.linkRef,
+        channel: order.channel,
+        totalCents: order.totalCents,
+        handoffUrl: linkOutcome.value.url,
+      }),
+      platformLive(),
+    )
+    provide Layer.provideMerge(groceryLive(fresh), replayDeps) {
+      const grocery = try GroceryService
+      return effect {
+        const submitted = try grocery.submitGroceryCart({
+          id: body.id,
+          idempotencyKey: admitted.operation.idempotencyKey,
+          correlationId: admitted.operation.correlationId,
+          by: admitted.by,
+        })
+        const auditSeq = try persistAndAuditVertical(tx, caller, "grocery", "concierge.grocery.createShoppingListLink", submitted.state)
+        return verticalOkJson(caller.householdId, "grocery", "createShoppingListLink", submitted.state, { handoff }, auditSeq, {
+          glance: deliveryGlance(submitted.state),
+          handoff,
+          operation: ackCheck.opOut,
+          correlationId: admitted.operation.correlationId,
+        })
+      } catch effect (err) => {
+        const denied = try denyGroceryBoundaryOrCommon(tx, caller.householdId, "createShoppingListLink", err)
+        if (denied !== undefined) return denied
+        throw err
+      }
+    }
   })
 }
 
@@ -2827,6 +2877,47 @@ export effect function handleConciergeHumanDeskGet(db: EnclaveDbClient, account:
   })
 }
 
+const POSTURE_EVIDENCE_MAX_AGE_MS = 15 * 60_000
+const POSTURE_EVIDENCE_MAX_SKEW_MS = 60_000
+
+function validateAgentPostureEvidence(
+  fido2Ok: boolean,
+  vdiOk: boolean,
+  evidence:
+    | {
+        readonly fido2CredentialId: string
+        readonly authenticatorDataHex: string
+        readonly clientDataHashHex: string
+        readonly fido2SignatureHex: string
+        readonly vdiSessionId: string
+        readonly vdiPostureDigestHex: string
+        readonly verifiedAtIso: string
+      }
+    | undefined,
+  nowMs: number,
+): string | undefined {
+  if (!fido2Ok && !vdiOk) return undefined
+  if (evidence === undefined) return "missing_posture_evidence"
+  if (evidence.authenticatorDataHex.length < 74 || /^0+$/.test(evidence.authenticatorDataHex)) {
+    return "invalid_fido2_authenticator_data"
+  }
+  if (evidence.fido2SignatureHex.length < 64 || /^0+$/.test(evidence.fido2SignatureHex)) {
+    return "invalid_fido2_signature"
+  }
+  if (/^0+$/.test(evidence.clientDataHashHex) || /^0+$/.test(evidence.vdiPostureDigestHex)) {
+    return "invalid_posture_digest"
+  }
+  const verifiedMs = Date.parse(evidence.verifiedAtIso)
+  if (
+    !Number.isFinite(verifiedMs) ||
+    verifiedMs < nowMs - POSTURE_EVIDENCE_MAX_AGE_MS ||
+    verifiedMs > nowMs + POSTURE_EVIDENCE_MAX_SKEW_MS
+  ) {
+    return "posture_evidence_stale"
+  }
+  return undefined
+}
+
 export effect function handleConciergeHumanDeskPost(
   request: Request,
   env: EnclaveEnv,
@@ -2835,6 +2926,7 @@ export effect function handleConciergeHumanDeskPost(
 ) {
   const body = try decodeBodyWith(request, decodeConciergeHumanDeskBody)
   const trustedSystem = hasTrustedSystemActor(request, env)
+  const nowMs = try Clock.currentTimeMillis
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const agentBy = deskSender(caller)
     const isAgentAction =
@@ -2858,6 +2950,15 @@ export effect function handleConciergeHumanDeskPost(
     }
     if (body.action === "evaluateAccess" && agentBy === undefined && !trustedSystem) {
       return try forbiddenActorDeny(tx, caller.householdId, "Auth", "concierge.human_desk.evaluateAccess.role_denied", "evaluateAccess", "ConciergeAgent")
+    }
+    if (body.action === "verifyAgentPosture") {
+      const evidenceError = validateAgentPostureEvidence(body.fido2Ok, body.vdiOk, body.evidence, nowMs)
+      if (evidenceError !== undefined) {
+        return try auditedDeny(tx, caller.householdId, "Auth", "concierge.human_desk.verifyAgentPosture.evidence_invalid", "AuditEnclaveService", 403, {
+          error: "posture_evidence_invalid",
+          reason: evidenceError,
+        })
+      }
     }
 
     const current = try loadConciergeVerticalState(tx, caller.householdId, "human-desk", humanDeskInitial, decodeHumanDeskState)

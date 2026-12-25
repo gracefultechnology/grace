@@ -4020,6 +4020,7 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       graceCloudOrigin: emulators.graceCloud.origin,
       livekitOrigin: emulators.livekit.origin,
       videoCallingEnabled: true,
+      remoteControlEnabled: true,
     });
     try {
       const session = await issueEnclaveSession();
@@ -4034,7 +4035,7 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
 
       const healthRes = await fetch(`${base}/api/product/enclave/health`, { headers: seniorHeaders });
       expect(healthRes.status).toBe(200);
-      expect(await healthRes.json()).toMatchObject({ features: { videoCallingEnabled: true } });
+      expect(await healthRes.json()).toMatchObject({ features: { videoCallingEnabled: true, remoteControlEnabled: true } });
 
       const inviteConcierge = await fetch(`${base}/api/product/enclave/circle`, {
         method: "POST",
@@ -4088,9 +4089,6 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
           readonly state: { readonly people: Readonly<Record<string, { readonly canViewScreen: boolean; readonly canControlScreen: boolean }>> };
         };
 
-      const viewSusanOk = await postScreenPerm(seniorHeaders, "setScreenView", true);
-      expect(viewSusanOk.state.people.susan).toMatchObject({ canViewScreen: true, canControlScreen: false });
-
       const enableCircleCalling = await fetch(`${base}/api/product/enclave/circle`, {
         method: "POST",
         headers: primaryHeaders,
@@ -4098,6 +4096,17 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       });
       expect(enableCircleCalling.status).toBe(200);
       expect(await enableCircleCalling.json()).toMatchObject({ videoCallingEnabled: true });
+
+      const enableCircleRemoteControl = await fetch(`${base}/api/product/enclave/circle`, {
+        method: "POST",
+        headers: primaryHeaders,
+        body: JSON.stringify({ action: "setRemoteControlEnabled", on: true }),
+      });
+      expect(enableCircleRemoteControl.status).toBe(200);
+      expect(await enableCircleRemoteControl.json()).toMatchObject({ remoteControlEnabled: true });
+
+      const viewSusanOk = await postScreenPerm(seniorHeaders, "setScreenView", true);
+      expect(viewSusanOk.state.people.susan).toMatchObject({ canViewScreen: true, canControlScreen: false });
 
       const toManaged = await fetch(`${base}/api/product/enclave/circle`, {
         method: "POST",

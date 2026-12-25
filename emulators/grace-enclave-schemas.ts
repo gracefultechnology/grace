@@ -150,6 +150,7 @@ export const CareCircleBodySchema = Schema.Union([
   act("setScreenView", { memberId: NonBlankText, allowed: Schema.Boolean }),
   act("setScreenControl", { memberId: NonBlankText, allowed: Schema.Boolean }),
   act("setVideoCallingEnabled", { on: Schema.Boolean }),
+  act("setRemoteControlEnabled", { on: Schema.Boolean }),
   act("setPhoto", { memberId: NonBlankText, hash: NonBlankText }),
   act("offerSeniorPhoto", { hash: NonBlankText }),
   act("answerSeniorPhoto", { use: Schema.Boolean }),
@@ -265,6 +266,7 @@ export const ConciergeVoiceBodySchema = Schema.Union([
 export const CALLING_EVENT_TYPES: ReadonlySet<string> = new Set([
   "syncCircle",
   "syncVideoCallingEnabled",
+  "syncRemoteControlEnabled",
   "syncSetUp",
   "placeCall",
   "ringFromPhone",
@@ -289,6 +291,8 @@ export const CALLING_EVENT_TYPES: ReadonlySet<string> = new Set([
   "askScreen",
   "withdrawAsk",
   "startSharing",
+  "startManagedShare",
+  "approveShare",
   "refuseShare",
   "tickShare",
   "confirmBiometric",
@@ -310,6 +314,7 @@ export const CALLING_EVENT_TYPES: ReadonlySet<string> = new Set([
 export const CALL_SERVER_ONLY_EVENTS: ReadonlySet<string> = new Set([
   "syncCircle",
   "syncVideoCallingEnabled",
+  "syncRemoteControlEnabled",
   "syncSetUp",
   "confirmRingDelivered",
   "sfuJoined",
@@ -318,6 +323,27 @@ export const CALL_SERVER_ONLY_EVENTS: ReadonlySet<string> = new Set([
   "expireInvite",
   "linkChanged",
   "reconnectExpired",
+]);
+
+export const REMOTE_CONTROL_CALLING_EVENTS: ReadonlySet<string> = new Set([
+  "askScreen",
+  "withdrawAsk",
+  "startSharing",
+  "startManagedShare",
+  "approveShare",
+  "refuseShare",
+  "tickShare",
+  "confirmBiometric",
+  "takeControl",
+  "giveBackControl",
+  "seniorTouch",
+  "startGraceSteps",
+  "resumeGraceSteps",
+  "endGraceSteps",
+  "showScreen",
+  "advanceViewport",
+  "sendScreenMsg",
+  "letGraceHelpTap",
 ]);
 
 export const CallingBodySchema = Schema.Union([
@@ -1063,12 +1089,19 @@ export async function mintLiveKitToken(input: {
   readonly identity: string;
   readonly apiKey?: string;
   readonly apiSecret?: string;
+  readonly canPublishData?: boolean;
+  readonly canPublishScreenShare?: boolean;
   readonly video?: Readonly<Record<string, unknown>>;
 }): Promise<string> {
   const issuer = input.apiKey ?? DEFAULT_LIVEKIT_API_KEY;
   const signingMaterial = input.apiSecret ?? DEFAULT_LIVEKIT_API_SECRET;
   const nowSec = Math.floor(Date.now() / 1000);
   const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" }), "utf8").toString("base64url");
+  const canPublishData = input.canPublishData === true;
+  const canPublishSources =
+    input.canPublishScreenShare === true
+      ? ["camera", "microphone", "screen_share", "screen_share_audio"]
+      : ["camera", "microphone"];
   const payload = Buffer.from(
     JSON.stringify({
       iss: issuer,
@@ -1081,7 +1114,8 @@ export async function mintLiveKitToken(input: {
         room: input.roomName,
         canPublish: true,
         canSubscribe: true,
-        canPublishData: true,
+        canPublishData,
+        canPublishSources,
       },
     }),
     "utf8",

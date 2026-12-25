@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="technology.graceful.grace.remoteagent">
+ <permission
+     android:name="technology.graceful.grace.permission.CONTROL_REMOTE_SESSION"
+     android:protectionLevel="signature" />
+ <uses-permission android:name="technology.graceful.grace.permission.CONTROL_REMOTE_SESSION" />
  <uses-permission android:name="android.permission.CAPTURE_VIDEO_OUTPUT" />
  <uses-permission android:name="android.permission.INJECT_EVENTS" />
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -14,7 +18,8 @@
   <meta-data android:name="grace.device_owner.restrictions" android:value="DISALLOW_SAFE_BOOT,DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY" />
   <service
       android:name=".GraceRemoteAgentService"
-      android:exported="false"
+      android:exported="true"
+      android:permission="technology.graceful.grace.permission.CONTROL_REMOTE_SESSION"
       android:foregroundServiceType="mediaProjection" />
  </application>
 </manifest>

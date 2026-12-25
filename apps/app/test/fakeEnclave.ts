@@ -68,76 +68,64 @@ export function fakeEnclave(
     if (status < 200 || status >= 300) {
       return Response.json({ error: "enclave_refused" }, { status });
     }
-    if (path === "/api/product/enclave/health") {
-      return Response.json(
-        { status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb" },
-        { status },
-      );
-    }
-    if (path === "/api/product/enclave/audit") {
+    const reply = (payload: unknown, code = status) => Response.json(payload, { status: code });
+    const ack = (extra: Record<string, unknown> = {}, householdId: number | string = 1) => {
       auditSeq += 1;
-      return Response.json({ ok: true, householdId: "household-1", auditSeq }, { status });
+      return reply({ ok: true, householdId, auditSeq, ...extra });
+    };
+    const jsonBody = () => (body !== "" ? JSON.parse(body) as Record<string, unknown> : {});
+    if (path === "/api/product/enclave/health") {
+      return reply({ status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb" });
     }
     if (path === "/api/product/enclave/calling") {
-      auditSeq += 1;
-      return Response.json(
-        {
-          ok: true,
-          householdId: 1,
-          auditSeq,
-          livekit: {
-            url: "wss://livekit.grace.test",
-            roomName: "grace-household-1",
-            token: "lk_test_token_1",
-          },
+      return ack({
+        livekit: {
+          url: "wss://livekit.grace.test",
+          roomName: "grace-household-1",
+          token: "lk_test_token_1",
         },
-        { status },
-      );
+      });
     }
     if (path === "/api/product/enclave/concierge/bill-pay" && options.websiteBill) {
-      return Response.json(options.websiteBill(entry), { status });
+      return reply(options.websiteBill(entry));
     }
     if (path === "/api/product/enclave/concierge/rides") {
-      auditSeq += 1;
-      const parsedBody = body !== "" ? JSON.parse(body) as Record<string, unknown> : {};
-      if (method === "GET" && options.rideStatus) return Response.json(options.rideStatus(), { status });
+      const parsedBody = jsonBody();
+      if (method === "GET" && options.rideStatus) {
+        auditSeq += 1;
+        return reply(options.rideStatus());
+      }
       if (options.ridePrice && (parsedBody.action === "triggerReadyToGoHome" || parsedBody.action === "quoteRide")) {
+        auditSeq += 1;
         const result = parsedBody.action === "quoteRide" ? { quote: options.ridePrice(parsedBody) } : undefined;
-        return Response.json({ householdId: "household-1", vertical: "rides", action: parsedBody.action, auditSeq, result }, { status });
+        return reply({ householdId: "household-1", vertical: "rides", action: parsedBody.action, auditSeq, result });
       }
-      if (parsedBody.action === "bookRide" && options.rideBooking) return Response.json(options.rideBooking, { status });
+      if (parsedBody.action === "bookRide" && options.rideBooking) {
+        auditSeq += 1;
+        return reply(options.rideBooking);
+      }
       if (parsedBody.action === "bookRide" || method === "GET") {
-        return Response.json(
-          {
-            ok: true,
-            householdId: 1,
-            auditSeq,
-            tripRef: `trip-${str(parsedBody.id, "1")}`,
-            driver: { firstName: "Elena", carModel: "Blue Honda CR-V", plate: "8AB-209", etaMin: 5 },
-          },
-          { status },
-        );
+        return ack({
+          tripRef: `trip-${str(parsedBody.id, "1")}`,
+          driver: { firstName: "Elena", carModel: "Blue Honda CR-V", plate: "8AB-209", etaMin: 5 },
+        });
       }
-      return Response.json({ ok: true, householdId: 1, auditSeq }, { status });
+      return ack();
     }
-    if (path === "/api/product/enclave/concierge/grocery") {
-      auditSeq += 1;
-      return Response.json(
-        { ok: true, householdId: 1, auditSeq, ...(method === "GET" && options.grocery !== undefined ? { state: options.grocery } : {}) },
-        { status },
-      );
+    if (path === "/api/product/enclave/concierge/grocery" && method === "GET" && options.grocery !== undefined) {
+      return ack({ state: options.grocery });
     }
     if (path === "/api/product/enclave/concierge/medications") {
-      auditSeq += 1;
-      const parsedBody = body !== "" ? JSON.parse(body) as Record<string, unknown> : {};
+      const parsedBody = jsonBody();
       if (method === "GET") {
-        return Response.json({
+        auditSeq += 1;
+        return reply({
           ok: true,
           householdId: 1,
           vertical: "medications",
           ...(options.medicines ? { state: options.medicines } : {}),
           ...(options.refillChannel ? { refillChannel: true } : {}),
-        }, { status });
+        });
       }
       if (parsedBody.action === "searchDrugs") {
         const first = str(parsedBody.term, "").toLowerCase().split(/\s+/)[0] ?? "";
@@ -146,87 +134,60 @@ export function fakeEnclave(
           { rxcui: "861007", name: "metformin hydrochloride 1000 MG Oral Tablet" },
           { rxcui: "617310", name: "atorvastatin 20 MG Oral Tablet" },
         ];
-        return Response.json(
-          { ok: true, householdId: 1, auditSeq, matches: first === "" ? [] : catalog.filter((drug) => drug.name.startsWith(first)) },
-          { status },
-        );
+        return ack({ matches: first === "" ? [] : catalog.filter((drug) => drug.name.startsWith(first)) });
       }
-      return Response.json(
-        {
-          ok: true,
-          householdId: 1,
-          auditSeq,
-          label: {
-            genericName: "Lisinopril",
-            labelSummary: "Take once daily as directed on your pharmacy label.",
-            storageGuidance: "Store at room temperature away from moisture.",
-          },
+      return ack({
+        label: {
+          genericName: "Lisinopril",
+          labelSummary: "Take once daily as directed on your pharmacy label.",
+          storageGuidance: "Store at room temperature away from moisture.",
         },
-        { status },
-      );
+      });
     }
     if (path === "/api/product/enclave/concierge/home-services") {
-      auditSeq += 1;
-      const parsedBody = body !== "" ? JSON.parse(body) as Record<string, unknown> : {};
+      const parsedBody = jsonBody();
       if (parsedBody.action === "requestQuotes" && parsedBody.category === "Plumber") {
         const jobId = str(parsedBody.jobId, "job");
-        return Response.json(
-          {
-            ok: true,
-            householdId: 1,
-            auditSeq,
-            candidates: [],
-            searchedPlaces: false,
-            call: {
-              receipt: { callRef: `voice-${jobId}`, poolDid: "+15135550100" },
-              proId: "Mike's Plumbing",
-              businessName: "Mike's Plumbing",
-              source: "TrustedPro",
-            },
+        return ack({
+          candidates: [],
+          searchedPlaces: false,
+          call: {
+            receipt: { callRef: `voice-${jobId}`, poolDid: "+15135550100" },
+            proId: "Mike's Plumbing",
+            businessName: "Mike's Plumbing",
+            source: "TrustedPro",
           },
-          { status },
-        );
+        });
       }
-      return Response.json({ ok: true, householdId: 1, auditSeq, candidates: [] }, { status });
+      return ack({ candidates: [] });
     }
     if (path === "/api/product/enclave/concierge/voice") {
-      auditSeq += 1;
-      return Response.json(
-        { ok: true, householdId: 1, auditSeq, callRef: `voice-${auditSeq}`, poolDid: "+18005550100" },
-        { status },
-      );
+      return ack({ callRef: `voice-${auditSeq + 1}`, poolDid: "+18005550100" });
     }
     if (path === "/api/product/enclave/companion/stations") {
       if (method === "POST") {
         const parsedBody = JSON.parse(body) as { expectedRevision?: number; data?: Record<string, unknown> };
         if (parsedBody.expectedRevision !== undefined && parsedBody.expectedRevision !== savedStations.revision) {
-          return Response.json({ error: "companion_sync_conflict" }, { status: 409 });
+          return reply({ error: "companion_sync_conflict" }, 409);
         }
         savedStations.revision += 1;
         savedStations.data = parsedBody.data ?? {};
       }
-      return Response.json({ householdId: "household-1", area: "stations", revision: savedStations.revision, data: savedStations.data }, { status });
+      return reply({ householdId: "household-1", area: "stations", revision: savedStations.revision, data: savedStations.data });
     }
     if (path === "/api/product/enclave/reminders") {
-      auditSeq += 1;
-      return Response.json({ ok: true, householdId: 1, revision: auditSeq, reminders: [], auditSeq }, { status });
+      return ack({ revision: auditSeq + 1, reminders: [] });
     }
     if (path === "/api/product/enclave/wellness") {
-      auditSeq += 1;
-      return Response.json({ ok: true, householdId: 1, revision: auditSeq, state: {}, auditSeq }, { status });
+      return ack({ revision: auditSeq + 1, state: {} });
     }
     if (path === "/api/product/enclave/device/hardening") {
-      auditSeq += 1;
-      return Response.json(
-        { ok: true, householdId: 1, deviceId: "primary-tablet", revision: auditSeq, state: { enrolled: false }, auditSeq },
-        { status },
-      );
+      return ack({ deviceId: "primary-tablet", revision: auditSeq + 1, state: { enrolled: false } });
     }
     if (path.startsWith("/api/product/enclave/")) {
-      auditSeq += 1;
-      return Response.json({ ok: true, householdId: "household-1", auditSeq }, { status });
+      return ack({}, "household-1");
     }
-    return Response.json({ ok: true }, { status });
+    return reply({ ok: true });
   };
   activeEnclaveHandler = handler;
   onTestFinished(() => {

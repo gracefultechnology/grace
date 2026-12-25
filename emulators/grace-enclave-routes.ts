@@ -4,6 +4,7 @@ import { asRecord, asString, NAMESPACE_HEADER, type ParsedRequest } from "vibest
 import {
   CALL_SERVER_ONLY_EVENTS,
   CALLING_EVENT_TYPES,
+  REMOTE_CONTROL_CALLING_EVENTS,
   DEFAULT_LIVEKIT_API_KEY,
   DEFAULT_LIVEKIT_API_SECRET,
   GENESIS_AUDIT_HASH_HEX,
@@ -190,6 +191,7 @@ export interface EnclaveHouseholdState {
   circleExtras: Record<string, unknown>;
   householdParity: Record<string, unknown>;
   videoCallingEnabled: boolean;
+  remoteControlEnabled?: boolean;
   calling: Record<string, unknown>;
   vaultEnvelopes: Record<string, Record<string, unknown>>;
   vaultRecovery: {
@@ -270,6 +272,7 @@ export interface GraceEnclaveEmulatorOptions {
   readonly livekitApiKey?: string;
   readonly livekitApiSecret?: string;
   readonly videoCallingEnabled?: boolean;
+  readonly remoteControlEnabled?: boolean;
   readonly apnsOrigin?: string;
   readonly fcmOrigin?: string;
   readonly stripeOrigin?: string;
@@ -366,6 +369,13 @@ export function isHouseholdAdmin(role: EnclaveCallerRole): boolean {
 export function serverVideoCallingEnabled(options: GraceEnclaveEmulatorOptions): boolean {
   if (options.videoCallingEnabled !== undefined) return options.videoCallingEnabled;
   const raw = process.env.GRACE_ENABLE_VIDEO_CALLING?.trim().toLowerCase();
+  return raw === "true" || raw === "1";
+}
+
+export function serverRemoteControlEnabled(options: GraceEnclaveEmulatorOptions): boolean {
+  if (!serverVideoCallingEnabled(options)) return false;
+  if (options.remoteControlEnabled !== undefined) return options.remoteControlEnabled;
+  const raw = process.env.GRACE_ENABLE_REMOTE_CONTROL?.trim().toLowerCase();
   return raw === "true" || raw === "1";
 }
 
@@ -688,7 +698,10 @@ export function handleHealthRoute(ctx: RouteContext): boolean {
       legacyUnattestedSmsRemoved: true,
     },
     wormRetentionMinDays: MIN_WORM_RETENTION_DAYS,
-    features: { videoCallingEnabled: serverVideoCallingEnabled(ctx.options) },
+    features: {
+      videoCallingEnabled: serverVideoCallingEnabled(ctx.options),
+      remoteControlEnabled: serverRemoteControlEnabled(ctx.options),
+    },
   });
   return true;
 }
@@ -751,6 +764,7 @@ export function initialCallingState(configured: boolean): EnclaveHouseholdState[
     callId: 0,
     configured,
     videoCallingEnabled: false,
+    remoteControlEnabled: false,
     phase: "NoCall",
     endReason: "NotEnded",
     caller: "",
@@ -1117,12 +1131,14 @@ function circleSnapshot(hh: EnclaveHouseholdState) {
     carePlan: hh.carePlan,
     vaultMode: hh.vaultMode,
     videoCallingEnabled: hh.videoCallingEnabled,
+    remoteControlEnabled: hh.videoCallingEnabled && hh.remoteControlEnabled === true,
     members,
     householdParity: hh.householdParity,
     state: {
       carePlan: hh.carePlan,
       vaultMode: hh.vaultMode,
       videoCallingEnabled: hh.videoCallingEnabled,
+      remoteControlEnabled: hh.videoCallingEnabled && hh.remoteControlEnabled === true,
       revision: hh.circleRevision,
       knownIds,
       roles,
@@ -1135,7 +1151,7 @@ function circleSnapshot(hh: EnclaveHouseholdState) {
 
 type CircleMutationResult =
   | { readonly ok: true; readonly issuedInvite?: { readonly memberId: string; readonly inviteToken: string } }
-  | { readonly ok: false; readonly error?: "feature_disabled" };
+  | { readonly ok: false; readonly error?: "feature_disabled" | "remote_control_disabled" };
 
 function maySetScreenAccess(hh: EnclaveHouseholdState, role: EnclaveCallerRole): boolean {
   return role === "SeniorOwner" || (role === "PrimaryCaregiver" && hh.carePlan === "ManagedMemorySupport");
@@ -1173,8 +1189,11 @@ function applyCircleMutation(ctx: RouteContext, body: ReturnType<typeof decodeCa
     if (!maySetScreenAccess(hh, role)) return { ok: false };
     const target = screenAccessTarget(hh, body.memberId);
     if (!target) return { ok: false };
-    if (body.action === "setScreenView" && target.canViewScreen === body.allowed) return { ok: false };
-    if (body.action === "setScreenControl" && (target.canControlScreen === body.allowed || (body.allowed && !hh.videoCallingEnabled))) {
+    if (body.allowed && !serverRemoteControlEnabled(options)) return { ok: false, error: "remote_control_disabled" };
+    if (body.action === "setScreenView" && (target.canViewScreen === body.allowed || (body.allowed && !(hh.videoCallingEnabled && hh.remoteControlEnabled === true)))) {
+      return { ok: false };
+    }
+    if (body.action === "setScreenControl" && (target.canControlScreen === body.allowed || (body.allowed && !(hh.videoCallingEnabled && hh.remoteControlEnabled === true)))) {
       return { ok: false };
     }
   }
@@ -1182,6 +1201,12 @@ function applyCircleMutation(ctx: RouteContext, body: ReturnType<typeof decodeCa
     if (role !== "SeniorOwner" && role !== "PrimaryCaregiver") return { ok: false };
     if (body.on && !serverVideoCallingEnabled(options)) return { ok: false, error: "feature_disabled" };
     if (body.on === hh.videoCallingEnabled) return { ok: false };
+  }
+  if (body.action === "setRemoteControlEnabled") {
+    if (role !== "SeniorOwner" && role !== "PrimaryCaregiver") return { ok: false };
+    if (body.on && !serverRemoteControlEnabled(options)) return { ok: false, error: "remote_control_disabled" };
+    if (body.on && !hh.videoCallingEnabled) return { ok: false };
+    if (body.on === (hh.remoteControlEnabled === true)) return { ok: false };
   }
 
   hh.circleRevision += 1;
@@ -1258,6 +1283,14 @@ function applyCircleMutation(ctx: RouteContext, body: ReturnType<typeof decodeCa
     case "setVideoCallingEnabled":
       hh.videoCallingEnabled = body.on;
       hh.calling.videoCallingEnabled = body.on;
+      if (!body.on) {
+        hh.remoteControlEnabled = false;
+        hh.calling.remoteControlEnabled = false;
+      }
+      return { ok: true };
+    case "setRemoteControlEnabled":
+      hh.remoteControlEnabled = body.on && hh.videoCallingEnabled;
+      hh.calling.remoteControlEnabled = hh.remoteControlEnabled;
       return { ok: true };
     case "setPhoto": {
       const m = hh.circleMembers[body.memberId];
@@ -1355,11 +1388,14 @@ async function buildLiveKitMetadata(hh: EnclaveHouseholdState, session: EnclaveS
   if (!callingList(hh.calling, "people").includes(identity)) return undefined;
   const roomName = liveKitRoomNameForHousehold(hh.householdId);
   const url = options.livekitOrigin ?? "wss://livekit.enclave.invalid";
+  const remoteControlEnabled = serverRemoteControlEnabled(options);
   const token = await mintLiveKitToken({
     roomName,
     identity,
     apiKey: options.livekitApiKey,
     apiSecret: options.livekitApiSecret,
+    canPublishData: remoteControlEnabled,
+    canPublishScreenShare: remoteControlEnabled,
   });
   return { url, roomName, token, identity, transport: liveKitTransportFor(url) };
 }
@@ -1456,6 +1492,7 @@ export async function handleCareCallingRoutes(ctx: RouteContext): Promise<boolea
         carePlan: snap.carePlan,
         vaultMode: snap.vaultMode,
         videoCallingEnabled: snap.videoCallingEnabled,
+        remoteControlEnabled: snap.remoteControlEnabled,
         members: snap.members,
         householdParity: snap.householdParity,
         state: snap.state,
@@ -1466,13 +1503,17 @@ export async function handleCareCallingRoutes(ctx: RouteContext): Promise<boolea
   }
 
   if (req.pathname === "/api/product/enclave/calling") {
-    if (!serverVideoCallingEnabled(options)) {
+    const videoCallingEnabled = serverVideoCallingEnabled(options);
+    const remoteControlEnabled = serverRemoteControlEnabled(options);
+    const features = { videoCallingEnabled, remoteControlEnabled };
+    if (!videoCallingEnabled) {
       return auditedDeny(ctx, "RemoteControl", "calling.feature_disabled", 403, { error: "feature_disabled" });
     }
     if (req.method === "GET") {
       const livekit = await buildLiveKitMetadata(hh, session, options);
       reply(200, {
         householdId,
+        features,
         glance: callingGlanceFor(hh.calling),
         state: hh.calling,
         ...(livekit ? { livekit } : {}),
@@ -1486,6 +1527,7 @@ export async function handleCareCallingRoutes(ctx: RouteContext): Promise<boolea
         const { record } = appendAudit(hh, "RemoteControl", "AllowAudit", actor, actionCode);
         reply(200, {
           householdId,
+          features,
           glance: callingGlanceFor(hh.calling),
           state: hh.calling,
           out: [],
@@ -1559,8 +1601,19 @@ export async function handleCareCallingRoutes(ctx: RouteContext): Promise<boolea
           actorRole: session.actorRole,
         });
       }
+      const isRemoteControlRequest =
+        REMOTE_CONTROL_CALLING_EVENTS.has(eventType) ||
+        ((eventType === "placeCall" || eventType === "ringFromPhone") && rawEvent?.wantsScreen === true);
+      if (isRemoteControlRequest && !remoteControlEnabled) {
+        return auditedDeny(ctx, "RemoteControl", `calling.${eventType}.remote_control_disabled`, 403, {
+          error: "remote_control_disabled",
+        });
+      }
       if (eventType === "syncVideoCallingEnabled") {
         hh.calling.videoCallingEnabled = rawEvent?.on === true;
+      } else if (eventType === "syncRemoteControlEnabled") {
+        hh.remoteControlEnabled = rawEvent?.on === true && hh.videoCallingEnabled;
+        hh.calling.remoteControlEnabled = hh.remoteControlEnabled;
       } else if (eventType === "placeCall" || eventType === "ringFromPhone") {
         if (!hh.videoCallingEnabled) {
           return auditedDeny(ctx, "RemoteControl", `calling.${eventType}.video_calling_disabled`, 403, { error: "calling_rejected" });

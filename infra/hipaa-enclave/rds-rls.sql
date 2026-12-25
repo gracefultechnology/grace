@@ -129,14 +129,14 @@ CREATE TABLE IF NOT EXISTS grace_care_circle_members (
   household_id TEXT NOT NULL REFERENCES grace_households(household_id) ON DELETE CASCADE,
   member_id TEXT NOT NULL,
   actor_role TEXT NOT NULL
+    CONSTRAINT chk_grace_care_circle_actor_role
     CHECK (actor_role IN (
       'SeniorOwner',
       'PrimaryCaregiver',
       'CaregiverEditor',
       'FamilyMember',
       'CareHelper',
-      'ConciergeAgent',
-      'EmergencyResponder'
+      'ConciergeAgent'
     )),
   member_status TEXT NOT NULL
     CHECK (member_status IN ('InvitedMember', 'ActiveMember', 'RevokedMember')),
@@ -151,7 +151,8 @@ CREATE TABLE IF NOT EXISTS grace_care_circle_members (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (household_id, member_id),
-  CHECK (NOT is_vault_executor OR actor_role NOT IN ('ConciergeAgent', 'EmergencyResponder')),
+  CONSTRAINT chk_grace_care_circle_vault_executor_role
+    CHECK (NOT is_vault_executor OR actor_role <> 'ConciergeAgent'),
   CONSTRAINT chk_grace_care_circle_invited_token_required
     CHECK (member_status <> 'InvitedMember' OR (account_key IS NULL AND invite_token_hash IS NOT NULL)),
   CONSTRAINT chk_grace_care_circle_non_invited_token_null
@@ -690,7 +691,7 @@ CREATE POLICY grace_vault_envelopes_rls_select ON grace_vault_envelopes
   TO grace_app
   USING (
     household_id = grace_current_household_id()
-    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'CaregiverEditor')
+    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'EnclaveSystem', 'PrivacyOfficer')
   );
 DROP POLICY IF EXISTS grace_vault_envelopes_rls_insert ON grace_vault_envelopes;
 CREATE POLICY grace_vault_envelopes_rls_insert ON grace_vault_envelopes
@@ -698,7 +699,7 @@ CREATE POLICY grace_vault_envelopes_rls_insert ON grace_vault_envelopes
   TO grace_app
   WITH CHECK (
     household_id = grace_current_household_id()
-    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'CaregiverEditor')
+    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver')
   );
 DROP POLICY IF EXISTS grace_vault_envelopes_rls_update ON grace_vault_envelopes;
 CREATE POLICY grace_vault_envelopes_rls_update ON grace_vault_envelopes
@@ -706,11 +707,11 @@ CREATE POLICY grace_vault_envelopes_rls_update ON grace_vault_envelopes
   TO grace_app
   USING (
     household_id = grace_current_household_id()
-    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'CaregiverEditor')
+    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'EnclaveSystem')
   )
   WITH CHECK (
     household_id = grace_current_household_id()
-    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'CaregiverEditor')
+    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'EnclaveSystem')
   );
 DROP POLICY IF EXISTS grace_vault_envelopes_rls_delete ON grace_vault_envelopes;
 CREATE POLICY grace_vault_envelopes_rls_delete ON grace_vault_envelopes
@@ -731,10 +732,10 @@ CREATE POLICY grace_vault_recovery_rls_select ON grace_vault_recovery
   USING (
     household_id = grace_current_household_id()
     AND (
-      app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'CaregiverEditor', 'EnclaveSystem')
+      app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'EnclaveSystem')
       OR (
         grace_current_is_vault_executor()
-        AND app_current_actor_role() NOT IN ('ConciergeAgent', 'EmergencyResponder')
+        AND app_current_actor_role() <> 'ConciergeAgent'
       )
     )
   );
@@ -756,7 +757,7 @@ CREATE POLICY grace_vault_recovery_rls_update ON grace_vault_recovery
       app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'EnclaveSystem')
       OR (
         grace_current_is_vault_executor()
-        AND app_current_actor_role() NOT IN ('ConciergeAgent', 'EmergencyResponder')
+        AND app_current_actor_role() <> 'ConciergeAgent'
       )
     )
   )
@@ -766,7 +767,7 @@ CREATE POLICY grace_vault_recovery_rls_update ON grace_vault_recovery
       app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'EnclaveSystem')
       OR (
         grace_current_is_vault_executor()
-        AND app_current_actor_role() NOT IN ('ConciergeAgent', 'EmergencyResponder')
+        AND app_current_actor_role() <> 'ConciergeAgent'
       )
     )
   );

@@ -74,16 +74,26 @@ public final class GraceAccount extends Plugin {
  }
 
  @PluginMethod public void showPasswordRecovery(PluginCall call) {
-  Activity activity = getActivity();
-  if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
-   call.reject("Password recovery is unavailable");
-   return;
-  }
-  activity.runOnUiThread(() -> {
-   Activity current = getActivity();
-   if (GracePasswordsOwner.accountChanging() || current == null || current.isFinishing() || current.isDestroyed() || !recovery.open()) {
+  ACCOUNT.execute(() -> {
+   try {
+    if (!recoveryAccountReady() || !passwordBackup.available()) {
+     call.reject("Password recovery is unavailable");
+     return;
+    }
+    Activity activity = getActivity();
+    if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+     call.reject("Password recovery is unavailable");
+     return;
+    }
+    activity.runOnUiThread(() -> {
+     Activity current = getActivity();
+     if (GracePasswordsOwner.accountChanging() || !recovery.deviceReady() || current == null || current.isFinishing() || current.isDestroyed() || !recovery.open()) {
+      call.reject("Password recovery is unavailable");
+     } else call.resolve();
+    });
+   } catch (Exception unavailable) {
     call.reject("Password recovery is unavailable");
-   } else call.resolve();
+   }
   });
  }
 
@@ -468,6 +478,26 @@ public final class GraceAccount extends Plugin {
     }
     retryRevocation();
    } catch (Exception unavailable) { call.reject("Couldn't sign out on this device"); }
+  });
+ }
+
+ // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"
+ @PluginMethod public void cleanupLegacySignIn(PluginCall call) {
+  ACCOUNT.execute(() -> {
+   try {
+    if (GracePasswordsOwner.enrollmentInProgress() || GracePasswordsOwner.accountChanging()) {
+     throw new IllegalStateException("Sign-in is in progress");
+    }
+    CloudDeviceAccount account = account(getContext());
+    if (GracePasswordsOwner.stableSession(getContext()) != null) {
+     throw new IllegalStateException("The previous sign-in no longer needs cleanup");
+    }
+    account.retryRevocation();
+    publishStatus(account);
+    call.resolve();
+   } catch (Exception unavailable) {
+    call.reject("Couldn't clear the previous sign-in on this device");
+   }
   });
  }
 

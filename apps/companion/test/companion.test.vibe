@@ -320,12 +320,14 @@ function connected(
   fixture: EnclaveFixture = enclaveFixture(),
   bridge = permissiveNativeBridge(),
   videoCallingEnabled = false,
+  remoteControlEnabled = false,
 ) {
   return companionApplication({
     bridge,
     session: connectedAs("PrimaryCaregiver"),
     enclaveLayer: respondingEnclave(fixture),
     videoCallingEnabled,
+    remoteControlEnabled,
   })
 }
 
@@ -1180,7 +1182,7 @@ it.effect(
   () =>
     effect {
       const fixture = enclaveFixture()
-      provide connected(fixture, permissiveNativeBridge(), true) {
+      provide connected(fixture, permissiveNativeBridge(), true, true) {
         const shell = try CompanionShell
         const calling = try CallingMachine
 
@@ -2372,7 +2374,7 @@ it.effect(
         try circle.send({ type: "changeCarePlanMode", targetPlan: "Collaborative" }, testSender("SeniorOwner"))
         try circle.send({ type: "requestManagedPlan" }, testSender("PrimaryCaregiver"))
         try circle.send({ type: "changeCarePlanMode", targetPlan: "ManagedMemorySupport" }, testSender("SeniorOwner"))
-        try shell.setMemberScreenView("editor1", true)
+        const viewRefusedWhileFlagOff = try exit(shell.setMemberScreenView("editor1", true))
         const controlRefusedWhileFlagOff = try exit(shell.setMemberScreenControl("editor1", true))
         const editorPerson = personOf(try circle.get(), "editor1")
 
@@ -2401,7 +2403,8 @@ it.effect(
         try Effect.try(() => {
           assert.strictEqual(callDisabled, false)
           assert.strictEqual(Exit.isFailure(callRefused), true)
-          assert.strictEqual(editorPerson.canViewScreen, true)
+          assert.strictEqual(Exit.isFailure(viewRefusedWhileFlagOff), true)
+          assert.strictEqual(editorPerson.canViewScreen, false)
           assert.strictEqual(editorPerson.canControlScreen, false)
           assert.strictEqual(Exit.isFailure(controlRefusedWhileFlagOff), true)
           assert.strictEqual(Exit.isFailure(lockedOpen), true)

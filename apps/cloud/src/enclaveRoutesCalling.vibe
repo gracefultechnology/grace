@@ -11,6 +11,7 @@ import {
   callingGlance,
   callingLive,
   effectiveCanControlScreen,
+  isRemoteControlEnabled,
   isVideoCallingEnabled,
   personOf,
 } from "@repo/shared"
@@ -85,6 +86,7 @@ const OWNER_AND_PRIMARY_ONLY_AREAS: ReadonlySet<CompanionSyncArea> = new Set(["p
 const CALL_SERVER_ONLY_EVENTS: ReadonlySet<string> = new Set([
   "syncCircle",
   "syncVideoCallingEnabled",
+  "syncRemoteControlEnabled",
   "syncSetUp",
   "confirmRingDelivered",
   "sfuJoined",
@@ -94,6 +96,37 @@ const CALL_SERVER_ONLY_EVENTS: ReadonlySet<string> = new Set([
   "linkChanged",
   "reconnectExpired",
 ])
+const REMOTE_CONTROL_CALLING_EVENTS: ReadonlySet<string> = new Set([
+  "askScreen",
+  "withdrawAsk",
+  "startSharing",
+  "startManagedShare",
+  "approveShare",
+  "refuseShare",
+  "tickShare",
+  "confirmBiometric",
+  "takeControl",
+  "giveBackControl",
+  "seniorTouch",
+  "startGraceSteps",
+  "resumeGraceSteps",
+  "endGraceSteps",
+  "showScreen",
+  "advanceViewport",
+  "sendScreenMsg",
+  "letGraceHelpTap",
+])
+
+function callingFeaturesFor(env: EnclaveEnv) {
+  const videoCallingEnabled = isVideoCallingEnabled(env.GRACE_ENABLE_VIDEO_CALLING)
+  const remoteControlEnabled = isRemoteControlEnabled(env.GRACE_ENABLE_REMOTE_CONTROL, videoCallingEnabled)
+  return { videoCallingEnabled, remoteControlEnabled }
+}
+
+function rawCallingWantsScreen(event: unknown): boolean {
+  if (typeof event !== "object" || event === null) return false
+  return (event as Record<string, unknown>).wantsScreen === true
+}
 
 function rawCallingEventType(event: unknown): string | undefined {
   if (typeof event !== "object" || event === null) return undefined
@@ -204,6 +237,12 @@ effect function syncCallingWithCircle(circle: CareCircle, current: Call, force: 
     latest = synced.state
     out.push(...synced.out)
   }
+  const wantedRemoteControl = latest.videoCallingEnabled && circle.remoteControlEnabled
+  if (latest.remoteControlEnabled !== wantedRemoteControl) {
+    const synced = try calls.send({ type: "syncRemoteControlEnabled", on: wantedRemoteControl }, callServerSender)
+    latest = synced.state
+    out.push(...synced.out)
+  }
   const ids = circleCallingIds(circle)
   if (force || needsCircleSync(latest, ids)) {
     const synced = try calls.send({ type: "syncCircle", ...ids }, callServerSender)
@@ -224,6 +263,7 @@ effect function provisionCallingLiveKitGrant(
   if (!isLiveKitCallingConfigured(env)) {
     return { ok: true as const, grant: undefined }
   }
+  const features = callingFeaturesFor(env)
   return (effect {
     const grant = try tryPromise({
       try: () =>
@@ -231,6 +271,8 @@ effect function provisionCallingLiveKitGrant(
           env,
           householdId,
           identity,
+          canPublishData: features.remoteControlEnabled,
+          canPublishScreenShare: features.remoteControlEnabled,
         }),
       catch: (cause) => cause instanceof Error ? cause.message : String(cause),
     })
@@ -250,6 +292,7 @@ export effect function handleCallingGet(env: EnclaveEnv, db: EnclaveDbClient, ac
   if (read.kind === "disabled") return read.response
   const payload = {
     householdId: read.householdId,
+    features: callingFeaturesFor(env),
     glance: callingGlance(read.state, ""),
     state: read.state,
   }
@@ -334,6 +377,7 @@ effect function handleCallingJoinPost(
         })
         return enclaveJson(200, {
           householdId: caller.householdId,
+          features: callingFeaturesFor(env),
           glance: callingGlance(latest, ""),
           state: latest,
           out,
@@ -371,6 +415,17 @@ export effect function handleCallingPost(
       return { kind: "responded" as const, response }
     }
     const eventType = "event" in body ? rawCallingEventType(body.event) : undefined
+    const features = callingFeaturesFor(env)
+    const isRemoteControlRequest =
+      eventType !== undefined &&
+      (REMOTE_CONTROL_CALLING_EVENTS.has(eventType) ||
+        ((eventType === "placeCall" || eventType === "ringFromPhone") && "event" in body && rawCallingWantsScreen(body.event)))
+    if (isRemoteControlRequest && !features.remoteControlEnabled) {
+      const response = try auditedDeny(tx, caller.householdId, "RemoteControl", `calling.${eventType}.remote_control_disabled`, "AuditEnclaveService", 403, {
+        error: "remote_control_disabled",
+      })
+      return { kind: "responded" as const, response }
+    }
     const isServerEvent = "action" in body || (eventType !== undefined && CALL_SERVER_ONLY_EVENTS.has(eventType))
     if (isServerEvent && !trustedSystem) {
       const actionName = "action" in body ? body.action : (eventType ?? "call_server_event")
@@ -426,6 +481,7 @@ export effect function handleCallingPost(
           pushTokens,
           payload: {
             householdId: caller.householdId,
+            features,
             glance: callingGlance(stepped.state, ""),
             state: stepped.state,
             out,

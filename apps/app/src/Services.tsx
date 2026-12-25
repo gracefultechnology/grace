@@ -154,6 +154,8 @@ export function Services({ onClose, ...cover }: Covered & { onClose: () => void 
                 variant="prominent"
                 size="pill"
                 disabled={!online || (paused && visitPaused(snapshot.circle.openProblems, tradeForCategory(selectedTrade.category)))}
+                data-story='spec/concierge/homeServices.md, "Story: Find and hire help"'
+                data-quint="askForHelp"
                 onClick={() => {
                   const jobId = `job-${selectedTrade.category.toLowerCase()}-${snapshot.services.jobs.length + 1}`;
                   void run((care) =>
@@ -223,17 +225,35 @@ export function Services({ onClose, ...cover }: Covered & { onClose: () => void 
                     <div className="flex flex-wrap gap-3">
                       {job.phase === "Booked" && !job.cancelling ? (
                         <>
-                          <Button variant="tinted" size="pill" onClick={() => void run((care) => care.markHomeServiceArrived(job.id))}>
+                          <Button
+                            variant="tinted"
+                            size="pill"
+                            data-story='spec/concierge/homeServices.md, "Story: Visit day"'
+                            data-quint="markArrived"
+                            onClick={() => void run((care) => care.markHomeServiceArrived(job.id))}
+                          >
                             They’re here
                           </Button>
-                          <Button variant="tinted-warn" size="pill" onClick={() => void run((care) => care.reportHomeServiceNoShow(job.id))}>
+                          <Button
+                            variant="tinted-warn"
+                            size="pill"
+                            data-story='spec/concierge/homeServices.md, "Story: Visit day"'
+                            data-quint="reportNoShow"
+                            onClick={() => void run((care) => care.reportHomeServiceNoShow(job.id))}
+                          >
                             They didn’t come
                           </Button>
                         </>
                       ) : null}
                       {job.phase === "Arrived" ? (
                         <>
-                          <Button variant="tinted" size="pill" onClick={() => void run((care) => care.completeHomeService(job.id))}>
+                          <Button
+                            variant="tinted"
+                            size="pill"
+                            data-story='spec/concierge/homeServices.md, "Story: Visit day"'
+                            data-quint="completeService"
+                            onClick={() => void run((care) => care.completeHomeService(job.id))}
+                          >
                             It’s fixed
                           </Button>
                           <Button variant="tinted" size="pill" onClick={() => startFollowUp(job)}>
@@ -337,6 +357,9 @@ function ServiceDialogs({
             <Button
               variant="prominent"
               size="pill"
+              data-story='spec/concierge/homeServices.md, "Story: Find and hire help"'
+              data-quint="releaseAddressAndDispatch"
+              data-tablet-only="true"
               onClick={() => {
                 if (hireTarget) onConfirmHire(hireTarget.job.id, hireTarget.ask.proId, hireTarget.overCap);
               }}

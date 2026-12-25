@@ -228,7 +228,10 @@ export function EmailCompose({ registry, boxes, box, mail, sender, frame }: Emai
 
   return (
     <>
-    <MailCompose guide={guide((target) => composeTargets.find((t) => t === target))} title={m.replyTo === "" ? "New email" : "Reply"} backLabel={m.replyTo === "" ? "Inbox" : `${sender(box)}’s email`}
+    <MailCompose
+      data-story='spec/app/email.md, "Story: Write or reply and confirm before sending"'
+      data-quint="confirmVisibleSend"
+      guide={guide((target) => composeTargets.find((t) => t === target))} title={m.replyTo === "" ? "New email" : "Reply"} backLabel={m.replyTo === "" ? "Inbox" : `${sender(box)}’s email`}
       from={{ accounts: choices.map((a) => ({ id: a.id, address: a.address, name: a.name })), selected: box.id, onSelect: (id) => { if (id !== box.id) void mail.moveDraft(box.id, id); } }}
       to={toList} cc={ccList} bcc={bccList}
       ccOpen={showsCopies(m)} onOpenCc={offered(box, { type: "showCopies" })}

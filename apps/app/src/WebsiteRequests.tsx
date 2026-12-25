@@ -203,7 +203,12 @@ export function WebsiteRequests({ manualSignIn = false }: { manualSignIn?: boole
   };
 
   return (
-    <OverPage className="absolute top-6 left-1/2 z-[2] flex w-[560px] max-w-[calc(100%-2rem)] -translate-x-1/2 flex-col gap-3">
+    <OverPage
+      className="absolute top-6 left-1/2 z-[2] flex w-[560px] max-w-[calc(100%-2rem)] -translate-x-1/2 flex-col gap-3"
+      data-story='spec/app/websiteRequests.md, "Story: Answer what a website asks of me"'
+      data-quint="answer"
+      data-tablet-only="true"
+    >
       {request && <Question key={request.id} request={request} said={said(request.id)} waiting={waiting} answer={answer} />}
       {notices.map(({ key, mark, title, place, close }) => (
         <Card key={key} className="flex-row items-center gap-4 py-4">

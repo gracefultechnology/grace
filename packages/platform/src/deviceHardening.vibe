@@ -166,7 +166,7 @@ export const deviceHardeningFromMachine = Layer.effect(DeviceHardeningService, e
 })
 
 export const deviceHardeningLive = (start: DeviceHardening = deviceHardeningInitial) =>
-  Layer.provide(deviceHardeningFromMachine, machine(start))
+  Layer.fresh(Layer.provide(Layer.fresh(deviceHardeningFromMachine), machine(start)))
 
 export effect function readDeviceHardeningService() {
   return try (try DeviceHardeningService).state()

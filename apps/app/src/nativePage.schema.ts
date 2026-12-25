@@ -171,6 +171,11 @@ export const LinkObservation = Schema.Struct({
       width: Schema.Finite, height: Schema.Finite, scale: Schema.Number,
       offsetLeft: Schema.Finite, offsetTop: Schema.Finite
     })),
+    childFrames: Schema.optional(Schema.Array(Schema.Struct({
+      read: Schema.Boolean,
+      reason: Schema.optional(Schema.String),
+      bounds: Schema.Struct({ x: Schema.Finite, y: Schema.Finite, width: Schema.Finite, height: Schema.Finite }),
+    }))),
     blockers: Schema.Array(Schema.Struct({
       kind: Schema.String,
       covers: Schema.String,
