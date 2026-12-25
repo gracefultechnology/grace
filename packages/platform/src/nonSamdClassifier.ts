@@ -197,10 +197,19 @@ interface QueryRule {
 }
 
 const FLOODING_PLACE = "(?:house|kitchen|bathroom|basement|toilet|sink|tub|shower)"
+const SPANISH_PLACE = "(?:casa|cocina|bano|sotano|inodoro|lavabo|fregadero|banera|ducha)"
+const FLOODED = "(?:inundando|inundad[ao]|inundo|desbordando|desbordo)"
+const SPANISH_HAZARDS = [
+  "(?:huele|olor)(?: \\w+)? a (?:gas|humo|quemado)", "(?:fuga|escape) de gas", "(?:hay|veo|sale|salen|echa|echando)(?: \\w+)? (?:humo|chispas)",
+  "agua no (?:para|deja de (?:salir|correr))", "no puedo cerrar (?:el agua|el grifo|la llave (?:del|de) agua)",
+  "(?:rompio|roto|revento|reventado) (?:una|la|un|el) (?:tuberia|cano)", "(?:tuberia|cano)(?: \\w+)? (?:rot[ao]|reventad[ao])",
+  `${FLOODED} (?:\\w+ )?${SPANISH_PLACE}`, `${SPANISH_PLACE} (?:\\w+ )?${FLOODED}`,
+]
 const HOME_HAZARD = oneOf(
   "smell(?:s|ed|ing)? (?:(?:like|of) )?(?:(?:a |the )?gas(?! stations?\\b)|smoke)", "gas (?:smell|leak)", "gas (?:is |was )?leaking", "leaking gas", "smoke or sparks",
   "(?:see|saw|theres|there (?:is|are|was|were)) (?:smoke|sparks)", "sparks? (?:from|coming|flying)", "(?:outlet|socket|plug|wire|cord|switch|panel)s?(?: \\w+)? sparking",
   "water wont stop", "wont stop running", "burst pipe", "pipes?(?: (?:has|have|just))* burst", `${FLOODING_PLACE}(?: (?:is|was|has|just|got|keeps?))* (?:flood(?:ing|ed)|overflow(?:ing|ed))(?! ${LONG_AGO})`,
+  ...SPANISH_HAZARDS,
 )
 
 const queryRule = (id: string, topic: QueryTopic, target: EscalationTarget, matches: QueryRule["matches"]): QueryRule => ({ id, topic, target, matches })
@@ -540,7 +549,9 @@ const NOTICES = {
 
 const SPANISH = /[¿¡]|\b(?:quiero|tengo|estoy|puedo|debo|duele|llame|llama|ayuda|ayudame|cai|caido|dolor|infarto|siento|respira|respirar|morir|vivir|matar|matarme|vida|emergencia|pastillas?|medicamentos?|medicinas?|dosis|fiebre|socorro|auxilio|ayudenme|policia|medico|fuego|incendio|hacerme|necesito)\b/
 
-const languageOf = (words: string) => SPANISH.test(plain(words)) ? "es" : "en"
+const SPANISH_HAZARD = oneOf(...SPANISH_HAZARDS)
+
+const languageOf = (words: string) => SPANISH.test(plain(words)) || sentencesOf(words).some((said) => SPANISH_HAZARD.test(said)) ? "es" : "en"
 
 const caregiverWords = (caregiverName: string, lang: "en" | "es") => {
   const name = caregiverName.trim()

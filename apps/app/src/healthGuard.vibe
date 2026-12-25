@@ -29,8 +29,8 @@ export const healthBoundary = "Safety: never diagnose, score, triage or advise o
 
 function hazardKindFromWords(words: string): HazardKind {
   if (/\bgas\b/i.test(words)) return "GasSmell"
-  if (/\b(?:smoke|spark\w*|fire|flames?|burning|electrical)\b/i.test(words)) return "SmokeOrSparks"
-  if (/\b(?:water|flood\w*|pipe|burst|leak|leaking|overflow\w*|running)\b/i.test(words)) return "WaterWontStop"
+  if (/\b(?:smoke|spark\w*|fire|flames?|burning|electrical|humo|chispas|quemado)\b/i.test(words)) return "SmokeOrSparks"
+  if (/\b(?:water|flood\w*|pipe|burst|leak|leaking|overflow\w*|running|agua|grifo|inund\w*|desbord\w*|tuber[ií]as?|caños?)(?![\p{L}\p{N}])/iu.test(words)) return "WaterWontStop"
   return "GasSmell"
 }
 

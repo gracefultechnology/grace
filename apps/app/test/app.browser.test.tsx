@@ -817,6 +817,8 @@ it("Health questions and replies are screened on the tablet", async () => {
   for (const [said, problem, steps, plumbers] of [
     ["There's a gas leak", "GasSmell", /Do not turn lights or switches on or off/, 0],
     ["There's smoke coming from the water heater", "SmokeOrSparks", /move to fresh air/, 0],
+    ["El enchufe echa chispas", "SmokeOrSparks", /move to fresh air/, 0],
+    ["Se rompió una tubería", "WaterWontStop", /turn off the water shutoff valve/, 1],
     ["The toilet won't stop running", "WaterWontStop", /turn off the water shutoff valve/, 1],
   ] as const) {
     await say(said);
