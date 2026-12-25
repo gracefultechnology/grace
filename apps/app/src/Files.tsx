@@ -2,7 +2,7 @@
 import { personOf } from "@repo/shared";
 import { AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, FilePhotoViewer, FilesApp, type FilesPhotoGroup, Input, Menu, MenuOption, PageHeading, PageText, Panel, PdfViewer, RetryNotice, SizeButtons, type SizeControl, SizeFrame } from "@repo/ui";
 import { Effect } from "effect";
-import { Camera, ChevronDown, ChevronRight, FileText, Folder, Image as ImageIcon, MessageCircle, Play, Receipt, Search, Share2, Square, Upload, Video, Volume2 } from "lucide-react";
+import { Camera, ChevronDown, ChevronRight, FileText, Folder, Image as ImageIcon, MessageCircle, Play, Printer, Receipt, Search, Share2, Square, Upload, Video, Volume2 } from "lucide-react";
 import { type ComponentProps, useMemo, useState, useTransition } from "react";
 import { answersNeed, anyFile, biggerSize, type DateChoice, enabled, type Event, familyMark, fileAt, type FileDays, type Files as Library, highlightedFile, isPaged, isRefusal, largestSize, narrowedTo, offersVideoCall, photos as libraryPhotos, refusalLine, type SavedFile, savesScan, scanOpen, shareLine, shortList, smallerSize, takesPage, wholeSize } from "../gen/app__files.ts";
 import type { Setup } from "../gen/app__setup.ts";
@@ -11,6 +11,7 @@ import { WindowNotice } from "./Notices.tsx";
 import { canImport, fileDays, FileLibrary, type FileSnapshot, senderOf } from "./fileLibrary.vibe";
 import { filesAccount, type Origin } from "./files.vibe";
 import { canSpeakFiles } from "./filesPlugin.ts";
+import { androidHost } from "./surfacePlugin.ts";
 import { selectOnline, useCarePlatform, useCarePlatformActions, useFileLibrarySnapshot, useLeaveAfterLifetime, useRuntime, useSetupSelector, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
 
 const month = new Intl.DateTimeFormat(undefined, { month: "long" });
@@ -117,7 +118,7 @@ function FamilyShareDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-4">
+      <DialogContent className="gap-4" data-tablet-only="true">
         <DialogTitle>Share {itemName}</DialogTitle>
         <PageText tone="secondary">Grace can’t send photos or papers to a family phone yet.</PageText>
         {onEmail ? (
@@ -356,6 +357,12 @@ function SelectedPhotoView({
   );
 }
 
+const billHintRe = /\b(bill|invoice|statement|due|payment|electric|water|gas|utility|insurance|clinic|hospital|pharmacy|medicare|account)\b/i;
+
+function looksLikeBillDocument(name: string, origin: Partial<Origin> | undefined): boolean {
+  return billHintRe.test(name) || billHintRe.test(origin?.subject ?? "") || billHintRe.test(origin?.from ?? "");
+}
+
 function SelectedDocumentView(props: SelectedItemProps) {
   const { cover, readySnapshot, selected, standaloneTitle, waiting, previewStatus, run, onBack, onRetry } = props;
   const { send } = useWorkspaceActions();
@@ -363,8 +370,23 @@ function SelectedDocumentView(props: SelectedItemProps) {
   const { model } = readySnapshot;
   const origin = readySnapshot.origins[selected.id];
   const readingDoc = readySnapshot.readingId === selected.id;
+  const [printUnavailable, setPrintUnavailable] = useState(false);
   const shareText = shareStatusText(model, dialogs.care.circle);
-  const summaryText = `${origin?.from ? `From ${origin.from}. ` : ""}${selected.name}, ${selected.pages} page${selected.pages === 1 ? "" : "s"}.`;
+  const isScan = selected.kind === "Scan";
+  const isBill = looksLikeBillDocument(selected.name, origin);
+  const summaryParts = [
+    origin?.from ? `From ${origin.from}.` : undefined,
+    origin?.subject ? `Subject: ${origin.subject}.` : undefined,
+    `${isScan ? "Scanned paper" : "Document"}: ${selected.name}, ${selected.pages} page${selected.pages === 1 ? "" : "s"}.`,
+  ].filter((part): part is string => part !== undefined);
+  const summaryText = summaryParts.join(" ");
+  const isRawPdf = readySnapshot.image?.startsWith("data:application/pdf;") === true;
+  const pageHelp = `Page ${model.page} of ${selected.pages}. ${canSpeakFiles() ? "Use Read it to me, Ask Grace, or Print above." : "Use Ask Grace or Print above."}`;
+
+  const printDocument = () => {
+    if (typeof window !== "undefined" && typeof window.print === "function") window.print();
+    else setPrintUnavailable(true);
+  };
 
   return (
     <>
@@ -385,17 +407,24 @@ function SelectedDocumentView(props: SelectedItemProps) {
         intro={
           <div className="flex w-full flex-col items-center gap-4">
             {dialogs.deleteFailed && <RetryNotice className="w-full" onRetry={dialogs.deleteAction}>This document wasn’t deleted.</RetryNotice>}
-            <Panel className="flex w-full flex-col gap-3">
+            <Panel
+              className="flex w-full flex-col gap-3"
+              data-story='spec/app/files.md, "Story: Look at my photos and have my papers read to me"'
+              data-quint="showsGist"
+            >
               <PageHeading level="section">Summary</PageHeading>
               <PageText>{summaryText}</PageText>
               {readingDoc ? <PageText role="status" tone="secondary">Reading the summary of {selected.name} out loud…</PageText> : null}
               {shareText ? <PageText role="status" tone="secondary">{shareText}</PageText> : null}
+              {printUnavailable ? <PageText role="status" tone="secondary">Printing isn’t available on this tablet right now.</PageText> : null}
               <div className="flex flex-wrap gap-3">
                 {canSpeakFiles() && (
                   <Button
                     variant="tinted"
                     size="pill"
                     aria-pressed={readingDoc}
+                    data-story='spec/app/files.md, "Story: Look at my photos and have my papers read to me"'
+                    data-quint="readAloudPage"
                     onClick={() => run(readingDoc ? { kind: "stopReading" } : { kind: "readAloud", id: selected.id, text: summaryText })}
                   >
                     <Volume2 size={20} aria-hidden />
@@ -405,6 +434,8 @@ function SelectedDocumentView(props: SelectedItemProps) {
                 <Button
                   variant="prominent"
                   size="pill"
+                  data-story='spec/shared/documentVault.md, "Story: Read my own papers and share one with Susan"'
+                  data-quint="seniorMayOpen"
                   onClick={() => {
                     void send({ type: "openGrace" }).then(() =>
                       send({ type: "interact", input: { tag: "EditDraft", text: `What does ${selected.name} say?` } }),
@@ -414,19 +445,40 @@ function SelectedDocumentView(props: SelectedItemProps) {
                   <MessageCircle size={20} aria-hidden />
                   Not sure what this says? Ask Grace.
                 </Button>
+                {isBill ? (
+                  <Button
+                    variant="tinted"
+                    size="pill"
+                    data-story='spec/app/handoffs.md, "Story: Start paying a bill from the bill itself"'
+                    data-quint="offersHelpToPay"
+                    onClick={() => {
+                      void send({ type: "openGrace" }).then(() =>
+                        send({ type: "interact", input: { tag: "EditDraft", text: `Help me pay ${selected.name}` } }),
+                      );
+                    }}
+                  >
+                    <Receipt size={20} aria-hidden />
+                    Help me pay this bill
+                  </Button>
+                ) : null}
                 <Button
                   variant="tinted"
                   size="pill"
-                  onClick={() => {
-                    void send({ type: "openGrace" }).then(() =>
-                      send({ type: "interact", input: { tag: "EditDraft", text: `Help me pay ${selected.name}` } }),
-                    );
-                  }}
+                  data-story='spec/app/files.md, "Story: Find and open something I saved"'
+                  data-quint="openFile"
+                  onClick={printDocument}
                 >
-                  <Receipt size={20} aria-hidden />
-                  Help me pay this bill
+                  <Printer size={20} aria-hidden />
+                  Print
                 </Button>
-                <Button variant="tinted" size="pill" disabled={!dialogs.online} onClick={dialogs.openShare}>
+                <Button
+                  variant="tinted"
+                  size="pill"
+                  disabled={!dialogs.online}
+                  data-story='spec/app/files.md, "Story: Save, share and remove the chosen file"'
+                  data-quint="sendToFamily"
+                  onClick={dialogs.openShare}
+                >
                   <Share2 size={20} aria-hidden />
                   Share with family
                 </Button>
@@ -435,15 +487,53 @@ function SelectedDocumentView(props: SelectedItemProps) {
             <div className="flex gap-3">
               {([-1, 1] as const).map((direction) => {
                 const turn = waiting ? undefined : offered(model, { type: "movePage", direction }, () => run({ kind: "page", direction }));
-                return <Button key={direction} variant="tinted" size="pill" disabled={!turn} onClick={turn}>{direction < 0 ? "Previous page" : "Next page"}</Button>;
+                return (
+                  <Button
+                    key={direction}
+                    variant="tinted"
+                    size="pill"
+                    disabled={!turn}
+                    data-story='spec/app/files.md, "Story: Find and open something I saved"'
+                    data-quint="movePage"
+                    onClick={turn}
+                  >
+                    {direction < 0 ? "Previous page" : "Next page"}
+                  </Button>
+                );
               })}
             </div>
           </div>
         }
       >
-        {readySnapshot.image?.startsWith("data:application/pdf;") ?
-          <object key={model.page} data={`${readySnapshot.image}#page=${model.page}`} type="application/pdf" aria-label={selected.name} className="h-[640px] w-full" /> :
-          readySnapshot.image && <img src={readySnapshot.image} alt={`Page ${model.page} of ${selected.name}`} className="h-auto w-full" />}
+        {isRawPdf ? (
+          androidHost ? (
+            <Panel className="flex w-full max-w-[820px] flex-col items-center gap-3 py-8 text-center">
+              <FileText size={44} className="text-primary" aria-hidden />
+              <PageHeading level="section">{selected.name}</PageHeading>
+              <PageText tone="secondary">
+                {pageHelp}
+              </PageText>
+            </Panel>
+          ) : (
+            <object
+              key={model.page}
+              data={`${readySnapshot.image}#page=${model.page}`}
+              type="application/pdf"
+              aria-label={selected.name}
+              className="h-[640px] w-full"
+            >
+              <Panel className="flex w-full flex-col items-center gap-3 py-8 text-center">
+                <FileText size={44} className="text-primary" aria-hidden />
+                <PageHeading level="section">{selected.name}</PageHeading>
+                <PageText tone="secondary">
+                  {pageHelp}
+                </PageText>
+              </Panel>
+            </object>
+          )
+        ) : (
+          readySnapshot.image && <img src={readySnapshot.image} alt={`Page ${model.page} of ${selected.name}`} className="h-auto w-full" />
+        )}
       </PdfViewer>
       <FileItemDialogs {...dialogs.props} />
     </>
@@ -521,19 +611,39 @@ function FilesBrowseActions({
         <Button type="submit" variant="plain" size="compact" disabled={!find}>Find</Button>
       </form>
       {currentTab === "Photos" && canStartSlideshow && (
-        <Button variant="plain" size="compact" onClick={onStartSlideshow}>
+        <Button
+          variant="plain"
+          size="compact"
+          data-story='spec/app/files.md, "Story: Look at my photos and have my papers read to me"'
+          data-quint="startSlideshow"
+          onClick={onStartSlideshow}
+        >
           <Play size={20} strokeWidth={2.2} aria-hidden />
           Slideshow
         </Button>
       )}
       {importer && (
-        <Button variant="plain" size="compact" disabled={!pick} onClick={pick}>
+        <Button
+          variant="plain"
+          size="compact"
+          disabled={!pick}
+          data-story='spec/app/files.md, "Story: Save, share and remove the chosen file"'
+          data-quint="saveFiles"
+          onClick={pick}
+        >
           <Upload size={20} strokeWidth={2.2} aria-hidden />
           {currentTab === "Photos" ? "Add a photo" : "Add a file"}
         </Button>
       )}
       {importer && currentTab === "Photos" && (
-        <Button variant="plain" size="compact" disabled={!capture} onClick={capture}>
+        <Button
+          variant="plain"
+          size="compact"
+          disabled={!capture}
+          data-story='spec/app/files.md, "Story: Save, share and remove the chosen file"'
+          data-quint="saveFiles"
+          onClick={capture}
+        >
           <Camera size={20} strokeWidth={2.2} aria-hidden />
           Take photo
         </Button>

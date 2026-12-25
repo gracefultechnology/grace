@@ -38,7 +38,7 @@ export function MailRecipientChip({ contact, onRemove, removeLabel = `Remove ${c
       <MailContactAvatar contact={contact} size={46} style={{ fontSize: 18 }} aria-hidden data-prototype-ink />
       {contact.name}
       {onRemove && (
-        <button type="button" aria-label={removeLabel} onClick={onRemove} className={cn(focusRing, "-mr-3.5 ml-0.5 inline-flex size-11 cursor-pointer items-center justify-center rounded-full text-muted-foreground")}>
+        <button type="button" aria-label={removeLabel} onClick={onRemove} className={cn(focusRing, "-mr-3.5 ml-0.5 inline-flex size-12 cursor-pointer items-center justify-center rounded-full text-muted-foreground")}>
           <X size={18} strokeWidth={2.4} aria-hidden />
         </button>
       )}
@@ -292,7 +292,7 @@ export function MailCompose({
     >
       <form className="font-sans" onSubmit={(event) => { event.preventDefault(); bodyRef.current?.focus(); }}>
         {draftError != null && (
-          <MailNotice actionLabel={onRetryDraft && l.retry} onAction={onRetryDraft} className="mb-3">
+          <MailNotice data-tablet-only="true" actionLabel={onRetryDraft && l.retry} onAction={onRetryDraft} className="mb-3">
             {draftError}
           </MailNotice>
         )}
@@ -347,7 +347,7 @@ export function MailCompose({
               <li key={key} className="relative h-[110px] w-[150px] overflow-hidden rounded-xl shadow-attachment">
                 <img src={photo.src} alt={photo.alt} decoding="async" loading="lazy" className="size-full object-cover" />
                 {onRemoveAttachment && (
-                  <Button variant="capsule" size="compact-icon" className="absolute top-1.5 right-1.5 size-11 text-chrome transition-none active:scale-96" aria-label={`${l.removeAttachment} ${photo.alt}`} onClick={() => onRemoveAttachment(i)}>
+                  <Button variant="capsule" size="compact-icon" className="absolute top-1.5 right-1.5 size-12 text-chrome transition-none active:scale-96" aria-label={`${l.removeAttachment} ${photo.alt}`} onClick={() => onRemoveAttachment(i)}>
                     <X size={20} strokeWidth={2.4} aria-hidden />
                   </Button>
                 )}
@@ -364,7 +364,7 @@ export function MailCompose({
           {guided(
             guide,
             "send",
-            <Button type="button" onClick={onSend} variant="prominent" size="pill" className={appProminent} aria-busy={sending || undefined} disabled={!canSend}>
+            <Button type="button" data-tablet-only="true" onClick={onSend} variant="prominent" size="pill" className={appProminent} aria-busy={sending || undefined} disabled={!canSend}>
               {pendingMark(sending, <ArrowUp size={22} strokeWidth={2.4} aria-hidden />)}
               {l.send}
             </Button>,

@@ -421,6 +421,12 @@ it("Use the website under Grace's controls", async () => {
   await native.route();
   expect(native.calls("createSurface").at(-1)).toMatchObject({ id: "tab-2", url: "https://example.net/next" });
   expect(native.calls("setOcclusionRects")).toHaveLength(routing.length + 1);
+  // spec/app/surface.md, "The page fills the rect the interface measured for it"
+  await act(() => userEvent.click(page.getByRole("button", { name: "example.net", exact: true })));
+  await expect.poll(() => native.calls("presentSurface").at(-1)).toMatchObject({ id: "tab-2" });
+  const placedBefore = native.calls("setBounds").length;
+  await page.viewport(1280, 760);
+  await expect.poll(() => native.calls("setBounds").slice(placedBefore).map(({ id }) => id)).toEqual(["tab-2", "tab-1"]);
 }, 120_000);
 
 // spec/app/browser.md, "Story: Sign in on the website I am on"; spec/app/browser.md, "The browser knows when a password or code box has focus, and each change of focus changes the page"

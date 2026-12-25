@@ -124,7 +124,11 @@ export const createAuditLogLive = (
                     const safeEvent = err.event.type === "appendAudit"
                       ? { ...err.event, rawPayload: sealAuditPayload("") }
                       : err.event
-                    const safeState = { ...err.state, ephemeralRawPayload: sealAuditPayload("") }
+                    const safeState = {
+                      ...err.state,
+                      ephemeralRaw: sealAuditPayload(""),
+                      ephemeralRawPayload: sealAuditPayload(""),
+                    }
                     throw new Rejected({ event: safeEvent, state: safeState, by: err.by })
                   }
                   try recordAuditLogReceipt("audit-worm-append", appended)

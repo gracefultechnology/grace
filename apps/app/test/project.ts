@@ -65,6 +65,7 @@ declare module "vitest" {
     site: string;
     cloud: string;
     groundProxy: string;
+    livekit: string;
   }
 }
 

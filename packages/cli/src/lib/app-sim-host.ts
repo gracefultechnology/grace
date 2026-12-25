@@ -82,6 +82,42 @@ export type LlmAuditCall = {
   readonly rawAssistantJson: string;
 };
 
+export type DesktopPrivateViewController = {
+  readonly isProtected: () => boolean;
+  readonly activeViews: () => readonly string[];
+  readonly verificationRequests: () => readonly string[];
+  readonly dispatch: (method: string, payload: Record<string, unknown>) => { readonly protected: boolean; readonly views: readonly string[] } | undefined;
+};
+
+export function createDesktopPrivateViewController(): DesktopPrivateViewController {
+  const protectedViews = new Set<string>();
+  const verificationRequests: string[] = [];
+
+  return {
+    isProtected: () => protectedViews.size > 0,
+    activeViews: () => [...protectedViews].sort(),
+    verificationRequests: () => [...verificationRequests],
+    dispatch: (method: string, payload: Record<string, unknown>) => {
+      if (method === "protect") {
+        const view = asString(payload.view) || "default";
+        const active = payload.active === true || payload.protected === true;
+        if (active) {
+          protectedViews.add(view);
+        } else {
+          protectedViews.delete(view);
+        }
+        return { protected: protectedViews.size > 0, views: [...protectedViews].sort() };
+      }
+      if (method === "openVerificationApp") {
+        const app = asString(payload.app) || "email";
+        verificationRequests.push(app);
+        return undefined;
+      }
+      return undefined;
+    },
+  };
+}
+
 export type AppSimTelemetry = {
   readonly usage: WalkthroughTokenUsage;
   readonly piiLeakDetected: boolean;
@@ -94,6 +130,8 @@ export type AppSimTelemetry = {
   readonly apiTurns: number;
   readonly lastFrameUrl: string;
   readonly privateVerificationRequests: readonly string[];
+  readonly privateViewProtected: boolean;
+  readonly privateViewViews: readonly string[];
 };
 
 export type AppSimHostOptions = {
@@ -543,17 +581,40 @@ function decodeCdpFrameNode(raw: unknown): CdpFrameNode | undefined {
   };
 }
 
+const ELIZA_BROWSER_ASSET_PATHS = [
+  "vendor/eliza/packages/os/browser/src/page-command.mjs",
+  "vendor/eliza/packages/os/browser/src/page-guidance.mjs",
+  "vendor/eliza/packages/os/android/browser-surface/resources/read-page.js",
+] as const;
+
+export function assertElizaBrowserSourcesAvailable(rootDir: string): {
+  readonly pageCommandPath: string;
+  readonly pageGuidancePath: string;
+  readonly readPagePath: string;
+} {
+  const missing = ELIZA_BROWSER_ASSET_PATHS.filter((rel) => !existsSync(path.join(rootDir, rel)));
+  if (missing.length > 0) {
+    throw new Error(
+      `Eliza browser sources are missing (${missing.join(", ")}). Initialize the submodule with "git submodule update --init --recursive vendor/eliza" before starting the desktop simulator.`,
+    );
+  }
+  return {
+    pageCommandPath: path.join(rootDir, ELIZA_BROWSER_ASSET_PATHS[0]),
+    pageGuidancePath: path.join(rootDir, ELIZA_BROWSER_ASSET_PATHS[1]),
+    readPagePath: path.join(rootDir, ELIZA_BROWSER_ASSET_PATHS[2]),
+  };
+}
+
 async function loadElizaBrowserSources(rootDir: string): Promise<ElizaBrowserSources> {
-  const browserSrcDir = path.join(rootDir, "vendor/eliza/packages/os/browser/src");
-  const cmdMod: unknown = await import(pathToFileURL(path.join(browserSrcDir, "page-command.mjs")).href);
-  const guideMod: unknown = await import(pathToFileURL(path.join(browserSrcDir, "page-guidance.mjs")).href);
+  const { pageCommandPath, pageGuidancePath, readPagePath } = assertElizaBrowserSourcesAvailable(rootDir);
+  const cmdMod: unknown = await import(pathToFileURL(pageCommandPath).href);
+  const guideMod: unknown = await import(pathToFileURL(pageGuidancePath).href);
   if (!isRecord(cmdMod) || typeof cmdMod.pageCommand !== "function") {
     throw new Error("Eliza page-command.mjs export pageCommand missing");
   }
   if (!isRecord(guideMod) || typeof guideMod.pageGuidance !== "function" || typeof guideMod.walkthroughGuidanceHud !== "function") {
     throw new Error("Eliza page-guidance.mjs exports missing");
   }
-  const readPagePath = path.join(rootDir, "vendor/eliza/packages/os/android/browser-surface/resources/read-page.js");
   const readPageSource = readFileSync(readPagePath, "utf8");
   return {
     pageCommandSource: Function.prototype.toString.call(cmdMod.pageCommand),
@@ -792,7 +853,15 @@ function buildDesktopHostInitScript(config: {
   };
 
   const privateView = {
-    protect: (input: Record<string, unknown>) => privateViewCall("protect", input),
+    protect: async (input: Record<string, unknown>) => {
+      const state = await privateViewCall("protect", input);
+      if (state && typeof state === "object" && "protected" in state) {
+        const record = state as { protected?: unknown; views?: unknown };
+        document.documentElement.dataset.gracePrivateProtected = record.protected === true ? "true" : "false";
+        document.documentElement.dataset.gracePrivateViews = Array.isArray(record.views) ? record.views.join(",") : "";
+      }
+      return state;
+    },
     setHostSurface: () => Promise.resolve(),
     openVerificationApp: (input: Record<string, unknown>) => privateViewCall("openVerificationApp", input),
   };
@@ -822,6 +891,7 @@ type HostRuntimeState = {
   readonly downloadsDir: string;
   readonly vaultStore: DesktopVaultStore;
   readonly filesStore: DesktopFilesStore;
+  readonly privateView: DesktopPrivateViewController;
   readonly emulators: DevelopEmulatorsHandle;
   appOrigin: string;
   sourcesPromise: Promise<ElizaBrowserSources> | null;
@@ -840,7 +910,6 @@ type HostRuntimeState = {
   readonly trajectory: TrajectoryEntry[];
   readonly llmCalls: LlmAuditCall[];
   readonly extractedFacts: Record<string, unknown>;
-  readonly privateVerificationRequests: string[];
   readonly attachedSessions: CdpSessionLike[];
   systemBrowser?: SystemBrowserContext;
   onBeforeAction?: (info: { readonly subaction: string; readonly label: string }) => Promise<void>;
@@ -1180,6 +1249,9 @@ async function dispatchSurfaceBridgeCall(
     return { status: "dispatched" };
   }
   if (method === "readPage") {
+    if (bridge.state.privateView.isProtected()) {
+      throw new Error("Screen capture and page observation are blocked while private view protection is active");
+    }
     const frame = await bridge.resolveSurfaceFrame(surfaceId);
     const selector = asString(payload.selector);
     if (!originAllowed(frame.url, bridge.state.allowedOrigins, bridge.state.options.allowSameSiteSubdomains ?? true)) {
@@ -1200,6 +1272,10 @@ async function dispatchSurfaceBridgeCall(
     };
   }
   if (method === "controlPage") {
+    const subaction = asString(payload.subaction);
+    if (bridge.state.privateView.isProtected() && (subaction === "observe" || subaction === "read" || subaction === "screenshot")) {
+      throw new Error("Screen capture and page observation are blocked while private view protection is active");
+    }
     return handleControlPageBridge(bridge, surfaceId, payload);
   }
   return {};
@@ -1558,11 +1634,7 @@ async function attachSimPage(state: HostRuntimeState, page: PlaywrightPageHostLi
     }
     const method = asString(methodRaw);
     const payload = isRecord(payloadRaw) ? payloadRaw : {};
-    if (method === "openVerificationApp") {
-      const app = asString(payload.app) || "email";
-      state.privateVerificationRequests.push(app);
-    }
-    return undefined;
+    return state.privateView.dispatch(method, payload);
   });
 
   await page.addInitScript(buildDesktopHostInitScript as (arg: unknown) => void, {
@@ -1594,7 +1666,9 @@ function buildHostTelemetry(state: HostRuntimeState): AppSimTelemetry {
     latestSnapshot: state.latestRawSnapshot,
     apiTurns: state.apiTurns,
     lastFrameUrl: state.lastFrameUrl,
-    privateVerificationRequests: [...state.privateVerificationRequests],
+    privateVerificationRequests: state.privateView.verificationRequests(),
+    privateViewProtected: state.privateView.isProtected(),
+    privateViewViews: state.privateView.activeViews(),
   };
 }
 
@@ -1697,6 +1771,7 @@ export async function startAppSimHost(options: AppSimHostOptions): Promise<AppSi
     downloadsDir: mkdtempSync(path.join(tmpdir(), "grace-app-sim-dl-")),
     vaultStore: createDesktopVaultStore(),
     filesStore: createDesktopFilesStore(),
+    privateView: createDesktopPrivateViewController(),
     emulators,
     appOrigin,
     sourcesPromise: null,
@@ -1715,7 +1790,6 @@ export async function startAppSimHost(options: AppSimHostOptions): Promise<AppSi
     trajectory: [],
     llmCalls: [],
     extractedFacts: {},
-    privateVerificationRequests: [],
     attachedSessions: [],
     ...(options.onBeforeAction ? { onBeforeAction: options.onBeforeAction } : {}),
     ...(options.onAfterAction ? { onAfterAction: options.onAfterAction } : {}),

@@ -12,6 +12,7 @@ public final class GraceApplication extends Application {
   power.observe(this);
   PasswordVaultAccess.setAdmission(GracePasswordsOwner::admitted);
   PasswordVaultAccess.installDeviceUnlockedCustody(this);
+  GraceDeviceOwner.installAutoLock(this);
   GraceDeviceLeaseJob.schedule(this);
   GraceReminderRefreshJob.schedule(this);
   GraceUpdaterPlugin.configureAndSchedule(this);

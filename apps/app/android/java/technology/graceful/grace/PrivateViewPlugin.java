@@ -16,7 +16,8 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 @CapacitorPlugin(name = "GracePrivateView")
 public final class PrivateViewPlugin extends Plugin {
- private static final String ACTION_TERMINATE_REMOTE_SESSION = "technology.graceful.grace.ACTION_TERMINATE_REMOTE_SESSION";
+ private static final String ACTION_TERMINATE_REMOTE_SESSION = GraceScreenCapturePlugin.ACTION_TERMINATE_REMOTE_SESSION;
+ private static final String REMOTE_AGENT_PACKAGE = GraceScreenCapturePlugin.REMOTE_AGENT_PACKAGE;
  // spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"
  @PluginMethod public void matchingLogin(PluginCall call) {
   String origin = call.getString("origin", "");
@@ -133,25 +134,61 @@ public final class PrivateViewPlugin extends Plugin {
  private boolean browser;
  private boolean account;
  private boolean remoteRedacted;
+ private boolean filePicker;
+ private boolean graceAway;
+
+ boolean isProtectedViewActive() {
+  return vault || browser || account || remoteRedacted || filePicker || graceAway;
+ }
+
+ // spec/shared/calling.md, "A protected screen hides itself from viewers and refuses every remote tap and point"
+ void filePickerShown(boolean open) {
+  Activity activity = getActivity();
+  if (activity == null || filePicker == open) return;
+  filePicker = open;
+  applyWindowProtection(activity);
+  notifyListeners("filePickerChanged", new JSObject().put("open", open));
+ }
+
+ // spec/shared/calling.md, "A protected screen hides itself from viewers and refuses every remote tap and point"
+ void graceInFront(boolean inFront) {
+  Activity activity = getActivity();
+  if (activity == null || graceAway != inFront) return;
+  graceAway = !inFront;
+  applyWindowProtection(activity);
+  notifyListeners("graceInFrontChanged", new JSObject().put("inFront", inFront));
+ }
 
  private void applyWindowProtection(Activity current) {
-  boolean protectedView = vault || browser || account || remoteRedacted;
+  boolean protectedView = isProtectedViewActive();
   if (protectedView) current.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
   else current.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
    current.getWindow().getDecorView().setAccessibilityDataSensitive(
     protectedView ? View.ACCESSIBILITY_DATA_SENSITIVE_YES : View.ACCESSIBILITY_DATA_SENSITIVE_AUTO);
   }
+  var bridge = getBridge();
+  var handle = bridge == null ? null : bridge.getPlugin("GraceScreenCapture");
+  if (handle != null && handle.getInstance() instanceof GraceScreenCapturePlugin capture) {
+   capture.setProtectedScreenPaused(protectedView, protectedView ? "ProtectedSurface" : "");
+  }
  }
 
+ // spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
  private long performLocalRemoteTeardown(Activity current, String trigger) {
   long startedAt = SystemClock.elapsedRealtime();
   remoteRedacted = false;
   applyWindowProtection(current);
-  Intent teardown = new Intent(ACTION_TERMINATE_REMOTE_SESSION)
-   .setPackage(current.getPackageName())
-   .putExtra("trigger", trigger);
-  current.sendBroadcast(teardown);
+  var bridge = getBridge();
+  var handle = bridge == null ? null : bridge.getPlugin("GraceScreenCapture");
+  if (handle != null && handle.getInstance() instanceof GraceScreenCapturePlugin capture) {
+   capture.forceStop(trigger);
+  } else {
+   Intent teardown = new Intent(ACTION_TERMINATE_REMOTE_SESSION)
+    .setPackage(REMOTE_AGENT_PACKAGE)
+    .putExtra("trigger", trigger);
+   current.sendBroadcast(teardown);
+  }
   return Math.max(1L, SystemClock.elapsedRealtime() - startedAt);
  }
 
@@ -219,7 +256,9 @@ public final class PrivateViewPlugin extends Plugin {
 
  @PluginMethod public void terminateRemoteSession(PluginCall call) {
   String trigger = call.getString("trigger");
-  if (!("StopSafeZonePill".equals(trigger) || "HardwareVolumeChord1s".equals(trigger) || "LocalVoiceStopCommand".equals(trigger))) {
+  if (!("StopSafeZonePill".equals(trigger) || "HardwareVolumeChord1s".equals(trigger)
+      || "LocalVoiceStopCommand".equals(trigger) || "ProtectedScreenEntry".equals(trigger)
+      || "CallEnded".equals(trigger))) {
    call.reject("Invalid kill trigger");
    return;
   }
@@ -283,13 +322,16 @@ public final class PrivateViewPlugin extends Plugin {
     call.reject("Private sign-in is unavailable");
     return;
    }
-   if (GraceDeviceOwner.pinned(current)) {
+   Intent verification = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, category)
+    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+   var resolved = current.getPackageManager().resolveActivity(verification, 0);
+   String targetPackage = resolved != null && resolved.activityInfo != null ? resolved.activityInfo.packageName : null;
+   if (GraceDeviceOwner.pinned(current) && !GraceDeviceOwner.isLockTaskPermitted(current, targetPackage)) {
     call.reject("No verification app could open");
     return;
    }
    try {
-    current.startActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, category)
-     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    current.startActivity(verification);
     call.resolve();
    } catch (ActivityNotFoundException | SecurityException unavailable) {
     call.reject("No verification app could open");

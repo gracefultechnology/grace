@@ -225,7 +225,7 @@ export const conciergeOrchestratorFromMachine = Layer.effect(
 )
 
 export const conciergeOrchestratorLive = (start: ConciergeTask = orchestrationInitial) =>
-  Layer.provide(conciergeOrchestratorFromMachine, machine(start))
+  Layer.fresh(Layer.provide(Layer.fresh(conciergeOrchestratorFromMachine), machine(start)))
 
 export effect function readOrchestrationService() {
   return try (try ConciergeOrchestrator).state()

@@ -749,6 +749,10 @@ it('Pay on Stripe’s own page, or let someone else pay (spec/app/setup.md, "Sto
   await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (workspace) => workspace.send({ type: "chooseSettingsPage", page: "AccountSettings" }, sentBy("Person")))));
   await expect.element(button("Pay here")).toHaveAttribute("data-story", 'spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"');
   await expect.element(button("Pay here")).toHaveAttribute("data-quint", "mayOpenPaymentPage");
+  // spec/shared/calling.md, "A helper's tap on a button only Margaret may press shows as a point and is never dispatched"
+  for (const name of ["Pay here", "Someone else will pay"]) {
+    await expect.element(button(name)).toHaveAttribute("data-tablet-only", "true");
+  }
   await expect.element(button("Manage subscription")).not.toBeInTheDocument();
   expect(checkouts).toEqual([]);
 
@@ -781,6 +785,7 @@ it('Pay on Stripe’s own page, or let someone else pay (spec/app/setup.md, "Sto
 
   snapshot = subscribedSnapshot(now, "past_due");
   await act(() => runtime.runPromise(Effect.flatMap(AccountActions, (actions) => actions.run({ kind: "refresh" }))));
+  await expect.element(button("Fix the payment")).toHaveAttribute("data-tablet-only", "true");
   await act(() => userEvent.click(button("Fix the payment")));
   await expect.poll(() => opened).toEqual([checkoutUrl, `${webOrigin}/#account`]);
   expect(checkouts).toHaveLength(3);

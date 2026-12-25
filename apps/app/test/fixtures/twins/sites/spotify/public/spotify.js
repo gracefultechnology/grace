@@ -122,9 +122,12 @@ function renderNavRight() {
       <a class="sp-nav-link" href="/stub/premium">Premium</a>
       <a class="sp-nav-link" href="/stub/support">Support</a>
       <a class="sp-nav-link" href="/stub/download">Download</a>
-      <button type="button" data-testid="signup-button" class="sp-nav-link" style="background:transparent;border:none;" onclick="location.assign('/stub/signup')">Sign up</button>
+      <button type="button" data-testid="signup-button" class="sp-nav-link" style="background:transparent;border:none;">Sign up</button>
       <a data-testid="login-button" class="sp-btn-white" href="/login?continue=${cont}">Log in</a>
     `;
+    el.querySelector('[data-testid="signup-button"]').addEventListener('click', () => {
+      location.assign('/stub/signup');
+    });
   } else {
     const u = app.state.user;
     el.innerHTML = `
@@ -506,8 +509,8 @@ function renderSearch(rawQuery) {
     const hay = `${p.name} ${p.description} ${p.owner}`.toLowerCase();
     return terms.some(w => hay.includes(w));
   });
-  const topTrack = matchingTracks[0];
-  const found = { all: matchingTracks.length + matchingPlaylists.length, playlists: matchingPlaylists.length }[app.searchTab] ?? matchingTracks.length;
+  const topTrack = matchingTracks[0] || null;
+  const noMatchesAtAll = matchingTracks.length === 0 && matchingPlaylists.length === 0;
   const tabs = [
     ['all', 'All'],
     ['songs', 'Songs'],
@@ -515,6 +518,13 @@ function renderSearch(rawQuery) {
     ['artists', 'Artists'],
     ['albums', 'Albums'],
   ];
+
+  const renderEmptyState = (label = 'results') => `
+    <div data-testid="search-empty-state" role="status" style="padding:48px 16px;text-align:center;">
+      <h2 style="font-size:22px;margin:0 0 8px;">No ${esc(label)} found for "${esc(q)}"</h2>
+      <p style="color:#b3b3b3;margin:0;">Please make sure your words are spelled correctly, or use fewer or different keywords.</p>
+    </div>
+  `;
 
   mv.innerHTML = `
     <section>
@@ -524,9 +534,9 @@ function renderSearch(rawQuery) {
         `).join('')}
       </div>
 
-      ${found === 0 ? `<p>No results found for "${esc(q)}"</p>` : ''}
+      ${noMatchesAtAll ? renderEmptyState('results') : ''}
 
-      ${app.searchTab === 'all' && topTrack ? `
+      ${!noMatchesAtAll && app.searchTab === 'all' && topTrack ? `
         <div class="sp-search-top-grid">
           <div>
             <h2 style="font-size:22px;margin:0 0 12px;">Top result</h2>
@@ -547,42 +557,50 @@ function renderSearch(rawQuery) {
         </div>
       ` : ''}
 
-      ${app.searchTab === 'songs' && topTrack ? `
-        <h2 style="font-size:22px;margin:0 0 12px;">Songs</h2>
-        <div role="grid" id="search-songs-grid">
-          ${matchingTracks.map((t, i) => renderTrackRow(t, i, false)).join('')}
-        </div>
-      ` : ''}
+      ${!noMatchesAtAll && app.searchTab === 'songs' ? (
+        matchingTracks.length > 0
+          ? `<h2 style="font-size:22px;margin:0 0 12px;">Songs</h2>
+            <div role="grid" id="search-songs-grid">
+              ${matchingTracks.map((t, i) => renderTrackRow(t, i, false)).join('')}
+            </div>`
+          : renderEmptyState('songs')
+      ) : ''}
 
-      ${(app.searchTab === 'all' || app.searchTab === 'playlists') && matchingPlaylists.length ? `
-        <section class="sp-shelf">
-          <div class="sp-shelf-header"><h2>Playlists</h2></div>
-          <div class="sp-card-grid">
-            ${matchingPlaylists.map(pl => `
-              <div class="sp-card">
-                <div class="sp-card-cover-wrap">
-                  <a href="/playlist/${esc(pl.id)}" data-nav="true"><img class="sp-card-cover" src="${esc(pl.cover)}" alt="${esc(pl.name)}"></a>
-                  <button type="button" class="sp-play-fab search-play-pl" data-testid="play-button" data-pl-id="${esc(pl.id)}" aria-label="Play ${esc(pl.name)}">▶</button>
-                </div>
-                <a class="sp-card-title" href="/playlist/${esc(pl.id)}" data-nav="true">${esc(pl.name)}</a>
-                <div class="sp-card-sub">By ${esc(pl.owner)}</div>
+      ${!noMatchesAtAll && (app.searchTab === 'all' || app.searchTab === 'playlists') ? (
+        matchingPlaylists.length > 0
+          ? `<section class="sp-shelf">
+              <div class="sp-shelf-header"><h2>Playlists</h2></div>
+              <div class="sp-card-grid">
+                ${matchingPlaylists.map(pl => `
+                  <div class="sp-card">
+                    <div class="sp-card-cover-wrap">
+                      <a href="/playlist/${esc(pl.id)}" data-nav="true"><img class="sp-card-cover" src="${esc(pl.cover)}" alt="${esc(pl.name)}"></a>
+                      <button type="button" class="sp-play-fab search-play-pl" data-testid="play-button" data-pl-id="${esc(pl.id)}" aria-label="Play ${esc(pl.name)}">▶</button>
+                    </div>
+                    <a class="sp-card-title" href="/playlist/${esc(pl.id)}" data-nav="true">${esc(pl.name)}</a>
+                    <div class="sp-card-sub">By ${esc(pl.owner)}</div>
+                  </div>
+                `).join('')}
               </div>
-            `).join('')}
-          </div>
-        </section>
-      ` : ''}
+            </section>`
+          : app.searchTab === 'playlists'
+            ? renderEmptyState('playlists')
+            : ''
+      ) : ''}
 
-      ${(app.searchTab === 'artists' || app.searchTab === 'albums') ? `
-        <div class="sp-card-grid">
-          ${matchingTracks.map(t => `
-            <div class="sp-card">
-              <img class="sp-card-cover" src="${esc(t.cover)}" alt="">
-              <div class="sp-card-title" style="margin-top:10px;">${esc(app.searchTab === 'artists' ? t.artist : t.album)}</div>
-              <div class="sp-card-sub">${app.searchTab === 'artists' ? 'Artist' : t.artist}</div>
-            </div>
-          `).join('')}
-        </div>
-      ` : ''}
+      ${!noMatchesAtAll && (app.searchTab === 'artists' || app.searchTab === 'albums') ? (
+        matchingTracks.length > 0
+          ? `<div class="sp-card-grid">
+              ${matchingTracks.map(t => `
+                <div class="sp-card">
+                  <img class="sp-card-cover" src="${esc(t.cover)}" alt="">
+                  <div class="sp-card-title" style="margin-top:10px;">${esc(app.searchTab === 'artists' ? t.artist : t.album)}</div>
+                  <div class="sp-card-sub">${app.searchTab === 'artists' ? 'Artist' : t.artist}</div>
+                </div>
+              `).join('')}
+            </div>`
+          : renderEmptyState(app.searchTab)
+      ) : ''}
     </section>
   `;
 
@@ -593,7 +611,7 @@ function renderSearch(rawQuery) {
     });
   });
   const topPlay = document.getElementById('top-result-play');
-  if (topPlay) topPlay.addEventListener('click', () => playTrack(topTrack.id, app.tracks.map(t => t.id)));
+  if (topPlay && topTrack) topPlay.addEventListener('click', () => playTrack(topTrack.id, matchingTracks.map(t => t.id)));
   const grid = document.getElementById('search-songs-grid');
   if (grid) wireTrackRows(grid, matchingTracks.map(t => t.id));
   mv.querySelectorAll('.search-play-pl').forEach(b => {
@@ -633,10 +651,11 @@ function renderPlaylistPage(playlistId) {
         <button id="pl-play-btn" type="button" class="sp-play-fab" style="width:56px;height:56px;font-size:22px;"
                 data-testid="play-button" aria-label="Play ${esc(pl.name)}">▶</button>
         ${pl.ownedByUser ? `<button id="pl-edit-btn" type="button" class="sp-chip" style="height:36px;">Edit details</button>` : `
-          <button id="pl-save-lib-btn" type="button" class="sp-icon-btn" data-testid="add-button"
-                  aria-checked="${pl.savedToLibrary ? 'true' : 'false'}" aria-label="Save to Your Library" onclick="location.assign('/stub/save-to-library')">✓</button>
+          <button id="pl-save-lib-btn" type="button" class="sp-icon-btn sp-save-btn" data-testid="add-button"
+                  role="checkbox" aria-checked="${pl.savedToLibrary ? 'true' : 'false'}"
+                  aria-label="${pl.savedToLibrary ? 'Remove from Your Library' : 'Save to Your Library'}">${pl.savedToLibrary ? '✓' : '＋'}</button>
         `}
-        <button id="pl-more-btn" type="button" class="sp-icon-btn" data-testid="more-button" aria-label="More options for ${esc(pl.name)}" onclick="location.assign('/stub/playlist-options')">•••</button>
+        <button id="pl-more-btn" type="button" class="sp-icon-btn" data-testid="more-button" aria-haspopup="menu" aria-label="More options for ${esc(pl.name)}">•••</button>
       </div>
 
       <div data-testid="playlist-tracklist" role="grid">
@@ -656,6 +675,64 @@ function renderPlaylistPage(playlistId) {
   if (editTrigger) editTrigger.addEventListener('click', () => openEditPlaylistModal(pl));
   const editBtn = document.getElementById('pl-edit-btn');
   if (editBtn) editBtn.addEventListener('click', () => openEditPlaylistModal(pl));
+
+  async function toggleSaveLibrary() {
+    if (!app.state.signedIn) {
+      return openLoginGateModal('Save to Your Library', 'Log in to save playlists to Your Library.');
+    }
+    const res = await api('/api/spotify/playlists/toggle-save', {
+      method: 'POST',
+      body: JSON.stringify({ playlistId: pl.id }),
+    });
+    if (res.ok) {
+      await refreshBootstrap();
+      renderRoute();
+      showToast(res.data.savedToLibrary ? 'Saved to Your Library.' : 'Removed from Your Library.');
+    }
+  }
+
+  const saveLibBtn = document.getElementById('pl-save-lib-btn');
+  if (saveLibBtn) saveLibBtn.addEventListener('click', toggleSaveLibrary);
+
+  const moreBtn = document.getElementById('pl-more-btn');
+  if (moreBtn) {
+    moreBtn.addEventListener('click', e => {
+      e.stopPropagation();
+      closeMenus();
+      const menu = document.getElementById('context-menu');
+      const rect = e.currentTarget.getBoundingClientRect();
+      menu.style.left = `${Math.max(12, Math.min(window.innerWidth - 230, rect.left))}px`;
+      menu.style.top = `${Math.max(12, Math.min(window.innerHeight - 240, rect.bottom + 6))}px`;
+      menu.innerHTML = `
+        ${pl.ownedByUser
+          ? `<button id="pl-ctx-edit" type="button" class="sp-menu-item" role="menuitem">Edit details</button>`
+          : `<button id="pl-ctx-save" type="button" class="sp-menu-item" role="menuitem">${pl.savedToLibrary ? 'Remove from Your Library' : 'Save to Your Library'}</button>`}
+        <button id="pl-ctx-queue" type="button" class="sp-menu-item" role="menuitem">Add to queue</button>
+        <button id="pl-ctx-copy" type="button" class="sp-menu-item" role="menuitem">Copy link to playlist</button>
+        <a class="sp-menu-item" role="menuitem" href="/stub/report">Report</a>
+      `;
+      menu.hidden = false;
+      const ctxEdit = document.getElementById('pl-ctx-edit');
+      if (ctxEdit) ctxEdit.addEventListener('click', () => { closeMenus(); openEditPlaylistModal(pl); });
+      const ctxSave = document.getElementById('pl-ctx-save');
+      if (ctxSave) ctxSave.addEventListener('click', () => { closeMenus(); toggleSaveLibrary(); });
+      document.getElementById('pl-ctx-queue').addEventListener('click', async () => {
+        closeMenus();
+        if (!app.state.signedIn) {
+          return openLoginGateModal('Add to queue', 'Log in to manage your playback queue.');
+        }
+        const merged = [...app.state.player.queue, ...tracks.map(t => t.id)];
+        if (await updatePlayer({ queue: merged })) showToast(`Added ${pl.name} to queue.`);
+      });
+      document.getElementById('pl-ctx-copy').addEventListener('click', () => {
+        closeMenus();
+        const url = `${location.origin}/playlist/${encodeURIComponent(pl.id)}`;
+        navigator.clipboard?.writeText(url).catch(() => {});
+        showToast('Link copied to clipboard');
+      });
+    });
+  }
+
   wireTrackRows(mv.querySelector('[data-testid="playlist-tracklist"]'), tracks.map(t => t.id), pl);
 }
 

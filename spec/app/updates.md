@@ -397,3 +397,18 @@ pure val candidateValues = Set(
 )
 pure val generationValues = Set(0, 1, 2)
 ```
+
+### Updater native bridge calls use only GraceUpdater and admitted update steps
+
+`GraceUpdaterPlugin` (`GraceUpdater`) exposes all six active launcher and Grace OS update methods through checked `NativeCall` declarations.
+
+```quint
+import nativeBridge as NB from "../kinds/nativeBridge"
+
+pure val graceUpdaterGetStatusCall: NB::NativeCall = { plugin: "GraceUpdater", method: "getStatus", does: "syncEnvironment", as: senderName(UpdateHost), platforms: Set(NB::Android), permissions: Set(NB::None), machine: reflected }
+pure val graceUpdaterCheckNowCall: NB::NativeCall = { plugin: "GraceUpdater", method: "checkNow", does: "checkForUpdate", as: senderName(UpdatePerson), platforms: Set(NB::Android), permissions: Set(NB::Network), machine: reflected }
+pure val graceUpdaterInstallNowCall: NB::NativeCall = { plugin: "GraceUpdater", method: "installNow", does: "requestInstall", as: senderName(UpdatePerson), platforms: Set(NB::Android), permissions: Set(NB::None), machine: reflected }
+pure val graceUpdaterOpenPermissionCall: NB::NativeCall = { plugin: "GraceUpdater", method: "openInstallPermissionSettings", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::None), machine: reflected }
+pure val graceUpdaterCheckOsCall: NB::NativeCall = { plugin: "GraceUpdater", method: "checkOsUpdate", does: "checkOsUpdate", as: senderName(UpdatePerson), platforms: Set(NB::Android), permissions: Set(NB::Network), machine: reflected }
+pure val graceUpdaterSetBusyCall: NB::NativeCall = { plugin: "GraceUpdater", method: "setBusy", does: "setBusy", as: senderName(UpdateHost), platforms: Set(NB::Android), permissions: Set(NB::None), machine: reflected }
+```

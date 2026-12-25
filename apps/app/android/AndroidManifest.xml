@@ -20,6 +20,7 @@
  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
  <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
  <uses-permission android:name="android.permission.INSTALL_SELF_UPDATES" />
+ <uses-permission android:name="technology.graceful.grace.permission.CONTROL_REMOTE_SESSION" />
  <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" tools:node="remove" />
  <queries>
   <intent><action android:name="android.intent.action.SENDTO" /><data android:scheme="mailto" /></intent>
@@ -33,6 +34,7 @@
   <intent><action android:name="android.support.customtabs.action.CustomTabsService" /></intent>
   <package android:name="com.google.android.gms" />
   <package android:name="ai.eliza.systemupdater" />
+  <package android:name="technology.graceful.grace.remoteagent" />
  </queries>
  <application android:name=".GraceApplication" android:label="@string/app_name" android:icon="@drawable/app_icon" android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction_rules" android:supportsRtl="true" android:usesCleartextTraffic="false" android:networkSecurityConfig="@xml/network_security" android:theme="@style/AppTheme">
   <property android:name="android.window.PROPERTY_CAMERA_COMPAT_ALLOW_FORCE_ROTATION" android:value="false" />

@@ -1,6 +1,7 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/index.md, "Story: Join Margaret's circle"; spec/companion/index.md, "Story: Be in a call with Margaret from my phone"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"
-import { isVideoCallingEnabled } from "@repo/shared"
+import { isRemoteControlEnabled, isVideoCallingEnabled } from "@repo/shared"
 import {
+  canSyncCompanionRemoteControl,
   canSyncCompanionVideoCalling,
   Machine as PairingMachine,
   initial as pairingInitial,
@@ -48,12 +49,14 @@ import {
   machineOver as ridesMachineOver,
 } from "../gen/concierge__ridePlanning.effect.vibe"
 import {
+  canSyncRemoteControlEnabled,
   canSyncVideoCallingEnabled,
   Machine as CallingMachine,
   initial as callingInitial,
   machineOver as callingMachineOver,
 } from "../gen/shared__calling.effect.vibe"
 import {
+  canSetRemoteControlEnabled,
   canSetVideoCallingEnabled,
   Machine as CareCircleMachine,
   initial as circleInitial,
@@ -114,6 +117,7 @@ import {
   companionIdentityClientLive,
   type CompanionIdentitySession,
 } from "./identityClient.vibe"
+import { createCallMediaController, type LiveKitConnect } from "./livekitMedia.ts"
 import { createCompanionNativeBridge, type CompanionNativeBridge } from "./nativePlugins.ts"
 
 service UiMetaStore {
@@ -130,28 +134,46 @@ export interface CompanionOptions {
   readonly enclaveLayer?: Layer.Layer<EnclaveClient>
   readonly identityLayer?: Layer.Layer<CompanionIdentityClient>
   readonly videoCallingEnabled?: boolean
+  readonly remoteControlEnabled?: boolean
+  readonly livekitConnect?: LiveKitConnect
 }
 
 function configuredVideoCallingEnabled(): boolean {
-  const raw: unknown = import.meta.env.VITE_ENABLE_VIDEO_CALLING
+  const raw: unknown = import.meta.env.VITE_GRACE_ENABLE_VIDEO_CALLING ?? import.meta.env.VITE_ENABLE_VIDEO_CALLING
   return isVideoCallingEnabled(typeof raw === "string" ? raw : undefined)
 }
 
-effect function syncVideoCallingFlag(
+function configuredRemoteControlEnabled(videoCallingEnabled: boolean): boolean {
+  const raw: unknown = import.meta.env.VITE_GRACE_ENABLE_REMOTE_CONTROL ?? import.meta.env.VITE_ENABLE_REMOTE_CONTROL
+  return isRemoteControlEnabled(typeof raw === "string" ? raw : undefined, videoCallingEnabled)
+}
+
+effect function syncCallingFeatureFlags(
   pairing: PairingMachine.Shape,
   calling: CallingMachine.Shape,
   circle: CareCircleMachine.Shape,
-  on: boolean,
+  videoOn: boolean,
+  remoteOn: boolean,
 ) {
   const { relay, server, senior } = videoCallingConfigSenders()
-  if (canSyncCompanionVideoCalling(try pairing.get(), on, relay)) {
-    pairing.send({ type: "syncCompanionVideoCalling", on }, relay) catch effect () => undefined
+  const effectiveRemote = videoOn && remoteOn
+  if (canSyncCompanionVideoCalling(try pairing.get(), videoOn, relay)) {
+    pairing.send({ type: "syncCompanionVideoCalling", on: videoOn }, relay) catch effect () => undefined
   }
-  if (canSyncVideoCallingEnabled(try calling.get(), on, server)) {
-    calling.send({ type: "syncVideoCallingEnabled", on }, server) catch effect () => undefined
+  if (canSyncCompanionRemoteControl(try pairing.get(), effectiveRemote, relay)) {
+    pairing.send({ type: "syncCompanionRemoteControl", on: effectiveRemote }, relay) catch effect () => undefined
   }
-  if (canSetVideoCallingEnabled(try circle.get(), on, senior)) {
-    circle.send({ type: "setVideoCallingEnabled", on }, senior) catch effect () => undefined
+  if (canSyncVideoCallingEnabled(try calling.get(), videoOn, server)) {
+    calling.send({ type: "syncVideoCallingEnabled", on: videoOn }, server) catch effect () => undefined
+  }
+  if (canSyncRemoteControlEnabled(try calling.get(), effectiveRemote, server)) {
+    calling.send({ type: "syncRemoteControlEnabled", on: effectiveRemote }, server) catch effect () => undefined
+  }
+  if (canSetVideoCallingEnabled(try circle.get(), videoOn, senior)) {
+    circle.send({ type: "setVideoCallingEnabled", on: videoOn }, senior) catch effect () => undefined
+  }
+  if (canSetRemoteControlEnabled(try circle.get(), effectiveRemote, senior)) {
+    circle.send({ type: "setRemoteControlEnabled", on: effectiveRemote }, senior) catch effect () => undefined
   }
 }
 
@@ -337,7 +359,12 @@ effect function makeResettable<S, M extends { readonly changes: Stream.Stream<S>
   }
 }
 
-const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolean, videoCallingEnabled: boolean) =>
+const companionShellLive = (
+  bridge: CompanionNativeBridge,
+  enablePolling: boolean,
+  videoCallingEnabled: boolean,
+  remoteControlEnabled: boolean,
+) =>
   Layer.effect(
     CompanionShell,
     effect {
@@ -365,14 +392,25 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
       const aboutHerStore = (try AboutHerStore).store
       const notifPrefsStore = (try NotificationPrefsStore).store
       const calendarMetaStore = (try CalendarMetaStore).store
-      const callMediaStore = (try CallMediaStore).store
+      const callMediaSvc = try CallMediaStore
+      const callMediaStore = callMediaSvc.store
+      const callMediaController = callMediaSvc.controller
       const identityStore = (try IdentityStore).store
 
       const todaySync = try makeTodaySync(sessionSvc, today, uiMetaStore, calendarMetaStore)
       const receiveServices = makeServicesReceiver(
         sessionSvc, rides, deliveries, services, billPay, records, todaySync, uiMetaStore, billStore, enclave,
       )
-      const circleActions = makeCircleActions(sessionSvc, today, circle, enclave, records, todaySync, receiveServices)
+      const circleActions = makeCircleActions(
+        sessionSvc,
+        today,
+        circle,
+        enclave,
+        records,
+        todaySync,
+        receiveServices,
+        () => callMediaStore.get().remoteControlEnabled,
+      )
       const mediaActions = makeMediaActions(sessionSvc, mediaStore, circle, enclave)
       const pairingActions = makePairingActions(
         sessionSvc,
@@ -404,7 +442,7 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
         mediaActions.loadShows,
       )
 
-      try syncVideoCallingFlag(pairing, calling, circle, videoCallingEnabled)
+      try syncCallingFeatureFlags(pairing, calling, circle, videoCallingEnabled, remoteControlEnabled)
 
       if (enablePolling) {
         const poll = Effect.repeat(
@@ -420,14 +458,14 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
         )
         try Effect.forkScoped(poll)
         if (videoCallingEnabled) {
-          try pollCallingWhileActive(sessionSvc, bridge, calling, circle, callMediaStore, enclave)
+          try pollCallingWhileActive(sessionSvc, bridge, calling, circle, callMediaStore, callMediaController, enclave)
         }
       }
 
       return {
         ...pairingActions,
         ...circleActions,
-        ...makeCallingActions(sessionSvc, bridge, calling, circle, callMediaStore, enclave),
+        ...makeCallingActions(sessionSvc, bridge, calling, circle, callMediaStore, callMediaController, enclave),
         ...makeServicesHubActions(
           sessionSvc,
           bridge,
@@ -478,11 +516,17 @@ export function companionApplication(options: CompanionOptions = {}) {
     activeReminderId: "",
     familyAlerts: "AlertsUnknown",
   }
+  const effectiveVideoCalling = options.videoCallingEnabled ?? configuredVideoCallingEnabled()
+  const effectiveRemoteControl =
+    effectiveVideoCalling &&
+    (options.remoteControlEnabled ?? configuredRemoteControlEnabled(effectiveVideoCalling))
   const initialCallMedia: CompanionCallMediaState = {
     livekit: null,
     lastCoords: null,
     nativeCallId: null,
+    remoteControlEnabled: effectiveRemoteControl,
   }
+  const callMediaController = createCallMediaController(options.livekitConnect)
   const initialIdentity: CompanionIdentitySession =
     options.identity ??
     (initialSession.kind === "Connected" && initialSession.accountId !== undefined && initialSession.accountId !== ""
@@ -561,7 +605,8 @@ export function companionApplication(options: CompanionOptions = {}) {
     companionShellLive(
       options.bridge ?? createCompanionNativeBridge(),
       options.enablePolling === true,
-      options.videoCallingEnabled ?? configuredVideoCallingEnabled(),
+      effectiveVideoCalling,
+      effectiveRemoteControl,
     ),
     Layer.mergeAll(
       domainMachinesLayer,
@@ -573,7 +618,7 @@ export function companionApplication(options: CompanionOptions = {}) {
       Layer.succeed(AboutHerStore, { store: aboutHerStore }),
       Layer.succeed(NotificationPrefsStore, { store: notifPrefsStore }),
       Layer.succeed(CalendarMetaStore, { store: calendarMetaStore }),
-      Layer.succeed(CallMediaStore, { store: callMediaStore }),
+      Layer.succeed(CallMediaStore, { store: callMediaStore, controller: callMediaController }),
       Layer.succeed(IdentityStore, { store: identityStore }),
       companionSessionLive(initialSession, sessionStore),
       options.identityLayer ?? companionIdentityClientLive(),
@@ -612,6 +657,7 @@ export effect function readCompanion() {
     notifPrefsStore: effect { return (try NotificationPrefsStore).store },
     calendarMetaStore: effect { return (try CalendarMetaStore).store },
     callMediaStore: effect { return (try CallMediaStore).store },
+    callMediaController: effect { return (try CallMediaStore).controller },
     identityStore: effect { return (try IdentityStore).store },
   })
 }

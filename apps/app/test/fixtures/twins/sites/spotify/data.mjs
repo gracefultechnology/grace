@@ -328,6 +328,13 @@ export function createState(seed = 1) {
       pl.trackIds = pl.trackIds.filter(id => id !== trackId);
       return { ok: true, playlist: { ...pl, trackIds: [...pl.trackIds] } };
     },
+    toggleSavePlaylist(playlistId) {
+      if (!state.signedIn) return { ok: false, requiresAuth: true };
+      const pl = state.playlists.find(p => p.id === playlistId);
+      if (!pl) return { ok: false, error: 'Playlist not found' };
+      pl.savedToLibrary = !pl.savedToLibrary;
+      return { ok: true, savedToLibrary: pl.savedToLibrary, playlist: { ...pl, trackIds: [...pl.trackIds] } };
+    },
     updatePlayer(patch) {
       if (!state.signedIn && patch.playing === true) {
         return { ok: false, requiresAuth: true };

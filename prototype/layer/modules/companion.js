@@ -1,5 +1,6 @@
 const { S, X, $, esc, axi, addD, sameD, dLong, D0 } = G;
 const CALLING_ON = !!(LAYER.flags && LAYER.flags.videoCalling);
+const REMOTE_CONTROL_ON = !!(LAYER.flags && LAYER.flags.remoteControl);
 const tLab = (minute) => G.tLab(minute).replace(/ (am|pm)\b/g, '\u00a0$1');
 
 Object.assign(G.AXP, {
@@ -78,8 +79,8 @@ const SETUP_MS = 1200;
 const LIMIT_KINDS = [['rides', 'Rides'], ['delivery', 'Delivery'], ['services', 'Services']];
 const GRANTS = [
   ...(CALLING_ON ? [['video', 'Can video call me', (name) => `Can video call ${name}`]] : []),
-  ['monitor', 'Can see my screen when I share it (default off)', (name) => `Can see ${name}’s screen`],
-  ...(CALLING_ON ? [['hand', 'Can control my screen when I allow it (default off)', (name) => `Can control ${name}’s screen`]] : []),
+  ...(REMOTE_CONTROL_ON ? [['monitor', 'Can see my screen when I share it (default off)', (name) => `Can see ${name}’s screen`]] : []),
+  ...(REMOTE_CONTROL_ON ? [['hand', 'Can control my screen when I allow it (default off)', (name) => `Can control ${name}’s screen`]] : []),
   ['cal', 'Can see and change my calendar', (name) => `Can see and change ${name}’s calendar`],
   ['bell', 'Gets alerts when I need her', (name) => `Gets alerts when ${name} needs you`],
 ];
@@ -120,6 +121,9 @@ const phone = {
   plan: 'Together',
   planAsk: null,
   mirrorBig: false,
+  rcMode: 'tap',
+  rcZoom: 'fit',
+  rcTypeDraft: '',
   shareNote: null,
   callLiveSince: null,
   photoWaiting: false,
@@ -171,11 +175,11 @@ const helper = (name) => phone.circle.find((entry) => entry.name === name);
 const roleLabel = () => (COMPANION_ROLES.find(([id]) => id === phone.role) || [, 'Admin'])[1];
 const canSeeOf = (name) => {
   const api = callingApi();
-  return !!(api && api.canSeeScreen && api.canSeeScreen(name));
+  return !!(REMOTE_CONTROL_ON && api && api.canSeeScreen && api.canSeeScreen(name));
 };
 const canControlOf = (name) => {
   const api = callingApi();
-  return !!(CALLING_ON && api && api.canControlScreen && api.canControlScreen(name));
+  return !!(REMOTE_CONTROL_ON && api && api.canControlScreen && api.canControlScreen(name));
 };
 const levelOf = (name) => {
   const api = callingApi();
@@ -417,8 +421,14 @@ button.gx-cp-row,label.gx-cp-row{cursor:pointer}
 .gx-cp-cb.gx-cp-end i{background:var(--gx-destructive)}
 .gx-cp-cb.gx-cp-answer i{background:var(--gx-ok)}
 .gx-cp-cb[aria-pressed="true"] i,.gx-cp-cam.gx-cp-off i{background:var(--gx-sleep-ink);color:var(--gx-sleep)}
-.gx-cp-take{height:56px;flex:none;padding:0 22px;border:0;border-radius:999px;background:var(--gx-primary);color:var(--gx-primary-foreground);font:700 17px/1 Figtree,Arial,sans-serif;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+.gx-cp-take{height:56px;flex:none;padding:0 22px;border:0;border-radius:999px;background:var(--gx-primary);color:var(--gx-primary-foreground);font:700 17px/1 var(--gx-font-sans);cursor:pointer;display:inline-flex;align-items:center;gap:8px}
 .gx-cp-take.gx-cp-giving{background:var(--gx-sleep-ink);color:var(--gx-sleep)}
+.gx-cp-rc-bar{width:100%;display:flex;flex-direction:column;gap:8px;padding:8px 10px;border-radius:18px;background:color-mix(in oklch,var(--gx-sleep-ink) 10%,transparent)}
+.gx-cp-rc-row{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;align-items:center}
+.gx-cp-rc-btn{min-height:36px;padding:0 12px;border:0;border-radius:999px;background:color-mix(in oklch,var(--gx-sleep-ink) 16%,transparent);color:var(--gx-sleep-ink);font:600 13px/1 var(--gx-font-sans);cursor:pointer;display:inline-flex;align-items:center;gap:4px}
+.gx-cp-rc-btn[aria-pressed="true"]{background:var(--gx-sleep-ink);color:var(--gx-sleep)}
+.gx-cp-rc-btn.gx-cp-rc-kill{background:var(--gx-destructive);color:var(--gx-destructive-foreground)}
+.gx-cp-rc-input{flex:1;min-width:110px;height:36px;padding:0 12px;border:1px solid color-mix(in oklch,var(--gx-sleep-ink) 28%,transparent);border-radius:999px;background:var(--gx-sleep);color:var(--gx-sleep-ink);font:500 13px/1 var(--gx-font-sans)}
 .gx-cp-others{display:flex;gap:14px;justify-content:center}
 .gx-cp-video{position:absolute;inset:0;overflow:hidden}
 .gx-cp-video .gx-cp-her,.gx-cp-video .gx-cp-her>.a-av{width:100%!important;height:100%!important;border-radius:0!important}
@@ -1274,7 +1284,7 @@ function helperPage(name) {
   const head = `${backButton('People', 'cp-page:')}<div class="gx-cp-profile">${face(name, 112)}<h1>${esc(name)}</h1><p>${esc(relation)}</p></div>`;
   if (!entry.app) return `${head}${section('', row({ lead: tile('userPlus'), title: invited ? `Invited · waiting for ${name} to join` : 'Not on the Companion yet', side: button(invited ? 'Send again' : 'Send invite', `cp-invite-helper:${name}`, { small: true }) }))}`;
   return `${head}
-${section(`What ${her()} lets ${name} do`, grantRows(name))}<p class="gx-cp-note">${esc(`Screen viewing and screen control are separate switches (both default off). ${her()} can also change these on her tablet.`)}</p>`;
+${section(`What ${her()} lets ${name} do`, grantRows(name))}${REMOTE_CONTROL_ON ? `<p class="gx-cp-note">${esc(`Screen viewing and screen control are separate switches (both default off). ${her()} can also change these on her tablet.`)}</p>` : ''}`;
 }
 
 function grantRows(name) {
@@ -1284,8 +1294,8 @@ function grantRows(name) {
   const who = name === ME ? 'you' : 'help';
   return [
     ...(CALLING_ON ? [row({ lead: tile('video'), title: `Can video call ${her()}` })] : []),
-    row({ lead: tile('monitor'), title: `Can see ${herPossessive()} screen`, detail: seeOn ? 'On · only when shared' : 'Off by default', side: toggle(seeOn, `cp-perm-see:${name}`, `Can see ${herPossessive()} screen`) }),
-    ...(CALLING_ON ? [row({ lead: tile('hand'), title: `Can control ${herPossessive()} screen`, detail: controlOn ? 'On · only when allowed' : 'Off by default', side: toggle(controlOn, `cp-perm-control:${name}`, `Can control ${herPossessive()} screen`) })] : []),
+    ...(REMOTE_CONTROL_ON ? [row({ lead: tile('monitor'), title: `Can see ${herPossessive()} screen`, detail: seeOn ? 'On · only when shared' : 'Off by default', side: toggle(seeOn, `cp-perm-see:${name}`, `Can see ${herPossessive()} screen`) })] : []),
+    ...(REMOTE_CONTROL_ON ? [row({ lead: tile('hand'), title: `Can control ${herPossessive()} screen`, detail: controlOn ? 'On · only when allowed' : 'Off by default', side: toggle(controlOn, `cp-perm-control:${name}`, `Can control ${herPossessive()} screen`) })] : []),
     row({ lead: tile('cal'), title: `Can see and change ${herPossessive()} calendar`, side: toggle(!!entry.calendar, `cp-perm-cal:${name}`, `Can see and change ${herPossessive()} calendar`) }),
     entry.alerts ? row({ lead: tile('bell'), title: `Gets alerts when ${her()} needs ${who}` }) : row({ lead: tile('bell'), title: `Doesn’t get alerts when ${her()} needs ${who}` }).replace('class="gx-cp-row"', 'class="gx-cp-row gx-cp-gone"'),
   ].join('');
@@ -1294,7 +1304,7 @@ function grantRows(name) {
 function myPage() {
   return `${backButton('People', 'cp-page:')}<div class="gx-cp-profile">${face(ME, 112)}<h1>${esc(ME)}</h1><p>${esc(`Your page · ${roleLabel()}`)}</p></div>
 ${section('', row({ key: 'cp-page:notifications', lead: tile('bell'), title: 'Notifications', side: value(phone.notifications.allowed ? 'On' : 'Off') }) + row({ key: 'cp-page:quiet', lead: tile('moon'), title: 'Quiet hours', side: value(`${tLab(phone.quiet.from)} to ${tLab(phone.quiet.to)}`) }))}
-${section(`What ${her()} lets you do`, grantRows(ME))}<p class="gx-cp-note">${esc(`Screen viewing and screen control are separate switches (both default off). ${her()} can also change these on her tablet.`)}</p>
+${section(`What ${her()} lets you do`, grantRows(ME))}${REMOTE_CONTROL_ON ? `<p class="gx-cp-note">${esc(`Screen viewing and screen control are separate switches (both default off). ${her()} can also change these on her tablet.`)}</p>` : ''}
 ${section(`${herPossessive()} services`, SERVICES.filter((service) => !service.hers).map(serviceRow).join(''))}
 ${button('Remove this phone', 'cp-sheet:remove-phone', { kind: 'danger', wide: true })}`;
 }
@@ -1391,7 +1401,7 @@ function needSheet(id) {
   const call = CALLING_ON ? button(`Video call ${her()}`, 'cp-call', { wide: true, icon: 'video', kind: need.kind === 'stuck' || own.length ? '' : 'prom' }) : '';
   if (own.length) return sheetFrame(need.title, `${center}<div class="gx-cp-btns">${own.map(([label, key], index) => button(label, `cp-reply:${key}`, { wide: true, kind: index === 0 ? 'prom' : 'plain' })).join('')}${call}</div>`);
   if (need.kind === 'missed-call') return sheetFrame(need.title, `${center}<div class="gx-cp-btns">${call}${handled}</div>`);
-  const see = !CALLING_ON || !canSeeOf(ME) ? '' : button(`See ${herPossessive()} screen`, 'cp-see', { wide: true, icon: 'monitor', kind: need.kind === 'stuck' ? 'prom' : '' });
+  const see = !REMOTE_CONTROL_ON || !canSeeOf(ME) ? '' : button(`See ${herPossessive()} screen`, 'cp-see', { wide: true, icon: 'monitor', kind: need.kind === 'stuck' ? 'prom' : '' });
   return sheetFrame(need.title, `${center}<div class="gx-cp-btns">${need.kind === 'stuck' ? see + call : call + see}${handled}</div>`);
 }
 
@@ -1689,7 +1699,7 @@ function sendSheet() {
     change.logged = true;
     logActivity('share', `You sent ${change.item.title}`);
   }
-  const kinds = `<div class="gx-cp-faces" role="radiogroup" aria-label="What to send">${SEND_KINDS.map(([id, label]) => `<button class="gx-cp-pick gx-cp-chiplike" role="radio" aria-checked="${kind === id}" data-ax="gx-cp-send-kind:${id}">${esc(label)}</button>`).join('')}</div>`;
+  const kinds = `<div class="gx-cp-faces" role="radiogroup" aria-label="What to send">${SEND_KINDS.map(([id, label]) => `<button class="gx-cp-pick gx-cp-chiplike" role="radio" aria-checked="${kind === id}" data-ax="gx-cp-send-kind:${id}" data-story='spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"' data-quint="sendWords">${esc(label)}</button>`).join('')}</div>`;
   const items = sendable(kind);
   const icon = SEND_KINDS.find(([id]) => id === kind)[2];
   const choices = items.length
@@ -1846,17 +1856,34 @@ const elapsedText = (call) => {
 const helpPending = (share) => !!share && share.wantsControl && !share.control;
 const helpPendingLine = (share) => (share.phase === 'countdown' ? `Helping in ${share.left} s unless ${her()} says Not now` : `Asking ${her()} to let you help…`);
 
+function mirrorControls(share) {
+  if (!REMOTE_CONTROL_ON || !share || share.phase !== 'on' || hiddenScreen()) return '';
+  const modeButtons = [['tap', 'Tap'], ['longpress', 'Long-press'], ['drag', 'Scroll/Drag']]
+    .map(([id, text]) => `<button type="button" class="gx-cp-rc-btn" aria-pressed="${phone.rcMode === id}" data-ax="gx-cp-rc-mode:${id}" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="sendScreenMsg">${esc(text)}</button>`).join('');
+  const zoomBtn = `<button type="button" class="gx-cp-rc-btn" aria-pressed="${phone.rcZoom === 'zoom'}" data-ax="gx-cp-rc-zoom">${phone.rcZoom === 'zoom' ? 'Fit' : 'Zoom'}</button>`;
+  const killBtn = `<button type="button" class="gx-cp-rc-btn gx-cp-rc-kill" data-ax="gx-cp-rc-kill" data-story='spec/shared/calling.md, "Story: Stop sharing at once and keep talking"' data-quint="stopSeeing">Stop sharing</button>`;
+  if (!share.control) {
+    return `<div class="gx-cp-rc-bar" role="toolbar" aria-label="Screen view controls"><div class="gx-cp-rc-row">${zoomBtn}${killBtn}</div></div>`;
+  }
+  const scrollBtns = `<button type="button" class="gx-cp-rc-btn" data-ax="gx-cp-rc-scroll:up" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="sendScreenMsg">Scroll up</button><button type="button" class="gx-cp-rc-btn" data-ax="gx-cp-rc-scroll:down" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="sendScreenMsg">Scroll down</button>`;
+  const keyBtns = ['Back', 'Home', 'Enter', 'Backspace']
+    .map((key) => `<button type="button" class="gx-cp-rc-btn" data-ax="gx-cp-rc-key:${key}" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="sendScreenMsg">${esc(key)}</button>`).join('');
+  const typeRow = `<div class="gx-cp-rc-row"><input class="gx-cp-rc-input" data-cp-field="rcType" placeholder="Type text to tablet…" aria-label="Type text to tablet" autocomplete="off" value="${esc(phone.rcTypeDraft)}"><button type="button" class="gx-cp-rc-btn" data-ax="gx-cp-rc-type" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="sendScreenMsg">Type</button></div>`;
+  return `<div class="gx-cp-rc-bar" role="toolbar" aria-label="Remote control actions"><div class="gx-cp-rc-row">${modeButtons}${zoomBtn}</div><div class="gx-cp-rc-row">${scrollBtns}${keyBtns}</div>${typeRow}<div class="gx-cp-rc-row">${killBtn}</div></div>`;
+}
+
 function controlButton(share) {
+  if (!REMOTE_CONTROL_ON) return '';
   if (hiddenScreen()) return `<p class="gx-cp-said" role="status">${share.control ? 'You can help again when she leaves it.' : 'You’ll see her screen again when she leaves it.'}</p>`;
   if (helpPending(share)) return withdrawButton();
   if (share.level !== 'help') return '';
-  return `<button class="gx-cp-take${share.control ? ' gx-cp-giving' : ''}" data-ax="gx-cp-${share.control ? 'give-back' : 'take'}">${axi(share.control ? 'hand' : 'pointer', 20, 2.2)}${share.control ? 'Give back control' : 'Take control'}</button>`;
+  return `<button class="gx-cp-take${share.control ? ' gx-cp-giving' : ''}" data-ax="gx-cp-${share.control ? 'give-back' : 'take'}" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="${share.control ? 'giveBackControl' : 'takeControl'}">${axi(share.control ? 'hand' : 'pointer', 20, 2.2)}${share.control ? 'Give back control' : 'Take control'}</button>`;
 }
 
 const withdrawButton = () => `<button class="gx-cp-take gx-cp-giving" data-ax="gx-cp-withdraw">Cancel</button>`;
 
 function bigMirror(share, line) {
-  return `<div class="gx-cp-big" role="dialog" aria-modal="true" aria-label="${esc(`${herPossessive()} screen`)}"><div class="gx-cp-big-turn" style="width:820px;height:366px">${mirrorBox(share, true)}<div class="gx-cp-big-bar">${statusLine(line)}${controlButton(share)}<button class="gx-cp-take gx-cp-giving" data-ax="gx-cp-smaller">${axi('minimize', 20, 2.2)}Smaller</button></div></div></div>`;
+  return `<div class="gx-cp-big" role="dialog" aria-modal="true" aria-label="${esc(`${herPossessive()} screen`)}"><div class="gx-cp-big-turn" style="width:820px;height:366px">${mirrorBox(share, true)}<div class="gx-cp-big-bar">${statusLine(line)}${controlButton(share)}${mirrorControls(share)}<button class="gx-cp-take gx-cp-giving" data-ax="gx-cp-smaller">${axi('minimize', 20, 2.2)}Smaller</button></div></div></div>`;
 }
 
 function callScreen(call) {
@@ -1879,14 +1906,14 @@ function callScreen(call) {
     const refused = phone.shareNote && phone.shareNote.refused && note;
     const line = hiddenScreen() ? '' : helpPending(share) ? helpPendingLine(share) : share.control ? refused || 'You have control' : phone.tookOver && Date.now() - phone.tookOver < TOOK_OVER_MS ? `${her()} took over` : note || herPlace();
     if (phone.mirrorBig) big = bigMirror(share, line);
-    else stage = `${mirrorBox(share, false)}${statusLine(line)}${!share.control && !phone.pointedOnce && !hiddenScreen() ? '<p class="gx-cp-said">Tap her screen to point</p>' : ''}${controlButton(share)}`;
+    else stage = `${mirrorBox(share, false)}${statusLine(line)}${!share.control && !phone.pointedOnce && !hiddenScreen() ? '<p class="gx-cp-said">Tap her screen to point</p>' : ''}${controlButton(share)}${mirrorControls(share)}`;
   } else {
     const asking = !!share && share.phase !== 'on';
     const joinAsk = call.joinAsk && call.joinAsk !== ME ? `${call.joinAsk} wants to join · ${her()} is choosing` : '';
     const status = reconnecting ? 'Reconnecting…' : share && helpPending(share) ? helpPendingLine(share) : asking ? (share.phase === 'countdown' ? `Starts in ${share.left} s unless ${her()} says Not now` : `Waiting for ${her()} to share her screen`) : joinAsk || note || (sharing ? `${her()} is sharing her screen` : '');
     const tiles = others.filter((name) => name !== HER_FIRST_NAME).map((name) => `<span class="gx-cp-other">${face(name, 56)}<b>${esc((call.joining || []).includes(name) ? `${name} · Calling…` : name)}</b></span>`).join('');
     const withdraw = asking || helpPending(share) ? withdrawButton() : '';
-    const see = !share && levelOf(ME) !== 'call' ? button(`See ${herPossessive()} screen`, 'cp-see', { icon: 'monitor' }) : '';
+    const see = REMOTE_CONTROL_ON && !share && levelOf(ME) !== 'call' ? button(`See ${herPossessive()} screen`, 'cp-see', { icon: 'monitor' }) : '';
     const below = status || withdraw || see ? `<div class="gx-cp-video-foot">${status ? `<p role="status" class="gx-cp-c">${esc(keepTogether(status))}</p>` : ''}${withdraw}${see}</div>` : '';
     stage = `<span class="gx-cp-video${reconnecting ? ' gx-cp-frozen' : ''}" role="img" aria-label="${esc(reconnecting ? `${her()} on video, reconnecting` : `${her()} on video`)}">${herPhoto(400)}</span>${tiles ? `<div class="gx-cp-others" aria-label="${esc(`Also on the call: ${others.filter((name) => name !== HER_FIRST_NAME).join(' and ')}`)}">${tiles}</div>` : ''}${below}<span class="gx-cp-self" aria-label="You">${phone.cameraOff ? '' : LAYER.avatar(ME, 128).replace(/^<span class="a-av"/, '<span class="a-av gx-cp-fill"')}</span>`;
   }
@@ -1938,7 +1965,7 @@ function tabBar() {
     ['calendar', 'Calendar', 'cal'],
     ['people', 'People', 'users'],
   ];
-  return `<nav class="gx-cp-tabs" aria-label="Companion">${tabs.map(([id, label, icon]) => `<button class="gx-cp-tab" data-ax="gx-cp-tab:${id}"${phone.tab === id ? ' aria-current="page"' : ''}>${axi(icon, 26, 2.2)}${label}</button>`).join('')}</nav>`;
+  return `<nav class="gx-cp-tabs" aria-label="Companion" data-story='spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"' data-quint="tabRoute">${tabs.map(([id, label, icon]) => `<button class="gx-cp-tab" data-ax="gx-cp-tab:${id}" data-story='spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"' data-quint="tabRoute"${phone.tab === id ? ' aria-current="page"' : ''}>${axi(icon, 26, 2.2)}${label}</button>`).join('')}</nav>`;
 }
 
 function phoneHtml() {
@@ -2071,11 +2098,12 @@ LAYER.act('cp-role', (role) => {
   phone.role = role;
 });
 LAYER.act('cp-perm-see', (name) => {
+  if (!REMOTE_CONTROL_ON) return;
   const api = callingApi();
   if (api && api.setCanSeeScreen) api.setCanSeeScreen(name, !api.canSeeScreen(name));
 });
 LAYER.act('cp-perm-control', (name) => {
-  if (!CALLING_ON) return;
+  if (!REMOTE_CONTROL_ON) return;
   const api = callingApi();
   if (api && api.setCanControlScreen) api.setCanControlScreen(name, !api.canControlScreen(name));
 });
@@ -2159,6 +2187,7 @@ LAYER.act('cp-reminder-off', (planId) => {
 });
 LAYER.act('cp-call', () => startCall(false));
 LAYER.act('cp-see', () => {
+  if (!REMOTE_CONTROL_ON) return;
   if (phone.plan !== 'Managed' || levelOf(ME) !== 'help') {
     startCall(true);
     return;
@@ -2294,7 +2323,7 @@ LAYER.act('cp-call-view', (view) => {
 });
 LAYER.act('cp-take', () => {
   const share = myShare();
-  if (!share || share.level !== 'help' || hiddenScreen()) return;
+  if (!REMOTE_CONTROL_ON || !share || share.level !== 'help' || hiddenScreen()) return;
   phone.face = { id: 'control' };
   setTimeout(() => {
     if (!phone.face || phone.face.id !== 'control') return;
@@ -2305,9 +2334,43 @@ LAYER.act('cp-take', () => {
   }, FACE_ID_MS);
 });
 LAYER.act('cp-give-back', () => giveBackOnLeaving());
+LAYER.act('cp-rc-mode', (mode) => {
+  if (!REMOTE_CONTROL_ON) return;
+  if (['tap', 'longpress', 'drag'].includes(mode)) phone.rcMode = mode;
+});
+LAYER.act('cp-rc-zoom', () => {
+  if (!REMOTE_CONTROL_ON) return;
+  phone.rcZoom = phone.rcZoom === 'zoom' ? 'fit' : 'zoom';
+});
+LAYER.act('cp-rc-scroll', (direction) => {
+  const share = myShare();
+  const api = callingApi();
+  if (!REMOTE_CONTROL_ON || !share || !share.control || !api || hiddenScreen()) return;
+  api.helper.scroll(direction);
+});
+LAYER.act('cp-rc-key', (key) => {
+  const share = myShare();
+  const api = callingApi();
+  if (!REMOTE_CONTROL_ON || !share || !share.control || !api || hiddenScreen()) return;
+  api.helper.pressKey(key);
+});
+LAYER.act('cp-rc-type', () => {
+  const share = myShare();
+  const api = callingApi();
+  if (!REMOTE_CONTROL_ON || !share || !share.control || !api || hiddenScreen() || !phone.rcTypeDraft.trim()) return;
+  const typed = api.helper.typeText(phone.rcTypeDraft);
+  if (typed) phone.rcTypeDraft = '';
+  else phone.shareNote = { text: `Only ${her()} can type in private fields`, until: Date.now() + 6000, refused: true };
+});
+LAYER.act('cp-rc-kill', () => {
+  const api = callingApi();
+  if (api && api.helper && api.helper.stopsSeeing) api.helper.stopsSeeing();
+  phone.mirrorBig = false;
+  phone.callView = 'faces';
+});
 LAYER.act('cp-touch', (unused, element, event) => {
   const share = myShare();
-  if (!share || hiddenScreen()) return false;
+  if (!REMOTE_CONTROL_ON || !share || hiddenScreen()) return false;
   const box = element.getBoundingClientRect();
   const turned = !!element.closest('.gx-cp-big');
   const across = turned ? (event.clientY - box.top) / box.height : (event.clientX - box.left) / box.width;
@@ -2318,8 +2381,11 @@ LAYER.act('cp-touch', (unused, element, event) => {
   phone.tookOver = false;
   const api = callingApi();
   if (api) {
-    if (share.control) api.helper.taps(tap);
-    else api.helper.points(tap);
+    if (share.control) {
+      if (phone.rcMode === 'longpress') api.helper.longPress(tap);
+      else if (phone.rcMode === 'drag') api.helper.scroll(tap.y < 50 ? 'up' : 'down');
+      else api.helper.taps(tap);
+    } else api.helper.points(tap);
     const pointer = api.state().pointer;
     if (share.control && pointer && pointer.refused && pointer.element) {
       const words = (pointer.element.closest('button, [role="button"], .a-row') || pointer.element).textContent.trim().replace(/\s+/g, ' ');
@@ -3045,7 +3111,8 @@ function refreshMirror() {
   copy.style.overflow = 'hidden';
   root.adoptedStyleSheets = [mirrorStyles()];
   const box = holder.parentElement;
-  const scale = Math.min(box.clientWidth / screen.offsetWidth, box.clientHeight / screen.offsetHeight);
+  const baseScale = Math.min(box.clientWidth / screen.offsetWidth, box.clientHeight / screen.offsetHeight);
+  const scale = phone.rcZoom === 'zoom' ? baseScale * 1.45 : baseScale;
   holder.style.transform = `scale(${scale})`;
   holder.style.width = `${screen.offsetWidth}px`;
   holder.style.height = `${screen.offsetHeight}px`;
@@ -3117,6 +3184,9 @@ document.addEventListener('input', (event) => {
   if (name === 'homeAddress') {
     LAYER.home.line = field.value;
     LAYER.home.street = field.value.split(',')[0].trim();
+  }
+  if (name === 'rcType') {
+    phone.rcTypeDraft = field.value;
   }
 });
 

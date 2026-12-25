@@ -49,7 +49,9 @@ import {
   type RideCancelReceipt,
   type RideDispatchReceipt,
   RideDispatchProvider,
+  type RideLocation,
 } from "./providers.vibe"
+import type { RideRiderContact } from "./providers/rides.vibe"
 
 export { RidePlanningRejected, awaitsAnswer, boardingBufferFor, canBookRide, canCancelRide, decodeRidesState, homeLegNeeded, rideForEvent, rideGlance, ridePlanningInitial, ridesAfterLook, tapMayBook }
 export type {
@@ -126,6 +128,9 @@ function rideOf(rides: Rides, id: string): Ride | undefined {
 export type RideDispatchOptions = {
   readonly idempotencyKey?: string
   readonly correlationId?: string
+  readonly pickup?: RideLocation
+  readonly dropoff?: RideLocation
+  readonly rider?: RideRiderContact
 }
 
 export service RidePlanningService {
@@ -164,17 +169,25 @@ export const ridePlanningLive = (start: Rides = ridePlanningInitial) => Layer.ef
     effect function dispatchLeg(
       ride: Ride,
       pickupTimeMin: number,
-      idempotencyKey?: string,
-      correlationId?: string,
+      opts?: {
+        readonly idempotencyKey?: string
+        readonly correlationId?: string
+        readonly pickup?: RideLocation
+        readonly dropoff?: RideLocation
+        readonly rider?: RideRiderContact
+      },
     ) {
       return try dispatchProvider.dispatchTrip({
         provider: ride.quote.provider,
         pickupTimeMin: Math.max(pickupTimeMin, 1),
         mobilityClass: ride.mobility,
         driverNote: ride.driverNote,
+        ...(opts?.pickup === undefined ? {} : { pickup: opts.pickup }),
+        ...(opts?.dropoff === undefined ? {} : { dropoff: opts.dropoff }),
+        ...(opts?.rider === undefined ? {} : { rider: opts.rider }),
         ...(ride.quote.quoteRef !== "" ? { quoteRef: ride.quote.quoteRef } : {}),
-        ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
-        ...(correlationId === undefined ? {} : { correlationId }),
+        ...(opts?.idempotencyKey === undefined ? {} : { idempotencyKey: opts.idempotencyKey }),
+        ...(opts?.correlationId === undefined ? {} : { correlationId: opts.correlationId }),
       })
     }
 
@@ -250,14 +263,21 @@ export const ridePlanningLive = (start: Rides = ridePlanningInitial) => Layer.ef
               })
             }
             uninterruptible {
-              const receipt = dispatchLeg(ride, ride.pickupMin, opts?.idempotencyKey, opts?.correlationId) catch effect (err) => {
+              const receipt = dispatchLeg(ride, ride.pickupMin, opts) catch effect (err) => {
                 if (err.uncertain === true) try rides.send<RideEvent>({ type: "bookRide", id, homeId }, by)
                 throw err
               }
               const homeKey = opts?.idempotencyKey === undefined ? undefined : `${opts.idempotencyKey}-home`
+              const homeOpts = {
+                ...(homeKey === undefined ? {} : { idempotencyKey: homeKey }),
+                ...(opts?.correlationId === undefined ? {} : { correlationId: opts.correlationId }),
+                ...(opts?.dropoff === undefined ? {} : { pickup: opts.dropoff }),
+                ...(opts?.pickup === undefined ? {} : { dropoff: opts.pickup }),
+                ...(opts?.rider === undefined ? {} : { rider: opts.rider }),
+              }
               const homeReceipt = homeId === ""
                 ? undefined
-                : dispatchLeg(ride, ride.returnAtMin, homeKey, opts?.correlationId) catch effect (err) => {
+                : dispatchLeg(ride, ride.returnAtMin, homeOpts) catch effect (err) => {
                     try Effect.ignore(dispatchProvider.cancelTrip(receipt.tripRef, ride.quote.provider, undefined, opts?.correlationId))
                     throw err
                   }

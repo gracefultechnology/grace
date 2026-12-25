@@ -6,6 +6,7 @@ import android.hardware.biometrics.BiometricPrompt;
 import android.os.Build;
 import android.os.CancellationSignal;
 import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyInfo;
 import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
@@ -17,13 +18,14 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
-import java.security.spec.KeySpec;
+import java.util.Arrays;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.GCMParameterSpec;
-import javax.crypto.spec.PBEKeySpec;
 
 @CapacitorPlugin(name = "GraceVault")
 public class GraceVaultPlugin extends Plugin {
@@ -31,6 +33,11 @@ public class GraceVaultPlugin extends Plugin {
     private static final String KEY_ALIAS = "grace_companion_vault_master_v1";
     private static final String BIOMETRIC_CONFIRM_KEY_ALIAS = "grace_companion_biometric_confirm_v1";
     private static final String PREFS_NAME = "grace_companion_sealed_vault";
+    private static final ExecutorService KDF_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "grace-argon2id");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     private SecretKey ensureMasterKey() throws Exception {
         KeyStore keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER);
@@ -56,10 +63,26 @@ public class GraceVaultPlugin extends Plugin {
         JSObject result = new JSObject();
         result.put("provider", "PlayIntegrity");
         try {
-            ensureMasterKey();
-            result.put("status", "AttestationVerified");
+            SecretKey key = ensureMasterKey();
+            SecretKeyFactory factory = SecretKeyFactory.getInstance(key.getAlgorithm(), KEYSTORE_PROVIDER);
+            KeyInfo info = (KeyInfo) factory.getKeySpec(key, KeyInfo.class);
+            boolean hardwareBacked;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                int securityLevel = info.getSecurityLevel();
+                hardwareBacked = securityLevel == KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT
+                        || securityLevel == KeyProperties.SECURITY_LEVEL_STRONGBOX;
+            } else {
+                hardwareBacked = info.isInsideSecureHardware();
+            }
+            result.put("hardwareBacked", hardwareBacked);
+            result.put("status", hardwareBacked ? "AttestationVerified" : "AttestationFailed");
+            if (!hardwareBacked) {
+                result.put("reason", "keystore_not_hardware_backed");
+            }
         } catch (Exception ex) {
+            result.put("hardwareBacked", false);
             result.put("status", "AttestationFailed");
+            result.put("reason", ex.getMessage() != null ? ex.getMessage() : "keystore_unavailable");
         }
         call.resolve(result);
     }
@@ -264,33 +287,102 @@ public class GraceVaultPlugin extends Plugin {
 
     @PluginMethod
     public void deriveArgon2Key(PluginCall call) {
-        String passphraseHex = call.getString("passphraseHex", "");
-        String nonceHex = call.getString("nonceHex", "");
-        int passes = call.getInt("passes", 3);
-        if (passphraseHex == null || passphraseHex.isEmpty() || nonceHex == null || nonceHex.isEmpty()) {
-            call.reject("passphraseHex and nonceHex are required");
+        byte[] passwordBytes = resolvePasswordBytes(call);
+        byte[] saltBytes = resolveSaltBytes(call);
+        if (passwordBytes == null || passwordBytes.length == 0 || saltBytes == null || saltBytes.length < 8) {
+            call.reject("Valid passphrase/passphraseHex and salt/nonceHex (>= 8 bytes) are required");
             return;
         }
-        try {
-            byte[] salt = fromHex(nonceHex);
-            int iterations = Math.max(100_000, passes * 50_000);
-            KeySpec spec = new PBEKeySpec(passphraseHex.toCharArray(), salt, iterations, 256);
-            SecretKeyFactory factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
-            byte[] derived = factory.generateSecret(spec).getEncoded();
-            JSObject result = new JSObject();
-            result.put("keyHex", toHex(derived));
-            call.resolve(result);
-        } catch (Exception ex) {
-            call.reject("Failed to derive key", ex);
-        }
+
+        int memoryKiB = resolveIntOption(call, "memoryKiB", "memory", 65_536);
+        int iterations = resolveIntOption(call, "iterations", "passes", 3);
+        int parallelism = resolveIntOption(call, "parallelism", "parallelism", 1);
+        int hashLength = resolveIntOption(call, "hashLength", "tagLength", 32);
+
+        KDF_EXECUTOR.execute(() -> {
+            byte[] derived = null;
+            try {
+                derived = GraceArgon2id.derive(
+                        passwordBytes,
+                        saltBytes,
+                        memoryKiB,
+                        iterations,
+                        parallelism,
+                        hashLength
+                );
+                JSObject result = new JSObject();
+                result.put("keyHex", toHex(derived));
+                result.put("algorithm", "argon2id");
+                result.put("memoryKiB", memoryKiB);
+                result.put("iterations", iterations);
+                result.put("parallelism", parallelism);
+                result.put("hashLength", hashLength);
+                call.resolve(result);
+            } catch (Exception ex) {
+                call.reject("Argon2id key derivation failed: " + ex.getMessage(), ex);
+            } finally {
+                Arrays.fill(passwordBytes, (byte) 0);
+                if (derived != null) {
+                    Arrays.fill(derived, (byte) 0);
+                }
+            }
+        });
     }
 
-    private static byte[] fromHex(String hex) {
+    private static int resolveIntOption(PluginCall call, String primaryKey, String fallbackKey, int defaultValue) {
+        Integer primary = call.getInt(primaryKey);
+        if (primary != null) {
+            return primary;
+        }
+        Integer fallback = call.getInt(fallbackKey);
+        return fallback != null ? fallback : defaultValue;
+    }
+
+    private static byte[] resolvePasswordBytes(PluginCall call) {
+        String passphraseHex = call.getString("passphraseHex");
+        if (passphraseHex != null && !passphraseHex.isEmpty()) {
+            return tryFromHex(passphraseHex);
+        }
+        String passphrase = call.getString("passphrase");
+        if (passphrase != null && !passphrase.isEmpty()) {
+            return passphrase.getBytes(StandardCharsets.UTF_8);
+        }
+        return null;
+    }
+
+    private static byte[] resolveSaltBytes(PluginCall call) {
+        String nonceHex = call.getString("nonceHex");
+        if (nonceHex != null && !nonceHex.isEmpty()) {
+            return tryFromHex(nonceHex);
+        }
+        String saltHex = call.getString("saltHex");
+        if (saltHex != null && !saltHex.isEmpty()) {
+            return tryFromHex(saltHex);
+        }
+        String salt = call.getString("salt");
+        if (salt != null && !salt.isEmpty()) {
+            byte[] decoded = tryFromHex(salt);
+            if (decoded != null && decoded.length >= 8) {
+                return decoded;
+            }
+            return salt.getBytes(StandardCharsets.UTF_8);
+        }
+        return null;
+    }
+
+    private static byte[] tryFromHex(String hex) {
         int len = hex.length();
+        if (len == 0 || (len & 1) != 0) {
+            return null;
+        }
         byte[] out = new byte[len / 2];
         for (int i = 0; i < len; i += 2) {
-            out[i / 2] = (byte) ((Character.digit(hex.charAt(i), 16) << 4)
-                    + Character.digit(hex.charAt(i + 1), 16));
+            int hi = Character.digit(hex.charAt(i), 16);
+            int lo = Character.digit(hex.charAt(i + 1), 16);
+            if (hi < 0 || lo < 0) {
+                return null;
+            }
+            out[i / 2] = (byte) ((hi << 4) | lo);
         }
         return out;
     }

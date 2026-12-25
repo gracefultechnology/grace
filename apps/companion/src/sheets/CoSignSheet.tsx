@@ -149,7 +149,11 @@ function RideCoSignView({
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) ctx.onClose(); }}>
-      <DialogContent closeLabel="Close request sheet">
+      <DialogContent
+        closeLabel="Close request sheet"
+        data-story='spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"'
+        data-quint="approveSends"
+      >
         <DialogTitle>Ride for {ctx.nameForHer}</DialogTitle>
         {ctx.error ? <Alert variant="caution">{ctx.error}</Alert> : null}
         <SignalBadge tone={ctx.failedAction ? "destructive" : statusBadgeTone(status, ride.caregiverDeclined)} size="sm">
@@ -208,7 +212,11 @@ function OrderCoSignView({
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) ctx.onClose(); }}>
-      <DialogContent closeLabel="Close request sheet">
+      <DialogContent
+        closeLabel="Close request sheet"
+        data-story='spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"'
+        data-quint="approveSends"
+      >
         <DialogTitle>Delivery for {ctx.nameForHer}</DialogTitle>
         {ctx.error ? <Alert variant="caution">{ctx.error}</Alert> : null}
         <SignalBadge tone={ctx.failedAction ? "destructive" : statusBadgeTone(status, order.caregiverDeclined)} size="sm">
@@ -287,7 +295,11 @@ function HireCoSignView({
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) ctx.onClose(); }}>
-      <DialogContent closeLabel="Close request sheet">
+      <DialogContent
+        closeLabel="Close request sheet"
+        data-story='spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"'
+        data-quint="approveSends"
+      >
         <DialogTitle>Home service for {ctx.nameForHer}</DialogTitle>
         {ctx.error ? <Alert variant="caution">{ctx.error}</Alert> : null}
         <SignalBadge tone={ctx.failedAction ? "destructive" : statusBadgeTone(status, job.caregiverDeclined)} size="sm">
@@ -364,7 +376,11 @@ function BillCoSignView({
 
     return (
       <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-        <DialogContent closeLabel="Close request sheet">
+        <DialogContent
+        closeLabel="Close request sheet"
+        data-story='spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"'
+        data-quint="approveSends"
+      >
           <DialogTitle>Bill for {nameForHer}</DialogTitle>
           {error ? <Alert variant="caution">{error}</Alert> : null}
           <SignalBadge
@@ -418,7 +434,11 @@ function BillCoSignView({
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent closeLabel="Close request sheet">
+      <DialogContent
+        closeLabel="Close request sheet"
+        data-story='spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"'
+        data-quint="approveSends"
+      >
         <DialogTitle>Bill for {nameForHer}</DialogTitle>
         {error ? <Alert variant="caution">{error}</Alert> : null}
         <SignalBadge tone={failedAction ? "destructive" : statusBadgeTone(billStatus, false)} size="sm">
@@ -500,6 +520,8 @@ export function CoSignSheet({
     <Button
       variant="outline"
       size="md"
+      data-story='spec/companion/index.md, "Story: Be in a call with Margaret from my phone"'
+      data-quint="callButtonWords"
       className="min-h-12 rounded-full text-control font-bold"
       onClick={() => {
         void run((shell) => shell.startVideoCall(false, "co-sign")).then((exit) => {

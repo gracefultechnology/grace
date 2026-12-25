@@ -58,6 +58,7 @@ export type PendingInvite = { readonly memberId: string; readonly name: string; 
 
 export type CarePlatformSnapshot = {
   readonly remote: Call
+  readonly remoteControlEnabled: boolean
   readonly livekit: LiveKitConnection | null
   readonly liveCall: LiveCallView
   readonly remotePointer: RemotePointer | null

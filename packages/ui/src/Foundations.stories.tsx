@@ -114,10 +114,10 @@ const Run = ({ name, value, style }: { name: string; value: string; style: CSSPr
 export const Motion = () => (
   <div className="flex flex-col gap-4 bg-background p-8 font-sans text-foreground">
     {keys(tokens.motion.duration).map(([name, value]) => (
-      <Run key={name} name={`duration-${name}`} value={value} style={{ transitionDuration: `var(--transition-duration-${name}, ${value})`, transitionTimingFunction: "var(--ease-standard)" }} />
+      <Run key={name} name={`duration-${name}`} value={value} style={{ transitionDuration: `var(--duration-${name}, ${value})`, transitionTimingFunction: "var(--ease-standard)" }} />
     ))}
     {keys(tokens.motion.ease).map(([name, value]) => (
-      <Run key={name} name={`ease-${name}`} value={value} style={{ transitionDuration: "var(--transition-duration-window)", transitionTimingFunction: `var(--ease-${name}, ${value})` }} />
+      <Run key={name} name={`ease-${name}`} value={value} style={{ transitionDuration: "var(--duration-window)", transitionTimingFunction: `var(--ease-${name}, ${value})` }} />
     ))}
   </div>
 );

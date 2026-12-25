@@ -440,6 +440,8 @@ function SpendingLimitsCard({
             size="md"
             loading={busy}
             disabled={busy || !limitsValid}
+            data-story={'spec/companion/servicesHub.md, "Story: See Margaret\'s services and my spending limits on My page"'}
+            data-quint="spendingLimits"
             className="min-h-12 self-start rounded-full text-control font-bold"
             onClick={() => {
               if (!limitsValid) return;
@@ -517,6 +519,7 @@ export function ServicesSettingsSection({ seniorLabel }: { readonly seniorLabel:
 
       <section
         aria-label={`${nameForHer}'s services`}
+        data-story={'spec/companion/servicesHub.md, "Story: See Margaret\'s services and my spending limits on My page"'}
         className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float"
       >
         <h2 className="m-0 text-body font-bold text-foreground">{nameForHer}&rsquo;s services</h2>
