@@ -414,6 +414,7 @@ effect function readPageAloud(native: boolean, workspace: Workspaces.Shape, word
     if (!ready) {
       if (Option.isNone(Schema.decodeUnknownOption(Ready)(payload))) throw busy()
       ready = true
+      try timeout(tryPromise(() => speaker.paused(false)), "2 seconds")
       return try speakPart()
     }
     const completed = Schema.decodeUnknownOption(Complete)(payload)

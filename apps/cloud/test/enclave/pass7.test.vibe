@@ -1060,12 +1060,25 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try TestClock.setTime(Date.parse("2024-12-23T03:00:00Z"))
       try checkUntilNothingDue(trackedDb, env)
       try expectDeep(try alertsSince(heldTonight), bothCaregivers, "an OK asked for in quiet hours goes out when the chosen hours end by themselves")
+      try expectDeep((try shop({ action: "declineGroceryCart", id: "ok-tonight" }, primary)).status, 200)
+      try expectDeep((try shop({ action: "cancelGroceryOrder", id: "ok-tonight" })).status, 200)
+      // spec/app/calendar.md, "The household keeps only a reminder the tablet can read, and never writes over a list it cannot read"
+      const store = try Store
+      const keepList = (list: unknown) => store.transaction(effect (tx) => try tx.query(
+        "UPDATE grace_reminders_state SET state_json = $1::jsonb WHERE household_id = 'hh_pass7'", [JSON.stringify(list)]))
+      try TestClock.setTime(Date.parse("2024-12-23T18:00:00Z"))
+      const heldUnread = relay.requests.length
+      try expectDeep(try askForOk("ok-unread"), [])
+      try keepList({ reminders: [{ id: "unread", title: "Call Dan" }] })
+      try TestClock.setTime(Date.parse("2024-12-24T03:00:00Z"))
+      try checkUntilNothingDue(trackedDb, env)
+      try expectDeep(try alertsSince(heldUnread), bothCaregivers, "a reminder list that cannot be read never holds back an OK her family can give")
+      try keepList({ reminders: [] })
       for (const memberId of ["family", "helper"]) {
         try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/companion/pairing", account: `acc_p7_${memberId}`, body: { action: "removeThisPhone", data: { householdId: "hh_pass7", memberId, deviceId: "phone" } } })).status, 200)
       }
 
       // spec/companion/index.md, "Remove this phone forgets the circle, and the household can end the session"
-      const store = try Store
       const devices = () => store.transaction(effect (tx) => try tx.query(
         "SELECT member_id, device_id, platform FROM grace_push_tokens WHERE household_id = 'hh_pass7' ORDER BY member_id, device_id, platform",
       ))
