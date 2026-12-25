@@ -2,10 +2,12 @@ package technology.graceful.grace;
 
 import ai.eliza.plugins.securestore.nativeonly.JsonCredentialSlots;
 import ai.eliza.plugins.securestore.nativeonly.PasswordBackupApproval;
+import android.app.Instrumentation;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.accessibility.AccessibilityNodeInfo;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.getcapacitor.JSObject;
@@ -20,6 +22,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import org.json.JSONArray;
@@ -76,10 +79,12 @@ public final class GracePasswordCustodyInstrumentedTest {
  }
 
  @Test public void replacingTheDeviceCredentialKeepsItsPreviouslyBoundVaultLocked() throws Exception {
-  Context context = new ContextWrapper(target) {
+  var application = new AtomicReference<Context>();
+  Context context = Instrumentation.newApplication(GraceApplication.class, new ContextWrapper(target) {
    @Override public File getNoBackupFilesDir() { return files.getRoot(); }
-   @Override public Context getApplicationContext() { return this; }
-  };
+   @Override public Context getApplicationContext() { return application.get(); }
+  });
+  application.set(context);
   var sessions = new JsonCredentialSlots(new File(files.getRoot(), "eliza-cloud-device-account"),
     "eliza-cloud-device-account.v1", slot -> slot != null ? 1024 : 0);
   var owners = new JsonCredentialSlots(new File(files.getRoot(), "standalone-password-account"),
@@ -223,11 +228,19 @@ public final class GracePasswordCustodyInstrumentedTest {
    assertEquals(2, asked.size());
    assertEquals(key, java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(asked.get(1)));
   } finally {
-   instrumentation.runOnMainSync(() -> {
-    recovery.get().accountChanged();
-    activity.finish();
-   });
+   instrumentation.runOnMainSync(() -> recovery.get().accountChanged());
+   GraceDeviceOwner.holdForSupport(target);
+   awaitFalse(() -> GraceDeviceOwner.pinned(target));
+   target.startActivity(new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+   instrumentation.runOnMainSync(activity::finish);
+   awaitFalse(() -> GraceRemindersPlugin.isForeground(target));
   }
+ }
+
+ private static void awaitFalse(BooleanSupplier state) throws Exception {
+  long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+  while (state.getAsBoolean() && System.nanoTime() < until) Thread.sleep(100);
+  assertFalse(state.getAsBoolean());
  }
 
  private static Bundle text(String value) {
