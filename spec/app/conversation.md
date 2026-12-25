@@ -730,12 +730,16 @@ its last eight seconds; it is then sent once, in the order she said it, and it
 is erased if the session fails or the exchange ends first. A session that ends
 before the service is listening is a busy service, not a normal end, so she is
 told to try again. When the connection cannot keep up, her words wait on the
-tablet in the same order up to the same limit; past it the service is busy and
-she is told. Words still waiting on the tablet when Grace's reply begins are
+tablet in the same order up to the same limit; past it the service is busy, the
+microphone goes off and she is told, or told once Grace has answered if Grace is
+thinking. Words still waiting on the tablet when Grace's reply begins are
 erased, so nothing she said before it can count as its answer. An
 exchange has at most one session. If its session is lost while Grace thinks about
 a request the person spoke, a new one opens at once and hears what the microphone
-recorded meanwhile, so the rest of a number still joins. If Grace is thinking about
+recorded meanwhile, so the rest of a number still joins. That happens once until
+she adds to the request or Grace answers: if the new one is lost too, the
+microphone goes off, so Mic on never shows while the rest of her request is not
+being recorded. If Grace is thinking about
 anything else, a new one opens when she next listens or speaks. A session
 that has ended is closed and revoked in the background, so a quick second Talk
 does not wait for it. Her audio is sent only while that exchange is open: while
@@ -853,7 +857,8 @@ again, and if the plan is the reason, its own message below the chat
 [names it](./setup.md).
 Only no internet speaks of the connection; a busy
 service never blames hers. Once the service is listening, a session that
-expires or is cancelled is a normal end, not a failure, and tells her nothing.
+expires or is cancelled is a normal end, not a failure, and tells her nothing,
+also while Grace is thinking.
 A website using the microphone, such as a video visit, ends Grace's listening,
 so the two never share it and words meant for the call never reach Grace.
 
@@ -953,7 +958,8 @@ all of them. That answer takes the place of her greeting. With nothing to
 answer, a reply she was saying stays whole, and she says it again from its
 start, unless Margaret has a draft or has said or chosen something since. Then
 the tablet's message is forgotten. The microphone is turned back on if the
-drop turned it off. An answer picked up this way only answers: the host gives
+drop turned it off, also when it went off as a busy service while Grace was
+thinking, just before the tablet knew of the drop. An answer picked up this way only answers: the host gives
 the turn no request of hers, so it acts on nothing.
 
 ```quint
@@ -1003,8 +1009,20 @@ Nothing reopens the microphone by itself. A failure while Grace is thinking is
 a response failure, not a speech failure. If the voice service fails then with
 words of hers on screen, nothing is written about it: the Mic switch shows off, her
 words are in the draft and Grace's answer still comes. With none, a new session
-opens; if that fails too, Grace tries again when she answers, and a failure then is
-told like any other. A website using the microphone is
+opens. If that fails too, or the connection falls more than eight seconds behind
+her, what she was saying is lost: the Mic switch shows off, Grace's answer still
+comes, and when it is over the transcript gives the failure's own sentence, which
+is a busy service unless she is signed out or has used her allowance. The
+sentence waits until Grace has done what her answer says, and it changes nothing
+else: a plan Grace offers can still be started, and her question and its choices
+stay. If the new session was listening and came to a normal end, the Mic switch
+shows off and nothing is written. She is not
+told if it ended because she left the screen, or if she has talked, asked
+something else or closed Grace since. When the internet turns out to be lost
+before she is told, the busy service was the internet: the no-internet message
+takes the place of that sentence, and the microphone comes back on with the
+connection. That she is signed out or has used her allowance still waits until
+the connection is back and Grace has answered. A website using the microphone is
 reported only while Grace's microphone is on; with it off there is nothing to
 stop.
 
@@ -1017,6 +1035,37 @@ pure def speechFailure(c: Conversation, token: int, failure: SpeechFailure, by: 
 pure def stepSpeechFailureStopsVoice(before: Conversation, via: str, after: Conversation): bool =
   via == "speechFailure" implies
     not(after.voice) and after.turn == Ready and after.generation > before.generation and after.question == before.question
+pure def turnsMicOff(c: Conversation, replacedBefore: bool, fellBehind: bool, wordsShown: bool): bool =
+  c.voice and c.turn == Thinking and (wordsShown or (thinksAboutWhatSheSaid(c) and (replacedBefore or fellBehind)))
+pure def replacesSession(c: Conversation, replacedBefore: bool, fellBehind: bool, wordsShown: bool): bool =
+  thinksAboutWhatSheSaid(c) and not(turnsMicOff(c, replacedBefore, fellBehind, wordsShown))
+pure def losesHerWords(c: Conversation, replacedBefore: bool, fellBehind: bool, wordsShown: bool, endedNormally: bool): bool =
+  turnsMicOff(c, replacedBefore, fellBehind, wordsShown) and (fellBehind or not(wordsShown or endedNormally))
+pure def lawALostSessionIsReplacedOnceOrTheMicGoesOff(c: Conversation, replacedBefore: bool, fellBehind: bool, wordsShown: bool): bool =
+  thinksAboutWhatSheSaid(c) implies
+    (replacesSession(c, replacedBefore, fellBehind, wordsShown) == not(replacedBefore or fellBehind or wordsShown) and
+    turnsMicOff(c, replacedBefore, fellBehind, wordsShown) == (replacedBefore or fellBehind or wordsShown))
+pure def lawWordsAConnectionCannotCarryAreNeverLostSilently(c: Conversation, replacedBefore: bool, wordsShown: bool, endedNormally: bool): bool =
+  thinksAboutWhatSheSaid(c) implies losesHerWords(c, replacedBefore, true, wordsShown, endedNormally)
+pure def lawANormalEndTellsHerNothing(c: Conversation, replacedBefore: bool, wordsShown: bool): bool =
+  not(losesHerWords(c, replacedBefore, false, wordsShown, true))
+pure def tellsOfLostWords(online: bool, c: Conversation, lostIn: int): bool =
+  online and c.turn == Ready and not(c.voice) and c.exchange == lostIn and c.outage == ""
+pure def canTellLostWords(c: Conversation, token: int, lostIn: int, failure: SpeechFailure, by: ConversationActor): bool =
+  by == ConversationRuntime and token == c.generation and tellsOfLostWords(true, c, lostIn) and
+  failure != WebsiteMicrophone and not(toldByTablet(speechFailureText(failure)))
+pure def tellLostWords(c: Conversation, token: int, lostIn: int, failure: SpeechFailure, by: ConversationActor): Conversation =
+  appended(GraceMessage, speechFailureText(failure), c)
+pure def stepTellingOfLostWordsChangesNothingElse(before: Conversation, via: str, after: Conversation): bool =
+  via == "tellLostWords" implies
+    after == { ...before, messages: after.messages, unread: after.unread, readingPosition: after.readingPosition }
+pure def lawLostWordsCanBeToldOnceGraceHasAnswered(online: bool, c: Conversation, lostIn: int, failure: SpeechFailure): bool =
+  (tellsOfLostWords(online, c, lostIn) and failure != WebsiteMicrophone and not(toldByTablet(speechFailureText(failure)))) implies
+    (online and canTellLostWords(c, c.generation, lostIn, failure, ConversationRuntime) and not(awaitsAnswer(c)))
+pure def dropExplainsLostWords(c: Conversation, lostIn: int, failure: SpeechFailure): bool =
+  c.exchange == lostIn and failure == ServiceBusy
+pure def lawADropNeverHidesThatSheIsSignedOutOrOutOfAllowance(c: Conversation, lostIn: int, failure: SpeechFailure): bool =
+  (failure == SignedOut or failure == NoAllowance) implies not(dropExplainsLostWords(c, lostIn, failure))
 pure def sometimesListeningEndedByFailure(c: Conversation): bool =
   not(c.voice) and c.turn == Ready and c.messages.some(m => m.text == speechFailureText(WebsiteMicrophone))
 ```
