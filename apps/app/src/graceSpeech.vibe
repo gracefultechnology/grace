@@ -356,9 +356,9 @@ effect function sendTtsPhrases(socket: WebSocket, token: number, text: string) {
 }
 
 // spec/app/files.md, "Reading aloud ends with the page, and says plainly when it cannot be done"
-effect function readPageAloud(native: boolean, workspace: Workspaces.Shape, words: string) {
+effect function readPageAloud(native: boolean, workspace: Workspaces.Shape, words: string, closing: Scope.Scope) {
   const parts = pageParts(words)
-  const { lease, socket } = try speechConnection(native)
+  const { lease, socket } = try backgroundConnection(native, closing)
   const speaker = try acquireRelease(Effect.try(gracePlayback), (player) => Effect.ignore(tryPromise(() => player.close())))
   const drained = try Queue.unbounded<PageFrame>()
   const finished = try Deferred.make<void>()
@@ -1438,6 +1438,6 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     },
     readAloud,
     stopReadAloud,
-    readPage: (words) => scoped(readPageAloud(native, workspace, words)),
+    readPage: (words) => scoped(readPageAloud(native, workspace, words, closing)),
   }
 })

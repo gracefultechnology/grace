@@ -13,6 +13,7 @@ import { AccountActions } from "../src/graceAccount.vibe";
 import type { FilesPort } from "../src/filesPlugin.ts";
 import { FileLibrary } from "../src/fileLibrary.vibe";
 import { SpeechActions } from "../src/graceSpeech.vibe";
+import type { LocalPiiPort } from "../src/localPii.vibe";
 import { PaperReading } from "../src/paperReading.vibe";
 import { fixtureRelay, relayQueueFrames, speechMarks, speechUplink, spokenTurn } from "./speechRelay.ts";
 
@@ -21,7 +22,7 @@ const network: { answer: typeof fetch } = { answer: fetch };
 const throughNetwork: typeof fetch = (input, init) => network.answer(input, init);
 const soon = <T>(read: () => T) => expect.poll(read, { timeout: 10_000, interval: 5 });
 
-async function talking(accountId?: string, files?: FilesPort) {
+async function talking(accountId?: string, files?: FilesPort, localPii?: LocalPiiPort) {
   const speechPath = "/api/v1/voice/speech";
   const sessionId = (session: number) => `a0fe147c-3ee9-4e45-8104-e31cd1a2b6d${session}`;
   const sessions: string[] = [];
@@ -92,7 +93,7 @@ async function talking(accountId?: string, files?: FilesPort) {
     }
     return Promise.resolve(new Response(null, { status: 404 }));
   };
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, files, cloud: { url: "https://cloud.example.test", key: "test" } }));
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, files, localPii, cloud: { url: "https://cloud.example.test", key: "test" } }));
   onTestFinished(async () => {
     relay.ready?.openUnsafe();
     relay.connected?.openUnsafe();
@@ -652,16 +653,24 @@ it("The test relay hears audio only after connected, in the chunks and the one m
 
 it('Read it to me says the words of the page on screen in the cloud voice, stops when she turns the page, and says why a page is not read (spec/app/files.md, "Story: Look at my photos and have my papers read to me")', async () => {
   const id = "11111111-1111-4111-8111-111111111111";
-  const pages: Record<number, string> = { 1: "Riverside Electric. Account number 4400 1234 5678 Amount due $68.40. Due December 28.", 2: "How to read your meter.", 3: "", 4: "Your diagnosis is type 2 diabetes." };
+  const hides = { gate: Promise.resolve(), asked: 0 };
+  const pages: Record<number, string> = { 1: "Riverside Electric. Account number 4400 1234 5678 Amount due $68.40. Due December 28. Write to 14 Elm Street or call 800-555-0142.", 2: "How to read your meter.", 3: "", 4: "Your diagnosis is type 2 diabetes.", 5: "HIV test result: positive", 6: "" };
   const unused = () => Promise.reject(new Error("unused"));
   let opened = 0;
   const { relay, runtime, send, connect } = await talking("margaret", {
     open: () => Promise.resolve({ lease: `22222222-2222-4222-8222-${String(++opened).padStart(12, "0")}` }),
     close: () => Promise.resolve(),
-    list: () => Promise.resolve({ entries: [{ id, name: "Bill.pdf", kind: "pdf", pages: 4, savedAt: Date.UTC(2026, 11, 1) }], damaged: 0 }),
+    list: () => Promise.resolve({ entries: [{ id, name: "Bill.pdf", kind: "pdf", pages: 6, savedAt: Date.UTC(2026, 11, 1) }], damaged: 0 }),
     preview: ({ page }) => Promise.resolve({ id, page, image: "data:image/jpeg;base64,/9j/4Q==" }),
-    pageText: ({ page }) => Promise.resolve({ id, page, text: pages[page] }),
+    pageText: ({ page }) => Promise.resolve({ id, page, text: pages[page], looked: page !== 6 }),
     content: unused, saveAttachments: unused, remove: unused, restore: unused, forget: unused,
+  }, {
+    warmPii: () => Promise.resolve(), unloadPii: () => Promise.resolve(),
+    redactKnownSecrets: async (text) => {
+      hides.asked += 1;
+      await hides.gate;
+      return { redacted: text, replacementCount: 0 };
+    },
   });
   relay.sendAudio = true;
   await send({ type: "closeGrace" }, "Person");
@@ -670,6 +679,7 @@ it('Read it to me says the words of the page on screen in the cloud voice, stops
   const reader = runtime.runSync(Effect.service(PaperReading));
   const paper = () => runtime.runSync(SubscriptionRef.get(reader.state));
   const shown = () => { const now = runtime.runSync(files.get()); return now.kind === "ready" && now.model.contentReady ? now.model.page : now.kind; };
+  const says = (ending: Parameters<typeof aloudLine>[0]) => soon(() => paper().line).toBe(aloudLine(ending));
   const turn = async (page: number) => {
     await runtime.runPromise(files.run({ kind: "page", direction: 1 }));
     await soon(shown).toBe(page);
@@ -680,7 +690,6 @@ it('Read it to me says the words of the page on screen in the cloud voice, stops
   // spec/app/files.md, "Help me pay this bill is offered only when the page she is looking at says an amount to pay"
   await soon(() => paper().pays).toBe(true);
   expect(paper().gist).toEqual({ file: id, amounts: ["$68.40"], dates: ["December 28"] });
-  // spec/app/files.md, "Read it to me reads the page on screen, never a paper set aside or kept for Susan only"
   await runtime.runPromise(reader.readAloud());
   await soon(() => relay.phrases.join(" ")).toBe(pages[1].replace("4400 1234 5678", "hidden"));
   await soon(() => paper().aloud.page).toBe(0);
@@ -690,22 +699,52 @@ it('Read it to me says the words of the page on screen in the cloud voice, stops
   await runtime.runPromise(reader.readAloud());
   await soon(() => relay.finishes).toBe(2);
   expect(paper().aloud).toEqual({ file: id, page: 1 });
+  await runtime.runPromise(reader.stop());
+  expect(paper()).toMatchObject({ aloud: { file: "", page: 0 }, line: "" });
+  await soon(() => relay.sockets.at(-1)?.readyState).toBe(3);
+
+  const waiting = Promise.withResolvers<undefined>();
+  hides.gate = waiting.promise.then(() => undefined);
+  const { asked } = hides;
+  await runtime.runPromise(reader.readAloud());
+  await soon(() => hides.asked).toBe(asked + 1);
+  await runtime.runPromise(reader.readAloud());
+  await soon(() => hides.asked).toBe(asked + 2);
+  waiting.resolve(undefined);
+  await soon(() => relay.finishes).toBe(3);
+  expect(relay.sockets.length).toBe(3);
+  await runtime.runPromise(reader.stop());
+  await soon(() => relay.sockets.map(({ readyState }) => readyState)).toEqual([3, 3, 3]);
+  expect(paper().aloud.page).toBe(0);
+
+  await runtime.runPromise(reader.readAloud());
+  await soon(() => relay.finishes).toBe(4);
   await turn(2);
   await soon(() => paper().aloud.page).toBe(0);
   await soon(() => relay.sockets.at(-1)?.readyState).toBe(3);
   await soon(() => paper().pays).toBe(false);
   await turn(3);
   await runtime.runPromise(reader.readAloud());
-  expect(paper().line).toBe(aloudLine("AloudNoWords"));
+  await says("AloudNoWords");
   await turn(4);
   await runtime.runPromise(reader.readAloud());
-  expect(paper().line).toBe(aloudLine("AloudAboutHealth"));
+  await says("AloudAboutHealth");
+  await turn(5);
+  await runtime.runPromise(reader.readAloud());
+  await says("AloudAboutHealth");
+  await turn(6);
+  await runtime.runPromise(reader.readAloud());
+  await says("AloudWordsUnknown");
+  await runtime.runPromise(files.run({ kind: "page", direction: -1 }));
+  await soon(shown).toBe(5);
+  await runtime.runPromise(files.run({ kind: "page", direction: -1 }));
+  await soon(shown).toBe(4);
   await runtime.runPromise(files.run({ kind: "page", direction: -1 }));
   await soon(shown).toBe(3);
   await runtime.runPromise(files.run({ kind: "page", direction: -1 }));
   await soon(shown).toBe(2);
   await connect("Offline");
   await runtime.runPromise(reader.readAloud());
-  expect(paper().line).toBe(aloudLine("AloudNoInternet"));
-  expect(relay.sockets.length).toBe(2);
+  await says("AloudNoInternet");
+  expect(relay.sockets.length).toBe(4);
 });
