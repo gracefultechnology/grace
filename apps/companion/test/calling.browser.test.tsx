@@ -358,35 +358,33 @@ it("CallScreenMirrorStage renders remote screen-share video and publishes Point,
   });
 
   await page.getByRole("radio", { name: "Drag", exact: true }).click();
-  const beforeDrag = session.publishedData.length;
   const mirrorStage = document.querySelector<HTMLElement>("[data-mirror-state]");
   expect(mirrorStage).not.toBeNull();
   const stageRect = mirrorStage!.getBoundingClientRect();
-  await act(() => {
-    mirrorStage!.dispatchEvent(
-      new PointerEvent("pointerdown", {
-        bubbles: true,
-        button: 0,
-        clientX: stageRect.left + stageRect.width * 0.2,
-        clientY: stageRect.top + stageRect.height * 0.4,
-      }),
-    );
-    mirrorStage!.dispatchEvent(
-      new PointerEvent("pointerup", {
-        bubbles: true,
-        button: 0,
-        clientX: stageRect.left + stageRect.width * 0.75,
-        clientY: stageRect.top + stageRect.height * 0.4,
-      }),
-    );
-    return Promise.resolve();
-  });
-  await expect.poll(() => session.publishedData.length).toBe(beforeDrag + 1);
-  expect(JSON.parse(session.publishedData[beforeDrag] ?? "{}")).toMatchObject({
-    type: "screenMsg",
-    who: "susan",
-    msg: { kind: "Drag", target: "PlainTarget" },
-  });
+  const dragAcross = async () => {
+    const before = session.publishedData.length;
+    await act(() => {
+      for (const [type, across] of [["pointerdown", 0.2], ["pointerup", 0.75]] as const) {
+        mirrorStage!.dispatchEvent(new PointerEvent(type, {
+          bubbles: true,
+          button: 0,
+          clientX: stageRect.left + stageRect.width * across,
+          clientY: stageRect.top + stageRect.height * 0.4,
+        }));
+      }
+      return Promise.resolve();
+    });
+    await expect.poll(() => session.publishedData.length).toBe(before + 1);
+    const sent: unknown = JSON.parse(session.publishedData[before] ?? "{}");
+    expect(sent).toMatchObject({ type: "screenMsg", who: "susan", msg: { kind: "Drag", target: "PlainTarget" } });
+    return Schema.decodeUnknownSync(Schema.Struct({ x: Schema.Number, y: Schema.Number, toX: Schema.Number, toY: Schema.Number }))(sent);
+  };
+  expect(await dragAcross()).toEqual({ x: 20, y: 40, toX: 75, toY: 40 });
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  expect(await dragAcross()).toEqual({ x: 35, y: 45, toX: 62.5, toY: 45 });
+  await page.getByRole("button", { name: "Zoom out" }).click();
+  await page.getByRole("button", { name: "Zoom out" }).click();
 
   const clickAndExpectScreenMsg = async (
     button: ReturnType<typeof page.getByRole>,

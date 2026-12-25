@@ -776,6 +776,11 @@ function percentCoordFor(canvas: Element, clientX: number, clientY: number): Rem
   };
 }
 
+const magnified = (coord: RemotePointerCoord, scale: number): RemotePointerCoord => ({
+  x: clampPercent(50 + (coord.x - 50) * scale),
+  y: clampPercent(50 + (coord.y - 50) * scale),
+});
+
 interface CallScreenMirrorStageProps {
   readonly call: Call;
   readonly nameForHer: string;
@@ -887,6 +892,7 @@ function CallScreenMirrorStage({
 
   const protectedPaused = isPrivate || viewport?.protectedScreen === true;
   const controlling = mirrorMode === "ActiveTakeover" && !protectedPaused;
+  const onHerScreen = (coord: RemotePointerCoord) => magnified(coord, 1 / zoom);
 
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (protectedPaused || busy || event.button > 0) return;
@@ -906,12 +912,12 @@ function CallScreenMirrorStage({
 
     if (controlling && dist >= 4) {
       suppressNextClickRef.current = true;
-      onDrag({ x: start.x, y: start.y }, end);
+      onDrag(onHerScreen(start), onHerScreen(end));
       return;
     }
     if (controlling && heldMs >= 450) {
       suppressNextClickRef.current = true;
-      onLongPress(end);
+      onLongPress(onHerScreen(end));
     }
   };
 
@@ -1007,7 +1013,7 @@ function CallScreenMirrorStage({
           protectedSurface={protectedPaused}
           seniorName={nameForHer}
           countdownSec={call.countdownLeft}
-          pointer={activePointer}
+          pointer={activePointer && magnified(activePointer, zoom)}
           preview={
             screenShare ? (
               <video
@@ -1033,7 +1039,7 @@ function CallScreenMirrorStage({
               suppressNextClickRef.current = false;
               return;
             }
-            if (!protectedPaused) onPointerPlace(coord);
+            if (!protectedPaused) onPointerPlace(onHerScreen(coord));
           }}
           onTakeoverTap={(coord) => {
             if (suppressNextClickRef.current) {
@@ -1041,9 +1047,10 @@ function CallScreenMirrorStage({
               return;
             }
             if (!controlling) return;
-            if (gestureMode === "point") onPointerPlace(coord);
-            else if (gestureMode === "longpress") onLongPress(coord);
-            else onTakeoverTap(coord);
+            const spot = onHerScreen(coord);
+            if (gestureMode === "point") onPointerPlace(spot);
+            else if (gestureMode === "longpress") onLongPress(spot);
+            else onTakeoverTap(spot);
           }}
           footer={
             <div className="flex w-full flex-col gap-3">
