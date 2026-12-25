@@ -636,5 +636,5 @@ it("Say plainly when this tablet has no recognizer to hide names and addresses",
   await expect.element(toggle).toHaveAttribute("aria-checked", "false");
   await expect.element(page.getByText("This tablet can’t hide names, emails, and addresses, so Grace Cloud receives them as you say them.")).toBeVisible();
   expect(page.getByText(/Runs a small model on this tablet to hide names/).query()).toBeNull();
-  await expect.element(page.getByText(/Passwords, payment cards, and verification codes are always kept off Grace Cloud/)).toBeVisible();
+  await expect.element(page.getByText("Grace removes the passwords, card numbers, and codes it recognizes before asking Grace Cloud, even when this switch is off.")).toBeVisible();
 });
