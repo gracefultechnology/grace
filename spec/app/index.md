@@ -43,6 +43,7 @@ person using Companion can submit a native service request.
 - [Week and month views, current occurrences and recurring deletion](./calendarView.md)
 - [Whole-number division for dates and card numbers](./wholeNumbers.md)
 - [The calendar question Grace is waiting on and her yes](./proposal.md)
+- [Website tasks kept for later and brought back at their time](./intents.md)
 - [All inboxes, Outbox, account banners and the From address](./mailboxes.md)
 - [Calendars together, tags, the connect banner, an appointment from an email and today's reminders on Home](./calendars.md)
 - [What Grace may do with email and the calendar, each action routed to its guarded event](./agentActions.md)
