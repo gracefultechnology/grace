@@ -507,8 +507,9 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
       replies.push(JSON.stringify({ text: story, isQuestion: true, answers: ["Tell me more", "That is all"] }));
       await expect.poll(() => conversation().turn).toBe("Listening");
       relay.holdComplete = true;
+      const storyFinishes = relay.finishes;
       await heard("What did Anne say");
-      await expect.poll(() => [conversation().turn, texts().at(-1)]).toEqual(["Speaking", story]);
+      await expect.poll(() => [conversation().turn, texts().at(-1), relay.finishes]).toEqual(["Speaking", story, storyFinishes + 1]);
       relay.holdComplete = false;
       await heard("Wait, stop. When is that?");
       await expect.poll(() => [conversation().interrupted.length, texts().slice(-3)]).toEqual([2, [story, "Wait, stop. When is that?", voiceOutput]]);
