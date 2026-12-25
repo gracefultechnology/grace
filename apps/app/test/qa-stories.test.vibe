@@ -22,7 +22,7 @@ import * as SavedDetailsModel from "../gen/app__savedDetails.effect.vibe"
 import * as Setup from "../gen/app__setup.effect.vibe"
 import * as Shell from "../gen/app__shell.effect.vibe"
 import * as Surface from "../gen/app__surface.effect.vibe"
-import { codeSearch } from "../gen/app__browserControls.effect.vibe"
+import { codeLook, codeSearch } from "../gen/app__browserControls.effect.vibe"
 import { validKey, validProposal, validWalkthrough } from "../gen/app__task.effect.vibe"
 import * as TaskCalendar from "../gen/app__taskCalendar.effect.vibe"
 import { validWalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
@@ -2364,6 +2364,8 @@ describe("Grace story-driven QA coverage", () => {
     assert.deepStrictEqual(opened([shop, old], 30), { tag: "KeepLooking" })
     assert.deepStrictEqual(opened([shop, old], 60), { tag: "CodeNotHere" })
     assert.deepStrictEqual(codeSearch([own], askedAt, 0, false), { tag: "LookEnded" })
+    assert.deepStrictEqual((["InboxChecked", "InboxOpening", "InboxUnreadable"] as const).map((check) => codeLook([shop, old], askedAt, 60, true, check).tag), ["CodeNotHere", "LookEnded", "LookEnded"])
+    assert.deepStrictEqual((["InboxChecked", "InboxOpening", "InboxUnreadable"] as const).map((check) => codeLook([shop, old], askedAt, 30, true, check).tag), ["KeepLooking", "KeepLooking", "LookEnded"])
   })
 
   // spec/app/prep.md, "A later page that moves the bill on takes her choice away and is read again, and an account shown later keeps her yes"

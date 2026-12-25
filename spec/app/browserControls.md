@@ -178,7 +178,10 @@ Grace checks for new mail for about a minute and says "I'm looking for the email
 with your code. It can take a minute." Then she says "It hasn't come yet." with
 "Look again" and "Back to website". Leaving Email, opening another message or
 saying something to Grace ends the look at once, and so does an inbox that cannot
-be read, which says so itself.
+be read, which says so itself with "Try again". Grace never says a code hasn't
+come unless she has read the inbox since she was asked: a refused check for new
+mail, a mailbox that is signed out and one still opening after the minute all end
+the look without it.
 
 ```quint
 type CodeLetter = { ref: str, fromSite: bool, forSite: bool, namesCode: bool, receivedAt: int }
@@ -214,6 +217,14 @@ pure def lawLeavingEndsTheLook(letters: List[CodeLetter], askedAt: int, secondsL
   codeSearch(letters, askedAt, secondsLooked, false) == LookEnded
 pure def lawTheLookEndsWithinAMinute(letters: List[CodeLetter], askedAt: int, secondsLooked: int, stillHere: bool): bool =
   secondsLooked >= codeLookSeconds implies codeSearch(letters, askedAt, secondsLooked, stillHere) != KeepLooking
+type InboxCheck = InboxOpening | InboxChecked | InboxUnreadable
+pure def codeLook(letters: List[CodeLetter], askedAt: int, secondsLooked: int, stillHere: bool, inboxCheck: InboxCheck): CodeSearch =
+  val found = codeSearch(letters, askedAt, secondsLooked, stillHere)
+  if (inboxCheck == InboxUnreadable or (found == CodeNotHere and inboxCheck != InboxChecked)) LookEnded else found
+pure def lawNotHereIsSaidOnlyOfACheckedInbox(letters: List[CodeLetter], askedAt: int, secondsLooked: int, stillHere: bool, inboxCheck: InboxCheck): bool =
+  codeLook(letters, askedAt, secondsLooked, stillHere, inboxCheck) == CodeNotHere implies inboxCheck == InboxChecked
+pure def lawAnUnreadableInboxEndsTheLook(letters: List[CodeLetter], askedAt: int, secondsLooked: int, stillHere: bool): bool =
+  codeLook(letters, askedAt, secondsLooked, stillHere, InboxUnreadable) == LookEnded
 pure val lettersValues = {
   val fits = { ref: "code-1", fromSite: true, forSite: false, namesCode: true, receivedAt: 1000000 }
   Set(List(), List(fits), List(fits, { ...fits, ref: "code-2", receivedAt: 1200000 }),

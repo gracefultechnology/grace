@@ -16,11 +16,12 @@ import { messageLinkParts } from "./messageLinks.vibe"
 import { webView } from "./surfacePlugin.ts"
 import { Walkthrough, observedOnActiveTab, type ObservedPage } from "./walkthrough.vibe"
 import { getDomainWithoutSuffix } from "tldts"
-import { type CodeLetter, codeSearch } from "../gen/app__browserControls.effect.vibe"
+import { type CodeLetter, codeLook, codeLookSeconds, type InboxCheck } from "../gen/app__browserControls.effect.vibe"
 import { hostBaseDomain } from "./origin.ts"
 import { websiteCodeHelp } from "./walkthrough.schema.ts"
 import { Machine as Accounts, mailAccounts } from "../gen/app__accounts.effect.vibe"
 import { type MailSource, mailContext } from "../gen/app__mailboxes.effect.vibe"
+import { readable } from "../gen/app__email.effect.vibe"
 import { Instances, nudges, tablet } from "./instances.vibe"
 import { refreshesHome } from "../gen/app__calendars.effect.vibe"
 import { tabletRecord } from "./care/tabletRecord.vibe"
@@ -293,25 +294,30 @@ export effect function findWebsiteCode(page: ObservedPage, version: number) {
   effect function inbox() {
     if (hosted) {
       const mail = try managed.get()
-      return mail.kind !== "mail" ? { letters: [], waiting: mail.kind === "loading" || mail.kind === "closed", unread: mail.kind === "failed", shown: "" }
+      const check: InboxCheck = mail.kind === "failed" || (mail.kind === "waiting" && mail.reason !== "checking") ? "InboxUnreadable" : mail.kind === "mail" ? "InboxChecked" : "InboxOpening"
+      return mail.kind !== "mail" ? { letters: [], check, shown: "" }
         : { letters: mail.folder === "inbox" ? mail.rows.map((row) => letter(row.externalId, row.from, row.fromEmail ?? row.from, row.subject, row.snippet ?? "", Date.parse(row.receivedAt))) : [],
-          waiting: false, unread: false, shown: mail.selected?.message.externalId ?? (mail.folder === "inbox" ? mail.search : mail.folder) }
+          check, shown: mail.selected?.message.externalId ?? (mail.folder === "inbox" ? mail.search : mail.folder) }
     }
     const sources = try boxes()
+    const failed = sources.some(({ mailbox }) => mailbox.readKind === "Search" && mailbox.readStatus === "ReadFailed") || !sources.some(({ mailbox }) => readable(mailbox))
+    const check: InboxCheck = failed ? "InboxUnreadable" : sources.some(({ mailbox }) => mailbox.readStatus === "Reading") ? "InboxOpening" : "InboxChecked"
     const rows = mailContext(try accounts.get(), sources).filter((row) => row.record.folder === "InboxFolder")
     return {
       letters: rows.flatMap((row) => {
         const content = shelf.content(row.account, row.record.identity.ref)
         return content ? [letter(`${row.account}/${row.record.identity.ref}`, content.from, content.fromAddress, content.subject, content.snippet, content.receivedAt)] : []
       }),
-      waiting: false, unread: false, shown: sources.filter(({ mailbox }) => mailbox.view !== "Inbox").map(({ account, mailbox }) => `${account}/${mailbox.messageRef}`).join(),
+      check, shown: sources.filter(({ mailbox }) => mailbox.view !== "Inbox").map(({ account, mailbox }) => `${account}/${mailbox.messageRef}`).join(),
     }
   }
 
   effect function look() {
     if (hosted) {
       const mail = try managed.get()
-      if (mail.kind === "mail") try managed.send({ kind: "mailFolder", folder: "inbox", search: "", accountId: mail.accountId, grant: mail.grant })
+      const refused = mail.kind === "failed" || (mail.kind === "mail" &&
+        !(try managed.send({ kind: "mailFolder", folder: "inbox", search: "", accountId: mail.accountId, grant: mail.grant })))
+      if (refused) try managed.send({ kind: "refresh" })
       return
     }
     for (const { account } of try boxes()) {
@@ -330,17 +336,22 @@ export effect function findWebsiteCode(page: ObservedPage, version: number) {
   }
 
   const before = hosted ? "" : (try inbox()).shown
-  const looks = { next: askedAt }
+  const looks = { next: askedAt, asked: false, checked: false }
   for (;;) {
     const w = try desk.get()
-    const { letters, waiting, unread, shown } = try inbox()
+    const { letters, check, shown } = try inbox()
     const now = try Clock.currentTimeMillis
-    const next = codeSearch(letters, askedAt, Math.floor((now - askedAt) / 1000), w.device.contextVersion === version && herMessages(w) === heard && shown === before && !unread)
+    const seconds = Math.floor((now - askedAt) / 1000)
+    looks.checked ||= looks.asked && check === "InboxChecked"
+    const next = codeLook(letters, askedAt, seconds, w.device.contextVersion === version && herMessages(w) === heard && shown === before,
+      looks.checked && check === "InboxOpening" ? "InboxChecked" : looks.asked ? check : "InboxOpening")
     if (next.tag === "LookEnded") return "Ended"
     if (next.tag === "CodeNotHere") return "NotHere"
     if (next.tag === "OpenCodeLetter" && (try open(next.ref))) return "Opened"
-    if (!waiting && now >= looks.next) {
+    if (next.tag === "OpenCodeLetter" && seconds >= codeLookSeconds) return "Ended"
+    if (check !== "InboxOpening" && now >= looks.next) {
       try look()
+      looks.asked = true
       looks.next = now + codePause
     }
     try sleep("1 second")

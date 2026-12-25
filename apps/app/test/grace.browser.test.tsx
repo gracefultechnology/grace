@@ -23,7 +23,7 @@ import type { GraceDesktopHost, PasswordVaultClient, PrivateViewClient } from ".
 import { billPayInitial } from "@repo/concierge";
 import { fakeEnclave } from "./fakeEnclave.ts";
 import { seededCareBoundary } from "./careFixtures.ts";
-import { client, modelTurns, otherPassword, script, signIn } from "./cloud.vibe";
+import { client, modelTurns, otherPassword, outage, script, signIn } from "./cloud.vibe";
 import { pageCommand } from "@elizaos/os/browser/runtime/page-command.mjs";
 import { pageGuidance } from "@elizaos/os/browser/runtime/page-guidance.mjs";
 import { androidPagePluginAtItsBoundary, launch, launchTablet } from "./journey.tsx";
@@ -563,8 +563,9 @@ it("opens only the website's own code email, never the newest bill, and returns 
   await expect.element(panel).not.toHaveAttribute("data-moving");
   const desk = await runtime.runPromise(Workspaces);
   const guide = await runtime.runPromise(Walkthrough);
-  const w = workspace();
-  await act(() => runtime.runPromise(desk.send({ type: "askAboutPage", pageQuestion: { deviceVersion: w.device.contextVersion, browserRevision: w.browser.revision } }, sentBy("Person"))));
+  const askAboutPage = () => act(() => runtime.runPromise(desk.send({ type: "askAboutPage",
+    pageQuestion: { deviceVersion: workspace().device.contextVersion, browserRevision: workspace().browser.revision } }, sentBy("Person"))));
+  await askAboutPage();
   const refresh = () => act(() => runtime.runPromise(guide.observe()));
   await refresh();
   const check = ui.getByRole("button", { name: "Check my email", exact: true });
@@ -589,9 +590,23 @@ it("opens only the website's own code email, never the newest bill, and returns 
   await tap(check);
   await expect.poll(() => runtime.runPromise(guide.pageObservation()).then((seen) => seen?.documentId)).toBe("verify-2");
   expect(workspace().device.surface).toBe("Browser");
+  const looking = ui.getByText("I’m looking for the email with your code. It can take a minute.", { exact: true });
+  const back = ui.getByRole("button", { name: "Back to website", exact: true });
+  const mailDown = (down: boolean) => Effect.runPromise(Effect.provide(outage(cloud, secret, down), client));
+  await mailDown(true);
   await tap(check);
   await expect.poll(() => workspace().device.surface).toBe("Email");
-  const looking = ui.getByText("I’m looking for the email with your code. It can take a minute.", { exact: true });
+  await expect.element(ui.getByRole("button", { name: "Try again", exact: true })).toBeVisible();
+  await expect.element(looking).not.toBeInTheDocument();
+  expect(ui.getByText("It hasn’t come yet.").query()).toBeNull();
+  expect(ui.getByRole("button", { name: "Look again", exact: true }).query()).toBeNull();
+  await mailDown(false);
+  await tap(back);
+  await expect.poll(() => workspace().device.surface).toBe("Browser");
+  await askAboutPage();
+  await refresh();
+  await tap(check);
+  await expect.poll(() => workspace().device.surface).toBe("Email");
   await expect.element(looking).toHaveAttribute("data-story", story);
   await expect.element(looking).toHaveAttribute("data-quint", "codeSearch");
   await expect.element(ui.getByRole("button", { name: /^Riverside Power.*bill is ready/ })).toBeVisible();
@@ -603,7 +618,6 @@ it("opens only the website's own code email, never the newest bill, and returns 
   await expect.element(ui.getByRole("heading", { name: "Your library sign-in code", exact: true })).toBeVisible();
   await expect.element(looking).not.toBeInTheDocument();
   await expect.element(ui.getByText(/771204/)).not.toBeInTheDocument();
-  const back = ui.getByRole("button", { name: "Back to website", exact: true });
   await expect.element(back).toHaveAttribute("data-story", 'spec/app/workspace.md, "Story: Leave and return without hidden work"');
   await expect.element(back).toHaveAttribute("data-quint", "visit");
   await tap(back);
