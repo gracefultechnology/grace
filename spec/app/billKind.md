@@ -143,17 +143,18 @@ pure val fundingValues = Set("bank-ref", "other-bank", "")
 
 ### Grace reads back a payment only when the website's own review shows exactly what she chose
 
-The website's last page before a payment says how much, on which day and from which account, beside one button that sends it. When all three are there and each is what she chose, the tablet itself prepares the read-back from that page; Grace's agent cannot. When the page shows another amount, day, account or fee, it is not what she chose: there is no read-back, Grace points at no button that sends it, and she says what differs. When the page leaves one of the three out, keeps it in a box whose words the tablet is not given, or has two such buttons, nothing is guessed and there is no read-back.
+The website's last page before a payment says how much, on which day and from which account, beside one button that sends it. When all three are there and each is what she chose, the tablet itself prepares the read-back from that page; Grace's agent cannot. When the page shows another amount, day, account or fee, it is not what she chose: there is no read-back, Grace points at no button that sends it, and she says what differs. Every sum of money on that page has to be one the tablet can place: what will be paid, a fee or charge under any name, an earlier payment, or a balance. When it cannot place one, or finds two different fees, there is no read-back and no ring either, and Grace asks her to check every amount on the page. She says no fee is shown only when that page itself shows none. When the page leaves one of the three out, keeps it in a box whose words the tablet is not given, or has two such buttons, nothing is guessed and there is no read-back.
 
 ```quint
-type ReviewShown = { finalButtons: int, amounts: List[int], fee: Balance, days: List[int], accounts: List[str] }
-type ReviewMatch = NoReviewShown | ReviewMatches | ReviewDiffers
+type ReviewShown = { finalButtons: int, amounts: List[int], fee: Balance, unplaced: bool, days: List[int], accounts: List[str] }
+type ReviewMatch = NoReviewShown | ReviewMatches | ReviewDiffers | ReviewUnclear
 pure def differsFromChoice(pay: T::Proposal, reviewShown: ReviewShown): bool =
   reviewShown.amounts.some(a => a != pay.amount and a != pay.amount + pay.fee) or reviewShown.days.some(d => d != pay.day) or
   reviewShown.accounts.some(a => a != pay.funding) or (reviewShown.fee.known and reviewShown.fee.amount != pay.fee)
 pure def reviewMatch(pay: T::Proposal, reviewShown: ReviewShown): ReviewMatch =
   if (reviewShown.finalButtons == 0) NoReviewShown
   else if (differsFromChoice(pay, reviewShown)) ReviewDiffers
+  else if (reviewShown.unplaced) ReviewUnclear
   else if (reviewShown.finalButtons == 1 and reviewShown.amounts.length() > 0 and reviewShown.days.length() > 0 and
     reviewShown.accounts.length() > 0) ReviewMatches
   else NoReviewShown
@@ -164,15 +165,21 @@ pure def lawOnlyHerOwnChoiceIsReadBack(pay: T::Proposal, reviewShown: ReviewShow
 pure def lawAPageThatLeavesOutADetailIsNotReadBack(pay: T::Proposal, reviewShown: ReviewShown): bool =
   (reviewShown.amounts == List() or reviewShown.days == List() or reviewShown.accounts == List()) implies
     reviewMatch(pay, reviewShown) != ReviewMatches
+pure def lawMoneyThatCannotBePlacedIsNotReadBack(pay: T::Proposal, reviewShown: ReviewShown): bool =
+  reviewShown.unplaced implies reviewMatch(pay, reviewShown) != ReviewMatches
+pure val payValues = Set(
+  { amount: 8420, fee: 0, currency: "USD", day: 1, funding: "bank-ref" }, { amount: 8420, fee: 25, currency: "USD", day: 1, funding: "bank-ref" },
+  { amount: 2500, fee: 0, currency: "USD", day: 2, funding: "other-bank" }
+)
 pure val sampleReviewShown: ReviewShown = {
-  finalButtons: 1, amounts: List(8420), fee: { known: false, amount: 0 }, days: List(1), accounts: List("bank-ref")
+  finalButtons: 1, amounts: List(8420), fee: { known: false, amount: 0 }, unplaced: false, days: List(1), accounts: List("bank-ref")
 }
 pure val reviewShownValues = Set(
   sampleReviewShown, { ...sampleReviewShown, finalButtons: 0 }, { ...sampleReviewShown, finalButtons: 2 },
   { ...sampleReviewShown, amounts: List(8420, 2500) }, { ...sampleReviewShown, amounts: List() },
   { ...sampleReviewShown, days: List(2) }, { ...sampleReviewShown, days: List() },
   { ...sampleReviewShown, accounts: List("other-bank") }, { ...sampleReviewShown, accounts: List() },
-  { ...sampleReviewShown, fee: { known: true, amount: 25 } }
+  { ...sampleReviewShown, fee: { known: true, amount: 25 } }, { ...sampleReviewShown, unplaced: true }
 )
 ```
 

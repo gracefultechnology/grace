@@ -185,7 +185,8 @@ export const pageCues = Layer.effect(PageCues, effect {
     const mayPay = try walkthrough.mayGuideToPay()
     const onBillSite = try walkthrough.onBillSite()
     const finalButtons = onBillSite ? try Effect.orDie(Effect.try(() => finalPaymentButtons(seen))) : []
-    const pageDiffers = (try walkthrough.billReview()) === "ReviewDiffers"
+    const review = try walkthrough.billReview()
+    const pageDiffers = review === "ReviewDiffers" || review === "ReviewUnclear"
     let caregiver: HouseholdCaregiver | undefined
     effect function mayRing(nodeId: string): boolean!! {
       const reviewed = confirmed?.id === nodeId

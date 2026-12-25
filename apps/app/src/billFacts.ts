@@ -25,8 +25,8 @@ const statementBalance = labelled(String.raw`(?:new|(?:last\s+)?statement)\s+bal
 const amountDue = labelled(String.raw`(?<!(?:minimum|past|overdue)\s+)(?:(?:total|current|new)\s+)?amount\s+due|(?:total\s+)?balance\s+due|total\s+due|your\s+bill`);
 const minimumDue = labelled(String.raw`minimum(?:\s+(?:payment|amount))?(?:\s+due)?`);
 const currentBalance = labelled(String.raw`current\s+balance`);
-const paymentFee = labelled(String.raw`(?:convenience|service|processing|payment|card)\s+fee`);
-const noFee = /\bno\s+(?:(?:convenience|service|processing|payment|extra|additional)\s+)?fees?\b(?!\s+(?:if|when|unless|until))/iu;
+const paymentFee = labelled(String.raw`(?<!\b(?:late|returned|declined|rejected|past|overdraft|annual|membership)\s+(?:payment\s+)?)(?:(?:online|convenience|service|processing|transaction|payment|card|express|expedited|handling)\s+){0,2}(?:fee|surcharge)`);
+const noFee = /\bno\s+(?:(?:convenience|service|processing|transaction|payment|extra|additional)\s+)?fees?\b(?!\s+(?:if|when|unless|until))/iu;
 const dueDate = new RegExp(String.raw`(?<!past\s)\b(?:due\s+date|due\s+(?:on|by)|payment\s+due|due)\s*:?\s*(${dateWords})(?!\d)`, "giu");
 const amountDueBy = new RegExp(String.raw`(?:due|pay)\s*:?\s*${moneyWords}\s+(?:is\s+due\s+)?(?:by|on)\s+(${dateWords})(?!\d)`, "giu");
 const uncertain = /\b(?:if|when|once|unless|until|not|no|never|isn['’]t|aren['’]t|will\s+be|can\s+be|to\s+be|last|previous|cancell?ed)\b/iu;
@@ -143,17 +143,54 @@ function joined(earlier: BillFacts, now: BillFacts): BillFacts {
   };
 }
 
-const paying = labelled(String.raw`payment\s+amount|(?:you(?:['’]re|\s+are)\s+)?paying|payment\s+of|(?:payment\s+)?total(?:\s+(?:payment|to\s+pay))?|(?<!(?:minimum|statement|other|past)\s+)amount(?:\s+to\s+pay)?|pay`);
+const moneyFigure = /(?:(?:US\s?)?\$|\bUSD|[€£])\s?([\d.,]*\d)|(?<![\d.,/:-])((?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2})(?![\d.,]*\d|\s?%)/giu;
+const beforeFigure = (label: string) => new RegExp(String.raw`(?<![\p{L}\d])(?:${label})(?:\s*\([^()]*\))?(?:\s+(?:is|of|will\s+be))?\s*[:,=–-]?\s*\+?\s*$`, "iu");
+const feeBefore = beforeFigure(String.raw`(?<!\b(?:total|current|new|free\s+of)\s+)(?:fees?|charges?|surcharges?)`);
+const feeAfter = /^[^\S\n]*(?:[\p{L}-]+[^\S\n]+){0,3}(?:fee|charge|surcharge)\b/iu;
+const balanceBefore = beforeFigure(String.raw`minimum(?:\s+(?:payment|amount))?(?:\s+due)?|(?:statement|(?:an)?other)\s+amount|(?<!total\s+)amount\s+due|(?:current|new)\s+charges|your\s+bill|credit\s+(?:limit|available)|available(?:\s+credit)?|(?:[\p{L}-]+\s+){0,3}balance(?:\s+due)?(?:\s+after\s+(?:(?:this|your)\s+)?payment)?`);
+const balanceAfter = /^\s*(?:is\s+)?available\b/iu;
+const payingBefore = beforeFigure(String.raw`payment\s+amount|(?:you(?:['’]re|\s+are)\s+)?paying|payment\s+of|(?:payment\s+|order\s+|grand\s+)?total(?:\s+(?:payment|to\s+pay|charges?|charged|amount))?|amount(?:\s+(?:to\s+pay|charged|debited|withdrawn))?|(?:will|to)\s+be\s+(?:charged|debited|withdrawn|deducted|taken)|(?:charge|debit|withdraw|deduct)(?:\s+you)?|pay`);
+const paidBefore = /\b(?:last|previous|past|history|received|posted)\b/iu;
+const paidAfter = /^[^\S\n]*(?:(?:was|has\s+been)[^\S\n]+)?(?:received|posted)\b/iu;
+const nowWords = /\b(?:total|today|now|will\s+be|to\s+be)\b/iu;
+const penaltyFee = /\b(?:late|returned|declined|rejected|insufficient)\b/iu;
+const onlyPossible = /\b(?:if|may|might|could|when)\b/iu;
+const sentenceEnd = /\n|(?<=[.!?])\s+/u;
 const payDay = new RegExp(String.raw`(?:\bpay(?:ment)?\s+on|\bpaid(?:\s+on)?|(?<!\b(?:due|statement|closing|end|start)\s+)\bdate)\s*:?\s*(today|${dateWords})(?!\d)`, "giu");
 const payFrom = /\bfrom\b([^$]{0,60}?(?:\bending(?:\s+(?:in|with))?|\bends\s+in|[•*·…]+|\.{2,}|\bx+)\s*(\d{4})(?!\d)|[^$.\n]{0,60})/giu;
-const pastPayment = /\b(?:last|previous|past|history|received|posted)\b/iu;
 const lastDigits = (name: string) => /(\d{4})\D*$/u.exec(name)?.[1];
+
+type FigureKind = "Paying" | "Fee" | "NotThisPayment" | "Unplaced";
+
+function figureKind(before: string, after: string): FigureKind {
+  const said = before.split(sentenceEnd).at(-1) ?? "";
+  const rest = after.split(sentenceEnd)[0] ?? "";
+  if (feeBefore.test(before) || (!payingBefore.test(before) && feeAfter.test(after))) return penaltyFee.test(`${said} ${rest}`) && onlyPossible.test(`${said} ${rest}`) ? "NotThisPayment" : "Fee";
+  if (paidBefore.test(said) || paidAfter.test(after)) return nowWords.test(said) ? "Unplaced" : "NotThisPayment";
+  if (balanceBefore.test(before) || balanceAfter.test(after)) return "NotThisPayment";
+  return payingBefore.test(before) ? "Paying" : "Unplaced";
+}
+
+function moneyShown(text: string, chosen: number): { readonly paying: number[]; readonly fees: number[]; readonly unplaced: boolean } {
+  const figures = [...text.matchAll(moneyFigure)];
+  const read = figures.map((figure, index) => {
+    const earlier = index === 0 ? undefined : figures[index - 1];
+    const cents = centsOf(figure[1] ?? figure[2]);
+    const kind = figureKind(text.slice(earlier === undefined ? 0 : earlier.index + earlier[0].length, figure.index), text.slice(figure.index + figure[0].length, figures[index + 1]?.index));
+    return { cents, kind: cents < 0 || /[€£]/u.test(figure[0]) || (kind === "Unplaced" && cents !== 0 && cents !== chosen) ? "Unplaced" as const : kind === "Unplaced" ? "NotThisPayment" as const : kind };
+  });
+  const of = (kind: FigureKind) => [...new Set(read.filter((figure) => figure.kind === kind).map(({ cents }) => cents))];
+  const fees = of("Fee");
+  return { paying: of("Paying"), fees, unplaced: fees.length > 1 || of("Unplaced").length > 0 };
+}
 
 // spec/app/billKind.md, "Grace reads back a payment only when the website's own review shows exactly what she chose"
 export function reviewShown(observation: LinkObservation, pay: Proposal, today: number): ReviewShown {
   const { elements } = observation.result;
   const finals = finalPaymentButtons(observation);
-  const text = linesOf(observation).lines.filter((line) => !pastPayment.test(line)).join("\n");
+  const { lines } = linesOf(observation);
+  const money = moneyShown(lines.join("\n"), pay.amount);
+  const text = lines.filter((line) => !paidBefore.test(line)).join("\n");
   const entered = elements.filter((element) => element.disabled !== true && (element.type !== "radio" || element.checked === true));
   const typed = (field: BillField) => entered.filter((element) => element.tag === "input" && billFieldOf(element) === field)
     .map((element) => typedOnBill(element, undefined, today)).filter((value) => value > 0);
@@ -165,11 +202,11 @@ export function reviewShown(observation: LinkObservation, pay: Proposal, today: 
     ? (element.options ?? []).filter((option) => option.selected).map((option) => oneLine(option.label ?? ""))
     : element.type === "radio" && element.checked === true && offersAccount.test(`${wordsOf(element)} ${element.group ?? ""}`) ? [wordsOf(element)] : []);
   const written = [...text.matchAll(payFrom)].filter((match) => match[2] !== undefined || offersAccount.test(match[1]) || match[1].toLowerCase().includes(pay.funding.toLowerCase()));
-  const fee = onlyAmount(text, paymentFee);
   return {
     finalButtons: finals.length,
-    amounts: known("AmountField", [...[...text.matchAll(paying)].map((match) => centsOf(match[1])).filter((cents) => cents >= 0), ...typed("AmountField")]),
-    fee: !fee.known && noFee.test(text) ? { known: true, amount: 0 } : fee,
+    amounts: known("AmountField", [...money.paying, ...typed("AmountField")]),
+    fee: money.fees.length === 1 ? { known: true, amount: money.fees[0] } : money.fees.length === 0 && noFee.test(text) ? { known: true, amount: 0 } : unread,
+    unplaced: money.unplaced,
     days: known("DayField", [...[...text.matchAll(payDay)].map((match) => match[1].toLowerCase() === "today" ? today : dayWritten(match[1], today)).filter((day) => day > 0), ...typed("DayField")]),
     accounts: [...new Set([...written.map((match) => named(oneLine(match[1]), match[2])), ...offered.map((name) => named(name))])],
   };
@@ -268,6 +305,7 @@ export function billLines(prep: Prep, today: number, review: ReviewMatch = "NoRe
     ...said === undefined ? [] : [`About this bill, the tablet shows the person with its own answers to tap: “${said}” Say the same in your own words and add no answers of your own to it.`],
     ...prep.phase === "AlreadyUnderWay" || prep.phase === "NothingNeeded" ? ["Do not guide to a new payment on this bill or point at what starts one."] : [],
     ...review === "ReviewDiffers" ? ["This page would send a payment that is not what the person chose. Say what the page shows and what they chose, ask which one they want, and do not point at the button that sends it."] : [],
+    ...review === "ReviewUnclear" ? ["This page shows an amount of money the tablet could not match to what the person chose. Ask the person to check every amount on the page, and the total, before they send it, and do not point at the button that sends it."] : [],
     prep.phase === "Preparing" && prep.fillBy === "GraceFills"
       ? "The person said yes to you filling in the amount and day they chose. Fill in only those."
       : "Type nothing on this bill's website. The person types it.",

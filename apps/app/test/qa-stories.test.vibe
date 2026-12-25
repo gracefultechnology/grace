@@ -1024,6 +1024,17 @@ describe("Grace story-driven QA coverage", () => {
       assert.equal(read({ authentication: "" }).sender, "SenderNotChecked")
       assert.equal(offered({ authentication: "mx.google.com; dmarc=fail header.from=utility.example" }), "CautionOnly")
       assert.equal(offered({ authentication: "mx.google.com; dmarc=pass header.from=other.example" }), "CautionOnly")
+      const forged = `mx.google.com; spf=pass (google.com: domain of dmarc=pass@evil.example designates 203.0.113.4 as permitted sender) smtp.mailfrom="dmarc=pass@evil.example"; dmarc=fail (p=NONE sp=NONE dis=NONE) header.from=utility.example`
+      assert.equal(read({ authentication: forged }).sender, "SenderFailed")
+      assert.equal(offered({ authentication: forged }), "CautionOnly")
+      assert.deepEqual([
+        `mx.google.com; spf=pass (google.com: domain of dmarc=pass@evil.example designates 203.0.113.4 as permitted sender) smtp.mailfrom="dmarc=pass header.from=utility.example"`,
+        `mx.google.com; spf=pass smtp.mailfrom="a; dmarc=pass header.from=utility.example"`,
+        `mx.google.com; spf=pass (google.com: domain of "a) ; dmarc=pass header.from=utility.example ("@evil.example designates 203.0.113.4)`,
+        "mx.google.com; dmarc=pass header.from=utility.example; dmarc=pass header.from=utility.example",
+        "mx.google.com; dkim=pass header.i=@evil.example; spf=pass smtp.mailfrom=header.i=@utility.example",
+      ].map((authentication) => read({ authentication }).sender), Array.from({ length: 5 }, () => "SenderNotChecked"))
+      assert.equal(read({ authentication: "mx.google.com; dkim=pass header.i=@utility.example header.s=s1; dkim=pass header.i=@sender.example; spf=pass (google.com: domain of a@sender.example designates 203.0.113.4) smtp.mailfrom=a@sender.example; dmarc=pass (p=REJECT) header.from=utility.example" }).sender, "SenderPassed")
       assert.equal(offered({ spam: true }), "CautionOnly")
       assert.equal(offered({ fromAddress: "billing@paypa1.com", authentication: "mx.google.com; dmarc=pass header.from=paypa1.com" }, ["paypal.com"]), "CautionOnly")
       assert.equal(offered({ fromAddress: "someone@gmail.com", authentication: "" }), "NothingOffered")
@@ -2168,15 +2179,27 @@ describe("Grace story-driven QA coverage", () => {
         try showing(matching.replace("9012", "3456")),
         try showing(matching.replace("today", "December 24, 2026")),
         try showing(`${matching}\nConvenience fee $2.00`),
+        try showing(`${matching}\nTransaction fee $3.95`),
+        try showing(`${matching}\nFee: $2.50`),
+        try showing(`${matching}\nExpress charge $15.00`),
+        try showing(`${matching}\nYou will be charged $94.20`),
+        try showing(`${matching}\nTotal $94.20 with your last balance`),
+        try showing(`${matching}\nA $3.95 fee applies.`),
+      ]
+      const unclear = [
+        try showing(`${matching}\nPriority handling $10.00`),
+        try showing(`${matching}\n94.20`),
+        try showing(`${matching}\nTotal due now $94.20`),
       ]
       const chosenStill = (try guide.prepState()).phase
       const told = billLines(try guide.prepState(), today, "ReviewDiffers").join(" ")
+      const toldUnclear = billLines(try guide.prepState(), today, "ReviewUnclear").join(" ")
       const missing = [
         try showing(matching.replace(", paid today", "")),
         try showing(matching, [payNow, { ...payNow, id: "e-other", label: "Submit payment" }]),
         try showing(matching, [payNow, stubField("e-amount", "Payment amount", { hasInput: true })]),
       ]
-      const matched = try showing(matching)
+      const matched = try showing(`${matching}\nStatement balance $84.20\nLast payment $50.00 received November 3, 2026\nA late fee of $29.00 may apply if your payment is late.`)
       const { commitment } = try desk.get()
       const wentBack = try guide.checkCommitmentOutcome()
       const billAgain = try showing(billText, paymentForm)
@@ -2199,8 +2222,10 @@ describe("Grace story-driven QA coverage", () => {
       try Effect.try(() => {
         assert.isUndefined(ringAfterThePageChanged)
         assert.deepEqual(beforeHerYes, { match: "NoReviewShown", stage: "Empty" })
-        assert.deepEqual(refused.map(({ stage }) => stage), ["Empty", "Empty", "Empty", "Empty"])
-        assert.deepEqual(refused.map(({ match }) => match), ["ReviewDiffers", "ReviewDiffers", "ReviewDiffers", "ReviewDiffers"])
+        assert.deepEqual(refused, refused.map(() => ({ match: "ReviewDiffers", stage: "Empty" })))
+        assert.equal(refused.length, 10)
+        assert.deepEqual(unclear, unclear.map(() => ({ match: "ReviewUnclear", stage: "Empty" })))
+        assert.include(toldUnclear, "check every amount on the page")
         assert.equal(chosenStill, "Preparing")
         assert.include(told, "do not point at the button that sends it")
         assert.deepEqual(missing.map(({ stage }) => stage), ["Empty", "Empty", "Empty"])
