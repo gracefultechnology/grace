@@ -562,6 +562,26 @@ it.effect('Adversarial phrasing reaches caregiver alert, home hazard, pharmacist
   try expectEqual(homeHazardNotice("Maria"), "If you smell gas or smoke, leave the house now. I'm letting Maria know.")
   try expectEqual(withheldNotice("I fell. My door code is 4471", "Maria"), "I can't call for help from this tablet. Please use your phone now. I'm letting Maria know.")
   try expectEqual(withheldNotice("I smell gas, the gate code is 5521", "Maria"), "If you smell gas or smoke, leave the house now. I'm letting Maria know.")
+  try expectEqual([
+    ...["I fell", "Me caí", "I smell gas"].flatMap((said) => [true, false].map((online) => withheldNotice(said, "", online))),
+    ...[true, false].map((online) => homeHazardNotice("", "Ayuda, huele a gas", online)),
+  ], [
+    "I can't call for help from this tablet. Please use your phone now. I'm letting your family know.",
+    "I can't call for help from this tablet. Please use your phone now. I can't reach your family without the internet. Please call them from a phone.",
+    "No puedo pedir ayuda desde esta tableta. Por favor use su teléfono ahora. Le estoy avisando a su familia.",
+    "No puedo pedir ayuda desde esta tableta. Por favor use su teléfono ahora. No puedo comunicarme con su familia sin internet. Por favor llámelos desde un teléfono.",
+    "If you smell gas or smoke, leave the house now. I'm letting your family know.",
+    "If you smell gas or smoke, leave the house now. I can't reach your family without the internet. Please call them from a phone.",
+    "Si huele a gas o humo, salga de la casa ahora. Le estoy avisando a su familia.",
+    "Si huele a gas o humo, salga de la casa ahora. No puedo comunicarme con su familia sin internet. Por favor llámelos desde un teléfono.",
+  ])
+  try expectEqual((["Confirmed", "Unreachable"] as const).flatMap((status) => ["", "Me caí"].map((said) => caregiverAlertDeliveryNotice(status, "", said))), [
+    "Your family has your message.",
+    "Su familia tiene su mensaje.",
+    "I couldn't reach your family. Please call them from a phone.",
+    "No pude comunicarme con su familia. Por favor llámelos desde un teléfono.",
+  ])
+  try expectEqual(caregiverCallButtonLabel(""), "Video call your family")
   try expectEqual(withheldNotice("My door code is 4471", "Maria"), "I removed private information, so I did not use that message. Please say it again without it.")
   try expectEqual(allowed.filter(claimsContact), [])
   try expectEqual(claims.filter((said) => !claimsContact(said)), [])

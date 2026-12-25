@@ -542,9 +542,12 @@ const SPANISH = /[¿¡]|\b(?:quiero|tengo|estoy|puedo|debo|duele|llame|llama|ayu
 
 const languageOf = (words: string) => SPANISH.test(plain(words)) ? "es" : "en"
 
-const formatCaregiverName = (caregiverName: string): string => {
-  const trimmed = caregiverName.trim()
-  return trimmed.length > 0 ? trimmed : "Susan"
+const caregiverWords = (caregiverName: string, lang: "en" | "es") => {
+  const name = caregiverName.trim()
+  if (name !== "") return { name, opening: name, call: lang === "es" ? "llámela" : "call her" }
+  return lang === "es"
+    ? { name: "su familia", opening: "Su familia", call: "llámelos" }
+    : { name: "your family", opening: "Your family", call: "call them" }
 }
 
 const urgentAdvice = (words: string): string => languageOf(words) === "es"
@@ -557,8 +560,9 @@ const homeHazardAdvice = (words: string): string => languageOf(words) === "es"
 
 const tellingNotice = (caregiverName: string, words: string, online: boolean): string => {
   if (!online) return caregiverAlertDeliveryNotice("Offline", caregiverName, words)
-  const name = formatCaregiverName(caregiverName)
-  return languageOf(words) === "es" ? `Le estoy avisando a ${name}.` : `I'm letting ${name} know.`
+  const lang = languageOf(words)
+  const { name } = caregiverWords(caregiverName, lang)
+  return lang === "es" ? `Le estoy avisando a ${name}.` : `I'm letting ${name} know.`
 }
 
 /** @throws {never} */
@@ -577,24 +581,24 @@ export function caregiverAlertDeliveryNotice(
   caregiverName = "Susan",
   words = "",
 ): string {
-  const name = formatCaregiverName(caregiverName)
   const lang = languageOf(words)
+  const { name, opening, call } = caregiverWords(caregiverName, lang)
   if (status === "Confirmed") {
-    return lang === "es" ? `${name} tiene su mensaje.` : `${name} has your message.`
+    return lang === "es" ? `${opening} tiene su mensaje.` : `${opening} has your message.`
   }
   if (status === "Offline") {
     return lang === "es"
-      ? `No puedo comunicarme con ${name} sin internet. Por favor llámela desde un teléfono.`
-      : `I can't reach ${name} without the internet. Please call her from a phone.`
+      ? `No puedo comunicarme con ${name} sin internet. Por favor ${call} desde un teléfono.`
+      : `I can't reach ${name} without the internet. Please ${call} from a phone.`
   }
   return lang === "es"
-    ? `No pude comunicarme con ${name}. Por favor llámela desde un teléfono.`
-    : `I couldn't reach ${name}. Please call her from a phone.`
+    ? `No pude comunicarme con ${name}. Por favor ${call} desde un teléfono.`
+    : `I couldn't reach ${name}. Please ${call} from a phone.`
 }
 
 /** @throws {never} */
 export function caregiverCallButtonLabel(caregiverName = "Susan"): string {
-  return `Video call ${formatCaregiverName(caregiverName)}`
+  return `Video call ${caregiverWords(caregiverName, "en").name}`
 }
 
 /** @throws {never} */

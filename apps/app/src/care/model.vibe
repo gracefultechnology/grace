@@ -99,13 +99,14 @@ export error ReminderTooLate {}
 
 export type RunCareEffect = (action: () => void!unknown, refusalNotice?: string | ((error: unknown) => string)) => CarePlatformSnapshot!!
 
-export function primaryHelperNameOf(circle: CareCircle): string {
+export function knownHelperNameOf(circle: CareCircle): string {
   const primaryId = circle.knownIds.find(
     (id) => id !== "senior" && roleOf(circle, id) === "PrimaryCaregiver" && statusOf(circle, id) === "ActiveMember",
   ) ?? circle.knownIds.find((id) => id !== "senior" && statusOf(circle, id) === "ActiveMember")
-  const name = primaryId ? personOf(circle, primaryId).name.trim() : ""
-  return name !== "" ? name : "your family"
+  return primaryId ? personOf(circle, primaryId).name.trim() : ""
 }
+
+export const primaryHelperNameOf = (circle: CareCircle): string => knownHelperNameOf(circle) || "your family"
 
 const nameWords = (text: string) => text.toLowerCase().split(/[^\p{L}\p{M}\p{N}-]+/u).filter((word) => word !== "").join(" ")
 

@@ -28,7 +28,7 @@ import { pageCommand } from "@elizaos/os/browser/runtime/page-command.mjs";
 import readVisiblePage from "@elizaos/os/android/browser-surface/resources/read-page.js?raw";
 import { actOnScreen, browserAccountResponse, browserBillingSnapshot, emergencyJourney, emergencyMoments, expectPhoneAdviceWithoutModel, homeCalendarLauncher, mount, tapHomeCalendar, tabletView, wakeBoundary } from "./screen.tsx";
 import { askForPasswords, cloudReadPlan, deviceAgent, fakePlugin, foregroundVault, graceWindow, hello, pressBack, revealAndEditPassword, sentTurn, shown, visitExampleSite } from "./appBrowserHelpers.tsx";
-import { builtInCalendar, seededCareBoundary } from "./careFixtures.ts";
+import { builtInCalendar, seededCareBoundary, testCircleFixture } from "./careFixtures.ts";
 import "../src/main.css";
 
 actOnScreen();
@@ -745,6 +745,31 @@ async function openChat(runtime: Parameters<typeof mount>[0]) {
   };
   return { workspace, say };
 }
+
+// spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"
+it("With no family member known, Grace answers a fall or a problem at home without a name, in the person's own language", async () => {
+  const { roles, statuses, people, ...circle } = testCircleFixture();
+  const alone = { ...circle, knownIds: ["senior"], roles: { senior: roles.senior }, statuses: { senior: statuses.senior }, people: { senior: people.senior } };
+  const { agent } = deviceAgent();
+  const { workspace, say } = await openChat(ManagedRuntime.make(application(undefined, undefined, { native: true, agent, care: seededCareBoundary(undefined, { videoCallingEnabled: true, circle: alone }) })));
+  const lastSaid = () => Effect.runSync(workspace.get()).assistant.conversation.messages.at(-1)?.text ?? "";
+  const onLine = vi.spyOn(window.navigator, "onLine", "get");
+  onTestFinished(() => onLine.mockRestore());
+
+  await say("Me caí");
+  await expect.poll(lastSaid).toBe("No puedo pedir ayuda desde esta tableta. Por favor use su teléfono ahora. Le estoy avisando a su familia.");
+  await say("I smell gas");
+  await expect.poll(lastSaid).toBe("If you smell gas or smoke, leave the house now. I'm letting your family know.");
+  await act(() => userEvent.click(page.getByRole("button", { name: "Everything is okay now" })));
+
+  onLine.mockReturnValue(false);
+  await act(() => Promise.resolve(window.dispatchEvent(new Event("offline"))));
+  await expect.poll(() => Effect.runSync(workspace.get()).device.connectivity).toBe("Offline");
+  await say("I fell");
+  await expect.poll(lastSaid).toBe("I can't call for help from this tablet. Please use your phone now. I can't reach your family without the internet. Please call them from a phone.");
+  await say("Me caí");
+  await expect.poll(lastSaid).toBe("No puedo pedir ayuda desde esta tableta. Por favor use su teléfono ahora. No puedo comunicarme con su familia sin internet. Por favor llámelos desde un teléfono.");
+});
 
 // spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"
 it("Health questions and replies are screened on the tablet", async () => {
