@@ -336,39 +336,95 @@ lemma FilterKeepsDistinctKeys(p: app__memory_PersonalFact -> bool, xs: seq<app__
   }
 }
 
-lemma AdoptedForm(owned: SavedDetails, waiting: SavedDetails)
-  ensures adoptedFacts(owned, waiting) == owned.facts + ProofLib.Filter((f: app__memory_PersonalFact) => !((exists o :: o in owned.facts && (o.factKey == f.factKey))), waiting.facts)
+lemma WaitingForm(owned: SavedDetails, waiting: SavedDetails)
+  ensures |withWaitingAsked(owned, waiting)| == |owned.facts| + |ProofLib.Filter((f: app__memory_PersonalFact) => !((exists o :: o in owned.facts && (o.factKey == f.factKey))), waiting.facts)|
+  ensures forall i :: 0 <= i < |owned.facts| ==> withWaitingAsked(owned, waiting)[i] == askedAbout(owned.facts[i], waiting)
+  ensures forall i :: |owned.facts| <= i < |withWaitingAsked(owned, waiting)| ==>
+    withWaitingAsked(owned, waiting)[i] == askedAsNew(ProofLib.Filter((f: app__memory_PersonalFact) => !((exists o :: o in owned.facts && (o.factKey == f.factKey))), waiting.facts)[i - |owned.facts|])
 {
+}
+
+lemma lawSigningInKeepsHerOwnDetails_ensures(owned: SavedDetails, waiting: SavedDetails)
+  ensures (lawSigningInKeepsHerOwnDetails(owned, waiting) == true)
+{
+  WaitingForm(owned, waiting);
+  forall f | f in owned.facts
+    ensures exists g :: g in withWaitingAsked(owned, waiting) && g.factKey == f.factKey && g.kind == f.kind && g.scope == f.scope && g.status == f.status && g.value == f.value
+  {
+    var i :| 0 <= i < |owned.facts| && owned.facts[i] == f;
+    assert withWaitingAsked(owned, waiting)[i] == askedAbout(f, waiting);
+    assert askedAbout(f, waiting) in withWaitingAsked(owned, waiting);
+  }
 }
 
 lemma lawAWaitingListOpensWithHers_ensures(owned: SavedDetails, waiting: SavedDetails)
   ensures (lawAWaitingListOpensWithHers(owned, waiting) == true)
 {
-  if canOpenDetails(initial, owned, app__memory_MemoryActor.MemoryRuntime) && canOpenDetails(initial, waiting, app__memory_MemoryActor.MemoryRuntime) {
-    AdoptedForm(owned, waiting);
+  if canOpenDetails(initial, owned, app__memory_MemoryActor.MemoryRuntime) && canOpenDetails(initial, waiting, app__memory_MemoryActor.MemoryRuntime) && (forall f :: f in waiting.facts ==> f.status.Stored?) {
+    WaitingForm(owned, waiting);
     var p := (f: app__memory_PersonalFact) => !((exists o :: o in owned.facts && (o.factKey == f.factKey)));
     var added := ProofLib.Filter(p, waiting.facts);
-    var both := SavedDetails(adoptedFacts(owned, waiting));
+    var both := SavedDetails(withWaitingAsked(owned, waiting));
     OneKeyMeansDistinct(owned);
     OneKeyMeansDistinct(waiting);
     FilterKeepsDistinctKeys(p, waiting.facts);
     forall f | f in added ensures f in waiting.facts && p(f) {
       ProofLib.FilterMember(p, waiting.facts, f);
     }
-    assert both.facts == owned.facts + added;
+    forall i | 0 <= i < |both.facts|
+      ensures both.facts[i].factKey == (if i < |owned.facts| then owned.facts[i].factKey else added[i - |owned.facts|].factKey)
+      ensures app__memory_validFact(both.facts[i]) && both.facts[i].factKey != "" && (both.facts[i].kind.Name? == (both.facts[i].factKey == nameKey))
+      ensures (both.facts[i].status.Stored? || both.facts[i].proposed) && !both.facts[i].queued
+    {
+      if i < |owned.facts| {
+        var mine := owned.facts[i];
+        assert mine in owned.facts;
+        DetailAtIsMember(waiting, mine.factKey);
+      } else {
+        var f := added[i - |owned.facts|];
+        assert f in added;
+        assert f in waiting.facts;
+      }
+    }
     forall i, j | 0 <= i < |both.facts| && 0 <= j < |both.facts| && i != j
       ensures both.facts[i].factKey != both.facts[j].factKey
     {
       if i < |owned.facts| && j >= |owned.facts| {
-        assert both.facts[j] in added;
-        assert both.facts[i] in owned.facts;
+        assert added[j - |owned.facts|] in added;
+        assert owned.facts[i] in owned.facts;
       }
       if j < |owned.facts| && i >= |owned.facts| {
-        assert both.facts[i] in added;
-        assert both.facts[j] in owned.facts;
+        assert added[i - |owned.facts|] in added;
+        assert owned.facts[j] in owned.facts;
       }
     }
     DistinctMeansOneKey(both);
+  }
+}
+
+lemma lawAWaitingDetailIsOnlyAsked_ensures(owned: SavedDetails, waiting: SavedDetails, website: string)
+  ensures (lawAWaitingDetailIsOnlyAsked(owned, waiting, website) == true)
+{
+  WaitingForm(owned, waiting);
+  forall g | g in withWaitingAsked(owned, waiting)
+    ensures !usableOn(g, website) || g in owned.facts
+  {
+    var i :| 0 <= i < |withWaitingAsked(owned, waiting)| && withWaitingAsked(owned, waiting)[i] == g;
+    if i < |owned.facts| {
+      assert g == askedAbout(owned.facts[i], waiting);
+    }
+  }
+}
+
+lemma lawNoWaitingDetailIsLostWithoutHerYes_ensures(d: SavedDetails, waiting: SavedDetails)
+  ensures (lawNoWaitingDetailIsLostWithoutHerYes(d, waiting) == true)
+{
+  var p := (f: app__memory_PersonalFact) => !holdsDetail(d, f);
+  assert leftWaiting(d, waiting) == ProofLib.Filter(p, waiting.facts);
+  forall f | f in waiting.facts
+    ensures f in leftWaiting(d, waiting) || holdsDetail(d, f)
+  {
+    ProofLib.FilterMember(p, waiting.facts, f);
   }
 }
 

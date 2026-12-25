@@ -325,8 +325,9 @@ the need's home and stays after its notice leaves, until the need ends. It
 sits on Settings' Email & calendar row while there is no email or an email
 account needs her to sign in again ([Notices](./notices.md) `emailNeedsYou`),
 on the Account row while [her Grace account needs her](./setup.md)
-(`accountNeedsYou`), and on the rail's Settings button for either
-(`settingsNeedsYou`).
+(`accountNeedsYou`), and on What Grace remembers while [a detail waits for her
+Keep](./savedDetails.md) (`detailsNeedHerAnswer`). The rail's Settings button
+shows it for any of the three.
 
 People who help exposes Care Circle invite/revoke, Care Plan visibility, Spending limits, and the Activity / Audit log symmetrically with the Companion (with the independent `canViewScreen` and `canControlScreen` switches, hiding `canControlScreen` while `videoCallingEnabled` is `false`); What Grace remembers exposes Saved details and Clear browsing data.
 

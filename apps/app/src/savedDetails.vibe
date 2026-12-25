@@ -1,4 +1,4 @@
-// spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/app/savedDetails.md, "Her saved details belong to her account and close with it"; spec/app/savedDetails.md, "Home and Grace greet her by her saved name and by nothing else"; spec/app/memory.md, "Story: Choose what Grace remembers and correct or forget it"; spec/app/memoryActuation.md, "Story: Forget or correct a detail before a queued fill reaches the website"
+// spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/app/savedDetails.md, "Her saved details belong to her account and close with it"; spec/app/savedDetails.md, "A detail saved while nobody was signed in joins her account only on her yes"; spec/app/savedDetails.md, "Home and Grace greet her by her saved name and by nothing else"; spec/app/memory.md, "Story: Choose what Grace remembers and correct or forget it"; spec/app/memoryActuation.md, "Story: Forget or correct a detail before a queued fill reaches the website"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
   type FactProposal,
@@ -13,12 +13,13 @@ import { fillAllowed, type FillSource, type SavedFill } from "../gen/app__memory
 import {
   Machine as SavedDetailsMachine,
   type SavedDetails,
-  adoptedFacts,
   detailAt,
   greetingName,
   initial,
+  leftWaiting,
   machine as savedDetailsMachine,
   nameKey,
+  withWaitingAsked,
 } from "../gen/app__savedDetails.effect.vibe"
 import type { Workspace, WorkspaceEffect } from "../gen/app__workspace.effect.vibe"
 import { type GraceAccount, Machine as Setup } from "../gen/app__setup.effect.vibe"
@@ -86,6 +87,8 @@ function checkedStoredFacts(state: SavedDetails): readonly ValidFact[] {
   return valid
 }
 
+const signedOutAccounts: ReadonlySet<GraceAccount["tag"]> = new Set(["GraceSignedOut", "GraceDeviceSignedOut", "GraceDeviceSignInNeedsCleanup"])
+
 const factsKey = (owner: string) => owner === "" ? storageKey : `${storageKey}:${owner}`
 
 function settledFact(fact: typeof StoredFact.Type): typeof StoredFact.Type {
@@ -99,46 +102,66 @@ const savedDetailsImpl = (account: AccountBridge | undefined) => Layer.effect(Sa
   const serial = try Semaphore.make(1)
   const lastOwner = Option.isNone(kv) ? undefined : kv.value.get(ownerKey) catch () => undefined
   const owner = try Ref.make(lastOwner ?? "")
+  const listOpen = try Ref.make(Option.isNone(kv))
 
   effect function write() {
     if (Option.isNone(kv)) return true
     const { facts } = try machine.get()
     return Effect.as(kv.value.set(factsKey(try Ref.get(owner)), JSON.stringify(facts.filter((fact) => fact.status === "Stored" && validFact(fact)))), true) catch () => false
   }
-  const saving = (change: () => boolean!!) => serial.withPermits(1)(effect {
-    if (!(try change())) return false
-    try write()
-    return true
-  })
 
-  effect function keptBy(whose: string): SavedDetails!! {
+  effect function keptBy(whose: string) {
     if (Option.isNone(kv)) return initial
-    const raw = kv.value.get(factsKey(whose)) catch () => undefined
-    if (raw === undefined) return initial
-    const facts = Schema.decodeUnknownEffect(Schema.fromJsonString(StoredFacts))(raw) catch () => []
-    return { facts: facts.map(settledFact).filter((fact) => fact.status === "Stored" && validFact(fact)) }
+    const read = Effect.map(kv.value.get(factsKey(whose)), (raw) => ({ raw })) catch () => undefined
+    if (read === undefined) return undefined
+    if (read.raw === undefined) return initial
+    const facts = Schema.decodeUnknownEffect(Schema.fromJsonString(StoredFacts))(read.raw) catch () => undefined
+    return facts && { facts: facts.map(settledFact).filter((fact) => fact.status === "Stored" && validFact(fact)) }
   }
 
   effect function open(details: SavedDetails) {
     return (machine.send({ type: "openDetails", owned: details }, sentBy("MemoryRuntime")) catch () => undefined) !== undefined
   }
 
-  effect function openFor(whose: string) {
-    if (Option.isNone(kv) || (try Ref.get(owner)) === whose) return
-    const waiting = try keptBy("")
-    const opened = try open(whose === "" ? waiting : { facts: adoptedFacts(try keptBy(whose), waiting) })
+  effect function openList() {
+    const whose = try Ref.get(owner)
+    const kept = try keptBy(whose)
+    const waiting = whose === "" ? initial : (try keptBy("")) ?? initial
+    const opened = kept !== undefined && (try open({ facts: withWaitingAsked(kept, waiting) }))
     if (!opened) try open(initial)
-    try Ref.set(owner, whose)
-    try Effect.ignore(kv.value.set(ownerKey, whose))
-    if (opened && whose !== "" && waiting.facts.length > 0 && (try write())) try Effect.ignore(kv.value.remove(factsKey("")))
+    try Ref.set(listOpen, opened)
+    return opened
   }
 
+  effect function openFor(whose: string) {
+    if (Option.isNone(kv) || ((try Ref.get(owner)) === whose && (try Ref.get(listOpen)))) return
+    try Ref.set(owner, whose)
+    try openList()
+    try Effect.ignore(kv.value.set(ownerKey, whose))
+  }
+
+  effect function settleWaiting(forgetsEverything: boolean) {
+    if (Option.isNone(kv) || (try Ref.get(owner)) === "") return
+    const waiting = forgetsEverything ? undefined : try keptBy("")
+    if (!forgetsEverything && waiting === undefined) return
+    const facts = waiting ? leftWaiting(try machine.get(), waiting) : []
+    if (facts.length === waiting?.facts.length) return
+    try Effect.ignore(facts.length === 0 ? kv.value.remove(factsKey("")) : kv.value.set(factsKey(""), JSON.stringify(facts)))
+  }
+
+  const saving = (change: () => boolean!!, forgetsEverything = false) => serial.withPermits(1)(effect {
+    if (!(try Ref.get(listOpen)) && !(try openList())) return false
+    if (!(try change())) return false
+    if (try write()) try settleWaiting(forgetsEverything)
+    return true
+  })
+
   effect function followAccount(signedIn: GraceAccount) {
-    const whose = signedIn.tag === "GraceSignedOut" || signedIn.tag === "GraceDeviceSignedOut" ? "" : try signedInOwner(signedIn, account)
+    const whose = signedOutAccounts.has(signedIn.tag) ? "" : try signedInOwner(signedIn, account)
     if (whose !== undefined) try serial.withPermits(1)(openFor(whose))
   }
 
-  try open(try keptBy(try Ref.get(owner)))
+  if (Option.isSome(kv)) try openList()
   try fork.scoped Stream.runForEach(Stream.merge(
     Stream.changes(Stream.map(setup.changes, ({ graceAccount }) => graceAccount)),
     Stream.mapEffect(accountRefreshes(account), () => Effect.map(setup.get(), ({ graceAccount }) => graceAccount)),
@@ -189,7 +212,7 @@ const savedDetailsImpl = (account: AccountBridge | undefined) => Layer.effect(Sa
     forgetAll: () => saving(effect () => {
       const next = machine.send({ type: "forgetAll", answer: "ForgetEverything" }, sentBy("MemoryUser")) catch () => undefined
       return next !== undefined
-    }),
+    }, true),
     verifyScope: (factKey, scopeCheck) => saving(effect () => {
       const next = machine.send({ type: "verifyDetailScope", factKey, scopeCheck }, sentBy("MemoryRuntime")) catch () => undefined
       return next !== undefined

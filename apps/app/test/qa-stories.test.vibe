@@ -373,8 +373,8 @@ effect function beginPreparedWalkthrough(
   }
 }
 
-const rememberedDetails = (account?: AccountBridge) =>
-  Layer.provideMerge(Layer.provideMerge(savedDetails(account), KeyValueStore.layerMemory), Setup.machine())
+const rememberedDetails = (account?: AccountBridge, storage = KeyValueStore.layerMemory) =>
+  Layer.provideMerge(Layer.provideMerge(savedDetails(account), storage), Setup.machine())
 
 effect function queueAdaNameFill(svc: SavedDetailsService.Shape) {
   try svc.saveName("Ada")
@@ -1746,45 +1746,105 @@ describe("Grace story-driven QA coverage", () => {
     }
   })
 
-  // spec/app/savedDetails.md, "Her saved details belong to her account and close with it"
-  it.live("her details close when her account signs out, the next account sees and fills none of them, and they return with her", () => effect {
+  // spec/app/savedDetails.md, "Her saved details belong to her account and close with it"; spec/app/savedDetails.md, "A detail saved while nobody was signed in joins her account only on her yes"
+  it.live("her details close with her account, and one saved while signed out is only asked about until she taps Keep", () => effect {
     let scope = "a".repeat(64)
+    const broken = new Set<string>()
+    const storage = Layer.provide(Layer.effect(KeyValueStore.KeyValueStore, effect {
+      const kept = try KeyValueStore.KeyValueStore
+      return { ...kept, get: (key: string) => Effect.suspend(() => broken.has(key) ? Effect.fail(new KeyValueStore.KeyValueStoreError({ method: "get", key, message: "unread" })) : kept.get(key)) }
+    }), KeyValueStore.layerMemory)
     const bridge: AccountBridge = { ...signedOutTablet, status: () => Promise.resolve({ kind: "signedIn", voiceDisclosureScope: scope }) }
     const link = { tag: "GoogleLinkUnknown" } as const
-    provide rememberedDetails(bridge) {
+    provide rememberedDetails(bridge, storage) {
       const svc = try SavedDetailsService
       const setup = try Setup.Machine
-      const report = (tag: "In" | "Out") => setup.send({
-        type: "reportGraceAccount",
-        report: tag === "In" ? Setup.signedInTablet : { tag: "GraceDeviceSignedOut", emailCode: true },
-        link,
-      })
       const kv = try KeyValueStore.KeyValueStore
-      const opensFor = (whose: string) => Effect.repeat(kv.get("grace:saved-details:owner:v1"), { until: (held) => held === `device/${whose}`, schedule: Schedule.spaced("5 millis") })
-      const greets = (name: string) => Stream.runHead(Stream.filter(svc.changes, (details) => SavedDetailsModel.greetingName(details) === name))
+      const waitingKey = "grace:saved-details:v1"
+      const keyOf = (whose: string) => `${waitingKey}:device/${whose}`
+      const opensFor = (whose: string) => Effect.repeat(kv.get("grace:saved-details:owner:v1"), { until: (held) => held === whose, schedule: Schedule.spaced("5 millis") })
+      const signIn = effect (who: string) => {
+        scope = who.repeat(64)
+        try setup.send({ type: "reportGraceAccount", report: Setup.signedInTablet, link })
+        try opensFor(`device/${scope}`)
+      }
+      const signOut = effect (report: Setup.GraceAccount) => {
+        try setup.send({ type: "reportGraceAccount", report, link })
+        try opensFor("")
+      }
+      const signedOut = { tag: "GraceDeviceSignedOut", emailCode: true } as const
+      const name = Effect.map(svc.get(), (details) => SavedDetailsModel.detailAt(details, SavedDetailsModel.nameKey))
+      const fills = effect () => {
+        const { revision } = try name
+        return try svc.queueFill(SavedDetailsModel.nameKey, {
+          version: revision, task: "task-1", destination: "https://clinic.example", requestedKind: "Name", verified: true, relevant: true,
+        })
+      }
+
       try svc.saveName("Ada")
-      try report("In")
-      try opensFor(scope)
-      try report("Out")
-      try greets("")
-      scope = "b".repeat(64)
-      try report("In")
-      try opensFor(scope)
-      try svc.saveName("Rose")
-      const sent = try svc.storedFacts()
-      const refused = try svc.queueFill(SavedDetailsModel.nameKey, {
-        version: 7, task: "task-1", destination: "https://clinic.example", requestedKind: "Name", verified: true, relevant: true,
-      })
-      try report("Out")
-      try greets("")
-      scope = "a".repeat(64)
-      try report("In")
-      try greets("Ada")
-      const back = try svc.storedFacts()
+      try signIn("a")
+      const asked = try name
+      const told = SavedDetailsModel.kindsToldTo(try svc.get(), "")
+      const greeted = try svc.greetingName()
+      const filled = try fills()
+      const kept = try svc.remember(SavedDetailsModel.nameKey, asked.revision)
+      const joined = try svc.greetingName()
+      const leftOver = try kv.get(waitingKey)
+
+      try signOut({ tag: "GraceDeviceSignInNeedsCleanup" })
+      const closed = try svc.get()
+      try signIn("b")
+      const another = try svc.get()
+      try signOut(signedOut)
+
+      try svc.saveName("Peggy")
+      try signIn("a")
+      const beside = try name
+      const besideFill = try fills()
+      const declined = try svc.decline(SavedDetailsModel.nameKey, beside.revision)
+      const stays = try svc.greetingName()
+      try signOut(signedOut)
+      const stillWaits = try svc.greetingName()
+
+      broken.add(keyOf("a".repeat(64)))
+      try signIn("a")
+      const unread = try svc.get()
+      const refused = try svc.saveName("Rose")
+      broken.clear()
+      const accepted = try svc.saveName("Margaret")
+      const saved = try svc.greetingName()
+      const peggy = try kv.get(waitingKey)
+      const forgot = try svc.forgetAll()
+      const emptied = [try kv.get(waitingKey), try kv.get(keyOf("a".repeat(64)))]
+
+      try signOut(signedOut)
+      try kv.set(keyOf("c".repeat(64)), "not a list")
+      try signIn("c")
+      const damaged = try svc.saveName("Rose")
+      const untouched = try kv.get(keyOf("c".repeat(64)))
       try Effect.try(() => {
-        assert.deepEqual(sent.map(({ value }) => value), ["Rose"])
+        assert.include(asked, { status: "Missing", value: "", proposed: true, proposal: "Ada" })
+        assert.deepEqual(told, [])
+        assert.equal(greeted, "")
+        assert.isFalse(filled)
+        assert.isTrue(kept)
+        assert.equal(joined, "Ada")
+        assert.isUndefined(leftOver)
+        assert.deepEqual([closed.facts, another.facts], [[], []])
+        assert.include(beside, { status: "Stored", value: "Ada", proposed: true, proposal: "Peggy" })
+        assert.isFalse(besideFill)
+        assert.isTrue(declined)
+        assert.equal(stays, "Ada")
+        assert.equal(stillWaits, "Peggy")
+        assert.deepEqual(unread.facts, [])
         assert.isFalse(refused)
-        assert.deepEqual(back.map(({ value }) => value), ["Ada"])
+        assert.isTrue(accepted)
+        assert.equal(saved, "Margaret")
+        assert.include(peggy, "Peggy")
+        assert.isTrue(forgot)
+        assert.deepEqual(emptied, [undefined, "[]"])
+        assert.isFalse(damaged)
+        assert.equal(untouched, "not a list")
       })
     }
   })

@@ -103,29 +103,71 @@ pure def lawCancelForgetsNothing(d: SavedDetails): bool = not(canForgetAll(d, Ke
 The tablet keeps one list for each account. When an account signs in, its own
 list opens in place of the one before; when it signs out, its list closes and
 stays with it, so the next person neither sees her details nor has them sent
-or filled, and she finds them again when she signs in. Only the tablet opens a
-list, and it opens with no question waiting for a yes and no queued fill.
+or filled, and she finds them again when she signs in. A sign-out that still
+has an older sign-in to clear closes the list as well. Only the tablet opens a
+list, and no queued fill comes with it. While the tablet cannot tell who is
+signed in, for example offline, the open list stays.
 
-Details saved while nobody was signed in, those kept before the tablet knew
-accounts included, wait in a list of their own. The next account to sign in
-takes them, except where it already has that detail. While the tablet cannot
-tell who is signed in, for example offline, the open list stays.
+A list that could not be read is not an empty list. The tablet then opens
+nothing for that account, saves nothing over the list and deletes nothing. It
+reads the list again at the next account report, and before it saves the next
+detail.
 
 ```quint
-pure def adoptedFacts(owned: SavedDetails, waiting: SavedDetails): List[M::PersonalFact] =
-  owned.facts.concat(waiting.facts.select(f => not(owned.facts.some(o => o.factKey == f.factKey))))
 pure def canOpenDetails(d: SavedDetails, owned: SavedDetails, by: M::MemoryActor): bool =
   by == M::MemoryRuntime and alwaysEveryDetailIsValid(owned) and alwaysOneFactPerKey(owned) and
-  alwaysNameUsesTheNameKey(owned) and owned.facts.every(f => f.status == M::Stored and not(f.proposed) and not(f.queued))
+  alwaysNameUsesTheNameKey(owned) and owned.facts.every(f => (f.status == M::Stored or f.proposed) and not(f.queued))
 pure def openDetails(d: SavedDetails, owned: SavedDetails, by: M::MemoryActor): SavedDetails = owned
 pure def lawAnotherAccountSeesNoneOfHerDetails(d: SavedDetails, factKey: str): bool =
   detailAt(openDetails(d, initial, M::MemoryRuntime), factKey) == M::initial and
   greetingName(openDetails(d, initial, M::MemoryRuntime)) == ""
+```
+
+### A detail saved while nobody was signed in joins her account only on her yes
+
+Details saved while nobody was signed in, those kept before the tablet knew
+accounts included, wait in a list of their own, because somebody else may have
+saved them. When an account signs in, What Grace remembers asks about each one
+under Waiting for your OK, and a red dot marks that page and Settings. Until
+she taps Keep, Grace neither greets anyone with it, nor is told of it, nor
+fills it. Where her account already has that detail, the saved one is shown
+beside the question and stays until she taps Keep.
+
+Only a detail her account now holds leaves the waiting list, or all of them
+when she answers Forget everything. One she answers with Not now stays there,
+and so does one whose key her account uses for another kind of detail. The
+tablet asks again the next time it opens her list.
+
+```quint
+pure def askedAbout(mine: M::PersonalFact, waiting: SavedDetails): M::PersonalFact =
+  val other = detailAt(waiting, mine.factKey)
+  if (other.status == M::Stored and other.kind == mine.kind and other.scope == mine.scope and other.value != mine.value)
+    { ...mine, proposed: true, proposal: other.value, revision: mine.revision + 1,
+      queued: false, queuedRevision: 0, queuedTask: "", queuedDestination: "" }
+  else mine
+pure def askedAsNew(f: M::PersonalFact): M::PersonalFact =
+  { ...f, status: M::Missing, value: "", proposed: true, proposal: f.value, revision: f.revision + 1,
+    queued: false, queuedRevision: 0, queuedTask: "", queuedDestination: "" }
+pure def withWaitingAsked(owned: SavedDetails, waiting: SavedDetails): List[M::PersonalFact] =
+  owned.facts.listMap(mine => askedAbout(mine, waiting)).concat(
+    waiting.facts.select(f => not(owned.facts.some(o => o.factKey == f.factKey))).listMap(f => askedAsNew(f)))
+pure def holdsDetail(d: SavedDetails, f: M::PersonalFact): bool =
+  d.facts.some(o => o.factKey == f.factKey and o.kind == f.kind and o.scope == f.scope and
+    o.status == M::Stored and o.value == f.value)
+pure def leftWaiting(d: SavedDetails, waiting: SavedDetails): List[M::PersonalFact] =
+  waiting.facts.select(f => not(holdsDetail(d, f)))
+pure def detailsNeedHerAnswer(d: SavedDetails): bool = d.facts.some(f => f.proposed)
 pure def lawSigningInKeepsHerOwnDetails(owned: SavedDetails, waiting: SavedDetails): bool =
-  owned.facts.every(f => adoptedFacts(owned, waiting).includes(f))
+  owned.facts.every(f => withWaitingAsked(owned, waiting).some(g =>
+    g.factKey == f.factKey and g.kind == f.kind and g.scope == f.scope and g.status == f.status and g.value == f.value))
 pure def lawAWaitingListOpensWithHers(owned: SavedDetails, waiting: SavedDetails): bool =
-  (canOpenDetails(initial, owned, M::MemoryRuntime) and canOpenDetails(initial, waiting, M::MemoryRuntime)) implies
-    canOpenDetails(initial, { facts: adoptedFacts(owned, waiting) }, M::MemoryRuntime)
+  (canOpenDetails(initial, owned, M::MemoryRuntime) and canOpenDetails(initial, waiting, M::MemoryRuntime) and
+   waiting.facts.every(f => f.status == M::Stored)) implies
+    canOpenDetails(initial, { facts: withWaitingAsked(owned, waiting) }, M::MemoryRuntime)
+pure def lawAWaitingDetailIsOnlyAsked(owned: SavedDetails, waiting: SavedDetails, website: str): bool =
+  withWaitingAsked(owned, waiting).every(g => not(usableOn(g, website)) or owned.facts.includes(g))
+pure def lawNoWaitingDetailIsLostWithoutHerYes(d: SavedDetails, waiting: SavedDetails): bool =
+  waiting.facts.every(f => leftWaiting(d, waiting).includes(f) or holdsDetail(d, f))
 ```
 
 ### Deleting a detail changes only that detail and never cancels a commitment
@@ -263,7 +305,8 @@ pure val dValues = Set(initial, { facts: List(savedName) }, { facts: List(savedN
   { facts: List({ ...M::exampleProposedFact, factKey: "name", kind: M::Name, proposal: "Grace" }) })
 pure val ownedValues = Set(initial, { facts: List(savedName) }, { facts: List(savedName, M::exampleProposedFact) },
   { facts: List({ ...savedName, value: "Rose" }) })
-pure val waitingValues = Set(initial, { facts: List({ ...savedName, value: "Rose" }) })
+pure val waitingValues = Set(initial, { facts: List({ ...savedName, value: "Rose" }) },
+  { facts: List(savedName, { ...savedName, factKey: "address", kind: M::Address, value: "12 Elm St" }) })
 pure val wantedValues: Set[M::FactKind] = Set(M::Name, M::ContactEmail, M::Address, M::SignInIdentifier)
 pure val websiteValues = Set("https://clinic.example", "")
 pure val versionValues = Set(0, 1, 2, 3, 4)

@@ -7,11 +7,13 @@ import { createRoot } from "react-dom/client";
 import { expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
+import { detailAt, nameKey } from "../gen/app__savedDetails.effect.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
 import { Agent } from "../src/agent.vibe";
 import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
 import { careStep } from "../src/replyControls.vibe";
+import { SavedDetailsService } from "../src/savedDetails.vibe";
 import { homeTrack, type Shortcut } from "../src/shortcuts.vibe";
 import { seededCareBoundary, setTabletOnline, testMedicinesFixture } from "./careFixtures.ts";
 import { fakeEnclave } from "./fakeEnclave.ts";
@@ -741,8 +743,29 @@ it("Rides booking, Delivery item edit/checkout, Services visit-day, HazardSheet,
   await act(() => userEvent.type(page.getByLabelText("What should Grace call you?"), "Eleanor"));
   await act(() => userEvent.click(page.getByRole("button", { name: "Save name" })));
   await expect.element(page.getByText("Eleanor")).toBeVisible();
+
+  // spec/app/savedDetails.md, "A detail saved while nobody was signed in joins her account only on her yes"
+  const ask = (value: string) => act(() => runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) =>
+    Effect.flatMap(svc.get(), (details) => svc.propose({ factKey: nameKey, kind: "Name", scope: "", value, source: "FreshUserChoice", version: detailAt(details, nameKey).revision })))));
+  const waiting = page.getByRole("region", { name: "Waiting for your OK" });
+  const row = page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "What Grace remembers" });
+  await expect.element(row).not.toHaveAccessibleDescription("Needs you");
+  await ask("Nell");
+  await expect.element(waiting.getByText("Nell", { exact: true })).toBeVisible();
+  await expect.element(waiting.getByText("Saved now: Eleanor", { exact: true })).toBeVisible();
+  await expect.element(row).toHaveAccessibleDescription("Needs you");
+  const notNow = waiting.getByRole("button", { name: "Not now" });
+  await expect.element(notNow).toHaveAttribute("data-quint", "declineDetail");
+  await act(() => userEvent.click(notNow));
+  await expect.element(waiting).not.toBeInTheDocument();
+  await expect.element(row).not.toHaveAccessibleDescription("Needs you");
+  await ask("Ellie");
+  const keep = waiting.getByRole("button", { name: "Keep" });
+  await expect.element(keep).toHaveAttribute("data-quint", "rememberDetail");
+  await act(() => userEvent.click(keep));
+  await expect.element(page.getByRole("region", { name: "Saved details" }).getByText("Ellie")).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Settings" })));
-  await expect.element(page.getByText(/Good (?:morning|afternoon|evening), Eleanor/)).toBeVisible();
+  await expect.element(page.getByText(/Good (?:morning|afternoon|evening), Ellie/)).toBeVisible();
 });
 
 // spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"
