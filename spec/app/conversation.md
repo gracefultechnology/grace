@@ -941,7 +941,8 @@ all of them. That answer takes the place of her greeting. With nothing to
 answer, a reply she was saying stays whole, and she says it again from its
 start, unless Margaret has a draft or has said or chosen something since. Then
 the tablet's message is forgotten. The microphone is turned back on if the
-drop turned it off. An answer picked up this way only answers: the host gives
+drop turned it off, also when it went off as a busy service while Grace was
+thinking, just before the tablet knew of the drop. An answer picked up this way only answers: the host gives
 the turn no request of hers, so it acts on nothing.
 
 ```quint
@@ -1000,9 +1001,11 @@ else: a plan Grace offers can still be started, and her question and its choices
 stay. If the new session was listening and came to a normal end, the Mic switch
 shows off and nothing is written. She is not
 told if it ended because she left the screen, or if she has talked, asked
-something else or closed Grace since. Without the internet she is told that
-first, as for any failure, and the other sentence waits until the connection is
-back and Grace has answered. A website using the microphone is
+something else or closed Grace since. When the internet turns out to be lost
+before she is told, the busy service was the internet: the no-internet message
+takes the place of that sentence, and the microphone comes back on with the
+connection. That she is signed out or has used her allowance still waits until
+the connection is back and Grace has answered. A website using the microphone is
 reported only while Grace's microphone is on; with it off there is nothing to
 stop.
 
@@ -1042,6 +1045,10 @@ pure def stepTellingOfLostWordsChangesNothingElse(before: Conversation, via: str
 pure def lawLostWordsCanBeToldOnceGraceHasAnswered(online: bool, c: Conversation, lostIn: int, failure: SpeechFailure): bool =
   (tellsOfLostWords(online, c, lostIn) and failure != WebsiteMicrophone and not(toldByTablet(speechFailureText(failure)))) implies
     (online and canTellLostWords(c, c.generation, lostIn, failure, ConversationRuntime) and not(awaitsAnswer(c)))
+pure def dropExplainsLostWords(c: Conversation, lostIn: int, failure: SpeechFailure): bool =
+  c.exchange == lostIn and failure == ServiceBusy
+pure def lawADropNeverHidesThatSheIsSignedOutOrOutOfAllowance(c: Conversation, lostIn: int, failure: SpeechFailure): bool =
+  (failure == SignedOut or failure == NoAllowance) implies not(dropExplainsLostWords(c, lostIn, failure))
 pure def sometimesListeningEndedByFailure(c: Conversation): bool =
   not(c.voice) and c.turn == Ready and c.messages.some(m => m.text == speechFailureText(WebsiteMicrophone))
 ```

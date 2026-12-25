@@ -3,7 +3,7 @@ import { homePaused } from "@repo/shared"
 import { Machine as Notices, sheetShows } from "../gen/app__notices.effect.vibe"
 import { reminderSubject } from "./care/reminders.ts"
 import { Machine as PasswordViews, type GuideMic } from "../gen/app.effect.vibe"
-import { Schemas as ConversationSchemas, apply as applyConversation, currentQuestionText, echoTailMs, failureWhile, firstWordLimitMs, initial as initialConversation, interruptedLatest, isEcho, microphoneLimitMs, losesHerWords, needsSession, overtaken, replacesSession, sendsHerVoice, showsHeardWords, speechFailureText, tellsOfLostWords, type SecretSpeechToken, thinksAboutWhatSheSaid, turnsMicOff, unclearSpokenAnswer, unfinishedWaitMs, voiceDisclosure } from "../gen/app__conversation.effect.vibe"
+import { Schemas as ConversationSchemas, apply as applyConversation, currentQuestionText, dropExplainsLostWords, echoTailMs, failureWhile, firstWordLimitMs, initial as initialConversation, interruptedLatest, isEcho, microphoneLimitMs, losesHerWords, needsSession, overtaken, replacesSession, sendsHerVoice, showsHeardWords, speechFailureText, tellsOfLostWords, type SecretSpeechToken, thinksAboutWhatSheSaid, turnsMicOff, unclearSpokenAnswer, unfinishedWaitMs, voiceDisclosure } from "../gen/app__conversation.effect.vibe"
 import type { SpeechFailure } from "../gen/app__conversation.ts"
 import { graceAccountStartSpeechCall, graceAccountStopSpeechCall, Machine as Setup, type Setup as SetupState } from "../gen/app__setup.effect.vibe"
 import { graceWakeChimeCall, graceWakeConfigureCall, graceWakeRequestPermissionCall, graceWakeStatusCall, mayArmWake } from "../gen/app__wake.effect.vibe"
@@ -834,7 +834,7 @@ effect function keepUnsent(workspace: Workspaces.Shape, said: Ref.Ref<Unsent>, w
 }
 
 // spec/app/conversation.md, "Without the internet, only something blocked shows the no-internet message, and typed messages wait"
-effect function watchConnection(workspace: Workspaces.Shape, said: Ref.Ref<Unsent>, cutOff: Ref.Ref<boolean>, micLost: Ref.Ref<boolean>) {
+effect function watchConnection(workspace: Workspaces.Shape, said: Ref.Ref<Unsent>, cutOff: Ref.Ref<boolean>, micLost: Ref.Ref<boolean>, lostWords: Ref.Ref<LostWords>) {
   let before = try workspace.get()
   try Stream.runForEach(workspace.changes, effect (now) => {
     const was = before
@@ -846,10 +846,13 @@ effect function watchConnection(workspace: Workspaces.Shape, said: Ref.Ref<Unsen
     }
     const speaking = conversation.turn === "Speaking" && conversation.origin !== "OpeningLine"
     try Ref.set(cutOff, speaking)
-    try Ref.set(micLost, conversation.voice)
+    const lost = try Ref.get(lostWords)
+    const dropped = lost !== undefined && dropExplainsLostWords(conversation, lost.exchange, lost.failure)
+    if (dropped) try Ref.set(lostWords, undefined)
+    try Ref.set(micLost, conversation.voice || dropped)
     if (now.assistant.conversation.voice) workspace.send({ type: "interact", input: { tag: "StopVoice" } }, sentBy("Person")) catch () => undefined
     const unsent = conversation.voice ? try keepUnsent(workspace, said, was) : "Nothing"
-    if (unsent !== "Nothing" || speaking || conversation.turn === "Thinking" || activity === "DoingWork" || activity === "WebsiteWait") try tellNoInternet(workspace, unsent === "Kept")
+    if (unsent !== "Nothing" || dropped || speaking || conversation.turn === "Thinking" || activity === "DoingWork" || activity === "WebsiteWait") try tellNoInternet(workspace, unsent === "Kept")
   })
 }
 
@@ -1377,7 +1380,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
   }
   try fork.scoped onEachOpening(workspace, (token) => listen(undefined, token), replies, openingCapture, cutOff, agentAwaited)
   try fork.scoped watchAgentReady(workspace, agentAwaited, (token) => listen(undefined, token))
-  try fork.scoped watchConnection(workspace, said, cutOff, micLost)
+  try fork.scoped watchConnection(workspace, said, cutOff, micLost, lostWords)
   try fork.scoped watchReturn(workspace, replies, cutOff, micLost, listen())
   // spec/app/shell.md, "Low battery pauses background work and lets Android sleep"
   if (native) {

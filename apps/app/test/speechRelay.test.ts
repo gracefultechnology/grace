@@ -16,6 +16,7 @@ import { fixtureRelay, relayQueueFrames, speechMarks, speechUplink, spokenTurn }
 type Socket = InstanceType<ReturnType<typeof fixtureRelay>["Socket"]>;
 const network: { answer: typeof fetch } = { answer: fetch };
 const throughNetwork: typeof fetch = (input, init) => network.answer(input, init);
+const margaretsAccount = "6b1f3c1e-5a0f-4b55-9a0e-0d5a2c9f7e11";
 const soon = <T>(read: () => T) => expect.poll(read, { timeout: 10_000, interval: 5 });
 
 async function talking(accountId?: string) {
@@ -522,7 +523,7 @@ it("Words still waiting when her turn ends never reach the service after Grace r
 
 // spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
 it("Listening that starts again when the internet returns is timed from its own start", async () => {
-  const { relay, talk, speak, conversation, connect } = await talking("6b1f3c1e-5a0f-4b55-9a0e-0d5a2c9f7e11");
+  const { relay, talk, speak, conversation, connect } = await talking(margaretsAccount);
   await talk();
   await soon(() => { speak(1); return relay.heardFrames; }).toBeGreaterThan(0);
   expect(speechMarks()).toEqual(["started", "recording", "open", "ready", "connected"]);
@@ -571,13 +572,14 @@ it.each([true, false])("A session lost while Grace thinks about what she said is
 it.each([
   { then: "Grace answers", tells: "ServiceBusy" },
   { then: "Grace answers, her allowance used up,", tells: "NoAllowance" },
-  { then: "the internet drops and returns before Grace answers", tells: "ServiceBusy" },
+  { then: "the internet drops and returns before Grace answers", tells: undefined },
+  { then: "the internet drops and returns before Grace answers, her allowance used up,", tells: "NoAllowance" },
   { then: "she talks again first", tells: undefined },
   { then: "she closes Grace first", tells: undefined },
   { then: "she left the screen, which ended it", tells: undefined },
   { then: "Grace answers one that was listening and came to a normal end,", tells: undefined },
 ] as const)("A replacement lost before she adds to the request turns the microphone off, and when $then she is told of it: $tells", async ({ then, tells }) => {
-  const { relay, socket, asks, talk, speak, said, conversation, send, connect, microphones } = await talking();
+  const { relay, socket, asks, talk, speak, said, conversation, send, connect, microphones } = await talking(margaretsAccount);
   const listened = then.includes("was listening");
   relay.turns = [...spokenTurn("Call Anna")];
   await talk();
@@ -633,6 +635,11 @@ it.each([
     await send({ type: "interact", input: { tag: "Respond", token: conversation().generation, text: "Calling Anna.", isQuestion: false, answers: [], audible: false } }, "Host");
   }
   if (tells) await soon(() => said().slice(-2)).toEqual(["Calling Anna.", speechFailureText(tells)]);
+  if (then === "the internet drops and returns before Grace answers") {
+    await soon(() => [conversation().turn, conversation().voice]).toEqual(["Listening", true]);
+    relay.turns = [...spokenTurn("Call the pharmacy")];
+    await soon(() => { speak(1); return said().slice(2); }).toEqual(["Calling Anna.", "Call the pharmacy"]);
+  }
   if (listened) {
     await Effect.runPromise(Effect.sleep(200));
     expect([said().slice(2), conversation().turn, conversation().voice]).toEqual([["Calling Anna."], "Ready", false]);
