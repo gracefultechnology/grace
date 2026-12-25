@@ -180,7 +180,7 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
   const networkEvent = networkStepEvent(workspace.device.connectivity);
   const secureAddress = showsSecureIndicator(browser) ? activeUrl : undefined;
   const failure = failures[active.load];
-  const view = pageView(active, workspace.device.connectivity === "Online" || workspace.device.connectivity === "CaptivePortal");
+  const view = pageView(active, workspace.device.connectivity === "Online");
   const activeParsed = URL.parse(activeUrl);
   const observedUrl = observation ? URL.parse(observation.result.url) : null;
   const observedLogin = observation !== undefined && observedOnActiveTab(observation, workspace) &&

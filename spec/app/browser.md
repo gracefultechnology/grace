@@ -504,7 +504,8 @@ pure def sometimesAHungLoadOffersReload(b: Browser): bool = activeTab(b).load ==
 ### Opened offline, the browser shows the offline page, never a blank page
 
 Internet opens whether or not the tablet is connected. A network that asks
-for its sign-in counts as connected here, so its sign-in page can show. While
+for its sign-in counts as not connected here, because it holds back every
+website and its own page [cannot open](./network.md#a-network-that-needs-web-sign-in-says-the-tablet-cannot-open-its-page). While
 the tablet is not connected, the page area shows Grace's offline page in the browser's own grey, never a
 blank or black page and never plum, in Camilla's words: "Not connected to the
 internet" over "Websites need the internet." ("Connected, but no internet"

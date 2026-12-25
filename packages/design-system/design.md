@@ -146,7 +146,7 @@ Pages that belong to someone else, such as Google's sign-in or a library's Wi‑
 
 ## Sheets
 
-A sign-in page Grace opens (an email company's, or a Wi‑Fi network's) is a sheet over the app window: `rounded-card`,
+An email company's sign-in page that Grace opens is a sheet over the app window: `rounded-card`,
 `shadow-dialog`, its header the site's name over its address with a lock, and its close on the right, where every
 Grace window closes, as a glass pill with ✕ and a word: "Close" when nothing is lost, "Cancel" when leaving stops the
 sign-in.
@@ -159,10 +159,10 @@ can talk, and her window opens over the sheet.
 ## Wi‑Fi
 
 Settings › Wi‑Fi's top card is the one network the tablet is on or joining, always the same raised card: Connecting…
-with a spinner, Connected with its signal, Couldn't connect with Try again, or Sign in when the network's page waits.
+with a spinner, Connected with its signal, Couldn't connect with Try again, or, when the network needs a sign-in page, a line that says this tablet can't open it.
 The network chosen moves up into it at once and leaves the list below. Offline, it reads "Not connected · Choose your
 network below", with no button: the networks are right there. The connected network opens to its own page, whose one
-action is Forget this network (`tinted-warn`), confirmed in a dialog. A network's sign-in page opens by itself.
+action is Forget this network (`tinted-warn`), confirmed in a dialog.
 
 The rail's Wi‑Fi mark follows the same states: the signal arcs lit to the network's strength while connected, lit
 in turn while joining, struck through in `destructive` while there is no internet.

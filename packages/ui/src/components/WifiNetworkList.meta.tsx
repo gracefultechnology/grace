@@ -19,13 +19,12 @@ export const settingsPage = (story: () => ReactNode) => <div className="w-[852px
 const select = fn();
 const more = fn();
 const retry = fn();
-const signIn = fn();
 const getHelp = fn();
 const open = fn();
 const turnOn = fn();
 
 export const meta: ComponentMeta<WifiNetworkListProps> = {
-  args: { current, networks: nearby, onSelect: select, onExpandedChange: more, onTurnOn: turnOn, onRetry: retry, onSignIn: signIn, onOpenCurrent: open },
+  args: { current, networks: nearby, onSelect: select, onExpandedChange: more, onTurnOn: turnOn, onRetry: retry, onOpenCurrent: open },
   examples: {
     Expanded: { expanded: true },
     Connecting: { current: { name: "NETGEAR-4F2", signal: 2, state: "connecting" }, networks: nearby.filter((n) => n.name !== "NETGEAR-4F2") },
@@ -33,7 +32,7 @@ export const meta: ComponentMeta<WifiNetworkListProps> = {
     "Join failed": { current: { name: "NETGEAR-4F2", signal: 2, state: "failed" }, networks: nearby.filter((n) => n.name !== "NETGEAR-4F2") },
     "Join failed, still connected": { current: { name: "NETGEAR-4F2", signal: 2, state: "failed" }, networks: [{ name: "Home Network", signal: 3, locked: true, connected: true }, ...nearby.filter((n) => n.name !== "NETGEAR-4F2")] },
     "No internet": { current: { name: "Home Network", signal: 3, state: "noInternet" }, onGetHelp: getHelp },
-    "Sign in": { current: { name: "Riverside Library Guest", signal: 2, state: "signIn" }, networks: nearby.slice(1) },
+    "Sign-in needed": { current: { name: "Riverside Library Guest", signal: 2, state: "signInNeeded" }, networks: nearby.slice(1) },
     "Nothing nearby": { status: "none", current: undefined, networks: [], action: <Button variant="prominent" size="pill">Look again</Button> },
   },
   decorator: settingsPage,
@@ -52,9 +51,10 @@ export const meta: ComponentMeta<WifiNetworkListProps> = {
       await expect(canvas.getByText("Choose your network below")).toBeTruthy();
       await expect(canvas.queryByRole("button", { name: "Connect" })).toBeNull();
     },
-    "Sign in": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
-      await userEvent.click(within(canvasElement).getByRole("button", { name: "Sign in" }));
-      await expect(signIn).toHaveBeenCalled();
+    "Sign-in needed": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+      const canvas = within(canvasElement);
+      await expect(canvas.getByText("This network needs a sign-in page that this tablet can’t open. You can choose another network.")).toBeTruthy();
+      await expect(canvas.queryByRole("button", { name: /Sign in/ })).toBeNull();
     },
     "No internet": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       await userEvent.click(within(canvasElement).getByRole("button", { name: "Get help" }));
