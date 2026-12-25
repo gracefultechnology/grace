@@ -11775,10 +11775,34 @@ function billRow(source) {
   const result = paymentResult();
   if (!result && BILL.submittedAt !== null) return `<div class="a-att" data-t="bill" role="status" style="margin-top:14px"><span class="ft" style="color:var(--gx-site-brand)">${axi('file', 26, 2)}</span><div><div class="a-ttl" style="font-size:22px">A bill from ${BILL.payee} · ${BILL.amount} · Sent ${tLab(BILL.submittedAt)}, not confirmed yet</div><div class="a-sub">Please don’t pay it again.</div></div><span class="a-btns"><button class="a-btn" data-ax="gx-check-chase" data-t="checkchase">${axi('fwd', 22, 2.2)}Check with Chase</button></span></div>`;
   if (result) return `<div class="a-att" data-t="payresult" role="status" style="margin-top:14px"><span class="ft" style="color:var(--gx-ok)">${axi('check', 28, 2.6)}</span><div><div class="a-ttl" style="font-size:22px">${esc(result)}</div><div class="a-sub">You don’t need to pay this bill again.</div></div></div>`;
-  return `<div class="a-att" data-t="bill" style="margin-top:14px"><span class="ft" style="color:var(--gx-site-brand)">${axi('file', 26, 2)}</span><div><div class="a-ttl" style="font-size:22px">Pay it on ${BILL.site}</div></div><span class="a-btns"><button class="a-btn" data-ax="gx-pay-bill:${esc(source)}" data-t="paybill">${axi('fwd', 22, 2.2)}Help me pay this bill</button></span></div>`;
+  return `<div class="a-att" data-t="bill" style="margin-top:14px"><span class="ft" style="color:var(--gx-site-brand)">${axi('file', 26, 2)}</span><div><div class="a-ttl" style="font-size:22px">Pay it on ${BILL.site}</div></div><span class="a-btns"><button class="a-btn" data-ax="gx-pay-bill:${esc(source)}" data-t="paybill"${source === 'Documents' ? lookStory('offersToPay') : ''}>${axi('fwd', 22, 2.2)}Help me pay this bill</button></span></div>`;
 }
 
-LAYER.act('pay-bill', (source) => helpPayBill(source || 'Documents'));
+function askToPay(doc) {
+  if (BILL.submittedAt !== null && !S.paid) {
+    graceBeside(unconfirmedWords());
+    return;
+  }
+  if (!attachForGrace({ name: titleOf(doc), health: aboutHealth(doc) })) return;
+  Object.assign(S, { open: true, started: true, mini: false, expanded: false });
+  $('field').value = `Help me pay ${titleOf(doc)}`;
+  G.render();
+}
+
+LAYER.act('pay-bill', (source) => {
+  const doc = source === 'Documents' && docByName(state.open);
+  if (doc) askToPay(doc);
+  else helpPayBill(source || 'Documents');
+});
+LAYER.canned((lower) => {
+  if (!/^\s*help me pay chase statement\b/.test(lower) || S.paid) return null;
+  if (BILL.submittedAt !== null) return unconfirmedWords();
+  queueMicrotask(() => {
+    helpPayBill('Documents');
+    G.render();
+  });
+  return 'Opening Chase for you.';
+});
 LAYER.act('check-chase', () => {
   LAYER.run('site', 'chase');
   graceBeside('Here’s Chase. Sign in, then look at your payment activity to see whether it went through.');
@@ -12632,7 +12656,7 @@ LAYER.hook('axRender', (original) => () => {
   original();
 });
 
-LAYER.rule('documents', 'Documents holds Margaret’s papers: one list over the tablet and the papers Susan shares, newest first. Ring a paper with its target (fd-0, fd-1, …). To open one, send "documents": {"open": "fd-N"}; to read the open page aloud, send "documents": {"read": true}. Say only what the page says, and only amounts and dates that are on it. On a bill, never pay: point at “Help me pay this bill” (target paybill); only her own tap starts it. Sharing a paper is her tap on Share.');
+LAYER.rule('documents', 'Documents holds Margaret’s papers: one list over the tablet and the papers Susan shares, newest first. Ring a paper with its target (fd-0, fd-1, …). To open one, send "documents": {"open": "fd-N"}; to read the open page aloud, send "documents": {"read": true}. Say only what the page says, and only amounts and dates that are on it. On a bill, never pay: point at “Help me pay this bill” (target paybill). Her tap attaches the page and writes “Help me pay” with the paper’s name in the message box for her to send; only then help her on Chase’s website. Sharing a paper is her tap on Share.');
 LAYER.rule('*', 'Photos and Documents replace the Files app: pictures are in Photos, papers in Documents. "files": {"tab": "Photos" or "Documents", "find": …} opens the right one and rings the item.');
 
 LAYER.apply('documents', (value) => {
