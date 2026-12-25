@@ -40,12 +40,15 @@ function pageTargets(observation: LinkObservation) {
       ? "TabletOnlyControl"
       : "PlainTarget";
   };
+  const guarded = controls.filter((element) => targetOf(element) !== "PlainTarget");
+  const unplaced = guarded.some((element) => element.bounds === undefined && element.inViewport);
   const strictest = (elements: readonly PageElement[]) => elements.map(targetOf).reduce(strictestTarget, "PlainTarget");
 
   return {
+    places: guarded.map(({ label, bounds }) => [label, bounds?.x, bounds?.y, bounds?.width, bounds?.height]),
     touched: (at: Point, scrolling: boolean): ScreenTarget => {
       const under = (reach: number) => controls.filter((element) => element.bounds !== undefined && covers(element.bounds, at, reach));
-      if (!scrolling && hiddenFrames.some((frame) => covers(frame.bounds, at, 0))) return unseen;
+      if (!scrolling && (unplaced || hiddenFrames.some((frame) => covers(frame.bounds, at, 0)))) return unseen;
       const direct = under(0);
       return strictest(direct.length > 0 ? direct : under(fingerReachPx));
     },
@@ -63,9 +66,9 @@ export function classifyWebsiteTarget(
   page: Rect,
   control: Pick<ScreenControl, "msg" | "key" | "text">,
   points: readonly Point[],
-): ScreenTarget {
-  if (observation === undefined) return unseen;
-  const { touched, typed } = pageTargets(observation);
+): { readonly target: ScreenTarget; readonly mark: string } {
+  if (observation?.result.readyState !== "complete") return { target: unseen, mark: "" };
+  const { places, touched, typed } = pageTargets(observation);
   const kind = control.msg.kind;
   const under = points.map((point) => {
     const at = onPage(observation.result, page, point);
@@ -73,5 +76,5 @@ export function classifyWebsiteTarget(
   });
   const focus = kind === "TypeText" ? [typed(/[\r\n]/u.test(control.text), points.length > 0)]
     : kind === "PressKey" ? [typed(control.key === "Enter", false)] : [];
-  return [...under, ...focus].reduce(strictestTarget, "PlainTarget");
+  return { target: [...under, ...focus].reduce(strictestTarget, "PlainTarget"), mark: JSON.stringify([observation.documentId, places]) };
 }

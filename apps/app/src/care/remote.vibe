@@ -376,7 +376,7 @@ effect function mirrorRemoteEnd(remote: CallingService.Shape, remoteState: Recor
 }
 
 export service WebsiteTouch {
-  targetOf(doc: Document | undefined, control: ScreenControl): ScreenTarget!!
+  look(doc: Document | undefined, control: ScreenControl): { readonly target: ScreenTarget; readonly mark: string }!!
 }
 
 export effect function applyScreenControl(
@@ -432,9 +432,9 @@ export effect function applyScreenControl(
     return false
   }
   const launcherTarget = doc === undefined ? strictestTarget("TabletOnlyControl", parsed.msg.target) : classifyScreenTarget(doc, parsed)
-  const target = options?.website === undefined || parsed.msg.targetViewportEpoch !== before.viewportEpoch || before.videoRedacted
-    ? launcherTarget
-    : strictestTarget(launcherTarget, try options.website.targetOf(doc, parsed))
+  const website = parsed.msg.targetViewportEpoch !== before.viewportEpoch || before.videoRedacted ? undefined : options?.website
+  const seen = website === undefined ? undefined : try website.look(doc, parsed)
+  const target = seen === undefined ? launcherTarget : strictestTarget(launcherTarget, seen.target)
   const msg = { ...parsed.msg, target }
   const verdict = evaluateRemoteCommand(before, parsed.who, msg)
   const recorded = Effect.as(remote.receive({ type: "sendScreenMsg", who: parsed.who, msg }, sharedSentBy("Phone")), true) catch () => false
@@ -464,7 +464,13 @@ export effect function applyScreenControl(
     const session = screenCapture === undefined
       ? undefined
       : (timeout(tryPromise(() => screenCapture.getRemoteSessionStatus()), "2 seconds") catch () => undefined)
-    if (screenCapture !== undefined && session?.active === true) {
+    const seenAgain = website === undefined ? undefined : try website.look(doc, parsed)
+    const targetNow = [seenAgain?.target ?? target, doc === undefined ? target : classifyScreenTarget(doc, parsed)].reduce(strictestTarget, target)
+    const stands = seenAgain?.mark === seen?.mark &&
+      evaluateRemoteCommand(try remote.state(), parsed.who, { ...msg, target: targetNow }) === "AcceptedCommand"
+    if (!stands) {
+      applied = false
+    } else if (screenCapture !== undefined && session?.active === true) {
       const typable = msg.kind !== "TypeText" || doc === undefined || focusForNativeText(doc, accepted)
       const nativeInput = typable ? toNativeRemoteAction(accepted, doc) : undefined
       const injected = nativeInput === undefined

@@ -43,6 +43,7 @@ import java.lang.reflect.Method;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public final class GraceRemoteAgentService extends Service {
  public static final String PERMISSION_CONTROL_REMOTE_SESSION = "technology.graceful.grace.permission.CONTROL_REMOTE_SESSION";
@@ -120,6 +121,7 @@ public final class GraceRemoteAgentService extends Service {
   thread.setDaemon(true);
   return thread;
  });
+ private final AtomicInteger unfinishedActions = new AtomicInteger();
  private MediaProjection mediaProjection;
  private MediaProjection.Callback projectionCallback;
  private VirtualDisplay virtualDisplay;
@@ -403,6 +405,7 @@ public final class GraceRemoteAgentService extends Service {
   broadcastStatus();
  }
 
+ // spec/shared/calling.md, "A helper's tap on a button only Margaret may press shows as a point and is never dispatched"
  private void dispatchRemoteAction(Bundle extras, Messenger replyTo) {
   String actionId = extras.getString(EXTRA_ACTION_ID, "");
   String kind = extras.getString(EXTRA_ACTION_KIND, "");
@@ -420,10 +423,17 @@ public final class GraceRemoteAgentService extends Service {
    reportActionResult(replyTo, actionId, false, "session_token_mismatch", 0L);
    return;
   }
+  if (unfinishedActions.getAndIncrement() > 0 && !"scroll".equalsIgnoreCase(kind.trim())) {
+   unfinishedActions.decrementAndGet();
+   reportActionResult(replyTo, actionId, false, "busy", 0L);
+   return;
+  }
   long expectedGeneration = sessionGeneration;
   Bundle copy = new Bundle(extras);
   inputExecutor.execute(() -> {
-   String failure = executeAction(kind, copy, expectedGeneration);
+   String failure;
+   try { failure = executeAction(kind, copy, expectedGeneration); }
+   finally { unfinishedActions.decrementAndGet(); }
    long elapsedMs = Math.max(0L, SystemClock.elapsedRealtime() - startedAt);
    reportActionResult(replyTo, actionId, failure == null, failure == null ? "ok" : failure, elapsedMs);
   });

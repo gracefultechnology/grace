@@ -7,6 +7,7 @@ import { observationMatches } from "../gen/app__browser.ts";
 import { initial as initialMailbox } from "../gen/app__email.ts";
 import { openEmailLink } from "../gen/app__handoffs.ts";
 import { Machine as Notices } from "../gen/app__notices.effect.vibe";
+import { Machine as Setup } from "../gen/app__setup.effect.vibe";
 import { Machine as WebsiteRequests } from "../gen/app__websiteRequests.effect.vibe";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
@@ -19,6 +20,7 @@ import { builtInCalendar, seededCareBoundary, setTabletOnline } from "./careFixt
 import { fakeEnclave } from "./fakeEnclave.ts";
 import { androidPagePluginAtItsBoundary } from "./journey.tsx";
 import { actOnScreen, mount } from "./screen.tsx";
+import { signedOutTablet } from "./tabletAccount.ts";
 import "../src/main.css";
 
 actOnScreen();
@@ -306,7 +308,7 @@ it("Email link handoff declines unreleased or stale links and opens a released l
   await expect.element(page.getByRole("textbox", { name: "Address" })).toHaveValue(handoffUrl);
 });
 
-// spec/app/workspace.md, "Story: Tap the website's button myself, and keep what may have happened"
+// spec/app/workspace.md, "Story: Tap the website's button myself, and keep what may have happened"; spec/concierge/billPayGuardrails.md, "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"
 it("Website commitment review points after confirm and keeps durable key", async () => {
   const pointed: string[] = [];
   const dispatched: string[] = [];
@@ -349,9 +351,10 @@ it("Website commitment review points after confirm and keeps durable key", async
     },
   });
 
-  const runtime = ManagedRuntime.make(application(surface.plugin, undefined, { native: true }));
+  const runtime = ManagedRuntime.make(application(surface.plugin, undefined, { native: true, account: signedOutTablet }));
   await mount(runtime);
   await setTabletOnline(runtime, true);
+  await expect.poll(async () => (await runtime.runPromise(Effect.flatMap(Effect.service(Setup), (setup) => setup.get()))).graceAccount.tag).toBe("GraceDeviceSignedOut");
   const readWs = () => runtime.runPromise(Effect.flatMap(Workspaces, (ws) => ws.get()));
 
   await act(() => userEvent.click(page.getByRole("button", { name: /^Internet\b/ })));

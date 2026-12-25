@@ -10,7 +10,7 @@ import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, inject, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { Machine as PageLayers } from "../gen/app__surface.effect.vibe";
+import { covers, Machine as PageLayers } from "../gen/app__surface.effect.vibe";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
 import { application } from "../src/app.vibe";
@@ -296,13 +296,16 @@ async function connectBothBrowserSfuPeers(
 }
 
 function nativeInjection() {
-  const session = { active: false };
+  const session: { active: boolean; asked: () => void } = { active: false, asked: () => undefined };
   const actions: NativeRemoteActionInput[] = [];
   const pauses: boolean[] = [];
-  const status = (): Promise<RemoteSessionStatus> => Promise.resolve({
-    active: session.active, paused: false, pauseReason: "", videoCallingEnabled: true, remoteControlEnabled: true,
-    remoteAgentInstalled: true, lastTeardownMs: 0, lastKillTrigger: "",
-  });
+  const status = (): Promise<RemoteSessionStatus> => {
+    session.asked();
+    return Promise.resolve({
+      active: session.active, paused: false, pauseReason: "", videoCallingEnabled: true, remoteControlEnabled: true,
+      remoteAgentInstalled: true, lastTeardownMs: 0, lastKillTrigger: "",
+    });
+  };
   const screenCapture: ScreenCapturePlugin = {
     startRemoteSession: status,
     stopRemoteSession: (input) => Promise.resolve({ stopped: true, trigger: input?.trigger ?? "", teardownMs: 1, slaMet: true }),
@@ -647,27 +650,32 @@ describe("Real-SFU Calling & Remote Control", () => {
     const pair = await startBrowserSfuPair("grace-browser-suite-d");
     const native = nativeInjection();
     const shop = "https://shop.example/checkout";
-    const site: { focused: keyof typeof shopControls | undefined; readable: boolean } = { focused: undefined, readable: true };
-    const pageRect = () => runtime.runSync(Effect.flatMap(Effect.service(PageLayers), (m) => m.get())).page;
+    const site: { focused: keyof typeof shopControls | undefined; readable: boolean; readyState: string; orderLifted: number; answered: () => void; routed: Promise<void> } =
+      { focused: undefined, readable: true, readyState: "complete", orderLifted: 0, answered: () => undefined, routed: Promise.resolve() };
+    const layer = () => runtime.runSync(Effect.flatMap(Effect.service(PageLayers), (m) => m.get()));
+    const pageRect = () => layer().page;
     const website = androidPagePluginAtItsBoundary({
       answerFileChooser: ({ open }) => {
         if (open) native.filePicker(true);
         return Promise.resolve();
       },
+      setOcclusionRects: () => site.routed,
       controlPage: () => {
         if (!site.readable) return Promise.reject(new Error("The page did not answer"));
         const { width, height } = pageRect();
-        return Promise.resolve({
+        const answer = Promise.resolve({
           documentId: "checkout",
           frameScope: "main" as const,
           result: {
-            snapshotId: "checkout-1", url: shop, complete: true, readyState: "complete", title: "Checkout", text: "Your basket",
+            snapshotId: "checkout-1", url: shop, complete: true, readyState: site.readyState, title: "Checkout", text: "Your basket",
             viewport: { width, height, scale: 1, offsetLeft: 0, offsetTop: 0 },
             childFrames: [{ index: 1, read: false, reason: "other-origin", origin: "https://pay.example", bounds: shopPayFrame }],
             blockers: [],
-            elements: Object.values(shopControls).map((control) => ({ href: null, inViewport: true, ...control, focused: control.id === site.focused })),
+            elements: Object.values(shopControls).map((control) => ({ href: null, inViewport: true, ...control, bounds: { ...control.bounds, y: control.bounds.y - (control.id === "order" ? site.orderLifted : 0) }, focused: control.id === site.focused })),
           },
         });
+        site.answered();
+        return answer;
       },
     });
     const runtime = ManagedRuntime.make(application(website.plugin, undefined, {
@@ -719,6 +727,14 @@ describe("Real-SFU Calling & Remote Control", () => {
       };
     };
 
+    const load = () => runtime.runSync(Effect.flatMap(Workspaces, (ws) => ws.get())).browser.tabs[0]?.load;
+    const orderCentre = () => {
+      const { x, y } = onSite(shopControls.order.bounds);
+      return { x: (x / 100) * window.innerWidth, y: (y / 100) * window.innerHeight };
+    };
+    const graceDrawsOverOrder = () => Array.from(document.querySelectorAll("[data-settled]"), (drawn) => drawn.getBoundingClientRect()).some((rect) => covers(rect, orderCentre()));
+    await expect.poll(() => load() === "Loaded" && !graceDrawsOverOrder()).toBe(true);
+
     for (const kind of ["Tap", "LongPress"]) {
       expect(await send(`d-order-${kind}`, { msg: { kind }, ...onSite(shopControls.order.bounds) })).toMatchObject({ status: "Rejected", error: "target_not_actionable" });
     }
@@ -728,6 +744,66 @@ describe("Real-SFU Calling & Remote Control", () => {
     expect(await send("d-card-key", { msg: { kind: "PressKey" }, x: 0, y: 0, key: "Backspace" })).toMatchObject({ status: "Rejected", error: "RejectedSecretField" });
     site.focused = "search";
     expect(await send("d-search-card", { msg: { kind: "TypeText" }, ...onSite(shopControls.card.bounds), text: "4242" })).toMatchObject({ status: "Rejected", error: "RejectedSecretField" });
+    expect(native.actions).toEqual([]);
+
+    const orderIsWithGrace = () => layer().routed.some((rect) => covers(rect, orderCentre()));
+    const settled = () => expect.poll(() => layer().routingReady && !layer().pending && !orderIsWithGrace()).toBe(true);
+    const refused = { status: "Rejected", error: "target_not_actionable" };
+    await settled();
+
+    await press(page.getByRole("button", { name: "Add to Home", exact: true }));
+    await expect.poll(orderIsWithGrace).toBe(true);
+    const routing = Promise.withResolvers<void>();
+    site.routed = routing.promise;
+    await press(page.getByRole("button", { name: "Cancel", exact: true }));
+    await expect.poll(() => layer().pending).toBe(true);
+    expect(orderIsWithGrace()).toBe(true);
+    for (const kind of ["Tap", "LongPress"]) {
+      expect(await send(`d-order-uncovered-${kind}`, { msg: { kind }, ...onSite(shopControls.order.bounds) })).toMatchObject(refused);
+    }
+    routing.resolve();
+    await settled();
+
+    const opensPage = (url: string) => () => {
+      if (!site.readable) return;
+      site.readable = false;
+      website.started(url);
+    };
+    const showsPage = async (url: string) => {
+      website.finished(url);
+      site.readable = true;
+      await expect.poll(load).toBe("Loaded");
+    };
+    site.answered = opensPage(`${shop}/2`);
+    expect(await send("d-replaced-while-read", { msg: { kind: "Tap" }, ...onSite(shopControls.about.bounds) })).toMatchObject(refused);
+    site.answered = () => undefined;
+    await expect.poll(load).toBe("Loading");
+    site.readable = true;
+    expect(await send("d-still-loading", { msg: { kind: "Tap" }, ...onSite(shopControls.about.bounds) })).toMatchObject(refused);
+    await showsPage(`${shop}/2`);
+
+    native.session.asked = opensPage(`${shop}/3`);
+    expect(await send("d-replaced-before-press", { msg: { kind: "Tap" }, ...onSite(shopControls.about.bounds) })).toMatchObject(refused);
+    native.session.asked = () => undefined;
+    await showsPage(`${shop}/3`);
+
+    native.session.asked = () => { site.orderLifted = 60; };
+    expect(await send("d-order-moving-before-press", { msg: { kind: "Tap" }, ...onSite(shopControls.about.bounds) })).toMatchObject(refused);
+    native.session.asked = () => undefined;
+    site.orderLifted = 0;
+
+    site.readyState = "interactive";
+    expect(await send("d-half-read", { msg: { kind: "Tap" }, ...onSite(shopControls.about.bounds) })).toMatchObject(refused);
+    site.readyState = "complete";
+
+    const area = document.querySelector<HTMLElement>("[data-page-area]")!;
+    const before = pageRect();
+    site.answered = () => { area.style.top = "60px"; };
+    expect(await send("d-moved-while-read", { msg: { kind: "Tap" }, ...onSite(shopControls.about.bounds) })).toMatchObject(refused);
+    site.answered = () => undefined;
+    area.style.top = "";
+    await expect.poll(pageRect).toEqual(before);
+    await settled();
     expect(native.actions).toEqual([]);
 
     const aboutPt = onSite(shopControls.about.bounds);
