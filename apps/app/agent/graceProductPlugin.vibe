@@ -136,6 +136,7 @@ export function applyGracePlannerProfile(runtime: PlannerRuntime): void {
     configurePlannerProfile(runtime, {
       coreTools: GRACE_CORE_TOOLS,
       appGuideSections: GRACE_APP_GUIDE_SECTIONS,
+      streamCleanRepliesImmediately: true,
     })
     const system = runtime.character.system ?? ""
     if (!system.includes(tabletVocabulary)) runtime.character.system = [system, tabletVocabulary].filter(Boolean).join("\n\n")

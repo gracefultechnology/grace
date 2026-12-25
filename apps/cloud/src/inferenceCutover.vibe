@@ -1,5 +1,5 @@
 // spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"
-import { type InferenceCache, legacyInferenceReplayKey, readIdentity, Store } from "@elizaos/cloud-worker"
+import { type InferenceCache, directInferenceReplayKey, readIdentity, Store } from "@elizaos/cloud-worker"
 
 error CutoverRefused { problem: string }
 
@@ -33,6 +33,7 @@ const paidReceipts = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({
   hold_key: Schema.String, organization_id: Schema.String, service: Schema.Literals(["chat", "tts", "stt"]),
   request_fingerprint: Schema.String, state: Schema.Literals(["free", "chargeable"])
 })))
+const organizationIds = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ id: Schema.String })))
 const windowReceipt = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[1-9][0-9]*:(stt|tts)$/
 const fingerprint = /^(.+):(chat|tts|stt):([a-f0-9]{64})$/
 
@@ -45,13 +46,36 @@ effect function command(cache: InferenceCache, args: ReadonlyArray<string | numb
 effect function replay(cache: InferenceCache, prefix: string, previous: string, state: Replay["state"]): Replay!CutoverRefused {
   const match = previous.startsWith(prefix) ? fingerprint.exec(previous.slice(prefix.length)) : null
   if (!match || !match[1] || !match[2] || !match[3]) throw new CutoverRefused({ problem: "an old request has an unrecognized fingerprint" })
-  return { key: legacyInferenceReplayKey(cache, match[1], match[2] === "chat" ? "inference" : "speech"), digest: match[3], state }
+  return { key: directInferenceReplayKey(cache, match[1], match[2] === "chat" ? "inference" : "speech"), digest: match[3], state }
 }
 
 effect function copyPage(cache: InferenceCache, page: ReadonlyArray<Replay>) {
   if (page.length === 0) return
   const result = try command(cache, ["EVAL", commitPage, page.length, ...page.map((item) => item.key), ...page.flatMap((item) => [item.digest, item.state])])
   if (result !== 1) throw new CutoverRefused({ problem: "a replay state disagrees with an earlier import" })
+}
+
+const receiptScan = Schema.decodeUnknownEffect(Schema.Tuple([Schema.String, Schema.Array(Schema.String)]))
+const receiptState = Schema.decodeUnknownEffect(Schema.Literals(["free", "chargeable"]))
+
+function earlierReplayKey(cache: InferenceCache, organizationId: string, service: "inference" | "speech") {
+  return cache.prefix + "legacy:replay:" + encodeURIComponent(organizationId) + ":" + service
+}
+
+effect function carryArchive(cache: InferenceCache, organizationId: string, service: "inference" | "speech") {
+  const previous = earlierReplayKey(cache, organizationId, service)
+  const key = directInferenceReplayKey(cache, organizationId, service)
+  let carried = 0
+  let cursor = "0"
+  do {
+    const [next, entries] = try receiptScan(try command(cache, ["HSCAN", previous, cursor, "COUNT", 128]))
+    const page: Replay[] = []
+    for (let at = 0; at < entries.length; at += 2) page.push({ key, digest: entries[at] ?? "", state: try receiptState(entries[at + 1]) })
+    try copyPage(cache, page)
+    carried += page.length
+    cursor = next
+  } while (cursor !== "0")
+  return carried
 }
 
 type Cutover = { readonly kind: "pause" } | { readonly kind: "retire"; readonly inventory: string }
@@ -85,6 +109,11 @@ export effect function cutOverPrepaidTickets(cache: InferenceCache, digest: stri
     if (lines.some((key) => !key.startsWith(requests) || !fingerprint.test(key.slice(requests.length)))) throw new CutoverRefused({ problem: "the receipt inventory includes an unrecognized key" })
     const epochs = try Schema.decodeUnknownEffect(Schema.Tuple([Schema.NullOr(Schema.String), Schema.NullOr(Schema.String)]))(try command(cache, ["MGET", namespace + "ledger", namespace + "retired-ledger"]))
     if (epochs[0] !== null || epochs[1] !== epoch) throw new CutoverRefused({ problem: "the previous cache admission is no longer paused" })
+    let carriedReceipts = 0
+    for (const organization of try organizationIds(try tx.query("SELECT id FROM organizations ORDER BY id"))) {
+      carriedReceipts += try carryArchive(cache, organization.id, "inference")
+      carriedReceipts += try carryArchive(cache, organization.id, "speech")
+    }
     let stored = 0
     let archivedWindowReceipts = 0
     let last = ""
@@ -123,7 +152,7 @@ export effect function cutOverPrepaidTickets(cache: InferenceCache, digest: stri
     }
     try tx.query("UPDATE cached_admission_cutover SET epoch=$1,sealed=false WHERE singleton AND (sealed OR epoch<>$1)", [retiredEpoch])
     if (!cutover.retired) try tx.query("ALTER TABLE cached_admission_cutover ADD CONSTRAINT grace_prepaid_admission_retired CHECK (NOT sealed)")
-    return { phase: "retired" as const, settledReceipts: stored, archivedWindowReceipts, cachedFingerprints: lines.length }
+    return { phase: "retired" as const, carriedReceipts, settledReceipts: stored, archivedWindowReceipts, cachedFingerprints: lines.length }
   })
   if (result.phase === "retired") return result
   if (try command(cache, ["EVAL", stopOldAdmission, ...result.epochArgs]) !== 1) throw new CutoverRefused({ problem: "the previous cache epoch has changed" })
