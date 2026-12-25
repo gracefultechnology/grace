@@ -15790,6 +15790,7 @@ const LAST_PICK_TIME = 1320;
 const MAX_TIMES = 6;
 const MISSED_AFTER = 60;
 const SNOOZE = 15;
+const LISTEN_FOR = 20000;
 const CAREGIVER = 'Susan';
 
 const R = {
@@ -15806,6 +15807,7 @@ const R = {
   snoozes: {},
   laters: {},
   asked: {},
+  askedAt: {},
   setAside: {},
   draft: null,
   draftAsks: null,
@@ -16023,6 +16025,24 @@ function heldOccurrence() {
 
 const carSoon = () => { const rides = LAYER.need('rides'); return !!rides && rides.carSoon(); };
 
+const DID_IT = new Set(['i did it', 'yes i did it', 'i did', 'i already did it', 'i did that', 'did it', 'done', 'it\'s done', 'all done', 'i\'m done']);
+const NOT_TODAY = new Set(['not today', 'skip it', 'skip it today', 'skip today']);
+const plainWords = (text) => String(text).toLowerCase().replace(/’/g, '\'').replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/\s+/g, ' ').trim();
+const askingKey = (occurrence) => `${occurrence.id}/${R.laters[occurrence.id] || 0}`;
+
+function spokenAnswer(text) {
+  const occurrence = sheetOccurrence();
+  if (!occurrence) return null;
+  if (NOT_TODAY.has(plainWords(text))) return 'To skip it today, tap Not today.';
+  if (!DID_IT.has(plainWords(text))) return null;
+  if (Date.now() - (R.askedAt[askingKey(occurrence)] || 0) > LISTEN_FOR) {
+    pointAtDone(occurrence);
+    return 'Tap I did it, and I’ll note it.';
+  }
+  markDone(occurrence, 'Margaret');
+  return `I wrote down “${occurrence.plan.title}” as done.`;
+}
+
 function askingNow(occurrence) {
   const showing = sheetOccurrence();
   return !!showing && showing.id === occurrence.id;
@@ -16033,6 +16053,7 @@ function dueSheet() {
   if (!occurrence || heldOccurrence()) return '';
   const plan = occurrence.plan;
   const until = laterUntil(occurrence);
+  R.askedAt[askingKey(occurrence)] ??= Date.now();
   const voice = X.online
     ? `<div style="display:flex;align-items:flex-start;gap:12px;padding:14px 20px;border-radius:22px;background:var(--gx-bubble);font:500 22px/30px Figtree,Arial,sans-serif;color:var(--gx-grace-ink)"><span style="display:flex;flex:none;margin-top:2px;color:var(--gx-primary)">${axi('sparkle', 24, 2)}</span><span>${esc(spokenLine(occurrence))}</span></div>`
     : `<div style="display:flex;align-items:flex-start;gap:12px;padding:14px 20px;border-radius:22px;background:var(--gx-bubble-system);font:500 22px/30px Figtree,Arial,sans-serif;color:var(--gx-foreground)"><span style="display:flex;flex:none;margin-top:2px;color:var(--gx-muted-foreground)">${axi('wifiOff', 24, 2.2)}</span><span>${esc(spokenLine(occurrence))}</span></div>`;
@@ -16756,7 +16777,7 @@ LAYER.hook('axState', (original) => function reminderContext() {
 });
 
 LAYER.rule('*', 'Generic reminders live in Reminders ("reminders"). Calendar shows a summary for the chosen day. Do not duplicate them as appointments. Every reminder has a plain free-text title, time(s), repeat ("Every day", "Some days", or "Once"), and an optional "Tell Susan if it’s not done" switch (default off). There is no special medicine category. To set one, draft it: "reminder": {"draft": {"title": "Water the plants", "times": ["08:00"], "repeat": "Every day" | "Some days" | "Once", "days": ["Monday"] (Some days only), "date": "YYYY-MM-DD" (Once only)}}. Repeat is "Once" (today, or tomorrow if the time has passed) unless she says every, daily, each or names repeating days. Keep her capital letters for names ("Call David"). It shows as "Not added yet"; read it back with chips "Yes, add it", "Change it", "Not now". Only after she says yes send "reminder": {"add": true}; after no, {"cancel": true}. Never say a reminder is set before it is added.');
-LAYER.rule('*', 'You never mark a reminder done; only Margaret’s own tap on “I did it” does. When she says she did one ("I did it"), send "reminder": {"point": true} and say "Tap I did it, and I’ll note it." If it is already marked done, say so with its time. "later" or "remind me again" while one is due: {"later": true}. A reminder already marked done today is never raised again that day. Reminders keep working without the internet.');
+LAYER.rule('*', 'You never decide that a reminder is done. While its sheet is on the screen and all she says is a plain “I did it” or “Not today”, send "reminder": {"did": "her exact words"}: the tablet records “I did it” within 20 seconds of asking, and always asks her to tap Not today. Any other time she says she did one, send "reminder": {"point": true} and say "Tap I did it, and I’ll note it." If it is already marked done, say so with its time. "later" or "remind me again" while one is due: {"later": true}. A reminder already marked done today is never raised again that day. Reminders keep working without the internet.');
 LAYER.rule('reminders', 'Rows: tapping a row opens that reminder. In one reminder, “I did it” (rem-done) answers today’s, “Not today” (rem-skip) skips today, Edit and Delete change it. Point at what she should tap; never delete for her.');
 LAYER.rule('reminders', 'With the New or Edit reminder form open you may fill it: "reminder": {"form": {"title", "times", "repeat", "days"}} (same values as a draft); then point at Save (kind "instruction", "Tap Save"). Margaret taps Save herself.');
 
@@ -16769,6 +16790,7 @@ LAYER.apply('reminder', (value) => {
   if (value.draft && value.draft.title) setDraft(formFromSpoken(value.draft));
   if (value.cancel && R.draft) R.draft = null;
   if (value.add && R.draft) said.push(`Added ${addDraft().title}`);
+  if (value.did) said.push(spokenAnswer(value.did) || '');
   if (value.point || value.done) {
     const open = sheetOccurrence() || today().find(isOpen);
     if (open) pointAtDone(open);
@@ -16783,7 +16805,7 @@ LAYER.apply('reminder', (value) => {
       said.push(`Asks again at ${tLab(until)}`);
     }
   }
-  return said;
+  return said.filter(Boolean);
 });
 
 const NUMBER_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, noon: 12 };
@@ -16954,7 +16976,7 @@ function missedReply(lower) {
 
 LAYER.hook('canned', (original) => (text) => {
   const lower = String(text).toLowerCase();
-  return laterReply(lower) || draftReply(lower, String(text)) || missedReply(lower) || original(text);
+  return spokenAnswer(text) || laterReply(lower) || draftReply(lower, String(text)) || missedReply(lower) || original(text);
 });
 
 function whatNowHere() {

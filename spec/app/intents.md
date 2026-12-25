@@ -6,8 +6,10 @@ Reminders app, and brings it back at its time. This module is that list. A
 kept thing holds the kind of [task](./task.md), its title in her words, the
 website's address without a page, and the reminder that brings it back, if she
 named a time. The reminder is an ordinary one-time [reminder](./calendar.md)
-and holds the time; nothing here holds a time of its own. A thing to do that
-needs no website is only a reminder.
+and holds the time; nothing here holds a time of its own. Whoever in the
+family can see her reminders sees that one too, by its title; the website and
+the list itself are shown to no one else. A thing to do that needs no website
+is only a reminder.
 
 The list stays on this tablet, for the account that is signed in. It holds no
 amount, account number, form entry or password: what a task needs is read
@@ -26,7 +28,7 @@ at once. Asking again for the same task on the same website changes the one
 already kept, so the list never holds it twice. Until the tablet has read the
 account's list, nothing can be kept, and reading another account's list takes
 the first one off the screen. A saved list that cannot be read whole is left
-as it is and shows nothing.
+as it is and shows nothing, and nothing can be kept in its place.
 
 ```quint
 import task as T from "./task"
@@ -50,7 +52,7 @@ pure def holdsThing(n: Intents, id: int): bool = n.things.some(t => t.id == id)
 pure def without(n: Intents, id: int): List[KeptThing] = n.things.select(t => t.id != id)
 
 pure def canLoadThings(n: Intents, owner: str, things: List[KeptThing], nextId: int, by: IntentActor): bool =
-  by == IntentStore and owner != "" and validList(things, nextId)
+  by == IntentStore and validList(things, nextId) and (owner != "" or things.length() == 0)
 pure def loadThings(n: Intents, owner: str, things: List[KeptThing], nextId: int, by: IntentActor): Intents =
   { owner: owner, things: things, nextId: nextId }
 
@@ -70,8 +72,8 @@ same thing again replaces its reminder, and the earlier one is deleted.
 
 A thing leaves the list when she removes it, which deletes its reminder too,
 when a person marks its reminder done, or when the task she opened from it
-ends with a result the website confirmed and the tablet saved; then a reminder
-of it still to come is deleted. A missed reminder, Not today and a reminder
+ends with a result the website confirmed and the tablet saved; then its
+unanswered reminder is deleted. A missed reminder, Not today and a reminder
 someone deleted leave the thing on the list. If the same bill was paid some
 other way, Grace cannot tell that it was this one, so the thing stays until
 she removes it.

@@ -2550,6 +2550,7 @@ describe("Grace story-driven QA coverage", () => {
   it.effect("Her words answer the reminder on the sheet for twenty seconds, and Not today waits for her tap", () => effect {
     const morning = try sync(() => instant(5000, 8 * 60))
     try TestClock.setTime(morning)
+    try sync(() => { webView.window.localStorage.clear() })
     provide application(undefined, undefined, { url: "http://127.0.0.1:9", key: "unused" }) {
       const care = try CarePlatform
       const desk = try Workspace.Machine
