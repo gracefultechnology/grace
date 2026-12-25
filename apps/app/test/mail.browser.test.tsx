@@ -1255,7 +1255,7 @@ it('Review an unsent reply (spec/app/email.md, "Only the current approved draft 
 
 it('Open a link from the email I chose (spec/app/handoffs.md, "A link Email released opens in a new Browser tab, and no other link does")', async () => {
   // spec/app/email.md, "A scam warning needs current evidence and holds that message's links"
-  const { secret, network, person, company, browserTabs, pendingLink, workspaceEvent, providerComponent, restart } = await start();
+  const { secret, person, company, browserTabs, pendingLink, workspaceEvent, providerComponent, restart } = await start();
   const before = await browserTabs();
   const sent = async () => (await company()).boxes.flatMap((box) => box.mail.filter((message) => message.labels.includes("SENT")).map((message) => message.externalId));
   const priorMail = await sent();

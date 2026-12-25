@@ -444,7 +444,6 @@ function createSlideshowAndShareOps(
   keep: (ready: Ready) => void!FilesRejected,
 ) {
   let slideshowFiber: Fiber.Fiber<void, never> | undefined
-  let speechFiber: Fiber.Fiber<void, never> | undefined
 
   effect function stopSlideshowFiber() {
     const running = slideshowFiber
