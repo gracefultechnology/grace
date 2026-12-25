@@ -1204,11 +1204,29 @@ async function expectShortcut(name: string) {
   return tile;
 }
 
+// spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
+it("A refused change to who can see her screen says so and leaves the switch as it was", async () => {
+  let refuseChange = true;
+  const enclave = fakeEnclave(({ body }) => refuseChange && body.includes('"setScreenView"') ? 503 : 200);
+  await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true, remoteControlEnabled: true }) });
+  const rail = page.getByRole("navigation", { name: "Rail" });
+  await act(() => userEvent.click(rail.getByRole("button", { name: "Settings", exact: true })));
+  await act(() => userEvent.click(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "People who help" })));
+  const susanSees = page.getByRole("switch", { name: /^Can see my screen/ }).first();
+  await act(() => userEvent.click(susanSees));
+  await expect.element(page.getByText("Couldn’t update who can see your screen")).toBeVisible();
+  await expect.element(susanSees).toBeChecked();
+  refuseChange = false;
+  await act(() => userEvent.click(susanSees));
+  await expect.element(susanSees).not.toBeChecked();
+  expect(page.getByText("Couldn’t update who can see your screen").query()).toBeNull();
+});
+
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: See video calling on Home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"
 it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen control while exposing tablet parity settings", async () => {
   let refuseInvite = true;
   let refuseChange = true;
-  const enclave = fakeEnclave(({ body }) => (refuseInvite && body.includes('"inviteMember"')) || (refuseChange && (body.includes('"setScreenView"') || body.includes('"setServiceCap"'))) ? 503 : 200);
+  const enclave = fakeEnclave(({ body }) => (refuseInvite && body.includes('"inviteMember"')) || (refuseChange && body.includes('"setServiceCap"')) ? 503 : 200);
   const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 2", exact: true })));
@@ -1240,11 +1258,6 @@ it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen co
   }
   await expect.element(page.getByText("Activity log")).toBeVisible();
 
-  const susanSees = page.getByRole("switch", { name: /^Can see my screen/ }).first();
-  await act(() => userEvent.click(susanSees));
-  await expect.element(page.getByText("Couldn’t update who can see your screen")).toBeVisible();
-  await expect.element(susanSees).toBeChecked();
-
   // spec/concierge/ridePlanning.md, "Story: Susan sets up rides"
   const limits = page.getByRole("region", { name: "Spending limits" });
   await expect.element(limits.getByText("Rides: $50. Only Susan can change this, in the Grace Companion app.")).toBeVisible();
@@ -1261,10 +1274,6 @@ it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen co
   await act(() => userEvent.fill(page.getByLabelText("Home services ($)"), "1,500"));
   await act(() => userEvent.click(saveLimits));
   await expect.poll(servicesCap).toBe(150000);
-
-  await act(() => userEvent.click(susanSees));
-  await expect.element(susanSees).not.toBeChecked();
-  expect(page.getByText("Couldn’t update who can see your screen").query()).toBeNull();
 
   await act(() => userEvent.type(page.getByLabelText("Name"), "Claire"));
   const getCode = page.getByRole("button", { name: "Get an invite code" });

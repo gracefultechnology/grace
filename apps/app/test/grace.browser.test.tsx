@@ -1684,6 +1684,7 @@ async function payBillOnTablet(bank: string, account: Parameters<typeof launchTa
   const { ui, workspace, runtime } = await (helped ? launch(site.surface.plugin, { native: false, agent, care: helped.care }) : launchTablet(site.surface.plugin, { agent, account }));
   await expect.poll(() => workspace().device.reasoningAvailable).toBe(true);
   await expect.poll(() => document.querySelector("[data-grace-websites]")).not.toBeNull();
+  await expect.element(ui.getByRole("button", { name: "Internet", exact: true })).toBeVisible();
   await press(ui.getByRole("button", { name: "Internet", exact: true }));
   await act(() => ui.getByRole("textbox", { name: "Address" }).fill(bank));
   await press(ui.getByRole("button", { name: "Go", exact: true }));
