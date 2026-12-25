@@ -162,7 +162,7 @@ public final class GraceAccount extends ElizaSignInPlugin {
    @Override public String redeem(int attempt, Environment environment, Proof proof) throws Refused {
     if (environment != expected) throw new Refused(Failure.REJECTED);
     try {
-     return changeAccount(context, () -> {
+     String redeemed = changeAccount(context, () -> {
       String credentialId = delegate.redeem(attempt, environment, proof);
       Held held = delegate.held(environment);
       boolean verified = false;
@@ -175,6 +175,8 @@ public final class GraceAccount extends ElizaSignInPlugin {
       if (!verified) throw new Refused(Failure.REJECTED);
       return credentialId;
      });
+     GracePasswordsOwner.confirmFreshSignIn(context);
+     return redeemed;
     } catch (Refused refused) { throw refused; }
     catch (Exception unavailable) { throw new Refused(Failure.UNAVAILABLE); }
    }

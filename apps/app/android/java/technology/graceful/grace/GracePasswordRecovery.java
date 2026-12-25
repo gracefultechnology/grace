@@ -102,6 +102,7 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
 
  // spec/app/setup.md, "Linking local passwords requires account verification and the person's approval"
  void offerLink() {
+  if (!GracePasswordsOwner.unlinked(activity) || !GracePasswordsOwner.freshlySignedIn(activity)) return;
   linkOffer = true;
   activity.runOnUiThread(this::showLinkOffer);
  }

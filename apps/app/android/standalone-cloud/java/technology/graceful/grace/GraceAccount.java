@@ -309,7 +309,7 @@ public final class GraceAccount extends Plugin {
     var account = account(getContext());
     CloudDeviceAccount.EmailSignIn result = changeAccount(() -> {
      var verified = account.verifyEmailSignInCode(address, code);
-     if (verified == CloudDeviceAccount.EmailSignIn.SIGNED_IN) GracePasswordsOwner.confirmVerifiedAccount(getContext(), account.session());
+     if (verified == CloudDeviceAccount.EmailSignIn.SIGNED_IN) GracePasswordsOwner.confirmFreshSignIn(getContext());
      return verified;
     });
     switch (result) {
@@ -436,7 +436,7 @@ public final class GraceAccount extends Plugin {
     String idToken = GoogleIdTokenCredential.createFrom(custom.getData()).getIdToken();
     changeAccount(() -> {
      if (!account.finishNativeGoogle(pending.attempt(), idToken, null)) throw new IllegalStateException("Google sign-in expired");
-     GracePasswordsOwner.confirmVerifiedAccount(getContext(), account.session());
+     GracePasswordsOwner.confirmFreshSignIn(getContext());
      return null;
     });
     pending.enrollment().close();
@@ -515,7 +515,7 @@ public final class GraceAccount extends Plugin {
     try {
      signedIn = changeAccount(() -> {
       if (!account.exchange(data)) return false;
-      GracePasswordsOwner.confirmVerifiedAccount(getContext(), account.session());
+      GracePasswordsOwner.confirmFreshSignIn(getContext());
       return true;
      });
     } finally {
@@ -529,13 +529,11 @@ public final class GraceAccount extends Plugin {
 
  private boolean finishAcknowledgment(CloudDeviceAccount account) throws Exception {
   if (!account.awaitingAcknowledgment()) return false;
-  boolean signedIn = changeAccount(() -> {
+  return changeAccount(() -> {
    if (!account.finishAcknowledgment()) return false;
    GracePasswordsOwner.confirmVerifiedAccount(getContext(), account.session());
    return true;
   });
-  if (signedIn) recovery.offerLink();
-  return signedIn;
  }
 
  private <T> T changeAccount(Callable<T> change) throws Exception {
