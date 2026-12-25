@@ -1,10 +1,13 @@
 // spec/app/bills.md, "Story: Grace keeps one record of each of my bills"; spec/app/bills.md, "Story: Remind me before my bill is due"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
+  alikeBills,
   billAt,
   type BillFound,
   type BillList,
+  billOf,
   billReminderDay,
+  keepsWebsiteBill,
   type KeptBill,
   Machine as BillsMachine,
   machine as billsMachine,
@@ -15,6 +18,7 @@ import {
   sameBillAs,
 } from "../gen/app__bills.effect.vibe"
 import type { Outcome } from "../gen/app__commitment.effect.vibe"
+import type { Prep } from "../gen/app__prep.effect.vibe"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
 import { Machine as Workspaces, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { sentBy } from "./actors.auth.vibe"
@@ -22,6 +26,7 @@ import { dollars, dayWords } from "./billFacts.ts"
 import { dayOf } from "./calendarWindow.vibe"
 import { CarePlatform } from "./carePlatform.vibe"
 import { reminderDate } from "./care/reminders.ts"
+import { hostBaseDomain } from "./origin.ts"
 import { HomeShortcuts } from "./shortcuts.vibe"
 import { Walkthrough, walkthroughOwner } from "./walkthrough.vibe"
 
@@ -64,10 +69,20 @@ export function billsTold(list: BillList, quoted: (text: string) => string): rea
 // spec/app/bills.md, "The website says how a payment ended, and her own word is kept apart as hers"
 export function resultsOf(w: Workspace, list: BillList) {
   return [w.commitment, ...w.otherCommitments].flatMap(({ key, attempt, dispatched, result, reference }): { billKey: string; result: Outcome; reference: string }[] => {
-    const kept = billAt(list, key.ref)
-    return key.kind === "BillPay" && key.owner === list.owner && kept.key === key.ref && key.ref !== "" && kept.hers && attempt > 0 && dispatched &&
-      result !== "NotSubmitted" && (kept.result !== result || kept.reference !== reference) ? [{ billKey: key.ref, result, reference }] : []
+    const kept = billOf(list, key.ref)
+    return key.kind === "BillPay" && key.owner === list.owner && kept.key !== "" && kept.hers && attempt > 0 && dispatched &&
+      result !== "NotSubmitted" && (kept.result !== result || kept.reference !== reference) ? [{ billKey: kept.key, result, reference }] : []
   })
+}
+
+// spec/app/bills.md, "A bill she checked on the company's website is kept too, so its payment is remembered"
+export function websiteBillOf({ key, facts, factsConfirmed }: Prep, payee: (site: string) => string): BillFound | undefined {
+  const url = URL.parse(key.origin)
+  if (key.kind !== "BillPay" || !factsConfirmed || facts.tag !== "BillRead" || url === null) return undefined
+  const { bill } = facts
+  const site = hostBaseDomain(url.hostname)
+  return { ref: key.ref, payee: payee(site), site, account: /^\d{4}$/u.test(key.account) ? key.account : "", dueDay: bill.dueDay,
+    amount: bill.statement, paysItself: false }
 }
 
 const billsImpl = Layer.effect(Bills, effect {
@@ -117,8 +132,17 @@ const billsImpl = Layer.effect(Bills, effect {
     return true
   }
 
-  effect function sayPaid(billKey: string) {
+  // spec/app/bills.md, "A bill she checked on the company's website is kept too, so its payment is remembered"
+  effect function keepChecked(prep: Prep) {
+    const list = try machine.get()
+    const { items } = try shortcuts.get()
+    const mention = websiteBillOf(prep, (site) => items.find(({ domain }) => domain === site)?.title ?? site)
+    if (mention !== undefined && prep.key.owner === list.owner && keepsWebsiteBill(list, mention)) try answer(mention, true)
+  }
+
+  effect function sayPaid(ref: string) {
     const before = try machine.get()
+    const billKey = billOf(before, ref).key
     const said = machine.send({ type: "sayPaid", billKey }, sentBy("BillPerson")) catch () => undefined
     if (said === undefined || !(try keep(before))) return false
     try endReminders()
@@ -161,7 +185,8 @@ const billsImpl = Layer.effect(Bills, effect {
     const list = try machine.get()
     const bill = billAt(list, billKey)
     const shortcut = (try shortcuts.get()).items.find(({ domain }) => domain === bill.site)
-    if (bill.key === "" || !bill.hers || bill.paysItself || mayBePaid(bill) || shortcut === undefined) return false
+    if (bill.key === "" || !bill.hers || bill.paysItself || mayBePaid(bill) || shortcut === undefined ||
+      alikeBills(list, { ...bill, ref: bill.key }).some(mayBePaid)) return false
     return try walkthrough.begin({ kind: "PayBill", goal: `Pay the ${bill.payee} bill`, owner: list.owner, ref: bill.key, site: shortcut.url, name: bill.payee,
       ...(bill.account === "" ? {} : { account: bill.account }) })
   }
@@ -170,6 +195,7 @@ const billsImpl = Layer.effect(Bills, effect {
   try fork.scoped Stream.runForEach(Stream.changes(Stream.map(setup.changes, ({ graceAccount }) => walkthroughOwner(graceAccount))),
     (owner) => gate.withPermit(openFor(owner)))
   try fork.scoped Stream.runForEach(workspace.changes, (w) => gate.withPermit(record(w)))
+  try fork.scoped Stream.runForEach(walkthrough.prepChanges, (prep) => gate.withPermit(keepChecked(prep)))
 
   return {
     changes: machine.changes,

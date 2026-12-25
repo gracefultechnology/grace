@@ -2,7 +2,7 @@
 import { Alert, BillOffer, Button, PageText } from "@repo/ui";
 import { ExternalLink } from "lucide-react";
 import { useState, useTransition } from "react";
-import { billMatch, billReminderDay, type KeptBill, mayBePaid, offersBillReminder, offersHelpWithBill, type PayAnswer, payAnswer, sameBillAs, shownAmount } from "../gen/app__bills.ts";
+import { alikeBills, billReminderDay, type KeptBill, mayBePaid, offersBillReminder, offersHelpWithBill, type PayAnswer, payAnswer, sameBillAs, shownAmount } from "../gen/app__bills.ts";
 import { dollars, dayWords } from "./billFacts.ts";
 import type { EmailShown } from "./billMail.ts";
 import { type useBills, useCarePlatform, useEmailBill } from "./useApp.ts";
@@ -50,16 +50,17 @@ export function EmailBill({ shown }: { shown: EmailShown }) {
     return <Alert variant="caution" data-story={offerStory} data-quint="billOffered">This may not be a real bill. Don’t pay it from this email. It was sent by {shown.fromAddress}.</Alert>;
   }
   const kept = sameBillAs(bills.list, mention);
-  const maybe = bills.list.bills.find((bill) => bill.hers && mayBePaid(bill) && billMatch(bill, mention) === "MaybeSameBill");
+  const alike = alikeBills(bills.list, mention);
+  const maybe = alike.find(mayBePaid);
   const amount = shownAmount(bills.list, mention);
   const helps = offersHelpWithBill(bills.list, mail, herAddress !== undefined);
   const answer = (hers: boolean) => { setUnsaved(false); void bills.answer(mention, hers).then((saved) => setUnsaved(!saved)); };
   const note = offered === "PaysItself" ? "This one is paid automatically."
-    : offered === "LookFirst" ? kept.key !== "" ? paidWords[payAnswer(kept)](kept)
+    : offered === "LookFirst" ? mayBePaid(kept) ? paidWords[payAnswer(kept)](kept)
       : `This may be a bill you already paid. Look at ${maybe?.payee ?? mention.payee}’s website before paying again.`
     : offered === "HerBill" && !helps ? `To pay, ask me to open ${mention.payee} by its name.`
     : offered === "HerBill" ? paidWords[payAnswer(kept)](kept) || undefined
-    : mail.sender === "SenderNotChecked" ? "Grace couldn’t check who sent this." : undefined;
+    : [mail.sender === "SenderNotChecked" ? "Grace couldn’t check who sent this." : "", alike.length > 0 ? "This may be the same as another bill of yours." : ""].filter(Boolean).join(" ") || undefined;
   return <div className="flex w-full flex-col gap-3">
     <BillOffer company={mention.payee} site={mention.site} labels={{ payLink: (site) => `This email came from ${site}` }}
       amount={amount.known ? dollars(amount.amount) : undefined} due={mention.dueDay > 0 ? dayWords(mention.dueDay) : undefined}

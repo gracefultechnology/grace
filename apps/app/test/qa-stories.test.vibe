@@ -63,7 +63,7 @@ import { seededCareBoundary, testRemindersFixture } from "./careFixtures.ts"
 import { confirmPasswordApproval } from "../src/passwordBackupConsent.vibe"
 import { Passwords } from "../src/passwords.vibe"
 import { withhold } from "../src/private.ts"
-import { billOffered, initial as noBills, payAnswer, sameBillAs } from "../gen/app__bills.effect.vibe"
+import { type BillList, billOffered, initial as noBills, payAnswer, sameBillAs } from "../gen/app__bills.effect.vibe"
 import { billEmailOf } from "../src/billMail.ts"
 import { Bills, billsTold, resultsOf } from "../src/bills.vibe"
 import { HomeShortcuts } from "../src/shortcuts.vibe"
@@ -418,6 +418,7 @@ effect function openGraceOnInternet() {
   const desk = try Workspace.Machine
   try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: false, observation: false } }, sentBy("Host"))
   try desk.send({ type: "openGrace" }, sentBy("Person"))
+  try Stream.runHead(Stream.filter(desk.changes, ({ assistant }) => assistant.conversation.messages.length > 0))
   try desk.send({ type: "visit", destination: "Browser" }, sentBy("Person"))
   return desk
 }
@@ -1092,6 +1093,60 @@ describe("Grace story-driven QA coverage", () => {
         assert.deepEqual([lateReminder, paidHelp], [false, false])
         assert.include(told, "you have not seen the website say so")
         assert.notInclude(told, "Other")
+      })
+    }
+  })
+
+  // spec/app/bills.md, "A bill she checked on the company's website is kept too, so its payment is remembered"
+  // spec/app/bills.md, "Help me pay opens an address from her own Home shortcuts, never one from the email"
+  it.effect("a bill she checked on its website is kept once its due day was shown, and an email that may be it offers no second payment", () => effect {
+    const at = Date.UTC(2026, 6, 14, 12)
+    try TestClock.setTime(at)
+    provide application(undefined) {
+      const bills = try Bills
+      const guide = try Walkthrough
+      const shortcuts = try HomeShortcuts
+      const desk = try Workspace.Machine
+      const today = dayOf(at)
+      const { owner } = try bills.get()
+      const kept = (seen: BillList) => seen.bills.filter(({ site }) => site === "power.example")
+      const url = "https://my.power.example/bill"
+      const readBill = effect (dueDay: number) => {
+        const review = buildBillReview({ owner, origin: "https://my.power.example", account: "active-session", ref: "power-task",
+          facts: { ...BillKind.sampleBill, dueDay }, proposal: BillKind.suggestedPay(BillKind.sampleBill, today + 1), evidence: url, targetRef: "e-pay" })
+        if (!review) return
+        try guide.beginPrep(review.subject, url)
+        try guide.inspectPrepAccess("SignedIn")
+        try guide.readPrepFacts(review.facts, url)
+      }
+      const settle = effect () => { for (let turn = 0; turn < 40; turn += 1) try Effect.yieldNow }
+      try shortcuts.addShortcut({ title: "City Power", url: "https://my.power.example/home" })
+      try readBill(0)
+      try guide.confirmPrepFacts()
+      try settle()
+      const withoutADay = kept(try bills.get()).length
+      try readBill(today + 10)
+      try settle()
+      const beforeHerYes = kept(try bills.get()).length
+      try guide.confirmPrepFacts()
+      const list = try Stream.runHead(Stream.filter(bills.changes, (seen) => kept(seen).length > 0))
+      const letter = { ref: "acct-1/power-letter", payee: "City Power & Light", site: "power.example", account: "4471", dueDay: today + 10, amount: { known: true, amount: 8420 }, paysItself: false }
+      const mail = { isBill: true, saysPaid: false, spam: false, sender: "SenderPassed" as const, lookalike: false, mention: letter }
+      const offeredFirst = billOffered(try bills.get(), mail)
+      try bills.answer(letter, true)
+      const offeredHers = billOffered(try bills.get(), mail)
+      const said = try bills.sayPaid("power-task")
+      const offeredAfter = billOffered(try bills.get(), mail)
+      const helped = try bills.help(letter.ref)
+      const surface = (try desk.get()).device.surface
+      try Effect.try(() => {
+        assert.deepEqual([withoutADay, beforeHerYes], [0, 0])
+        assert.deepEqual(kept(Option.getOrElse(list, () => noBills)).map(({ key, payee, site, account, dueDay, amount, hers }) => ({ key, payee, site, account, dueDay, amount, hers })),
+          [{ key: "power-task", payee: "City Power", site: "power.example", account: "", dueDay: today + 10, amount: { known: true, amount: 8420 }, hers: true }])
+        assert.deepEqual([offeredFirst, offeredHers, offeredAfter], ["AskIfHers", "HerBill", "LookFirst"])
+        assert.isTrue(said)
+        assert.isFalse(helped)
+        assert.notEqual(surface, "Browser")
       })
     }
   })

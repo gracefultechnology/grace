@@ -1029,6 +1029,8 @@ it("A bill in the signed-in mail asks if it is hers, reminds on her tap and keep
   await act(() => userEvent.click(page.getByRole("button", { name: /^Email/ })));
   await act(() => userEvent.click(page.getByRole("button", { name: /Your water bill is ready/ })));
   await expect.element(page.getByText("This email came from utility.example", { exact: true })).toBeVisible();
+  await act(() => runtime.runPromise(Effect.flatMap(Bills, (bills) => bills.answer({ ref: "bill-page", payee: "Water", site: "utility.example", account: "", dueDay: 0, amount: { known: false, amount: 0 }, paysItself: false }, true))));
+  await expect.element(page.getByText("This may be the same as another bill of yours.", { exact: true })).toBeVisible();
   await binding("Not now", list, "answerBill");
   await binding("Yes", list, "answerBill");
   await click("Yes");
@@ -1047,7 +1049,8 @@ it("A bill in the signed-in mail asks if it is hers, reminds on her tap and keep
   await expect.element(button("Help me pay this bill")).not.toBeInTheDocument();
   const kept = await runtime.runPromise(Effect.flatMap(Bills, (bills) => bills.get()));
   expect(kept.bills.map(({ site, hers, saidPaid, result, reminder }) => ({ site, hers, saidPaid, result, reminder })))
-    .toEqual([{ site: "utility.example", hers: true, saidPaid: true, result: "NotSubmitted", reminder: "" }]);
+    .toEqual([{ site: "utility.example", hers: true, saidPaid: false, result: "NotSubmitted", reminder: "" },
+      { site: "utility.example", hers: true, saidPaid: true, result: "NotSubmitted", reminder: "" }]);
   expect(JSON.stringify({ ...localStorage })).toContain("grace:bills:v1:");
 });
 
