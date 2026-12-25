@@ -2546,6 +2546,57 @@ describe("Grace story-driven QA coverage", () => {
     }
   })
 
+  // spec/app/calendar.md, "Her voice counts only while Grace is listening"
+  it.effect("Her words answer the reminder on the sheet for twenty seconds, and Not today waits for her tap", () => effect {
+    const morning = try sync(() => instant(5000, 8 * 60))
+    try TestClock.setTime(morning)
+    provide application(undefined, undefined, { url: "http://127.0.0.1:9", key: "unused" }) {
+      const care = try CarePlatform
+      const desk = try Workspace.Machine
+      const heard = try Conversation
+      const notices = try Notices.Machine
+      const conversation = Effect.map(desk.get(), (w) => w.assistant.conversation)
+      const asked = (title: string) => effect {
+        try Stream.runHead(Stream.filter(notices.changes, (n) => Notices.sheetShows(n).tag === "ReminderSheet"))
+        const shown = try care.snapshot()
+        return shown.reminders.find((r) => r.title === title)?.outcome
+      }
+      const say = (text: string) => effect {
+        try desk.send({ type: "talk" }, sentBy("Person"))
+        const { generation, messages } = try conversation
+        try heard.hear({ tag: "Hear", token: generation, text, owner: "HumanAudio" })
+        const answered = try Stream.runHead(Stream.filter(desk.changes, (w) =>
+          w.assistant.conversation.messages.length > messages.length + 1 && w.assistant.conversation.messages.at(-1)?.author === "GraceMessage"))
+        const now = try care.snapshot()
+        return { reply: Option.isSome(answered) ? answered.value.assistant.conversation.messages.at(-1)?.text : "", outcomes: now.reminders.map((r) => [r.title, r.outcome]) }
+      }
+      const { device } = try desk.get()
+      try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: true, observation: device.observationAllowed } }, sentBy("Host"))
+      try desk.send({ type: "openGrace" }, sentBy("Person"))
+      try care.addTabletReminder({ title: "Take a walk", timeLabel: "8:01 am", recurrence: "Once", tellFamily: false })
+      try care.addTabletReminder({ title: "Water the orchids", timeLabel: "8:05 am", recurrence: "Once", tellFamily: false })
+      try TestClock.adjust("61 seconds")
+      const walk = try asked("Take a walk")
+      const done = try say("I did it.")
+      try TestClock.adjust("4 minutes")
+      const orchids = try asked("Water the orchids")
+      const notToday = try say("Not today")
+      const later = try say("Later, ")
+      try TestClock.adjust("15 minutes")
+      const again = try asked("Water the orchids")
+      try TestClock.adjust("21 seconds")
+      const late = try say("I did it")
+      try Effect.try(() => {
+        assert.deepStrictEqual([walk, orchids, again], ["Reminded", "Reminded", "Reminded"])
+        assert.deepStrictEqual(done, { reply: "I wrote down “Take a walk” as done.", outcomes: [["Take a walk", "Done"], ["Water the orchids", "Upcoming"]] })
+        assert.deepStrictEqual(notToday, { reply: "Please tap I did it, Later or Not today.", outcomes: [["Take a walk", "Done"], ["Water the orchids", "Reminded"]] })
+        assert.match(later.reply ?? "", /^I’ll ask you again at 8:2\d am\.$/)
+        assert.deepStrictEqual(later.outcomes, [["Take a walk", "Done"], ["Water the orchids", "Snoozed"]])
+        assert.deepStrictEqual(late, { reply: "Please tap I did it, Later or Not today.", outcomes: [["Take a walk", "Done"], ["Water the orchids", "Reminded"]] })
+      })
+    }
+  })
+
   // spec/app/calendars.md, "Story: See today's reminders at a glance on Home"
   it.effect("CarePlatform and buildRemindersCard project today's real reminders onto the Home card", () => effect {
     provide application(undefined, undefined, { native: false, care: { reminders: testRemindersFixture } }) {

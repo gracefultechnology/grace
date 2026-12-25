@@ -28,6 +28,7 @@ export type TabletReminder = {
   readonly photoRef?: string;
   readonly snoozedUntilIso?: string;
   readonly asked?: number;
+  readonly saidAt?: number;
   readonly quiet?: boolean;
   readonly history?: Readonly<Record<string, "Done" | "Skipped" | "Missed">>;
   readonly title: string;
@@ -128,7 +129,7 @@ const clockLabel = (at: number) => new Date(at).toLocaleTimeString("en-US", { ho
 
 export const clearedAnswer = {
   outcome: "Upcoming", outcomeDate: undefined, snoozedUntilIso: undefined, snoozedUntilLabel: "",
-  asked: 0, snoozes: 0, doneAtLabel: "", markedByCaregiver: false, quiet: false,
+  asked: 0, saidAt: undefined, snoozes: 0, doneAtLabel: "", markedByCaregiver: false, quiet: false,
 } as const;
 
 export function reminderOn(r: TabletReminder, selected: number, today: number): TabletReminder | undefined {
@@ -157,7 +158,7 @@ function occurrence(r: TabletReminder, n: number, now: number): Calendar {
   return {
     ...saved, clock: now, remindAt: r.outcome === "Snoozed" && Number.isFinite(snoozed) ? snoozed : startAt,
     reminder: r.outcome === "Reminded" ? "ReminderShown" : r.outcome === "Upcoming" || r.outcome === "Snoozed" ? "ReminderWaiting" : "ReminderDismissed",
-    outcome: { ...noOutcome, state: r.outcome, snoozes: r.snoozes, asked: r.asked ?? (r.outcome === "Upcoming" ? 0 : 1),
+    outcome: { ...noOutcome, state: r.outcome, snoozes: r.snoozes, asked: r.asked ?? (r.outcome === "Upcoming" ? 0 : 1), saidAt: r.saidAt ?? noOutcome.saidAt,
       ...(r.outcome === "Done" || r.outcome === "Skipped" ? r.markedByCaregiver
         ? { who: "Caregiver", how: "InCompanion" } as const : { who: "ThePerson", how: "ByTap" } as const : {}) },
   };
@@ -180,17 +181,18 @@ function withAnswer(r: TabletReminder, entry: Calendar, n: number): TabletRemind
   const date = reminderDate(n);
   return {
     ...r, ...clearedAnswer, outcome: state, outcomeDate: date, asked, snoozes,
+    ...(state === "Reminded" ? { saidAt: entry.outcome.saidAt } : {}),
     ...(state === "Snoozed" ? { snoozedUntilIso: new Date(entry.remindAt).toISOString(), snoozedUntilLabel: clockLabel(entry.remindAt) } : {}),
     ...(state === "Done" || state === "Skipped" || state === "Missed" ? { history: { ...r.history, [date]: state } } : {}),
     ...(state === "Done" ? { doneAtLabel: "just now" } : {}),
   };
 }
 
-export function answerReminder(r: TabletReminder, now: number, action: ReminderAction) {
+export function answerReminder(r: TabletReminder, now: number, action: ReminderAction, how: "ByTap" | "ByVoice" = "ByTap") {
   const n = reminderDay(r.outcomeDate) ?? dayOf(now);
   const entry = occurrence(r, n, now);
-  if (action === "complete" && canMarkDone(entry, "ByTap", "CalendarUser")) return withAnswer(r, markDone(entry, "ByTap", "CalendarUser"), n);
-  if (action === "skip" && canSkipReminder(entry, "ByTap", "CalendarUser")) return withAnswer(r, skipReminder(entry, "ByTap", "CalendarUser"), n);
+  if (action === "complete" && canMarkDone(entry, how, "CalendarUser")) return withAnswer(r, markDone(entry, how, "CalendarUser"), n);
+  if (action === "skip" && canSkipReminder(entry, how, "CalendarUser")) return withAnswer(r, skipReminder(entry, how, "CalendarUser"), n);
   if (action === "snooze" && canSnooze(entry, now + laterFor, "CalendarUser")) return withAnswer(r, snooze(entry, now + laterFor, "CalendarUser"), n);
   return undefined;
 }

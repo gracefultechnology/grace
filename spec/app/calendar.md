@@ -823,8 +823,40 @@ is still asking; anything unclear records nothing. After a miss only a tap
 records it. Grace's last asking and the answer are never later than the
 tablet's clock.
 
+While the reminder's sheet is on the screen, a few plain phrases answer it, and
+only when they are all she said. "I did it" and "later" are recorded at once,
+and Grace says what she wrote down. "Not today" is never recorded from her
+voice: Grace asks her to tap it. When the 20 seconds are over, or Later was
+already said as often as it may be, Grace asks for a tap as well. Any other
+words are an ordinary request to Grace and leave the reminder as it is. A
+spoken answer never opens the microphone by itself.
+
 ```quint
 pure val listenFor: int = 20000
+type SpokenAnswer = SaysDidIt | SaysLater | SaysNotToday | SaysSomethingElse
+type VoiceOutcome = RecordsDone | RecordsLater | AsksForHerTap | LeavesItToGrace
+pure def spokenAnswer(heard: str): SpokenAnswer =
+  if (Set("i did it", "yes i did it", "i did", "i already did it", "i did that", "did it", "done", "it's done", "all done", "i'm done").contains(heard)) SaysDidIt
+  else if (Set("later", "ask me later", "remind me later", "in a little while", "not yet").contains(heard)) SaysLater
+  else if (Set("not today", "skip it", "skip it today", "skip today").contains(heard)) SaysNotToday
+  else SaysSomethingElse
+pure def voiceOutcome(heard: str, sheetUp: bool, sinceAsked: int, laters: int): VoiceOutcome =
+  if (not(sheetUp) or spokenAnswer(heard) == SaysSomethingElse) LeavesItToGrace
+  else if (sinceAsked < 0 or sinceAsked > listenFor) AsksForHerTap
+  else if (spokenAnswer(heard) == SaysDidIt) RecordsDone
+  else if (spokenAnswer(heard) == SaysLater and laters < maxSnoozes) RecordsLater
+  else AsksForHerTap
+pure val heardValues = Set("i did it", "later", "not today", "i did it yesterday", "")
+pure val sheetUpValues = Set(true, false)
+pure val sinceAskedValues = Set(-1, 0, 20000, 20001)
+pure val latersValues = Set(0, 1, 2)
+pure def lawHerVoiceRecordsOnlyWhileGraceAsks(heard: str, sheetUp: bool, sinceAsked: int, laters: int): bool =
+  Set(RecordsDone, RecordsLater).contains(voiceOutcome(heard, sheetUp, sinceAsked, laters)) implies
+    (sheetUp and sinceAsked >= 0 and sinceAsked <= listenFor)
+pure def lawNotTodayAloudAsksForHerTap(heard: str, sinceAsked: int, laters: int): bool =
+  spokenAnswer(heard) == SaysNotToday implies voiceOutcome(heard, true, sinceAsked, laters) == AsksForHerTap
+pure def lawUnclearWordsRecordNothing(heard: str, sheetUp: bool, sinceAsked: int, laters: int): bool =
+  spokenAnswer(heard) == SaysSomethingElse implies voiceOutcome(heard, sheetUp, sinceAsked, laters) == LeavesItToGrace
 pure def alwaysVoiceOnlyWhileListening(c: Calendar): bool =
   (c.outcome.how == ByVoice implies (c.outcome.at <= c.outcome.saidAt + listenFor and c.outcome.saidAt <= c.outcome.at)) and
   c.outcome.saidAt <= c.clock and c.outcome.at <= c.clock

@@ -16,7 +16,7 @@ export const savedReminder = Schema.Struct({
   recurrence: Schema.Literals(["Once", "Daily", "OnDays"]), days: Schema.Array(Schema.Int), tellFamily: Schema.Boolean,
   outcome: Schema.Literals(["Upcoming", "Done", "Skipped", "Snoozed", "Reminded", "Missed"]),
   snoozes: Schema.Int, snoozedUntilLabel: Schema.String, doneAtLabel: Schema.String, markedByCaregiver: Schema.Boolean,
-  snoozedUntilIso: Schema.optionalKey(Schema.String), asked: Schema.optionalKey(Schema.Int), quiet: Schema.optionalKey(Schema.Boolean),
+  snoozedUntilIso: Schema.optionalKey(Schema.String), asked: Schema.optionalKey(Schema.Int), saidAt: Schema.optionalKey(Schema.Int), quiet: Schema.optionalKey(Schema.Boolean),
   history: Schema.optionalKey(Schema.Record(Schema.String, Schema.Literals(["Done", "Skipped", "Missed"]))),
 })
 const plans = Schema.fromJsonString(Schema.Array(savedReminder))
@@ -166,13 +166,13 @@ export function reminderPlans(
     try commit(next, change, saved ? { action: "upsert", reminder: serializedReminder(saved) } : { action: "remove", id: change.id })
   }
 
-  const answer = (id: string, action: ReminderAction, message: string) => run(effect () => {
+  const answer = (id: string, action: ReminderAction, message: string, how: "ByTap" | "ByVoice" = "ByTap") => run(effect () => {
     const list = try Ref.get(reminders)
     const current = list.find((r) => r.id === id)
     const now = try Clock.currentTimeMillis
     const today = dayOf(now)
     if (!current || (!seeded && !(try sync(() => reminderOn(current, today, today))) && current.outcome !== "Reminded")) throw new InvalidReminder()
-    const next = try sync(() => answerReminder(current, now, action))
+    const next = try sync(() => answerReminder(current, now, action, how))
     if (!next?.outcomeDate) throw new InvalidReminder()
     const until = next.snoozedUntilIso
     try commit(list.map((r) => r === current ? next : r),
@@ -229,6 +229,7 @@ export function reminderPlans(
       try save(list.map((r) => r === current ? next : r), { kind: "edit", id, before: current, after: next, at: now }, next)
     }, "Couldn’t update that reminder"),
     markReminderDone: (id: string) => answer(id, "complete", "Couldn’t mark that reminder done"),
+    answerReminderAloud: (id: string, action: "complete" | "snooze") => answer(id, action, "Couldn’t save that answer", "ByVoice"),
     skipReminderToday: (id: string) => answer(id, "skip", "Couldn’t skip that reminder"),
     snoozeReminderLater: (id: string) => answer(id, "snooze", "Couldn’t snooze that reminder"),
     deleteTabletReminder: (id: string) => run(effect () => {

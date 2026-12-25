@@ -1,12 +1,11 @@
 // spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"
-import { homePaused } from "@repo/shared";
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, PageText, Panel, SignalBadge } from "@repo/ui";
 import type { Effect } from "effect";
 import { AlarmClock, Bell, Check } from "lucide-react";
 import { useState } from "react";
 import { useMachine } from "../gen/app__notices.react.ts";
-import { sheetShows } from "../gen/app__notices.ts";
 import type { CarePlatform, CarePlatformSnapshot } from "./carePlatform.vibe";
+import { reminderOnSheet } from "./care/dueSheet.ts";
 import { reminderCanSnooze, reminderSubject } from "./care/reminders.ts";
 import { OverPage } from "./PageLayer.tsx";
 import { useCarePlatform, useCarePlatformActions, useRuntime } from "./useApp.ts";
@@ -17,14 +16,8 @@ export function DueReminderSheet() {
   const [failed, setFailed] = useState<{ subject: string; notice: string } | null>(null);
 
   const { state } = useMachine(useRuntime());
-  const sheet = state && sheetShows(state);
-  const hazardActive = homePaused(snapshot.circle);
-  const rideHereActive = snapshot.rides.rides.some((r) => r.phase === "CarHere");
-  const inCall = snapshot.remote.phase === "Ringing" || snapshot.remote.phase === "Live";
-  const due = snapshot.dueReminderId !== null
-    ? snapshot.reminders.find((r) => r.id === snapshot.dueReminderId && r.outcome === "Reminded")
-    : undefined;
-  const open = !hazardActive && !rideHereActive && !inCall && due !== undefined && sheet?.tag === "ReminderSheet" && sheet.reminder === reminderSubject(due);
+  const due = state && reminderOnSheet(snapshot, state);
+  const open = due !== undefined;
 
   // spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"
   const answer = (action: (care: CarePlatform["Service"]) => Effect.Effect<CarePlatformSnapshot>) => {

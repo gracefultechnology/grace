@@ -218,6 +218,7 @@ export service CarePlatform {
   addTabletReminder(input: NewReminderInput): CarePlatformSnapshot!!
   editTabletReminder(id: string, input: NewReminderInput): CarePlatformSnapshot!!
   markReminderDone(id: string, doneAtLabel?: string): CarePlatformSnapshot!!
+  answerReminderAloud(id: string, action: "complete" | "snooze"): CarePlatformSnapshot!!
   skipReminderToday(id: string): CarePlatformSnapshot!!
   snoozeReminderLater(id: string, untilLabel?: string): CarePlatformSnapshot!!
   deleteTabletReminder(id: string): CarePlatformSnapshot!!
@@ -954,6 +955,7 @@ function bindCarePlatformService(
     addTabletReminder: (input) => via((m) => m.addTabletReminder(input)),
     editTabletReminder: (id, input) => via((m) => m.editTabletReminder(id, input)),
     markReminderDone: (id, doneAtLabel) => via((m) => m.markReminderDone(id, doneAtLabel)),
+    answerReminderAloud: (id, action) => via((m) => m.answerReminderAloud(id, action)),
     skipReminderToday: (id) => via((m) => m.skipReminderToday(id)),
     snoozeReminderLater: (id, untilLabel) => via((m) => m.snoozeReminderLater(id, untilLabel)),
     deleteTabletReminder: (id) => via((m) => m.deleteTabletReminder(id)),
@@ -1363,7 +1365,7 @@ effect function watchCareSchedules(
         const prior = existing.find((p) => p.id === r.id)
         if (!prior) return r
         return { ...r, history: { ...prior.history, ...r.history }, ...prior.outcomeDate && prior.outcomeDate === r.outcomeDate && prior.outcome === r.outcome
-          ? { quiet: prior.quiet, asked: prior.asked } : {} }
+          ? { quiet: prior.quiet, asked: prior.asked, saidAt: prior.saidAt } : {} }
       })
       const answered = try waiting.receive(listed, received)
       if (!answered) return

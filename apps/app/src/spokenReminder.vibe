@@ -1,0 +1,33 @@
+// spec/app/calendar.md, "Her voice counts only while Grace is listening"
+import { type VoiceOutcome, voiceOutcome } from "../gen/app__calendar.effect.vibe"
+import { Machine as Notices } from "../gen/app__notices.effect.vibe"
+import { reminderOnSheet } from "./care/dueSheet.ts"
+import { reminderCanSnooze } from "./care/reminders.ts"
+import { CarePlatform } from "./carePlatform.vibe"
+
+const plainWords = (heard: string) =>
+  heard.toLowerCase().replaceAll("’", "'").replace(/[^\p{L}\p{N}' ]+/gu, " ").replace(/\s+/gu, " ").trim()
+
+export type SpokenReminders = (heard: string) => Effect.Effect<string | undefined>
+
+export effect function spokenReminders(): SpokenReminders!! {
+  const care = try Effect.serviceOption(CarePlatform)
+  const notices = try Effect.serviceOption(Notices)
+  if (Option.isNone(care) || Option.isNone(notices)) return () => Effect.succeed(undefined)
+  return effect (heard) => {
+    const snapshot = try care.value.snapshot()
+    const state = try notices.value.get()
+    const due = try sync(() => reminderOnSheet(snapshot, state))
+    if (due === undefined) return undefined
+    const sinceAsked = (try Clock.currentTimeMillis) - (due.saidAt ?? 0)
+    const next: VoiceOutcome = voiceOutcome(plainWords(heard), true, sinceAsked, due.snoozes)
+    const later = try sync(() => reminderCanSnooze(due))
+    const tapNow = later ? "Please tap I did it, Later or Not today." : "Please tap I did it or Not today."
+    if (next === "LeavesItToGrace") return undefined
+    if (next === "AsksForHerTap") return tapNow
+    const after = try care.value.answerReminderAloud(due.id, next === "RecordsDone" ? "complete" : "snooze")
+    if (after.lastNotice !== null) return `${after.lastNotice}. ${tapNow}`
+    const until = after.reminders.find((r) => r.id === due.id)?.snoozedUntilLabel
+    return next === "RecordsDone" ? `I wrote down “${due.title}” as done.` : until ? `I’ll ask you again at ${until}.` : "I’ll ask you again in 15 minutes."
+  }
+}
