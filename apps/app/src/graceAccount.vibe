@@ -9,7 +9,7 @@ import {
 } from "./accountAuth.egress.vibe"
 import {
   graceAccountBeginSignInCall, graceAccountCleanupLegacyCall, graceAccountConnectGoogleCall, graceAccountDisconnectGoogleCall, graceAccountOpenPaymentPageCall, graceAccountReadGoogleCall, graceAccountSendSignInCodeCall, graceAccountSignOutCall, graceAccountStatusCall,
-  type BillingFacts, type GoogleLink, type GraceAccount, type Setup as SetupState, accountCheckMs, accountDetails, accountDetailsShown, accountNeed, accountReadDue, googleAddress, googlePermissions, type GracePlan, type MailLeaseUpgradePhase, Schemas as SetupSchemas, type SecretRedemptionCode, type SecretSignInCode, type TabletAccountDetails, type TabletMailAuthority, hasActiveSubscription, isTheRequestsOwnReturn, keepsReportedAccount, Machine as Setup, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCheckAccountAgain, mayCleanupLegacySignIn, mayOfferGoogleLink, mayOpenBillingPortal, mayOpenPaymentPage, mayRedeemMembershipCode, mayStartCheckout, mayStartGoogleConsent, mayStartGoogleSignIn, mayUseTabletEmailCode, paymentAwaited, paymentCheckMs, paymentChecks, paymentPageAnswered, type PaymentStep, planFrom, planNotRead, readsAccountOnceOnline, type SubscriptionState, tabletAccount, tabletMailAccountId, tabletSignInConfirmed, webAccountId
+  type BillingFacts, type GoogleConnectAnswer, type GoogleLink, type GraceAccount, type Setup as SetupState, accountCheckMs, accountDetails, accountDetailsShown, accountNeed, accountReadDue, googleAddress, googlePermissions, type GracePlan, type MailLeaseUpgradePhase, Schemas as SetupSchemas, type SecretRedemptionCode, type SecretSignInCode, type TabletAccountDetails, type TabletMailAuthority, hasActiveSubscription, isTheRequestsOwnReturn, keepsReportedAccount, Machine as Setup, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCheckAccountAgain, mayCleanupLegacySignIn, mayOfferGoogleLink, mayOpenBillingPortal, mayOpenPaymentPage, mayRedeemMembershipCode, mayStartCheckout, mayStartGoogleConsent, mayStartGoogleSignIn, mayUseTabletEmailCode, paymentAwaited, paymentCheckMs, paymentChecks, paymentPageAnswered, type PaymentStep, planFrom, planNotRead, readsAccountOnceOnline, type SubscriptionState, tabletAccount, tabletMailAccountId, tabletSignInConfirmed, webAccountId
 } from "../gen/app__setup.effect.vibe"
 import { refusedForAccount } from "../gen/app__conversation.effect.vibe"
 import { gracePrivateViewProtectCall } from "../gen/app__shell.effect.vibe"
@@ -39,7 +39,10 @@ const gracePlus = "plus_monthly"
 const PlanCatalog = Schema.Struct({ plans: Schema.Array(Schema.Struct({ key: Schema.String })) })
 const TabletProfile = Schema.Struct({ success: Schema.Literal(true), data: Schema.Struct({ id: Schema.NonEmptyString, email: Schema.optional(Schema.String) }) })
 const DeviceResponse = Schema.Struct({ status: Schema.Int.check(Schema.isBetween({ minimum: 200, maximum: 599 })), body: Schema.String })
-const TabletConsent = Schema.Struct({ kind: Schema.Literals(["connected", "cancelled"]) })
+const TabletConsent = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("connected"), signInMethodAdded: Schema.Boolean }),
+  Schema.Struct({ kind: Schema.Literal("cancelled") }),
+])
 const TabletSignInMethods = Schema.Struct({ emailCode: Schema.Boolean })
 const TabletCodeSent = Schema.Struct({ kind: Schema.Literal("sent") })
 const TabletCodeVerified = Schema.Struct({ kind: Schema.Literals(["signedIn", "additionalVerification"]) })
@@ -128,6 +131,8 @@ export type PayerPage = { readonly url: string; readonly expiresAt: number }
 type PaymentRequest = { readonly accountId: string; readonly idempotencyKey: string }
 type AccountRead = { readonly at: number; readonly answered: boolean }
 export type Operation = AccountOperation | UpgradeOperation
+export type OperationAnswer = { readonly done: boolean; readonly google: GoogleConnectAnswer }
+export const noGoogleAnswer: GoogleConnectAnswer = { tag: "NoGoogleConnectAnswer" }
 type Transport = {
   request<P extends AccountRequest>(path: P, method: typeof accountRequests[P], body?: Record<string, string | boolean>): Response!unknown
   begin(): void!unknown
@@ -136,6 +141,7 @@ type Transport = {
 
 export service AccountActions {
   run(operation: Operation): boolean!!
+  answer(operation: Operation): OperationAnswer!!
   payerPage(): (PayerPage | undefined)!!
   readTabletGoogle(owner: TabletMailAuthority, route: TabletGoogleRead, query: Record<string, string>): Response!unknown
 }
@@ -535,7 +541,7 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
     return held?.state.graceAccount ?? ({ tag: "AccountUnavailable" } as const)
   }
 
-  effect function perform(operation: AccountOperation) {
+  effect function perform(operation: AccountOperation, google: Ref.Ref<GoogleConnectAnswer>) {
     if (operation.kind === "refresh") return (try refresh()).tag !== "AccountUnavailable"
     if (operation.kind === "cleanupLegacySignIn") {
       if (!native || plugin === undefined || !mayCleanupLegacySignIn(try refresh())) return false
@@ -597,6 +603,8 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
           )
           const consent = try Schema.decodeUnknownEffect(TabletConsent)(reply)
           if (consent.kind === "cancelled") return true
+          // spec/app/setup.md, "When connecting Google on the tablet adds it as a way to sign in, she is told"
+          try Ref.set(google, { tag: "GoogleNowConnected", accountId, signInMethodAdded: consent.signInMethodAdded })
         } else {
           const disconnect = plugin.disconnectGoogle?.bind(plugin)
           if (disconnect === undefined || link.tag !== "GoogleLinkConnected") return false
@@ -745,8 +753,12 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
     return { url: destination.href, expiresAt }
   }) catch () => undefined
 
-  return { readTabletGoogle, payerPage, run: effect (operation) => {
-    if (operation.kind === "beginLeaseUpgrade" || operation.kind === "cancelLeaseUpgrade") return upgrade(operation.kind) catch () => false
-    return (operation.kind === "cancelDevice" && !native ? tabletHandoff : gate).withPermit(perform(operation)) catch () => false
-  } }
+  const answer = effect (operation: Operation) => {
+    if (operation.kind === "beginLeaseUpgrade" || operation.kind === "cancelLeaseUpgrade") return { done: upgrade(operation.kind) catch () => false, google: noGoogleAnswer }
+    const google = try Ref.make<GoogleConnectAnswer>(noGoogleAnswer)
+    const done = (operation.kind === "cancelDevice" && !native ? tabletHandoff : gate).withPermit(perform(operation, google)) catch () => false
+    return { done, google: try Ref.get(google) }
+  }
+
+  return { readTabletGoogle, payerPage, answer, run: effect (operation) => (try answer(operation)).done }
 })

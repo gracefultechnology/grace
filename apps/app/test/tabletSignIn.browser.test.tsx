@@ -184,9 +184,9 @@ it.each(["confirmed", "interrupted"] as const)('Redeem without checkout and reco
       connectGoogle: (request) => {
         expect(request).toEqual({ accountId: device.id, ...googlePermissions });
         consentAttempts += 1;
-        if (consentAttempts !== 2) return Promise.resolve({ kind: "cancelled" });
+        if (consentAttempts === 1 || consentAttempts === 4) return Promise.resolve({ kind: "cancelled" });
         connected = true;
-        return Promise.resolve({ kind: "connected" });
+        return Promise.resolve({ kind: "connected", signInMethodAdded: consentAttempts === (response === "confirmed" ? 2 : 3) });
       },
       disconnectGoogle: ({ accountId }) => {
         expect(accountId).toBe(device.id);
@@ -219,14 +219,21 @@ it.each(["confirmed", "interrupted"] as const)('Redeem without checkout and reco
   const googleLink = page.getByRole("button", { name: "Connect Gmail and Calendar" });
   const reconnect = page.getByRole("button", { name: "Reconnect Google" });
   const disconnect = page.getByRole("button", { name: "Disconnect Google" });
+  const signInAdded = page.getByRole("status").getByText("You can now also sign in to Grace with Google.", { exact: true });
   await act(() => userEvent.click(googleLink));
   await expect.element(googleLink).toBeEnabled();
   await expect.element(disconnect).not.toBeInTheDocument();
-  await act(() => userEvent.click(googleLink));
-  await expect.element(disconnect).toBeEnabled();
-  await act(() => userEvent.click(reconnect));
-  await expect.element(disconnect).toBeEnabled();
-  expect(consentAttempts).toBe(3);
+  await expect.element(signInAdded).not.toBeInTheDocument();
+  // spec/app/setup.md, "When connecting Google on the tablet adds it as a way to sign in, she is told"
+  for (const [attempt, control] of [[2, googleLink], [3, reconnect], [4, reconnect]] as const) {
+    await act(() => userEvent.click(control));
+    await expect.poll(() => consentAttempts).toBe(attempt);
+    await expect.element(disconnect).toBeEnabled();
+    if (attempt === (response === "confirmed" ? 2 : 3)) {
+      await expect.element(signInAdded).toBeVisible();
+      await expect.element(signInAdded).toHaveAttribute("data-quint", "googleSignInTold");
+    } else await expect.element(signInAdded).not.toBeInTheDocument();
+  }
   await act(() => userEvent.click(disconnect));
   await expect.element(disconnect).not.toBeInTheDocument();
   expect({ tabletCodes, webRedemptions: redemption.length, charges, location: location.href }).toEqual({

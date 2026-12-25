@@ -1,11 +1,11 @@
-// spec/app/setup.md, "Paying happens on Stripe's own page, which only her tap opens"; spec/app/setup.md, "Each state has one sentence and one action"; spec/app/accounts.md, "Only a provider this tablet can finish is offered"; spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"; spec/app/setup.md, "Google sign-in stays with the surface that started it"; spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account"
+// spec/app/setup.md, "Paying happens on Stripe's own page, which only her tap opens"; spec/app/setup.md, "Each state has one sentence and one action"; spec/app/accounts.md, "Only a provider this tablet can finish is offered"; spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"; spec/app/setup.md, "Google sign-in stays with the surface that started it"; spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account"; spec/app/setup.md, "When connecting Google on the tablet adds it as a way to sign in, she is told"
 import { AccountFacts, Button, Dialog, DialogContent, DialogTitle, GraceOffer, Input, PageText, RetryNotice } from "@repo/ui";
 import { Effect, Exit, Schema } from "effect";
 import { useId, useState, useTransition } from "react";
 import { Schemas as SetupSchemas } from "../gen/app__setup.effect.vibe";
 import { useMachine } from "../gen/app__setup.react.ts";
-import { accountDetails, accountNeed, accountNeedWords, type GracePlan, googleSettings, hasActiveSubscription, mayBeginDeviceSignIn, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCheckAccountAgain, mayCleanupLegacySignIn, mayOpenBillingPortal, mayOpenPaymentPage, mayRedeemMembershipCode, mayStartCheckout, mayUseTabletEmailCode, paymentAwaited, paymentAwaitedWords, paymentFailedBesideThePlan, paymentNeeded, planDateWords, planWords, showsMailLeaseUpgrade, showsTabletSignIn, tabletSignInRejected } from "../gen/app__setup.ts";
-import { AccountActions, type Operation, type PayerPage } from "./graceAccount.vibe";
+import { accountDetails, accountNeed, accountNeedWords, type GracePlan, googleSettings, googleSignInTold, googleSignInWords, hasActiveSubscription, mayBeginDeviceSignIn, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCheckAccountAgain, mayCleanupLegacySignIn, mayOpenBillingPortal, mayOpenPaymentPage, mayRedeemMembershipCode, mayStartCheckout, mayUseTabletEmailCode, paymentAwaited, paymentAwaitedWords, paymentFailedBesideThePlan, paymentNeeded, planDateWords, planWords, showsMailLeaseUpgrade, showsTabletSignIn, tabletSignInRejected } from "../gen/app__setup.ts";
+import { AccountActions, noGoogleAnswer, type Operation, type PayerPage } from "./graceAccount.vibe";
 import { PayerCode } from "./PayerCode.tsx";
 import { useRuntime } from "./useApp.ts";
 import { companyInWords, graceAccountOffers, namesTogether, notReadyCompanies } from "./emailCompanies.ts";
@@ -34,10 +34,13 @@ function useAccountOperations() {
   const setup = useMachine(runtime).state;
   const [pending, startTransition] = useTransition();
   const [failed, setFailed] = useState<Operation["kind"]>();
+  const [google, setGoogle] = useState(noGoogleAnswer);
   const run = (operation: Operation, onSuccess?: () => void) => startTransition(async () => {
     setFailed(undefined);
-    const result = await runtime.runPromiseExit(Effect.flatMap(AccountActions, (actions) => actions.run(operation)));
-    if (Exit.isSuccess(result) && result.value) onSuccess?.();
+    setGoogle(noGoogleAnswer);
+    const result = await runtime.runPromiseExit(Effect.flatMap(AccountActions, (actions) => actions.answer(operation)));
+    if (Exit.isSuccess(result)) setGoogle(result.value.google);
+    if (Exit.isSuccess(result) && result.value.done) onSuccess?.();
     else setFailed(operation.kind);
   });
   const showPayer = (onShown: (page: PayerPage) => void) => startTransition(async () => {
@@ -46,12 +49,12 @@ function useAccountOperations() {
     if (Exit.isSuccess(result) && result.value !== undefined) onShown(result.value);
     else setFailed("checkout");
   });
-  return { setup, pending, failed, run, showPayer };
+  return { setup, pending, failed, google, run, showPayer };
 }
 
 /** @model spec/app/setup.md */
 export function GoogleConnection({ onSetUp, onAskGrace }: { onSetUp: () => void; onAskGrace?: () => void }) {
-  const { setup, pending, failed, run } = useAccountOperations();
+  const { setup, pending, failed, google, run } = useAccountOperations();
   const addressId = useId();
   const account = setup?.graceAccount;
   const link = setup?.googleLink;
@@ -62,6 +65,7 @@ export function GoogleConnection({ onSetUp, onAskGrace }: { onSetUp: () => void;
   return (
     <section data-sensitive="true" aria-busy={pending || undefined} className="flex flex-col items-start gap-5">
       {failed && <RetryNotice role="alert">{failed === "disconnectGoogle" ? "Grace couldn’t disconnect Google. Try again." : "Google didn’t connect. Check which account you chose and try again."}</RetryNotice>}
+      {googleSignInTold(google, account) && <PageText role="status" data-story='spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"' data-quint="googleSignInTold">{googleSignInWords}</PageText>}
       {shown.tag === "SetUpGraceFirst" ? (
         <>
           <PageText>First, set up Grace. Then your email and calendar can come here.</PageText>
