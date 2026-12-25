@@ -16616,9 +16616,13 @@ act('undo', () => {
 act('openthing', (id) => {
   const thing = R.kept.find((entry) => entry.id === id);
   if (!thing) return;
+  if (!X.online) {
+    LAYER.tell({ t: 'No internet right now', l: 'It stays on your list.', i: axi('wifiOff', 30, 2.2), c: 'err' });
+    return;
+  }
   const due = sheetOccurrence();
-  if (X.online && due && due.plan.id === thing.plan) R.setAside[due.id] = true;
-  LAYER.need('shortcuts').open(thing.site);
+  if (due && due.plan.id === thing.plan) R.setAside[due.id] = true;
+  LAYER.need('browserPages').open(thing.site);
 });
 act('removething', (id) => {
   const thing = R.kept.find((entry) => entry.id === id);
