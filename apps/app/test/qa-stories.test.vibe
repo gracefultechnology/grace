@@ -3098,8 +3098,8 @@ describe("Grace story-driven QA coverage", () => {
     }
   }
 
-  // spec/app/calendar.md, "Her voice counts only while Grace is listening"
   for (const answers of ["the cloud", "the tablet's own agent"] as const) {
+    // spec/app/calendar.md, "Her voice counts only while Grace is listening"
     it.effect(`Her words answer the reminder on the sheet for twenty seconds, and Not today waits for her tap, with ${answers}`, () => effect {
       const at = (minutes: number) => instant(5000, minutes)
       try TestClock.setTime(try sync(() => at(8 * 60)))

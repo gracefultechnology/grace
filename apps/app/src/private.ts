@@ -545,11 +545,15 @@ function wordEndingAt(text: string, end: number): string {
   return wordBetween(text, wordStart(text, end, 16), end);
 }
 
+function wordCloseFrom(text: string, i: number): number {
+  const end = tokenEnd(text, i, 64);
+  return end - 1 > tokenStart(text, i, 64) && isClosingAt(text, end - 1) ? end - 1 : end;
+}
+
 function isStatedAt(text: string, i: number): boolean {
   if (i < 0 || i >= text.length || isSpaceAt(text, i)) return false;
   const s = tokenStart(text, i, 64);
-  const end = tokenEnd(text, i, 64);
-  const e = end - 1 > s && isClosingAt(text, end - 1) ? end - 1 : end;
+  const e = wordCloseFrom(text, i);
   const gap = spaceStart(text, s, 8);
   if (gap === s || i >= e) return false;
   const labelled = charAt(text, gap - 1) === 58 || charAt(text, gap - 1) === 61;
@@ -740,8 +744,7 @@ function isWithinSaid(text: string, s: number, words: number): boolean {
 function isSaidSecretAt(text: string, i: number): boolean {
   if (i < 0 || i >= text.length || isSpaceAt(text, i)) return false;
   const s = tokenStart(text, i, 64);
-  const end = tokenEnd(text, i, 64);
-  const e = end - 1 > s && isClosingAt(text, end - 1) ? end - 1 : end;
+  const e = wordCloseFrom(text, i);
   if (i >= e) return false;
   if (isWithinSaid(text, s, 7)) return true;
   const k = statedFrom(text, s);

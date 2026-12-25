@@ -3010,10 +3010,7 @@ it('Approve the website’s exact label for one step (spec/app/workspace.md, "St
   }
 });
 
-// spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"
-// spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
-// spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"
-it("adds a site once across subdomains, edits and restores shortcuts, and opens the saved URL after restart", async () => {
+const startWithDefaultShortcuts = () => {
   const key = "grace:home:shortcuts:v1";
   const old = localStorage.getItem(key);
   localStorage.removeItem(key);
@@ -3021,6 +3018,13 @@ it("adds a site once across subdomains, edits and restores shortcuts, and opens 
     if (old === null) localStorage.removeItem(key);
     else localStorage.setItem(key, old);
   });
+};
+
+// spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"
+// spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
+// spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"
+it("adds a site once across subdomains, edits and restores shortcuts, and opens the saved URL after restart", async () => {
+  startWithDefaultShortcuts();
   const native = fakePlugin(undefined, true);
   const first = tabletView(ManagedRuntime.make(application(native.plugin)));
   const openStory = 'spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"';
@@ -3115,13 +3119,7 @@ it("The Spotify tile asks about Spotify's own app only where the real one can op
   const opened: string[] = [];
   const asked: string[] = [];
   let starts = false;
-  const key = "grace:home:shortcuts:v1";
-  const old = localStorage.getItem(key);
-  localStorage.removeItem(key);
-  onTestFinished(() => {
-    if (old === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, old);
-  });
+  startWithDefaultShortcuts();
   const tablet = () => ManagedRuntime.make(application(native.plugin, undefined, {
     native: false,
     display: {

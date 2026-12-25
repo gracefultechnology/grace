@@ -1730,6 +1730,15 @@ it("On the tablet Grace says the next step after each of her taps, and never ove
   expect(pressed).toEqual([]);
 });
 
+const payFromChoice = (website: Document, account: string) => {
+  const from = website.createElement("label");
+  from.textContent = "Pay from ";
+  const accounts = website.createElement("select");
+  accounts.append(new Option(account, "checking"));
+  from.append(accounts);
+  return from;
+};
+
 // spec/app/prep.md, "Story: Understand the bill before deciding how to pay"
 it("On the tablet Grace shows what the bill page says, waits for her yes, and fills only after a second yes", async () => {
   const bank = "https://riverside.example/bill/";
@@ -1738,11 +1747,7 @@ it("On the tablet Grace shows what the bill page says, waits for her yes, and fi
   const prepared = () => runtime.runPromise(Effect.flatMap(Walkthrough, (guide) => guide.prepState()));
   const answer = (name: string) => ui.getByRole("button", { name, exact: true });
   await graceSaysNextStep(bill, "amount", bank + "amount.html", "Here is your bill.", (website) => {
-    const from = website.createElement("label");
-    from.textContent = "Pay from ";
-    const accounts = website.createElement("select");
-    accounts.append(new Option("Checking 123456789012", "checking"));
-    from.append(accounts);
+    const from = payFromChoice(website, "Checking 123456789012");
     website.querySelector("form")!.prepend(from);
   });
   const story = 'spec/app/prep.md, "Story: Understand the bill before deciding how to pay"';
@@ -1830,11 +1835,7 @@ it("On the tablet the website's review of what she chose is read back, only her 
   const answer = (name: string) => ui.getByRole("button", { name, exact: true });
   const due = new Date(Date.now() + 10 * 86_400_000).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
   await graceSaysNextStep(bill, "amount", bank + "amount.html", "Here is your bill.", (website) => {
-    const from = website.createElement("label");
-    from.textContent = "Pay from ";
-    const accounts = website.createElement("select");
-    accounts.append(new Option("Checking 123456780042", "checking"));
-    from.append(accounts);
+    const from = payFromChoice(website, "Checking 123456780042");
     const day = website.createElement("p");
     day.textContent = `Due date ${due}`;
     website.querySelector("form")!.prepend(from, day);

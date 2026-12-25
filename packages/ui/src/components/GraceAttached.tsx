@@ -39,7 +39,7 @@ export function GraceAttached({ items, busy = false, line, onRemove, className, 
                 className={cn(focusRing, "flex min-h-14 max-w-full cursor-pointer items-center gap-3 rounded-row bg-lavender/20 px-4 text-left text-control text-primary active:bg-lavender/30")}
               >
                 {picture ? <ImageIcon aria-hidden size={22} className="flex-none" /> : <FileText aria-hidden size={22} className="flex-none" />}
-                <span className="min-w-0 truncate font-bold">{name}</span>
+                <span className="min-w-0 truncate font-bold">{name}</span>{" "}
                 {detail && <span className="flex-none">{detail}</span>}
                 <X aria-hidden size={22} strokeWidth={2.4} className="flex-none" />
               </button>
