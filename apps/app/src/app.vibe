@@ -20,7 +20,9 @@ import { replyControls } from "./replyControls.vibe"
 import { healthGuard } from "./healthGuard.vibe"
 import { laterThings } from "./laterThings.vibe"
 import { localPii, type LocalPiiPort } from "./localPii.vibe"
+import { attachments } from "./attachments.vibe"
 import { graceTurns } from "./graceTurns.vibe"
+import { paperReading } from "./paperReading.vibe"
 import { graceSpeech } from "./graceSpeech.vibe"
 import { wakePlugin, type WakePort } from "./graceSpeechPlatform.ts"
 import type { EmbeddedAgent } from "./agentPlugin.ts"
@@ -213,6 +215,6 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const shell = Layer.provideMerge(Layer.mergeAll(pageHost, started(platform.onboarding === true), persistPreferences(records), connectivity(wifi), keyboard(plugin), services(cloud, platform.native ? platform.microsoft : undefined), browserGuide(platform.native, host.guideDecision), graceAccount(deviceAccount, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup, platform.display ?? preferenceDevice, platform.native ? platform.privateView : undefined)), noticed)
   const managed = Layer.provideMerge(Layer.mergeAll(managedReads(deviceAccount, platform.native ? platform.keptAppointments ?? keptAppointmentRecords : undefined), applyDeviceChoices(platform.native ? platform.display ?? preferenceDevice : undefined), fileLibrary(activeAccount), localPii(platform.agent, platform.localPii, platform.privateView ?? privateViewPlugin, platform.vault ?? vault)), shell)
   const controlled = Layer.provideMerge(conversation(cloud ?? (platform.native || platform.agent !== undefined ? undefined : "browser")), Layer.provideMerge(healthGuard, Layer.provideMerge(replyControls, Layer.provideMerge(agent, managed))))
-  const speaking = Layer.provideMerge(graceSpeech(platform.native, platform.wake ?? (platform.native ? wakePlugin : undefined)), controlled)
+  const speaking = Layer.provideMerge(paperReading, Layer.provideMerge(graceSpeech(platform.native, platform.wake ?? (platform.native ? wakePlugin : undefined)), Layer.provideMerge(attachments(platform.agent !== undefined), controlled)))
   return Layer.provideMerge(Layer.mergeAll(reportPowerDemand(platform.native ? platform.display ?? preferenceDevice : undefined), graceTurns(platform.agent), updates(platform.updater ?? (platform.native ? updaterPlugin : undefined))), speaking)
 }

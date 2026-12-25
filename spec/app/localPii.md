@@ -17,7 +17,14 @@ tablet memory and stops local neural PII scanning. Starting with the setting
 disabled leaves the model unloaded without loading weights. Deterministic
 secret withholding (`withhold` for passwords, payment cards, SSNs, and
 verification codes) and Zone-1/Zone-2 PHI scrubbing always remain active
-regardless of this setting.
+regardless of this setting. The words of a paper she attaches for Grace pass
+through the same withholding and redaction as her own words, and any long
+number left on it keeps only its last four digits. The cloud voice
+that reads a paper aloud gets its words with the same secrets withheld and
+long numbers shortened, whatever this setting says; the names, addresses,
+phone numbers, email addresses and dates on it are read as they stand,
+because she asked to hear the page. A picture cannot be redacted, so it leaves
+only by her own tap, and Grace's window says so ([files](./files.md), "Story: Show Grace a photo or a paper").
 
 ## Story: Enable or disable local PII redaction and load or unload its model
 

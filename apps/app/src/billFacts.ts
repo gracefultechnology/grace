@@ -1,6 +1,7 @@
-// spec/app/billKind.md, "Story: Read a bill and judge a payment against it"; spec/app/prep.md, "Current bill facts distinguish payment choices, no payment due and an existing payment"
+// spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/billKind.md, "Story: Read a bill and judge a payment against it"; spec/app/prep.md, "Current bill facts distinguish payment choices, no payment due and an existing payment"
 import { anotherDueDay, nothingDue, owed, payable, payChoices, reviewMatch, underWay, type Balance, type BillFacts, type ReviewMatch, type ReviewShown } from "../gen/app__billKind.ts";
 import { billUnderWay, type BillField, type Prep } from "../gen/app__prep.ts";
+import type { Gist, PageReading } from "../gen/app__files.ts";
 import type { Proposal } from "../gen/app__task.ts";
 import { finalPaymentButtons, shownBillTargets } from "./billPage.ts";
 import type { LinkObservation } from "./nativePage.schema.ts";
@@ -17,7 +18,7 @@ export type BillReading = {
 
 const unread: Balance = { known: false, amount: 0 };
 const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-const monthName = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`;
+export const monthName = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`;
 const dateWords = String.raw`\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/(?:\d{4}|\d{2})|\d{1,2}/\d{1,2}|(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+)?${monthName}\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?`;
 const moneyWords = String.raw`\$\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{2})?(?![\d.,]*\d)`;
 const labelled = (label: string) => new RegExp(String.raw`(?<![\p{L}\d])(?:${label})(?:\s+(?:is|of))?\s*[:,]?\s*(${moneyWords})`, "giu");
@@ -61,6 +62,27 @@ export function dayWritten(text: string, today: number): number {
   const { year } = civilOf(today);
   return [year - 1, year, year + 1].map((near) => dayIn(near, month, day)).filter((near) => near > 0)
     .reduce((nearest, near) => nearest === 0 || Math.abs(near - today) < Math.abs(nearest - today) ? near : nearest, 0);
+}
+
+const moneyAnywhere = new RegExp(moneyWords, "gu");
+const dateAnywhere = new RegExp(String.raw`(?<![\d/-])(?:${dateWords})(?!\d)`, "giu");
+
+function onlyWritten(text: string, labels: readonly RegExp[]): string[] {
+  const written = [...new Set(labels.flatMap((label) => [...text.matchAll(label)].map((match) => match[1])))];
+  return written.length === 1 ? written : [];
+}
+
+// spec/app/files.md, "What a paper asks of her shows only when every amount and date in it is on the page Grace read"
+/** @throws {never} */
+export function paperAsks(file: string, page: number, words: string): { reading: PageReading; gist: Gist } {
+  const text = oneLine(words);
+  const all = (pattern: RegExp) => [...text.matchAll(pattern)].map(([found]) => found);
+  const owing = onlyWritten(text, [statementBalance, amountDue]);
+  const settled = nothing.test(text) || (owing.length > 0 && owing.every((amount) => centsOf(amount) === 0));
+  return {
+    reading: { file, page, amounts: all(moneyAnywhere), dates: all(dateAnywhere), quarantined: false },
+    gist: { file, amounts: settled ? [] : owing, dates: settled ? [] : onlyWritten(text, [dueDate]) },
+  };
 }
 
 function linesOf({ result }: LinkObservation) {

@@ -107,6 +107,7 @@ export service SpeechActions {
   allowWakeMicrophone(): void!!
   readAloud(text: string): boolean!!
   stopReadAloud(): void!!
+  readPage(words: string): void!unknown
 }
 
 // spec/app/conversation.md, "Without the internet, only something blocked shows the no-internet message, and typed messages wait"
@@ -118,7 +119,9 @@ export function mayOfferTalk(state: Workspace) {
   return !privateSurfaceActive(state) && state.device.reasoningAvailable && state.device.connectivity === "Online"
 }
 
-function outputVolume(prefs: Workspace["preferences"]["session"]) {
+const paceRate = ({ pace }: Workspace["preferences"]["session"]) => pace === "Slower" ? 0.85 : pace === "Faster" ? 1.15 : 1
+
+export function outputVolume(prefs: Workspace["preferences"]["session"]) {
   return prefs.voiceOutput && !prefs.muted ? prefs.volume / 100 : 0
 }
 
@@ -219,6 +222,21 @@ function phrases(text: string) {
     at = end
   }
   return chunks
+}
+
+const spokenPart = 4000
+type PageFrame = InputFrame | { kind: "level"; volume: number } | { kind: "ended" }
+
+function pageParts(words: string) {
+  const parts: string[] = []
+  let rest = words.replace(/\s+/gu, " ").trim()
+  while (rest !== "") {
+    const space = rest.length > spokenPart ? rest.lastIndexOf(" ", spokenPart) : -1
+    const end = space > 0 ? space : Math.min(rest.length, spokenPart)
+    parts.push(rest.slice(0, end))
+    rest = rest.slice(end).trim()
+  }
+  return parts
 }
 
 function speechEvents(socket: WebSocket) {
@@ -326,7 +344,7 @@ effect function playSample(speaker: ReturnType<typeof gracePlayback>, received: 
   const volume = outputVolume(prefs)
   const sample = try Effect.try(() => speechFrame(received))
   if (speaking && token === speaking.token && sample?.context === String(token) && volume > 0) {
-    try Effect.try(() => speaker.play(sample.pcm, volume, prefs.pace === "Slower" ? 0.85 : prefs.pace === "Faster" ? 1.15 : 1))
+    try Effect.try(() => speaker.play(sample.pcm, volume, paceRate(prefs)))
     speaking.receivedAudio = true
   }
 }
@@ -338,6 +356,67 @@ effect function sendTtsPhrases(socket: WebSocket, token: number, text: string) {
   for (const chunk of output) try wire(socket, { t: "tts", id, text: chunk, flush: true })
   try wire(socket, { t: "finish", id })
   return { token, receivedAudio: false, text, complete: false }
+}
+
+// spec/app/files.md, "Reading aloud ends with the page, and says plainly when it cannot be done"
+effect function readPageAloud(native: boolean, workspace: Workspaces.Shape, words: string, closing: Scope.Scope) {
+  const parts = pageParts(words)
+  const { lease, socket } = try backgroundConnection(native, closing)
+  const speaker = try acquireRelease(Effect.try(gracePlayback), (player) => Effect.ignore(tryPromise(() => player.close())))
+  const drained = try Queue.unbounded<PageFrame>()
+  const finished = try Deferred.make<void>()
+  let part = 0
+  let ready = false
+  let heard = false
+  const speakPart = effect () => {
+    if (part < parts.length) try sendTtsPhrases(socket, part + 1, parts[part])
+    else try Effect.try(() => speaker.whenDrained(() => { Queue.offerUnsafe(drained, { kind: "ended" }) }))
+  }
+  const speaking = Stream.runForEach(Stream.mergeAll<PageFrame, never, never>([
+    speechEvents(socket),
+    Stream.fromQueue(drained),
+    Stream.map(workspace.changes, (state): PageFrame => ({ kind: "level", volume: outputVolume(state.preferences.session) })),
+  ], { concurrency: "unbounded" }), effect (frame) => {
+    if (frame.kind === "level") return try Effect.try(() => speaker.volume(frame.volume))
+    if (frame.kind === "ended") {
+      try Deferred.succeed(finished, undefined)
+      return
+    }
+    if (frame.kind === "open") return try Effect.try(() => sendSpeechHello(socket, lease.token))
+    if (frame.kind === "closed" && part < parts.length) throw busy()
+    if (frame.kind !== "received") return
+    const { payload: received } = frame
+    if (received instanceof ArrayBuffer) {
+      const sample = try Effect.try(() => speechFrame(received))
+      const prefs = (try workspace.get()).preferences.session
+      if (sample?.context === String(part + 1)) {
+        heard = true
+        try Effect.try(() => speaker.play(sample.pcm, outputVolume(prefs), paceRate(prefs)))
+      }
+      return
+    }
+    if (typeof received !== "string" || received.length > 64_000) throw busy()
+    const payload: unknown = try Effect.try(() => JSON.parse(received))
+    const refused = Schema.decodeUnknownOption(UnavailableEvent)(payload)
+    if (Option.isSome(refused)) throw relayFailure(refused.value)
+    if (!ready) {
+      if (Option.isNone(Schema.decodeUnknownOption(Ready)(payload))) throw busy()
+      ready = true
+      return try speakPart()
+    }
+    const completed = Schema.decodeUnknownOption(Complete)(payload)
+    if (Option.isSome(completed) && completed.value.id === String(part + 1)) {
+      if (!heard) throw busy()
+      part += 1
+      try speakPart()
+    }
+  })
+  const silent = effect {
+    try Effect.sleep(speechStartupLimit)
+    if (!heard) throw busy()
+    try Effect.never
+  }
+  try Effect.raceAllFirst([speaking, Deferred.await(finished), silent])
 }
 
 function microphoneUplink(socket: WebSocket, currentMic: () => VoiceCapture | null, turn: () => number | null, behind: () => void) {
@@ -1045,8 +1124,7 @@ function createReadAloudControls(workspace: Workspaces.Shape) {
     const volume = outputVolume(prefs)
     if (volume <= 0) return false
     try stopReadAloud()
-    const rate = prefs.pace === "Slower" ? 0.85 : prefs.pace === "Faster" ? 1.15 : 1
-    return Effect.try(() => speakBrowserText(trimmed, volume, rate, localReminder)) catch () => false
+    return Effect.try(() => speakBrowserText(trimmed, volume, paceRate(prefs), localReminder)) catch () => false
   }
   return { readAloud, stopReadAloud }
 }
@@ -1405,5 +1483,6 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     },
     readAloud,
     stopReadAloud,
+    readPage: (words) => scoped(readPageAloud(native, workspace, words, closing)),
   }
 })

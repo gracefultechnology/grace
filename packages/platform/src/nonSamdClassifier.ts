@@ -1,6 +1,6 @@
 // spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"; spec/platform/nonSamdGuardrails.md, "Forbidden clinical outputs are blocked and clinical queries trigger mandatory escalation"
 import type { EscalationTarget, ProposedOutputKind, QueryTopic } from "../gen/platform__nonSamdGuardrails.ts"
-import { mentionsClinicalValue } from "./zoneTwoSchemas.ts"
+import { detectPhiLeak, mentionsClinicalValue } from "./zoneTwoSchemas.ts"
 
 export type ForbiddenClinicalKind =
   | "DosageAdjustmentAdvice"
@@ -379,6 +379,25 @@ export function classifyHealthQuery(text: string): HealthQueryClassification {
   const perSentence = sentences.flatMap((said) => QUERY_RULES.find((rule) => rule.matches(said, message)) ?? [])
   const chosen = matched ?? perSentence.find((rule) => rule.target !== "NoEscalation") ?? perSentence[0]
   return chosen === undefined ? WELLNESS : { topic: chosen.topic, target: chosen.target, matchedRule: chosen.id }
+}
+
+const HEALTH_PAPER = new RegExp(`\\b(?:${[
+  "hospitals?", "hospitali[sz]\\w+", "surger(?:y|ies)", "surgical", "surgeons?", "discharge (?:instructions?|summary|papers?|plan|date|medications?|diagnosis)", "discharged (?:from|home|to)",
+  "(?:lab|laboratory|(?<!(?:water|meter|smog|emissions|soil|air) )test|biopsy|pathology|imaging|x ray|scan) results?", "lab ?work", "blood ?work", "blood (?:tests?|type|count|thinners?|clots?)", "hiv", "covid(?: 19)? (?:test|positive|result)\\w*", "mri", "ct scans?", "x rays?", "ultrasounds?", "colonoscopy", "mammograms?", "ekg", "ecg",
+  "(?:cardi|onc|neur|nephr|ur|gastroenter|endocrin|rheumat|dermat|pulmon|hemat|radi|path|gynec|ophthalm|psych|audi)olog(?:y|ists?)", "psychiatr\\w+", "podiatr\\w+", "orthop(?:a?e)dic\\w*", "physicians?", "primary care", "urgent care", "emergency (?:room|department)",
+  "(?:in|out)patients?", "patients", "patient (?:name|id|information|portal|instructions|summary|visit|number|account|care)", "(?:the|this|our|your|each) patient", "by mouth", "side effects?", "dosing", "symptoms?", "diagnos(?:is|es|ed|tic)", "prescri\\w+", "pharmac\\w+", "medicines?", "medications?", "immuni[sz]ations?", "vaccin\\w+",
+  "treatment plan", "physical therapy", "kidney (?:function|disease|failure)", "liver (?:function|disease|failure)", "cholesterol", "explanation of benefits", "copay\\w*", "coinsurance", "health (?:plan|insurance|records?|history|conditions?)", "medical (?!baseline|alert|equipment|certificat)\\w+",
+].join("|")})\\b`, "iu")
+
+// spec/app/files.md, "Words about her health stay on the tablet, and a picture goes only to a Grace who can see pictures"
+/** @throws {never} */
+export function paperAboutHealth(paper: string): boolean {
+  const words = paper.replace(/[-_\s]+/gu, " ").replace(/\bcall 911\b/giu, " ")
+  const clinical = (said: string) => {
+    const { target } = classifyHealthQuery(said)
+    return target !== "NoEscalation" && target !== "CareCircleReportTarget"
+  }
+  return detectPhiLeak(paper) || HEALTH_PAPER.test(words) || clinical(words) || sentencesOf(words).some(clinical)
 }
 
 const REPORTS_REMINDER_OR_TEXT = /^(?:(?:ok|okay|done|sure|yes|all right)[, ]+)?(?:(?:i|i've|i have|i'll|i will|i can|shall i|should i)(?: just| now| also)* (?:set|added?|created?|made|moved|changed|scheduled?|remind)\b.*\b(?:reminders?|remind|alarm)\b.*|(?:i'll|i will|i can|shall i|should i) remind you\b.*|(?:your |the )?(?:next )?reminder ?:.*|(?:the|your|this|that|her|his|dr) (?:[\w'-]+ ){0,5}(?:e-?mails?|label|bottle|letters?|messages?|note|page|website)(?: [\w'.-]+){0,6} (?:says|reads|said|asks you)\b.*)$/

@@ -11,7 +11,7 @@ import { WindowNotice } from "./Notices.tsx";
 import { canImport, fileDays, FileLibrary, type FileSnapshot, senderOf } from "./fileLibrary.vibe";
 import { filesAccount, type Origin } from "./files.vibe";
 import { androidHost } from "./surfacePlugin.ts";
-import { selectOnline, useCarePlatform, useCarePlatformActions, useFileLibrarySnapshot, useRuntime, useSetupSelector, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
+import { selectOnline, useAttachmentActions, usePaperActions, usePaperOnScreen, useCarePlatform, useCarePlatformActions, useFileLibrarySnapshot, useRuntime, useSetupSelector, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
 
 const month = new Intl.DateTimeFormat(undefined, { month: "long" });
 const monthYear = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
@@ -22,7 +22,12 @@ const refusalBinding = { ...story, "data-quint": "dismissRefusal" };
 const photographBinding = { ...story, "data-quint": "pagePhotographed" };
 const keepBinding = { ...story, "data-quint": "pageKept" };
 const paperBinding = { ...story, "data-quint": "savesScan" };
-const sizeBinding = { "data-story": 'spec/app/files.md, "Story: Look at my photos and have my papers read to me"', "data-quint": "sizeWithin" };
+const look = { "data-story": 'spec/app/files.md, "Story: Look at my photos and have my papers read to me"' };
+const sizeBinding = { ...look, "data-quint": "sizeWithin" };
+const readBinding = { ...look, "data-quint": "readAloudPage" };
+const gistBinding = { ...look, "data-quint": "showsGist" };
+const payBinding = { ...look, "data-quint": "offersToPay" };
+const showBinding = { "data-story": 'spec/app/files.md, "Story: Show Grace a photo or a paper"', "data-quint": "attach" };
 
 type Narrowed = { person: string; dates: DateChoice; kind: "" | "Pdf" | "Scan" };
 const everything: Narrowed = { person: "", dates: "AllDates", kind: "" };
@@ -405,22 +410,24 @@ function SelectedPhotoView({
   );
 }
 
-const billHintRe = /\b(bill|invoice|statement|due|payment|electric|water|gas|utility|insurance|clinic|hospital|pharmacy|medicare|account)\b/i;
-
-function looksLikeBillDocument(name: string, origin: Partial<Origin> | undefined): boolean {
-  return billHintRe.test(name) || billHintRe.test(origin?.subject ?? "") || billHintRe.test(origin?.from ?? "");
-}
-
 function SelectedDocumentView(props: SelectedItemProps) {
   const { cover, readySnapshot, selected, standaloneTitle, waiting, previewStatus, run, onBack, onRetry, onToast } = props;
   const { send } = useWorkspaceActions();
   const dialogs = useSelectedFileDialogs("document", readySnapshot, selected, waiting, run, onToast);
   const { model } = readySnapshot;
   const origin = readySnapshot.origins[selected.id];
-  const readingDoc = readySnapshot.readingId === selected.id;
+  const paper = usePaperOnScreen();
+  const reader = usePaperActions();
+  const attaching = useAttachmentActions();
+  const reading = paper.aloud.file === selected.id && paper.aloud.page === model.page;
+  const show = async (request: string) => {
+    await send({ type: "openGrace" });
+    if (attaching.offered && !await attaching.give(selected, model.page)) return;
+    await send({ type: "interact", input: { tag: "TypeIntoChat" } });
+    await send({ type: "interact", input: { tag: "EditDraft", text: request } });
+  };
   const shareText = shareStatusText(model);
   const isScan = selected.kind === "Scan";
-  const isBill = looksLikeBillDocument(selected.name, origin);
   const summaryParts = [
     origin?.from ? `From ${origin.from}.` : undefined,
     origin?.subject ? `Subject: ${origin.subject}.` : undefined,
@@ -456,43 +463,46 @@ function SelectedDocumentView(props: SelectedItemProps) {
         sized={sizedBy(readySnapshot, run)}
         intro={
           <div className="flex w-full flex-col items-center gap-4">
-            <Panel
-              className="flex w-full flex-col gap-3"
-              data-story='spec/app/files.md, "Story: Look at my photos and have my papers read to me"'
-              data-quint="showsGist"
-            >
+            <Panel className="flex w-full flex-col gap-3">
               <PageHeading level="section">Summary</PageHeading>
               <PageText>{summaryText}</PageText>
-              {readingDoc ? <PageText role="status" tone="secondary">Reading {selected.name} out loud…</PageText> : null}
+              {paper.gist ? (
+                <PageText {...gistBinding}>
+                  {[...paper.gist.amounts.map((amount) => `Amount due ${amount}`), ...paper.gist.dates.map((date) => `Due ${date}`)].join(" · ")}
+                </PageText>
+              ) : null}
+              {reading ? <PageText role="status" tone="secondary">Reading page {model.page} out loud…</PageText>
+                : paper.line ? <PageText role="status">{paper.line}</PageText> : null}
               {shareText ? <PageText role="status" tone="secondary">{shareText}</PageText> : null}
               <div className="flex flex-wrap gap-3">
                 <Button
-                  variant="tinted"
-                  size="pill"
-                  aria-pressed={readingDoc}
-                  data-story='spec/app/files.md, "Story: Look at my photos and have my papers read to me"'
-                  data-quint="readAloudPage"
-                  onClick={() => run(readingDoc ? { kind: "stopReading" } : { kind: "readAloud", id: selected.id, text: summaryText })}
-                >
-                  <Volume2 size={20} aria-hidden />
-                  {readingDoc ? "Stop reading" : "Read it to me"}
-                </Button>
-                <Button
+                  {...readBinding}
                   variant="prominent"
                   size="pill"
-                  data-story='spec/shared/documentVault.md, "Story: Read my own papers and share one with Susan"'
-                  data-quint="seniorMayOpen"
-                  onClick={() => {
-                    void send({ type: "openGrace" }).then(() =>
-                      send({ type: "interact", input: { tag: "EditDraft", text: `What does ${selected.name} say?` } }),
-                    );
-                  }}
+                  aria-pressed={reading}
+                  disabled={!reading && !model.contentReady}
+                  onClick={reading ? reader.stop : reader.readAloud}
+                >
+                  <Volume2 size={20} aria-hidden />
+                  {reading ? "Stop reading" : "Read it to me"}
+                </Button>
+                <Button
+                  {...showBinding}
+                  variant="tinted"
+                  size="pill"
+                  disabled={!model.contentReady}
+                  onClick={() => void show(`What does ${selected.name} say?`)}
                 >
                   <MessageCircle size={20} aria-hidden />
                   Not sure what this says? Ask Grace.
                 </Button>
-                {isBill ? (
-                  <Button
+                {paper.pays ? (
+                  <Button {...payBinding} variant="tinted" size="pill" onClick={() => void show(`Help me pay ${selected.name}`)}>
+                    <Receipt size={20} aria-hidden />
+                    Help me pay this bill
+                  </Button>
+                ) : null}
+                <Button
                     variant="tinted"
                     size="pill"
                     data-story='spec/app/handoffs.md, "Story: Start paying a bill from the bill itself"'

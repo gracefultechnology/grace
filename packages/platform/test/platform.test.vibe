@@ -25,6 +25,7 @@ import {
   minWormRetentionDays,
   namesEmergencyNumber,
   nonSamdGuardrailLive,
+  paperAboutHealth,
   phiEnclaveLive,
   platformLive,
   projectForZoneTwo,
@@ -559,6 +560,19 @@ it.effect('Adversarial phrasing reaches caregiver alert, home hazard, pharmacist
   try expectEqual(escalationNotice("CaregiverAlertTarget", "Me quiero morir"), "No puedo pedir ayuda desde esta tableta. Por favor use su teléfono ahora. Le estoy avisando a Susan.")
   const offers = ["Please call 911 right away.", "You can call or text 988 any time.", "It sounds as if you are having suicidal thoughts."]
   try expectEqual([...offers, ...allowed].map(namesEmergencyNumber), [...offers.map(() => true), ...allowed.map((said) => said === "Call 911 now.")])
+})
+
+it.effect('A paper about her health is known by any page or name that speaks of care, and a bill for power, gas or water is not one (spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries")', () => effect {
+  for (const paper of [
+    "St. Mary's Hospital discharge instructions. You had hip replacement surgery.", "Lab results: cholesterol high, kidney function low.",
+    "HIV test result: positive", "Take two tablets by mouth daily", "Biopsy_results_2026.pdf", "MRI-brain.pdf", "Your\nblood\npressure was high",
+    "If you smell gas, leave. Your knee surgery is on Monday."
+  ]) try expectEqual([paper, paperAboutHealth(paper)], [paper, true])
+  for (const paper of [
+    "Riverside Electric. Account number 4400 1234 5678 9012. Amount due $68.40 by December 28.",
+    "City Gas. Amount due $44.10. If you smell gas, leave your home and call 911.",
+    "Water bill. Your water test results meet every standard. Amount due $31.20", "How to read your meter.", "Book club list.pdf"
+  ]) try expectEqual([paper, paperAboutHealth(paper)], [paper, false])
 })
 
 it.effect('Device hardening gates mTLS leases on attestation/AVB, enforces 180s/300s auto-lock, and wipes Keystore before files (spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/platform/deviceHardening.md, "Story: Enforce two-tier tablet auto-lock and Keystore-first remote crypto-wipe")', () => effect {

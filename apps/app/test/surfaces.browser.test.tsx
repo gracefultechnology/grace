@@ -4,7 +4,7 @@ import { HomeScreen } from "@repo/ui";
 import { Effect, ManagedRuntime } from "effect";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { detailAt, nameKey } from "../gen/app__savedDetails.effect.vibe";
@@ -15,6 +15,7 @@ import { CarePlatform } from "../src/carePlatform.vibe";
 import { careStep } from "../src/replyControls.vibe";
 import { SavedDetailsService } from "../src/savedDetails.vibe";
 import { homeTrack, type Shortcut } from "../src/shortcuts.vibe";
+import { deviceAgent } from "./appBrowserHelpers.tsx";
 import { seededCareBoundary, setTabletOnline, testMedicinesFixture } from "./careFixtures.ts";
 import { fakeEnclave } from "./fakeEnclave.ts";
 import { actOnScreen, mount, signInToGrace } from "./screen.tsx";
@@ -323,7 +324,47 @@ it("Music uses real audio element with StreamFailed retry, lets her reorder and 
   await expect.element(page.getByText(/Calling Susan|Ringing Susan/)).toBeVisible();
 });
 
-// spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Story: Save, share and remove the chosen file"
+// spec/app/files.md, "Reading aloud ends with the page, and says plainly when it cannot be done"
+it('Stop reading ends the voice and gives back Read it to me (spec/app/files.md, "Story: Look at my photos and have my papers read to me")', async () => {
+  const id = "33333333-3333-4333-8333-333333333333";
+  const unused = () => Promise.reject(new Error("unused"));
+  const network = window.fetch.bind(window);
+  const connecting = Promise.withResolvers<Response>();
+  const voice = { asked: 0, ended: false };
+  const request = vi.spyOn(window, "fetch").mockImplementation((input, init) => {
+    if (!new URL(input instanceof Request ? input.url : input, location.href).pathname.endsWith("/voice/speech/session")) return network(input, init);
+    voice.asked += 1;
+    init?.signal?.addEventListener("abort", () => { voice.ended = true; });
+    return connecting.promise;
+  });
+  onTestFinished(() => request.mockRestore());
+  const runtime = await mountOnline({
+    native: false,
+    files: {
+      open: () => Promise.resolve({ lease: "7a1d88d0-0a4a-4cf8-91c2-51e2b7000001" }), close: () => Promise.resolve(),
+      list: () => Promise.resolve({ entries: [{ id, kind: "pdf", name: "Letter.pdf", savedAt: 30, pages: 1 }], damaged: 0 }),
+      preview: ({ page: at }) => Promise.resolve({ id, page: at, image: "data:image/jpeg;base64,/9j/4Q==" }),
+      pageText: ({ page: at }) => Promise.resolve({ id, page: at, text: "The garden club meets on Tuesday." }),
+      content: unused, saveAttachments: unused, remove: unused, restore: unused, forget: unused,
+    },
+  });
+  await signInToGrace(runtime);
+  await openHomeApp(6, /^Documents\b/, "Documents");
+  await act(() => userEvent.click(page.getByRole("button", { name: /Letter\.pdf/ })));
+  const read = page.getByRole("button", { name: "Read it to me" });
+  const stop = page.getByRole("button", { name: "Stop reading" });
+  await act(() => userEvent.click(read));
+  await expect.element(stop).toHaveAttribute("aria-pressed", "true");
+  await expect.element(stop).toHaveAttribute("data-story", 'spec/app/files.md, "Story: Look at my photos and have my papers read to me"');
+  await expect.element(stop).toHaveAttribute("data-quint", "readAloudPage");
+  await expect.poll(() => voice.asked).toBe(1);
+  await act(() => userEvent.click(stop));
+  await expect.element(read).toHaveAttribute("aria-pressed", "false");
+  expect(voice).toEqual({ asked: 1, ended: false });
+  connecting.resolve(new Response(null, { status: 503 }));
+});
+
+// spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Story: Show Grace a photo or a paper"; spec/app/files.md, "Story: Save, share and remove the chosen file"
 it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/delete-undo work end to end", async () => {
   const enclave = fakeEnclave();
   const lease = "7a1d88d0-0a4a-4cf8-91c2-51e2b7000001";
@@ -347,6 +388,7 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   const runtime = await mountOnline({
     native: true,
     care: seededCareBoundary(enclave.client),
+    agent: deviceAgent().agent,
     files: {
       saveAttachments: () => Promise.reject(new Error("unused")),
       open: () => Promise.resolve({ lease }),
@@ -381,6 +423,7 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
         return { id, page: pageNo, image: `data:image/jpeg;base64,${await stored(id)}` };
       },
       content: async ({ id }) => ({ id, mimeType: "image/jpeg", data: await stored(id) }),
+      pageText: ({ id, page: pageNo }) => Promise.resolve({ id, page: pageNo, text: pageNo === 1 ? "Main Street Clinic. Amount due $40.00. Due January 5." : "" }),
       remove: ({ id }) => {
         held = id;
         entries = entries.filter((e) => e.id !== id);
@@ -516,10 +559,44 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await expect.element(smaller).toBeDisabled();
   await press("Previous page");
   await expect.poll(() => widths.slice(-5)).toEqual([1300, 1950, 1950, 1300, 1300]);
-  await expect.element(page.getByRole("button", { name: "Read it to me" })).toHaveAttribute("aria-pressed", "false");
-  await act(() => userEvent.click(page.getByRole("button", { name: "Read it to me" })));
-  await expect.element(page.getByRole("button", { name: "Stop reading" })).toHaveAttribute("aria-pressed", "true");
-  await act(() => userEvent.click(page.getByRole("button", { name: "Stop reading" })));
+  const lookStory = 'spec/app/files.md, "Story: Look at my photos and have my papers read to me"';
+  const read = page.getByRole("button", { name: "Read it to me" });
+  const pay = page.getByRole("button", { name: "Help me pay this bill" });
+  await expect.element(read).toHaveAttribute("aria-pressed", "false");
+  await expect.element(read).toHaveAttribute("data-story", lookStory);
+  await expect.element(read).toHaveAttribute("data-quint", "readAloudPage");
+  // spec/app/files.md, "Help me pay this bill is offered only when the page she is looking at says an amount to pay"
+  await expect.element(page.getByText("Amount due $40.00 · Due January 5")).toHaveAttribute("data-quint", "showsGist");
+  await expect.element(pay).toHaveAttribute("data-quint", "offersToPay");
+  // spec/app/files.md, "Reading aloud ends with the page, and says plainly when it cannot be done"
+  await act(() => userEvent.click(read));
+  await expect.element(page.getByText("I couldn’t read this page out loud just now. Please try again.")).toBeVisible();
+  await press("Next page");
+  await expect.element(pay).not.toBeInTheDocument();
+  await act(() => userEvent.click(read));
+  await expect.element(page.getByText("I can’t find words on this page to read out loud.")).toBeVisible();
+  await press("Previous page");
+  await expect.element(pay).toBeVisible();
+
+  // spec/app/files.md, "Only what she attached and can still see in Grace's window is sent, and removing it takes it out"
+  const showStory = 'spec/app/files.md, "Story: Show Grace a photo or a paper"';
+  const ask = page.getByRole("button", { name: "Not sure what this says? Ask Grace." });
+  await expect.element(ask).toHaveAttribute("data-story", showStory);
+  await expect.element(ask).toHaveAttribute("data-quint", "attach");
+  await act(() => userEvent.click(ask));
+  const attached = page.getByRole("button", { name: "Take out Clinic Summary.pdf, Page 1 of 2" });
+  await expect.element(attached).toHaveAttribute("data-story", showStory);
+  await expect.element(attached).toHaveAttribute("data-quint", "detach");
+  await expect.element(page.getByRole("textbox", { name: "Message to Grace" })).toHaveValue("What does Clinic Summary.pdf say?");
+  await act(() => userEvent.click(attached));
+  await expect.element(attached).not.toBeInTheDocument();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Attach", exact: true })));
+  const choosePhoto = page.getByRole("menuitem", { name: "Choose a photo" });
+  await expect.element(choosePhoto).toHaveAttribute("data-story", showStory);
+  await expect.element(choosePhoto).toHaveAttribute("data-quint", "leavingAs");
+  await act(() => userEvent.click(choosePhoto));
+  await expect.element(page.getByText("I can’t look at pictures yet. Your photos stay on your tablet.")).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Grace" })));
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Share with family" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Send to Susan" })));

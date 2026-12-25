@@ -1,16 +1,17 @@
 // spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/files.md, "Email it to someone else opens a draft without sending it"; spec/app/email.md, "The visible Send button approves exactly the composer the user sees"; spec/app/email.md, "Back and Close keep a composer worth keeping and close an empty one"; spec/app/email.md, "Back preserves the exact draft and storage failure leaves it recoverable"; spec/app/email.md, "The composer remembers who she is choosing for, Cc and Bcc, and where she attaches from"; spec/app/mailboxes.md, "Story: Send from the right address"; spec/app/mailboxes.md, "From offers each account that has Email on and can send"; spec/app/mailboxes.md, "Changing From moves a draft never saved, whole and unapproved, and a saved draft stays"; spec/app/mailboxes.md, "Writing starts at Who is it to?, and Cc and Bcc show once opened or used"; spec/app/files.md, "A photo taken or a file chosen on the device has its own local source identity"
 import {
-  MailAttachChooser, type MailAttachChooserProps, type MailComposeTarget, type MailContact, MailCompose, type MailRecipientField, MailRecipientPicker, type MailSendStatus,
+  type MailAttachChooserProps, type MailComposeTarget, type MailContact, MailCompose, type MailRecipientField, MailRecipientPicker, type MailSendStatus,
 } from "@repo/ui";
-import { Effect, Exit } from "effect";
-import { Suspense, use, useMemo, useState } from "react";
+import { Exit } from "effect";
+import { useMemo, useState } from "react";
 import type { Accounts } from "../gen/app__accounts.ts";
 import { type ComposeChoice, type DraftContent, enabled, type Event as MailEvent, type Mailbox, type SendStatus } from "../gen/app__email.ts";
 import { draftMovable, fromChoices, type MailSource, pickerBack, showsCopies, sourceOf, startFrom } from "../gen/app__mailboxes.ts";
 import { sendableAttachments, type Contact } from "./connector.vibe";
-import { Library, type SavedPreview } from "./files.vibe";
+import type { SavedPreview } from "./files.vibe";
 import { keptOnTablet, recipientsOf, recipientsValid } from "./mail.vibe";
-import { type MailInstance, type MailWriter, mailThumbnail, useRuntime, useWorkspace } from "./useApp.ts";
+import { SavedChoice } from "./SavedChoice.tsx";
+import { type MailInstance, type MailWriter, mailThumbnail, useWorkspace } from "./useApp.ts";
 
 type Field = "subject" | "body";
 type Frame = { onClose?: () => void; closeLabel: string; inert?: boolean; "aria-hidden"?: boolean };
@@ -21,7 +22,7 @@ const questions: Record<MailRecipientField, string> = { to: "Who is it to?", cc:
 const pickedFields: Partial<Record<ComposeChoice, MailRecipientField>> = { PickNewEmail: "to", PickTo: "to", PickCc: "cc", PickBcc: "bcc" };
 const pickers: Record<MailRecipientField, ComposeChoice> = { to: "PickTo", cc: "PickCc", bcc: "PickBcc" };
 const sources: Partial<Record<ComposeChoice, Source>> = { ChoosePhoto: "photos", ChooseFile: "file" };
-const kinds: Record<Source, SavedPreview["file"]["kind"]> = { photos: "Photo", file: "Pdf" };
+const keeps: Record<Source, (file: SavedPreview["file"]) => boolean> = { photos: ({ kind }) => kind === "Photo", file: ({ kind }) => kind === "Pdf" };
 const sending: Record<SendStatus, MailSendStatus> = {
   NoDraft: "idle", Composing: "idle", Reviewing: "idle", Sending: "sending", Sent: "idle", SendFailed: "failed", SendUnknown: "unknown",
 };
@@ -79,28 +80,6 @@ export type EmailComposeProps = {
   sender: (box: MailInstance) => string;
   frame: Frame;
 };
-
-type Found = Promise<readonly SavedPreview[] | undefined>;
-type ChoiceProps = Omit<MailAttachChooserProps, "onChoose"> & { onChoose: (file: SavedPreview) => void };
-
-function AttachChoice({ found, onChoose, ...props }: ChoiceProps & { found: Found }) {
-  const saved = use(found);
-  const items = useMemo(() => saved?.map((item) => ({ id: item.file.id, src: item.src, label: item.file.name })), [saved]);
-  return <MailAttachChooser open {...props} failed={saved === undefined}
-    items={items}
-    onChoose={(id) => { const item = saved?.find((s) => s.file.id === id); if (item) onChoose(item); }} />;
-}
-
-function AttachRead(props: ChoiceProps) {
-  const runtime = useRuntime();
-  const kind = kinds[props.source];
-  const found = useMemo(() => runtime.runPromise(Effect.flatMap(Library, (files) => files.saved((file) => file.kind === kind))), [runtime, kind]);
-  return (
-    <Suspense fallback={<MailAttachChooser open {...props} onChoose={undefined} />}>
-      <AttachChoice found={found} {...props} />
-    </Suspense>
-  );
-}
 
 type PickerProps = {
   field: MailRecipientField; people: readonly Contact[]; backLabel: string; onBack?: () => void; onPick: (address: string) => void; frame: Frame;
@@ -254,7 +233,7 @@ export function EmailCompose({ registry, boxes, box, mail, sender, frame }: Emai
       onAttach={{ camera: mail.camera && editable ? () => void mail.capture(box.id) : undefined, photos: chooser("ChoosePhoto"), file: chooser("ChooseFile") }}
       {...frame}
       onClose={close} />
-    {attaching && <AttachRead key={tries} onChoose={(item) => void choose(item)} {...attaching} />}
+    {attaching && <SavedChoice key={tries} keep={keeps[attaching.source]} onChoose={(item) => void choose(item)} {...attaching} />}
     </>
   );
 }

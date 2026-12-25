@@ -350,6 +350,7 @@ it.live("The app guide returns every section whole and teaches only actions that
       "guide me on this website": "websites-and-walkthroughs",
       "fill this form": "website-forms",
       "sign in": "website-sign-in",
+      "can you look at this photo": "photos-and-papers",
     }
     for (const [query, first] of Object.entries(asked)) {
       const found = search(query)

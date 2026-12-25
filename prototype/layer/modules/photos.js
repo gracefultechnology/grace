@@ -383,6 +383,7 @@ function choosePhoto(index) {
   if (!photo) return;
   const sender = senderOf(photo);
   const picture = PICTURES[photo.k] || 'your photo';
+  if (!share().attach({ name: photo.k, picture: true })) return;
   share().graceEvent(`Margaret chose a photo from Photos to show you: ${photo.k} (${picture}), ${photo.when}${sender ? `, from ${sender}` : ', one of her own'}. Say in one sentence which photo it is, then ask what she would like to do with it.`, 'You chose a photo. I need the internet to look at it with you.', `That’s ${picture}${sender ? `, from ${sender}` : ''}. What would you like to do with it?`);
 }
 
