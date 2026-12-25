@@ -1171,11 +1171,20 @@ it("offers the saved login only on the exact origin and leaves account choice an
   await expect.element(saved).toHaveAttribute("data-story", 'spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"');
   await expect.element(saved).toHaveAttribute("data-quint", "browserToolbarAction");
   await expect.element(button("Add to Home")).not.toBeInTheDocument();
-  await act(() => userEvent.click(saved));
-  await expect.poll(async () => (await runtime.runPromise(desk.get())).device.surface).toBe("Passwords");
-  await expect.element(page.getByText("Choose a sign-in first.", { exact: true })).toBeVisible();
-  await tap("Home");
-  await tap("Internet");
+  const opensPasswords = async () => {
+    await act(() => userEvent.click(saved));
+    await expect.poll(async () => (await runtime.runPromise(desk.get())).device.surface).toBe("Passwords");
+    await expect.element(page.getByText("Choose a sign-in first.", { exact: true })).toBeVisible();
+    await tap("Home");
+    await tap("Internet");
+  };
+  await opensPasswords();
+  const { browser } = await runtime.runPromise(desk.get());
+  const focused = await act(() => runtime.runPromise(desk.send({ type: "changePage", browserInput: {
+    tag: "FocusField", id: browser.selected, revision: browser.revision, focused: true,
+  } }, sentBy("Host"))));
+  expect(focused.state.browser.tabs.some((tab) => tab.privateField)).toBe(true);
+  await opensPasswords();
   expect(surface.calls("controlPage").length).toBeGreaterThan(0);
   expect(surface.calls("controlPage").every(({ command }) => typeof command === "object" && command !== null && "subaction" in command && command.subaction === "snapshot")).toBe(true);
   url = "https://sibling.example.org/login";
