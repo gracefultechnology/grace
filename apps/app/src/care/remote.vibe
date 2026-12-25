@@ -6,7 +6,7 @@ import type { Machine as VideosMachine } from "../../gen/app__videos.effect.vibe
 import { Machine as Workspaces, privateSurfaceActive, type Workspace } from "../../gen/app__workspace.effect.vibe"
 import { sentBy } from "../actors.auth.vibe"
 import { isVerifiedEnclavePayload, type EnclavePayload, type EnclaveSyncClient } from "../enclaveClient.vibe"
-import type { FilePickerEvent, NativeRemoteActionInput, PrivateViewPlugin, RemoteKillSwitchEvent, RemoteSessionTerminatedEvent, ScreenCapturePlugin } from "../surfacePlugin.ts"
+import type { FilePickerEvent, GraceInFrontEvent, NativeRemoteActionInput, PrivateViewPlugin, RemoteKillSwitchEvent, RemoteSessionTerminatedEvent, ScreenCapturePlugin } from "../surfacePlugin.ts"
 import type { LiveCall, LiveCallControl, LiveCallWanted } from "./liveCall.ts"
 import type { CarePlatformSnapshot, LiveKitConnection, RefreshCare, RunCareEffect } from "./model.vibe"
 import {
@@ -112,8 +112,8 @@ export function visibleRemotePointer(call: Call, pointer: RemotePointer | null, 
 }
 
 // spec/app/handoffs.md, "Story: Keep my private screens to myself while I share my screen"
-function screenKindOf(state: Workspace, filePickerOpen: boolean): ScreenKind {
-  return privateSurfaceActive(state) ? "PasswordsScreen" : screenShownOf(state.device, filePickerOpen)
+function screenKindOf(state: Workspace, filePickerOpen: boolean, graceInFront: boolean): ScreenKind {
+  return privateSurfaceActive(state) ? "PasswordsScreen" : screenShownOf(state.device, filePickerOpen, graceInFront)
 }
 
 effect function applyRemoteRedaction(
@@ -525,7 +525,15 @@ export effect function wireWorkspaceAndKillListeners(
     tryPromise(() => listenPrivacy("filePickerChanged", (event) => { Queue.offerUnsafe(queue, event) })),
     (handle) => Effect.ignore(tryPromise(() => handle.remove())),
   ).pipe(Effect.ignore))
-  const screens = Stream.zipLatestWith(workspace.changes, Stream.concat(Stream.succeed({ open: false }), filePicker), (state, picker) => screenKindOf(state, picker.open))
+  const inFront = listenPrivacy === undefined ? Stream.never : Stream.callback<GraceInFrontEvent>((queue) => acquireRelease(
+    tryPromise(() => listenPrivacy("graceInFrontChanged", (event) => { Queue.offerUnsafe(queue, event) })),
+    (handle) => Effect.ignore(tryPromise(() => handle.remove())),
+  ).pipe(Effect.ignore))
+  const covers = Stream.zipLatest(
+    Stream.concat(Stream.succeed({ open: false }), filePicker),
+    Stream.concat(Stream.succeed({ inFront: true }), inFront),
+  )
+  const screens = Stream.zipLatestWith(workspace.changes, covers, (state, [picker, grace]) => screenKindOf(state, picker.open, grace.inFront))
   try fork.scoped Stream.runForEach(screens, effect (nextScreen) => {
     if (nextScreen !== mirroredScreen) {
       mirroredScreen = nextScreen

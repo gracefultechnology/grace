@@ -43,4 +43,22 @@ public final class GraceFilePickerInstrumentedTest {
    instrumentation.runOnMainSync(activity::finish);
   }
  }
+
+ @Test public void anotherAppInFrontOfGraceIsProtectedUntilSheReturns() {
+  var target = instrumentation.getTargetContext();
+  var activity = (MainActivity) instrumentation.startActivitySync(new Intent(target, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+  try {
+   var seen = new boolean[2];
+   instrumentation.runOnMainSync(() -> {
+    instrumentation.callActivityOnPause(activity);
+    seen[0] = hidden(activity);
+    instrumentation.callActivityOnResume(activity);
+    seen[1] = hidden(activity);
+   });
+   assertTrue(seen[0]);
+   assertFalse(seen[1]);
+  } finally {
+   instrumentation.runOnMainSync(activity::finish);
+  }
+ }
 }

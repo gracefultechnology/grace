@@ -75,9 +75,8 @@ public class MainActivity extends ElizaBridgeActivity {
  private final Runnable fireHardwareKillChord = () -> {
   if (!volumeUpPressed || !volumeDownPressed || volumeGesture != VolumeGesture.CHORD) return;
   volumeGesture = VolumeGesture.KILLED;
-  var bridge = getBridge();
-  var handle = bridge == null ? null : bridge.getPlugin("GracePrivateView");
-  if (handle != null && handle.getInstance() instanceof PrivateViewPlugin privacy) privacy.emitHardwareKillSwitch();
+  PrivateViewPlugin privacy = privateView();
+  if (privacy != null) privacy.emitHardwareKillSwitch();
  };
 
  private void clearVolumeChord() {
@@ -299,11 +298,22 @@ public class MainActivity extends ElizaBridgeActivity {
   ManagedCalendarReminders.reconcile(this);
  }
 
- private void filePickerShown(Integer request) {
-  filePickerRequest = request;
+ private PrivateViewPlugin privateView() {
   var bridge = getBridge();
   var handle = bridge == null ? null : bridge.getPlugin("GracePrivateView");
-  if (handle != null && handle.getInstance() instanceof PrivateViewPlugin privacy) privacy.filePickerShown(request != null);
+  return handle != null && handle.getInstance() instanceof PrivateViewPlugin privacy ? privacy : null;
+ }
+
+ private void filePickerShown(Integer request) {
+  filePickerRequest = request;
+  PrivateViewPlugin privacy = privateView();
+  if (privacy != null) privacy.filePickerShown(request != null);
+ }
+
+ // spec/shared/calling.md, "A protected screen hides itself from viewers and refuses every remote tap and point"
+ private void graceInFront(boolean inFront) {
+  PrivateViewPlugin privacy = privateView();
+  if (privacy != null) privacy.graceInFront(inFront);
  }
 
  // spec/shared/calling.md, "A protected screen hides itself from viewers and refuses every remote tap and point"
@@ -324,6 +334,7 @@ public class MainActivity extends ElizaBridgeActivity {
 
  @Override public void onResume() {
   super.onResume();
+  graceInFront(true);
   GraceDeviceOwner.pin(this);
   GraceDeviceOwner.checkDeadManLock(this);
   GraceDeviceOwner.recordUserActivity(this);
@@ -332,6 +343,7 @@ public class MainActivity extends ElizaBridgeActivity {
  }
 
  @Override public void onPause() {
+  graceInFront(false);
   resumed = false;
   touching = false;
   mainHandler.removeCallbacks(sleepDisplay);

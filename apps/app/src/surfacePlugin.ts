@@ -38,7 +38,8 @@ export type PrivateViewKind = "vault" | "browser" | "account" | "remoteRedacted"
 export type RemoteKillTrigger = "StopSafeZonePill" | "HardwareVolumeChord1s" | "LocalVoiceStopCommand";
 export type RemoteKillSwitchEvent = { readonly trigger: RemoteKillTrigger; readonly teardownMs: number };
 export type FilePickerEvent = { readonly open: boolean };
-type PrivateViewEvents = { readonly remoteKillSwitch: RemoteKillSwitchEvent; readonly filePickerChanged: FilePickerEvent };
+export type GraceInFrontEvent = { readonly inFront: boolean };
+type PrivateViewEvents = { readonly remoteKillSwitch: RemoteKillSwitchEvent; readonly filePickerChanged: FilePickerEvent; readonly graceInFrontChanged: GraceInFrontEvent };
 
 export type PrivateViewPlugin = {
   matchingLogin?(input: { origin: string }): Promise<unknown>;

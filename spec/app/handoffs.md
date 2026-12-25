@@ -445,9 +445,9 @@ pure val commitmentsValues = Set(List(),
 
 [Video calling](../shared/calling.md) reads only this to decide whether the
 screen Susan sees is a protected one. Passwords, Documents and
-Settings › People who help are protected screens, and so is the tablet's file
-picker while it is open over any screen; anything else, a website
-included, is an ordinary screen, where calling masks the website's secret
+Settings › People who help are protected screens, and so are the tablet's file
+picker while it is open over any screen and any other app while it is in front
+of Grace; anything else, a website included, is an ordinary screen, where calling masks the website's secret
 boxes and drops remote input into them, and the [browser](./browser.md)
 keeps Grace from reading a page while a password or code box has focus.
 
@@ -462,11 +462,15 @@ pure def lawPrivateAppsAreProtected(device: S::Shell): bool =
   (device.surface == S::Passwords or device.surface == S::Documents or
     (device.surface == S::DeviceSettings and device.settingsPage == S::PeopleWhoHelpSettings)) iff
     CL::isProtectedScreen(screenKindOf(device))
-pure def screenShownOf(device: S::Shell, filePickerOpen: bool): CL::ScreenKind =
-  if (filePickerOpen) CL::FilePickerScreen else screenKindOf(device)
-pure def lawAnOpenFilePickerIsProtected(device: S::Shell, filePickerOpen: bool): bool =
-  (filePickerOpen implies CL::isProtectedScreen(screenShownOf(device, filePickerOpen))) and
-  (not(filePickerOpen) implies screenShownOf(device, filePickerOpen) == screenKindOf(device))
+pure def screenShownOf(device: S::Shell, filePickerOpen: bool, graceInFront: bool): CL::ScreenKind =
+  if (filePickerOpen) CL::FilePickerScreen
+  else if (not(graceInFront)) CL::OtherAppScreen
+  else screenKindOf(device)
+pure def lawAnOpenFilePickerIsProtected(device: S::Shell, filePickerOpen: bool, graceInFront: bool): bool =
+  (filePickerOpen implies CL::isProtectedScreen(screenShownOf(device, filePickerOpen, graceInFront))) and
+  ((not(filePickerOpen) and graceInFront) implies screenShownOf(device, filePickerOpen, graceInFront) == screenKindOf(device))
+pure def lawAnotherAppInFrontIsProtected(device: S::Shell, filePickerOpen: bool, graceInFront: bool): bool =
+  not(graceInFront) implies CL::isProtectedScreen(screenShownOf(device, filePickerOpen, graceInFront))
 ```
 
 ## Story: Share the photo I am viewing through my chosen mailbox

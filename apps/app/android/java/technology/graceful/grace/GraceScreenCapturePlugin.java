@@ -81,6 +81,7 @@ public final class GraceScreenCapturePlugin extends Plugin {
     serviceMessenger = new Messenger(service);
     bound = true;
    }
+   if (ACTIVE_SESSION.get()) setProtectedScreenPaused(isProtectedScreenActive(), "ProtectedSurface");
   }
 
   @Override public void onServiceDisconnected(ComponentName name) {
@@ -102,6 +103,7 @@ public final class GraceScreenCapturePlugin extends Plugin {
     privacyPaused = false;
     pauseReason = "";
     sessionToken = null;
+    unbindAgent();
     long teardownMs = intent.getLongExtra("teardownMs", 1L);
     boolean slaMet = intent.getBooleanExtra("slaMet", teardownMs < MAX_TEARDOWN_MS);
     String trigger = intent.getStringExtra("trigger");

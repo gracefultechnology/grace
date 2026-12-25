@@ -107,9 +107,10 @@ public final class PrivateViewPlugin extends Plugin {
  private boolean account;
  private boolean remoteRedacted;
  private boolean filePicker;
+ private boolean graceAway;
 
  boolean isProtectedViewActive() {
-  return vault || browser || account || remoteRedacted || filePicker;
+  return vault || browser || account || remoteRedacted || filePicker || graceAway;
  }
 
  // spec/shared/calling.md, "A protected screen hides itself from viewers and refuses every remote tap and point"
@@ -119,6 +120,15 @@ public final class PrivateViewPlugin extends Plugin {
   filePicker = open;
   applyWindowProtection(activity);
   notifyListeners("filePickerChanged", new JSObject().put("open", open));
+ }
+
+ // spec/shared/calling.md, "A protected screen hides itself from viewers and refuses every remote tap and point"
+ void graceInFront(boolean inFront) {
+  Activity activity = getActivity();
+  if (activity == null || graceAway != inFront) return;
+  graceAway = !inFront;
+  applyWindowProtection(activity);
+  notifyListeners("graceInFrontChanged", new JSObject().put("inFront", inFront));
  }
 
  private void applyWindowProtection(Activity current) {
