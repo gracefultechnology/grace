@@ -1209,7 +1209,9 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
 
       const booked = try price("visit-set-time", "ReturnAt")
       const quote = booked.body.quote as { readonly fareCents: number; readonly returnFareCents: number; readonly expiresAt: number }
-      try expectDeep([booked.status, quote.fareCents, quote.returnFareCents], [200, 2100, 2600])
+      try expectDeep([booked.status, quote.fareCents, quote.returnFareCents], [200, 2100, 2900], "the fare home is the most it can cost")
+      const priced = (booked.body.state as { readonly rides: readonly { readonly id: string; readonly coSignNeeded: boolean }[] }).rides.find((r) => r.id === "visit-set-time")
+      try expectDeep(priced?.coSignNeeded, true, "both ways can cost 5300, over the 5000 limit")
       try expectDeep(quote.expiresAt, Date.parse("2024-12-09T15:10:00Z") / 60_000, "the price lasts only as long as both ways do")
       try expectDeep(legs(), [["100 Main St", "200 Clinic Way", "undefined"], ["200 Clinic Way", "100 Main St", "number"]])
       try expectDeep(upstream.calls.filter((c) => c.url === "/v1/quotes")[1]?.body.pickupAt, Date.parse("2024-12-09T18:00:00Z"))

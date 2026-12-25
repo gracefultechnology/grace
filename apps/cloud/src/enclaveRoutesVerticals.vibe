@@ -1075,7 +1075,7 @@ effect function handleRidesProviderQuotePost(
       provider: body.provider,
       fareCents: there.fareCents,
       fareMaxCents: Math.max(there.fareCents, there.fareMaxCents),
-      returnFareCents: home?.fareCents ?? 0,
+      returnFareCents: home === undefined ? 0 : Math.max(home.fareCents, home.fareMaxCents),
       pickupEtaMin: there.pickupEtaMin,
       quoteRef: there.quoteRef,
       expiresAt: Math.min(there.expiresAt, home?.expiresAt ?? there.expiresAt) + (try householdMinutes(tx, caller.householdId, prepared.now)) - Math.floor(prepared.now / 60_000),
