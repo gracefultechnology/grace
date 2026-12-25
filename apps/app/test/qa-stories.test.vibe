@@ -1957,7 +1957,7 @@ describe("Grace story-driven QA coverage", () => {
             assert.include(text, "Saved details on this tablet, told to you by kind only: Name.")
             assert.notInclude(text, "Margaret")
             assert.equal(unsaved.kind, "Refused")
-            assert.equal(filled.kind, sameAccount ? "Applied" : "Refused")
+            assert.equal(filled.kind, sameAccount ? "Applied" : "NeedsPerson")
             assert.deepStrictEqual(typed, sameAccount ? ["e-name=Margaret"] : [])
           })
         }
