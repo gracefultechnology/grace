@@ -50,6 +50,17 @@ public final class GraceRemoteWipeInstrumentedTest {
   for (String name : List.of("files", "no_backup", "cache")) assertEquals(name, 0, place(name).list().length);
  }
 
+ @Test public void aRenewalThatFinishesAfterTheWipeKeepsNoEmailAccess() throws Exception {
+  var renewed = new GraceMicrosoftMail.Access("token", Long.MAX_VALUE);
+  File held = new File(place("no_backup"), "microsoft-mail");
+  assertTrue(GraceMicrosoftMail.renewed(hers(), "margaret@outlook.com", "refresh", renewed));
+  assertTrue(held.list().length > 0);
+  GraceMicrosoftMail.dropAccess();
+  assertTrue(GraceDeviceOwner.eraseAllLocalGraceFiles(hers()));
+  assertFalse(GraceMicrosoftMail.renewed(hers(), "margaret@outlook.com", "refresh", renewed));
+  assertFalse(held.exists());
+ }
+
  @Test public void aFileThatCannotBeErasedIsNotReportedErased() throws Exception {
   keep("no_backup/grace-files/owner/letter");
   File owner = new File(tablet.getRoot(), "no_backup/grace-files/owner");

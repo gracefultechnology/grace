@@ -39,8 +39,9 @@ final class GraceMicrosoftMail {
  private static final int UPLOAD_PART = 10 * 320 * 1024;
  private static final long EARLY_MS = 60_000;
  private static Attempt attempt;
+ private static boolean wiped;
 
- private record Access(String token, long until) {}
+ record Access(String token, long until) {}
  private record Attempt(GraceMicrosoft.Challenge challenge, String client, PluginCall call) {}
  private record Answer(int status, String body, long retryAfter) {
   JSONObject json() throws Exception { return body.isBlank() ? new JSONObject() : new JSONObject(body); }
@@ -151,7 +152,14 @@ final class GraceMicrosoftMail {
   });
  }
 
- static void dropAccess() { ACCESS.clear(); }
+ // spec/platform/deviceHardening.md, "Story: Enforce two-tier tablet auto-lock and Keystore-first remote crypto-wipe"
+ static void dropAccess() {
+  synchronized (CUSTODY) {
+   wiped = true;
+   ACCESS.clear();
+  }
+  replace(null);
+ }
 
  private static void replace(Attempt next) {
   Attempt previous;
@@ -190,7 +198,7 @@ final class GraceMicrosoftMail {
 
  private static List<String> held(Context context) throws Exception {
   synchronized (CUSTODY) {
-   var index = store(context).read(INDEX);
+   var index = wiped ? null : store(context).read(INDEX);
    var held = new ArrayList<String>();
    if (index != null) for (var rows = new JSONArray(index); held.size() < rows.length();) held.add(rows.getString(held.size()));
    return held;
@@ -203,6 +211,7 @@ final class GraceMicrosoftMail {
   synchronized (RENEWING.computeIfAbsent(owner, key -> new Object())) {
    synchronized (CUSTODY) {
     if (attempt != opened) return false;
+    if (wiped) throw new IOException("Email access was erased");
     var addresses = new HashSet<>(held(context));
     addresses.add(owner);
     list(context, addresses);
@@ -217,6 +226,7 @@ final class GraceMicrosoftMail {
  private static void forget(Context context, String owner) throws Exception {
   synchronized (RENEWING.computeIfAbsent(owner, key -> new Object())) {
    synchronized (CUSTODY) {
+    if (wiped) return;
     ACCESS.remove(owner);
     store(context).remove(owner);
     var addresses = new HashSet<>(held(context));
@@ -230,7 +240,8 @@ final class GraceMicrosoftMail {
    var current = ACCESS.get(owner);
    if (current != null && !current.token().equals(refused) && current.until() > System.currentTimeMillis()) return current.token();
    var client = GraceMicrosoft.clientId();
-   var saved = store(context).read(owner);
+   String saved;
+   synchronized (CUSTODY) { saved = wiped ? null : store(context).read(owner); }
    if (client == null || saved == null) return null;
    var answer = token(new Uri.Builder().appendQueryParameter("client_id", client).appendQueryParameter("grant_type", "refresh_token")
     .appendQueryParameter("refresh_token", new JSONObject(saved).getString("refresh")).appendQueryParameter("scope", GraceMicrosoft.SCOPES));
@@ -238,12 +249,16 @@ final class GraceMicrosoftMail {
    if (GraceMicrosoft.signInAgain(answer.status(), said.optString("error"))) { ACCESS.remove(owner); return null; }
    if (!answer.ok()) throw new IOException("Email access could not be renewed");
    var access = access(said);
-   var refresh = said.optString("refresh_token");
-   synchronized (CUSTODY) {
-    if (!refresh.isEmpty()) store(context).write(owner, new JSONObject().put("refresh", refresh).toString());
-    ACCESS.put(owner, access);
-   }
-   return access.token();
+   return renewed(context, owner, said.optString("refresh_token"), access) ? access.token() : null;
+  }
+ }
+
+ static boolean renewed(Context context, String owner, String refresh, Access access) throws Exception {
+  synchronized (CUSTODY) {
+   if (wiped) return false;
+   if (!refresh.isEmpty()) store(context).write(owner, new JSONObject().put("refresh", refresh).toString());
+   ACCESS.put(owner, access);
+   return true;
   }
  }
 
