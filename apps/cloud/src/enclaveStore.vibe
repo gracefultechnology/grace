@@ -61,6 +61,7 @@ import {
   formatIsoTimestamp,
   hashChainEntry,
   initialCall,
+  isRemoteControlEnabled,
   isVideoCallingEnabled,
   maxStepUpLeaseMin,
   minRetentionDays,
@@ -284,6 +285,7 @@ const Pass6SusanAlertSchema = Schema.Union([
 const Pass6CircleExtrasSchema = Schema.Struct({
   managedPlanRequested: Schema.Boolean,
   videoCallingOptOut: Schema.optionalKey(Schema.Boolean),
+  remoteControlOptOut: Schema.optionalKey(Schema.Boolean),
   lastAccessChange: Schema.Unknown,
   proposedSeniorPhoto: Schema.String,
   openProblems: Schema.Array(Schema.Literals(["GasSmell", "WaterWontStop", "SmokeOrSparks"])),
@@ -1099,6 +1101,7 @@ export effect function loadCareCircleState(db: EnclaveDbQueryable, householdId: 
     : {
         managedPlanRequested: false,
         videoCallingOptOut: false,
+        remoteControlOptOut: false,
         lastAccessChange: undefined,
         proposedSeniorPhoto: "",
         openProblems: emptyProblems,
@@ -1108,11 +1111,15 @@ export effect function loadCareCircleState(db: EnclaveDbQueryable, householdId: 
   const decodedAccessChange = decodePass6AccessChange(pass6.lastAccessChange)
   const lastAccessChange: AccessChange = Option.isSome(decodedAccessChange) ? decodedAccessChange.value : { tag: "NoAccessChange" }
   const serverVideoCalling = isVideoCallingEnabled(env?.GRACE_ENABLE_VIDEO_CALLING)
+  const videoCallingEnabled = serverVideoCalling && pass6.videoCallingOptOut !== true
+  const serverRemoteControl = isRemoteControlEnabled(env?.GRACE_ENABLE_REMOTE_CONTROL, videoCallingEnabled)
+  const remoteControlEnabled = serverRemoteControl && pass6.remoteControlOptOut !== true
   const hhRevision = readInt(hhRow, "circle_revision", 0)
   const state: CareCircle = {
     carePlan: try decodeLiteral(hhRow, "care_plan_mode", CARE_PLANS),
     vaultMode: try decodeLiteral(hhRow, "vault_mode", VAULT_MODES),
-    videoCallingEnabled: serverVideoCalling && pass6.videoCallingOptOut !== true,
+    videoCallingEnabled,
+    remoteControlEnabled,
     knownIds,
     roles,
     statuses,
@@ -1253,10 +1260,12 @@ export effect function persistCircleHouseholdSettings(
   householdId: string,
   state: CareCircle,
   videoCallingOptOut?: boolean,
+  remoteControlOptOut?: boolean,
 ) {
   const pass6Json = JSON.stringify({
     managedPlanRequested: state.managedPlanRequested,
     ...(videoCallingOptOut === undefined ? {} : { videoCallingOptOut }),
+    ...(remoteControlOptOut === undefined ? {} : { remoteControlOptOut }),
     lastAccessChange: state.lastAccessChange,
     proposedSeniorPhoto: state.proposedSeniorPhoto,
     openProblems: state.openProblems,
@@ -1973,7 +1982,13 @@ export effect function loadCallingState(db: EnclaveDbQueryable, householdId: str
   if (row === undefined) return initialCall
   const parsed = parseJsonColumn(row.state_json)
   const record = decodeJsonRecord(parsed)
-  const raw = Option.isSome(record) && !("videoCallingEnabled" in record.value) ? { ...record.value, videoCallingEnabled: false } : parsed
+  const raw = Option.isSome(record)
+    ? {
+        ...record.value,
+        ...("videoCallingEnabled" in record.value ? {} : { videoCallingEnabled: false }),
+        ...("remoteControlEnabled" in record.value ? {} : { remoteControlEnabled: false }),
+      }
+    : parsed
   return decodeCallState(raw) catch effect () => {
     throw new EnclaveDbError({ operation: "load_calling_state", detail: "corrupted_calling_state" })
   }

@@ -31,11 +31,11 @@ moduleStyle.textContent = `
 document.head.append(moduleStyle);
 
 function detailRow(detail) {
-  return `<div class="a-row gx-rem-row" role="button" tabindex="0" data-ax="gx-remember-open:${esc(detail.id)}" data-t="remember-${esc(detail.id)}"><div><div class="a-ttl">${esc(detail.label)}</div><div class="a-sub">${esc(detail.value)}</div></div><span class="chev">${axi('chevR', 26, 2.4)}</span></div>`;
+  return `<div class="a-row gx-rem-row" role="button" tabindex="0" data-ax="gx-remember-open:${esc(detail.id)}" data-t="remember-${esc(detail.id)}" data-story='spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"' data-quint="detailAt"><div><div class="a-ttl">${esc(detail.label)}</div><div class="a-sub">${esc(detail.value)}</div></div><span class="chev">${axi('chevR', 26, 2.4)}</span></div>`;
 }
 
 function draftRow(draft) {
-  return `<div class="a-row a-new gx-remember-draft" data-t="remember-draft"><div><div class="a-ttl">${esc(draft.label)}</div><div class="a-sub">${esc(draft.value)}</div></div><span class="a-btns"><button class="a-btn" data-ax="gx-remember-draft-no">Not now</button><button class="a-btn prom" data-ax="gx-remember-keep" data-t="remember-keep">Keep</button></span></div>`;
+  return `<div class="a-row a-new gx-remember-draft" data-t="remember-draft"><div><div class="a-ttl">${esc(draft.label)}</div><div class="a-sub">${esc(draft.value)}</div></div><span class="a-btns"><button class="a-btn" data-ax="gx-remember-draft-no" data-story='spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"' data-quint="declineDetail">Not now</button><button class="a-btn prom" data-ax="gx-remember-keep" data-t="remember-keep" data-story='spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"' data-quint="rememberDetail">Keep</button></span></div>`;
 }
 
 function siteRow(site) {
@@ -50,9 +50,9 @@ function rememberPage() {
     ? `<div class="gx-rem-list" style="margin-top:12px">${recentSites().map(siteRow).join('')}</div>`
     : '<div class="a-s" style="margin-top:12px">No websites yet.</div>';
   return `<div class="gx-rem"><div class="a-s">Grace uses these to help you.</div>${details}
-    <div class="gx-rem-group"><h3 class="a-h2">Websites you’ve visited</h3>${sites}<div class="gx-rem-after"><button class="a-btn" data-ax="gx-remember-signout" data-t="remember-signout">Sign out of all websites</button></div></div>
-    <div class="gx-rem-group"><div class="a-row" role="button" tabindex="0" data-ax="gx-remember-passwords" data-t="remember-passwords"><span style="display:flex;color:var(--gx-primary)">${axi('lock', 28, 2)}</span><div style="min-width:0"><div class="a-ttl">Open Passwords</div><div class="a-sub">Your passwords are kept there, not here.</div></div><span class="chev">${axi('chevR', 28, 2.2)}</span></div></div>
-    ${memory.details.length ? `<div class="gx-rem-after" style="padding-bottom:96px"><button class="a-btn gx-rem-quiet" data-ax="gx-remember-forget-all" data-t="remember-forget-all">Forget everything</button></div>` : ''}</div>`;
+    <div class="gx-rem-group"><h3 class="a-h2">Websites you’ve visited</h3>${sites}<div class="gx-rem-after"><button class="a-btn" data-ax="gx-remember-signout" data-t="remember-signout" data-story='spec/app/websiteRequests.md, "Story: Stay signed in to my websites"' data-quint="stopAsking">Sign out of all websites</button></div></div>
+    <div class="gx-rem-group"><div class="a-row" role="button" tabindex="0" data-ax="gx-remember-passwords" data-t="remember-passwords" data-story='spec/app/index.md, "Story: Manage my saved passwords privately"' data-quint="openPasswords"><span style="display:flex;color:var(--gx-primary)">${axi('lock', 28, 2)}</span><div style="min-width:0"><div class="a-ttl">Open Passwords</div><div class="a-sub">Your passwords are kept there, not here.</div></div><span class="chev">${axi('chevR', 28, 2.2)}</span></div></div>
+    ${memory.details.length ? `<div class="gx-rem-after" style="padding-bottom:96px"><button class="a-btn gx-rem-quiet" data-ax="gx-remember-forget-all" data-t="remember-forget-all" data-story='spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"' data-quint="forgetAll">Forget everything</button></div>` : ''}</div>`;
 }
 
 LAYER.act('remember-passwords', () => {
@@ -74,7 +74,7 @@ LAYER.dialog('remembers-detail', () => {
   if (S.view !== 'settings' || X.set.page !== PAGE || memory.confirm || !memory.open) return '';
   const detail = memory.details.find((entry) => entry.id === memory.open);
   if (!detail) return '';
-  return `<div class="a-h">${esc(detail.label)}</div><div class="a-b" style="margin-top:12px">${esc(detail.value)}</div><div class="a-btns"><button class="a-btn warn" data-ax="gx-remember-delete:${esc(detail.id)}" data-t="remember-delete-${esc(detail.id)}">Forget this</button><button class="a-btn" data-ax="gx-remember-close" data-t="remember-close">Close</button></div>`;
+  return `<div class="a-h">${esc(detail.label)}</div><div class="a-b" style="margin-top:12px">${esc(detail.value)}</div><div class="a-btns"><button class="a-btn warn" data-ax="gx-remember-delete:${esc(detail.id)}" data-t="remember-delete-${esc(detail.id)}" data-story='spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"' data-quint="forgetDetail">Forget this</button><button class="a-btn" data-ax="gx-remember-close" data-t="remember-close">Close</button></div>`;
 });
 
 LAYER.dialog('remembers-confirm', () => {

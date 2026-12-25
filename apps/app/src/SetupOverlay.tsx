@@ -105,12 +105,12 @@ export function SetupOverlay() {
 
   let content: React.ReactNode;
   if (step === "WifiStep") {
-    content = <Button variant="prominent" size="pill" onClick={() => openSetting("NetworkSettings")}>Open Wi-Fi settings</Button>;
+    content = <Button variant="prominent" size="pill" data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="connectivityChanged" onClick={() => openSetting("NetworkSettings")}>Open Wi-Fi settings</Button>;
   } else if (step === "AccountStep") {
     content = (
       <div className="flex flex-wrap gap-3">
-        {!setup.facts.online && <Button variant="tinted" size="pill" onClick={() => openSetting("NetworkSettings")}>Connect Wi-Fi</Button>}
-        <Button variant="prominent" size="pill" onClick={() => openSetting("AccountSettings")}>Set up Grace account</Button>
+        {!setup.facts.online && <Button variant="tinted" size="pill" data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="connectivityChanged" onClick={() => openSetting("NetworkSettings")}>Connect Wi-Fi</Button>}
+        <Button variant="prominent" size="pill" data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="accountChanged" onClick={() => openSetting("AccountSettings")}>Set up Grace account</Button>
       </div>
     );
   } else if (step === "NameStep") {
@@ -123,14 +123,14 @@ export function SetupOverlay() {
         });
       }}>
         <Input aria-label="Your name" value={nameInput} onChange={(event) => setNameInput(event.currentTarget.value)} placeholder="Your first name" />
-        <Button type="submit" variant="prominent" size="pill" disabled={!nameInput.trim()}>Save name</Button>
+        <Button type="submit" variant="prominent" size="pill" disabled={!nameInput.trim()} data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="nameChanged">Save name</Button>
       </form>
     );
   } else if (step === "PaceStep" && preferences) {
     content = (
       <div className="flex flex-wrap gap-3">
         {paces.map((pace) => (
-          <Button key={pace} variant={preferences.pace === pace ? "prominent" : "tinted"} size="pill" onClick={() => prefer({ pace })}>{pace}</Button>
+          <Button key={pace} variant={preferences.pace === pace ? "prominent" : "tinted"} size="pill" data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="answer" onClick={() => prefer({ pace })}>{pace}</Button>
         ))}
       </div>
     );
@@ -138,7 +138,7 @@ export function SetupOverlay() {
     content = (
       <div className="flex flex-wrap gap-3">
         {textSizes.map((entry) => (
-          <Button key={entry.value} variant={preferences.textSize === entry.value ? "prominent" : "tinted"} size="pill" onClick={() => prefer({ textSize: entry.value })}>{entry.label}</Button>
+          <Button key={entry.value} variant={preferences.textSize === entry.value ? "prominent" : "tinted"} size="pill" data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="answer" onClick={() => prefer({ textSize: entry.value })}>{entry.label}</Button>
         ))}
       </div>
     );
@@ -177,7 +177,7 @@ export function SetupOverlay() {
       : undefined;
 
   return (
-    <div className="fixed inset-0 z-25 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-25 flex items-center justify-center p-4" data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="answer">
       <SetupStep
         progress={progress}
         line={prompt === "EndFailed" || prompt === "TalkUnavailable"

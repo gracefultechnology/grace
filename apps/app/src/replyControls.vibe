@@ -206,8 +206,8 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep 
   const helperName = primaryHelperNameOf(s.circle)
   return match (action) {
     when { kind: "morningCheckIn", let mood }: careActionStep("Reminders", "Check in: " + mood, (care) => care.completeMorningCheckIn(mood), { available: canCheckIn, workspaceAction: morningCheckInAction });
-    when { kind: "approveRemoteHelp" }: careActionStep("VideoCalling", "Approve screen sharing", (care) => care.approveRemoteHelp(), { openSurface: false, available: s.remote.videoCallingEnabled && s.remote.sharePhase === "ShareAsked", workspaceAction: approveRemoteHelpAction });
-    when { kind: "stopRemoteSharing" }: careActionStep("VideoCalling", "Stop sharing my screen", (care) => care.killRemoteSession("LocalVoiceStopCommand"), { openSurface: false, available: s.remote.videoCallingEnabled && isRemoteSessionStoppable(s.remote.sharePhase), workspaceAction: stopRemoteSharingAction });
+    when { kind: "approveRemoteHelp" }: careActionStep("VideoCalling", "Approve screen sharing", (care) => care.approveRemoteHelp(), { openSurface: false, available: s.remoteControlEnabled && s.remote.sharePhase === "ShareAsked", workspaceAction: approveRemoteHelpAction });
+    when { kind: "stopRemoteSharing" }: careActionStep("VideoCalling", "Stop sharing my screen", (care) => care.killRemoteSession("LocalVoiceStopCommand"), { openSurface: false, available: s.remoteControlEnabled && isRemoteSessionStoppable(s.remote.sharePhase), workspaceAction: stopRemoteSharingAction });
     when { kind: "playMusic" }: (() => {
       const requested = action.station ?? action.stationId
       const matched = requested !== undefined

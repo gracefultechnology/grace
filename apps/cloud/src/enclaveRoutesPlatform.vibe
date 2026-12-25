@@ -338,10 +338,57 @@ export effect function handleDeviceHardeningGet(url: URL, db: EnclaveDbClient, a
   })
 }
 
+const EVIDENCE_MAX_AGE_MS = 15 * 60_000
+const EVIDENCE_MAX_SKEW_MS = 60_000
+
+function isAllZeroHex(hex: string): boolean {
+  return /^0+$/.test(hex)
+}
+
+function validateDeviceAttestationEvidence(
+  platform: string,
+  att: "AttestNone" | "PlayIntegrityVerified" | "AppleAppAttestVerified" | "AospKeyAttestAvbVerified" | "AttestFailed",
+  avbOk: boolean,
+  evidence:
+    | {
+        readonly nonce: string
+        readonly token: string
+        readonly certificateChainSha256Hex: string
+        readonly signatureHex: string
+        readonly verifiedBootDigestHex?: string
+        readonly issuedAtIso: string
+      }
+    | undefined,
+  nowMs: number,
+): string | undefined {
+  if (att === "AttestNone" || att === "AttestFailed") return undefined
+  if (evidence === undefined) return "missing_attestation_evidence"
+  if (platform === "AospGraceTablet" && att !== "AospKeyAttestAvbVerified") return "platform_attestation_mismatch"
+  if ((platform === "StockAndroidTablet" || platform === "CompanionAndroid") && att !== "PlayIntegrityVerified") {
+    return "platform_attestation_mismatch"
+  }
+  if (platform === "CompanionIos" && att !== "AppleAppAttestVerified") return "platform_attestation_mismatch"
+  if (att === "AospKeyAttestAvbVerified") {
+    if (!avbOk) return "avb_not_verified"
+    if (evidence.verifiedBootDigestHex === undefined || isAllZeroHex(evidence.verifiedBootDigestHex)) {
+      return "missing_verified_boot_digest"
+    }
+  }
+  if (evidence.nonce.trim().length < 16 || evidence.token.trim().length < 16) return "attestation_token_too_short"
+  if (evidence.signatureHex.length < 64 || isAllZeroHex(evidence.signatureHex)) return "invalid_attestation_signature"
+  if (isAllZeroHex(evidence.certificateChainSha256Hex)) return "invalid_certificate_chain_digest"
+  const issuedMs = Date.parse(evidence.issuedAtIso)
+  if (!Number.isFinite(issuedMs) || issuedMs < nowMs - EVIDENCE_MAX_AGE_MS || issuedMs > nowMs + EVIDENCE_MAX_SKEW_MS) {
+    return "attestation_evidence_stale"
+  }
+  return undefined
+}
+
 export effect function handleDeviceHardeningPost(request: Request, env: EnclaveEnv, db: EnclaveDbClient, account: string) {
   const body = try decodeBodyWith(request, decodeDeviceHardeningBody)
   const trustedSystem = hasTrustedSystemActor(request, env)
   const deviceId = body.deviceId ?? "primary-tablet"
+  const nowMs = try Clock.currentTimeMillis
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const isAttesterAction = body.action === "issueAttestedLease" || body.action === "failAttestation"
     if (isAttesterAction && !trustedSystem) {
@@ -366,6 +413,21 @@ export effect function handleDeviceHardeningPost(request: Request, env: EnclaveE
     }
 
     const loaded = try loadDeviceHardeningState(tx, caller.householdId, deviceId)
+    if (body.action === "issueAttestedLease") {
+      const evidenceError = validateDeviceAttestationEvidence(
+        loaded.state.platform,
+        body.att,
+        body.avbOk,
+        body.evidence,
+        nowMs,
+      )
+      if (evidenceError !== undefined) {
+        return try auditedDeny(tx, caller.householdId, "Auth", "device.hardening.issueAttestedLease.evidence_invalid", "AuditEnclaveService", 403, {
+          error: "attestation_evidence_invalid",
+          reason: evidenceError,
+        })
+      }
+    }
     provide deviceHardeningLive(loaded.state) {
       const device = try DeviceHardeningService
       return effect {

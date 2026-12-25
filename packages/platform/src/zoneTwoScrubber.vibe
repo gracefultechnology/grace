@@ -224,7 +224,7 @@ export const zoneTwoScrubberFromMachine = Layer.effect(ZoneTwoScrubberService, e
 })
 
 export const zoneTwoScrubberLive = (start: BoundaryState = zoneTwoInitial) =>
-  Layer.provide(zoneTwoScrubberFromMachine, machine(start))
+  Layer.fresh(Layer.provide(Layer.fresh(zoneTwoScrubberFromMachine), machine(start)))
 
 export effect function readZoneTwoService() {
   return try (try ZoneTwoScrubberService).state()

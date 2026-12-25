@@ -540,8 +540,8 @@ function gistStrip(doc) {
   const paperMeta = meta(doc);
   const reading = isReadingAloud(doc);
   const readButton = reading
-    ? `<button class="a-btn prom" data-ax="gx-doc-read" data-t="readaloud">${axi('stop', 22, 2.4)}Stop</button>`
-    : `<button class="a-btn prom" data-ax="gx-doc-read" data-t="readaloud">${axi('spk', 22, 2.2)}Read it to me</button>`;
+    ? `<button class="a-btn prom" data-ax="gx-doc-read" data-t="readaloud" data-story='spec/app/files.md, "Story: Look at my photos and have my papers read to me"' data-quint="openFile">${axi('stop', 22, 2.4)}Stop</button>`
+    : `<button class="a-btn prom" data-ax="gx-doc-read" data-t="readaloud" data-story='spec/app/files.md, "Story: Look at my photos and have my papers read to me"' data-quint="openFile">${axi('spk', 22, 2.2)}Read it to me</button>`;
   if (paperMeta.scan && !paperMeta.read) {
     const waiting = paperMeta.reading ? `${LAYER.ui.spinner()}<span>Grace is reading this paper…</span>` : `<span style="display:flex;color:var(--gx-muted-foreground)">${axi('wifi', 26, 2)}</span><span>Grace can read this once you’re back online.</span>`;
     return `<div class="a-row" data-t="gist" role="status" style="min-height:88px;gap:14px"><span class="a-s" style="display:flex;align-items:center;gap:14px;color:var(--gx-foreground)">${waiting}</span></div>`;
@@ -552,7 +552,7 @@ function gistStrip(doc) {
 
 function pager(doc, pages) {
   const at = Math.min(state.page, pages.length - 1);
-  const navButton = (step, label, icon, shown) => `<button class="nav" data-ax="gx-doc-page:${step}" aria-label="${label}"${shown ? '' : ' style="visibility:hidden"'}>${axi(icon, 30, 2.4)}</button>`;
+  const navButton = (step, label, icon, shown) => `<button class="nav" data-ax="gx-doc-page:${step}" data-story='spec/app/files.md, "Story: Look at my photos and have my papers read to me"' data-quint="movePage" aria-label="${label}"${shown ? '' : ' style="visibility:hidden"'}>${axi(icon, 30, 2.4)}</button>`;
   return `<div style="display:flex;align-items:center;justify-content:center;gap:24px;margin-top:16px" class="a-view gx-doc-pager">${navButton(-1, 'Previous page', 'chevL', at > 0)}<span class="a-s" style="min-width:150px;text-align:center">Page ${at + 1} of ${pages.length}</span>${navButton(1, 'Next page', 'chevR', at < pages.length - 1)}</div>`;
 }
 
@@ -562,7 +562,7 @@ function viewerView(doc) {
   const at = Math.min(state.page, pages.length - 1);
   const bill = paperMeta.bill ? LAYER.need('chaseBill').row('Documents') : '';
   const offer = `<div class="a-row" role="button" tabindex="0" data-ax="gx-doc-ask" data-t="askgrace" style="min-height:80px;margin-top:18px;cursor:pointer"><span style="display:flex;color:var(--gx-lavender)">${axi('sparkle', 28, 2)}</span><span class="a-b">Not sure what this says? Ask Grace</span><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`;
-  const actions = `<div class="a-btns" style="gap:16px;margin-top:18px"><button class="a-btn" data-ax="gx-doc-share" data-t="doc-share">${axi('fwd', 22, 2.2)}Share</button><button class="a-btn warn" data-ax="gx-doc-delete" data-t="doc-delete">${axi('trash', 22, 2.2)}Delete</button></div>`;
+  const actions = `<div class="a-btns" style="gap:16px;margin-top:18px"><button class="a-btn" data-ax="gx-doc-share" data-t="doc-share" data-story='spec/shared/documentVault.md, "Story: Read my own papers and share one with Susan"' data-quint="seniorMayOpen">${axi('fwd', 22, 2.2)}Share</button><button class="a-btn warn" data-ax="gx-doc-delete" data-t="doc-delete" data-story='spec/app/files.md, "Story: Save, share and remove the chosen file"' data-quint="isWrite">${axi('trash', 22, 2.2)}Delete</button></div>`;
   return `${gistStrip(doc)}${bill}<div style="background:var(--gx-panel);border-radius:26px;padding:28px 28px 20px;margin-top:18px"><div style="display:flex;justify-content:center;margin-bottom:18px">${sizeButtons(state.size, 'gx-doc-size')}</div><div style="overflow:auto"><div class="a-pdf" data-t="page" aria-label="Page ${at + 1} of ${pages.length}" style="width:100%;zoom:${state.size / 100}">${pages[at]}</div></div>${pages.length > 1 ? pager(doc, pages) : ''}</div>${offer}${actions}`;
 }
 

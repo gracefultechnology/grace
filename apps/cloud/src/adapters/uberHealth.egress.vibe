@@ -47,10 +47,10 @@ module node {
   }
 
   /** @throws {never} */
-  export function encodeUberOAuthForm(clientId: string, clientSecret: string): string {
+  export function encodeUberOAuthForm(clientId: string, clientSecret: string, scope: string): string {
     const params = new URLSearchParams()
     params.set("grant_type", "client_credentials")
-    params.set("scope", "health.sandbox")
+    params.set("scope", scope)
     params.set("client_id", clientId)
     params.set("client_secret", clientSecret)
     return params.toString()
@@ -115,9 +115,12 @@ async function acquireUberOAuthToken(input: {
   if (creds === undefined || tokenUrl === undefined) {
     return { ok: false, status: 503, error: "uber_health_unconfigured", retryable: true }
   }
+  const configuredScope = (input.env as Readonly<Record<string, string | undefined>>).UBER_HEALTH_OAUTH_SCOPE?.trim()
+  const scope = configuredScope !== undefined && configuredScope.length > 0 ? configuredScope : "health"
   const formBody = encodeUberOAuthForm(
     declassifyToUberHealthClientIdForm(creds.clientId),
     declassifyToUberHealthClientSecretForm(creds.clientSecret),
+    scope,
   )
   return callVendorAndMap({
     url: tokenUrl,
@@ -274,13 +277,37 @@ export async function requestUberQuote(
     : { ok: true, status: 200, data: quote }
 }
 
+function hasValidCoordinates(point: { readonly latitude: number; readonly longitude: number; readonly address: string }): boolean {
+  return (
+    Number.isFinite(point.latitude) &&
+    Number.isFinite(point.longitude) &&
+    !(point.latitude === 0 && point.longitude === 0) &&
+    point.address.trim().length > 0
+  )
+}
+
+type UberTripToBook = Partial<UberTripCreateRequest> & Pick<UberTripCreateRequest, "mobilityClass" | "driverNote">
+
 export async function createUberTrip(
   ctx: UberCallContext,
-  request: UberTripCreateRequest,
+  request: UberTripToBook,
   idempotencyKey?: string,
 ): Promise<AdapterResult<typeof UberTripCreateResponseSchema.Type>> {
-  const { pickup, dropoff, pickupAt, rider } = request
-  const estimated = await estimateUberTrip(ctx, { pickup, dropoff, mobility: request.mobilityClass, pickupTimeMs: pickupAt })
+  const { pickup, dropoff, pickupAt, mobilityClass } = request
+  if (pickup === undefined || dropoff === undefined) {
+    return { ok: false, status: 400, error: "missing_trip_locations", retryable: false }
+  }
+  if (!hasValidCoordinates(pickup) || !hasValidCoordinates(dropoff)) {
+    return { ok: false, status: 400, error: "invalid_trip_coordinates", retryable: false }
+  }
+  const rider = { firstName: request.rider?.firstName.trim() ?? "", phone: request.rider?.phone.trim() ?? "" }
+  if (rider.firstName === "" || rider.phone === "" || rider.phone === "+10000000000") {
+    return { ok: false, status: 400, error: "missing_rider_contact", retryable: false }
+  }
+  if (pickupAt === undefined) {
+    return { ok: false, status: 400, error: "missing_pickup_time", retryable: false }
+  }
+  const estimated = await estimateUberTrip(ctx, { pickup, dropoff, mobility: mobilityClass, pickupTimeMs: pickupAt })
   if (!estimated.ok) return estimated
   return callUberHealthApi(ctx, {
     method: "POST",

@@ -63,7 +63,7 @@ const sessionCookie = "__Host-eliza-session="
 const refreshCookie = "__Host-eliza-refresh="
 const sessionTokenFormat = /^eliza_session_[A-Za-z0-9_-]{43}$/
 const safeCookieChars = /^[!#$%&'()*+\-./0-9:<=>?@A-Z[\]^_`a-z{|}~]+$/
-const uuidFormat = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const uuidFormat = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 const bearerHeaderFormat = /^Bearer\s+[A-Za-z0-9._~+/=-]+$/i
 
 const publicReadOnlyEndpoints = [
@@ -312,7 +312,7 @@ const routeForEvent = new Map<Event["type"], { readonly method: string; readonly
   ]),
 )
 
-export const gatewayMachineLayer = cloudMachine()
+export const gatewayMachineLayer = Layer.fresh(cloudMachine())
 
 export effect function readGateway() {
   return try (try Machine).get()
@@ -530,7 +530,7 @@ export effect function handleGatewayRequest(
 }
 
 export function createGatewayWorker(upstream: UpstreamFetch = cloud.fetch) {
-  const runtime = ManagedRuntime.make(gatewayMachineLayer)
+  const runtime = ManagedRuntime.make(Layer.fresh(cloudMachine()))
   return {
     scheduled: cloud.scheduled,
     async fetch(request: Request, env: GraceCloud, lifetime?: Parameters<typeof cloud.fetch>[2]) {

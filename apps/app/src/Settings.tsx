@@ -1,7 +1,7 @@
 import { maxShortcuts, missingDefaults } from "./shortcuts.vibe";
 // spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"; spec/app/websiteRequests.md, "Story: Stay signed in to my websites"; spec/app/websiteRequests.md, "Website sign-ins last across tabs and Close browser until browsing data is cleared after one confirmation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/shared/careCircle.md, "Story: Set my calling photo"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/app/savedDetails.md, "Home and Grace greet her by her saved name and by nothing else"; spec/app/preferences.md, "Undo restores the last setting choice without changing the microphone"; spec/app/setup.md, "Story: Set up my tablet"
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"; spec/app/updates.md, "Story: Keep Grace and Grace OS up to date safely"; spec/app/deviceEdition.md, "Story: Know what Grace can do on this tablet"; spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"
-import { type ActorRole, personOf, roleOf, statusOf } from "@repo/shared";
+import { type ActorRole, carePlanName, personOf, roleOf, statusOf } from "@repo/shared";
 import { Alert, Avatar, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, HomeShortcutBadge, Input, ListRow, PageHeading, PageText, Panel, RetryNotice, SettingsAbout, SettingsApp, type SettingsAppProps, SettingsBrightness, SettingsSwitchRow, SettingsTextSize, SettingsVoice, SignalBadge, Spinner, type SettingsPage as PageName, type WakeState } from "@repo/ui";
 import { Effect } from "effect";
 import { Check, CircleAlert, Download, KeyRound, RefreshCw, ShieldCheck, Trash, X } from "lucide-react";
@@ -406,7 +406,7 @@ function PeopleWhoHelpPage() {
   const [refusal, setRefusal] = useState<string | null>(null);
   const changePerson = (change: (service: CarePlatform["Service"]) => Effect.Effect<CarePlatformSnapshot>) => void run(change).then(({ lastNotice }) => { setRefusal(lastNotice); });
   const { circle } = care;
-  const videoCallingEnabled = care.remote.videoCallingEnabled;
+  const remoteControlEnabled = care.remoteControlEnabled;
   const helperName = primaryHelperNameOf(circle);
   const activeMembers = circle.knownIds
     .filter((id) => id !== "senior" && statusOf(circle, id) === "ActiveMember")
@@ -428,20 +428,20 @@ function PeopleWhoHelpPage() {
   return (
     <div className="flex flex-col gap-5 pb-6">
       <PageText tone="secondary">
-        {videoCallingEnabled
+        {remoteControlEnabled
           ? "Choose who is in your Care Circle, whether they can see or control your screen, and your spending limits."
-          : "Choose who is in your Care Circle, whether they can see your screen, and your spending limits."}
+          : "Choose who is in your Care Circle and your spending limits."}
       </PageText>
 
       <Panel className="flex items-center justify-between gap-3">
         <div>
           <div className="text-body-lg font-bold text-foreground">Care plan</div>
           <div className="text-body text-muted-foreground">
-            {circle.carePlan === "ManagedMemorySupport" ? "Managed memory support" : "Standard"}
+            {carePlanName(circle.carePlan)}
           </div>
         </div>
         <SignalBadge tone="info" size="sm">
-          {circle.carePlan === "ManagedMemorySupport" ? "Managed" : "Standard"}
+          {carePlanName(circle.carePlan)}
         </SignalBadge>
       </Panel>
 
@@ -471,12 +471,14 @@ function PeopleWhoHelpPage() {
                 </div>
               </div>
 
-              {role !== "ConciergeAgent" ? (
+              {role !== "ConciergeAgent" && remoteControlEnabled ? (
                 <div className="flex flex-col gap-3">
                   <SettingsSwitchRow
                     title="Can see my screen"
                     subtitle={`Let ${person.name} view your screen when you share it.`}
                     checked={person.canViewScreen}
+                    data-story='spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"'
+                    data-quint="setScreenView"
                     onCheckedChange={(on) => {
                       if (on) {
                         setConfirmPermission({ id, name: person.name, permission: "view" });
@@ -485,20 +487,20 @@ function PeopleWhoHelpPage() {
                       }
                     }}
                   />
-                  {videoCallingEnabled ? (
-                    <SettingsSwitchRow
-                      title="Can control my screen"
-                      subtitle={`Let ${person.name} tap or guide on your screen during a video call.`}
-                      checked={person.canControlScreen}
-                      onCheckedChange={(on) => {
-                        if (on) {
-                          setConfirmPermission({ id, name: person.name, permission: "control" });
-                        } else {
-                          changePerson((service) => service.setCircleScreenControl(id, false));
-                        }
-                      }}
-                    />
-                  ) : null}
+                  <SettingsSwitchRow
+                    title="Can control my screen"
+                    subtitle={`Let ${person.name} tap or guide on your screen during a video call.`}
+                    checked={person.canControlScreen}
+                    data-story='spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"'
+                    data-quint="setScreenControl"
+                    onCheckedChange={(on) => {
+                      if (on) {
+                        setConfirmPermission({ id, name: person.name, permission: "control" });
+                      } else {
+                        changePerson((service) => service.setCircleScreenControl(id, false));
+                      }
+                    }}
+                  />
                 </div>
               ) : null}
             </Panel>

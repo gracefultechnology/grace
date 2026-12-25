@@ -64,7 +64,7 @@ export async function handleRequest(req, res, state, ctx) {
   if (req.method === 'GET' && pathname.startsWith('/stub/')) {
     const slug = decodeURIComponent(pathname.slice('/stub/'.length)) || 'unknown';
     state.recordWrongTurn(slug, req.headers.referer || '');
-    return sendHtml(res, renderWrongTurnStub(DISPLAY_NAME, slug, { homePath: '/' }));
+    return sendHtml(res, renderWrongTurnStub(DISPLAY_NAME, slug, { homeHref: '/' }));
   }
 
   if (req.method === 'GET' && isSpaRoute(pathname)) {
@@ -151,6 +151,13 @@ export async function handleRequest(req, res, state, ctx) {
     if (req.method === 'POST' && pathname === '/api/spotify/playlists/remove-track') {
       const body = await readJsonBody(req);
       const out = state.removeTrackFromPlaylist(body.playlistId, body.trackId);
+      if (!out.ok) return sendJson(res, out, out.requiresAuth ? 401 : 400);
+      return sendJson(res, out);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/spotify/playlists/toggle-save') {
+      const body = await readJsonBody(req);
+      const out = state.toggleSavePlaylist(body.playlistId || body.id);
       if (!out.ok) return sendJson(res, out, out.requiresAuth ? 401 : 400);
       return sendJson(res, out);
     }

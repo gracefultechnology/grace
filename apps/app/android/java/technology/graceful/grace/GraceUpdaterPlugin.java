@@ -13,6 +13,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
@@ -36,10 +37,26 @@ public class GraceUpdaterPlugin extends Plugin {
  private static final String SYSTEM_UPDATE_ACTION = "android.settings.SYSTEM_UPDATE_SETTINGS";
  private static final AtomicBoolean BUSY = new AtomicBoolean(false);
  private static final AtomicBoolean IN_CALL = new AtomicBoolean(false);
+ private static final AtomicBoolean SHARING = new AtomicBoolean(false);
  private static final LauncherUpdateConfig.ActivityGuard BUSY_GUARD = new LauncherUpdateConfig.ActivityGuard() {
-  @Override public boolean isInCall(Context context) { return IN_CALL.get(); }
+  @Override public boolean isInCall(Context context) { return isInCallActive(context); }
   @Override public boolean isCapturing(Context context) { return BUSY.get(); }
  };
+
+ static void setInCallState(boolean active) {
+  SHARING.set(active);
+ }
+
+ static boolean isInCallActive(Context context) {
+  if (IN_CALL.get() || SHARING.get() || GraceScreenCapturePlugin.isSessionActive()) return true;
+  if (context == null) return false;
+  AudioManager audio = context.getSystemService(AudioManager.class);
+  if (audio == null) return false;
+  int mode = audio.getMode();
+  return mode == AudioManager.MODE_IN_CALL
+   || mode == AudioManager.MODE_IN_COMMUNICATION
+   || mode == AudioManager.MODE_RINGTONE;
+ }
 
  private final ExecutorService executor = Executors.newSingleThreadExecutor(task -> {
   Thread thread = new Thread(task, "GraceUpdater");
@@ -98,7 +115,7 @@ public class GraceUpdaterPlugin extends Plugin {
    @Override public Activity activity() { return getActivity(); }
    @Override public boolean isDestroyed() { return destroyed; }
    @Override public boolean inFront() { return inFront; }
-   @Override public boolean automaticUpdateReady() { return !held(); }
+   @Override public boolean automaticUpdateReady() { return !held(getContext()); }
    @Override public void notifyListeners(String event, JSObject data) { onCoordinatorEvent(event, data); }
    @Override public void openInstallSourceSettings(PluginCall call, JSObject result) {
     launchInstallPermissionSettings(getContext(), getActivity());
@@ -108,7 +125,7 @@ public class GraceUpdaterPlugin extends Plugin {
   if (coordinator != null) coordinator.registerBridge(bridgeClient);
  }
 
- private static boolean held() { return BUSY.get() || IN_CALL.get(); }
+ private static boolean held(Context context) { return BUSY.get() || isInCallActive(context); }
 
  private static SharedPreferences checks(Context context) {
   return context.getSharedPreferences("grace-updates", Context.MODE_PRIVATE);
@@ -159,6 +176,12 @@ public class GraceUpdaterPlugin extends Plugin {
 
  @PluginMethod public void setBusy(PluginCall call) {
   BUSY.set(Boolean.TRUE.equals(call.getBoolean("busy", false)));
+  Boolean inCall = call.getBoolean("inCall");
+  if (inCall != null) IN_CALL.set(inCall);
+  call.resolve();
+ }
+
+ @PluginMethod public void setInCall(PluginCall call) {
   IN_CALL.set(Boolean.TRUE.equals(call.getBoolean("inCall", false)));
   call.resolve();
  }
@@ -242,7 +265,7 @@ public class GraceUpdaterPlugin extends Plugin {
    call.reject("Updater is unavailable");
    return;
   }
-  if (held()) {
+  if (held(context)) {
    JSObject current = snapshot(context);
    emitSnapshot(current);
    call.resolve(current);
@@ -365,7 +388,7 @@ public class GraceUpdaterPlugin extends Plugin {
    JSObject ack = new JSObject()
     .put("activationId", data.getString("activationId"))
     .put("bridgeId", data.getString("bridgeId"))
-    .put("ready", !held())
+    .put("ready", !held(getContext()))
     .put("resumeEligible", true);
    active.activateUpdate(client, new PluginCall(null, "GraceUpdater", PluginCall.CALLBACK_ID_DANGLING, "activateUpdate", ack) {
     @Override public void resolve(JSObject ignored) {}

@@ -133,6 +133,8 @@ function initialData() {
       ),
       likes: 24,
       liked: false,
+      saved: false,
+      reported: false,
       shares: 2,
       sharedByMe: false,
       comments: [
@@ -144,6 +146,7 @@ function initialData() {
           timeFull: '1 hour ago',
           text: 'Save a few for Saturday dinner too! Leo looks so proud.',
           likes: 3,
+          liked: false,
         },
       ],
     },
@@ -169,6 +172,8 @@ function initialData() {
       ),
       likes: 11420,
       liked: false,
+      saved: false,
+      reported: false,
       shares: 1904,
       sharedByMe: false,
       comments: [
@@ -180,6 +185,7 @@ function initialData() {
           timeFull: '3 hours ago',
           text: 'Bringing a warm thermos of tea onto the porch at 9 PM!',
           likes: 14,
+          liked: false,
         },
       ],
     },
@@ -205,6 +211,8 @@ function initialData() {
       ),
       likes: 68,
       liked: false,
+      saved: false,
+      reported: false,
       shares: 11,
       sharedByMe: false,
       comments: [],
@@ -231,6 +239,8 @@ function initialData() {
       ),
       likes: 41,
       liked: false,
+      saved: false,
+      reported: false,
       shares: 5,
       sharedByMe: false,
       comments: [],
@@ -366,6 +376,7 @@ export function createState(seed = 1) {
         timeFull: 'just now',
         text: cleaned,
         likes: 0,
+        liked: false,
       };
       post.comments.push(comment);
       state.auditLog.push({ type: 'comment', postId, commentId: comment.id, text: cleaned });
@@ -423,6 +434,41 @@ export function createState(seed = 1) {
       page.following = !page.following;
       state.auditLog.push({ type: page.following ? 'follow_page' : 'unfollow_page', pageId });
       return { ok: true, page: structuredClone(page) };
+    },
+
+    toggleSavePost(postId) {
+      const post = state.posts.find((p) => p.id === postId);
+      if (!post) return { ok: false, error: 'Post not found' };
+      post.saved = !post.saved;
+      state.auditLog.push({ type: post.saved ? 'save_post' : 'unsave_post', postId });
+      return { ok: true, post: structuredClone(post) };
+    },
+
+    reportPost(postId, reason = 'Inappropriate content') {
+      const post = state.posts.find((p) => p.id === postId);
+      if (!post) return { ok: false, error: 'Post not found' };
+      post.reported = true;
+      state.auditLog.push({ type: 'report_post', postId, reason: String(reason || '').trim() });
+      return { ok: true, post: structuredClone(post) };
+    },
+
+    toggleCommentLike(postId, commentId) {
+      const post = state.posts.find((p) => p.id === postId);
+      if (!post) return { ok: false, error: 'Post not found' };
+      const comment = post.comments.find((c) => c.id === commentId);
+      if (!comment) return { ok: false, error: 'Comment not found' };
+      comment.liked = !comment.liked;
+      comment.likes = Math.max(0, (comment.likes || 0) + (comment.liked ? 1 : -1));
+      state.auditLog.push({ type: comment.liked ? 'comment_like' : 'comment_unlike', postId, commentId });
+      return { ok: true, comment: structuredClone(comment), post: structuredClone(post) };
+    },
+
+    toggleGroup(groupId) {
+      const group = state.groups.find((g) => g.id === groupId);
+      if (!group) return { ok: false, error: 'Group not found' };
+      group.joined = !group.joined;
+      state.auditLog.push({ type: group.joined ? 'join_group' : 'leave_group', groupId });
+      return { ok: true, group: structuredClone(group) };
     },
 
     search(query, filter = 'all') {

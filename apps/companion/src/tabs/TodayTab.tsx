@@ -70,6 +70,7 @@ import {
   useCareCircleSelector,
   useDeliveriesSelector,
   useRidesSelector,
+  useRemoteControlEnabled,
   useSeniorLabel,
   useServicesSelector,
   useSession,
@@ -502,7 +503,11 @@ function TodayHeroHeader({
             <Avatar name={label} src={seniorPhotoSrc} size={48} tone={4} />
           </div>
         ) : null}
-        <div className="flex flex-col gap-0.5">
+        <div
+          className="flex flex-col gap-0.5"
+          data-story='spec/companion/todayDigest.md, "Story: See at a glance whether Margaret is OK"'
+          data-quint="heroLine"
+        >
           <h1 className="m-0 text-title-sm font-bold text-foreground">{label || "Home"}</h1>
           <p className="m-0 text-detail text-muted-foreground">
             {topLine(today)}
@@ -517,6 +522,8 @@ function TodayHeroHeader({
               variant="prominent"
               size="sm"
               disabled={busy || isOffline}
+              data-story='spec/companion/index.md, "Story: Be in a call with Margaret from my phone"'
+              data-quint="callButtonWords"
               className="min-h-11 rounded-full font-bold"
               onClick={onVideoCall}
             >
@@ -544,6 +551,8 @@ function TodayHeroHeader({
               variant="outline"
               size="sm"
               disabled={busy}
+              data-story='spec/shared/calling.md, "Story: Help on the screen during a call"'
+              data-quint="askScreen"
               className="min-h-11 rounded-full font-bold"
               onClick={onSeeScreen}
             >
@@ -554,6 +563,8 @@ function TodayHeroHeader({
           <Button
             variant="outline"
             size="sm"
+            data-story='spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"'
+            data-quint="sendWords"
             className="min-h-11 rounded-full font-bold"
             onClick={onSend}
           >
@@ -733,6 +744,7 @@ export function TodayTab({
   const uiMeta = useUiMetaState();
   const label = useSeniorLabel();
   const videoCallingEnabled = useVideoCallingEnabled();
+  const remoteControlEnabled = useRemoteControlEnabled();
   const { error, busy, run } = useActionFeedback();
 
   const [coSignTarget, setCoSignTarget] = useState<CoSignTarget | null>(null);
@@ -766,7 +778,7 @@ export function TodayTab({
   const isOffline = heroLine(today) === "HeroOfflineSince";
   const isOnlineReported = today.tabletReported && !isOffline;
   const memberId = resolveMemberId(session, circle);
-  const canSeeScreen = videoCallingEnabled && personOf(circle, memberId).canViewScreen;
+  const canSeeScreen = videoCallingEnabled && remoteControlEnabled && personOf(circle, memberId).canViewScreen;
   const videoCall = (reason: string) =>
     videoCallingEnabled ? () => void run((shell) => shell.startVideoCall(false, reason)) : undefined;
 

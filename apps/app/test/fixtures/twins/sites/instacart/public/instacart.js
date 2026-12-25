@@ -275,7 +275,7 @@ function renderHome() {
       </div>
     </section>
     <main id="main-content" class="ic-container">
-      <h2 class="ic-section-title">All stores in <span class="green">NYC</span></h2>
+      <h2 class="ic-section-title" data-testid="stores-area-heading">All stores in <span class="green">${esc(ui.state.address.zip || ui.state.address.cityStateZip || "your area")}</span></h2>
       <section aria-label="Retailer filters">
         <ul class="ic-filter-row">
           ${FILTERS.map(
@@ -732,7 +732,7 @@ function renderFooter() {
           <a href="/stub/careers">Careers</a>
           <a href="/stub/help-center">Help Center</a>
         </div>
-        <div>© 2026 Instacart Digital Twin</div>
+        <div>© 2026 Instacart</div>
       </div>
     </footer>
   `;

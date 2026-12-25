@@ -181,16 +181,34 @@ effect function checkReminderWakeIsolation() {
   try expectDeep(try connectedAs("grace_app", withDueReminderWake(db, future, (_, id) => Effect.succeed(id))), { kind: "empty" })
 }
 
+effect function vaultRowsFor(role: string) {
+  return {
+    envelopes: try runAs(role, household, "SELECT item_id FROM grace_vault_envelopes"),
+    recovery: try runAs(role, household, "SELECT household_id FROM grace_vault_recovery"),
+  }
+}
+
+// spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"
+effect function checkCaregiverEditorSeesNoVault() {
+  const owned = { envelopes: [{ item_id: "bank" }], recovery: [{ household_id: household }] }
+  try expectDeep(try vaultRowsFor("SeniorOwner"), owned)
+  try expectDeep(try vaultRowsFor("PrimaryCaregiver"), owned)
+  try expectDeep(try vaultRowsFor("CaregiverEditor"), { envelopes: [], recovery: [] })
+  try expectDeep(try runAs("CaregiverEditor", household, "UPDATE grace_vault_envelopes SET origin = 'https://forged.test' RETURNING item_id"), [])
+  const added = try exit(runAs("CaregiverEditor", household, `INSERT INTO grace_vault_envelopes ${vaultColumns} VALUES ($1, 'forged', 'sealedItem', 'https://forged.test', $2, $3, $3, $2, $3, $3)`, [household, "ab".repeat(12), "ab".repeat(16)]))
+  try expectDeep(Exit.isFailure(added), true)
+}
+
 effect function ownDatabase() {
   try run("CREATE ROLE grace_owner LOGIN CREATEROLE NOSUPERUSER NOBYPASSRLS")
   const database = toText((try run("SELECT current_database() AS name"))[0]?.name)
   try run(`ALTER DATABASE "${database}" OWNER TO grace_owner`)
 }
 
-effect function applyFirstFour() {
+effect function applyMigrationsThrough(last: string) {
   const fs = try FileSystem.FileSystem
   const directory = try fs.makeTempDirectoryScoped()
-  const names = (try fs.readDirectory(graceMigrationsDirectory())).filter((name) => /^020[0-3]_/.test(name)).sort()
+  const names = (try fs.readDirectory(graceMigrationsDirectory())).filter((name) => /^02\d{2}_/.test(name) && name <= last).sort()
   for (const name of names) {
     try fs.copyFile(`${graceMigrationsDirectory()}/${name}`, `${directory}/${name}`)
   }
@@ -215,7 +233,7 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Route PHI str
   it.effect("migrates as an owner that cannot bypass RLS, holds the audit chain, and a shred empties every household table", () => effect {
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
       try ownDatabase()
-      try connectedAs("grace_owner", scoped(applyFirstFour()))
+      try connectedAs("grace_owner", scoped(applyMigrationsThrough("0203_grace_documents_concierge.sql")))
       for (const name of ["hh_old_a", "hh_old_b"]) {
         try runAs("EnclaveSystem", name, "INSERT INTO grace_households (household_id, account_key) VALUES ($1, $1)", [name])
       }
@@ -272,6 +290,7 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Route PHI str
       ]
       try expectDeep(refused.map(Exit.isFailure), [true, true, true])
       try expectDeep(try runAs("ConciergeAgent", household, "SELECT item_id FROM grace_vault_envelopes"), [])
+      try expectDeep(try runAs("CaregiverEditor", household, "SELECT item_id FROM grace_vault_envelopes"), [])
 
       const audit = [household, 1, "c".repeat(64)]
       const temporary = "CREATE TEMP TABLE grace_audit_log (household_id text, seq bigint, entry_hash_hex text)"
@@ -294,6 +313,7 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Route PHI str
       const iv = "ab".repeat(12)
       try run(`INSERT INTO grace_vault_envelopes ${vaultColumns} VALUES ($1, 'bank', 'sealedItem', 'https://bank.test', $2, $3, $3, $2, $3, $3)`, [household, iv, hex])
       try run("INSERT INTO grace_vault_recovery (household_id, enclave_share_ciphertext_hex, enclave_share_commitment_hex) VALUES ($1, 'ab', repeat('a', 64))", [household])
+      try checkCaregiverEditorSeesNoVault()
       try run("INSERT INTO grace_documents (household_id, document_id, doc_category, visibility_scope, ciphertext_blob) VALUES ($1, 'doc', 'GeneralDocument', 'CaregiverOnly', 'x')", [household])
       try run("INSERT INTO grace_household_media (household_id, media_id, sender_member_id, kind, name, content_type, byte_count, sha256_hex, state, available_at) VALUES ($1, 'photo-0001', 'primary', 'HouseholdPhoto', 'Lake.jpg', 'image/jpeg', 3, repeat('a', 64), 'MediaAvailable', NOW())", [household])
       try run("INSERT INTO grace_household_media_receipts (household_id, media_id, member_id, device_id) VALUES ($1, 'photo-0001', 'senior', 'tablet')", [household])
@@ -327,6 +347,21 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Route PHI str
       try expectDeep((try connectedAs("grace_app", post("privacy/shred", {}, true))).status, 200)
       try expectDeep(try rowCounts(), Object.fromEntries(purged.map((name) => [name, false])))
       try expectDeep((try run("SELECT COUNT(*) > 1 AS kept FROM grace_audit_log WHERE household_id = $1", [household]))[0]?.kept, true)
+    }
+  })
+
+  it.effect("upgrades a household from the companion stations migration and closes its vault to a CaregiverEditor", () => effect {
+    provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
+      try ownDatabase()
+      try connectedAs("grace_owner", scoped(applyMigrationsThrough("0211_grace_companion_stations.sql")))
+      try run("INSERT INTO grace_households (household_id, account_key) VALUES ($1, $2)", [household, member.account])
+      try run(`INSERT INTO grace_vault_envelopes ${vaultColumns} VALUES ($1, 'bank', 'sealedItem', 'https://bank.test', $2, $3, $3, $2, $3, $3)`, [household, "ab".repeat(12), "ab".repeat(16)])
+      try run("INSERT INTO grace_vault_recovery (household_id, enclave_share_ciphertext_hex, enclave_share_commitment_hex) VALUES ($1, 'ab', repeat('a', 64))", [household])
+      try expectDeep((try vaultRowsFor("CaregiverEditor")).envelopes, [{ item_id: "bank" }])
+
+      try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(2)), enclaveUpgradeMigrations.filter((name) => name > "0211_grace_companion_stations.sql"))
+      try checkCaregiverEditorSeesNoVault()
+      try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(3)), [])
     }
   })
 })

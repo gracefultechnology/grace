@@ -141,7 +141,7 @@ export const nonSamdGuardrailFromMachine = Layer.effect(NonSamdGuardrailService,
 })
 
 export const nonSamdGuardrailLive = (start: NonSamdGuard = nonSamdInitial) =>
-  Layer.provide(nonSamdGuardrailFromMachine, machine(start))
+  Layer.fresh(Layer.provide(Layer.fresh(nonSamdGuardrailFromMachine), machine(start)))
 
 export effect function readNonSamdService() {
   return try (try NonSamdGuardrailService).state()

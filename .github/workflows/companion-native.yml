@@ -1,0 +1,161 @@
+name: companion-native
+
+on:
+  pull_request:
+    branches: [develop, develop-next, main]
+    paths: &inputs
+      - apps/companion/**
+      - spec/companion/**
+      - spec/shared/**
+      - packages/shared/**
+      - packages/ui/**
+      - packages/design-system/**
+      - package.json
+      - turbo.json
+      - .nvmrc
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
+      - .github/workflows/companion-native.yml
+      - .github/actions/setup/**
+  push:
+    branches: [develop, main]
+    paths: *inputs
+  workflow_dispatch:
+
+concurrency:
+  group: companion-native-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  companion-android:
+    runs-on: ubuntu-24.04
+    environment: ${{ github.event_name == 'push' && 'turbo-cache-publish' || 'turbo-cache-read' }}
+    env:
+      TURBO_TELEMETRY_DISABLED: "1"
+      TURBO_API: https://vibestack-turbo-cache.shawmakesmagic.workers.dev
+      TURBO_TEAM: vibestack
+      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN || '' }}
+      TURBO_CACHE: ${{ secrets.TURBO_TOKEN != '' && (github.event_name == 'push' && 'local:rw,remote:rw' || 'local:rw,remote:r') || 'local:rw' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: ./.github/actions/setup
+        with:
+          job: companion-android
+          verification: "false"
+          skip-prepare: "true"
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper/dists
+          key: companion-gradle-v1-${{ runner.os }}-${{ runner.arch }}-jdk21-${{ hashFiles('apps/companion/android/**/*.gradle', 'apps/companion/android/gradle/wrapper/gradle-wrapper.properties', 'pnpm-lock.yaml') }}
+          restore-keys: |
+            companion-gradle-v1-${{ runner.os }}-${{ runner.arch }}-jdk21-
+      - id: android-sdk
+        run: |
+          [[ -r $ANDROID_HOME/platforms/android-36/android.jar ]] || exit 0
+          for tool in aapt2 d8 zipalign; do
+            [[ -x $ANDROID_HOME/build-tools/36.0.0/$tool ]] || exit 0
+          done
+          echo "installed=true" >> "$GITHUB_OUTPUT"
+      - if: steps.android-sdk.outputs.installed != 'true'
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: platform-tools platforms;android-36 build-tools;36.0.0
+      - name: Generate spec and UI outputs
+        run: pnpm all //#gen @repo/ui#gen --concurrency=4
+      - name: Build Companion web bundle and sync Android
+        run: |
+          pnpm --filter @repo/companion build
+          pnpm --filter @repo/companion exec cap sync android
+      - name: Verify Android manifest security invariants
+        run: |
+          manifest="apps/companion/android/app/src/main/AndroidManifest.xml"
+          if grep -Eq 'BIND_ACCESSIBILITY_SERVICE|MEDIA_PROJECTION|CAPTURE_VIDEO_OUTPUT|INJECT_EVENTS' "$manifest"; then
+            echo "::error::Companion AndroidManifest must never request screen capture, accessibility, or input injection permissions"
+            exit 1
+          fi
+          grep -q 'android:allowBackup="false"' "$manifest"
+          grep -q 'android:usesCleartextTraffic="false"' "$manifest"
+          grep -q 'android:networkSecurityConfig="@xml/network_security_config"' "$manifest"
+          grep -q 'android:autoVerify="true"' "$manifest"
+          grep -q 'GraceConnectionService' "$manifest"
+          grep -q 'GraceFirebaseMessagingService' "$manifest"
+      - name: Run Android unit tests and assemble debug APK
+        working-directory: apps/companion/android
+        env:
+          GRADLE_OPTS: -Dorg.gradle.caching=true
+        run: ./gradlew testDebugUnitTest assembleDebug --console=plain
+      - uses: actions/upload-artifact@v7
+        with:
+          compression-level: 5
+          name: companion-android-debug
+          path: apps/companion/android/app/build/outputs/apk/debug/*.apk
+
+  companion-ios:
+    runs-on: macos-15
+    environment: ${{ github.event_name == 'push' && 'turbo-cache-publish' || 'turbo-cache-read' }}
+    env:
+      TURBO_TELEMETRY_DISABLED: "1"
+      TURBO_API: https://vibestack-turbo-cache.shawmakesmagic.workers.dev
+      TURBO_TEAM: vibestack
+      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN || '' }}
+      TURBO_CACHE: ${{ secrets.TURBO_TOKEN != '' && (github.event_name == 'push' && 'local:rw,remote:rw' || 'local:rw,remote:r') || 'local:rw' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: ./.github/actions/setup
+        with:
+          job: companion-ios
+          verification: "false"
+          skip-prepare: "true"
+      - name: Generate spec and UI outputs
+        run: pnpm all //#gen @repo/ui#gen --concurrency=4
+      - name: Build Companion web bundle and sync iOS
+        run: |
+          pnpm --filter @repo/companion build
+          pnpm --filter @repo/companion exec cap sync ios
+      - name: Verify iOS Info.plist and entitlements invariants
+        run: |
+          plist="apps/companion/ios/App/App/Info.plist"
+          entitlements="apps/companion/ios/App/App/App.entitlements"
+          plutil -lint "$plist"
+          plutil -lint "$entitlements"
+          if grep -q '<string>armv7</string>' "$plist"; then
+            echo "::error::Legacy armv7 capability must not be present in Info.plist"
+            exit 1
+          fi
+          grep -q '<string>arm64</string>' "$plist"
+          grep -q '<string>voip</string>' "$plist"
+          grep -q '<string>audio</string>' "$plist"
+          grep -q 'com.apple.developer.associated-domains' "$entitlements"
+          grep -q 'applinks:' "$entitlements"
+          grep -q 'com.apple.developer.devicecheck.appattest-environment' "$entitlements"
+      - name: Build iOS Simulator app (unsigned)
+        working-directory: apps/companion/ios/App
+        run: |
+          xcodebuild \
+            -project App.xcodeproj \
+            -scheme App \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+      - uses: actions/upload-artifact@v7
+        with:
+          compression-level: 5
+          name: companion-ios-simulator
+          path: apps/companion/ios/App/DerivedData/Build/Products/Debug-iphonesimulator/App.app

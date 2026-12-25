@@ -1212,33 +1212,32 @@ describe("Browser guidance through the eight local website emulators", () => {
       }
     };
     await visit("youtube", async (s) => {
-      await tapUnsupported(s, "/", "Settings");
-      await tapUnsupported(s, "/", "Search with your voice");
-      await s.page.goto(`${s.handle.url}/watch?v=piano-rain-01`);
-      await s.page.click("#ytp-settings-btn");
-      await tapUnsupported(s, "", /^Quality/u, "menuitem");
+      await s.page.goto(`${s.handle.url}/`);
+      await s.page.getByRole("button", { name: "Settings", exact: true }).first().click();
+      await tapUnsupported(s, "", "Help", "menuitem");
+      await tapUnsupported(s, "/", "Shorts", "link");
       await s.page.goto(`${s.handle.url}/watch?v=piano-rain-01`);
       const next = await s.page.getByRole("button", { name: "Next (SHIFT+n)", exact: true }).getAttribute("href");
       await s.page.keyboard.press("Shift+N");
       expect(new URL(s.page.url()).pathname + new URL(s.page.url()).search).toBe(next);
     });
     await visit("spotify", async (s) => {
-      await tapUnsupported(s, "/playlist/pl-peaceful-piano", "Save to Your Library");
-      await tapUnsupported(s, "/playlist/pl-peaceful-piano", /^More options for .*Piano/u);
+      await tapUnsupported(s, "/", "Premium", "link");
+      await tapUnsupported(s, "/", "Support", "link");
     });
     await visit("facebook", async (s) => {
       await s.page.goto(`${s.handle.url}/login/`);
       await s.page.fill("#email", s.handle.site.DEFAULT_CREDENTIALS.email);
       await s.page.fill("#pass", s.handle.site.DEFAULT_CREDENTIALS.password);
       await s.page.locator("#pass").press("Enter");
-      await tapUnsupported(s, "", "Actions for this post", "link");
+      await tapUnsupported(s, "", "Marketplace", "link");
     });
     await visit("instagram", async (s) => {
       await s.page.goto(`${s.handle.url}/accounts/login/`);
       await s.page.fill("#ig-username", s.handle.site.DEFAULT_CREDENTIALS.username);
       await s.page.fill("#ig-password", s.handle.site.DEFAULT_CREDENTIALS.password);
       await s.page.locator("#ig-password").press("Enter");
-      await tapUnsupported(s, "", "More options", "link");
+      await tapUnsupported(s, "", "Reels", "link");
     });
   }, 45_000);
 
@@ -1757,7 +1756,7 @@ describe("Browser guidance through the eight local website emulators", () => {
 
       await s.page.getByRole("link", { name: "Profile", exact: true }).click();
       await s.page.getByRole("tab", { name: "Saved" }).click();
-      await s.page.getByText("No posts yet.", { exact: true }).waitFor();
+      await s.page.getByText("No saved posts yet.", { exact: true }).waitFor();
       await s.page.getByRole("button", { name: "Search", exact: true }).click();
       await s.page.locator('.ig-search-drawer a[href="/sarah.holloway/"]').click();
       await s.page.getByRole("heading", { name: "sarah.holloway" }).waitFor();

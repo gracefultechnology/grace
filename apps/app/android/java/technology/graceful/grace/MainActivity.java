@@ -71,12 +71,12 @@ public class MainActivity extends ElizaBridgeActivity {
  private boolean volumeDownPressed;
  private VolumeGesture volumeGesture = VolumeGesture.NONE;
  private int volumeBeforeGesture;
+ private Integer filePickerRequest;
  private final Runnable fireHardwareKillChord = () -> {
   if (!volumeUpPressed || !volumeDownPressed || volumeGesture != VolumeGesture.CHORD) return;
   volumeGesture = VolumeGesture.KILLED;
-  var bridge = getBridge();
-  var handle = bridge == null ? null : bridge.getPlugin("GracePrivateView");
-  if (handle != null && handle.getInstance() instanceof PrivateViewPlugin privacy) privacy.emitHardwareKillSwitch();
+  PrivateViewPlugin privacy = privateView();
+  if (privacy != null) privacy.emitHardwareKillSwitch();
  };
 
  private void clearVolumeChord() {
@@ -181,6 +181,7 @@ public class MainActivity extends ElizaBridgeActivity {
   registerPlugin(GraceRecordStorePlugin.class);
   registerPlugin(GraceRemindersPlugin.class);
   registerPlugin(GraceUpdaterPlugin.class);
+  registerPlugin(GraceScreenCapturePlugin.class);
   super.onCreate(state);
   if (state == null) beginDueWake(launch);
   GraceUpdaterPlugin.configureAndSchedule(this);
@@ -297,14 +298,52 @@ public class MainActivity extends ElizaBridgeActivity {
   ManagedCalendarReminders.reconcile(this);
  }
 
+ private PrivateViewPlugin privateView() {
+  var bridge = getBridge();
+  var handle = bridge == null ? null : bridge.getPlugin("GracePrivateView");
+  return handle != null && handle.getInstance() instanceof PrivateViewPlugin privacy ? privacy : null;
+ }
+
+ private void filePickerShown(Integer request) {
+  filePickerRequest = request;
+  PrivateViewPlugin privacy = privateView();
+  if (privacy != null) privacy.filePickerShown(request != null);
+ }
+
+ // spec/shared/calling.md, "A protected screen hides itself from viewers and refuses every remote tap and point"
+ private void graceInFront(boolean inFront) {
+  PrivateViewPlugin privacy = privateView();
+  if (privacy != null) privacy.graceInFront(inFront);
+ }
+
+ // spec/shared/calling.md, "A protected screen hides itself from viewers and refuses every remote tap and point"
+ @Override public void startActivityForResult(@NonNull Intent intent, int requestCode, Bundle options) {
+  boolean picker = Intent.ACTION_OPEN_DOCUMENT.equals(intent.getAction());
+  if (picker) filePickerShown(requestCode);
+  try { super.startActivityForResult(intent, requestCode, options); }
+  catch (RuntimeException failed) {
+   if (picker) filePickerShown(null);
+   throw failed;
+  }
+ }
+
+ @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+  if (filePickerRequest != null && filePickerRequest == requestCode) filePickerShown(null);
+  super.onActivityResult(requestCode, resultCode, data);
+ }
+
  @Override public void onResume() {
   super.onResume();
+  graceInFront(true);
   GraceDeviceOwner.pin(this);
+  GraceDeviceOwner.checkDeadManLock(this);
+  GraceDeviceOwner.recordUserActivity(this);
   resumed = true;
   scheduleSleep();
  }
 
  @Override public void onPause() {
+  graceInFront(false);
   resumed = false;
   touching = false;
   mainHandler.removeCallbacks(sleepDisplay);
@@ -394,8 +433,10 @@ public class MainActivity extends ElizaBridgeActivity {
   else GraceDeviceOwner.sleepDisplay(this);
  }
 
+ // spec/platform/deviceHardening.md, "Story: Enforce two-tier tablet auto-lock and Keystore-first remote crypto-wipe"
  @Override public void onUserInteraction() {
   super.onUserInteraction();
+  GraceDeviceOwner.recordUserActivity(this);
   endDueWake();
   scheduleSleep();
  }

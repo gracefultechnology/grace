@@ -28,5 +28,13 @@ public final class GraceDeviceLeaseJob extends GraceBackgroundJob {
   return () -> context.unregisterReceiver(receiver);
  }
 
- @Override void work(Context context) throws Exception { GraceAccount.maintainDeviceLease(context); }
+ @Override void work(Context context) throws Exception {
+  try {
+   GraceAccount.maintainDeviceLease(context);
+   GraceDeviceOwner.recordVerifiedEnclaveContact(context);
+  } catch (Exception unavailable) {
+   GraceDeviceOwner.checkDeadManLock(context);
+   throw unavailable;
+  }
+ }
 }

@@ -1,6 +1,6 @@
 # Companion Home: is she OK, what needs me, what is happening now, and today
 
-Home is the Companion's first tab. Its top is her photo and name with one line under it: on a call, offline since when, or when she last talked to Grace, with "Battery low" added when her tablet's battery is under 20%. Below it, **Needs you** lists only what waits on this caregiver: a problem at home, her asking for help, a call of hers that went unanswered, a reminder she missed, a co-sign and her being stuck on a task. One **Now** card shows what is under way: a ride on its way, a delivery arriving or a visit going on. The **Today** strip shows her reminders and appointments of the day, each reminder with how it went in the [calendar's Companion words](../app/calendar.md). Every item obeys her care plan (Independent, Together or Managed) and her sharing switch, and nothing here is a health score. Home tells only what was observed: while her tablet is offline, the top says so with her photo dimmed, the calm "Nothing needs you" line never shows, and nothing after the tablet's last contact is claimed.
+Home is the Companion's first tab. Its top is her photo and name with one line under it: on a call, offline since when, or when she last talked to Grace, with "Battery low" added when her tablet's battery is under 20%. Below it, **Needs you** lists only what waits on this caregiver: a problem at home, her asking for help, a call of hers that went unanswered, a reminder she missed, a co-sign and her being stuck on a task. One **Now** card shows what is under way: a ride on its way, a delivery arriving or a visit going on. The **Today** strip shows her reminders and appointments of the day, each reminder with how it went in the [calendar's Companion words](../app/calendar.md). Every item obeys her care plan (On her own, With her OK or Without waiting) and her sharing switch, and nothing here is a health score. Home tells only what was observed: while her tablet is offline, the top says so with her photo dimmed, the calm "Nothing needs you" line never shows, and nothing after the tablet's last contact is claimed.
 
 ## Story: See Margaret's day: her reminders and appointments, and how each went
 
@@ -516,8 +516,8 @@ pure def alwaysNowCardNamesWhatItIsAbout(d: TodayDigest): bool =
 
 > As Margaret, I want my chosen care plan and my sharing switch to govern what
 > appears on my family's Home, to clear what they had whenever I tighten it,
-> and my family to see the plan by its plain name, Independent, Together or
-> Managed, only on my page.
+> and my family to see the plan by its plain prototype name — On her own,
+> With her OK, or Without waiting — only on my page.
 
 ### A primary caregiver changes the care plan only outside Independent
 
@@ -531,18 +531,18 @@ pure def lawIndependentCarePlanChangesOnlyByTheSenior(d: TodayDigest, nextMode: 
   (d.careMode == Independent and by != SeniorOwner) implies not(canChangeCarePlanMode(d, nextMode, by))
 ```
 
-### The care plan reads Independent, Together or Managed, each with its one-line meaning, only on her page
+### The care plan reads On her own, With her OK or Without waiting, each with its one-line meaning, only on her page
 
-Her page names the care plan **Independent** ("She approves everything herself"), **Together** ("You help when she says yes") or **Managed** ("Screen help starts by itself unless she says Not now"). The meanings name nobody, so they read the same whatever this caregiver calls her. No header or badge shows the plan anywhere else.
+Her page names the care plan using the prototype's canonical labels — **On her own** (`Independent`, "She approves everything herself"), **With her OK** (`Collaborative`, "You help when she says yes"), or **Without waiting** (`ManagedMemorySupport`, "Screen help starts by itself unless she says Not now"). The meanings name nobody, so they read the same whatever this caregiver calls her. No header or badge shows the plan anywhere else.
 
 ```quint
 type CarePlanPlace = HerPage | AnyHeader
 
 pure def carePlanName(mode: CarePlanMode): str =
   match mode {
-    | Independent => "Independent"
-    | Collaborative => "Together"
-    | ManagedMemorySupport => "Managed"
+    | Independent => "On her own"
+    | Collaborative => "With her OK"
+    | ManagedMemorySupport => "Without waiting"
   }
 
 pure def carePlanMeaning(mode: CarePlanMode): str =

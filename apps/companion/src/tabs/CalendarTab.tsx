@@ -497,6 +497,8 @@ function SharedEventComposer({
         size="md"
         loading={busy}
         disabled={busy || !canCreate}
+        data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"'
+        data-quint="createSharedEvent"
         className="min-h-12 rounded-full text-control font-bold"
         onClick={() => {
           void run((shell) =>
@@ -999,6 +1001,34 @@ function providerName(provider: ExternalProvider): string {
   }
 }
 
+function NeverConnectedNotice({ provider, seniorLabel, onHeard }: {
+  provider: ExternalProvider;
+  seniorLabel: string;
+  onHeard: () => void;
+}) {
+  return (
+    <section
+      aria-label="Calendar connection"
+      className="flex flex-wrap items-center justify-between gap-2 rounded-row border border-border bg-info-soft px-4 py-3"
+    >
+      <span className="text-detail font-semibold text-foreground">
+        {providerName(provider)} was never connected. Nothing was copied between it and{" "}
+        {seniorLabel ? `${seniorLabel}’s` : "her"} calendar.
+      </span>
+      <Button
+        variant="outline"
+        size="sm"
+        className="min-h-11 rounded-full"
+        data-story='spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"'
+        data-quint="tellsNeverConnected"
+        onClick={onHeard}
+      >
+        OK
+      </Button>
+    </section>
+  );
+}
+
 export function CalendarTab() {
   const session = useSession();
   const currentCalendar = useCalendarSelector(selectCalendarMain);
@@ -1086,25 +1116,11 @@ export function CalendarTab() {
       {error ? <Alert variant="caution">{error}</Alert> : null}
       {calendarMeta.storedProvider !== undefined && author !== undefined &&
       tellsNeverConnected(true, calendarMeta.neverConnectedTold === true, author) ? (
-        <section
-          aria-label="Calendar connection"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-row border border-border bg-info-soft px-4 py-3"
-        >
-          <span className="text-detail font-semibold text-foreground">
-            {providerName(calendarMeta.storedProvider)} was never connected. Nothing was copied between it and{" "}
-            {seniorLabel ? `${seniorLabel}’s` : "her"} calendar.
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            className="min-h-11 rounded-full"
-            data-story='spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"'
-            data-quint="tellsNeverConnected"
-            onClick={() => void run((shell) => shell.heardNeverConnected())}
-          >
-            OK
-          </Button>
-        </section>
+        <NeverConnectedNotice
+          provider={calendarMeta.storedProvider}
+          seniorLabel={seniorLabel}
+          onHeard={() => void run((shell) => shell.heardNeverConnected())}
+        />
       ) : null}
 
       <section aria-label="Schedule" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">

@@ -18,7 +18,7 @@ const ui = {
   times: [],
   searchText: "",
   searchOpen: false,
-  searchError: "",
+  searchNoResults: false,
   servicesOpen: false,
   accountOpen: false,
   detailsSubStep: 1,
@@ -28,8 +28,10 @@ const ui = {
   maxRate: 120,
   sortBy: "recommended",
   showPassword: false,
+  loginUsername: "",
   loginError: "",
   confirmError: "",
+  cancelError: "",
   postLoginRedirect: null,
   justBooked: false,
   justCanceled: false,
@@ -84,8 +86,9 @@ function navigate(url) {
   ui.servicesOpen = false;
   ui.accountOpen = false;
   ui.searchOpen = false;
-  ui.searchError = "";
+  ui.searchNoResults = false;
   ui.confirmError = "";
+  ui.cancelError = "";
   render();
 }
 
@@ -200,9 +203,10 @@ function renderHome() {
                   )
                   .join("")}
               </ul>`
-            : ""
+            : (ui.searchOpen || ui.searchNoResults) && ui.searchText.trim() && matches.length === 0
+              ? `<div class="tr-search-results" data-testid="search-empty-state" role="${ui.searchNoResults ? "alert" : "status"}" style="padding:14px 16px;color:#5C6662;font-size:14px;">${ui.searchNoResults ? "No services match" : "No matching services found for"} &ldquo;<span id="tr-search-missed"></span>&rdquo;. Try Plumbing, Cleaning, or browse <a href="/services" data-nav="/services" style="color:#0D7A5F;font-weight:700;">All Services</a>.</div>`
+              : ""
         }
-        ${ui.searchError ? `<div class="tr-alert" role="alert" style="margin:12px 0 0;">${esc(ui.searchError)}</div>` : ""}
       </div>
       <div class="tr-chip-row" data-testid="category-button-row">
         ${ui.categories
@@ -225,6 +229,41 @@ function renderHome() {
           )
           .join("")}
       </div>
+    </main>
+  `;
+}
+
+function renderServicesPage() {
+  const groups = [...new Set(ui.categories.map((c) => c.group))];
+  return `
+    ${renderTopHeader()}
+    <main class="tr-container" data-testid="services-page">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:20px;">
+        <div>
+          <h1 style="margin:0 0 6px;font-size:28px;font-weight:800;color:#0A2B14;">All Services</h1>
+          <p style="margin:0;color:#5C6662;font-size:15px;">Browse available home service categories and book a vetted Tasker.</p>
+        </div>
+        <a class="tr-btn-outline" href="/" data-nav="/">Back to Home</a>
+      </div>
+      ${groups
+        .map((group) => {
+          const items = ui.categories.filter((c) => c.group === group);
+          return `<section style="margin-bottom:24px;">
+            <h2 style="margin:0 0 12px;font-size:18px;font-weight:800;color:#0D7A5F;">${esc(group)}</h2>
+            <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;">
+              ${items
+                .map(
+                  (c) => `<a href="/book/${esc(c.id)}/details" data-start-skill="${esc(c.id)}" data-testid="service-card-${esc(c.slug)}" class="tr-card" style="text-decoration:none;color:inherit;margin:0;">
+                    <h3 style="margin:0 0 6px;">${esc(c.name)}</h3>
+                    <p style="margin:0 0 8px;font-size:14px;color:#5C6662;">${esc(c.fullTitle)}</p>
+                    <div style="font-size:13px;font-weight:700;color:#0D7A5F;">Avg ${money(c.avgHourlyCents)}/hr</div>
+                  </a>`,
+                )
+                .join("")}
+            </div>
+          </section>`;
+        })
+        .join("")}
     </main>
   `;
 }
@@ -461,7 +500,11 @@ function renderStep4Confirm(skillId) {
           <h2>${esc(cat.fullTitle)}</h2>
           <div style="font-weight:700;margin-bottom:8px;">Tasker: ${esc(tasker.name)}</div>
           <div style="font-size:14px;color:#5C6662;margin-bottom:6px;">📅 ${esc(d.dateLabel)} at ${esc(d.timeLabel)}</div>
-          <div style="font-size:14px;color:#5C6662;margin-bottom:6px;">📍 ${esc(d.streetAddress)}</div>
+          ${
+            d.streetAddress && d.streetAddress.trim()
+              ? `<div style="font-size:14px;color:#5C6662;margin-bottom:6px;">📍 ${esc(d.streetAddress)}${d.unit ? `, ${esc(d.unit)}` : ""}</div>`
+              : `<div data-testid="missing-address-notice" role="alert" style="font-size:14px;color:#C53030;font-weight:600;margin-bottom:6px;">📍 Street address required — <a href="/book/${esc(cat.id)}/details" data-nav="/book/${esc(cat.id)}/details" style="color:#0D7A5F;font-weight:700;">enter your address</a> before booking</div>`
+          }
           <div style="font-size:14px;color:#5C6662;margin-bottom:14px;">📏 ${esc(d.taskSize)}</div>
           <a class="tr-btn-outline" href="/book/${esc(cat.id)}/details" data-nav="/book/${esc(cat.id)}/details" style="height:36px;font-size:13px;margin-bottom:18px;">Edit Task</a>
           <h3 style="margin-top:0;">Price Details</h3>
@@ -526,6 +569,7 @@ function renderTasksPage() {
             <div class="tr-modal" style="width:480px;" role="dialog" aria-modal="true" aria-labelledby="tr-cancel-title">
               <button type="button" class="tr-modal-close" id="tr-close-cancel" aria-label="Close">×</button>
               <h2 id="tr-cancel-title" style="margin:0 0 8px;">Are you sure you would like to cancel?</h2>
+              ${ui.cancelError ? `<div class="tr-alert" role="alert">${esc(ui.cancelError)}</div>` : ""}
               <p style="margin:0 0 14px;font-size:14px;color:#5C6662;">Why do you want to cancel?</p>
               <div role="radiogroup" aria-label="Cancellation reason" style="margin-bottom:18px;">
                 ${CANCEL_REASONS.map(
@@ -561,7 +605,7 @@ function renderLoginPage() {
           <label for="tr-password" style="display:block;font-size:13px;font-weight:700;margin-bottom:6px;">Password*</label>
           <div style="position:relative;">
             <input id="tr-password" name="password" type="${ui.showPassword ? "text" : "password"}" class="tr-pill-input" placeholder="Enter a password" autocomplete="current-password" required>
-            <button type="button" id="tr-toggle-pw" aria-label="Show password" style="position:absolute;right:14px;top:11px;border:0;background:transparent;cursor:pointer;font-size:14px;">👁</button>
+            <button type="button" id="tr-toggle-pw" aria-label="Show password" aria-pressed="${ui.showPassword}" style="position:absolute;right:14px;top:11px;border:0;background:transparent;cursor:pointer;font-size:14px;">👁</button>
           </div>
           <button type="submit" class="tr-btn-primary" style="width:100%;margin-top:6px;">Log in</button>
         </form>
@@ -576,7 +620,7 @@ function renderLoginPage() {
 function missingBookingStep(route) {
   if (route.kind !== "book-schedule" && route.kind !== "book-confirm") return "";
   const { skillId, streetAddress, taskerId } = ui.state.draft;
-  if (skillId !== findCategory(route.skillId).id || !streetAddress) return "details";
+  if (skillId !== findCategory(route.skillId).id || (!streetAddress && !taskerId)) return "details";
   return taskerId ? "" : "recommendations";
 }
 
@@ -589,6 +633,7 @@ function render() {
   }
   const route = currentRoute();
   if (route.kind === "login") root.innerHTML = renderLoginPage();
+  else if (route.kind === "services") root.innerHTML = renderServicesPage();
   else if (route.kind === "tasks") root.innerHTML = renderTasksPage();
   else if (route.kind === "book-details") root.innerHTML = renderStep1Details(route.skillId);
   else if (route.kind === "book-recommendations") root.innerHTML = renderStep2Recommendations(route.skillId, false);
@@ -633,6 +678,9 @@ function bindEvents(route) {
     });
   }
 
+  const missed = document.getElementById("tr-search-missed");
+  if (missed) missed.textContent = ui.searchText.trim();
+
   const homeSearch = document.getElementById("home-search-bar");
   if (homeSearch) {
     homeSearch.value = ui.searchText;
@@ -644,8 +692,8 @@ function bindEvents(route) {
     });
     homeSearch.addEventListener("input", () => {
       ui.searchText = homeSearch.value;
-      ui.searchError = "";
       ui.searchOpen = true;
+      ui.searchNoResults = false;
       render();
       const el = document.getElementById("home-search-bar");
       if (el) { el.focus(); el.setSelectionRange(ui.searchText.length, ui.searchText.length); }
@@ -657,13 +705,20 @@ function bindEvents(route) {
     homeSearchForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       const q = ui.searchText.trim().toLowerCase();
-      const hit = q ? ui.categories.find((c) => c.name.toLowerCase().includes(q) || c.fullTitle.toLowerCase().includes(q)) : undefined;
+      if (!q) {
+        navigate("/services");
+        return;
+      }
+      const hit = ui.categories.find(
+        (c) => c.name.toLowerCase().includes(q) || c.fullTitle.toLowerCase().includes(q) || c.group.toLowerCase().includes(q),
+      );
       if (!hit) {
-        ui.searchError = q ? `No services match “${ui.searchText.trim()}”.` : "Enter a service to search for.";
-        ui.searchOpen = false;
+        ui.searchOpen = true;
+        ui.searchNoResults = true;
         render();
         return;
       }
+      ui.searchNoResults = false;
       const res = await apiPost("/api/taskrabbit/draft", { skillId: hit.id });
       ui.state = res.state;
       ui.detailsSubStep = 1;
@@ -784,6 +839,11 @@ function bindEvents(route) {
   if (confirmBook) {
     confirmBook.addEventListener("click", async () => {
       ui.confirmError = "";
+      if (!ui.state.draft.streetAddress || !ui.state.draft.streetAddress.trim()) {
+        ui.confirmError = "Enter a street address for your task before confirming.";
+        render();
+        return;
+      }
       try {
         const res = await apiPost("/api/taskrabbit/confirm");
         ui.state = res.state;
@@ -825,15 +885,29 @@ function bindEvents(route) {
   const confirmCancel = document.getElementById("tr-confirm-cancel-task");
   if (confirmCancel) {
     confirmCancel.addEventListener("click", async () => {
-      const res = await apiPost("/api/taskrabbit/cancel", {
-        bookingId: ui.cancelModalBookingId,
-        reason: ui.cancelReason,
-      });
-      ui.state = res.state;
-      ui.cancelModalBookingId = null;
-      ui.justBooked = false;
-      ui.justCanceled = true;
-      render();
+      ui.cancelError = "";
+      try {
+        const res = await apiPost("/api/taskrabbit/cancel", {
+          bookingId: ui.cancelModalBookingId,
+          reason: ui.cancelReason,
+        });
+        ui.state = res.state;
+        ui.cancelModalBookingId = null;
+        ui.justBooked = false;
+        ui.justCanceled = true;
+        render();
+      } catch (err) {
+        ui.cancelError = err.message;
+        render();
+      }
+    });
+  }
+
+  const usernameInput = document.getElementById("tr-username");
+  if (usernameInput) {
+    usernameInput.value = ui.loginUsername;
+    usernameInput.addEventListener("input", () => {
+      ui.loginUsername = usernameInput.value;
     });
   }
 
@@ -841,7 +915,9 @@ function bindEvents(route) {
   if (togglePw) {
     togglePw.addEventListener("click", () => {
       ui.showPassword = !ui.showPassword;
-      document.getElementById("tr-password").type = ui.showPassword ? "text" : "password";
+      const pwInput = document.getElementById("tr-password");
+      if (pwInput) pwInput.type = ui.showPassword ? "text" : "password";
+      togglePw.setAttribute("aria-pressed", String(ui.showPassword));
     });
   }
 
@@ -850,12 +926,16 @@ function bindEvents(route) {
     loginForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       ui.loginError = "";
+      const usernameVal = document.getElementById("tr-username").value;
+      ui.loginUsername = usernameVal;
       try {
         const res = await apiPost("/api/taskrabbit/login", {
-          username: document.getElementById("tr-username").value,
+          username: usernameVal,
           password: document.getElementById("tr-password").value,
         });
         ui.state = res.state;
+        ui.loginUsername = "";
+        ui.showPassword = false;
         const dest = ui.postLoginRedirect || "/";
         ui.postLoginRedirect = null;
         navigate(dest);

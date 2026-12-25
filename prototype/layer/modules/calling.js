@@ -1,5 +1,6 @@
 const { S, X, $, esc, axi, tLab } = G;
 const CALLING_ON = !!(LAYER.flags && LAYER.flags.videoCalling);
+const REMOTE_CONTROL_ON = !!(LAYER.flags && LAYER.flags.remoteControl);
 
 Object.assign(G.AXP, {
   mic: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>',
@@ -75,8 +76,8 @@ const ensurePerms = (name) => {
   if (!calling.permissions[name]) calling.permissions[name] = { see: false, control: false };
   return calling.permissions[name];
 };
-const canSeeScreen = (name) => !!ensurePerms(name).see;
-const canControlScreen = (name) => CALLING_ON && !!ensurePerms(name).control;
+const canSeeScreen = (name) => REMOTE_CONTROL_ON && !!ensurePerms(name).see;
+const canControlScreen = (name) => REMOTE_CONTROL_ON && !!ensurePerms(name).control;
 const levelOf = (name) => (canControlScreen(name) ? LEVELS[2] : canSeeScreen(name) ? LEVELS[1] : LEVELS[0]);
 const summaryOf = (name) => {
   const companion = LAYER.need('companion');
@@ -266,8 +267,8 @@ function goLive(members) {
 }
 
 function incoming(name, wantsScreen, quiet) {
-  if (!calling.setUp || calling.call) return;
-  const asked = wantsScreen ? (wantsScreen === 'help' ? 'help' : 'see') : null;
+  if (!CALLING_ON || !calling.setUp || calling.call) return;
+  const asked = REMOTE_CONTROL_ON && wantsScreen ? (wantsScreen === 'help' ? 'help' : 'see') : null;
   calling.interrupted = { view: S.view, slideshow: !!$('ahdr').querySelector('[data-ax="gx-slideshow-stop"]') };
   freshCall({ phase: 'incoming', direction: 'in', who: name, wantsScreen: asked, quiet: !!quiet });
   if (!quiet) ringAloud();
@@ -391,7 +392,7 @@ function grantedLevel(name, asked) {
 }
 
 function askToShare(name, managed, asked) {
-  if (!live() || !calling.call.members.includes(name) || levelOf(name).rank < 1) return;
+  if (!REMOTE_CONTROL_ON || !live() || !calling.call.members.includes(name) || levelOf(name).rank < 1) return;
   calling.share = { by: name, level: levelOf(name).id, asked: managed ? levelOf(name).id : grantedLevel(name, asked || 'see'), phase: managed ? 'countdown' : 'asking', left: COUNTDOWN_SECONDS, control: false, wantsControl: false };
   if (managed) countdown();
 }
@@ -426,7 +427,7 @@ function showHerScreen() {
 }
 
 function shareMyScreen() {
-  if (!live()) return;
+  if (!REMOTE_CONTROL_ON || !live()) return;
   if (calling.share && calling.share.phase !== 'on') {
     calling.share.phase = 'on';
     showHerScreen();
@@ -589,7 +590,7 @@ const helper = {
   },
   takesControl: () => {
     const share = calling.share;
-    if (!share || share.phase !== 'on' || share.level !== 'help' || screenHidden()) return;
+    if (!REMOTE_CONTROL_ON || !share || share.phase !== 'on' || share.level !== 'help' || screenHidden()) return;
     if (share.asked !== 'help') {
       share.wantsControl = true;
       return;
@@ -598,7 +599,7 @@ const helper = {
   },
   taps: (tap) => {
     const share = calling.share;
-    if (!share || !share.control || screenHidden()) return;
+    if (!REMOTE_CONTROL_ON || !share || !share.control || screenHidden()) return;
     const spot = tap ? spotOf(tap) : null;
     const pointed = calling.pointer;
     const element = spot ? elementAt(spot) : pointed && pointed.element ? (pointed.element.isConnected ? pointed.element : pointed.selector && document.querySelector(pointed.selector)) : pointTargets()[0];
@@ -612,6 +613,81 @@ const helper = {
     }
     pointAt(element, true, spot);
     element.click();
+  },
+  longPress: (tap) => {
+    const share = calling.share;
+    if (!REMOTE_CONTROL_ON || !share || !share.control || screenHidden()) return;
+    const spot = tap ? spotOf(tap) : null;
+    const element = spot ? elementAt(spot) : pointTargets()[0];
+    if (element && isTabletOnly(element)) {
+      pointAt(element, 'refused', spot);
+      return;
+    }
+    pointAt(element || null, true, spot);
+    if (calling.pointer) calling.pointer.tag = `${share.by} held here`;
+    if (element) {
+      element.dispatchEvent(new Event('contextmenu', { bubbles: true, cancelable: true }));
+      element.focus && element.focus();
+    }
+  },
+  scroll: (direction) => {
+    const share = calling.share;
+    if (!REMOTE_CONTROL_ON || !share || !share.control || screenHidden()) return;
+    const delta = direction === 'up' ? -240 : 240;
+    const scroller = S.view === 'browser' ? $('site') : S.view === 'home' ? $('home') : $('apg');
+    if (scroller && typeof scroller.scrollBy === 'function') scroller.scrollBy({ top: delta, behavior: 'smooth' });
+    pointAt(null, true, { x: 640, y: direction === 'up' ? 240 : 560 });
+    if (calling.pointer) calling.pointer.tag = `${share.by} scrolled ${direction === 'up' ? 'up' : 'down'}`;
+  },
+  typeText: (text) => {
+    const share = calling.share;
+    if (!REMOTE_CONTROL_ON || !share || !share.control || screenHidden()) return false;
+    const value = String(text || '');
+    if (!value) return false;
+    const target = document.activeElement && document.activeElement.closest && document.activeElement.closest('#screen input, #screen textarea')
+      ? document.activeElement
+      : document.querySelector('#screen input:not([type="password"]):not([disabled]), #screen textarea:not([disabled])');
+    if (!target || target.type === 'password' || /password|pin|card|cvv|routing/i.test(`${target.name || ''} ${target.id || ''} ${target.getAttribute('aria-label') || ''}`)) {
+      pointAt(target || null, 'refused', { x: 640, y: 400 });
+      return false;
+    }
+    target.focus();
+    target.value = `${target.value || ''}${value}`;
+    target.dispatchEvent(new Event('input', { bubbles: true }));
+    pointAt(target, true);
+    if (calling.pointer) calling.pointer.tag = `${share.by} typed`;
+    return true;
+  },
+  pressKey: (key) => {
+    const share = calling.share;
+    if (!REMOTE_CONTROL_ON || !share || !share.control || screenHidden()) return;
+    if (key === 'Home') {
+      S.view = 'home';
+      G.render();
+      return;
+    }
+    if (key === 'Back') {
+      const backBtn = document.querySelector('#ahdr [data-ax="back"], #ahdr [data-ax^="gx-"][data-ax*="back"], #bwin [data-b="back"]');
+      if (backBtn && !isTabletOnly(backBtn)) backBtn.click();
+      else {
+        S.view = 'home';
+        G.render();
+      }
+      return;
+    }
+    const target = document.activeElement && document.activeElement.closest && document.activeElement.closest('#screen input, #screen textarea')
+      ? document.activeElement
+      : null;
+    if (key === 'Backspace' && target && target.type !== 'password') {
+      target.value = String(target.value || '').slice(0, -1);
+      target.dispatchEvent(new Event('input', { bubbles: true }));
+      pointAt(target, true);
+      return;
+    }
+    if (key === 'Enter' && target && target.type !== 'password') {
+      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      pointAt(target, true);
+    }
   },
   givesBack: () => {
     const share = calling.share;
@@ -693,12 +769,15 @@ function faceButton(name) {
   const off = unstaffed || !X.online;
   const line = faceLine(name);
   const label = !X.online ? `${name}: video calls need the internet` : unstaffed ? `${name}: closed now, ${helpOpensWords()}` : missed ? `Video call ${name}. ${calling.missed.declined ? 'Called' : 'Missed call'} at ${tLab(calling.missed.at)}` : `Video call ${name}`;
-  return `<button class="gx-call-face${off ? ' gx-call-face-off' : ''}" data-ax="gx-call-place:${esc(name)}" data-t="call-${esc(name.replace(/\s+/g, '-'))}" aria-label="${esc(label)}"${off ? ' aria-disabled="true"' : ''}><span class="gx-call-ring">${avatarOf(name, 200)}</span><span class="gx-call-face-name">${esc(name)}</span>${line ? `<span class="gx-call-face-line">${esc(line)}</span>` : ''}</button>`;
+  const storyAttr = name === GRACE_HELP
+    ? `data-story='spec/shared/calling.md, "Story: Get help from Grace Help"' data-quint="placeCall"`
+    : `data-story='spec/shared/calling.md, "Story: Call someone from the tablet"' data-quint="placeCall"`;
+  return `<button class="gx-call-face${off ? ' gx-call-face-off' : ''}" data-ax="gx-call-place:${esc(name)}" data-t="call-${esc(name.replace(/\s+/g, '-'))}" ${storyAttr} aria-label="${esc(label)}"${off ? ' aria-disabled="true"' : ''}><span class="gx-call-ring">${avatarOf(name, 200)}</span><span class="gx-call-face-name">${esc(name)}</span>${line ? `<span class="gx-call-face-line">${esc(line)}</span>` : ''}</button>`;
 }
 
 function helpRow() {
   const off = !X.online || !calling.helpStaffed;
-  return `<button class="a-row gx-call-help-row${off ? ' gx-call-face-off' : ''}" data-ax="gx-call-place:${esc(GRACE_HELP)}" data-t="call-Grace-Help"${off ? ' aria-disabled="true"' : ''}><span class="gx-grace-mark">${axi('headset', 28, 2)}</span><div style="min-width:0"><div class="a-ttl">${esc(GRACE_HELP)}</div><div class="a-sub">${esc(faceLine(GRACE_HELP))}</div></div></button>`;
+  return `<button class="a-row gx-call-help-row${off ? ' gx-call-face-off' : ''}" data-ax="gx-call-place:${esc(GRACE_HELP)}" data-t="call-Grace-Help" data-story='spec/shared/calling.md, "Story: Get help from Grace Help"' data-quint="placeCall"${off ? ' aria-disabled="true"' : ''}><span class="gx-grace-mark">${axi('headset', 28, 2)}</span><div style="min-width:0"><div class="a-ttl">${esc(GRACE_HELP)}</div><div class="a-sub">${esc(faceLine(GRACE_HELP))}</div></div></button>`;
 }
 
 function videoApp() {
@@ -744,12 +823,15 @@ function callBar(withControls) {
   if (!withControls) return `<div class="gx-call-bar"><button class="pill main gx-call-end-button" data-ax="gx-call-end" data-t="call-end" aria-label="${esc(`Cancel the call to ${current.who}`)}">${axi('callEnd', 24, 2.2)}Cancel</button></div>`;
   const sharing = calling.share && calling.share.phase === 'on';
   const support = current.members.includes(GRACE_HELP);
+  const shareStoryAttr = sharing
+    ? `data-story='spec/shared/calling.md, "Story: Stop sharing at once and keep talking"' data-quint="stopSharing"`
+    : `data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="startSharing"`;
   return `<div class="gx-call-bar">
-<button class="pill main${current.muted ? ' gx-call-pressed' : ''}" data-ax="gx-call-mute" data-t="call-mute" aria-pressed="${current.muted}">${axi(current.muted ? 'micOff' : 'mic', 24, 2.2)}${current.muted ? 'Unmute' : 'Mute'}</button>
-${support ? '' : `<button class="pill main${current.cameraOff ? ' gx-call-pressed' : ''}" data-ax="gx-call-camera" data-t="call-camera" aria-pressed="${current.cameraOff}">${axi(current.cameraOff ? 'videoOff' : 'video', 24, 2.2)}${current.cameraOff ? 'Turn camera on' : 'Camera off'}</button>`}
-<button class="pill main" data-ax="gx-call-share" data-t="call-share">${axi('screenShare', 24, 2.2)}${sharing ? 'Stop sharing' : 'Share my screen'}</button>
-${canAdd() && !support ? `<button class="pill main" data-ax="gx-call-add" data-t="call-add">${axi('userPlus', 24, 2.2)}Add someone</button>` : ''}
-<button class="pill main gx-call-end-button" data-ax="gx-call-end" data-t="call-end">${axi('callEnd', 24, 2.2)}End call</button></div>`;
+<button class="pill main${current.muted ? ' gx-call-pressed' : ''}" data-ax="gx-call-mute" data-t="call-mute" data-story='spec/shared/calling.md, "Story: Answer a call"' data-quint="setMic" aria-pressed="${current.muted}">${axi(current.muted ? 'micOff' : 'mic', 24, 2.2)}${current.muted ? 'Unmute' : 'Mute'}</button>
+${support ? '' : `<button class="pill main${current.cameraOff ? ' gx-call-pressed' : ''}" data-ax="gx-call-camera" data-t="call-camera" data-story='spec/shared/calling.md, "Story: Answer a call"' data-quint="setCamera" aria-pressed="${current.cameraOff}">${axi(current.cameraOff ? 'videoOff' : 'video', 24, 2.2)}${current.cameraOff ? 'Turn camera on' : 'Camera off'}</button>`}
+${REMOTE_CONTROL_ON ? `<button class="pill main" data-ax="gx-call-share" data-t="call-share" ${shareStoryAttr}>${axi('screenShare', 24, 2.2)}${sharing ? 'Stop sharing' : 'Share my screen'}</button>` : ''}
+${canAdd() && !support ? `<button class="pill main" data-ax="gx-call-add" data-t="call-add" data-story='spec/shared/calling.md, "Story: Call someone from the tablet"' data-quint="invitePerson">${axi('userPlus', 24, 2.2)}Add someone</button>` : ''}
+<button class="pill main gx-call-end-button" data-ax="gx-call-end" data-t="call-end" data-story='spec/shared/calling.md, "Story: Answer a call"' data-quint="leaveCall">${axi('callEnd', 24, 2.2)}End call</button></div>`;
 }
 
 function callNotes() {
@@ -789,10 +871,10 @@ function incomingScreen() {
   const current = calling.call;
   if (!current || current.phase !== 'incoming' || current.quiet) return '';
   const line = current.wantsScreen === 'help' ? 'wants to help on your screen' : current.wantsScreen ? 'wants to see your screen' : 'Video call';
-  const notNow = `<button class="a-btn warn" data-ax="gx-call-decline" data-t="call-decline">${axi('callEnd', 26, 2.2)}Not now</button>`;
+  const notNow = `<button class="a-btn warn" data-ax="gx-call-decline" data-t="call-decline" data-story='spec/shared/calling.md, "Story: Answer a call"' data-quint="declineCall">${axi('callEnd', 26, 2.2)}Not now</button>`;
   const yes = current.wantsScreen
-    ? `<span class="gx-call-incoming-yes"><button class="a-btn" data-ax="gx-call-answer" data-t="call-answer" data-final>${axi('video', 26, 2.2)}Just talk</button><button class="a-btn prom" data-ax="gx-call-answer-share" data-t="call-answer-share" data-final>${axi('screenShare', 26, 2.2)}${current.wantsScreen === 'help' ? `Let ${esc(current.who)} help` : 'Share my screen'}</button></span>`
-    : `<button class="a-btn prom" data-ax="gx-call-answer" data-t="call-answer" data-final>${axi('video', 26, 2.2)}Answer</button>`;
+    ? `<span class="gx-call-incoming-yes"><button class="a-btn" data-ax="gx-call-answer" data-t="call-answer" data-story='spec/shared/calling.md, "Story: Answer a call"' data-quint="answerCall" data-final>${axi('video', 26, 2.2)}Just talk</button><button class="a-btn prom" data-ax="gx-call-answer-share" data-t="call-answer-share" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="startSharing" data-final>${axi('screenShare', 26, 2.2)}${current.wantsScreen === 'help' ? `Let ${esc(current.who)} help` : 'Share my screen'}</button></span>`
+    : `<button class="a-btn prom" data-ax="gx-call-answer" data-t="call-answer" data-story='spec/shared/calling.md, "Story: Answer a call"' data-quint="answerCall" data-final>${axi('video', 26, 2.2)}Answer</button>`;
   return `<div class="gx-call-incoming" role="dialog" aria-modal="true" aria-labelledby="gxIncomingName"><div class="gx-call-incoming-who"><span class="gx-call-wait-face"><span class="gx-call-rings" aria-hidden="true"><i></i><i></i><i></i></span>${avatarOf(current.who, 200)}</span><h2 id="gxIncomingName">${esc(current.who)}</h2><p>${esc(line)}</p></div><div class="gx-call-incoming-btns${current.wantsScreen ? ' gx-call-three' : ''}">${notNow}${yes}</div></div>`;
 }
 
@@ -801,7 +883,7 @@ function shareStatus() {
   if (!share || share.phase !== 'on' || !live()) return '';
   const name = share.by;
   if (screenHidden()) return `${name} can’t see this screen`;
-  if (share.control) return `${name} is tapping`;
+  if (share.control) return `${name} is controlling your screen`;
   return share.asked === 'help' ? `${name} can help on your screen` : `${name} sees your screen`;
 }
 
@@ -809,7 +891,7 @@ function stopCap() {
   const share = calling.share;
   if (!share || !live() || share.phase !== 'on') return '';
   const icon = screenHidden() ? axi('lock', 24, 2.2) : axi('screenShare', 24, 2.2);
-  return `<button class="gx-call-cap gx-call-cap-stop" data-ax="gx-share-stop" data-t="share-stop" aria-label="${esc(shareStatus())}. Stop sharing">${icon}<span class="gx-call-pill-words"><span>${esc(shareStatus())}</span><span class="gx-call-pill-dot" aria-hidden="true">·</span><b>Stop sharing</b></span></button>`;
+  return `<button class="gx-call-cap gx-call-cap-stop" data-ax="gx-share-stop" data-t="share-stop" data-story='spec/shared/calling.md, "Story: Stop sharing at once and keep talking"' data-quint="stopSharing" aria-label="${esc(shareStatus())}. Stop sharing">${icon}<span class="gx-call-pill-words"><span>${esc(shareStatus())}</span><span class="gx-call-pill-dot" aria-hidden="true">·</span><b>Stop sharing</b></span></button>`;
 }
 
 function stopPart(withFace) {
@@ -827,7 +909,7 @@ function stopPart(withFace) {
   const mark = hidden ? `<span class="gx-call-top-lock">${axi('lock', 28, 2.2)}</span>` : face;
   const text = shareStatus();
   if (stageShowing()) return `<span class="gx-call-pill-part gx-call-pill-status" role="status">${mark}<span class="gx-call-pill-words"><span>${esc(text)}</span></span></span>`;
-  return `<button class="gx-call-pill-part" data-ax="gx-share-stop" data-t="share-stop">${mark}<span class="gx-call-pill-words"><span>${esc(text)}</span><span class="gx-call-pill-dot" aria-hidden="true">·</span><b>Stop sharing</b></span></button>`;
+  return `<button class="gx-call-pill-part" data-ax="gx-share-stop" data-t="share-stop" data-story='spec/shared/calling.md, "Story: Stop sharing at once and keep talking"' data-quint="stopSharing">${mark}<span class="gx-call-pill-words"><span>${esc(text)}</span><span class="gx-call-pill-dot" aria-hidden="true">·</span><b>Stop sharing</b></span></button>`;
 }
 
 function callPart() {
@@ -868,7 +950,7 @@ function consentSheet() {
   if (share.phase === 'countdown') return `<div class="gx-call-consent">${avatarOf(name, 160)}</div><h2 class="a-h">${esc(name)} will see your screen</h2><p class="a-s">Starts by itself in ${share.left} seconds</p><div class="a-btns"><button class="a-btn" data-ax="gx-share-no" data-t="share-no">Not now</button></div>`;
   const title = helps ? `${name} wants to help on your screen` : `${name} wants to see your screen`;
   const yes = helps ? `Let ${name === GRACE_HELP ? 'them' : name} help` : 'Share my screen';
-  return `<div class="gx-call-consent">${avatarOf(name, 160)}</div><h2 class="a-h">${esc(title)}</h2><div class="a-btns"><button class="a-btn prom" data-ax="gx-share-yes" data-t="share-yes" data-final>${esc(yes)}</button><button class="a-btn" data-ax="gx-share-no" data-t="share-no">Not now</button></div>`;
+  return `<div class="gx-call-consent">${avatarOf(name, 160)}</div><h2 class="a-h">${esc(title)}</h2><div class="a-btns"><button class="a-btn prom" data-ax="gx-share-yes" data-t="share-yes" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="startSharing" data-final>${esc(yes)}</button><button class="a-btn" data-ax="gx-share-no" data-t="share-no" data-story='spec/shared/calling.md, "Story: Help on the screen during a call"' data-quint="refuseShare">Not now</button></div>`;
 }
 
 function photoDialog() {
@@ -1268,8 +1350,8 @@ if (CALLING_ON) {
 
 LAYER.canned((lower) => {
   if (!/\bwho\b.*\b(see|help (on|with)|control|tap)\b.*\bscreen\b/.test(lower)) return null;
-  const viewers = listWords(callable().filter(canSeeScreen));
-  const controllers = CALLING_ON ? listWords(callable().filter(canControlScreen)) : '';
+  const viewers = REMOTE_CONTROL_ON ? listWords(callable().filter(canSeeScreen)) : '';
+  const controllers = REMOTE_CONTROL_ON ? listWords(callable().filter(canControlScreen)) : '';
   const parts = [];
   if (viewers) parts.push(`${viewers} can see your screen when you share it`);
   if (controllers) parts.push(`${controllers} can control your screen when you allow it`);
@@ -1331,6 +1413,7 @@ LAYER.provide('screenKindOf', screenKindOf);
 LAYER.provide('screenHidden', screenHidden);
 LAYER.provide('calling', {
   enabled: CALLING_ON,
+  remoteControlEnabled: REMOTE_CONTROL_ON,
   quietCause,
   levels: LEVELS,
   relation: (name) => RELATION[name] || '',
@@ -1341,13 +1424,14 @@ LAYER.provide('calling', {
   canSeeScreen,
   canControlScreen,
   setCanSeeScreen(name, on) {
+    if (!REMOTE_CONTROL_ON) return;
     const perms = ensurePerms(name);
     perms.see = !!on;
     calling.changed[name] = `You changed this today at ${tLab(minutesNow())}`;
     if (!perms.see && calling.share && calling.share.by === name && !canControlScreen(name)) stopSharing();
   },
   setCanControlScreen(name, on) {
-    if (!CALLING_ON) return;
+    if (!REMOTE_CONTROL_ON) return;
     const perms = ensurePerms(name);
     perms.control = !!on;
     calling.changed[name] = `You changed this today at ${tLab(minutesNow())}`;
@@ -1363,9 +1447,10 @@ LAYER.provide('calling', {
   avatarOf,
   margaretPhoto,
   setLevel(name, id) {
+    if (!REMOTE_CONTROL_ON) return;
     const perms = ensurePerms(name);
     perms.see = id === 'see' || id === 'help';
-    perms.control = CALLING_ON && id === 'help';
+    perms.control = id === 'help';
     calling.changed[name] = `You changed this today at ${tLab(minutesNow())}`;
     if (calling.share && calling.share.by === name && levelOf(name).rank < (calling.share.level === 'help' ? 2 : 1)) stopSharing();
   },

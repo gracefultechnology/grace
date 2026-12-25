@@ -17,8 +17,9 @@ function personLabel(snapshot: CarePlatformSnapshot, id: string): string {
 
 function accessCaption(snapshot: CarePlatformSnapshot, id: string): string {
   if (id === "graceHelp") return "Support desk";
+  if (!snapshot.remoteControlEnabled) return "Video calls only";
   const person = personOf(snapshot.circle, id);
-  const canControl = snapshot.remote.videoCallingEnabled && person.canControlScreen;
+  const canControl = person.canControlScreen;
   if (person.canViewScreen && canControl) return "Can see and control your screen";
   if (canControl) return "Can control your screen";
   if (person.canViewScreen) return "Can see your screen";
@@ -201,17 +202,29 @@ function LiveCallStage({
         </div>
 
         {remote.joinAsked.length > 0 ? (
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-2" data-tablet-only="true">
             {remote.joinAsked.map((person) => (
               <ListRow
                 key={person}
                 title={`${personLabel(snapshot, person)} wants to join`}
                 trailing={
                   <div className="flex gap-2">
-                    <Button variant="tinted" size="pill" onClick={() => void run((care) => care.inviteToCall(person))}>
+                    <Button
+                      variant="tinted"
+                      size="pill"
+                      data-story='spec/shared/calling.md, "Story: Call someone from the tablet"'
+                      data-quint="invitePerson"
+                      onClick={() => void run((care) => care.inviteToCall(person))}
+                    >
                       Let in
                     </Button>
-                    <Button variant="plain" size="pill" onClick={() => void run((care) => care.turnDownJoin(person))}>
+                    <Button
+                      variant="plain"
+                      size="pill"
+                      data-story='spec/shared/calling.md, "Story: Someone asks to join"'
+                      data-quint="turnDownJoin"
+                      onClick={() => void run((care) => care.turnDownJoin(person))}
+                    >
                       Not now
                     </Button>
                   </div>
@@ -221,12 +234,14 @@ function LiveCallStage({
           </div>
         ) : null}
 
-        <div className="flex flex-wrap items-center gap-3 pt-2">
+        <div className="flex flex-wrap items-center gap-3 pt-2" data-tablet-only="true">
           <Button
             variant="tinted"
             size="pill"
             aria-pressed={micMuted}
             className={micMuted ? "ring-2 ring-primary" : undefined}
+            data-story='spec/shared/calling.md, "Story: Answer a call"'
+            data-quint="setMic"
             onClick={() => void run((care) => care.setCallMic(micMuted))}
           >
             {micMuted ? <MicOff size={22} aria-hidden /> : <Mic size={22} aria-hidden />}
@@ -237,29 +252,56 @@ function LiveCallStage({
             size="pill"
             aria-pressed={camOff}
             className={camOff ? "ring-2 ring-primary" : undefined}
+            data-story='spec/shared/calling.md, "Story: Answer a call"'
+            data-quint="setCamera"
             onClick={() => void run((care) => care.setCallCamera(camOff))}
           >
             {camOff ? <VideoOff size={22} aria-hidden /> : <Video size={22} aria-hidden />}
             {camOff ? "Camera on" : "Camera off"}
           </Button>
-          {!sharing && shareViewers.length > 0 ? (
-            <Button variant="tinted" size="pill" onClick={() => void run((care) => care.startScreenSharing(shareViewers))}>
+          {snapshot.remoteControlEnabled && !sharing && shareViewers.length > 0 ? (
+            <Button
+              variant="tinted"
+              size="pill"
+              data-story='spec/shared/calling.md, "Story: Help on the screen during a call"'
+              data-quint="startSharing"
+              onClick={() => void run((care) => care.startScreenSharing(shareViewers))}
+            >
               <MonitorUp size={22} aria-hidden />
               Share my screen
             </Button>
           ) : null}
-          {graceHelpInCall && sharing && !remote.graceHelpMayTap ? (
-            <Button variant="tinted" size="pill" onClick={() => void run((care) => care.letGraceHelpTap())}>
+          {snapshot.remoteControlEnabled && graceHelpInCall && sharing && !remote.graceHelpMayTap ? (
+            <Button
+              variant="tinted"
+              size="pill"
+              data-story='spec/shared/calling.md, "Story: Get help from Grace Help"'
+              data-quint="letGraceHelpTap"
+              onClick={() => void run((care) => care.letGraceHelpTap())}
+            >
               Let Grace Help tap
             </Button>
           ) : null}
           {addable.length > 0 && remote.people.length < 4 ? (
-            <Button variant="tinted" size="pill" onClick={onOpenInvite}>
+            <Button
+              variant="tinted"
+              size="pill"
+              data-story='spec/shared/calling.md, "Story: Call someone from the tablet"'
+              data-quint="invitePerson"
+              onClick={onOpenInvite}
+            >
               <UserPlus size={22} aria-hidden />
               Add someone
             </Button>
           ) : null}
-          <Button variant="destructive" size="pill" className="ml-auto" onClick={() => void run((care) => care.hangUp())}>
+          <Button
+            variant="destructive"
+            size="pill"
+            className="ml-auto"
+            data-story='spec/shared/calling.md, "Story: Answer a call"'
+            data-quint="leaveCall"
+            onClick={() => void run((care) => care.hangUp())}
+          >
             <PhoneOff size={22} aria-hidden />
             End call
           </Button>
@@ -304,7 +346,13 @@ export function VideoCalling({ onClose, ...cover }: Covered & { onClose: () => v
               <PageText tone="secondary">Your camera will turn on as soon as they answer.</PageText>
             </div>
             <div className="flex flex-wrap justify-center gap-3">
-              <Button variant="destructive" size="pill" onClick={() => void run((care) => care.cancelCall())}>
+              <Button
+                variant="destructive"
+                size="pill"
+                data-story='spec/shared/calling.md, "Story: Answer a call"'
+                data-quint="leaveCall"
+                onClick={() => void run((care) => care.cancelCall())}
+              >
                 <PhoneOff size={22} aria-hidden />
                 Cancel call
               </Button>
@@ -353,7 +401,15 @@ export function VideoCalling({ onClose, ...cover }: Covered & { onClose: () => v
                         <div className="text-body text-muted-foreground">{accessCaption(snapshot, id)}</div>
                         {missed ? <SignalBadge tone="signal" size="sm">Missed call</SignalBadge> : null}
                       </div>
-                      <Button variant="tinted" size="pill" className="mt-auto w-full" disabled={!online} onClick={() => void run((care) => care.placeCall(id))}>
+                      <Button
+                        variant="tinted"
+                        size="pill"
+                        className="mt-auto w-full"
+                        disabled={!online}
+                        data-story='spec/shared/calling.md, "Story: Call someone from the tablet"'
+                        data-quint="placeCall"
+                        onClick={() => void run((care) => care.placeCall(id))}
+                      >
                         <Video size={22} aria-hidden />
                         Call {name}
                       </Button>
@@ -367,7 +423,15 @@ export function VideoCalling({ onClose, ...cover }: Covered & { onClose: () => v
                       <div className="text-title-sm font-bold text-foreground">Grace Help</div>
                       <div className="text-body text-muted-foreground">Live tablet help desk</div>
                     </div>
-                    <Button variant="tinted" size="pill" className="mt-auto w-full" disabled={!online} onClick={() => void run((care) => care.placeCall("graceHelp"))}>
+                    <Button
+                      variant="tinted"
+                      size="pill"
+                      className="mt-auto w-full"
+                      disabled={!online}
+                      data-story='spec/shared/calling.md, "Story: Call someone from the tablet"'
+                      data-quint="placeCall"
+                      onClick={() => void run((care) => care.placeCall("graceHelp"))}
+                    >
                       <Video size={22} aria-hidden />
                       Call Grace Help
                     </Button>
@@ -381,6 +445,8 @@ export function VideoCalling({ onClose, ...cover }: Covered & { onClose: () => v
                 title="Quiet hours"
                 subtitle="Silence incoming rings at night while keeping calls from family available if they ring anyway."
                 checked={remote.quietHours}
+                data-story='spec/shared/calling.md, "Story: Keep calls quiet at night"'
+                data-quint="setQuietHours"
                 onCheckedChange={(checked) => void run((care) => care.setQuietHours(checked))}
               />
             </Panel>
@@ -388,7 +454,7 @@ export function VideoCalling({ onClose, ...cover }: Covered & { onClose: () => v
         )}
 
         <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
-          <DialogContent className="gap-4">
+          <DialogContent className="gap-4" data-tablet-only="true">
             <DialogTitle>Add someone to the call</DialogTitle>
             <div className="flex flex-col gap-2.5">
               {addable.map((id) => (
@@ -430,8 +496,8 @@ export function IncomingCallOverlay() {
   const incoming = remote.phase === "Ringing" && remote.caller !== "" && remote.caller !== "senior";
   const callerName = incoming ? personLabel(snapshot, remote.caller) : "";
   const callerPerson = incoming ? personOf(circle, remote.caller) : undefined;
-  const canShare = callerPerson?.canViewScreen === true;
-  const canHelp = callerPerson?.canControlScreen === true;
+  const canShare = snapshot.remoteControlEnabled && callerPerson?.canViewScreen === true;
+  const canHelp = snapshot.remoteControlEnabled && callerPerson?.canControlScreen === true;
 
   const accept = (mode: "talk" | "see" | "help") => {
     void run((care) => care.answerCall(mode));
@@ -441,7 +507,7 @@ export function IncomingCallOverlay() {
   return (
     <Dialog open={incoming} onOpenChange={(next) => { if (!next) void run((care) => care.declineCall()); }}>
       {incoming && <OverPage aria-hidden className="fixed inset-0 z-[49] pointer-events-none" />}
-      <DialogContent className="gap-5 text-center">
+      <DialogContent className="gap-5 text-center" data-tablet-only="true">
         <div className="flex flex-col items-center gap-3">
           <Avatar name={callerName || "Family"} size={96} />
           <DialogTitle>{callerName}</DialogTitle>
@@ -450,23 +516,47 @@ export function IncomingCallOverlay() {
           </PageText>
         </div>
         <div className="mt-2 flex flex-col gap-3">
-          <Button variant="prominent" size="pill" onClick={() => accept("talk")}>
+          <Button
+            variant="prominent"
+            size="pill"
+            data-story='spec/shared/calling.md, "Story: Answer a call"'
+            data-quint="answerCall"
+            onClick={() => accept("talk")}
+          >
             <Video size={22} aria-hidden />
             Just talk
           </Button>
           {canShare ? (
-            <Button variant="tinted" size="pill" onClick={() => accept("see")}>
+            <Button
+              variant="tinted"
+              size="pill"
+              data-story='spec/shared/calling.md, "Story: Help on the screen during a call"'
+              data-quint="startSharing"
+              onClick={() => accept("see")}
+            >
               <MonitorUp size={22} aria-hidden />
               Share my screen
             </Button>
           ) : null}
           {canHelp ? (
-            <Button variant="tinted" size="pill" onClick={() => accept("help")}>
+            <Button
+              variant="tinted"
+              size="pill"
+              data-story='spec/shared/calling.md, "Story: Help on the screen during a call"'
+              data-quint="startSharing"
+              onClick={() => accept("help")}
+            >
               <MonitorUp size={22} aria-hidden />
               Let {callerName} help
             </Button>
           ) : null}
-          <Button variant="tinted-warn" size="pill" onClick={() => void run((care) => care.declineCall())}>
+          <Button
+            variant="tinted-warn"
+            size="pill"
+            data-story='spec/shared/calling.md, "Story: Answer a call"'
+            data-quint="declineCall"
+            onClick={() => void run((care) => care.declineCall())}
+          >
             <PhoneOff size={22} aria-hidden />
             Not now
           </Button>

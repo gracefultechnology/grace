@@ -57,6 +57,8 @@ function DocumentRow({
           <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-detail font-semibold text-foreground">
             <Checkbox
               aria-label="Family can see it"
+              data-story={'spec/companion/vaultManager.md, "Story: Choose who sees each of Margaret\'s documents and whether Grace may use it"'}
+              data-quint="setDocumentSwitches"
               checked={doc.familyCanSee}
               disabled={!canSet(!doc.familyCanSee, doc.familyCanSee && doc.graceCanUse)}
               onCheckedChange={(checked) => set(checked === true, checked === true && doc.graceCanUse)}
@@ -66,6 +68,8 @@ function DocumentRow({
           <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-detail font-semibold text-foreground">
             <Checkbox
               aria-label={`Grace can use it to help ${seniorLabel}`}
+              data-story={'spec/companion/vaultManager.md, "Story: Choose who sees each of Margaret\'s documents and whether Grace may use it"'}
+              data-quint="setDocumentSwitches"
               checked={doc.graceCanUse}
               disabled={!canSet(doc.familyCanSee, !doc.graceCanUse)}
               onCheckedChange={(checked) => set(doc.familyCanSee, checked === true)}
@@ -92,7 +96,11 @@ export function DocumentsSection({ seniorLabel }: { readonly seniorLabel: string
   if (!areaConnected(session, "documents")) return null;
 
   return (
-    <section aria-label="Documents" className="flex flex-col gap-3">
+    <section
+      aria-label="Documents"
+      data-story={'spec/companion/vaultManager.md, "Story: Choose who sees each of Margaret\'s documents and whether Grace may use it"'}
+      className="flex flex-col gap-3"
+    >
       <h3 className="m-0 text-control font-bold text-foreground">Documents</h3>
       {vault.docs.length === 0 ? (
         <p className="m-0 text-detail text-muted-foreground">{seniorLabel} hasn&rsquo;t shared any documents yet.</p>

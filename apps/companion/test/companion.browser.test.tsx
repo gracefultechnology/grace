@@ -87,6 +87,7 @@ it("Exercises all 3 companion tabs end to end", async () => {
     session: connectedAs("PrimaryCaregiver"),
     enclaveLayer: acceptingEnclave,
     videoCallingEnabled: true,
+    remoteControlEnabled: true,
   });
 
   await expect
@@ -272,7 +273,8 @@ it("Pairing from NotConnected transitions live, persists session, and removes cl
   await userEvent.type(page.getByLabelText("Invite code"), "JOIN42");
   await page.getByRole("button", { name: "Open invite" }).click();
   await expect.element(page.getByText("Susan invited you to Margaret's circle")).toBeVisible();
-  await expect.element(page.getByText("Can see Margaret's screen")).toBeVisible();
+  await expect.element(page.getByText("Can see Margaret's calendar")).toBeVisible();
+  await expect.element(page.getByText("Can see Margaret's screen")).not.toBeInTheDocument();
   await page.getByRole("button", { name: "Join" }).click();
   await expect.element(page.getByText("Margaret sees your initials when you ask to join and when you call. Adding a photo isn’t offered yet.")).toBeVisible();
   await expect.element(page.getByRole("button", { name: /photo/i })).not.toBeInTheDocument();
@@ -569,12 +571,13 @@ it("Home handles hazards, co-sign, bills, and missed reminders", async () => {
   await expect.element(circle.getByRole("listitem").filter({ hasText: "David" }).getByRole("button", { name: "Revoke" })).toBeVisible();
 });
 
-async function mountAsMargaret(videoCallingEnabled = false, enclaveLayer = acceptingEnclave) {
+async function mountAsMargaret(videoCallingEnabled = false, remoteControlEnabled = false, enclaveLayer = acceptingEnclave) {
   const runtime = await mountCompanion({
     bridge: permissiveNativeBridge(),
     session: connectedAs("PrimaryCaregiver", videoCallingEnabled ? "susan" : undefined),
     enclaveLayer,
     videoCallingEnabled,
+    remoteControlEnabled,
   });
   await runtime.runPromise(
     Effect.flatMap(TodayDigestMachine, (m) => m.send({ type: "renameSeniorProfile", nextName: "Margaret" }, testSender("SeniorOwner"))),
@@ -584,7 +587,7 @@ async function mountAsMargaret(videoCallingEnabled = false, enclaveLayer = accep
 
 // spec/companion/index.md, "Story: Be in a call with Margaret from my phone"
 it("CallOverlay answers incoming calls, supports screen control and keeps StopSafeZonePill persistent", async () => {
-  const runtime = await mountAsMargaret(true);
+  const runtime = await mountAsMargaret(true, true);
   await placeAndAnswerIncomingCall(runtime);
 
   await runtime.runPromise(
@@ -615,7 +618,7 @@ it("CallOverlay answers incoming calls, supports screen control and keeps StopSa
 // spec/companion/servicesHub.md, "Story: See Margaret's services and my spending limits on My page"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"; spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"
 it("My page manages Care Circle, Services, Bills limits, Quiet Hours and Media", async () => {
   let billsDown = true;
-  const runtime = await mountAsMargaret(false, makeCompanionTestEnclave({ billsDown: () => billsDown }));
+  const runtime = await mountAsMargaret(false, false, makeCompanionTestEnclave({ billsDown: () => billsDown }));
   await page.getByRole("button", { name: "Send to Margaret" }).click();
   await expect.element(page.getByRole("radio", { name: "Radio" })).toBeVisible();
   await expect.element(page.getByRole("radio", { name: /photo|clip/i })).not.toBeInTheDocument();
@@ -866,7 +869,10 @@ it("Default-OFF videoCallingEnabled hides all video calling and screen control U
   await expect.element(page.getByRole("button", { name: /Take control/i })).not.toBeInTheDocument();
 
   await page.getByRole("button", { name: /^People/ }).click();
-  await expect.element(page.getByRole("switch", { name: "Can see screen" }).first()).toBeVisible();
+  await expect.element(page.getByRole("radio", { name: "On her own" })).toBeVisible();
+  await expect.element(page.getByRole("radio", { name: "With her OK" })).toBeVisible();
+  await expect.element(page.getByRole("radio", { name: "Without waiting" })).toBeVisible();
+  await expect.element(page.getByRole("switch", { name: "Can see screen" })).not.toBeInTheDocument();
   await expect.element(page.getByRole("switch", { name: "Can control screen" })).not.toBeInTheDocument();
 });
 

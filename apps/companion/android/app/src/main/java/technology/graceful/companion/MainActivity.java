@@ -2,6 +2,7 @@
 package technology.graceful.companion;
 
 import android.Manifest;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
@@ -34,6 +35,14 @@ public class MainActivity extends BridgeActivity {
         );
         super.onCreate(savedInstanceState);
         installMediaClient(getBridge());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent != null) {
+            setIntent(intent);
+        }
     }
 
     @Override

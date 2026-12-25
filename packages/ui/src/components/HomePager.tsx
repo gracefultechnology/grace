@@ -47,7 +47,7 @@ export function HomePager({ page, count = 2, onPageChange, step, nextLabel = "Mo
         </Button>
       )}
       {!compact && (
-        <div className="absolute bottom-[18px] left-[182px] flex w-[1042px] items-center justify-center gap-1.5">
+        <div className="absolute bottom-4 left-[182px] flex w-[1042px] items-center justify-center gap-1.5">
           {Array.from({ length: count }, (_, i) => {
             const description = pageLabels?.[i]?.trim();
             const dotLabel = description ? `${pageLabel} ${i + 1} of ${count}: ${description}` : `${pageLabel} ${i + 1}`;
@@ -62,7 +62,7 @@ export function HomePager({ page, count = 2, onPageChange, step, nextLabel = "Mo
                 onClick={() => onPageChange?.(i)}
                 className={cn(
                   focusRing,
-                  "pointer-events-auto relative flex size-11 cursor-pointer items-center justify-center rounded-full",
+                  "pointer-events-auto relative flex size-12 cursor-pointer items-center justify-center rounded-full",
                 )}
               >
                 <span

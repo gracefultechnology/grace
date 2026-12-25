@@ -64,6 +64,7 @@ function SavedDetailsParityCard({
   return (
     <section
       aria-label="Saved details"
+      data-story='spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"'
       className="flex flex-col gap-3 rounded-tile border border-border bg-surface-subtle p-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">

@@ -1,5 +1,5 @@
 // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
-import { browserClient, sitePost } from "../../test/client.mjs";
+import { browserClient, mountTwinPage, sitePost } from "../../test/client.mjs";
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { validateSiteModule } from "../../src/contract.mjs";
@@ -165,6 +165,40 @@ test("Wikipedia refuses unrelated searches, off-page jumps and unviewed or previ
     assert.equal((await visit(watchlist)).status, 200);
     assert.equal((await post("logout")).status, 200);
     assert.equal(await watched(), false);
+  } finally {
+    await srv.close();
+  }
+});
+
+// spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
+test("Wikipedia twin dismisses toasts cleanly and searches section headings and bodies on client", async () => {
+  const srv = await startTwinServer({ site: wikipediaSite, seed: 18 });
+  const visit = browserClient(srv.origin);
+  const post = sitePost(visit, srv.origin, "wikipedia");
+  try {
+    const serverSearch = await (await visit(`${srv.origin}/api/wikipedia/search?q=Voyager`)).json();
+    assert.ok(serverSearch.results.some((a) => a.slug === "Solar_System"));
+
+    const searchPage = await mountTwinPage(srv.origin, "/wiki/Special:Search?search=Voyager", visit);
+    try {
+      await searchPage.waitFor(() => searchPage.document.getElementById("wiki-search-query")?.textContent === "Voyager");
+      assert.ok(searchPage.document.querySelector('a[href="/wiki/Solar_System"]'));
+    } finally {
+      await searchPage.close();
+    }
+
+    assert.equal((await post("login", wikipediaSite.DEFAULT_CREDENTIALS)).status, 200);
+    const articlePage = await mountTwinPage(srv.origin, "/wiki/Solar_System", visit);
+    try {
+      const watchBtn = await articlePage.waitFor(() => articlePage.document.querySelector('[data-watch-slug="Solar_System"]'));
+      watchBtn.click();
+      const closeBtn = await articlePage.waitFor(() => articlePage.document.getElementById("wiki-toast-close"));
+      assert.match(articlePage.document.querySelector(".wiki-toast")?.textContent || "", /Added to your watchlist/);
+      closeBtn.click();
+      await articlePage.waitFor(() => !articlePage.document.querySelector(".wiki-toast"));
+    } finally {
+      await articlePage.close();
+    }
   } finally {
     await srv.close();
   }

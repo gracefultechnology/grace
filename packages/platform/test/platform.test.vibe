@@ -632,6 +632,14 @@ it.effect('Device hardening gates mTLS leases on attestation/AVB, enforces 180s/
     try expectEqual([wiped.state.keystoreDestroyed, wiped.state.localFilesErased, wiped.state.cleartextPermitted], [true, true, false])
     try expectEqual(wiped.out, [{ tag: "KeystoreKeysDestroyed" }, { tag: "LocalFilesWiped" }])
   }
+  provide deviceHardeningLive() {
+    const dev = try DeviceHardeningService
+    try dev.issueAttestedLease({ att: "AospKeyAttestAvbVerified", avbOk: true, by: sentBy("EnclaveAttester") })
+    try expectEqual(try failureTag(dev.destroyHardwareKeystore(sentBy("DeviceOwnerAgent"))), "Rejected")
+    const keysGone = try dev.destroyHardwareKeystore(sentBy("PrimaryAdmin"))
+    try expectEqual([keysGone.state.keystoreDestroyed, keysGone.state.localFilesErased], [true, false])
+    try expectEqual(keysGone.out, [{ tag: "KeystoreKeysDestroyed" }])
+  }
 })
 
 it.effect('Wellness rhythm honors quiet hours, caps, module toggles including Music, and ManagedMemorySupport Layout Stability Lock (spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/wellnessAndEnrichment.md, "Story: Toggle enrichment modules and enforce ManagedMemorySupport Layout Stability Lock")', () => effect {

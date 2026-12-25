@@ -10,8 +10,8 @@ horizontal swipes and the page dots. The rail keeps Ask Grace available and
 provides separate Home and Close browser controls. Apps use icon headers;
 Settings' header names the open page with its icon, never "Settings", and the
 Account page is named Set up Grace until the tablet is signed in. Settings
-lists Text size, Brightness, Grace's voice, Wi-Fi, Account, Email & calendar,
-Home shortcuts, People who help, What Grace remembers and About this tablet; Volume and Wi-Fi
+places Account at the top, followed by Text size, Brightness, Grace's voice, Wi-Fi, Email & calendar,
+Home shortcuts, People who help (sidebar nav label Helpers), What Grace remembers (sidebar nav label Memory) and About this tablet; Volume and Wi-Fi
 also open rail popovers over the current app.
 
 This module owns device readiness and the selected surface. The assistant
@@ -70,6 +70,7 @@ type Shell = {
   returnSurface: Surface,
   connectivity: Connectivity,
   videoCallingEnabled: bool,
+  remoteControlEnabled: bool,
   reasoningAvailable: bool,
   microphoneAllowed: bool,
   observationAllowed: bool,
@@ -79,7 +80,7 @@ type Shell = {
 
 pure val initial: Shell = {
   readiness: Starting, surface: Home, returnSurface: Home,
-  connectivity: Offline, videoCallingEnabled: false, reasoningAvailable: false,
+  connectivity: Offline, videoCallingEnabled: false, remoteControlEnabled: false, reasoningAvailable: false,
   microphoneAllowed: false, observationAllowed: false, homePage: MainCards,
   railPopover: NoPopover, settingsPage: TextSizeSettings, contextVersion: 0
 }
@@ -100,8 +101,13 @@ pure def sometimesStartupCanFail(s: Shell): bool = s.readiness == StartupFailed
 
 ### Home's five pages hold their cards in the owner's order, two columns to a page
 
-Keep the five native page identities for saved routes and in-progress
-services. The [shortcut model](./shortcuts.md) supplies the ordered columns.
+Keep the five native page identities (`homeColumns`) for legacy saved routes,
+offline glance rules, and in-progress services (`Music`, `Videos`, `Rides`,
+`Delivery`, `Services`), which remain accessible via voice, calendar, and
+Companion while the 8 default web shortcuts (`YouTube`, `Spotify`, `Instacart`,
+`Uber`, `TaskRabbit`, `Facebook`, `Instagram`, `Wikipedia`) live on the live
+Home track (`homeTrack`, matching `prototype/layer/core.js`). The
+[shortcut model](./shortcuts.md) supplies the ordered columns.
 Remove hidden columns before laying them out. Two adjacent columns fill
 the view. Each arrow advances or retreats by exactly one column over 600 ms
 with a smooth start and stop, or instantly when reduced motion is requested.
@@ -184,6 +190,10 @@ pure def homeTrack(items: List[SC::Shortcut], hasPasswords: bool, videoCallingEn
     track.append({ page: pageForColumn(slot, track.length()), slot: slot }))
   panels.select(panel => videoCallingEnabled or panel.page != VideoPage)
 }
+pure def homeStopCount(items: List[SC::Shortcut], hasPasswords: bool, videoCallingEnabled: bool): int =
+  homeTrack(items, hasPasswords, videoCallingEnabled).length() - 1
+pure def lawHomeTrackStopCountMatchesPrototype(videoCallingEnabled: bool): bool =
+  homeStopCount(SC::defaultShortcuts, true, videoCallingEnabled) == (if (videoCallingEnabled) 8 else 7)
 pure val homeSlideMillis: int = 600
 pure def homeStep(index: int, forward: bool, columns: int): int =
   if (forward) (if (index < columns - 2) index + 1 else index)
@@ -253,22 +263,38 @@ The one control inside the Music card is Play or Pause. Paging
 is the person's swipe, arrow or dot, or Grace showing the page that holds the
 app she was asked about; Home never pages itself, and paging keeps the person
 on Home. Opening a card changes the navigation context and preserves
-permissions. When `videoCallingEnabled` is `false` (default), both video
-calling and remote screen control are hidden and disabled on the tablet:
-`VideoCallingCard` is hidden and `VideoCalling` cannot be opened. When
-`videoCallingEnabled` is `true` and offline, Video calling does not open: its
-tap gives the notice "Video calls need the internet."
+permissions. Video calling and remote screen control are controlled by two
+independent default-OFF flags: `videoCallingEnabled` (default `false`) and
+`remoteControlEnabled` (default `false`, requiring `videoCallingEnabled`).
+When `videoCallingEnabled` is `false`, `VideoCallingCard`, the `VideoCalling`
+surface, hazard video-call chips, and all remote-control switches are hidden
+and disabled. When `remoteControlEnabled` is `false` (even if
+`videoCallingEnabled` is `true`), `Can see my screen` and `Can control my
+screen` remain hidden in Settings. When `videoCallingEnabled` is `true` and
+offline, Video calling does not open: its tap gives the notice "Video calls
+need the internet."
 
 ```quint
 pure def isTaskSurface(destination: Surface): bool = destination != DeviceSettings
+pure def effectiveRemoteControl(s: Shell): bool = s.videoCallingEnabled and s.remoteControlEnabled
+pure def showsScreenPermissionsInSettings(s: Shell): bool = effectiveRemoteControl(s)
+pure def showsHazardVideoCallAction(s: Shell): bool = s.videoCallingEnabled
 pure def cardVisible(s: Shell, card: HomeCard): bool =
   card != DeliveryCard and card != ServicesCard and (card != VideoCallingCard or s.videoCallingEnabled)
 pure def canSetVideoCallingEnabled(s: Shell, on: bool): bool = on != s.videoCallingEnabled
 pure def setVideoCallingEnabled(s: Shell, on: bool): Shell = {
   ...s,
   videoCallingEnabled: on,
+  remoteControlEnabled: if (on) s.remoteControlEnabled else false,
   surface: if (not(on) and s.surface == VideoCalling) Home else s.surface,
   returnSurface: if (not(on) and s.returnSurface == VideoCalling) Home else s.returnSurface,
+  contextVersion: s.contextVersion + 1
+}
+pure def canSetRemoteControlEnabled(s: Shell, on: bool): bool =
+  on != s.remoteControlEnabled and (on implies s.videoCallingEnabled)
+pure def setRemoteControlEnabled(s: Shell, on: bool): Shell = {
+  ...s,
+  remoteControlEnabled: on,
   contextVersion: s.contextVersion + 1
 }
 pure def canOpenSurface(s: Shell, destination: Surface): bool =
@@ -280,12 +306,20 @@ pure def openSurface(s: Shell, destination: Surface): Shell = {
   contextVersion: s.contextVersion + 1
 }
 pure def alwaysVideoCallingSurfaceRequiresFlag(s: Shell): bool =
-  (s.surface == VideoCalling or s.returnSurface == VideoCalling) implies s.videoCallingEnabled
+  (s.remoteControlEnabled implies s.videoCallingEnabled) and
+  ((s.surface == VideoCalling or s.returnSurface == VideoCalling) implies s.videoCallingEnabled)
 pure def lawHomeOmitsDeliveryAndServicesButKeepsTheirRoutes(s: Shell): bool =
   not(cardVisible(s, DeliveryCard)) and not(cardVisible(s, ServicesCard)) and
     (s.readiness == Ready implies (canOpenSurface(s, Delivery) and canOpenSurface(s, Services)))
 pure def lawVideoCallingDisabledHidesCallingAndControl(s: Shell): bool =
-  not(s.videoCallingEnabled) implies (not(cardVisible(s, VideoCallingCard)) and not(canOpenSurface(s, VideoCalling)))
+  not(s.videoCallingEnabled) implies
+    (not(cardVisible(s, VideoCallingCard)) and
+     not(canOpenSurface(s, VideoCalling)) and
+     not(showsHazardVideoCallAction(s)) and
+     not(showsScreenPermissionsInSettings(s)) and
+     not(canSetRemoteControlEnabled(s, true)))
+pure def lawRemoteControlDisabledHidesScreenPermissions(s: Shell): bool =
+  not(effectiveRemoteControl(s)) implies not(showsScreenPermissionsInSettings(s))
 pure def lawVideoCallingOpensOnlyOnline(s: Shell): bool =
   (s.readiness == Ready and s.connectivity != Online) implies
     (not(canOpenSurface(s, VideoCalling)) and canOpenSurface(s, Reminders) and canOpenSurface(s, Photos))
@@ -300,6 +334,10 @@ pure val eval_witness_sometimesVideoCallingIsReachable = (
   ("setConnectivity", Online),
   ("setVideoCallingEnabled", true),
   ("openSurface", VideoCalling)
+)
+pure val eval_witness_canSetRemoteControlEnabled = (
+  ("setVideoCallingEnabled", true),
+  ("setRemoteControlEnabled", true)
 )
 pure def canChooseHomePage(s: Shell, page: HomePage): bool = s.readiness == Ready and s.surface == Home
 pure def chooseHomePage(s: Shell, page: HomePage): Shell = {
@@ -328,17 +366,18 @@ on the Account row while [her Grace account needs her](./setup.md)
 (`accountNeedsYou`), and on the rail's Settings button for either
 (`settingsNeedsYou`).
 
-People who help exposes Care Circle invite/revoke, Care Plan visibility, Spending limits, and the Activity / Audit log symmetrically with the Companion (with the independent `canViewScreen` and `canControlScreen` switches, hiding `canControlScreen` while `videoCallingEnabled` is `false`); What Grace remembers exposes Saved details and Clear browsing data.
+People who help (sidebar nav label `Helpers`, page header `People who help`) exposes Care Circle invite/revoke, Care Plan visibility, Spending limits, and the Activity / Audit log symmetrically with the Companion. Each person's independent `Can see my screen` and `Can control my screen` switches (both off by default) show only when both `videoCallingEnabled` and `remoteControlEnabled` are `true`. Account sits at the top of Settings (with `Your photo` when `videoCallingEnabled` is `true`). What Grace remembers (sidebar nav label `Memory`, page header `What Grace remembers`) exposes Saved details (`Forget this` + Undo, `Forget everything`), `Websites you've visited` + `Sign out of all websites`, and `Open Passwords`.
 
 ```quint
-pure val settingsRows: List[SettingsPage] = List(TextSizeSettings, BrightnessSettings, VoiceSettings, NetworkSettings,
-  AccountSettings, EmailCalendarSettings, ShortcutsSettings, PeopleWhoHelpSettings, RememberedSettings, AboutSettings)
-type TabletParityFeature = ManageCareCircle | ManageCarePlan | ManageSpendingLimits | ViewActivityAuditLog | ManageSavedDetails | ClearBrowsingData
+pure val settingsRows: List[SettingsPage] = List(AccountSettings, TextSizeSettings, BrightnessSettings, VoiceSettings, NetworkSettings,
+  EmailCalendarSettings, ShortcutsSettings, PeopleWhoHelpSettings, RememberedSettings, AboutSettings)
+type TabletParityFeature = ManageCareCircle | ManageCarePlan | ManageSpendingLimits | ViewActivityAuditLog | ChooseCallingPhoto | ManageSavedDetails | ClearBrowsingData
 pure def tabletParitySettingsPage(feature: TabletParityFeature): SettingsPage = match feature {
   | ManageCareCircle => PeopleWhoHelpSettings
   | ManageCarePlan => PeopleWhoHelpSettings
   | ManageSpendingLimits => PeopleWhoHelpSettings
   | ViewActivityAuditLog => PeopleWhoHelpSettings
+  | ChooseCallingPhoto => AccountSettings
   | ManageSavedDetails => RememberedSettings
   | ClearBrowsingData => RememberedSettings
 }

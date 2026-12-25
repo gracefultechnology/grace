@@ -37,6 +37,37 @@ export function createDesktopVaultStore(): DesktopVaultStore {
   let locked = false;
   let unlockUntilMs = Date.now() + 300_000;
 
+  const isLocked = (): boolean => {
+    if (!locked && Date.now() >= unlockUntilMs) {
+      locked = true;
+    }
+    return locked;
+  };
+
+  const requireUnlocked = (): void => {
+    if (isLocked()) {
+      const err = new Error("Vault is locked");
+      (err as Error & { code: string }).code = "locked";
+      throw err;
+    }
+  };
+
+  const requireEntry = (payload: Record<string, unknown>): VaultStoredEntry => {
+    const id = asString(payload.id) || asString(payload.entryId);
+    const entry = id ? entries.get(id) : undefined;
+    if (!entry) {
+      const err = new Error("Vault entry not found");
+      (err as Error & { code: string }).code = "not-found";
+      throw err;
+    }
+    if (typeof payload.expectedRevision === "number" && payload.expectedRevision !== entry.revision) {
+      const err = new Error("Vault entry revision conflict");
+      (err as Error & { code: string }).code = "conflict";
+      throw err;
+    }
+    return entry;
+  };
+
   const toSummary = (entry: VaultStoredEntry) => ({
     id: entry.id,
     label: entry.label,
@@ -76,11 +107,12 @@ export function createDesktopVaultStore(): DesktopVaultStore {
 
   const dispatch = (method: string, payload: Record<string, unknown>) => {
     if (method === "status") {
-      const remaining = locked ? null : Math.max(0, unlockUntilMs - Date.now());
+      const currentlyLocked = isLocked();
+      const remaining = currentlyLocked ? null : Math.max(0, unlockUntilMs - Date.now());
       return {
         available: true,
         custody: "device-unlocked",
-        locked,
+        locked: currentlyLocked,
         unlockRemainingMs: remaining,
         unlockSeconds: 300,
         biometric: false,
@@ -94,15 +126,18 @@ export function createDesktopVaultStore(): DesktopVaultStore {
     }
     if (method === "lock") {
       locked = true;
+      unlockUntilMs = 0;
       return undefined;
     }
     if (method === "anySaved") {
       return entries.size > 0;
     }
     if (method === "list") {
+      requireUnlocked();
       return [...entries.values()].map(toSummary);
     }
     if (method === "save") {
+      requireUnlocked();
       const id = asString(payload.id) || randomUUID();
       const existing = entries.get(id);
       const websites = Array.isArray(payload.websites)
@@ -124,6 +159,7 @@ export function createDesktopVaultStore(): DesktopVaultStore {
       return { id };
     }
     if (method === "openEditor") {
+      requireUnlocked();
       const entryId = asString(payload.entryId);
       const existing = entryId ? entries.get(entryId) : undefined;
       if (existing) {
@@ -134,6 +170,7 @@ export function createDesktopVaultStore(): DesktopVaultStore {
       return { status: "cancelled" };
     }
     if (method === "remove") {
+      requireUnlocked();
       const id = asString(payload.id);
       if (id) entries.delete(id);
       return undefined;
@@ -143,10 +180,14 @@ export function createDesktopVaultStore(): DesktopVaultStore {
       return undefined;
     }
     if (method === "reveal") {
-      return { hidesAfterMs: 10_000 };
+      requireUnlocked();
+      const entry = requireEntry(payload);
+      return { hidesAfterMs: 10_000, id: entry.id, revision: entry.revision };
     }
     if (method === "copy") {
-      return { clearsAfterMs: 30_000 };
+      requireUnlocked();
+      const entry = requireEntry(payload);
+      return { clearsAfterMs: 30_000, id: entry.id, revision: entry.revision };
     }
     if (method === "openAutofillSettings") {
       return { destination: "autofill-picker" };
