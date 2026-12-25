@@ -1,10 +1,10 @@
-// spec/app/setup.md, "Paying happens on Stripe's own page, which only her tap opens"; spec/app/setup.md, "Each state has one sentence and one action"; spec/app/accounts.md, "Only a provider this tablet can finish is offered"; spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"; spec/app/setup.md, "Google sign-in stays with the surface that started it"; spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account"; spec/app/setup.md, "When connecting Google on the tablet adds it as a way to sign in, she is told"
+// spec/app/setup.md, "Paying happens on Stripe's own page, which only her tap opens"; spec/app/setup.md, "Each state has one sentence and one action"; spec/app/accounts.md, "Only a provider this tablet can finish is offered"; spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"; spec/app/setup.md, "Google sign-in stays with the surface that started it"; spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account"; spec/app/setup.md, "When connecting Google on the tablet adds it as a way to sign in, she is told"; spec/app/setup.md, "A Google connection Grace could not read back is not called a failure"
 import { AccountFacts, Button, Dialog, DialogContent, DialogTitle, GraceOffer, Input, PageText, RetryNotice } from "@repo/ui";
 import { Effect, Exit, Schema } from "effect";
 import { useId, useState, useTransition } from "react";
 import { Schemas as SetupSchemas } from "../gen/app__setup.effect.vibe";
 import { useMachine } from "../gen/app__setup.react.ts";
-import { accountDetails, accountNeed, accountNeedWords, type GracePlan, googleSettings, googleSignInTold, googleSignInWords, hasActiveSubscription, mayBeginDeviceSignIn, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCheckAccountAgain, mayCleanupLegacySignIn, mayOpenBillingPortal, mayOpenPaymentPage, mayRedeemMembershipCode, mayStartCheckout, mayUseTabletEmailCode, paymentAwaited, paymentAwaitedWords, paymentFailedBesideThePlan, paymentNeeded, planDateWords, planWords, showsMailLeaseUpgrade, showsTabletSignIn, tabletSignInRejected } from "../gen/app__setup.ts";
+import { accountDetails, accountNeed, accountNeedWords, type GracePlan, googleConnectFailedWords, googleNotConnectedWords, googleSettings, googleSignInTold, googleSignInWords, googleUncheckedWords, hasActiveSubscription, mayBeginDeviceSignIn, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCheckAccountAgain, mayCleanupLegacySignIn, mayOpenBillingPortal, mayOpenPaymentPage, mayRedeemMembershipCode, mayStartCheckout, mayUseTabletEmailCode, paymentAwaited, paymentAwaitedWords, paymentFailedBesideThePlan, paymentNeeded, planDateWords, planWords, showsMailLeaseUpgrade, showsTabletSignIn, tabletSignInRejected } from "../gen/app__setup.ts";
 import { AccountActions, noGoogleAnswer, type Operation, type PayerPage } from "./graceAccount.vibe";
 import { PayerCode } from "./PayerCode.tsx";
 import { useRuntime } from "./useApp.ts";
@@ -62,9 +62,12 @@ export function GoogleConnection({ onSetUp, onAskGrace }: { onSetUp: () => void;
     return <PageText role="status">Checking your account…</PageText>;
   }
   const shown = googleSettings(account, link, "EmailCalendarSettings");
+  const failedWords = failed === undefined ? "" : failed === "disconnectGoogle" ? "Grace couldn’t disconnect Google. Try again." : googleConnectFailedWords(google, account, link);
+  const unchecked = failedWords === googleUncheckedWords;
   return (
     <section data-sensitive="true" aria-busy={pending || undefined} className="flex flex-col items-start gap-5">
-      {failed && <RetryNotice role="alert">{failed === "disconnectGoogle" ? "Grace couldn’t disconnect Google. Try again." : "Google didn’t connect. Check which account you chose and try again."}</RetryNotice>}
+      {failedWords !== "" && !unchecked && <RetryNotice role="alert">{failedWords}</RetryNotice>}
+      {unchecked && <PageText role="status" data-story='spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"' data-quint="googleConnectFailedWords">{failedWords}</PageText>}
       {googleSignInTold(google, account) && <PageText role="status" data-story='spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"' data-quint="googleSignInTold">{googleSignInWords}</PageText>}
       {shown.tag === "SetUpGraceFirst" ? (
         <>
@@ -110,9 +113,7 @@ export function GoogleConnection({ onSetUp, onAskGrace }: { onSetUp: () => void;
           </form>
           {onAskGrace && <GraceOffer layout="row" className="w-full" message="Not sure how? Ask Grace to help." onAction={onAskGrace} />}
         </>
-      ) : (
-        <PageText role="status">Email and calendar can’t connect right now.</PageText>
-      )}
+      ) : !unchecked && <PageText role="status">Email and calendar can’t connect right now.</PageText>}
       <PageText tone="secondary">{shown.tag === "GoogleCannotConnect" ? notReadyHere : offeredHere + notReadyHere}</PageText>
     </section>
   );
@@ -125,7 +126,7 @@ export function GraceAccountSettings() {
   const [returnFailed, setReturnFailed] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("authError") === "google_failed") return "Google sign-in didn’t finish.";
-    if (params.get("googleConnectionError") === "authorization_failed") return "Google didn’t connect. Check which account you chose and try again.";
+    if (params.get("googleConnectionError") === "authorization_failed") return googleNotConnectedWords;
     return "";
   });
   const [confirmation, setConfirmation] = useState<"signOut" | "cleanupLegacySignIn">();

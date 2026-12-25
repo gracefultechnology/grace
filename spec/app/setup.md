@@ -1215,6 +1215,36 @@ pure def lawAGoogleSignInIsToldOnlyToTheAccountThatConnected(account: GraceAccou
     not(googleSignInTold(GoogleNowConnected({ accountId: "known", signInMethodAdded: true }), account))
 ```
 
+### A Google connection Grace could not read back is not called a failure
+
+After Google connects on the tablet, Grace reads the new connection back. When
+that reading gets no answer, Email & calendar says that Google connected but
+could not be checked yet, and asks her to look again in a few minutes. It does
+not say that Google didn't connect, or that email and calendar can't connect.
+The sentence goes once a later reading shows the connection.
+
+When Google was not connected, when the service answers that no connection is
+there, or when the tablet now belongs to another account, it says that Google
+didn't connect.
+
+```quint
+pure val googleNotConnectedWords = "Google didn’t connect. Check which account you chose and try again."
+pure val googleUncheckedWords = "Google connected, but Grace couldn’t check it yet. Look here again in a few minutes."
+pure def googleConnectFailedWords(connected: GoogleConnectAnswer, account: GraceAccount, link: GoogleLink): str = match connected {
+  | GoogleNowConnected(c) =>
+    if (link == GoogleLinkReady or c.accountId == "" or (tabletMailAccountId(account) != "" and tabletMailAccountId(account) != c.accountId)) googleNotConnectedWords
+    else if (mayOfferGoogleLink(account, link)) ""
+    else googleUncheckedWords
+  | NoGoogleConnectAnswer => googleNotConnectedWords
+}
+pure def lawAConnectedGoogleIsNotCalledAFailure(googleOwner: GraceAccount, link: GoogleLink): bool =
+  (tabletMailAccountId(googleOwner) != "" and link != GoogleLinkReady) implies
+    googleConnectFailedWords(GoogleNowConnected({ accountId: tabletMailAccountId(googleOwner), signInMethodAdded: false }), googleOwner, link) ==
+      (if (mayOfferGoogleLink(googleOwner, link)) "" else googleUncheckedWords)
+pure def lawAGoogleThatNeverConnectedIsCalledAFailure(googleOwner: GraceAccount, link: GoogleLink): bool =
+  googleConnectFailedWords(NoGoogleConnectAnswer, googleOwner, link) == googleNotConnectedWords
+```
+
 
 ## Story: Know when my Grace account needs me
 
