@@ -421,7 +421,9 @@ function SelectedDocumentView(props: SelectedItemProps) {
   const reading = paper.aloud.file === selected.id && paper.aloud.page === model.page;
   const show = async (request: string) => {
     await send({ type: "openGrace" });
-    if (!attaching.offered || await attaching.give(selected, model.page)) await send({ type: "interact", input: { tag: "EditDraft", text: request } });
+    if (attaching.offered && !await attaching.give(selected, model.page)) return;
+    await send({ type: "interact", input: { tag: "TypeIntoChat" } });
+    await send({ type: "interact", input: { tag: "EditDraft", text: request } });
   };
   const shareText = shareStatusText(model);
   const summaryText = `${origin?.from ? `From ${origin.from}. ` : ""}${selected.name}, ${selected.pages} page${selected.pages === 1 ? "" : "s"}.`;
