@@ -612,10 +612,13 @@ bank account number, a driver's license or passport number, her mother's maiden
 name and a password. It knows them as she says them: “my password for Chase is
 Buddy1943”, “my password is sunshine”, “my social is” and nine digits, “the
 three digits on the back are” and three digits, with the digits together,
-apart, or said as words, and a password spelled one character at a time. It is
-not a promise to catch every way of saying one, so nothing in Grace says it is.
+apart, or said as words, and a password spelled one character at a time. A
+password or maiden name of several words, such as “Buddy 1943”, “blue horse 42”
+or “Van Dyke”, is removed up to the end of that part of the sentence or its first
+everyday word. It is not a promise to catch every way of saying one, so nothing in Grace says it is.
 A sentence that only talks about one stays as she said it: “my password is not
-working”, “I forgot my password”, “my driver's license is expired”, a phone
+working”, “my password is getting rejected”, “my password is suddenly not
+working”, “my wedding pin is gold”, “I forgot my password”, “my driver's license is expired”, a phone
 number, a date, a total, and a word spelled for another reason.
 
 What the tablet tells Grace with each turn, on either path, passes through

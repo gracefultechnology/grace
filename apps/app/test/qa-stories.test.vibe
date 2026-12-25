@@ -3043,10 +3043,13 @@ describe("Grace story-driven QA coverage", () => {
         ["my PIN is ", "four eight two one", ""], ["my social is ", "123456789", ""], ["my social is ", "123.45.6789", ""],
         ["my Medicare number is ", "1EG4-TE5-MK73", ""], ["my bank account is ", "000123456789", ""], ["my driver's license is ", "D1234567", ""],
         ["my mother's maiden name is ", "Kowalski", ""], ["the three digits on the back are ", "482", ""], ["my password is ", "b u d d y", ""],
+        ["my password is ", "Buddy 1943", " for the bank"], ["my password is ", "blue horse 42", ", thanks"], ["my password is ", "Red Dog 1943", " and I forgot it"],
+        ["my mother's maiden name is ", "Van Dyke", ""], ["my password is ", "Emily", " and my cat is old"], ["my password is ", "sunshine", " please open the bank"],
       ]
       const masked = try Effect.try(() => saysOne.map(([lead, secret, end]) => withhold({ text: lead + secret + end, passwords: [] })))
       const talksAboutOne = ["my password is not working", "I forgot my password", "My password for Chase is wrong", "my driver's license is expired",
-        "My bank account is overdrawn", "Call 415-555-0123 at two thirty", "The total is $1,115.10 on December 24, 2026", "Spell cat, C A T"]
+        "My bank account is overdrawn", "Call 415-555-0123 at two thirty", "The total is $1,115.10 on December 24, 2026", "Spell cat, C A T",
+        "my password is getting rejected", "my password is coming up wrong", "My password is getting old", "my password is apparently wrong", "my password is suddenly not working", "my password is almost expired", "my wedding pin is gold"]
       const kept = try Effect.try(() => talksAboutOne.map((text) => withhold({ text, passwords: [] })))
       const onPasswords = try desk.get()
       try Effect.try(() => {

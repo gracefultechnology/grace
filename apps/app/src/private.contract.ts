@@ -38,10 +38,13 @@ const told = [
   "my social is #123456789", "my social security number is #123.45.6789", "my social is #one two three four five six seven eight nine", "my Medicare number is #1EG4-TE5-MK73",
   "my bank account is #000123456789", "my savings account at Chase is #1234567890", "my driver's license is #D1234567", "my mother's maiden name is #Kowalski",
   "the three digits on the back are #482", "the numbers on the back of my card are #four eight two", "my password is #b u d d y", "my password is #capital B u d d y one nine",
+  "my password is #Buddy 1943", "my password is #blue horse 42", "my password is #Red Dog 1943", "my mother's maiden name is #Van Dyke",
 ];
 const talk = [
   "My password is not working", "I forgot my password", "My password for Chase is wrong", "My password is the same as before", "Where is my password for Netflix", "My bank account is overdrawn",
-  "My driver's license is expired", "Your mother's maiden name is required", "My back is bad and I am 82", "Call 415-555-0123 at two thirty", "The total is $1,115.10", "Spell cat, C A T", "Buy one, two, or three",
+  "My driver's license is expired", "Your mother's maiden name is required", "My back is bad and I am 82", "Call 415-555-0123 at two thirty", "The total is $1,115.10", "Spell cat, C A T",
+  "My password is getting rejected", "My password is coming up wrong", "My password is getting old", "My password is apparently wrong", "My password is suddenly not working", "My password is almost expired",
+  "My wedding pin is gold", "Buy one, two, or three",
 ];
 
 const plainKinds = {

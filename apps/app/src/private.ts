@@ -610,6 +610,12 @@ const ORDINARY_C = " accepted rejected refused hard difficult easy simple still 
 const ORDINARY_D = " everything nothing unknown hidden showing shown fine ok okay good great bad private secret acting causing giving all just up out off that this these those it its they there here like as ";
 const ORDINARY_E = " because or and but if then than set turned compromised stolen hacked known empty blank case protected only also more less again due used using ready temporary one is was are has had have ";
 const ORDINARY_F = " did does do can could should would will shall must might may stuck confusing important complicated impossible annoying terrible ";
+const ORDINARY_G = " getting coming becoming starting taking making keeping failing ";
+const STATE_A = " wrong incorrect invalid right correct working broken expired expiring old outdated rejected accepted refused denied declined locked blocked reset changed changing missing lost gone ";
+const STATE_B = " forgotten stuck hacked stolen compromised weak strong safe secure hard difficult easy confusing annoying complicated impossible short long longer different failing required needed useless ";
+const PASSING = " almost not too very so still always never already up out back down somehow often quite just ";
+const TALK = " please thanks thank you we he she me us i grace open sign log help tell write remember save put use go let need want think know today yesterday tomorrow which while who whose hello ";
+const PIN_KINDS = " wedding safety hat lapel tie hair bobby bowling rolling push drawing firing cotter clothes brooch ";
 
 function listsFrom(list: string, word: string, at: number): boolean {
   //@ decreases list.length - at
@@ -618,7 +624,25 @@ function listsFrom(list: string, word: string, at: number): boolean {
 }
 
 function isOrdinaryState(word: string): boolean {
-  return word.length === 0 || listsFrom(ORDINARY_A, word, 0) || listsFrom(ORDINARY_B, word, 0) || listsFrom(ORDINARY_C, word, 0) || listsFrom(ORDINARY_D, word, 0) || listsFrom(ORDINARY_E, word, 0) || listsFrom(ORDINARY_F, word, 0);
+  return word.length === 0 || listsFrom(ORDINARY_A, word, 0) || listsFrom(ORDINARY_B, word, 0) || listsFrom(ORDINARY_C, word, 0) || listsFrom(ORDINARY_D, word, 0) || listsFrom(ORDINARY_E, word, 0) || listsFrom(ORDINARY_F, word, 0) || listsFrom(ORDINARY_G, word, 0);
+}
+
+function isPassingWord(word: string): boolean {
+  return listsFrom(PASSING, word, 0) || (word.length >= 5 && (occursAt(word, "ing", word.length - 3) || occursAt(word, "ly", word.length - 2)));
+}
+
+function reachesState(text: string, s: number, words: number): boolean {
+  //@ decreases words
+  const end = wordEnd(text, s, 64);
+  const word = wordBetween(text, s, end);
+  if (word === "") return false;
+  if (listsFrom(STATE_A, word, 0) || listsFrom(STATE_B, word, 0)) return true;
+  return words > 0 && isPassingWord(word) && charAt(text, end) === 32 && isLetterAt(text, end + 1) && reachesState(text, end + 1, words - 1);
+}
+
+function isTalkFrom(text: string, s: number): boolean {
+  const word = wordBetween(text, s, wordEnd(text, s, 64));
+  return isOrdinaryState(word) || (isPassingWord(word) && reachesState(text, s, 4));
 }
 
 function isStatingWord(word: string): boolean {
@@ -644,9 +668,9 @@ function isPasswordWord(word: string): boolean {
 }
 
 function isTopicAt(text: string, start: number, word: string, topic: number): boolean {
-  if (topic === 1) return isPasswordWord(word);
   if (topic === 2) return word === "social" || word === "ssn";
   const before = wordBefore(text, start);
+  if (topic === 1) return isPasswordWord(word) && !(word === "pin" && before !== "" && listsFrom(PIN_KINDS, before, 0));
   if (topic === 3) return word === "account" && (before === "bank" || before === "checking" || before === "savings" || before === "my");
   return word === "passport" || ((word === "license" || word === "licence") && (before === "s" || before === "driver" || before === "drivers" || before === "driving"));
 }
@@ -685,20 +709,45 @@ function digitsIn(text: string, s: number, e: number): number {
   return digitsBetween(text, s, e, 64);
 }
 
+function carriesOn(text: string, s: number): boolean {
+  if (isDigitAt(text, s) || isStarredAt(text, s)) return true;
+  const word = wordBetween(text, s, wordEnd(text, s, 64));
+  return word !== "" && !isOrdinaryState(word) && !listsFrom(TALK, word, 0);
+}
+
+function carriesOnAfter(text: string, end: number): boolean {
+  return charAt(text, end) === 32 && !isClosingAt(text, end - 1) && carriesOn(text, end + 1);
+}
+
+function startsSaid(text: string, s: number): boolean {
+  const k = statedFrom(text, s);
+  if (k <= 0) return false;
+  if (isMaidenName(text, k)) return !isTalkFrom(text, s);
+  const topic = topicFrom(text, k - 1, 1, 6, true, 120);
+  if (topic < 0 || !isOwnedFrom(text, topic, 4)) return false;
+  const end = tokenEnd(text, s, 64);
+  const e = end - 1 > s && isClosingAt(text, end - 1) ? end - 1 : end;
+  return (e - s >= 4 && strongFrom(text, s, s, e, 64)) || (!isTalkFrom(text, s) && (e - s >= 4 || carriesOnAfter(text, end)));
+}
+
+function isWithinSaid(text: string, s: number, words: number): boolean {
+  //@ decreases words
+  if (startsSaid(text, s)) return true;
+  const gap = spaceStart(text, s, 8);
+  return words > 0 && 0 < gap && gap < s && !isClosingAt(text, gap - 1) && carriesOn(text, s) && isWithinSaid(text, tokenStart(text, gap, 64), words - 1);
+}
+
 function isSaidSecretAt(text: string, i: number): boolean {
   if (i < 0 || i >= text.length || isSpaceAt(text, i)) return false;
   const s = tokenStart(text, i, 64);
-  const k = statedFrom(text, s);
-  if (k <= 0) return false;
   const end = tokenEnd(text, i, 64);
   const e = end - 1 > s && isClosingAt(text, end - 1) ? end - 1 : end;
   if (i >= e) return false;
-  const plain = wordBetween(text, s, wordEnd(text, s, 64));
-  if (isMaidenName(text, k)) return !isOrdinaryState(plain);
+  if (isWithinSaid(text, s, 7)) return true;
+  const k = statedFrom(text, s);
+  if (k <= 0) return false;
   if (e - s >= 6 && digitsIn(text, s, e) >= 5 && namesTopic(text, k, 4)) return true;
-  const topic = topicFrom(text, k - 1, 1, 6, true, 120);
-  if (topic < 0 || e - s < 4) return false;
-  return strongFrom(text, s, s, e, 64) || (isOwnedFrom(text, topic, 4) && !isOrdinaryState(plain));
+  return e - s >= 4 && topicFrom(text, k - 1, 1, 6, true, 120) >= 0 && strongFrom(text, s, s, e, 64);
 }
 
 function mentionsBack(text: string, j: number, back: boolean, digits: boolean, steps: number): boolean {
