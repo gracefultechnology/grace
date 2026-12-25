@@ -1,6 +1,7 @@
 // spec/app/browser.md, "The browser knows when a password or code box has focus, and each change of focus changes the page"
 package technology.graceful.grace;
 
+import android.net.Uri;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
@@ -164,7 +165,7 @@ final class GracePrivateField implements ViewGroup.OnHierarchyChangeListener {
   expected = null;
   Website website = new Website(named, web);
   try {
-   reporter.attach(web, (view, message, origin, mainFrame, reply) -> website.heard(message, mainFrame, reply));
+   reporter.attach(web, website);
    websites.put(child, website);
   } catch (RuntimeException | LinkageError unsupported) {
    websites.remove(child);
@@ -176,7 +177,7 @@ final class GracePrivateField implements ViewGroup.OnHierarchyChangeListener {
   if (removed != null) removed.left();
  }
 
- private final class Website {
+ private final class Website implements WebViewCompat.WebMessageListener {
   private final JSObject named;
   private final String id;
   private final WebView web;
@@ -196,7 +197,7 @@ final class GracePrivateField implements ViewGroup.OnHierarchyChangeListener {
    this.web = web;
   }
 
-  private void heard(WebMessageCompat message, boolean mainFrame, JavaScriptReplyProxy reply) {
+  @Override public void onPostMessage(WebView view, WebMessageCompat message, Uri origin, boolean mainFrame, JavaScriptReplyProxy reply) {
    JSONObject said;
    String from;
    try {
