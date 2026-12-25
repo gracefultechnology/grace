@@ -1214,6 +1214,9 @@ effect function prepareAndDispatchStep(input: {
         try recordTrace(input.deps, { ...input.baseTrace, gateVerdict: "handoff-person", readbackVerified: false, reason: "Saved detail changed before filling the website form.", latencyMs: Math.max(0, (try Clock.currentTimeMillis) - input.startedAt) })
         return { kind: "Blocked", outcome: { kind: "NeedsPerson", target: input.resolvedId, reason: "That saved detail changed or was forgotten before filling the form." } }
       }
+    } else if (input.request.saved !== undefined) {
+      try recordTrace(input.deps, { ...input.baseTrace, gateVerdict: "handoff-person", readbackVerified: false, reason: "Saved detail changed before filling the website form.", latencyMs: Math.max(0, (try Clock.currentTimeMillis) - input.startedAt) })
+      return { kind: "Blocked", outcome: { kind: "NeedsPerson", target: input.resolvedId, reason: "That saved detail changed or was forgotten before filling the form." } }
     } else if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/u.test(safeValue)) {
       const currentDetails = try detailsSvc.get()
       const existing = detailAt(currentDetails, "contact-email")
@@ -1344,17 +1347,17 @@ function withChosenOption(request: StepWalkthroughRequest, element: ObservedElem
 }
 
 // spec/app/savedDetails.md, "Grace is told which kinds of detail are saved, not what they say"
-effect function withSavedDetail(deps: WalkthroughDeps, asked: StepWalkthroughRequest, origin: string): StepWalkthroughRequest!! {
+effect function withSavedDetail(deps: WalkthroughDeps, asked: StepWalkthroughRequest, browser: Workspace["browser"]): StepWalkthroughRequest!! {
   if (asked.saved === undefined || asked.operation !== "fill") return asked
   const { value: _, ...rest } = asked
-  const held = Option.isSome(deps.details) ? detailOfKind(try deps.details.value.get(), asked.saved, origin).value : ""
+  const held = Option.isSome(deps.details) ? detailOfKind(try deps.details.value.get(), asked.saved, URL.parse(tabUrl(activeTab(browser)))?.origin ?? "").value : ""
   return held === "" ? rest : { ...rest, value: held }
 }
 
 effect function executeStep(deps: WalkthroughDeps, asked: StepWalkthroughRequest): WalkthroughStepOutcome!! {
   const startedAt = try Clock.currentTimeMillis
   let w0 = try ensureCompactAndReady(deps)
-  const request = try withSavedDetail(deps, asked, w0.execution.origin)
+  const request = try withSavedDetail(deps, asked, w0.browser)
   if (privateSurfaceActive(w0) || w0.device.surface !== "Browser" || !mayReadBrowser(w0)) {
     return { kind: "Refused", reason: "Browser observation is not active." }
   }
