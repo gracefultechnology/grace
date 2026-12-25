@@ -27,7 +27,7 @@ function planFacts(plan: GracePlan) {
   ];
 }
 
-const paymentBinding = { "data-story": 'spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"', "data-quint": "mayOpenPaymentPage" };
+const paymentBinding = { "data-story": 'spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"', "data-quint": "mayOpenPaymentPage", "data-tablet-only": "true" };
 
 function useAccountOperations() {
   const runtime = useRuntime();
