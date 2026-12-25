@@ -26,7 +26,6 @@ import {
   type CompanionHouseholdParityState,
   type CompanionMediaState,
   type CompanionNotificationPrefs,
-  type CompanionPasswordVaultState,
   type CompanionUiMetaState,
   type HouseholdSession,
 } from "./companionTypes.ts";
@@ -39,7 +38,6 @@ type MachineStates = Omit<
   | "sessionSvc"
   | "mediaStore"
   | "activityLogStore"
-  | "passwordVaultStore"
   | "parityStore"
   | "uiMetaStore"
   | "billStore"
@@ -97,11 +95,6 @@ export function useMediaState(): CompanionMediaState {
 export function useActivityLogState(): CompanionActivityLogState {
   const { activityLogStore } = useCompanion().reading;
   return useSyncExternalStore(activityLogStore.subscribe, activityLogStore.get, activityLogStore.get);
-}
-
-export function usePasswordVaultState(): CompanionPasswordVaultState {
-  const { passwordVaultStore } = useCompanion().reading;
-  return useSyncExternalStore(passwordVaultStore.subscribe, passwordVaultStore.get, passwordVaultStore.get);
 }
 
 export function useHouseholdParityState(): CompanionHouseholdParityState {

@@ -354,6 +354,13 @@ pure val eval_witness_canRecordActivity = (
 
 ### Device attestation, auto-lock and remote-wipe bridge calls use only GraceDevice and GraceAttestation
 
+The app asks Android for a hardware attestation, reports its result and
+reports that the tablet is in use only through these two plugins. The calls
+that lock a stolen tablet and wipe it are defined here for the same reason,
+so that no other path can do either. The household service can record the
+primary administrator's request to wipe a tablet, but nothing carries that
+request to the tablet yet: no part of the app calls the lock or the wipe.
+
 ```quint
 import nativeBridge as NB from "../kinds/nativeBridge"
 

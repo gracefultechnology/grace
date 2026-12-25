@@ -1,7 +1,7 @@
 // spec/app/index.md, "Story: Manage my saved passwords privately"
 // spec/app/setup.md, "Story: Reach my household through my own account"
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
-// spec/app/shell.md, "Offline, Ask Grace opens a note instead of Grace"
+// spec/app/shell.md, "Offline, Ask Grace opens her chat"
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/workspace.md, "Home, native controls and Close have explicit interruption semantics"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"
 import { AppWindow, AskGraceButton, Avatar, besideRail, Button, CaptionStrip, type CaptionStripProps, cn, Dialog, DialogContent, DialogTitle, GraceCursor, HomeScreen, type HomeScreenProps, ListRow, type MailPhoto, PortalContainerProvider, Rail, RailButton, RailCallTile, RailPopover, SleepScreen, Slider, Spinner, StopSafeZonePill, TextScale, WifiSignal, WifiSlash, WorkingLabel } from "@repo/ui";
 import { Effect } from "effect";
@@ -13,7 +13,7 @@ import type { Turn } from "../gen/app__conversation.ts";
 import { type BackAction, type CallOrSheet, declineChoice, deviceBack } from "../gen/app__deviceKeys.ts";
 import { muteChoice, textScalePercent, volumeChoice } from "../gen/app__preferences.ts";
 import { greetingName as savedGreetingName } from "../gen/app__savedDetails.ts";
-import { canResume, managedReadAccountId, mayReadManaged, type Setup } from "../gen/app__setup.ts";
+import { canResume, managedReadAccountId, mayReadManaged, showsGoogleCopy, type Setup } from "../gen/app__setup.ts";
 import type { Connectivity, RailPopover as Popover, Surface } from "../gen/app__shell.ts";
 import { sleepHint } from "../gen/app__wake.ts";
 import { type Event as WebsiteEvent, type WebsiteRequests, presented } from "../gen/app__websiteRequests.ts";
@@ -166,7 +166,6 @@ const visitRides: WorkspaceEvent = { type: "visit", destination: "Rides" };
 const visitPasswords: WorkspaceEvent = { type: "visit", destination: "Passwords" };
 const visitSettings: WorkspaceEvent = { type: "visit", destination: "DeviceSettings" };
 const openGraceEvent: WorkspaceEvent = { type: "openGrace" };
-const toggleAskEvent: WorkspaceEvent = { type: "togglePopover", popover: "AskPopover" };
 const toggleWifiEvent: WorkspaceEvent = { type: "togglePopover", popover: "WifiPopover" };
 const toggleVolumeEvent: WorkspaceEvent = { type: "togglePopover", popover: "VolumePopover" };
 const closeGraceEvent: WorkspaceEvent = { type: "closeGrace" };
@@ -246,8 +245,6 @@ const selectHomeCardIdentity = (setup: Setup | undefined): HomeCardIdentity =>
   setup !== undefined && managedReadAccountId(setup.graceAccount) !== "" && setup.googleLink.tag === "GoogleLinkConnected"
     ? { accountId: managedReadAccountId(setup.graceAccount), grant: setup.googleLink.grant }
     : undefined;
-const sameHomeCardIdentity = (a: HomeCardIdentity, b: HomeCardIdentity) =>
-  a === b || (a !== undefined && b !== undefined && a.accountId === b.accountId && a.grant === b.grant);
 
 type ManagedReadable = { readonly mail: boolean; readonly calendar: boolean } | undefined;
 const selectManagedReadable = (setup: Setup | undefined): ManagedReadable =>
@@ -257,11 +254,16 @@ const selectManagedReadable = (setup: Setup | undefined): ManagedReadable =>
 const sameManagedReadable = (a: ManagedReadable, b: ManagedReadable) =>
   a === b || (a !== undefined && b !== undefined && a.mail === b.mail && a.calendar === b.calendar);
 
+// spec/app/setup.md, "The tablet keeps one copy of the coming Google appointments, only for the account, sign-in and permission that read it"
 function useHomeCards(): HomeCards | undefined {
-  const identity = useSetupSelector(selectHomeCardIdentity, sameHomeCardIdentity);
   const snapshot = useManagedHomeCardsSnapshot();
-  if (!identity || !snapshot) return undefined;
-  return snapshot.accountId === identity.accountId && snapshot.grant === identity.grant ? snapshot : undefined;
+  const mine = useSetupSelector(useCallback((setup: Setup | undefined) => {
+    const identity = selectHomeCardIdentity(setup);
+    if (!setup || !snapshot) return false;
+    if (identity) return snapshot.accountId === identity.accountId && snapshot.grant === identity.grant;
+    return showsGoogleCopy(setup.graceAccount, setup.googleLink, snapshot.accountId, snapshot.leaseVersion ?? "", snapshot.grant);
+  }, [snapshot]));
+  return mine ? snapshot : undefined;
 }
 
 const selectOwner = (setup: Setup | undefined) => surfaceOwner(setup, window.location.hash);
@@ -377,33 +379,6 @@ function WifiPopover({ anchor, wifiSsid, strength }: { anchor: number; wifiSsid:
   );
 }
 
-// spec/app/shell.md, "Offline, Ask Grace opens a note instead of Grace"
-function AskPopover({ anchor }: { anchor: number }) {
-  const slice = useWorkspaceSelector(selectWifiPopoverSlice, sameOptionalSlice);
-  const { current, send } = useWorkspaceActions();
-  if (!slice) return null;
-  const layout = popoverLayout(anchor);
-  return (
-    <RailPopover
-      className="left-3"
-      {...layout}
-      title="Grace needs the internet"
-      onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
-      note="Connect to Wi-Fi so you can talk or type with Grace."
-      actions={
-        <Button
-          variant="prominent"
-          size="pill"
-          disabled={!slice.canStep}
-          onClick={() => void send(networkStepEvent(slice.connectivity))}
-        >
-          {networkStepWords(slice.connectivity)}
-        </Button>
-      }
-    />
-  );
-}
-
 const railSignal = networkReading((plugin) => plugin.getWifiState().then((state) => (state.connected && typeof state.rssi === "number" ? signalBars(state.rssi) : undefined)));
 
 const strengthWords = ["no", "weak", "good", "strong"];
@@ -460,23 +435,18 @@ function RailSection({ onGoHome }: { onGoHome: () => void }) {
   });
   return (
     <>
-      <Rail aria-label="Rail" className={slice.surface === "DeviceSettings" ? "max-sm:hidden" : undefined} battery={battery} time={time} period={period}
+      <Rail aria-label="Rail" data-story='spec/app/shell.md, "Story: Keep control through interruptions"' data-quint="conserveBattery"
+        className={slice.surface === "DeviceSettings" ? "max-sm:hidden" : undefined} battery={battery} time={time} period={period}
         date={railDate.format(now)}
         status={<RailButton icon={wifi.icon} label="Wi-Fi" aria-label={wifi.label} data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"' data-quint="togglePopover" {...toggle("WifiPopover", slice.canWifi)} />}
         callTile={liveCallName && slice.surface !== "VideoCalling" ? (
           <RailCallTile name={liveCallName} onClick={() => void send(visitVideoCalling)} />
         ) : undefined}
         footer={<RailButton icon={<Gear {...tile} />} label="Settings" dot={needsYou} aria-description={needsYou ? "Needs you" : undefined} selected={!popoverOpen && !slice.covered && slice.surface === "DeviceSettings"} disabled={!slice.canSettings} data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"' data-quint="openNative" onClick={() => void send(visitSettings)} />}
-        ask={slice.privateSurface ? undefined : <AskGraceButton selected={slice.online ? (!slice.websiteKeyboard && slice.graceOpen) : slice.railPopover === "AskPopover"} offline={!slice.online} glow={slice.graceOpen || !slice.online ? "off" : "rest"}
+        ask={slice.privateSurface ? undefined : <AskGraceButton selected={!slice.websiteKeyboard && slice.graceOpen} offline={!slice.online} glow={slice.graceOpen || !slice.online ? "off" : "rest"}
           data-story='spec/app/assistant.md, "Story: Keep control of one task across windows and pauses"'
           data-quint="open"
-          onClick={(event) => {
-            if (!slice.online) {
-              const { top, height } = event.currentTarget.getBoundingClientRect();
-              setAnchor(top + height / 2);
-              if (enabled(current(), toggleAskEvent, "Person")) void send(toggleAskEvent);
-              return;
-            }
+          onClick={() => {
             if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent);
             if (slice.canOpenGrace) void send(openGraceEvent);
             else if (enabled(current(), showChatEvent, "Person")) void send(showChatEvent);
@@ -490,7 +460,6 @@ function RailSection({ onGoHome }: { onGoHome: () => void }) {
         }}>
           <div ref={bindPopoverEscape} hidden />
           {slice.railPopover === "VolumePopover" ? <VolumePopover anchor={anchor} /> :
-            slice.railPopover === "AskPopover" ? <AskPopover anchor={anchor} /> :
             <WifiPopover anchor={anchor} wifiSsid={wifiSsid} strength={bars ? strengthName[bars] : undefined} />}
         </OverPage>
       )}
@@ -711,7 +680,7 @@ function HomeScreenConnected({
     ...(ours && accounts
       ? homeCalendar(accounts, calendars, slice.online, nowMs, updated, actions, shared)
       : {
-          ...owner === "Hosted" ? managedHomeCalendar(cards?.events?.map((event) => hostedAppointmentDate(event).getTime()), readable?.calendar, nowMs, local.map((e) => e.at)) : {},
+          ...owner === "Hosted" ? managedHomeCalendar(cards, readable?.calendar, nowMs, local.map((e) => e.at)) : {},
           events: [...local, ...(cards?.events ?? []).slice(0, 3).map((event, index) => {
             const { date, time } = hostedAppointmentDisplay(event);
             return {
@@ -722,7 +691,7 @@ function HomeScreenConnected({
               weekday: appointmentWeekday(date),
               time,
               next: index === 0,
-              onClick: !cards || !slice.canCalendar ? undefined : () => void runtime.runPromise(Effect.flatMap(ManagedReads, (managed) =>
+              onClick: !cards || !slice.canCalendar || !readable?.calendar ? undefined : () => void runtime.runPromise(Effect.flatMap(ManagedReads, (managed) =>
                 managed.send({ kind: "homeOccurrence", row: { accountId: cards.accountId, grant: cards.grant, id: event.externalId, version: event.etag ?? null } }))),
             };
           })].sort((a, b) => a.at - b.at).slice(0, 3).map(({ at: _at, ...event }) => event),
@@ -1048,7 +1017,7 @@ function CompanionJoinOverlay() {
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next && pending !== null) void run((care) => care.answerCompanionJoin(pending.memberId, false)); }}>
       {open && <OverPage aria-hidden className="fixed inset-0 z-[49] pointer-events-none" />}
-      <DialogContent className="gap-4">
+      <DialogContent className="gap-4" data-tablet-only="true">
         <div className="flex flex-col items-center gap-3 text-center">
           <Avatar name={label} size={88} />
           <DialogTitle>{label} wants to join</DialogTitle>

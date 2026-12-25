@@ -29,6 +29,7 @@ import {
 import { dispatchHouseholdPushBatch } from "./enclave/push.egress.vibe"
 import { sha256HexUtf8 } from "./enclaveCrypto.ts"
 import { generateRequestId, readBoundedBytes } from "./enclaveRequest.ts"
+import { recheckReminders } from "./reminderClock.vibe"
 import {
   InvalidRequestBody,
   PayloadTooLarge,
@@ -733,6 +734,7 @@ effect function persistCompanionSyncPayload(
   db: EnclaveDbClient,
   account: string,
 ) {
+  const now = try Clock.currentTimeMillis
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     if (!canWriteCompanionArea(caller.actorRole, area, body.action)) {
       return try forbiddenActorDeny(
@@ -803,6 +805,14 @@ effect function persistCompanionSyncPayload(
         storedData = { ...storedData, seen }
       }
     }
+    // spec/companion/todayDigest.md, "Tightening the care plan or pausing sharing clears what is out of scope"
+    if (area === "digest") {
+      try dbQuery(tx, "SELECT household_id FROM grace_households WHERE household_id = $1 FOR UPDATE", [caller.householdId])
+      const { sharingEnabled: kept } = (try loadCompanionSync(tx, caller.householdId, area)).data
+      const { sharingEnabled: claimed, ...report } = storedData
+      const chosen = caller.actorRole === "SeniorOwner" && typeof claimed === "boolean" ? claimed : kept
+      storedData = chosen === undefined ? report : { ...report, sharingEnabled: chosen }
+    }
     if (area === "stations") storedData = try stationsDataToSave(tx, caller.householdId, caller.actorRole, body.data)
     const saved = try persistCompanionSync(tx, caller.householdId, area, storedData, body.expectedRevision)
     if (saved.conflict) {
@@ -814,6 +824,7 @@ effect function persistCompanionSyncPayload(
       })
     }
     if (removedDeviceId !== undefined) try removePhonePushTokens(tx, caller, removedDeviceId)
+    if (area === "notifications") try recheckReminders(tx, caller.householdId, now)
     const audit = try appendPersistedAudit(tx, caller.householdId, {
       category: "Auth",
       resultKind: "AllowAudit",
@@ -872,6 +883,7 @@ export effect function handleCompanionInviteLookup(url: URL, db: EnclaveDbClient
 
 export effect function handleCompanionPushTokenPost(request: Request, db: EnclaveDbClient, account: string) {
   const body = try decodeBodyWith(request, decodeCompanionPushTokenBody)
+  const now = try Clock.currentTimeMillis
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     if (caller.actorRole === "ConciergeAgent") {
       return try forbiddenActorDeny(
@@ -884,6 +896,7 @@ export effect function handleCompanionPushTokenPost(request: Request, db: Enclav
       )
     }
     try upsertPushToken(tx, caller.householdId, caller.memberId, body.deviceId, body.platform, body.token)
+    try recheckReminders(tx, caller.householdId, now)
     const audit = try appendPersistedAudit(tx, caller.householdId, {
       category: "Auth",
       resultKind: "AllowAudit",

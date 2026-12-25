@@ -67,11 +67,12 @@
       "docsUrl": "https://docs.cartesia.ai/api-reference/endpoints",
       "files": [
         "emulators/cartesia.ts",
-        "emulators/index.ts"
+        "emulators/index.ts",
+        "emulators/speech-turns.ts"
       ],
       "status": "unverified",
-      "contractHash": "863cc592cabdef386eb05d0a300d25999b30aea210e57263699285bc3d04207f",
-      "notes": "Deterministic Cartesia HTTP + RFC 6455 WebSocket TTS/STT emulator using RIFF/WAVE and raw PCM16 fixtures with /__control/transcript."
+      "contractHash": "308696545a59a4581187c4d12502051a22fab5c37306e9e691636bcc4fd029dc",
+      "notes": "Deterministic Cartesia HTTP + RFC 6455 WebSocket TTS/STT emulator using RIFF/WAVE and raw PCM16 fixtures with /__control/transcript, and the turn detection socket with /__control/turns."
     },
     {
       "service": "cdnstream1",
@@ -164,7 +165,7 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "contractHash": "ab8838d3dc7dc6b10ab7e044635b6b4d34c5431a0fa48615dfa9fbd0c179549f",
+      "contractHash": "797c1cb38e2d00a77036c75c70a11efcbf2aa711786d5fcb1128faa34a2238cb",
       "notes": "Default Google Places base URL constant covered by google-places emulator."
     },
     {
@@ -229,7 +230,7 @@
         "emulators/websites.ts"
       ],
       "status": "unverified",
-      "contractHash": "a4dc12cc8b8bf7d1c58ffa06accc2567ad2ce95b3121101d717728a193cd2e61",
+      "contractHash": "d137f6554c9c33356cd663c491a8f15e0960c59e1c93613e71209894db693dcc",
       "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
     },
     {
@@ -289,7 +290,7 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "contractHash": "ab8838d3dc7dc6b10ab7e044635b6b4d34c5431a0fa48615dfa9fbd0c179549f",
+      "contractHash": "797c1cb38e2d00a77036c75c70a11efcbf2aa711786d5fcb1128faa34a2238cb",
       "notes": "Stateful Google Places Text Search v1 emulator (/v1/places:searchText with X-Goog-Api-Key and X-Goog-FieldMask)."
     },
     {
@@ -299,6 +300,7 @@
       "baseUrlEnv": "GRACE_ENCLAVE_ORIGIN",
       "docsUrl": "https://github.com/gracefultechnology/grace/blob/develop-next/spec/platform/phiEnclave.md",
       "files": [
+        "emulators/grace-enclave-media.ts",
         "emulators/grace-enclave-routes.ts",
         "emulators/grace-enclave-schemas.ts",
         "emulators/grace-enclave.ts",
@@ -306,7 +308,7 @@
         "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "b943d8d52a960c9a26c6ac2adfb489efd99e4accd61456dedfe5185909620593",
+      "contractHash": "322b31f3fafea0f30f684a6c2ec229d6a4ee0a6413dfc26e1247310b5224f434",
       "notes": "Stateful Grace Cloud Zone-1 HIPAA Enclave emulator covering all /api/product/enclave/* routes, Grace Cloud auth, Cloudflare edge rejection, WORM audit chain, Pass 6 circle, calling, LiveKit webhooks, concierge verticals, companion sync, and KMS/S3 crypto-shredding."
     },
     {
@@ -326,11 +328,12 @@
         "emulators/grace-cloud.ts",
         "emulators/index.ts",
         "emulators/seed-data.ts",
-        "emulators/shared.ts"
+        "emulators/shared.ts",
+        "emulators/speech-turns.ts"
       ],
       "status": "unverified",
-      "contractHash": "86e711555eb545816b593e99089e0f89e15850fd258ee81006a8ac88f69c959a",
-      "notes": "Stateful HTTP + binary WebSocket Grace Cloud Worker emulator (also exposes VITE_GRACE_CLOUD_WEB_ORIGIN) with email OTP, 2FA/SMS OTP, password backup, refresh cookies, Stripe webhooks, Gmail/Calendar/non-Google CRUD, and speech/LLM presets."
+      "contractHash": "ae32eb1cae8c14fd08f3dd0674c44467cfe19122139cb2fc43c39dfeb1828bba",
+      "notes": "Stateful HTTP + binary WebSocket Grace Cloud Worker emulator (also exposes VITE_GRACE_CLOUD_WEB_ORIGIN) with email OTP, 2FA/SMS OTP, password backup, refresh cookies, Stripe webhooks, Gmail/Calendar/non-Google CRUD, and speech/LLM presets. Speech relay limits follow Eliza's speechRelay contract; /__control/speech-turns scripts turns."
     },
     {
       "service": "grocery",
@@ -382,7 +385,7 @@
         "emulators/websites.ts"
       ],
       "status": "unverified",
-      "contractHash": "50e1fd5ca30c5e16856dbe8748480f769ae6981fecd92424ca21b9658e92268d",
+      "contractHash": "8f2b5182617780c3b1514ac315f583443b20f6cc9b836db900ff17206b98d4b0",
       "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
     },
     {
@@ -405,7 +408,7 @@
         "emulators/websites.ts"
       ],
       "status": "unverified",
-      "contractHash": "36f7c2bb58b0deb4a49e9d938f8161509c3105edcc45deaec8157fcdbaff1830",
+      "contractHash": "0cc42d5dc6876b56d927d253146d459b23481315f2865579ee5be335e3c5498b",
       "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
     },
     {
@@ -447,7 +450,7 @@
         "emulators/livekit.ts"
       ],
       "status": "unverified",
-      "contractHash": "452a2c11354e1f1204ba3d49e4592d2ac852a2c504f6440201abeb28c91f4f65",
+      "contractHash": "b7af522bfbeb381f33f833e60659f1664c884432b789930212e545aee2991040",
       "notes": "LiveKit API key alias covered by the LiveKit BAA SFU emulator."
     },
     {
@@ -462,7 +465,7 @@
         "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "3e45dd75738e9c07b9b063049729006e4822e2bdc92eeffd4c810a2efe3dda45",
+      "contractHash": "5c64af5755752c1050c553e6d11dcda71a5c0289e0d81ce028643ba949ec429b",
       "notes": "Stateful LiveKit BAA SFU HTTP RoomService + RFC 6455 WebSocket signaling emulator."
     },
     {
@@ -496,6 +499,24 @@
       "status": "unverified",
       "contractHash": "7710240657d33da70aefdd6ac5eafa0b7489bd2e9329832e8f728f91fe4231b9",
       "notes": "Stateful Outlook/Graph, Yahoo, iCloud, AOL, and generic IMAP/SMTP/CalDAV provider emulator with OAuth consent pages, drafts, calendar CRUD, and 2FA/app-password fixtures."
+    },
+    {
+      "service": "microsoft",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "MAIL_PROVIDERS_BASE_URL",
+      "docsUrl": "https://learn.microsoft.com/en-us/graph/api/overview",
+      "files": [
+        "apps/app/test/microsoftMailbox.ts",
+        "emulators/calendar.ts",
+        "emulators/index.ts",
+        "emulators/mail-providers.ts",
+        "emulators/seed-data.ts",
+        "emulators/shared.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "894a9141168978bee8f3e8873dd093a5ce26eb352ea62dfa57b497a734360709",
+      "notes": "Microsoft Graph alias: the mail providers emulator lists messages and events at /v1.0/me. The tablet's own Outlook connection makes its requests in native code, and its tests put the stateful mailbox and calendar of microsoftMailbox.ts in place of that bridge."
     },
     {
       "service": "nih",
@@ -673,7 +694,7 @@
         "emulators/websites.ts"
       ],
       "status": "unverified",
-      "contractHash": "143107fa525aedebc0d8f275168a62447033812754ddee150ad3a89f1100b17c",
+      "contractHash": "978681e6cdb58bd1c469ce43fb650e83cc701ff19b6826b92bb5f60bfb4c1ac6",
       "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
     },
     {
@@ -723,7 +744,7 @@
         "emulators/websites.ts"
       ],
       "status": "unverified",
-      "contractHash": "7d698707f5966042c1b8b8e1744c1e3c5949c2f51cdbe533ddf897e1be6953d4",
+      "contractHash": "d64057f20835dcfea497c1129384e0c52b58e55c68bc2c89083897a0c08d2111",
       "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
     },
     {
@@ -789,7 +810,7 @@
         "emulators/websites.ts"
       ],
       "status": "unverified",
-      "contractHash": "d184cf24defc2d4dd21b1b08f0cf26b7982e889853f57f4f3532e4f9ff969010",
+      "contractHash": "e2308dda3a4bd7d167e01aaf494458244b0043e59b37f6f967b79efef05454b8",
       "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
     },
     {
@@ -810,7 +831,7 @@
         "emulators/websites.ts"
       ],
       "status": "unverified",
-      "contractHash": "216ff26b44e2688f9ff0df4758887d5294b72d5d82fd4fff6dbfca4fcc7c9882",
+      "contractHash": "9df5b881c38fcbd6f56ae8b87da0ae6ec29bebd0d06794d15eab10825efa7814",
       "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
     },
     {
@@ -846,7 +867,7 @@
         "emulators/websites.ts"
       ],
       "status": "unverified",
-      "contractHash": "b9e1062d279b0c707fad89a8029daa6b007f1912c2645721c0f182b8f51a9fe6",
+      "contractHash": "e6f317cefe4a50a950a919f69b9ab988ee5954c7707430b265258c355cda1652",
       "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
     }
   ],
@@ -855,5 +876,8 @@
     "katalon-demo-cura.herokuapp.com",
     "mock.health",
     "youtu.be"
+  ],
+  "ignoreDirs": [
+    "apps/app/src/knownSites"
   ]
 }

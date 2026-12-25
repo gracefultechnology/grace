@@ -4,6 +4,7 @@ import {
   asRecord,
   asString,
   createEmulatorServer,
+  sendBytes,
   sendJson,
   type EmulatorOptions,
   type ParsedRequest,
@@ -38,6 +39,7 @@ import {
   type ReplyFn,
   type RouteContext,
 } from "./grace-enclave-routes.ts";
+import { MEDIA_CONTENT_PATH, MOST_MEDIA_BYTES } from "./grace-enclave-media.ts";
 import {
   decodeConciergeVoiceBody,
   sha256Hex,
@@ -55,6 +57,7 @@ export type {
 
 export interface GraceEnclaveEmulatorOptions extends EmulatorOptions, RouteOptions {}
 
+const MOST_BODY_BYTES = 128 * 1024;
 export const EMULATOR_SYSTEM_SECRET = "emu-system-actor-secret";
 
 const SECURITY_HEADERS: Readonly<Record<string, string>> = {
@@ -140,6 +143,7 @@ function createHousehold(householdId: string): EnclaveHouseholdState {
       executorShareCommitmentHex: null,
     },
     documents: {},
+    householdFiles: [],
     conciergeTasks: {},
     conciergeVoice: initialConciergeVoice(),
     conciergeVoiceHistory: [],
@@ -518,7 +522,7 @@ export async function createGraceEnclaveEmulator(
   const systemActorSecret = options.systemActorSecret ?? EMULATOR_SYSTEM_SECRET;
 
   return createEmulatorServer<GraceEnclaveEmulatorState>({
-    options,
+    options: { ...options, maxBodyBytes: options.maxBodyBytes ?? MOST_MEDIA_BYTES },
     preflightHeaders: () =>
       "Authorization, Content-Type, Idempotency-Key, X-Request-Id, X-Grace-Request-Id, X-Grace-Carrier-Secret, X-Grace-Household-Id, X-Vibestack-Namespace",
     createInitial: () => ({
@@ -571,6 +575,9 @@ export async function createGraceEnclaveEmulator(
       const reply: ReplyFn = (status, body) => {
         sendJson(res, status, body, headers);
       };
+      const replyFile: RouteContext["replyFile"] = (bytes, contentType) => {
+        sendBytes(res, 200, bytes, contentType, { ...headers, "content-disposition": "attachment" });
+      };
 
       if (req.method === "GET" && req.pathname === "/health") {
         reply(200, { status: "ok", zone: "zone-1-hipaa-phi-enclave", zoneMode: "two-zone-hipaa" });
@@ -594,6 +601,10 @@ export async function createGraceEnclaveEmulator(
         reply(404, { error: "not_found" });
         return;
       }
+      if (req.pathname !== MEDIA_CONTENT_PATH && req.rawBytes.byteLength > MOST_BODY_BYTES) {
+        reply(413, { error: "payload_too_large", maxBytes: MOST_BODY_BYTES });
+        return;
+      }
       if (handlePublicInviteLookup(req, state, reply)) return;
       if (handleCarrierWebhook(req, state, carrierSecret, reply)) return;
       if (handleLiveKitWebhook(req, state, options, reply)) return;
@@ -613,7 +624,7 @@ export async function createGraceEnclaveEmulator(
         return;
       }
       const hh = getOrCreateHousehold(state, session.accountId);
-      const routeCtx: RouteContext = { req, state, hh, session, options, reply, namespace: nsHeader };
+      const routeCtx: RouteContext = { req, state, hh, session, options, reply, replyFile, namespace: nsHeader };
 
       if (handleHealthRoute(routeCtx)) return;
       if (handleAuditChainRoute(routeCtx)) return;

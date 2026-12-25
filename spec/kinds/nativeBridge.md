@@ -56,7 +56,7 @@ pure val gracePlugins: Set[str] = Set(
 )
 ```
 
-### Every native call targets one of Grace's 17 registered Capacitor plugins
+### Every native call targets one of Grace's 21 registered Capacitor plugins
 
 `gracePlugins` holds all 21 active Capacitor plugins across the tablet (`GraceAccount`, `GraceReminders`, `EmbeddedAgent`, `GraceFiles`, `GraceRecords`, `GraceDevice`, `GracePrivateView`, `GraceWake`, `GraceUpdater`, `GraceScreenCapture`, `GraceAttestation`, `ElizaSurfaceManager`, `ElizaPasswords`, `ElizaWiFi`) and the Companion (`GraceCall`, `GraceVoip`, `GraceRtc`, `GraceVault`, `GraceAlerts`, `GraceScanner`, `Camera`).
 

@@ -4,22 +4,163 @@ ALTER TABLE grace_households
 ALTER TABLE grace_care_circle_members
   ADD COLUMN IF NOT EXISTS invite_expires_at TIMESTAMPTZ;
 
-ALTER TABLE grace_care_circle_members
-  DROP CONSTRAINT IF EXISTS chk_grace_care_circle_executor_role;
+DELETE FROM grace_care_circle_members WHERE actor_role = 'EmergencyResponder';
 
 DO $$
+DECLARE
+  constraint_rec RECORD;
 BEGIN
+  FOR constraint_rec IN
+    SELECT conname
+    FROM pg_constraint
+    WHERE conrelid = 'grace_care_circle_members'::regclass
+      AND contype = 'c'
+      AND pg_get_constraintdef(oid) LIKE '%EmergencyResponder%'
+  LOOP
+    EXECUTE format('ALTER TABLE grace_care_circle_members DROP CONSTRAINT IF EXISTS %I', constraint_rec.conname);
+  END LOOP;
+
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint
     WHERE conrelid = 'grace_care_circle_members'::regclass
-      AND conname = 'chk_grace_care_circle_vault_executor_role'
+      AND conname = 'chk_grace_care_circle_actor_role'
   ) THEN
     ALTER TABLE grace_care_circle_members
-      ADD CONSTRAINT chk_grace_care_circle_vault_executor_role
+      ADD CONSTRAINT chk_grace_care_circle_actor_role
+      CHECK (actor_role IN (
+        'SeniorOwner',
+        'PrimaryCaregiver',
+        'CaregiverEditor',
+        'FamilyMember',
+        'CareHelper',
+        'ConciergeAgent'
+      ));
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'grace_care_circle_members'::regclass
+      AND conname = 'chk_grace_care_circle_executor_role'
+  ) THEN
+    ALTER TABLE grace_care_circle_members
+      ADD CONSTRAINT chk_grace_care_circle_executor_role
       CHECK (NOT is_vault_executor OR actor_role <> 'ConciergeAgent');
   END IF;
 END
 $$;
+
+DROP POLICY IF EXISTS grace_households_rls_select ON grace_households;
+CREATE POLICY grace_households_rls_select ON grace_households
+  FOR SELECT
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN (
+      'AuthResolver',
+      'EnclaveSystem',
+      'PrivacyOfficer',
+      'SeniorOwner',
+      'PrimaryCaregiver',
+      'CaregiverEditor',
+      'FamilyMember',
+      'CareHelper',
+      'ConciergeAgent'
+    )
+  );
+
+DROP POLICY IF EXISTS grace_care_circle_members_rls_select ON grace_care_circle_members;
+CREATE POLICY grace_care_circle_members_rls_select ON grace_care_circle_members
+  FOR SELECT
+  TO grace_app
+  USING (
+    (
+      household_id = grace_current_household_id()
+      AND app_current_actor_role() IN (
+        'AuthResolver',
+        'EnclaveSystem',
+        'PrivacyOfficer',
+        'SeniorOwner',
+        'PrimaryCaregiver',
+        'CaregiverEditor',
+        'FamilyMember',
+        'CareHelper',
+        'ConciergeAgent'
+      )
+    )
+    OR (
+      app_current_actor_role() = 'AuthResolver'
+      AND account_key IS NOT NULL
+      AND account_key = grace_current_account_key()
+      AND member_status IN ('ActiveMember', 'RevokedMember')
+    )
+    OR (
+      app_current_actor_role() = 'AuthResolver'
+      AND member_status = 'InvitedMember'
+      AND account_key IS NULL
+      AND invite_token_hash IS NOT NULL
+      AND invite_token_hash = grace_current_invite_token_hash()
+    )
+  );
+
+DROP POLICY IF EXISTS grace_care_circle_members_rls_update ON grace_care_circle_members;
+CREATE POLICY grace_care_circle_members_rls_update ON grace_care_circle_members
+  FOR UPDATE
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND (
+      app_current_actor_role() IN ('EnclaveSystem', 'SeniorOwner')
+      OR (app_current_actor_role() = 'PrimaryCaregiver' AND actor_role <> 'SeniorOwner')
+      OR (
+        app_current_actor_role() IN ('CaregiverEditor', 'FamilyMember', 'CareHelper', 'ConciergeAgent')
+        AND actor_role = app_current_actor_role()
+        AND account_key = grace_current_account_key()
+        AND member_status = 'ActiveMember'
+      )
+      OR (
+        app_current_actor_role() IN ('PrimaryCaregiver', 'CaregiverEditor', 'FamilyMember', 'CareHelper', 'ConciergeAgent')
+        AND actor_role = app_current_actor_role()
+        AND member_status = 'InvitedMember'
+        AND account_key IS NULL
+        AND invite_token_hash IS NOT NULL
+        AND invite_token_hash = grace_current_invite_token_hash()
+      )
+    )
+  )
+  WITH CHECK (
+    household_id = grace_current_household_id()
+    AND (
+      app_current_actor_role() = 'EnclaveSystem'
+      OR (app_current_actor_role() = 'SeniorOwner' AND (actor_role <> 'SeniorOwner' OR member_status = 'ActiveMember'))
+      OR (app_current_actor_role() = 'PrimaryCaregiver' AND actor_role <> 'SeniorOwner')
+      OR (
+        app_current_actor_role() IN ('PrimaryCaregiver', 'CaregiverEditor', 'FamilyMember', 'CareHelper', 'ConciergeAgent')
+        AND actor_role = app_current_actor_role()
+        AND account_key = grace_current_account_key()
+        AND member_status = 'ActiveMember'
+        AND invite_token_hash IS NULL
+      )
+    )
+  );
+
+DROP POLICY IF EXISTS grace_household_keys_rls_select ON grace_household_keys;
+CREATE POLICY grace_household_keys_rls_select ON grace_household_keys
+  FOR SELECT
+  TO grace_app
+  USING (
+    household_id = grace_current_household_id()
+    AND app_current_actor_role() IN (
+      'AuthResolver',
+      'EnclaveSystem',
+      'PrivacyOfficer',
+      'SeniorOwner',
+      'PrimaryCaregiver',
+      'CaregiverEditor',
+      'FamilyMember',
+      'CareHelper',
+      'ConciergeAgent'
+    )
+  );
 
 DROP POLICY IF EXISTS grace_benefits_state_rls_select ON grace_benefits_state;
 CREATE POLICY grace_benefits_state_rls_select ON grace_benefits_state

@@ -264,7 +264,7 @@ CREATE POLICY grace_vault_recovery_rls_select ON grace_vault_recovery
   USING (
     household_id = grace_current_household_id()
     AND (
-      app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'EnclaveSystem')
+      app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'CaregiverEditor', 'EnclaveSystem')
       OR (
         grace_current_is_vault_executor()
         AND app_current_actor_role() <> 'ConciergeAgent'

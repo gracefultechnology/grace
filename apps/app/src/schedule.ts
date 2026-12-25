@@ -1,5 +1,6 @@
 //@ backend dafny
-// spec/app/calendarView.md, "Navigation clears detail and only accepts a validated calendar interval"; spec/app/calendarView.md, "Saving a repeating event updates its whole series through the same form"; spec/app/calendar.md, "A reminder has a time, a plan and its days, and no end"
+// spec/app/calendarView.md, "Navigation clears detail and only accepts a validated calendar interval"; spec/app/calendarView.md, "Saving a repeating event updates its whole series through the same form"; spec/app/calendar.md, "A reminder has a time, a plan and its days, and no end"; spec/app/wholeNumbers.md, "Months and weeks before the start count back whole years and weeks"; spec/app/wholeNumbers.md, "The days left after whole weeks name the day of the week"; spec/app/wholeNumbers.md, "Every fourth year is a leap year, except a century that 400 does not divide"
+import { daysPastWeeks, leapYear, wholeWeeks, wholeYears } from "../gen/app__wholeNumbers.ts";
 
 export type Mode = "WeekView" | "MonthView";
 export type Move = "Today" | "Earlier" | "Later" | "SelectDay" | "SwitchMode";
@@ -18,7 +19,7 @@ export type RepetitionWindow =
 
 //@ pure
 export function leap(year: number): boolean {
-  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  return leapYear(year);
 }
 
 //@ pure
@@ -66,7 +67,7 @@ export function dayNumber(year: number, month: number, day: number): number {
 //@ pure
 export function monday(n: number): number {
   //@ ensures n >= 0 ==> n - 6 <= \result && \result <= n
-  return n - (n + 3) % 7;
+  return n - daysPastWeeks(n + 3);
 }
 
 //@ pure
@@ -134,8 +135,8 @@ export function shifted(repeat: Repeat, day: number, k: number): number {
 //@ pure
 export function monthly(from: Civil, index: number): number {
   //@ ensures \result >= -1
-  const year = from.year + Math.floor(index / 12);
-  const month = index - 12 * Math.floor(index / 12);
+  const year = from.year + wholeYears(index);
+  const month = index - 12 * wholeYears(index);
   return year >= 1970 && from.day >= 1 && 0 <= month && month < 12 && from.day <= monthLength(year, month) ? dayNumber(year, month, from.day) : -1;
 }
 
@@ -173,12 +174,12 @@ function boundPlace(anchor: SeriesAnchor, day: number): number {
     const to = civilOf(day);
     return anchor.place + 12 * (to.year - from.year) + to.month - from.month;
   }
-  return anchor.repeat === "Daily" || anchor.repeat === "OnDays" ? anchor.place + day - anchor.day : anchor.place + Math.floor((day - anchor.day + 6) / 7);
+  return anchor.repeat === "Daily" || anchor.repeat === "OnDays" ? anchor.place + day - anchor.day : anchor.place + wholeWeeks(day - anchor.day + 6);
 }
 
 //@ pure
 function weekday(day: number): number {
-  return (day + 4) % 7;
+  return daysPastWeeks(day + 4);
 }
 
 //@ pure

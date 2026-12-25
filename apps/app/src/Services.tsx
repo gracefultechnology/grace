@@ -359,6 +359,7 @@ function ServiceDialogs({
               size="pill"
               data-story='spec/concierge/homeServices.md, "Story: Find and hire help"'
               data-quint="releaseAddressAndDispatch"
+              data-tablet-only="true"
               onClick={() => {
                 if (hireTarget) onConfirmHire(hireTarget.job.id, hireTarget.ask.proId, hireTarget.overCap);
               }}

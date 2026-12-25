@@ -43,6 +43,7 @@ module node {
     readonly checkbookPlaid: RunningVendorEmulator
     readonly grocery: RunningVendorEmulator
     readonly uberHealth: RunningVendorEmulator
+    readonly lyftHealthcare: RunningVendorEmulator
     stopAll(): Promise<void>
   }
 
@@ -76,7 +77,12 @@ module node {
     )) as {
       readonly createUberHealthEmulator: (opts: Readonly<Record<string, unknown>>) => Promise<RunningVendorEmulator>
     }
-    const [checkbookPlaid, grocery, uberHealth] = await Promise.all([
+    const lyftMod = (await import(
+      pathToFileURL(path.join(repoRoot, "emulators/lyft-healthcare.ts")).href
+    )) as {
+      readonly createLyftHealthcareEmulator: () => Promise<RunningVendorEmulator>
+    }
+    const [checkbookPlaid, grocery, uberHealth, lyftHealthcare] = await Promise.all([
       checkbookMod.createCheckbookPlaidEmulator({
         checkbookPublishableKey: config.checkbookPublishableKey,
         checkbookSecretKey: config.checkbookSecretKey,
@@ -91,13 +97,15 @@ module node {
         clientId: config.uberClientId,
         clientSecret: config.uberClientSecret,
       }),
+      lyftMod.createLyftHealthcareEmulator(),
     ])
     return {
       checkbookPlaid,
       grocery,
       uberHealth,
+      lyftHealthcare,
       stopAll: async () => {
-        await Promise.all([checkbookPlaid.stop(), grocery.stop(), uberHealth.stop()])
+        await Promise.all([checkbookPlaid.stop(), grocery.stop(), uberHealth.stop(), lyftHealthcare.stop()])
       },
     }
   }
@@ -203,9 +211,19 @@ module node {
       body,
     }
   }
+
+  /** @throws {never} */
+  export function fetchNotingBearer(bearers: Array<string | null>): typeof fetch {
+    return (input, init) => {
+      const sent = new Request(input, init)
+      bearers.push(sent.headers.get("authorization"))
+      return globalThis.fetch(sent)
+    }
+  }
 }
 
 import {
+  fetchNotingBearer,
   httpJson,
   startLoopbackEnclaveReceiver,
   startVendorEmulators,
@@ -218,6 +236,11 @@ const INTERNAL_KEYS = {
   plaid: "internal-plaid-bearer-key-test",
   grocery: "internal-grocery-bearer-key-test",
   uberHealth: "internal-uber-bearer-key-test",
+} as const
+
+const RIDE_STOPS = {
+  pickup: { latitude: 39.9612, longitude: -82.9988, address: "742 Evergreen Terrace" },
+  dropoff: { latitude: 39.985, longitude: -83.005, address: "500 Medical Plaza" },
 } as const
 
 const VENDOR_SECRETS = {
@@ -573,17 +596,12 @@ describe("Grace private provider adapter service (real HTTP against vendor emula
         httpJson(`${adapter.url}/v1/quotes`, {
           method: "POST",
           headers,
-          body: JSON.stringify({
-            pickup: { latitude: 39.9612, longitude: -82.9988, address: "742 Evergreen Terrace" },
-            dropoff: { latitude: 39.985, longitude: -83.005, address: "500 Medical Plaza" },
-            mobility: "Standard",
-          }),
+          body: JSON.stringify({ ...RIDE_STOPS, mobility: "Standard" }),
         }),
       )
       const tripPayload = {
         quoteRef: String(quote.body.quoteRef),
-        pickup: { latitude: 39.9612, longitude: -82.9988, address: "742 Evergreen Terrace" },
-        dropoff: { latitude: 39.985, longitude: -83.005, address: "500 Medical Plaza" },
+        ...RIDE_STOPS,
         pickupTimeMin: 15,
         mobilityClass: "Standard",
         driverNote: "Front porch entrance",
@@ -626,6 +644,54 @@ describe("Grace private provider adapter service (real HTTP against vendor emula
         assert.strictEqual((byKey.body.trips as readonly unknown[]).length, 1)
         assert.strictEqual(cancelled.status, 200)
         assert.strictEqual(cancelled.body.status, "cancelled")
+      })
+    },
+  )
+
+  it.live("quotes a Lyft ride only with an address and a Lyft token, and never sends Lyft the internal key", () =>
+    effect {
+      const key = "internal-lyft-bearer-key-test"
+      const token = "lyft-client-token-test"
+      const upstreamBearers: Array<string | null> = []
+      const outcomes: Array<{ readonly configured: unknown; readonly status: number; readonly error: unknown; readonly quoted: boolean }> = []
+      emulators.lyftHealthcare.requests.clear()
+      const address = emulators.lyftHealthcare.origin
+      for (const vendor of [
+        { LYFT_HEALTHCARE_CLIENT_TOKEN: token },
+        { LYFT_HEALTHCARE_API_URL: address },
+        { LYFT_HEALTHCARE_API_URL: address, LYFT_HEALTHCARE_CLIENT_TOKEN: token },
+      ]) {
+        const lyft = try startProviderAdapterServer({
+          env: { LYFT_HEALTHCARE_API_KEY: key, ...vendor },
+          config: { host: "127.0.0.1", port: 0 },
+          deps: {
+            fetchImpl: fetchNotingBearer(upstreamBearers),
+          },
+        })
+        const health = try tryPromise(() => httpJson(`${lyft.url}/health`))
+        const quote = try tryPromise(() =>
+          httpJson(`${lyft.url}/v1/lyft/quotes`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+            body: JSON.stringify({ ...RIDE_STOPS, mobility: "Standard" }),
+          }),
+        )
+        try tryPromise(() => lyft.close())
+        outcomes.push({
+          configured: (health.body.providers as Readonly<Record<string, unknown>>).lyftConcierge,
+          status: quote.status,
+          error: quote.body.error,
+          quoted: typeof quote.body.quoteRef === "string",
+        })
+      }
+      try Effect.try(() => {
+        assert.deepStrictEqual(outcomes, [
+          { configured: false, status: 503, error: "lyft_healthcare_unconfigured", quoted: false },
+          { configured: false, status: 503, error: "lyft_healthcare_unconfigured", quoted: false },
+          { configured: true, status: 200, error: undefined, quoted: true },
+        ])
+        assert.deepStrictEqual(upstreamBearers, [`Bearer ${token}`])
+        assert.strictEqual(emulators.lyftHealthcare.requests.list({ path: "/v1/quotes", method: "POST" }).length, 1)
       })
     },
   )

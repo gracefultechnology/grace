@@ -140,7 +140,6 @@
         { id: "s1", kind: "photos", label: "Lily’s piano recital", caption: "Thought you’d love this!", time: "Yesterday" },
       ],
       calSearch: "",
-      calSyncConnected: true,
       events: [
         {
           id: "ev1",
@@ -292,11 +291,6 @@
       vaultMode: "SeniorAutofillOnly",
       kekEpoch: 4,
       executorRecovery: "Idle",
-      passwords: [
-        { id: "pw1", title: "Chase", subtitle: "margaret.h · chase.example", autofillOnly: true, needsRotation: false },
-        { id: "pw2", title: "Medicare Portal", subtitle: "mhollis41 · medicare.gov", autofillOnly: true, needsRotation: false },
-        { id: "pw3", title: "Main St Pharmacy", subtitle: "margaret.h@mail.com · mainstrx.example", autofillOnly: true, needsRotation: true },
-      ],
       documents: [
         {
           id: "d1",
@@ -328,7 +322,7 @@
         { seq: 104, category: "RemoteControl", actor: "Susan", summary: "Biometric session ready (Face ID <= 120s)", hash: "9f4b2c...e1a8", time: "9:40 AM" },
         { seq: 103, category: "Vault", actor: "DeviceHost", summary: "Quarantined scanned note containing PIN before RAG index", hash: "7d3e1a...9c04", time: "9:22 AM" },
         { seq: 102, category: "Phi", actor: "Margaret", summary: "Morning check-in logged (Feeling good · non-SaMD)", hash: "5a81f0...4b22", time: "9:15 AM" },
-        { seq: 101, category: "Auth", actor: "Susan", summary: "Calendar synced (Margaret shared calendar only)", hash: "3c19b4...8810", time: "8:55 AM" },
+        { seq: 101, category: "Auth", actor: "Susan", summary: "Shared calendar opened", hash: "3c19b4...8810", time: "8:55 AM" },
       ],
       sheet: null,
       sendDraft: { kind: "photos", pick: "garden", caption: "", sent: false },
@@ -421,7 +415,7 @@
         S.pairing.active = false;
         if (S.activeRole === "Admin") {
           S.tab = "people";
-          S.vaultSub = "passwords";
+          S.vaultSub = "documents";
         } else {
           S.tab = "people";
           S.vaultSub = "circle";
@@ -442,11 +436,10 @@
 
   function tabBadges() {
     const pendingApprovals = S.approvals.filter((a) => a.status === "pending").length;
-    const pwAlerts = S.activeRole === "Admin" ? S.passwords.filter((p) => p.needsRotation).length : 0;
     return {
       home: (S.tablet.stuckTask ? 1 : 0) + pendingApprovals + (REMOTE_CONTROL_ENABLED && S.remote.active ? 1 : 0),
       calendar: 0,
-      people: pwAlerts + S.documents.filter((d) => d.quarantined).length,
+      people: S.documents.filter((d) => d.quarantined).length,
     };
   }
 
@@ -554,15 +547,7 @@
       <div data-proto-id="tab-calendar" style="display:flex;flex-direction:column;gap:12px;">
         <div class="c-actions-row">
           <input class="p-input" id="calSearchInput" value="${esc(S.calSearch)}" placeholder="Search ${esc(herPossessive())} schedule" aria-label="Search calendar" data-proto-id="cal-search" style="flex:1;min-width:120px;">
-          <button type="button" class="p-btn sm" data-act="open-sheet" data-sheet="cal-sync" data-proto-id="btn-cal-sync" data-story='spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"' data-quint="connectExternalSync">Sync</button>
           <button type="button" class="p-btn sm primary" data-act="open-sheet" data-sheet="new-event" data-proto-id="btn-cal-add" data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"' data-quint="createSharedEvent">${ico("plus", 15)} Add</button>
-        </div>
-
-        <div class="p-card" style="padding:12px 14px;" data-proto-id="cal-sync-status">
-          <div class="p-card-hdr">
-            <span class="p-muted"><strong>Google Calendar</strong> · Margaret (shared)</span>
-            <span class="p-badge ${S.calSyncConnected ? "ok" : "warn"}">${S.calSyncConnected ? "Synced · Private personal" : "Paused"}</span>
-          </div>
         </div>
 
         ${visible.map((ev) => {
@@ -830,7 +815,7 @@
 
   function renderVaultTab() {
     const isAdmin = S.activeRole === "Admin";
-    if (!isAdmin && S.vaultSub === "passwords") S.vaultSub = "circle";
+    if (!isAdmin && S.vaultSub === "recovery") S.vaultSub = "circle";
     if (!S.vaultUnlocked) {
       return `
         <section class="p-card" data-proto-id="vault-locked-card">
@@ -842,7 +827,7 @@
     }
 
     const subtabs = [
-      ...(isAdmin ? [["passwords", "Passwords"]] : []),
+      ...(isAdmin ? [["recovery", "Recovery"]] : []),
       ["documents", "Docs"],
       ["circle", "Circle"],
       ["audit", "Audit"],
@@ -852,7 +837,7 @@
       <div data-proto-id="tab-vault" style="display:flex;flex-direction:column;gap:12px;">
         <div class="p-card" style="padding:10px 14px;" data-proto-id="vault-status-bar">
           <div class="p-card-hdr">
-            <span class="p-badge ok"><span class="p-badge-dot"></span>${isAdmin ? `Admin · KEK Epoch #${S.kekEpoch}` : `${esc(S.activeRole)} · Passwords hidden`}</span>
+            <span class="p-badge ok"><span class="p-badge-dot"></span>${isAdmin ? `Admin · KEK Epoch #${S.kekEpoch}` : `${esc(S.activeRole)}`}</span>
             <button type="button" class="p-btn sm" data-act="vault-lock" data-proto-id="btn-vault-lock">${ico("lock", 14)} Lock</button>
           </div>
         </div>
@@ -863,7 +848,7 @@
           `).join("")}
         </div>
 
-        ${S.vaultSub === "passwords" && isAdmin ? renderPasswordsSub()
+        ${S.vaultSub === "recovery" && isAdmin ? renderRecoverySub()
           : S.vaultSub === "documents" ? renderDocumentsSub()
           : S.vaultSub === "circle" ? renderCircleSub()
           : renderAuditSub()}
@@ -871,12 +856,11 @@
     `;
   }
 
-  function renderPasswordsSub() {
+  function renderRecoverySub() {
     return `
-      <section class="p-card" data-proto-id="card-vault-passwords" data-story='spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"' data-quint="openPasswords">
+      <section class="p-card" data-proto-id="card-vault-recovery">
         <div class="p-card-hdr">
-          <h2 class="p-card-title">${ico("key", 17)} E2EE Passwords</h2>
-          <button type="button" class="p-btn sm primary" data-act="open-sheet" data-sheet="new-pw" data-proto-id="btn-add-pw" data-story='spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"' data-quint="managePasswordItem">${ico("plus", 14)} Add</button>
+          <h2 class="p-card-title">${ico("key", 17)} Vault recovery</h2>
         </div>
 
         <div class="c-actions-row">
@@ -888,22 +872,6 @@
           `}
         </div>
 
-        ${S.passwords.map((pw) => `
-          <div class="c-vault-row ${pw.needsRotation ? "needs-rotation" : ""}" data-proto-id="vault-pw-${esc(pw.id)}">
-            <span class="c-row-icon">${ico("key", 17)}</span>
-            <div class="c-row-body">
-              <div class="c-row-title">${esc(pw.title)}</div>
-              <div class="c-row-sub">${esc(pw.subtitle)}</div>
-              <div class="c-badge-wrap">
-                ${pw.needsRotation ? `<span class="p-badge warn">${ico("refresh", 12)} Change password</span>` : ""}
-                ${pw.autofillOnly ? `<span class="p-badge info">${ico("shield", 12)} Autofill only</span>` : ""}
-              </div>
-            </div>
-            ${pw.needsRotation ? `
-              <button type="button" class="p-btn sm primary" data-act="rotate-pw" data-id="${esc(pw.id)}" data-proto-id="btn-rotate-${esc(pw.id)}">Rotated</button>
-            ` : ""}
-          </div>
-        `).join("")}
       </section>
     `;
   }
@@ -1125,19 +1093,6 @@
         </div>
         <button type="button" class="p-btn primary full" data-act="send-to-her-submit" data-proto-id="btn-send-to-her-go" data-story='spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"' data-quint="sendWords">${ico("send", 16)} Send to ${esc(herPossessive())} Tablet</button>
       `;
-    } else if (S.sheet.type === "cal-sync") {
-      body = `
-        <div class="p-card-hdr">
-          <h2 class="p-card-title">External Calendar Sync</h2>
-          <button type="button" class="p-icon-btn" data-act="close-sheet" aria-label="Close">${ico("x", 16)}</button>
-        </div>
-        <div class="p-muted">Only &ldquo;${esc(S.seniorName)} (shared)&rdquo; syncs. Personal caregiver events stay strictly private.</div>
-        <div class="c-row">
-          <div><strong>Google Calendar</strong><div class="p-muted">susan.hill@gmail.com</div></div>
-          <span class="p-badge ok">Synced</span>
-        </div>
-        <button type="button" class="p-btn primary full" data-act="cal-sim-import" data-proto-id="btn-cal-import" data-story='spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"' data-quint="syncExternalItem">Simulate Incoming Google Event</button>
-      `;
     } else if (S.sheet.type === "new-event" || S.sheet.type === "edit-event") {
       const ev = S.sheet.type === "edit-event" ? S.events.find((x) => x.id === S.sheet.id) : null;
       body = `
@@ -1156,7 +1111,7 @@
           </select>
         </div>
         ${ev ? "" : `<label style="display:flex;align-items:center;gap:8px;font-weight:600;"><input type="checkbox" id="neTell" checked> Tell ${esc(her())} via Grace</label>`}
-        <button type="button" class="p-btn primary full" data-act="cal-save-event" data-id="${esc(ev ? ev.id : "")}" data-proto-id="btn-save-event" data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"' data-quint="${ev ? "editAppointment" : "createSharedEvent"}">${ev ? "Save Changes" : "Add &amp; Sync"}</button>
+        <button type="button" class="p-btn primary full" data-act="cal-save-event" data-id="${esc(ev ? ev.id : "")}" data-proto-id="btn-save-event" data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"' data-quint="${ev ? "editAppointment" : "createSharedEvent"}">${ev ? "Save Changes" : "Add"}</button>
       `;
     } else if (S.sheet.type === "new-reminder" || S.sheet.type === "edit-reminder") {
       const rem = S.sheet.type === "edit-reminder" ? S.reminders.find((x) => x.id === S.sheet.id) : null;
@@ -1192,17 +1147,6 @@
           <input class="p-input" id="delReasonInput" placeholder="Rescheduled to next week">
         </div>
         <button type="button" class="p-btn destructive full" data-act="cal-delete-confirm" data-id="${esc(S.sheet.id)}" data-proto-id="btn-confirm-del">Confirm Delete</button>
-      `;
-    } else if (S.sheet.type === "new-pw" && S.activeRole === "Admin") {
-      body = `
-        <div class="p-card-hdr">
-          <h2 class="p-card-title">Add E2EE Login</h2>
-          <button type="button" class="p-icon-btn" data-act="close-sheet" aria-label="Close">${ico("x", 16)}</button>
-        </div>
-        <div class="p-field"><label for="npTitle">Service</label><input class="p-input" id="npTitle" value="Electric Company Portal"></div>
-        <div class="p-field"><label for="npUser">Username</label><input class="p-input" id="npUser" value="margaret.h@mail.com"></div>
-        <div class="p-muted">Wrapped on-device to HPKE KEK Epoch #${S.kekEpoch} (Autofill only).</div>
-        <button type="button" class="p-btn primary full" data-act="pw-save" data-proto-id="btn-save-pw">Encrypt &amp; Save</button>
       `;
     } else if (S.sheet.type === "invite") {
       body = `
@@ -1282,7 +1226,7 @@
         (c.hash === "mirror" && REMOTE_CONTROL_ENABLED && S.tab === "home" && S.homeSub === "help" && S.remote.active) ||
         (c.hash === "approvals" && S.tab === "home" && S.homeSub === "services" && S.servicesSub === "approvals") ||
         (c.hash === "reminders" && S.tab === "home" && S.homeSub === "services" && S.servicesSub === "reminders") ||
-        (c.hash === "vault" && S.activeRole === "Admin" && S.tab === "people" && S.vaultSub === "passwords") ||
+        (c.hash === "vault" && S.activeRole === "Admin" && S.tab === "people" && S.vaultSub === "documents") ||
         (c.hash === S.tab && !S.pairing.active && !["mirror", "approvals", "reminders", "vault", "dark", "pairing"].includes(c.hash));
       return `<button type="button" class="c-route-chip ${isActive ? "active" : ""}" data-act="jump-route" data-route="${c.hash}" data-proto-id="route-${c.hash}">${c.label}</button>`;
     }).join("");
@@ -1432,8 +1376,7 @@
       if (COMPANION_ROLES.includes(nextRole)) {
         S.activeRole = nextRole;
         if (S.activeRole !== "Admin") {
-          if (S.vaultSub === "passwords") S.vaultSub = "circle";
-          if (S.sheet && S.sheet.type === "new-pw") S.sheet = null;
+          if (S.vaultSub === "recovery") S.vaultSub = "circle";
         }
         showToast(`Switched companion role to ${S.activeRole}`);
         render();
@@ -1546,28 +1489,6 @@
       S.sheet = null;
       appendAudit(ME, "Phi", `Sent "${picked.label}" (${picked.kind}) to ${S.seniorName}'s tablet`);
       showToast(`Sent "${picked.label}" to ${herPossessive()} tablet`);
-      render();
-      return;
-    }
-
-    if (act === "cal-sim-import") {
-      S.events.unshift({
-        id: `ev${Date.now()}`,
-        title: "Physical therapy session",
-        day: "Fri, Dec 5",
-        time: "10:00 AM – 11:00 AM",
-        location: "Oakwood Rehab",
-        transport: "Uber Health (WAV)",
-        kind: "Appointment",
-        by: "Google Sync",
-        receipt: "Will tell Margaret",
-        vetoed: false,
-        deleted: false,
-        deleteReason: "",
-      });
-      S.sheet = null;
-      appendAudit("GoogleSync", "Phi", "Imported shared Google event (personal events isolated)");
-      showToast("Imported shared Google Calendar event");
       render();
       return;
     }
@@ -1926,7 +1847,7 @@
     }
 
     if (act === "vault-sub") {
-      if (target.dataset.sub === "passwords" && S.activeRole !== "Admin") return;
+      if (target.dataset.sub === "recovery" && S.activeRole !== "Admin") return;
       S.vaultSub = target.dataset.sub;
       render();
       return;
@@ -1937,30 +1858,6 @@
       S.vaultMode = S.vaultMode === "SeniorAutofillOnly" ? "SeniorFull" : "SeniorAutofillOnly";
       appendAudit(ME, "Vault", `Switched senior VaultMode to ${S.vaultMode}`);
       showToast(`VaultMode: ${S.vaultMode}`);
-      render();
-      return;
-    }
-
-    if (act === "rotate-pw") {
-      if (S.activeRole !== "Admin") return;
-      const pw = S.passwords.find((x) => x.id === target.dataset.id);
-      if (pw) {
-        pw.needsRotation = false;
-        appendAudit(ME, "Vault", `Confirmed password rotation for ${pw.title}`);
-        showToast(`${pw.title} marked rotated`);
-        render();
-      }
-      return;
-    }
-
-    if (act === "pw-save") {
-      if (S.activeRole !== "Admin") return;
-      const title = (document.getElementById("npTitle")?.value || "").trim() || "New Login";
-      const user = (document.getElementById("npUser")?.value || "").trim() || "margaret.h@mail.com";
-      S.passwords.unshift({ id: `pw${Date.now()}`, title, subtitle: user, autofillOnly: true, needsRotation: false });
-      S.sheet = null;
-      appendAudit(ME, "Vault", `Added E2EE login "${title}" (Epoch #${S.kekEpoch}, 0 plaintext logged)`);
-      showToast(`Encrypted "${title}" to Household Vault`);
       render();
       return;
     }
@@ -2011,7 +1908,6 @@
       if (member) {
         member.status = "Revoked";
         S.kekEpoch += 1;
-        S.passwords.forEach((p) => { p.needsRotation = true; });
         appendAudit(ME, "Vault", `Revoked ${member.name} · rotated KEK Epoch #${S.kekEpoch}`);
         showToast(`Revoked ${member.name} · KEK Epoch #${S.kekEpoch}`);
         render();

@@ -11,9 +11,11 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -118,13 +120,17 @@ public final class GracePasswordCustodyInstrumentedTest {
   assertNotEquals(scope, currentScope);
 
   var minted = new ArrayList<String>();
-  var requests = new ArrayList<String>();
+  var requests = java.util.Collections.synchronizedList(new ArrayList<String>());
   var inFront = new AtomicBoolean(true);
   var leaveDuringMint = new AtomicBoolean(false);
+  var revocation = new AtomicReference<>(new CountDownLatch(0));
   var speech = new GraceCloudSpeech(context, (owner, path, body) -> {
    assertEquals(replacement, owner);
    requests.add(path);
-   if (path.endsWith("/revoke")) return new JSONObject().put("revoked", true);
+   if (path.endsWith("/revoke")) {
+    assertTrue(revocation.get().await(10, TimeUnit.SECONDS));
+    return new JSONObject().put("revoked", true);
+   }
    assertEquals("/session", path);
    assertEquals(true, body.get("consent"));
    if (leaveDuringMint.getAndSet(false)) inFront.set(false);
@@ -144,6 +150,7 @@ public final class GracePasswordCustodyInstrumentedTest {
   inFront.set(true);
   leaveDuringMint.set(true);
   assertThrows(ExecutionException.class, () -> call(speech::prepare, agreed));
+  assertThrows(ExecutionException.class, () -> call(speech::stop, new JSObject()));
   assertEquals(java.util.List.of("/session", "/session/" + minted.get(0) + "/revoke"), requests);
   requests.clear();
   minted.clear();
@@ -154,15 +161,30 @@ public final class GracePasswordCustodyInstrumentedTest {
   assertEquals(minted.get(0), call(speech::start, new JSObject()).getString("sessionId"));
   assertEquals(java.util.List.of("/session"), requests);
   assertNotEquals(minted.get(0), call(speech::start, new JSObject()).getString("sessionId"));
+
+  // spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
+  var ended = minted.get(1);
+  revocation.set(new CountDownLatch(1));
+  var stopping = begin(speech::stop, new JSObject().put("sessionId", ended));
+  assertEquals(currentScope, call(pending -> speech.disclosure(pending, () -> replacement), new JSObject()).getString("voiceDisclosureScope"));
+  assertNotEquals(ended, call(speech::start, new JSObject()).getString("sessionId"));
+  assertFalse(stopping.isDone());
+  revocation.get().countDown();
+  stopping.get(10, TimeUnit.SECONDS);
  }
 
  private static JSObject call(Consumer<PluginCall> method, JSObject input) throws Exception {
+  return begin(method, input).get(10, TimeUnit.SECONDS);
+ }
+
+ private static CompletableFuture<JSObject> begin(Consumer<PluginCall> method, JSObject input) {
   var result = new CompletableFuture<JSObject>();
   method.accept(new PluginCall(null, "GraceAccount", "fixture", "speech", input) {
+   @Override public void resolve() { result.complete(null); }
    @Override public void resolve(JSObject value) { result.complete(value); }
    @Override public void reject(String message) { result.completeExceptionally(new IllegalStateException(message)); }
   });
-  return result.get(10, TimeUnit.SECONDS);
+  return result;
  }
 
  private static void completeVerifiedSignIn(Context context) throws Exception {
@@ -170,7 +192,7 @@ public final class GracePasswordCustodyInstrumentedTest {
    GracePasswordsOwner.enteringAccountChange(context);
    GracePasswordsOwner.confirmVerifiedAccount(context, GraceAccount.session(context));
   } finally {
-   GracePasswordsOwner.leavingAccountChange();
+   GracePasswordsOwner.leavingAccountChange(context);
   }
  }
 

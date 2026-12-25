@@ -5,14 +5,12 @@ import type { Consequence, PageFact, PageTarget } from "../gen/app__execution.ef
 import { LinkObservation } from "./nativePage.schema.ts"
 import { sameSiteOrigin } from "./origin.ts"
 import { withhold } from "./private.ts"
+import { WalkthroughStepOperation, WalkthroughTaskKind } from "./reply.schema.ts"
 
-export { sameSiteOrigin }
+export { sameSiteOrigin, WalkthroughStepOperation, WalkthroughTaskKind }
 
 export const MAX_REDACTED_CONTROLS = 80
 export const MAX_REDACTED_REGIONS = 10
-
-export const WalkthroughTaskKind = Schema.Literals(["PayBill", "BookAppointment", "WebWalkthrough"])
-export type WalkthroughTaskKind = typeof WalkthroughTaskKind.Type
 
 export const DarkPatternKind = Schema.Literals([
   "pre-checked-opt-in",
@@ -24,16 +22,6 @@ export const DarkPatternKind = Schema.Literals([
   "convenience-fee",
 ])
 export type DarkPatternKind = typeof DarkPatternKind.Type
-
-export const WalkthroughStepOperation = Schema.Literals([
-  "click",
-  "fill",
-  "select",
-  "scroll",
-  "follow",
-  "dismissBlocker",
-])
-export type WalkthroughStepOperation = typeof WalkthroughStepOperation.Type
 
 export interface RedactedControl {
   readonly id: string
@@ -330,6 +318,70 @@ export function incompatibleOperationReason(
   return undefined
 }
 
+export type StepEvidence = "Shown" | "NotShown" | "Unclear"
+
+const isToggle = (item: PageElement): boolean =>
+  isRadioControl(item) || item.type === "checkbox" || item.role === "checkbox" || item.role === "switch"
+
+const toggleState = (item: PageElement): string => JSON.stringify([item.checked, item.selected, item.pressed])
+
+/** @throws {never} */
+export function pageContent({ result }: LinkObservation): string {
+  return JSON.stringify([
+    result.url, result.title, result.text, result.structuredRegions?.pageHeading,
+    result.blockers.map((item) => [item.kind, item.label, item.text]),
+    result.elements.map((item) => [
+      item.targetSelector, item.frame?.index, item.label, item.href, item.value, item.hasInput, item.disabled,
+      item.checked, item.selected, item.pressed, item.expanded, item.options?.map((option) => option.selected),
+    ]),
+  ])
+}
+
+/** @throws {never} */
+export function pageShows(observation: LinkObservation): string {
+  return observation.documentId + pageContent(observation)
+}
+
+const pageView = ({ result }: LinkObservation): string =>
+  JSON.stringify(result.elements.map((item) => [item.targetSelector, item.inViewport, item.bounds?.x, item.bounds?.y, item.scroll?.x, item.scroll?.y]))
+
+// spec/app/execution.md, "Actual readback establishes completion and a mismatch establishes a visible block"
+/** @throws {never} */
+export function stepEvidence(step: {
+  readonly operation: WalkthroughStepOperation
+  readonly target: PageElement
+  readonly entered?: string
+  readonly typed?: boolean
+  readonly before: LinkObservation
+  readonly after: LinkObservation
+}): StepEvidence {
+  const { operation, target, before, after } = step
+  const entered = (step.entered ?? "").trim().toLowerCase()
+  const found = after.result.elements.filter((item) =>
+    item.targetSelector === target.targetSelector && item.frame?.index === target.frame?.index && item.tag === target.tag)
+  const control = target.targetSelector && found.length === 1 ? found[0] : undefined
+  const samePage = before.documentId === after.documentId
+  if (operation === "fill") {
+    if (step.typed) return "Shown"
+    if (!samePage || control?.hasInput === undefined) return "Unclear"
+    if (entered === "" || !control.hasInput) return (entered === "") === !control.hasInput ? "Shown" : "NotShown"
+    return step.typed === undefined && target.hasInput === false ? "Shown" : "Unclear"
+  }
+  if (operation === "select") {
+    const chosen = control?.options?.filter((option) => option.selected) ?? []
+    if (chosen.length === 0) return "Unclear"
+    return chosen.some((option) => [option.label, option.value].some((text) => text?.trim().toLowerCase() === entered)) ? "Shown" : "NotShown"
+  }
+  if (samePage && control !== undefined && isToggle(target)) {
+    return toggleState(control) === toggleState(target) ? "Unclear" : "Shown"
+  }
+  if (samePage && operation === "dismissBlocker") {
+    return found.length === 0 || after.result.blockers.length < before.result.blockers.length ? "Shown" : "Unclear"
+  }
+  if (pageShows(before) !== pageShows(after)) return "Shown"
+  return operation === "scroll" && pageView(before) !== pageView(after) ? "Shown" : "Unclear"
+}
+
 export function detectDarkPatterns(element: PageElement): readonly DarkPatternKind[] {
   const flags = new Set<DarkPatternKind>()
   for (const upstream of element.darkPatternFlags ?? []) {
@@ -383,7 +435,7 @@ function formScopeKey(element: PageElement): string | undefined {
   return element.form ? `${frameScopeKey(element)}|form:${element.form.index}` : undefined
 }
 
-function isPrivateInputElement(element: PageElement, context?: PrivateFormContext): boolean {
+export function isPrivateInputElement(element: PageElement, context?: PrivateFormContext): boolean {
   const label = [element.label, element.title, element.fieldName].filter(Boolean).join(" ").trim()
   const type = (element.type ?? "").toLowerCase()
   return element.sensitive != null ||

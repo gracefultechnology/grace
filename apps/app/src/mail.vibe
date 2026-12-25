@@ -4,7 +4,7 @@ import { sentBy } from "./actors.auth.vibe"
 import { Machine as Accounts, type Account, type Accounts as Registry } from "../gen/app__accounts.effect.vibe"
 import { type admits as mailAdmits, canEditDraft, canPersistSendResult, canReceiveBill, currentDraft, draftStoreBusy, emptyContent, enabled, type Event as MailEvent, type Machine as MailMachine, mayExportAttachments, type MessageTarget, replyable, terminalUnsaved, type DraftContent, type Mailbox, type QueuedSend, type ReplyHeader } from "../gen/app__email.effect.vibe"
 import { recordMailSendReceipt } from "./receipts.vibe"
-import type { SavedFile } from "../gen/app__files.effect.vibe"
+import { isRefusal, refusalLine, type SavedFile } from "../gen/app__files.effect.vibe"
 import { validMessageRecord, type MessageChange, type MessageRecord, type ValidMessageRecord } from "../gen/app__emailItem.effect.vibe"
 import { contactAccounts, Machine as MailChoices, moveDraft as movedDraft, sendsFrom, told, undoable } from "../gen/app__mailboxes.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
@@ -669,8 +669,9 @@ export const mailing = Layer.effect(Mail, effect {
   effect function capture(id: number) {
     const owned = try ownedMailbox(id)
     if (!owned || !canEditDraft(owned.m, "MailUser")) return false
-    const photo = try library.capture()
-    return photo !== undefined && (try attachTo(owned.box, owned.m, photo, library))
+    const { file, refused } = try library.capture()
+    if (refused !== undefined) try show(noticeSource(id, owned.m), refusalLine(refused))
+    return file !== undefined && (try attachTo(owned.box, owned.m, file, library))
   }
 
   const share = (photo: SavedFile) => sharePhotoOn(registry, shelf, quiet, photo)
@@ -692,7 +693,8 @@ export const mailing = Layer.effect(Mail, effect {
       return try fetched(shelf, mail, id, file, version)
     }, `${account.provider}:${account.address}/${m.messageRef}`, version, { from: held?.from ?? "", subject: held?.subject ?? "" })
     if (feedback === "FilesSaved") try show(noticeSource(id, m), chosen.length > 1 ? `${chosen.length} photos saved to Photos` : chosen.every((f) => f.kind === "Pdf") ? "Saved to Documents" : "Saved to Photos")
-    if (feedback === "WriteFailed" || feedback === "CatalogFailed") post({ unsaved: new Set([...board.unsaved, ...ids]) })
+    if (feedback !== undefined && isRefusal(feedback)) try show(noticeSource(id, m), refusalLine(feedback))
+    if (feedback === "WriteFailed" || feedback === "CatalogFailed" || feedback !== undefined && isRefusal(feedback)) post({ unsaved: new Set([...board.unsaved, ...ids]) })
   }
 
   const traced = try HttpClient.TracerPropagationEnabled

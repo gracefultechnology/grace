@@ -61,7 +61,7 @@ type Surface = Home | Calendar | Email | Browser | VideoCalling | Reminders | Ph
 type Connectivity = Offline | Scanning | NoNetworks | Connecting | Online | CaptivePortal | WrongPassword | ConnectionFailed | WifiOnly
 type HomePage = MainCards | CallsAndReminders | PhotosAndMusic | DocumentsAndRides | DeliveryAndPasswords | ShortcutOverflow
   | VideoPage | FirstShortcuts | SecondShortcuts | ThirdShortcuts
-type RailPopover = NoPopover | WifiPopover | VolumePopover | AskPopover
+type RailPopover = NoPopover | WifiPopover | VolumePopover
 type SettingsPage = TextSizeSettings | BrightnessSettings | VoiceSettings | NetworkSettings | NetworkHelpSettings | EmailCalendarSettings | AccountSettings
   | ShortcutsSettings | PeopleWhoHelpSettings | RememberedSettings | AboutSettings
 type Shell = {
@@ -358,20 +358,25 @@ internet opens to Camilla's no-internet note with Connect or Get help, and
 never discards what it holds. Wi-Fi and Volume popovers close on a second
 tap, outside tap or Close. Settings lists its pages in one order, People who
 help and What Grace remembers just before About this tablet, which is last;
-the No internet help page is reached from Wi-Fi, not listed. Whenever there is
-no email or an account needs her to sign in again
-([Notices](./notices.md) `settingsNeedsYou`), a red dot sits on the rail's
-Settings button and on Settings' Email & calendar row: the need's home,
-which stays after its notice leaves, until she adds an email or signs in.
+the No internet help page is reached from Wi-Fi, not listed. A red dot marks
+the need's home and stays after its notice leaves, until the need ends. It
+sits on Settings' Email & calendar row while there is no email or an email
+account needs her to sign in again ([Notices](./notices.md) `emailNeedsYou`),
+on the Account row while [her Grace account needs her](./setup.md)
+(`accountNeedsYou`), and on the rail's Settings button for either
+(`settingsNeedsYou`).
 
-People who help (sidebar nav label `Helpers`, page header `People who help`) lists Margaret's helpers with per-person calendar access and — only when both `videoCallingEnabled` and `remoteControlEnabled` are `true` — the independent `Can see my screen` and `Can control my screen` switches (both off by default, hiding both switches whenever `remoteControlEnabled` is `false`), and notes `"To add someone, ask Susan. She adds people from her phone."` Inviting/revoking members, the Care Plan (`On her own` / `With her OK` / `Without waiting`, shown only on Margaret's page in the Companion per [careCircle.md](../shared/careCircle.md)), spending limits, and the full activity/audit log live in the Companion. Account sits at the top of Settings (with `Your photo` when `videoCallingEnabled` is `true`). What Grace remembers (sidebar nav label `Memory`, page header `What Grace remembers`) exposes Saved details (`Forget this` + Undo, `Forget everything`), `Websites you've visited` + `Sign out of all websites`, and `Open Passwords`.
+People who help (sidebar nav label `Helpers`, page header `People who help`) exposes Care Circle invite/revoke, Care Plan visibility, Spending limits, and the Activity / Audit log symmetrically with the Companion. Each person's independent `Can see my screen` and `Can control my screen` switches (both off by default) show only when both `videoCallingEnabled` and `remoteControlEnabled` are `true`. Account sits at the top of Settings (with `Your photo` when `videoCallingEnabled` is `true`). What Grace remembers (sidebar nav label `Memory`, page header `What Grace remembers`) exposes Saved details (`Forget this` + Undo, `Forget everything`), `Websites you've visited` + `Sign out of all websites`, and `Open Passwords`.
 
 ```quint
 pure val settingsRows: List[SettingsPage] = List(AccountSettings, TextSizeSettings, BrightnessSettings, VoiceSettings, NetworkSettings,
   EmailCalendarSettings, ShortcutsSettings, PeopleWhoHelpSettings, RememberedSettings, AboutSettings)
-type TabletParityFeature = ViewHelpersAndPermissions | ChooseCallingPhoto | ManageSavedDetails | ClearBrowsingData
+type TabletParityFeature = ManageCareCircle | ManageCarePlan | ManageSpendingLimits | ViewActivityAuditLog | ChooseCallingPhoto | ManageSavedDetails | ClearBrowsingData
 pure def tabletParitySettingsPage(feature: TabletParityFeature): SettingsPage = match feature {
-  | ViewHelpersAndPermissions => PeopleWhoHelpSettings
+  | ManageCareCircle => PeopleWhoHelpSettings
+  | ManageCarePlan => PeopleWhoHelpSettings
+  | ManageSpendingLimits => PeopleWhoHelpSettings
+  | ViewActivityAuditLog => PeopleWhoHelpSettings
   | ChooseCallingPhoto => AccountSettings
   | ManageSavedDetails => RememberedSettings
   | ClearBrowsingData => RememberedSettings
@@ -404,7 +409,7 @@ pure def chooseSettingsPage(s: Shell, page: SettingsPage): Shell = {
   contextVersion: s.contextVersion + 1
 }
 pure def canTogglePopover(s: Shell, popover: RailPopover): bool =
-  s.readiness == Ready and popover != NoPopover and (popover == AskPopover implies s.connectivity != Online)
+  s.readiness == Ready and popover != NoPopover
 pure def togglePopover(s: Shell, popover: RailPopover): Shell = {
   ...s, railPopover: if (s.railPopover == popover) NoPopover else popover,
   contextVersion: s.contextVersion + 1
@@ -426,7 +431,8 @@ pure def sometimesPeopleWhoHelpIsReachable(s: Shell): bool =
 
 About this tablet says "Grace tablet · version 0.1". Under it, "Last checked
 for updates today at 9:02 am" shows only when the host has reported a check,
-with that check's time; nothing says everything is up to date.
+with that check's time. It says everything is up to date only when that
+finished check found nothing newer, as [updates](./updates.md) says.
 
 ```quint
 type UpdateLine = NoUpdateLine | LastCheckedLine
@@ -439,23 +445,18 @@ pure def lawAboutClaimsOnlyAReportedCheck(hostReportedCheck: bool): bool =
 
 `WifiOnly` is a tablet that is on a Wi‑Fi network through which no internet
 comes, as when the internet company has an outage. Connecting again would not
-help, so wherever the tablet offers its one step, the waiting notice, the
-rail's notes, Email, the browser's offline page, Grace's grey message and the
-Wi‑Fi page, the step is Get help instead of Connect. Get help opens a page
+help, so wherever the tablet offers its one step, the notice on the screen,
+the rail's note, Email, the browser's offline page, Grace's grey message and
+the Wi‑Fi page, the step is Get help instead of Connect. Get help opens a page
 under Settings › Wi‑Fi with what to try and Check again, and under the steps
 the plain line "Video calls need the internet. You can still call Susan from
 your phone."; Back returns to Wi‑Fi. The page goes when the tablet is no
 longer on Wi‑Fi without internet. The rail's mark is then full with a red
 exclamation point, never struck through.
 
-One step shows at a time: while the Wi‑Fi or Ask Grace note is open the
-waiting notice has no button, and while Grace's window is open there is no
-no-internet notice, since her window says it.
-
 ```quint
 pure def networkStep(connectivity: Connectivity): SettingsPage =
   if (connectivity == WifiOnly) NetworkHelpSettings else NetworkSettings
-pure def noteHasTheStep(s: Shell): bool = s.railPopover == WifiPopover or s.railPopover == AskPopover
 pure def lawTheNetworkStepIsOpen(s: Shell): bool =
   s.readiness == Ready implies canChooseSettingsPage(s, networkStep(s.connectivity))
 pure def alwaysNetworkHelpIsForWifiWithoutInternet(s: Shell): bool =
@@ -464,20 +465,16 @@ pure def sometimesNetworkHelpShown(s: Shell): bool =
   s.surface == DeviceSettings and s.settingsPage == NetworkHelpSettings
 ```
 
-### Offline, Ask Grace opens a note instead of Grace
+### Offline, Ask Grace opens her chat
 
 Grace's voice is in the cloud, so while the tablet is not connected she
-cannot answer. The Ask Grace orb then greys and stops moving, and a tap
-opens a note beside it, rather than Grace, saying she needs the internet to
-talk, with the tablet’s one step, Connect or Get help. Once the tablet is back
-online the note closes by itself and the orb opens Grace again.
+cannot answer. The Ask Grace orb then greys and stops moving, and a tap still
+opens her chat, where her earlier messages are and what she types waits to be
+sent. Ask Grace closes an open rail note.
 
 ```quint
-pure def lawAskNoteOnlyOffline(s: Shell): bool =
-  canTogglePopover(s, AskPopover) implies s.connectivity != Online
-pure def alwaysAskNoteOnlyWhileOffline(s: Shell): bool =
-  s.railPopover == AskPopover implies s.connectivity != Online
-pure def sometimesAskNoteShown(s: Shell): bool = s.railPopover == AskPopover
+pure def lawAskGraceUsesNoPopover(popover: RailPopover): bool =
+  popover == NoPopover or popover == WifiPopover or popover == VolumePopover
 ```
 
 ## Story: Know why a Home card is empty
@@ -657,6 +654,87 @@ pure def sometimesSleepingKeepsTheSurface(s: Shell): bool =
   s.readiness == Sleeping and s.surface == Browser
 ```
 
+### Low battery pauses background work and lets Android sleep
+
+At 15% or below, even on a weak charger, Grace saves power until the tablet
+reports at least 20%. An unknown reading leaves the last decision alone.
+The Android host checks at startup and on battery changes, including while
+Grace is in the background. A power change never turns on the screen.
+
+While saving power, Grace stops the idle embedded agent and skips speculative
+voice and agent preparation. Opening Grace for help can start the agent in
+the foreground. After she closes Grace, opens another app or turns off the
+display, the agent stays ready for two minutes and then stops, so opening
+Grace again soon needs no new start. Android restarts and credential
+refreshes respect the same limit.
+
+The two minutes do not carry work on. Closing Grace pauses unfinished work,
+and so does losing the microphone when the display turns off or another app
+comes in front ([workspace](./workspace.md)). The task and transcript stay for
+her return, and an unfinished payment keeps its record. A tablet that never
+allowed the microphone has none to lose, so work there can go on until the
+two minutes end. Reminders and appointments still light the display, and the local command to stop sharing
+remains available. Saving power neither adds nor removes a way to receive a call: while Android
+has turned the display off, an incoming call does not light it yet.
+
+After a minute without interaction on an idle Home or Grace sleep screen,
+Grace lets the display turn off. On a managed tablet without a screen
+credential she asks Android to sleep the display. Other tablets follow
+Android's own timeout. Grace never changes the system timeout, requests
+extra privileges or locks another app. Input cancels the pending sleep.
+An open conversation, a call, sharing, an urgent sheet, playback or active
+work prevents a forced sleep. Android can always sleep sooner on its own.
+
+```quint
+import nativeBridge.* from "../kinds/nativeBridge"
+pure val graceDevicePowerDemandCall: NativeCall = { plugin: "GraceDevice", method: "setPowerDemand", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val lowBatteryPercent: int = 15
+pure val recoveredBatteryPercent: int = 20
+pure val lowBatteryIdleMs: int = 60000
+pure def conserveBattery(previous: bool, percent: int): bool =
+  if (percent < 0 or percent > 100) previous
+  else percent <= lowBatteryPercent or (previous and percent < recoveredBatteryPercent)
+pure def lawBatteryRecoveryNeedsCharge(previous: bool, percent: int): bool =
+  ((percent >= 0 and percent <= 15) implies conserveBattery(previous, percent)) and
+  ((percent >= 20 and percent <= 100) implies not(conserveBattery(previous, percent))) and
+  ((percent < 0 or percent > 100 or (percent > 15 and percent < 20)) implies
+    conserveBattery(previous, percent) == previous)
+pure val agentRestMs: int = 120000
+pure def keepsAgent(saving: bool, requested: bool, restedMs: int): bool =
+  not(saving) or requested or restedMs < agentRestMs
+pure def lawTheAgentRestsBeforeItStops(saving: bool, requested: bool, restedMs: int): bool =
+  ((not(saving) or requested) implies keepsAgent(saving, requested, restedMs)) and
+  (restedMs < agentRestMs implies keepsAgent(saving, requested, restedMs)) and
+  ((saving and not(requested) and restedMs >= agentRestMs) implies not(keepsAgent(saving, requested, restedMs)))
+pure val restedMsValues = Set(0, 119999, 120000, 600000)
+type PowerDemand = { agent: bool, idle: bool }
+pure def powerDemand(s: Shell, requested: bool, busy: bool): PowerDemand = {
+  agent: s.readiness == Ready and requested,
+  idle: not(requested) and not(busy) and (s.readiness == Sleeping or
+    (s.readiness == Ready and s.surface == Home and s.railPopover == NoPopover))
+}
+pure def lawActiveUsePreventsForcedSleep(s: Shell, requested: bool, busy: bool): bool =
+  ((requested or busy) implies not(powerDemand(s, requested, busy).idle)) and
+  (powerDemand(s, requested, busy).agent implies s.readiness == Ready and requested)
+```
+
+### A failed agent starts again when Grace is next opened or shown
+
+The agent restarts itself twice after a crash and then stays failed, and a
+start that fails leaves it failed at once. Opening Grace, returning to her or
+turning the display on starts a failed agent again. An agent that is starting
+or running is left alone, and saving power still decides whether one may run.
+
+```quint
+type AgentRun = AgentStopped | AgentStarting | AgentRunning | AgentFailed
+pure def startsOnReturn(agent: AgentRun, allowed: bool): bool =
+  allowed and (agent == AgentStopped or agent == AgentFailed)
+pure def lawAFailedAgentIsStartedAgain(agent: AgentRun, allowed: bool): bool =
+  (startsOnReturn(agent, allowed) implies allowed) and
+  ((allowed and agent == AgentFailed) implies startsOnReturn(agent, allowed)) and
+  ((agent == AgentStarting or agent == AgentRunning) implies not(startsOnReturn(agent, allowed)))
+```
+
 ### Network and service failures remain distinct from a failed device shell
 
 Wi-Fi may be off, scanning, find no networks, connecting, connected, captive,
@@ -670,8 +748,7 @@ reasoning works; manual navigation remains available.
 ```quint
 pure def setConnectivity(s: Shell, connectivity: Connectivity): Shell = {
   ...s, connectivity: connectivity, contextVersion: s.contextVersion + 1,
-  settingsPage: if (connectivity != WifiOnly and s.settingsPage == NetworkHelpSettings) NetworkSettings else s.settingsPage,
-  railPopover: if (connectivity == Online and s.railPopover == AskPopover) NoPopover else s.railPopover
+  settingsPage: if (connectivity != WifiOnly and s.settingsPage == NetworkHelpSettings) NetworkSettings else s.settingsPage
 }
 pure def setReasoningAvailability(s: Shell, available: bool): Shell = {
   ...s, reasoningAvailable: available, contextVersion: s.contextVersion + 1
@@ -712,7 +789,7 @@ rather than repeating the shell's rules.
 
 ```quint
 pure def validShell(s: Shell): bool =
-  alwaysContextVersionIsNonnegative(s) and alwaysReturnDestinationIsAnApplication(s) and alwaysNetworkHelpIsForWifiWithoutInternet(s) and alwaysAskNoteOnlyWhileOffline(s) and alwaysVideoCallingSurfaceRequiresFlag(s)
+  alwaysContextVersionIsNonnegative(s) and alwaysReturnDestinationIsAnApplication(s) and alwaysNetworkHelpIsForWifiWithoutInternet(s) and alwaysVideoCallingSurfaceRequiresFlag(s)
 ```
 
 ## Story: Keep the tablet to Grace
@@ -778,7 +855,10 @@ diagnostic app-switch key sent over USB can show Lenovo's recent-apps view
 while the tablet remains pinned. Notifications being unavailable, a due
 reminder, an incoming call and "Your car is here" instead bring Grace to the
 front, over the browser too, and wake the sleeping screen into their sheet
-([Notices](./notices.md)).
+([Notices](./notices.md)). While Android has turned the display off, only
+what is due by the tablet's own clock lights it: a reminder or an
+appointment. An incoming call and "Your car is here" arrive through Grace's
+page, which may be paused then, and can wait until the display is on.
 
 ```quint
 pure def sharesTheScreen(systemControl: SystemControl): bool =
@@ -798,7 +878,9 @@ sent in a message. Location stays on for Wi-Fi, as [network
 joining](./network.md) says. USB debugging is not restricted: it can only be
 turned on from Android's settings, which do not start while Grace is pinned,
 and it is how a developer or support person with the tablet in hand installs
-a new build. Every build of Grace, debug or release, restricts and pins the
+a new build. Whoever prepares the tablet turns it off from the computer as the
+last step. From then on support cannot unpin Grace or install over USB, and
+only a factory reset, which erases the tablet, brings that back. Every build of Grace, debug or release, restricts and pins the
 tablet the same way. A tablet Grace does not manage is restricted in
 nothing and never pinned.
 
@@ -808,6 +890,73 @@ pure def lawAManagedTabletRefusesSafeModeAndUnknownApps(tablet: Tablet, restrict
   (restricts(tablet, restriction) iff (tablet.managed and (restriction == NoSafeMode or restriction == NoUnknownApps or restriction == NoLocationChange))) and
   (not(tablet.managed) implies not(pinned(tablet)))
 pure val restrictionValues: Set[TabletRestriction] = Set(NoSafeMode, NoUnknownApps, NoLocationChange, NoUsbDebugging)
+```
+
+### A managed tablet opens Grace when it starts, and Home returns to her
+
+Grace is a managed tablet's only Home app, set by Grace as the device owner
+and not by anyone choosing it. Restarting the tablet opens her, pinned, with
+no question about which Home app to use, and an app installed later cannot
+take her place. It stays so while support holds the tablet unpinned: Home
+still opens Grace, and the apps that open again then are reached from the
+computer or from Android's settings. On a tablet she does not manage, the
+person's own choice of Home app is left alone.
+
+```quint
+type HomeApp = GraceIsHome | PersonChoosesHome
+pure def homeApp(tablet: Tablet): HomeApp = if (tablet.managed) GraceIsHome else PersonChoosesHome
+pure def lawAManagedTabletStartsInGrace(tablet: Tablet): bool =
+  (homeApp(tablet) == GraceIsHome iff tablet.managed) and
+  (pinned(tablet) implies homeApp(tablet) == GraceIsHome)
+```
+
+### Preparing a tablet shows every change first, and stops when the tablet is someone's
+
+A tablet becomes managed in one of two ways, and neither erases anything.
+Android's own set-up of a new or reset tablet can ask Grace how she will
+manage it. She answers that she manages the whole tablet, or declines when
+that is not among the answers Android allows, and sets her policy before
+set-up ends. Home should then open Grace. This way has not been tried on a
+tablet or an emulator yet, by QR code or otherwise.
+
+A person can also prepare a tablet over USB from a computer. The command first
+reads the tablet and lists what will change, including that only a factory
+reset takes the management away again. It changes nothing until the person
+answers yes for that tablet. It stops, having changed nothing, when Grace is
+not installed, another app already manages the tablet, someone is signed in to
+an account on it or it has more than one user, because then it is somebody's
+tablet. It never resets a tablet and never removes an account or an owner.
+Afterwards it reads the tablet again and fails unless Grace is the owner, is
+Home and is pinned. It leaves USB debugging on and says so, with the command
+that turns it off and what that ends.
+
+```quint
+type SetUpAnswer = ManageTheWholeTablet | DeclineToManage
+pure def setUpAnswer(wholeTabletAllowed: bool): SetUpAnswer =
+  if (wholeTabletAllowed) ManageTheWholeTablet else DeclineToManage
+type TabletFound = { graceInstalled: bool, ownedByGrace: bool, ownedByAnother: bool, accounts: int, users: int }
+type PrepareStep =
+  AlreadyPrepared | GraceMissing | AnotherOwner | SignedInAccounts | SeveralUsers | ShowTheChanges | TakeOwnership
+pure def prepareStep(found: TabletFound, agreed: bool): PrepareStep =
+  if (found.ownedByAnother) AnotherOwner
+  else if (not(found.graceInstalled)) GraceMissing
+  else if (found.ownedByGrace) AlreadyPrepared
+  else if (found.accounts != 0) SignedInAccounts
+  else if (found.users != 1) SeveralUsers
+  else if (agreed) TakeOwnership
+  else ShowTheChanges
+pure def lawOnlyAnAgreedEmptyTabletChangesOwner(found: TabletFound, agreed: bool): bool =
+  prepareStep(found, agreed) == TakeOwnership iff
+    (agreed and found.graceInstalled and not(found.ownedByGrace) and not(found.ownedByAnother) and found.accounts == 0 and found.users == 1)
+pure def lawSetUpAnswersOnlyWhatAndroidAllows(wholeTabletAllowed: bool): bool =
+  setUpAnswer(wholeTabletAllowed) == ManageTheWholeTablet iff wholeTabletAllowed
+pure val foundValues: Set[TabletFound] = {
+  val signedIn = Set(0, 1, 2).map(accounts => { graceInstalled: false, ownedByGrace: false, ownedByAnother: false, accounts: accounts, users: 1 })
+  val shared = signedIn.union(signedIn.map(found => { ...found, users: 2 }))
+  val installed = shared.union(shared.map(found => { ...found, graceInstalled: true }))
+  val graces = installed.union(installed.map(found => { ...found, ownedByGrace: true }))
+  graces.union(graces.map(found => { ...found, ownedByAnother: true }))
+}
 ```
 
 ### Support with the tablet in hand can unpin Grace until she next starts
@@ -829,7 +978,6 @@ pure def lawOnlySupportUnpinsAManagedTablet(tablet: Tablet): bool =
 ### Private view native bridge calls use only GracePrivateView
 
 ```quint
-import nativeBridge.* from "../kinds/nativeBridge"
 pure val gracePrivateViewProtectCall: NativeCall = { plugin: "GracePrivateView", method: "protect", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(None), machine: reflected }
 pure val gracePrivateViewVerificationCall: NativeCall = { plugin: "GracePrivateView", method: "openVerificationApp", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(None), machine: reflected }
 ```

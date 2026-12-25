@@ -24,7 +24,7 @@ import type { GraceAction } from "../src/agent.vibe";
 import { client, modelTurns, photos, reply, script, signIn, turns } from "./cloud.vibe";
 import { pageCommand } from "@elizaos/os/browser/runtime/page-command.mjs";
 import readVisiblePage from "@elizaos/os/android/browser-surface/resources/read-page.js?raw";
-import { actOnScreen, browserAccountResponse, browserBillingSnapshot, emergencyJourney, emergencyMoments, homeCalendarLauncher, mount, tapHomeCalendar, tabletView } from "./screen.tsx";
+import { actOnScreen, browserAccountResponse, browserBillingSnapshot, emergencyJourney, emergencyMoments, homeCalendarLauncher, mount, tapHomeCalendar, tabletView, wakeBoundary } from "./screen.tsx";
 import { askForPasswords, cloudReadPlan, deviceAgent, fakePlugin, foregroundVault, graceWindow, hello, pressBack, revealAndEditPassword, sentTurn, shown, visitExampleSite } from "./appBrowserHelpers.tsx";
 import { builtInCalendar, seededCareBoundary } from "./careFixtures.ts";
 import "../src/main.css";
@@ -156,9 +156,13 @@ it("Use the website under Grace's controls", async () => {
   const compact = graceWindow()!.parentElement!;
   await expect.poll(async () => {
     await native.route();
-    const [routed, placed, at] = [native.calls("setOcclusionRects").at(-1)?.rects, native.calls("setBounds").at(-1)!, rectOf(compact, true)];
-    return JSON.stringify([routed, (placed.y as number) + (placed.height as number)]) === JSON.stringify([[{ ...at, cornerRadius: 0 }], at.y - 6]);
-  }).toBe(true);
+    const [routed, placed, at] = [native.calls("setOcclusionRects").at(-1)?.rects as Rect[] | undefined, native.calls("setBounds").at(-1)!, rectOf(compact, true)];
+    return {
+      unanswered: native.unanswered(),
+      fromGrace: routed?.map((rect) => ({ ...rect, x: rect.x - at.x, y: rect.y - at.y, width: rect.width - at.width, height: rect.height - at.height })),
+      gap: at.y - (placed.y as number) - (placed.height as number),
+    };
+  }).toEqual({ unanswered: 0, fromGrace: [{ x: 0, y: 0, width: 0, height: 0, cornerRadius: 0 }], gap: 6 });
   await expect.element(page.getByRole("region", { name: "Grace" })).toBeVisible();
   // A control that moves, as when the keyboard opens, stays drawn, and painted, where it is routed until its new rect is routed beside it.
   const painted = () => ({ ...rectOf(compact, true), cornerRadius: 0 });
@@ -412,6 +416,12 @@ it("Use the website under Grace's controls", async () => {
   await native.route();
   expect(native.calls("createSurface").at(-1)).toMatchObject({ id: "tab-2", url: "https://example.net/next" });
   expect(native.calls("setOcclusionRects")).toHaveLength(routing.length + 1);
+  // spec/app/surface.md, "The page fills the rect the interface measured for it"
+  await act(() => userEvent.click(page.getByRole("button", { name: "example.net", exact: true })));
+  await expect.poll(() => native.calls("presentSurface").at(-1)).toMatchObject({ id: "tab-2" });
+  const placedBefore = native.calls("setBounds").length;
+  await page.viewport(1280, 760);
+  await expect.poll(() => native.calls("setBounds").slice(placedBefore).map(({ id }) => id)).toEqual(["tab-2", "tab-1"]);
 }, 120_000);
 
 it('Use Home and Settings above Grace (spec/app/shell.md, "Story: Reach everyday tasks from Home")', async () => {
@@ -637,19 +647,59 @@ it('Use the current typed Passwords command when cloud speech is unavailable (sp
   await expect.element(page.getByRole("button", { name: "Close Passwords" })).toBeVisible();
 });
 
-it('Ask for email help (spec/app/conversation.md, "A turn may start without her words, marked with where it came from")', async () => {
-  const { agent, requests, answer } = deviceAgent();
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent }));
+// spec/app/workspace.md, "Device changes and permission changes stop work before the new context is used"; spec/app/shell.md, "Low battery pauses background work and lets Android sleep"
+it.each([false, true])('Ask for email help (spec/app/conversation.md, "A turn may start without her words, marked with where it came from") with a paused agent %s', async (paused) => {
+  const { agent, requests, answer, listeners } = deviceAgent();
+  const wake = wakeBoundary(true);
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent, ...(paused ? { wake: wake.port, onboarding: true } : {}) }));
   const view = tabletView(runtime);
   await view.render();
   try {
+    if (paused) {
+      const setup = page.getByRole("region", { name: "Setting up" });
+      await act(() => setup.getByRole("button", { name: "Close", exact: true }).click());
+      await expect.element(setup).not.toBeInTheDocument();
+    }
     const workspace = await runtime.runPromise(Workspaces);
     const conversation = () => runtime.runSync(workspace.get()).assistant.conversation;
     await expect.poll(() => runtime.runSync(workspace.get()).device.reasoningAvailable).toBe(true);
     await act(() => runtime.runPromise(workspace.send({ type: "visit", destination: "Email" }, sentBy("Person"))));
     const help = page.getByRole("button", { name: "Ask Grace to help" });
+    const status = async (state: "running" | "stopped" | "starting") => {
+      await act(() => Promise.resolve(listeners.get("status")?.({ state })));
+      await expect.poll(() => runtime.runSync(workspace.get()).device.reasoningAvailable).toBe(state === "running");
+    };
+    if (paused) {
+      await expect.poll(wake.armed).not.toBeNull();
+      await wake.report(true);
+      await expect.poll(wake.armed).toBeNull();
+      await status("stopped");
+      await act(() => help.click());
+      await status("starting");
+      await act(() => page.getByRole("button", { name: "Close Grace", exact: true }).click());
+      await status("running");
+      expect(requests).toHaveLength(0);
+      await status("stopped");
+      await act(() => help.click());
+      const draft = page.getByRole("textbox", { name: "Message to Grace" });
+      await act(() => userEvent.type(draft, "New question"));
+      await expect.poll(() => conversation().draft).toBe("New question");
+      await status("running");
+      await expect.element(draft).toHaveValue("New question");
+      expect(requests).toHaveLength(0);
+      await act(() => userEvent.clear(draft));
+      await act(() => page.getByRole("button", { name: "Close Grace", exact: true }).click());
+      await status("stopped");
+    }
     await act(() => help.click());
+    if (paused) {
+      await status("starting");
+      expect(requests).toHaveLength(0);
+      await status("running");
+      await status("running");
+    }
     await expect.poll(() => sentTurn(requests[0]?.body).text).toContain("help connecting their email");
+    expect(requests).toHaveLength(1);
     expect(sentTurn(requests[0].body).said).toBeUndefined();
     expect(conversation().messages).toEqual([]);
     await answer(0, { text: "Which email do you use?", isQuestion: true, answers: ["Gmail", "Outlook"] });
@@ -671,19 +721,24 @@ it('Ask for email help (spec/app/conversation.md, "A turn may start without her 
   }
 });
 
-// spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"
-it("Health questions and replies are screened on the tablet", async () => {
-  const { agent, requests, answer, listeners } = deviceAgent();
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent, care: seededCareBoundary(undefined, { videoCallingEnabled: true }) }));
+async function openChat(runtime: Parameters<typeof mount>[0]) {
   await mount(runtime);
   const workspace = await runtime.runPromise(Workspaces);
-  const state = () => runtime.runSync(workspace.get()).assistant.conversation;
   await expect.poll(() => runtime.runSync(workspace.get()).device.reasoningAvailable).toBe(true);
   await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace" })));
   const say = async (text: string) => {
     await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill(text));
     await act(() => userEvent.click(page.getByRole("button", { name: "Send", exact: true })));
   };
+  return { workspace, say };
+}
+
+// spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"
+it("Health questions and replies are screened on the tablet", async () => {
+  const { agent, requests, answer, listeners } = deviceAgent();
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent, care: seededCareBoundary(undefined, { videoCallingEnabled: true }) }));
+  const { workspace, say } = await openChat(runtime);
+  const state = () => runtime.runSync(workspace.get()).assistant.conversation;
   // spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"
   const lastSaid = () => state().messages.at(-1)?.text ?? "";
   const dial = page.getByRole("button", { name: "Call 911", exact: true });
@@ -794,14 +849,36 @@ it("Health questions and replies are screened on the tablet", async () => {
   expect(requests.length).toBe(11);
 });
 
+it('Start a website task from the tablet agent (spec/app/workspace.md, "Grace\'s agent on the tablet is told every action the tablet can offer, and no other")', async () => {
+  const { agent, requests, answer } = deviceAgent();
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent }));
+  const { workspace, say } = await openChat(runtime);
+  const begin = (task: string) => ({
+    text: "I can help with that.", isQuestion: false, answers: [],
+    actions: [{ kind: "beginTask", task, goal: "Pay my Portal bill", site: "https://portal.example/", name: "Portal" }],
+  });
+  const open = page.getByRole("button", { name: "Yes, open portal.example", exact: true });
+
+  await say("Can you help me pay my Portal bill?");
+  await expect.poll(() => sentTurn(requests[0]?.body).said).toBe("Can you help me pay my Portal bill?");
+  await answer(0, begin("payTheBill"));
+  await expect.element(page.getByText("I can help with that.", { exact: true })).toBeVisible();
+  expect(open.query()).toBeNull();
+
+  await say("Open https://portal.example so I can pay it.");
+  await expect.poll(() => sentTurn(requests[1]?.body).shown).toContain("beginTask could not be read");
+  await answer(1, begin("PayBill"));
+  await expect.element(page.getByText("Shall I open portal.example?")).toBeVisible();
+  expect(runtime.runSync(workspace.get()).device.surface).toBe("Home");
+  await act(() => userEvent.click(open));
+  await expect.element(page.getByText("I’ll open Portal’s website. Would you like to watch me do it?")).toBeVisible();
+});
+
 it.each(emergencyMoments)('No hazard report control is offered through %s (spec/app/workspace.md, "A reply offers controls for its current turn and visible context")', async (moment) => {
   const replies: string[] = [];
   const { agent, requests } = deviceAgent(() => replies.length > 0 ? Promise.resolve(replies.shift()!) : new Promise(() => undefined));
   const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent }));
-  await mount(runtime);
-  const workspace = await runtime.runPromise(Workspaces);
-  await expect.poll(() => runtime.runSync(workspace.get()).device.reasoningAvailable).toBe(true);
-  await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace" })));
+  await openChat(runtime);
   // spec/app/workspace.md, "A turn whose words hold a secret is answered in the step that removes it"
   const journey = await emergencyJourney(runtime, {
     answer: (_, reply) => { replies.push(JSON.stringify({ ...reply, isQuestion: false, answers: [] })); return Promise.resolve(); },
@@ -1026,6 +1103,10 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
   const pdf = { partId: "3", name: "Original receipt.pdf", mimeType: "application/pdf", size: pdfBytes.length, supported: true };
   const pdfHash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pdfBytes))),
     (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const lockedBytes = "%PDF-1.4\ntrailer\n<< /Encrypt 1 0 R >>\n%%EOF\n".padEnd(pdfBytes.length);
+  const lockedHash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(lockedBytes))),
+    (byte) => byte.toString(16).padStart(2, "0")).join("");
+  let pdfLocked = false;
   const ticket = "12ab34cd";
   const photoParts = await Promise.all(Object.entries(photos).map(async ([name, dataBase64], index) => {
     const bytes = Uint8Array.from(atob(dataBase64), (character) => character.charCodeAt(0));
@@ -1160,7 +1241,7 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
         if (api.searchParams.get("partId") === pdf.partId) {
           expect(Object.fromEntries(api.searchParams)).toEqual({ messageId: mail.externalId, grantId: grant, historyId: "8", partId: pdf.partId });
           return reply({ ...pdf, version: 1, accountId: attachmentOwner, organizationId: "grace-org", grantId: grant, messageId: mail.externalId,
-            historyId: "8", dataBase64: btoa(pdfBytes), sha256: pdfHash, deviceTransfer: ticket });
+            historyId: "8", dataBase64: btoa(pdfLocked ? lockedBytes : pdfBytes), sha256: pdfLocked ? lockedHash : pdfHash, deviceTransfer: ticket });
         }
         expect(Object.fromEntries(api.searchParams)).toEqual({ messageId: mail.externalId, grantId: grant, historyId: "8", partId: attachment.partId });
         return reply({ ...attachment, version: 1, accountId: attachmentOwner, messageId: mail.externalId, historyId: "8",
@@ -1261,6 +1342,8 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
     await tap("Go to Account");
     await act(() => page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Email & calendar" }).click());
     await expect.element(page.getByText("First, set up Grace. Then your email and calendar can come here.", { exact: true })).toBeVisible();
+    // spec/app/accounts.md, "Only a provider this tablet can finish is offered"
+    await expect.element(page.getByText(/^Only Gmail can connect for now\. Outlook or Hotmail, Yahoo, iCloud, AOL and other email aren’t ready yet/)).toBeVisible();
     await act(() => page.getByRole("button", { name: "Set up Grace", exact: true }).nth(1).click());
     await tap("Use email");
     await act(() => userEvent.type(page.getByRole("textbox", { name: "Email address" }), person.email));
@@ -1333,6 +1416,13 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
       expect(await fetch(pdfUrl).then((response) => response.text())).toBe(pdfBytes);
       await act(() => original.getByRole("button", { name: "Close attachment" }).click());
     } finally { android.mockRestore(); }
+    // spec/app/files.md, "A file that cannot be added says why in one plain line"
+    pdfLocked = true;
+    await act(() => openOriginal.nth(2).click());
+    await tap("Save to Documents");
+    await expect.element(page.getByText("This paper can’t be added because it is locked with a password.", { exact: true })).toBeVisible();
+    pdfLocked = false;
+    await tap("Close attachment");
     await act(() => openOriginal.nth(2).click());
     filesScope = "8".repeat(64);
     await tap("Save to Documents");
@@ -1349,7 +1439,7 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
     const lease = Schema.decodeUnknownSync(FileLease)(await storage.open({ owner: filesOwner }));
     try {
       const catalog = Schema.decodeUnknownSync(FileCatalog)(await storage.list(lease));
-      expect(catalog.entries.map((entry) => entry.name)).toEqual([pdf.name]);
+      expect(catalog.entries).toMatchObject([{ name: pdf.name, from: mail.from, subject: mail.subject }]);
     } finally { await storage.close(lease); }
     badPhoto = false;
     await tap("Save all photos to Photos");

@@ -75,6 +75,8 @@ error EnclaveNotConnected {}
 error RideUnconfirmed {}
 error DocumentEnvelopeInvalid {}
 error DocumentIntegrityMismatch {}
+error DocumentHouseholdUnknown {}
+error DocumentKeyNotKept {}
 
 error NoPharmacyRefillChannel {}
 
@@ -174,29 +176,27 @@ export function createDocumentVaultKeyStore(
 ): DocumentVaultKeyStore {
   return {
     loadOrCreateHouseholdKek: () => effect {
-      const householdId = ((try Ref.get(householdIdRef)).trim()) || "tablet"
+      const householdId = (try Ref.get(householdIdRef)).trim()
+      if (householdId === "") throw new DocumentHouseholdUnknown()
+      if (storage === undefined) throw new DocumentKeyNotKept()
       const storageKey = DOCUMENT_VAULT_KEK_PREFIX + householdId
       const cached = (try Ref.get(cacheRef))[storageKey]
       if (cached !== undefined && HEX_KEY_RE.test(cached)) {
         const cachedBytes = hexToBytes(cached)
         if (cachedBytes !== undefined) return cachedBytes
       }
-      if (storage !== undefined) {
-        const stored = storage.get(storageKey) catch () => undefined
-        if (stored !== undefined && HEX_KEY_RE.test(stored)) {
-          const storedBytes = hexToBytes(stored)
-          if (storedBytes !== undefined) {
-            try Ref.update(cacheRef, (current) => ({ ...current, [storageKey]: stored }))
-            return storedBytes
-          }
+      const stored = try storage.get(storageKey)
+      if (stored !== undefined && HEX_KEY_RE.test(stored)) {
+        const storedBytes = hexToBytes(stored)
+        if (storedBytes !== undefined) {
+          try Ref.update(cacheRef, (current) => ({ ...current, [storageKey]: stored }))
+          return storedBytes
         }
       }
       const generated = try Effect.try(() => defaultCryptoBackend.randomBytes(32))
       const generatedHex = bytesToHex(generated)
+      try storage.set(storageKey, generatedHex)
       try Ref.update(cacheRef, (current) => ({ ...current, [storageKey]: generatedHex }))
-      if (storage !== undefined) {
-        storage.set(storageKey, generatedHex) catch () => undefined
-      }
       return generated
     },
   }

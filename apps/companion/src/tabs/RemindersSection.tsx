@@ -12,10 +12,11 @@ import {
 import { Exit } from "effect";
 import { Bell, Check, Clock, Pencil, Plus, SkipForward, Trash2, X } from "lucide-react";
 import { useState } from "react";
-import { maxSnoozes } from "../../gen/app__calendar.ts";
+import { maxSnoozes, mayChooseTellFamily } from "../../gen/app__calendar.ts";
 import {
   REMINDER_ROLES,
   WEEKDAY_NAMES,
+  familyAlertsReason,
   formatDateIso,
   reminderForDay,
   reminderOnDay,
@@ -72,6 +73,28 @@ export function WeekdayPicker({
         </Button>
       ))}
     </div>
+  );
+}
+
+// spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"
+export function TellFamilyChoice({ checked, onChange }: { readonly checked: boolean; readonly onChange: (next: boolean) => void }) {
+  const { familyAlerts } = useCalendarMeta();
+  const reason = familyAlertsReason(familyAlerts);
+  return (
+    <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-tile bg-card px-3.5 py-2 text-detail font-semibold text-foreground">
+      <Checkbox
+        aria-label="Tell family if missed"
+        checked={checked}
+        disabled={!mayChooseTellFamily(familyAlerts, checked)}
+        data-story='spec/app/calendar.md, "Story: Be reminded at the time and say I did it"'
+        data-quint="mayChooseTellFamily"
+        onCheckedChange={(next) => onChange(next === true)}
+      />
+      <span className="flex flex-col">
+        <span>Tell family if not done</span>
+        {reason ? <span className="font-normal text-muted-foreground">{reason}</span> : null}
+      </span>
+    </label>
   );
 }
 
@@ -182,14 +205,7 @@ function ReminderEditorForm({
       {repeats === "OnDays" ? (
         <WeekdayPicker days={days} ariaLabel="Reminder days" onChange={setDays} />
       ) : null}
-      <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-tile bg-card px-3.5 py-2 text-detail font-semibold text-foreground">
-        <Checkbox
-          aria-label="Tell family if missed"
-          checked={tellFamily}
-          onCheckedChange={(checked) => setTellFamily(checked === true)}
-        />
-        <span>Tell family if not done</span>
-      </label>
+      <TellFamilyChoice checked={tellFamily} onChange={setTellFamily} />
       {action === "createReminder" ? (
         <Button {...submit}
           data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"'
@@ -334,7 +350,7 @@ export function RemindersSection({ selectedDate }: { readonly selectedDate: stri
                           {rem.outcome === "Snoozed" && rem.snoozedUntilIso !== ""
                             ? ` · Until ${new Date(rem.snoozedUntilIso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
                             : ""}
-                          {rem.tellFamily ? " · Tells family if missed" : ""}
+                          {rem.tellFamily ? familyAlertsReason(calendarMeta.familyAlerts) ? " · Can’t tell family right now" : " · Tells family if missed" : ""}
                         </span>
                         {rem.notes ? (
                           <span className="text-detail text-muted-foreground">{rem.notes}</span>

@@ -83,7 +83,13 @@ final class GraceKnownSecretRedactor {
    invalidate();
    return new Result(text, 0);
   }
-  var vault = PasswordVaultAccess.get(context);
+  final PasswordVaultAccess vault;
+  try {
+   vault = PasswordVaultAccess.get(context);
+  } catch (Exception unavailable) {
+   invalidate();
+   return new Result(text, 0);
+  }
   if (!vault.unlocked()) {
    invalidate();
    return new Result(text, 0);

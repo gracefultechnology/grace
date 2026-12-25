@@ -21,6 +21,7 @@ import javax.net.ssl.KeyManager;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.X509ExtendedKeyManager;
+import org.json.JSONObject;
 
 final class GraceEnclaveRequest {
  static final String MTLS_KEY_ALIAS = "technology.graceful.grace.enclave.mtls.v1";
@@ -113,60 +114,63 @@ final class GraceEnclaveRequest {
      body = call.getObject("body");
      if (body == null) throw new IllegalArgumentException("Invalid household request body");
     }
-    String origin = validatedOrigin();
-    long generation = GracePasswordsOwner.generation();
-    var owner = GracePasswordsOwner.stableSession(context);
-    if (owner == null || GracePasswordsOwner.accountChanging() || generation != GracePasswordsOwner.generation()
-        || !owner.accountId().equals(accountId)) {
-     throw new IllegalStateException("The device account changed");
-    }
-    var connection = (HttpURLConnection) URI.create(origin + path).toURL().openConnection();
-    try {
-     boolean mtlsApplied = false;
-     if (connection instanceof HttpsURLConnection https) {
-      SSLContext mtls = createMtlsSslContext();
-      if (mtls != null) {
-       https.setSSLSocketFactory(mtls.getSocketFactory());
-       mtlsApplied = true;
-      }
-     }
-     connection.setInstanceFollowRedirects(false);
-     connection.setUseCaches(false);
-     connection.setConnectTimeout(5000);
-     connection.setReadTimeout(10000);
-     connection.setRequestMethod(method);
-     connection.setRequestProperty("Accept", "application/json");
-     connection.setRequestProperty("X-Grace-Mtls-Provisioned", mtlsApplied ? "1" : "0");
-     if (path.equals("/api/product/enclave/reminders"))
-      connection.setRequestProperty("X-Grace-Tablet-Zone", java.util.TimeZone.getDefault().getID());
-     connection.setRequestProperty("Authorization", "Bearer " + owner.token());
-     if (body != null) {
-      connection.setRequestProperty("Content-Type", "application/json");
-      connection.setDoOutput(true);
-      byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
-      connection.setFixedLengthStreamingMode(bytes.length);
-      try (var stream = connection.getOutputStream()) { stream.write(bytes); }
-     }
-     int status = connection.getResponseCode();
-     if (status >= 200 && status < 300) {
-      GraceDeviceOwner.recordVerifiedEnclaveContact(context);
-     }
-     String replyBody;
-     try (var stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream()) {
-      replyBody = readBody(stream);
-     }
-     if (GracePasswordsOwner.accountChanging() || generation != GracePasswordsOwner.generation()
-         || !owner.equals(GracePasswordsOwner.stableSession(context))) {
-      throw new IllegalStateException("The device account changed");
-     }
-     call.resolve(new JSObject().put("status", status).put("body", replyBody));
-    } finally {
-     connection.disconnect();
-    }
+    var reply = send(context, accountId, method, path, body);
+    call.resolve(new JSObject().put("status", reply.status()).put("body", reply.body()));
    } catch (Exception unavailable) {
     call.reject("Household request is unavailable");
    }
   });
+ }
+
+ static GraceOwnerRead.Reply send(Context context, String accountId, String method, String path, JSONObject body) throws Exception {
+  String origin = validatedOrigin();
+  long generation = GracePasswordsOwner.generation();
+  var owner = GracePasswordsOwner.stableSession(context);
+  if (owner == null || GracePasswordsOwner.accountChanging() || generation != GracePasswordsOwner.generation()
+      || !owner.accountId().equals(accountId)) {
+   throw new IllegalStateException("The device account changed");
+  }
+  var connection = (HttpURLConnection) URI.create(origin + path).toURL().openConnection();
+  try {
+   boolean mtlsApplied = false;
+   if (connection instanceof HttpsURLConnection https) {
+    SSLContext mtls = createMtlsSslContext();
+    if (mtls != null) {
+     https.setSSLSocketFactory(mtls.getSocketFactory());
+     mtlsApplied = true;
+    }
+   }
+   connection.setInstanceFollowRedirects(false);
+   connection.setUseCaches(false);
+   connection.setConnectTimeout(5000);
+   connection.setReadTimeout(10000);
+   connection.setRequestMethod(method);
+   connection.setRequestProperty("Accept", "application/json");
+   connection.setRequestProperty("X-Grace-Mtls-Provisioned", mtlsApplied ? "1" : "0");
+   if (path.equals("/api/product/enclave/reminders"))
+    connection.setRequestProperty("X-Grace-Tablet-Zone", java.util.TimeZone.getDefault().getID());
+   connection.setRequestProperty("Authorization", "Bearer " + owner.token());
+   if (body != null) {
+    connection.setRequestProperty("Content-Type", "application/json");
+    connection.setDoOutput(true);
+    byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
+    connection.setFixedLengthStreamingMode(bytes.length);
+    try (var stream = connection.getOutputStream()) { stream.write(bytes); }
+   }
+   int status = connection.getResponseCode();
+   if (status >= 200 && status < 300) GraceDeviceOwner.recordVerifiedEnclaveContact(context);
+   String replyBody;
+   try (var stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream()) {
+    replyBody = readBody(stream);
+   }
+   if (GracePasswordsOwner.accountChanging() || generation != GracePasswordsOwner.generation()
+       || !owner.equals(GracePasswordsOwner.stableSession(context))) {
+    throw new IllegalStateException("The device account changed");
+   }
+   return new GraceOwnerRead.Reply(status, replyBody);
+  } finally {
+   connection.disconnect();
+  }
  }
 
  private static String validatedOrigin() {

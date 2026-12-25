@@ -13,7 +13,6 @@ const COSIGN_TIMEOUT_MS = 25000;
 const STORE = { name: 'Hillside Market', host: 'hillsidemarket.com', orderNumber: 'HM-48213', address: LAYER.home.street, card: 'Card ••7731' };
 const CHECK_OUT = `Check out at ${STORE.name}`;
 const TELL_STORE = `Tell ${STORE.name}`;
-const PHARMACY = { name: 'Main St Pharmacy', count: 30, cents: 1000, offerDays: 7 };
 
 const FOOD_ART = {
   milk: '<path d="M27 30 33 16h14l6 14z" fill="#6F97E8"/><rect x="27" y="29" width="26" height="38" rx="4" fill="#fff" stroke="#CDD5E6" stroke-width="2"/><rect x="32" y="40" width="16" height="13" rx="3" fill="#DCE6FA"/><rect x="34" y="12" width="12" height="6" rx="2" fill="#4D78CF"/>',
@@ -31,7 +30,6 @@ const FOOD_ART = {
   bananas: '<path d="M18 30c4 22 26 32 46 22-2 4-8 10-20 10C28 62 16 48 18 30z" fill="#F6CE3C"/><path d="M22 28c6 18 24 26 42 20-2 3-7 6-14 6C34 54 22 44 22 28z" fill="#FBDD62"/>',
   ham: '<ellipse cx="38" cy="46" rx="22" ry="17" fill="#E48F94"/><ellipse cx="36" cy="44" rx="13" ry="9" fill="#F2B4B4"/><rect x="56" y="24" width="7" height="20" rx="3.5" transform="rotate(35 59 34)" fill="#F7EFE4"/>',
   pie: '<ellipse cx="40" cy="48" rx="26" ry="14" fill="#C98A47"/><ellipse cx="40" cy="45" rx="22" ry="11" fill="#8E5326"/><path d="M24 41l32 9M24 49l32-9M32 36v18M48 36v18" stroke="#E3B06E" stroke-width="3" stroke-linecap="round"/>',
-  pills: '<rect x="25" y="28" width="30" height="40" rx="6" fill="#E39A3B"/><rect x="23" y="16" width="34" height="13" rx="4" fill="#fff" stroke="#E1DCEA" stroke-width="2"/><rect x="29" y="38" width="22" height="18" rx="3" fill="#fff"/><path d="M33 44h14M33 50h9" stroke="#C8C2D6" stroke-width="2" stroke-linecap="round"/>',
 };
 
 const GROCERIES = [
@@ -182,7 +180,7 @@ function startCosign(onTimeout) {
   return wait;
 }
 
-const setup = { delivery: { groceries: true, pharmacy: true, meals: false }, services: true, asked: {} };
+const setup = { delivery: { groceries: true, pharmacy: false, meals: false }, services: true, asked: {} };
 
 function notSetUpView(area, iconName) {
   return LAYER.ui.notSetUpPage(iconName);
@@ -261,15 +259,6 @@ const delivery = {
   showMore: false,
 };
 
-const refill = { stage: 'offer', fulfilment: 'Delivery', medId: null };
-const remindersApi = () => LAYER.need('reminders');
-function refillMedicine() {
-  const api = remindersApi();
-  const list = api && api.medicines ? api.medicines().filter((entry) => entry.daysLeft !== null && entry.daysLeft !== undefined) : [];
-  const chosen = list.find((entry) => entry.id === refill.medId) || list.slice().sort((a, b) => a.daysLeft - b.daysLeft)[0];
-  return chosen || { id: 'atorvastatin', name: 'Atorvastatin', dose: '20 mg', daysLeft: 6 };
-}
-
 const cartLines = () => delivery.lines.filter((line) => line.inCart);
 const cartTotal = () => cartLines().reduce((sum, line) => sum + line.cents, 0) + DELIVERY_FEE_CENTS;
 const overLimit = () => cartTotal() > spendLimitCents('delivery');
@@ -277,24 +266,9 @@ const dueWords = () => {
   const due = delivery.lines.filter((line) => line.kind === 'due');
   return `${due[0].name}, ${due[1].name.toLowerCase()} and ${due.length - 2} more to buy`;
 };
-const deliverySetUp = () => setup.delivery.groceries || setup.delivery.pharmacy;
+const deliverySetUp = () => setup.delivery.groceries;
 const orderStage = () => delivery.order ? delivery.order.stage : null;
 const itemsWord = (count) => `${count} item${count === 1 ? '' : 's'}`;
-
-const arrivalDay = () => G.dLong(addD(D0, 2)).split(',')[0];
-
-function refillLine() {
-  if (!setup.delivery.pharmacy) return null;
-  const days = refillMedicine().daysLeft;
-  return {
-    offer: `${days} ${days === 1 ? 'day' : 'days'} of pills left`,
-    sending: 'Sending to Main St Pharmacy…',
-    asked: `Refill sent to ${PHARMACY.name}`,
-    failed: `Couldn’t send to ${PHARMACY.name}. This needs the internet.`,
-    ready: `${PHARMACY.name} says it’s ready to pick up`,
-    arriving: `${PHARMACY.name} says it’s on the way · arrives ${arrivalDay()}`,
-  }[refill.stage];
-}
 
 function snapshotOrder(stage) {
   const lines = cartLines().map((line) => ({ id: line.id, name: line.name, cents: line.cents }));
@@ -405,48 +379,14 @@ function orderView() {
   }
 }
 
-const topView = () => (setup.delivery.groceries ? shopView() : refillView());
-const topViewName = () => (setup.delivery.groceries ? 'shop' : 'refill');
-
-function refillView() {
-  const medicine = refillMedicine();
-  const line = refillLine();
-  const statusRow = (name, title, sub) => `<div class="a-row" role="status"><span class="gx-c-row-art">${axi(name, 34, 2)}</span><div><div class="a-ttl">${esc(title)}</div><div class="a-sub">${esc(sub)}</div></div></div>`;
-  const choice = (value) => `<button class="spdo${refill.fulfilment === value ? ' sel' : ''}" data-ax="gx-ds-fulfilment:${value}" data-story='spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"' data-quint="fulfilmentFits"${['offer', 'failed'].includes(refill.stage) ? '' : ' aria-disabled="true"'}>${value === 'Delivery' ? 'Bring it to me' : 'I’ll pick it up'}</button>`;
-  const action = {
-    offer: `<button class="a-btn prom gx-c-wide" data-ax="gx-ds-refill" data-t="ds-refill-ask" data-story='spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"' data-quint="requestPharmacyRefill" data-final>Refill</button>`,
-    sending: pendingLine(line),
-    failed: `<p class="a-b" role="alert" style="margin:0">${esc(line)}</p><button class="a-btn prom gx-c-wide" data-ax="gx-ds-refill" data-t="ds-refill-ask" data-final>Try again</button>`,
-    asked: statusRow('check', 'Refill sent', `To ${PHARMACY.name}`),
-    ready: `${statusRow('store', `${PHARMACY.name} says it’s ready`, 'Pick it up there')}${rideThere()}<button class="a-btn gx-c-wide" data-ax="gx-ds-refill-in-hand" data-t="ds-refill-done">I picked it up</button>`,
-    arriving: `${statusRow('truck', `${PHARMACY.name} says it’s on the way`, `Arrives ${arrivalDay()}`)}<button class="a-btn gx-c-wide" data-ax="gx-ds-refill-in-hand" data-t="ds-refill-done">It came</button>`,
-  }[refill.stage];
-  const choosing = ['offer', 'failed'].includes(refill.stage);
-  const how = choosing
-    ? `<div class="a-seg" role="group" aria-label="How to get it">${choice('Delivery')}${choice('Pickup')}</div>`
-    : `<div class="a-b" style="display:flex;align-items:center;gap:12px">${axi(refill.fulfilment === 'Delivery' ? 'car' : 'store', 26, 2)}${esc(refill.fulfilment === 'Delivery' ? 'Bring it to me' : `I’ll pick it up at ${PHARMACY.name}`)}</div>`;
-  return `<div class="gx-c-col"><div class="a-row"><span class="gx-c-row-art">${foodArt('pills', 60)}</span><div><div class="a-ttl">${esc(`${medicine.name} ${medicine.dose || ''}`.trim())}</div><div class="a-sub">${PHARMACY.count} pills · ${PHARMACY.name}</div></div><span class="gx-c-amt">${money(PHARMACY.cents)}</span></div>${how}<div class="gx-c-btns gx-c-main">${action}</div></div>`;
-}
-
-function rideThere() {
-  const rides = LAYER.need('rides');
-  if (refill.fulfilment === 'Delivery' || !rides || !rides.isSetUp() || !rides.draftTo) return '';
-  return `<button class="a-row" style="border:0;width:100%;text-align:left;font:inherit;cursor:pointer" data-ax="gx-ds-ride-there" data-t="ds-ride-there"><span class="gx-c-row-art">${axi('car', 34, 2)}</span><div><div class="a-ttl">Get a ride there</div><div class="a-sub">${esc(PHARMACY.name)}</div></div><span class="chev">${axi('chevR', 26, 2.4)}</span></button>`;
-}
-
-LAYER.act('ds-ride-there', () => {
-  const rides = LAYER.need('rides');
-  if (rides && rides.draftTo) rides.draftTo('pharmacy', ['Medicine', 'gx-ds-refill-back']);
-});
-
-LAYER.act('ds-refill-back', () => openDelivery('refill'));
+const topView = () => shopView();
+const topViewName = () => 'shop';
 
 function deliveryRender() {
   if (!deliverySetUp()) return notSetUpView('delivery', 'basket');
   if (!X.online) return LAYER.ui.needsInternet('Delivery needs the internet.');
-  if (delivery.view === 'shop' && setup.delivery.groceries) return shopView();
   if (delivery.view === 'order') return orderView();
-  if (delivery.view === 'refill' && setup.delivery.pharmacy) return refillView();
+  if (delivery.view === 'refill') return notSetUpView('pharmacy', 'pill');
   return topView();
 }
 
@@ -465,7 +405,6 @@ LAYER.view('delivery', {
   },
   header: () => {
     if (!deliverySetUp() || !X.online) return {};
-    if (delivery.view === 'refill' && refill.from) return { title: 'Medicine', back: refill.from, closeName: 'Medicine' };
     if (delivery.view === topViewName() || !DELIVERY_TITLES[delivery.view]) return {};
     return { title: DELIVERY_TITLES[delivery.view], back: ['Delivery', `gx-ds-view:${topViewName()}`] };
   },
@@ -474,7 +413,6 @@ LAYER.view('delivery', {
     if (!deliverySetUp()) return 'Delivery app: Not set up. Offer “Ask Susan to set this up” (target ask-setup).';
     if (delivery.view === 'shop') return `Delivery app, Groceries from ${STORE.name}: in the order ${cartLines().map((line) => line.name).join(', ') || 'nothing'}; not in it ${delivery.lines.filter((line) => !line.inCart).map((line) => line.name).join(', ')}. Total ${money(cartTotal())}. ${overLimit() ? 'Over her limit, so the button is Ask Susan to OK it (target ds-ask-susan).' : `The button is ${CHECK_OUT} (target ds-checkout); it opens the store on her order, where she taps Place order herself.`}`;
     if (delivery.view === 'order' && delivery.order) return `Delivery app, her order: ${deliveryGlance().status}.`;
-    if (delivery.view === 'refill') return `Delivery app, Medicine: ${refillMedicine().name} from ${PHARMACY.name}, ${refillLine()}. Refill (target ds-refill-ask) is her tap; she chooses Bring it to me or I’ll pick it up.`;
     return `Delivery app: ${deliveryGlance().status}.`;
   },
 });
@@ -497,11 +435,10 @@ LAYER.hook('axHome', (original) => (app) => {
 });
 
 LAYER.act('ds-ask-grace', () => {
-  LAYER.grace('What would you like, groceries or a refill?');
+  LAYER.grace('What would you like on your grocery list?');
 });
 LAYER.act('ds-view', (view) => {
   delivery.view = view;
-  refill.from = null;
   X._key = null;
 });
 
@@ -713,34 +650,6 @@ LAYER.act('ds-settle', () => {
   X._key = null;
 });
 
-LAYER.act('ds-fulfilment', (value) => {
-  if (['offer', 'failed'].includes(refill.stage)) refill.fulfilment = value === 'Pickup' ? 'Pickup' : 'Delivery';
-});
-
-LAYER.act('ds-refill-in-hand', () => {
-  if (!['ready', 'arriving'].includes(refill.stage)) return;
-  const api = remindersApi();
-  if (api && api.addSupply) api.addSupply(refillMedicine().id, PHARMACY.count);
-  refill.stage = 'offer';
-});
-
-LAYER.act('ds-refill', () => {
-  if (!['offer', 'failed'].includes(refill.stage)) return;
-  refill.medId = refillMedicine().id;
-  refill.stage = 'sending';
-  setTimeout(() => {
-    if (refill.stage !== 'sending') return;
-    refill.stage = X.online ? 'asked' : 'failed';
-    G.render();
-    if (refill.stage !== 'asked') return;
-    setTimeout(() => {
-      if (refill.stage !== 'asked') return;
-      refill.stage = refill.fulfilment === 'Pickup' ? 'ready' : 'arriving';
-      G.render();
-    }, 4000);
-  }, 1600);
-});
-
 
 const siteRow = (label, value, target) => `<div class="srow"${target ? ` data-t="${target}"` : ''}><span>${esc(label)}</span><b>${esc(withCapitalFirst(String(value)))}</b></div>`;
 const siteButton = (label, key, target, quiet, final) => `<button class="sbtn2 gx-site-btn${quiet ? ' quiet' : ''}" data-ax="${key}" data-t="${target}"${final ? ' data-final style="min-height:64px;min-width:200px;font-size:22px"' : ''}>${esc(label)}</button>`;
@@ -868,15 +777,15 @@ LAYER.act('cmp-ds-not-now', () => {
 });
 
 LAYER.act('cmp-setup', (area) => {
-  if (area === 'delivery') setup.delivery.groceries = setup.delivery.pharmacy = true;
+  if (area === 'delivery') setup.delivery.groceries = true;
   if (area === 'services') setup.services = true;
   setup.asked[area] = null;
 });
 
 
-LAYER.rule('delivery', 'Delivery: groceries come from Hillside Market; medicine is one refill from Main St Pharmacy. To change the groceries, send "groceries": {"add": "bananas"} or {"remove": "milk"} (names from [Screen now]); it only changes the list. Margaret checks out herself at Hillside Market and taps Place order there; you never order. Over $120 the button is Ask Susan to OK it. For the refill she taps Refill herself.');
+LAYER.rule('delivery', 'Delivery: groceries come from Hillside Market. To change the groceries, send "groceries": {"add": "bananas"} or {"remove": "milk"} (names from [Screen now]); it only changes the list. Margaret checks out herself at Hillside Market and taps Place order there; you never order. Over $120 the button is Ask Susan to OK it.');
 LAYER.rule('browser', 'Hillside Market’s website opens on her filled order. Read it back and ask “Does this all look right?”; only after her yes point at Place order, which she taps herself. Say her order is placed only once the page shows the order number.');
-LAYER.rule('*', 'Groceries or medicine: say what Delivery shows and offer to open it with "app": "delivery". Never say an order is placed, on its way or delivered unless Delivery shows it.');
+LAYER.rule('*', 'Groceries: say what Delivery shows and offer to open it with "app": "delivery". Never say an order is placed, on its way or delivered unless Delivery shows it.');
 
 LAYER.apply('groceries', (value) => {
   const said = [];
@@ -1011,14 +920,7 @@ function cancelAnswer() {
   return 'You haven’t ordered any groceries, so there’s nothing to cancel.';
 }
 
-const ASKS_REFILL_FOR_ME = /^\W*(yes|yeah|yep|ok|okay|sure)?\W*(do it|go ahead|order it|refill it)( for me| please)?\W*$|\b(refill|order) (it|them|my pills)\b.*\bfor me\b/;
-
 LAYER.canned((lower) => {
-  const onRefill = S.view === 'delivery' && X.online && setup.delivery.pharmacy && (delivery.view === 'refill' || (delivery.view !== 'order' && !setup.delivery.groceries));
-  if (onRefill && ['offer', 'failed'].includes(refill.stage) && ASKS_REFILL_FOR_ME.test(lower)) {
-    X.guide = { target: 'ds-refill-ask', kind: 'point' };
-    return 'Only you can order the refill. Choose Bring it to me or I’ll pick it up, then tap Refill.';
-  }
   if (lastGraceSaid().endsWith(ASKS_OPEN) && setup.delivery.groceries) {
     if (SAYS_YES.test(lower)) return openList();
     if (SAYS_NO.test(lower)) return 'All right.';
@@ -1063,12 +965,9 @@ LAYER.canned((lower) => {
     return `Here’s your list: ${listWords()}, ${money(cartTotal())}. ${needsOk ? 'Tap Ask Susan to OK it.' : `Tap ${CHECK_OUT}.`}`;
   }
   if (/\b(refill|pharmacy|pills? (are|is) running)/.test(lower)) {
-    if (!setup.delivery.pharmacy) return LAYER.notSetUpSaid('pharmacy');
-    const medicine = refillMedicine();
     openDelivery('refill');
-    if (!['offer', 'failed'].includes(refill.stage)) return `${medicine.name}: ${refillLine()}.`;
-    X.guide = { target: 'ds-refill-ask', kind: 'point' };
-    return `${medicine.name} has ${medicine.daysLeft === 1 ? '1 day' : `${medicine.daysLeft} days`} left. Choose delivery or pickup, then tap Refill.`;
+    X.guide = { target: 'ask-setup', kind: 'point' };
+    return 'Susan hasn’t set up your pharmacy yet. Tap Ask Susan to set this up.';
   }
   if (/\b(meals?|dinner delivered|take-?out)\b/.test(lower) && !setup.delivery.meals) return LAYER.notSetUpSaid('meals');
   return null;
@@ -1089,22 +988,7 @@ LAYER.scenario('Groceries arrive', () => {
 LAYER.provide('concierge', { money, tLab, whenWords, whenTitle, susan, graceLine, pendingLine, cosignPanel, decision, startCosign, notSetUpView, setup, isQuietHours, herName, minutesNow, icon, spendLimitCents, dayOffset });
 LAYER.provide('needs:delivery', deliveryNeeds);
 LAYER.provide('delivery', { isSetUp: deliverySetUp, status: () => deliveryGlance().status, open: () => openDelivery(defaultDeliveryView()) });
-LAYER.provide('refills', {
-  state: (medId) => setup.delivery.pharmacy && refill.stage !== 'offer' && medId === refill.medId ? refillLine() : null,
-  busy: (medId) => setup.delivery.pharmacy && !['offer', 'failed'].includes(refill.stage) && medId === refill.medId,
-  open: (medId, from) => {
-    if (refill.stage === 'offer' && medId) refill.medId = medId;
-    refill.from = from || null;
-    openDelivery('refill');
-  },
-});
-function refillNow() {
-  if (!setup.delivery.pharmacy || !['asked', 'arriving', 'ready'].includes(refill.stage)) return [];
-  const detail = { asked: `Sent to ${PHARMACY.name}`, arriving: `${PHARMACY.name} says it arrives ${arrivalDay()}`, ready: `${PHARMACY.name} says it’s ready to pick up` }[refill.stage];
-  return [{ icon: 'pill', title: `${refillMedicine().name} refill`, detail }];
-}
-
-LAYER.provide('now:delivery', () => [...groceriesNow(), ...refillNow()]);
+LAYER.provide('now:delivery', () => groceriesNow());
 
 function groceriesNow() {
   const order = delivery.order;

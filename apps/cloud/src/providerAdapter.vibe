@@ -249,8 +249,6 @@ interface RequestContext {
   readonly deps: ProviderAdapterDeps | undefined
 }
 
-const LYFT_HEALTHCARE_DEFAULT_HOST = "https://api.lyft.com"
-
 const PositiveAdapterInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
 const PositiveAdapterFinite = Schema.Finite.check(Schema.isGreaterThan(0))
 
@@ -331,15 +329,13 @@ function readOptionalEnvString(env: ProviderAdapterEnv, key: string): string | u
 
 function isLyftHealthcareConfigured(env: ProviderAdapterEnv): boolean {
   return (
-    readOptionalEnvString(env, "LYFT_HEALTHCARE_API_KEY") !== undefined ||
+    readOptionalEnvString(env, "LYFT_HEALTHCARE_API_URL") !== undefined &&
     readOptionalEnvString(env, "LYFT_HEALTHCARE_CLIENT_TOKEN") !== undefined
   )
 }
 
 function lyftUpstreamHeaders(ctx: RequestContext, idempotencyKey?: string, hasBody = false): Readonly<Record<string, string>> | undefined {
-  const upstreamToken =
-    readOptionalEnvString(ctx.env, "LYFT_HEALTHCARE_CLIENT_TOKEN") ??
-    readOptionalEnvString(ctx.env, "LYFT_HEALTHCARE_API_KEY")
+  const upstreamToken = readOptionalEnvString(ctx.env, "LYFT_HEALTHCARE_CLIENT_TOKEN")
   if (upstreamToken === undefined) return undefined
   return {
     accept: "application/json",
@@ -385,8 +381,9 @@ function callLyftApi<T>(
   },
 ): Promise<AdapterResult<T>> {
   const headers = lyftUpstreamHeaders(ctx, opts.idempotencyKey, opts.body !== undefined)
-  const url = resolveVendorUrl(readOptionalEnvString(ctx.env, "LYFT_HEALTHCARE_BASE_URL"), LYFT_HEALTHCARE_DEFAULT_HOST, opts.path)
-  if (headers === undefined || url === undefined) {
+  const base = readOptionalEnvString(ctx.env, "LYFT_HEALTHCARE_API_URL")
+  const url = base === undefined ? undefined : resolveVendorUrl(base, base, opts.path)
+  if (headers === undefined || url === undefined || url.host === ctx.url.host) {
     return Promise.resolve({ ok: false, status: 503, error: "lyft_healthcare_unconfigured", retryable: true })
   }
   return callVendorAndMap({

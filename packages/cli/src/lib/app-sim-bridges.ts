@@ -239,6 +239,7 @@ function inferFileMime(filename: string, bytes: Buffer): { readonly kind: "photo
 export function createDesktopFilesStore(): DesktopFilesStore {
   const files = new Map<string, StoredFileEntry>();
   const leases = new Set<string>();
+  let held: { readonly lease: string; readonly entry: StoredFileEntry } | undefined;
 
   const toCatalogEntry = (entry: StoredFileEntry) => ({
     id: entry.id,
@@ -281,6 +282,7 @@ export function createDesktopFilesStore(): DesktopFilesStore {
     if (method === "close") {
       const lease = asString(payload.lease);
       if (lease) leases.delete(lease);
+      if (held?.lease === lease) held = undefined;
       return {};
     }
     if (method === "list") {
@@ -334,7 +336,22 @@ export function createDesktopFilesStore(): DesktopFilesStore {
     }
     if (method === "remove") {
       const id = asString(payload.id);
-      if (id) files.delete(id);
+      const entry = files.get(id);
+      held = entry ? { lease: asString(payload.lease), entry } : undefined;
+      files.delete(id);
+      return {};
+    }
+    if (method === "restore") {
+      if (held === undefined || held.lease !== asString(payload.lease) || held.entry.id !== asString(payload.id)) {
+        throw new Error("That file is no longer held");
+      }
+      const { entry } = held;
+      held = undefined;
+      files.set(entry.id, entry);
+      return toCatalogEntry(entry);
+    }
+    if (method === "forget") {
+      if (held?.entry.id === asString(payload.id)) held = undefined;
       return {};
     }
     if (method === "commit") {
@@ -350,17 +367,25 @@ export function createDesktopFilesStore(): DesktopFilesStore {
   };
 }
 
+type PlaywrightBoundaryFrame = {
+  parentFrame(): PlaywrightBoundaryFrame | null;
+  frameElement(): Promise<{ getAttribute(name: string): Promise<string | null> }>;
+  page(): { url(): string };
+};
+
 export type PlaywrightBoundaryRouteRequest = {
   url(): string;
   method(): string;
   headers(): Record<string, string>;
   postDataBuffer(): Buffer | null;
+  isNavigationRequest(): boolean;
+  frame(): PlaywrightBoundaryFrame;
 };
 
 export type PlaywrightBoundaryRoute = {
   request(): PlaywrightBoundaryRouteRequest;
   fulfill(options: { status: number; headers?: Record<string, string>; body?: Buffer | string }): Promise<void>;
-  continue?(): Promise<void>;
+  fallback?(): Promise<void>;
 };
 
 export type PlaywrightRoutablePage = {
@@ -370,7 +395,7 @@ export type PlaywrightRoutablePage = {
   ): Promise<void>;
 };
 
-async function forwardBoundaryRoute(route: PlaywrightBoundaryRoute, upstreamOrigin: string): Promise<void> {
+export async function forwardBoundaryRoute(route: PlaywrightBoundaryRoute, upstreamOrigin: string): Promise<void> {
   const req = route.request();
   const parsed = URL.parse(req.url());
   if (!parsed) {
@@ -402,15 +427,50 @@ async function forwardBoundaryRoute(route: PlaywrightBoundaryRoute, upstreamOrig
   await route.fulfill({ status: res.status, headers: outHeaders, body });
 }
 
+export const googleSignInOrigin = "https://accounts.google.com";
+
+export function refusesEmbeddedSignIn(url: string): boolean {
+  return URL.parse(url)?.origin === googleSignInOrigin;
+}
+
+async function websiteNavigating(request: PlaywrightBoundaryRouteRequest): Promise<string | undefined> {
+  if (!request.isNavigationRequest()) return undefined;
+  const frame = request.frame();
+  if (frame.parentFrame()?.parentFrame() !== null) return undefined;
+  const website = await frame.frameElement().then((element) => element.getAttribute("data-page")).catch(() => null);
+  return website ?? undefined;
+}
+
+function windowShowsAddress(request: PlaywrightBoundaryRouteRequest): boolean {
+  try {
+    return /^https?:/iu.test(request.frame().page().url());
+  } catch {
+    return false;
+  }
+}
+
+export function opensWebsiteWindow(request: PlaywrightBoundaryRouteRequest, graceOrigin: string): boolean {
+  if (!request.isNavigationRequest() || windowShowsAddress(request)) return false;
+  const opener = request.headers().referer;
+  return opener ? URL.parse(opener)?.origin !== graceOrigin : refusesEmbeddedSignIn(request.url());
+}
+
 export async function installEmulatedNetworkBoundaryRoutes(args: {
   readonly page: PlaywrightRoutablePage;
   readonly googleOrigin: string;
   readonly stripeOrigin: string;
+  readonly refuseSignIn?: (surfaceId: string, url: string) => void;
 }): Promise<void> {
   if (typeof args.page.route !== "function") return;
-  await args.page.route("https://accounts.google.com/**", (route) =>
-    forwardBoundaryRoute(route, args.googleOrigin),
-  );
+  await args.page.route(`${googleSignInOrigin}/**`, async (route) => {
+    const website = args.refuseSignIn && await websiteNavigating(route.request());
+    if (website === undefined) {
+      await forwardBoundaryRoute(route, args.googleOrigin);
+      return;
+    }
+    args.refuseSignIn?.(website, route.request().url());
+    await route.fulfill({ status: 204 });
+  });
   await args.page.route("https://checkout.stripe.com/**", (route) =>
     forwardBoundaryRoute(route, args.stripeOrigin),
   );

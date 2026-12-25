@@ -359,6 +359,7 @@ function GroceriesSection({ onCancel }: { onCancel: (id: string) => void }) {
               disabled={!online || itemCount === 0 || note === "" || openOrder !== undefined}
               data-story='spec/concierge/groceryAndErrands.md, "Story: Restock the usual"'
               data-quint="buildReviewableCart"
+              data-tablet-only="true"
               onClick={() =>
                 void run((care) =>
                   care.buildGroceryCart({ id: `order-${deliveries.orders.length + 1}`, channel, itemCount, deliveryNote: note }),
@@ -471,6 +472,7 @@ function MedicineRefillsSection({
                       size="pill"
                       data-story='spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"'
                       data-quint="completeRefill"
+                      data-tablet-only="true"
                       onClick={() => void run((care) => care.completeMedicationRefill(med.medId))}
                     >
                       <Check size={22} aria-hidden />
@@ -483,6 +485,7 @@ function MedicineRefillsSection({
                       disabled={!online}
                       data-story='spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"'
                       data-quint="requestPharmacyRefill"
+                      data-tablet-only="true"
                       onClick={() => void run((care) => care.requestMedicationRefill(med.medId, offer.fulfilment))}
                     >
                       Refill

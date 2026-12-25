@@ -192,7 +192,7 @@ variable "deploy_role_arn" {
 }
 
 variable "zone1_baa_executed" {
-  description = "Whether the AWS BAA covering Zone 1 has been executed."
+  description = "Whether the AWS BAA covering Zone 1 has been executed; missed-reminder alerts stay off until it is."
   type        = bool
   default     = false
   nullable    = false
@@ -225,4 +225,44 @@ variable "livekit_baa_url" {
     condition     = var.livekit_baa_url == null || can(regex("^https://[a-z0-9.-]+$", var.livekit_baa_url))
     error_message = "livekit_baa_url must be an https URL or null."
   }
+}
+
+variable "fcm_origin" {
+  description = "Android push origin, or null when Android alerts are not set up. The enclave-runtime secret must hold FCM_AUTH_TOKEN before this is set."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.fcm_origin == null || can(regex("^https://[a-z0-9.-]+$", var.fcm_origin))
+    error_message = "fcm_origin must be an https URL or null."
+  }
+}
+
+variable "fcm_project_id" {
+  description = "Firebase project that holds the Companion's Android app."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = (var.fcm_project_id == null) == (var.fcm_origin == null)
+    error_message = "fcm_project_id must be set exactly when fcm_origin is set."
+  }
+}
+
+variable "apns_origin" {
+  description = "Apple push origin, or null when iPhone alerts are not set up. The enclave-runtime secret must hold APNS_AUTH_TOKEN before this is set."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.apns_origin == null || can(regex("^https://[a-z0-9.-]+$", var.apns_origin))
+    error_message = "apns_origin must be an https URL or null."
+  }
+}
+
+variable "apns_bundle_id" {
+  description = "Bundle ID of the Companion's iPhone app."
+  type        = string
+  default     = "technology.graceful.companion"
+  nullable    = false
 }

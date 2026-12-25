@@ -972,6 +972,12 @@ button.pvbtn{cursor:pointer}
   -webkit-backdrop-filter:blur(12px) saturate(1.9) brightness(1.06)!important;backdrop-filter:blur(12px) saturate(1.9) brightness(1.06)!important;
   box-shadow:inset 0 1.5px .5px rgba(255,255,255,.95),inset 0 -1px 1px rgba(255,255,255,.55),inset 0 0 0 1px rgba(255,255,255,.45),inset 0 -10px 18px -12px rgba(59,47,99,.10),0 0 0 .5px rgba(59,47,99,.10),0 8px 24px rgba(59,47,99,.12),0 2px 4px rgba(59,47,99,.06)!important}
 .screen .gwin .cap,.chat-white .gwin .cap{background:linear-gradient(to bottom,rgba(255,255,255,.80),rgba(255,255,255,.66),rgba(255,255,255,.72))!important}
+/* a need's home: a small dot on Settings and on Settings › Email & calendar */
+.rail .tile[data-rail="Settings"]{position:relative}
+.ndot{display:inline-block;width:12px;height:12px;border-radius:50%;background:#B3261E;margin-left:auto;flex:none}
+.rail .tile .ndot{position:absolute;top:10px;right:26px;margin:0}
+.a-nav .a-ni{position:relative}
+.a-nav .a-ni .ndot{position:absolute;left:30px;top:10px;width:11px;height:11px;margin:0;box-shadow:0 0 0 2px #FFFFFF}
 </style>
 
 <div class="top"><h1>Grace · tablet prototype</h1></div>
@@ -1043,7 +1049,7 @@ button.pvbtn{cursor:pointer}
     </div></div>
   </div>
   <div class="netbar" aria-label="Prototype controls: the internet"><b>Try it</b><button class="sbtn" id="nbDown">Wi-Fi drops</button><button class="sbtn" id="nbInet">Internet stops, Wi-Fi stays on</button><button class="sbtn" id="nbRem">A reminder is due</button><button class="sbtn" id="nbDay">The next day</button><button class="sbtn" id="nbAsk">Margaret types a question</button><button class="sbtn" id="nbTalk">Margaret starts talking</button></div>
-  <div class="netbar"><b>Notice</b><button class="sbtn" id="ntOut">Gmail signs out</button><button class="sbtn" id="ntOk">Success</button><button class="sbtn" id="ntUndo">With Undo</button><button class="sbtn" id="ntErr">Error, 2 buttons</button></div>
+  <div class="netbar"><b>Notice</b><button class="sbtn" id="ntNoMail">No email yet</button><button class="sbtn" id="ntOut">Gmail signs out</button><button class="sbtn" id="ntOk">Success</button><button class="sbtn" id="ntUndo">With Undo</button><button class="sbtn" id="ntErr">Error</button></div>
   <div class="side" hidden aria-hidden="true">
     <section class="card">
       <h2>Speak as Margaret</h2>
@@ -1080,6 +1086,8 @@ button.pvbtn{cursor:pointer}
       <div class="row seg" role="radiogroup" aria-labelledby="chatL"><button class="sbtn" data-chatbg="white" role="radio" aria-checked="true">White, lilac bubbles</button><button class="sbtn" data-chatbg="glass" role="radio" aria-checked="false">Lilac glass (earlier)</button></div>
       <div class="stat" id="chipL">Answer chips</div>
       <div class="row seg" role="radiogroup" aria-labelledby="chipL"><button class="sbtn" data-chipstyle="ink" role="radio" aria-checked="true">Margaret’s ink</button><button class="sbtn" data-chipstyle="glass" role="radio" aria-checked="false">Glass (earlier)</button></div>
+      <div class="stat" id="rcptL">After Submit payment</div>
+      <div class="row seg" role="radiogroup" aria-labelledby="rcptL"><button class="sbtn" data-receipt="number" role="radio" aria-checked="true">Confirmation number</button><button class="sbtn" data-receipt="none" role="radio" aria-checked="false">Thank you only</button><button class="sbtn" data-receipt="restart" role="radio" aria-checked="false">Tablet restarts</button></div>
       <div class="stat" id="vdefL">Grace’s voice starts</div>
       <div class="row seg" role="radiogroup" aria-labelledby="vdefL"><button class="sbtn" data-vdef="on" role="radio">On</button><button class="sbtn" data-vdef="off" role="radio">Off</button></div>
       <label class="stat" for="voiceSel">Grace’s voice</label>
@@ -1160,6 +1168,7 @@ const PAGES={
  account:{title:'Credit card · Chase',url:'chase.com/card',desc:'Credit card ending 7731 summary: statement balance $84.20, minimum payment $35.00, due Thursday Nov 12 2026, current balance $112.55, no payment scheduled. A Pay card button.',targets:{balance:'The statement balance and due date rows',paycard:'Pay card button (Margaret taps it)'}},
  pay:{title:'Pay your card · Chase',url:'chase.com/pay',desc:'Pay your card form. Pay from: Checking ending 4821. Amount options: Statement balance $84.20, Minimum payment $35.00. Payment date field. A Continue button. Current values: AMOUNT, DATE.',targets:{from:'Pay-from account (Checking ••4821)',amount:'Amount choices',date:'Payment date field',continue:'Continue button (Margaret taps it)'}},
  review:{title:'Review payment · Chase',url:'chase.com/pay/review',desc:'Review your payment: pay to card ••7731, from Checking ••4821, amount AMOUNT, date DATE, no fee. A Submit payment button.',targets:{summary:'The payment summary',submit:'Submit payment button (Margaret taps it; this moves money)'}},
+ thanks:{title:'Thank you · Chase',url:'chase.com/pay/done',desc:'The page says "Thank you. We have your request to pay AMOUNT on DATE." It shows no confirmation number and does not say the payment is scheduled, so the result is not known.'},
  done:{title:'Payment scheduled · Chase',url:'chase.com/pay/done',desc:'Payment scheduled. Confirmation 4F7K-22Q for AMOUNT on DATE.',targets:{confirmation:'Confirmation number'}}
 };
 const AMT={statement:'$84.20',minimum:'$35.00'};
@@ -1167,12 +1176,13 @@ function amtText(){return S.site.amount?AMT[S.site.amount]:'not chosen';}
 function pageState(){if(AXREADY){if(APPS.includes(S.view))return axState();axState();return pageState0()+' '+axState.brief;}return pageState0();}
 function pageState0(){
   if(S.view==='home'&&S.paid)return `Home screen is showing. The Chase payment is finished and scheduled, so the task is done: if Margaret closed the browser, that's her wrapping up. Don't offer to open Chase or revisit the bill; just acknowledge briefly (or say nothing more than a short, warm close). Only open it again if she asks. Grace's window is ${S.expanded?'EXPANDED':'compact'}.`;
+  if(S.view==='home'&&S.earlier)return `Home screen is showing. The tablet restarted after Margaret tapped Submit payment on chase.com, so the result of that payment is not known. If she wants to pay, first say exactly "I'm not sure your last payment went through. Let's look before paying again." Never say it went through or that it did not.`;
   if(S.view==='home'&&!S.task)return `Home screen is showing (cards: Calendar, Email, Internet). Nothing has been asked of you yet, so don't bring up the browser or any website; just help with what she says. To go to the bank website, use action open_site. Grace's window is ${S.expanded?'EXPANDED':'compact'}.`;
-  if(S.view==='home')return `Home screen is showing (cards: Calendar, Email, Internet). The browser is ${S.browserClosed?'closed':'hidden; its page is kept as it was'}. ${S.left?'Margaret chose to leave the website, so ASK before opening it again (e.g. "Shall I open the internet and go to Chase?" with chips ["Yes, open Chase","Not now"]) and use action open_site ONLY in the reply right after she says yes to that offer.':'The website isn\'t open yet. If she has already agreed to you opening it (for example she said yes to watching you open it), use action open_site now: never ask again for something she has agreed to.'} Nothing to point at. Grace's window is ${S.expanded?'EXPANDED':'compact'}.`;
+  if(S.view==='home')return `Home screen is showing (cards: Calendar, Email, Internet). The browser is ${S.browserClosed?'closed':'hidden; its page is kept as it was'}. ${S.left?'Margaret chose to leave the website, so ASK before opening it again (e.g. "Shall I open chase.com?" with chips ["Yes, open chase.com","Not now"]) and use action open_site ONLY in the reply right after she says yes to that offer.':'The website isn\'t open yet. If she has already agreed to you opening it (for example she said yes to watching you open it), use action open_site now: never ask again for something she has agreed to.'} Nothing to point at. Grace's window is ${S.expanded?'EXPANDED':'compact'}.`;
   const P=PAGES[S.page];let d=P.desc.replace('EMPTY_OR_FILLED',S.site.password?'filled in by Margaret':'empty').replace(/AMOUNT/g,amtText()).replace(/DATE/g,S.site.date||'not set');
   const t=P.targets?Object.entries(P.targets).map(([k,v])=>k+' = '+v).join('; '):'none';
   const vis=$('pg').clientHeight,where=Object.keys(P.targets||{}).map(k=>{const o=offScreen(rectOf(k),vis);return o==='down'?k+' is below the visible part':(o==='up'?k+' is above the visible part':null);}).filter(Boolean);
-  return `Browser page: ${d} Targets you can point at: ${t}.${where.length?' Not on screen right now: '+where.join('; ')+'. If you point at one of these, say in a few words where it is ("Pay card is a little further down. Scroll down, or tap the arrow."). Never say you will scroll for her.':''} Grace's window is ${S.expanded?'EXPANDED (covering the page, so the page is hidden)':'compact (the page is visible above it)'}.`;
+  return `Browser page: ${d}${S.task||S.page==='newtab'?'':' Margaret is not paying a bill with you now: do not point at anything or bring the bill up unless she asks.'} Targets you can point at: ${t}.${where.length?' Not on screen right now: '+where.join('; ')+'. If you point at one of these, say in a few words where it is ("Pay card is a little further down. Scroll down, or tap the arrow."). Never say you will scroll for her.':''} Grace's window is ${S.expanded?'EXPANDED (covering the page, so the page is hidden)':'compact (the page is visible above it)'}.`;
 }
 function sfield(id,val,ph,masked){const f=S.kb==='site'&&S.kbField===id;const v=masked?'•'.repeat(val.length):esc(val);
   return `<div class="sfield${f?' focus':''}" data-f="${id}" data-t="${id}" role="textbox" aria-label="${esc(ph)}" tabindex="0">${v||(f?'':'<span style="color:#8A939C">'+esc(ph)+'</span>')}${f?'<span class="caret"></span>':''}</div>`;}
@@ -1208,6 +1218,7 @@ function renderSite(){
       ${s.err?`<div class="serr">${esc(s.err)}</div>`:''}<div style="margin-top:20px"><button class="sbtn2" data-act="continue" data-t="continue">Continue</button></div></div>`;
     if(p==='review')h+=`<div class="scard" data-t="summary" style="top:84px"><div style="font-size:22px;font-weight:700;margin-bottom:6px">Review your payment</div>${[['Pay to','Card ••7731'],['Pay from','Checking ••4821'],['Amount',amtText()],['Date',s.date],['Fee','$0.00']].map(r=>`<div class="srow"><span>${r[0]}</span><b>${esc(r[1])}</b></div>`).join('')}</div>
       <div style="position:absolute;left:40px;top:372px;display:flex;gap:16px;align-items:center"><button class="sbtn2" data-act="submit" data-t="submit">Submit payment</button><button class="sbtn2" style="background:#fff;color:#1F3A5F;box-shadow:inset 0 0 0 1px #1F3A5F" data-act="edit">Edit</button></div>`;
+    if(p==='thanks')h+=`<div class="scard" style="top:84px"><div style="font-size:24px;font-weight:700">Thank you</div><p style="font-size:18px;line-height:26px">We have your request to pay ${amtText()} to card ••7731 on ${esc(s.date)}.</p></div>`;
     if(p==='done')h+=`<div class="scard" style="top:84px"><div style="font-size:24px;font-weight:700;color:#1E7A46">Payment scheduled</div><p style="font-size:18px;line-height:26px">Thanks. Your payment of ${amtText()} to card ••7731 is scheduled for ${esc(s.date)}.</p><div data-t="confirmation" style="display:inline-block;font-size:18px">Confirmation <b>4F7K-22Q</b></div></div>`;
   }
   if(AXREADY&&!X.online&&(p==='newtab'||S._offPage))h=`<div class="webnote" role="status"><span class="wi">${netMark(34)}</span><h2>${noInet()?'Connected, but no internet':'Not connected to the internet'}</h2><p>Websites need the internet.</p><button class="a-btn prom" data-netfix>${netBtn()}</button></div>`;
@@ -1227,6 +1238,8 @@ $('pg').addEventListener('click',e=>{
   if(a==='paycard'){go('pay');siteEvent('Margaret tapped Pay card.','You tapped Pay card.');}
   if(a==='continue'){if(!S.site.amount||!S.site.date){S.site.err='Choose an amount and a date.';render();siteEvent('Margaret tapped Continue, but the amount or date is missing, so the site shows “Choose an amount and a date.”','You tapped Continue.');return;}go('review');siteEvent('Margaret tapped Continue.','You tapped Continue.');}
   if(a==='edit'){go('pay');siteEvent('Margaret tapped Edit to change the payment.','You tapped Edit.');}
+  if(a==='submit'&&S.noNumber){go('thanks');siteEvent('Margaret tapped Submit payment. The page says thank you but shows no confirmation number, so the result is not known.','You tapped Submit payment.');return;}
+  if(a==='submit'&&S.restarts){S.earlier=true;S.task=false;S.guide=null;S.g=null;S.user=null;S.log=[];S.liveIdx=0;resetBrowser();S.view='home';S.open=true;render();return;}
   if(a==='submit'){go('done');siteEvent('Margaret tapped Submit payment. The payment is scheduled.','You tapped Submit payment.');}
 });
 document.querySelector('.bz-bar').addEventListener('click',e=>{const b=e.target.closest('[data-b]');if(!b)return;const k=b.dataset.b;
@@ -1359,6 +1372,12 @@ const waitMsg=(t,i)=>`<div class="uline"><div class="ub">${TAIL_R}${esc(t)}</div
 function pastEntry(e){if(e.act)return actLine(e.act);let p='';if(e.user)p+=umsg(e.user);if(e.note)p+=noteMsg(e.note,e.cut);if(e.partial)return p+gmsg(esc(e.partial.replace(/[.!?]+$/,''))+'— <span class="stn">Interrupted</span>'); /* it dropped while the reply was still arriving: what came, then the mark */
  if(!e.cut&&(e.text||e.heard))p+=gmsg(e.heard?esc(e.heard.replace(/[,.;:!?]+$/,''))+'— <span class="stn">Interrupted</span>':esc(e.text));return p;}
 
+const BILL_ENDS=["I paid it","I'll do it later"];
+const billOpen=()=>S.task&&S.view==='browser'&&['signin','account','pay','review','thanks'].includes(S.page);
+const endChip=(t,i)=>uchip(t,`data-end="${i}" data-story='spec/app/billCues.md, "Story: Pay my bill with my own taps while Grace keeps pace"' data-quint="billAnswers"`);
+const noNumberCard=()=>`<div class="gline"><div class="gb sys" role="status">${TAIL_L}<span class="gtxt"><b>Let’s check whether it went through</b><br>The page says thank you, but I don't see a confirmation number.</span><button class="a-btn" data-recheck>Check again</button></div></div>`;
+const earlierCard=()=>`<div data-story='spec/app/workspace.md, "Story: Tap the website&#39;s button myself, and keep what may have happened"' data-quint="attemptsToLookAt"><div class="gline"><div class="gb sys" role="status">${TAIL_L}<span class="gtxt">I'm not sure your last payment went through. Let's look before paying again. It was on chase.com.</span><button class="a-btn" data-earlier="look">Open chase.com</button><button class="a-btn" data-earlier="looked">I’ve looked</button></div></div></div>`;
+function endBill(t){S.task=false;S.offer=null;S.guide=null;field.value=t;send();} /* her own words end the bill; nothing is recorded as paid */
 function renderGrace(){
   renderStrip();
   const gw=$('gwin');gw.hidden=!S.open||S.kb==='site'||!!S.mini;gw.classList.toggle('exp',S.expanded);
@@ -1386,10 +1405,13 @@ function renderGrace(){
   const myTurn=!g||['done','paused','stopped','workPaused'].includes(g.state)||S.listening;
   /* suggestions belong to the message that asked: they sit in the conversation right under it and scroll with it.
      Only on Margaret's turn after a closed question; fade while she talks; hidden while she types. */
-  const chips=(g&&g.state==='done'&&g.chips)||[];
+  const asked=(g&&g.state==='done'&&g.chips)||[],ends=!asked.length&&!!g&&g.state==='done'&&billOpen(); /* no question of Grace's is waiting: Margaret can end the bill in her own words */
+  const chips=ends?BILL_ENDS:asked;
+  if(g&&g.state==='done'&&S.page==='thanks'&&billOpen())h+=noNumberCard();
+  if(S.earlier)h+=earlierCard();
   const chipsOn=myTurn&&chips.length&&!(field.value.trim()&&!S.listening);
-  const chipHtml=chipsOn?`<div class="sugg${S.listening?' fade':''}" data-sugg="1">`+chips.map((c,i)=>uchip(c,`data-chip="${i}"`)).join('')+'</div>':'';
-  if(chipsOn)h+=`<div class="sugg${S.listening?' fade':''}" data-sugg="1">`+chips.map((c,i)=>uchip(c,`data-chip="${i}"`)).join('')+'</div>';
+  const chipHtml=chipsOn?`<div class="sugg${S.listening?' fade':''}" data-sugg="1">`+chips.map((c,i)=>ends?endChip(c,i):uchip(c,`data-chip="${i}"`)).join('')+'</div>':'';
+  if(chipsOn)h+=chipHtml;
   (S.queue||[]).forEach((t,i)=>{h+=waitMsg(t,i);});{const sy=sysNow();if(sy)h+=sysMsg(sy);}
   const box=$('msgs'),sz=(S.expanded?'e':'c'),stick=box.scrollHeight-box.scrollTop-box.clientHeight<24||box.dataset.n!==String(h.length)||box.dataset.sz!==sz;box.innerHTML=h;box.dataset.n=String(h.length);box.dataset.sz=sz;sizeCompact();if(!S.expanded&&!S._userScrolled&&!S._touch){S._prog=true;focusMsg();hideAbove();requestAnimationFrame(()=>{S._prog=false;});} /* same frame as the new words: older messages never flash */{const sc=$('scur');sc.style.visibility=S.expanded&&!sc.classList.contains('top')?'hidden':'';}
   const cr=$('crow');cr.hidden=true;cr.innerHTML='';$('gwin').classList.toggle('haschips',!!chipsOn);
@@ -1477,7 +1499,7 @@ function fitCards(){fitTops();if(!$('thLive')&&$('netThumb'))liveThumb();documen
   const th=card.querySelector('#netThumb');if(th){th.style.visibility='';const btn=card.querySelector('#netBtn');if(btn&&$('home').classList.contains('cmp')&&th.getBoundingClientRect().bottom>btn.getBoundingClientRect().top-12)th.style.visibility='hidden';}});}
 function sizeCompact(){const gw=$('gwin');if(gw.hidden)return;if(S.expanded){gw.style.height=(788-(S.kb?306:0))+'px';return;} /* explicit heights at both sizes, so every change animates */
   const c=oneItem(),sg=c&&c.classList.contains('sugg'),q=sg?c.previousElementSibling:null,h=sg?(q?q.offsetHeight:52):(c?c.offsetHeight:52),lines=Math.max(1,Math.round((h-20)/32));
-  gw.style.height=(thinkPair()?328:260+(c&&c.querySelector('.gb.sys .a-btn')?h-52:lines>=2?32:0)+(sg?70:0))+'px';} /* a question with answers: the question and its answers show together */ /* one row; a two-line message gets one more; longer ones follow what she's reading */
+  gw.style.height=(thinkPair()?328:260+((q||c)&&(q||c).querySelector('.gb.sys .a-btn')?h-52:lines>=2?32:0)+(sg?70:0))+'px';} /* a question with answers: the question and its answers show together */ /* one row; a two-line message gets one more; longer ones follow what she's reading */
 function focusMsg(){const m=$('msgs'),c=oneItem();if(c&&c.classList.contains('sugg')&&!S.expanded){m.scrollTop=m.scrollHeight;S._focusTop=m.scrollTop;return;}if(!c||thinkPair()){m.scrollTop=m.scrollHeight;S._focusTop=m.scrollTop;return;}
   const pt=parseFloat(getComputedStyle(m).paddingTop)||0,pb=parseFloat(getComputedStyle(m).paddingBottom)||0,vis=m.clientHeight-pt-pb;
   let top=c.offsetTop-pt-Math.max(0,(vis-c.offsetHeight)/2);const pale=c.querySelector('.pale'); /* a short message sits centred between the toolbars */
@@ -1491,6 +1513,9 @@ function focusMsg(){const m=$('msgs'),c=oneItem();if(c&&c.classList.contains('su
 function hideAbove(){$('msgs').querySelectorAll('.above').forEach(c=>c.classList.remove('above'));} /* nothing is hidden: the whole conversation is there; the current message is simply framed in the middle row, with earlier ones passing under the glass toolbar */
 $('ov').addEventListener('click',e=>{if(!e.target.closest('[data-gclose]'))return;e.stopPropagation();S.guide=null;renderOverlay();render();},true);
 $('crow').addEventListener('click',e=>{const b=e.target.closest('[data-chip]');if(!b||!S.g||!S.g.chips)return;field.value=S.g.chips[+b.dataset.chip];send();});
+$('msgs').addEventListener('click',e=>{const b=e.target.closest('[data-end]');if(b){endBill(BILL_ENDS[+b.dataset.end]);return;}
+  const seen=e.target.closest('[data-earlier]');if(seen){if(seen.dataset.earlier==='look'){showBrowser();go('account');}else S.earlier=false;render();return;}
+  if(e.target.closest('[data-recheck]'))siteEvent('Margaret tapped Check again. The page still shows no confirmation number, so the result is not known.','You tapped Check again.');});
 $('msgs').addEventListener('click',e=>{const b=e.target.closest('[data-chip]');if(!b||!S.g||!S.g.chips)return;const t=S.g.chips[+b.dataset.chip];field.value=t;send();});
 
 /* ================= SPEECH OUT ================= */
@@ -1703,7 +1728,9 @@ How you guide on the website:
   2. Card page: state the bill and check it ("Your bill is $84.20, due tomorrow, Thursday. Does that look right to you?") → then "Would you like to pay the $84.20 today?" → only after yes: "Tap Pay card."
   3. Payment form: offer to fill it ("Shall I fill in $84.20 and today's date for you?", chips ["Yes, fill it in","No, I'll do it"]) → after filling, check it ("Is that the right amount and date?") → then "Tap Continue."
   4. Review page: read back payee, amount and date and check ("Does this all look right?") → then "Tap Submit payment. This sends the payment."
-  5. Done: "Your payment is scheduled." and point at the confirmation number.
+  5. Done: "Your payment is scheduled." and point at the confirmation number. If the page only says thank you, say exactly "The page says thank you, but I don't see a confirmation number." Don't say it went through.
+- If she says "I paid it" or "I'll do it later", the bill is over for you: say you'll stop there, with no guide, and never say the website confirmed it.
+- If the page shows a payment for this bill is already scheduled, or that automatic payments are on, say so and don't guide her to another payment.
 - One idea per turn. When you first show her the bill, state it and check it looks right ("Does that look right to you?", chips ["Yes, that's right","That doesn't look right"]); ask about paying only in the next turn ("Would you like to pay the $84.20 today?"), and point at Pay card only after she says yes. If something doesn't look right to her, slow down: ask what seems different and say nothing has been paid.
 - You explain the steps out loud in "say": what to do, why, and what happens next. The on-page guide is only a marker: a title of at most 5 words naming the one action or the one fact ("Type your password", "Tap Continue", "Statement balance: $84.20"), and a detail ONLY for an essential fact on the page (an amount, a date, a confirmation number). Never put reassurance or explanation in the guide.
 - If your window is EXPANDED, the page is hidden. Before open_site or fill, ask whether she wants to watch ("I'll open Chase's website. Would you like to watch me do it?" with chips ["Yes, show me","No, go ahead"]). Whatever she answers, send the action in your next reply: if she wants to watch, the page comes into view; if not, you do it while your window stays as it is and you tell her when it's done. Asking is about watching, not permission: she already asked you to do it. When you want to point at something while EXPANDED, don't send "guide" yet: ask "It's on the page. Shall I show you there?" with chips ["Yes, show me","Not now"], and send the guide only after she agrees.
@@ -1738,7 +1765,7 @@ function dedupe(say,working){
     return true;});
   return out.join('').trim();
 }
-function canned(t){if(t.includes('\n'))return [...new Set(t.split('\n').filter(x=>x.trim()&&!/^\[/.test(x)).map(x=>canned(x)))].filter((x,i,a)=>a.length<2||x!=='Hello, Margaret.'||i===0).join(' ');t=t.toLowerCase();return /^(hi|hello|hey)\b/.test(t.trim())?'Hello, Margaret.':/remind|glasses/.test(t)?'I’ll remind you Thursday at 9 AM to bring your glasses to Dr. Patel.':/calendar|today|appointment|doctor/.test(t)?'You have Dr. Patel Thursday at 10 AM, at the Main Street clinic. Nothing else until Saturday, when Susan picks you up for lunch at noon.':/email|susan|mail/.test(t)?'You have two new emails. Susan sent photos from Lily’s recital, and Main St Clinic sent a reminder about your appointment.':/bill|pay|chase/.test(t)?'Your Chase bill is $84.20, due tomorrow. I can walk you through paying it whenever you’re ready.':/weather/.test(t)?'It will be sunny this afternoon, about 52 degrees. A light coat should be enough.':/thank/.test(t)?'You’re welcome, Margaret.':'Of course. Tell me a little more, and I’ll help you with it.';}
+function canned(t){if(t.includes('\n'))return [...new Set(t.split('\n').filter(x=>x.trim()&&!/^\[/.test(x)).map(x=>canned(x)))].filter((x,i,a)=>a.length<2||x!=='Hello, Margaret.'||i===0).join(' ');t=t.toLowerCase();return /^(hi|hello|hey)\b/.test(t.trim())?'Hello, Margaret.':/^i paid it|^i'll do it later/.test(t.trim())?'Okay, I’ll stop helping with the bill.':/no confirmation number/.test(t)?'The page says thank you, but I don\'t see a confirmation number.':/remind|glasses/.test(t)?'I’ll remind you Thursday at 9 AM to bring your glasses to Dr. Patel.':/calendar|today|appointment|doctor/.test(t)?'You have Dr. Patel Thursday at 10 AM, at the Main Street clinic. Nothing else until Saturday, when Susan picks you up for lunch at noon.':/email|susan|mail/.test(t)?'You have two new emails. Susan sent photos from Lily’s recital, and Main St Clinic sent a reminder about your appointment.':/bill|pay|chase/.test(t)?'Your Chase bill is $84.20, due tomorrow. I can walk you through paying it whenever you’re ready.':/weather/.test(t)?'It will be sunny this afternoon, about 52 degrees. A light coat should be enough.':/thank/.test(t)?'You’re welcome, Margaret.':'Of course. Tell me a little more, and I’ll help you with it.';}
 async function ask(text,isEvent){
   if(!X.online){S.history.push({role:'user',content:text});return;}
   const retry=S._retry;S._retry=false;S.pend=isEvent?S.pend:text;
@@ -1792,8 +1819,8 @@ async function ask(text,isEvent){
       S.history[S.asstIdx].content=JSON.stringify({working:null,action:'none',fill:null,say:q,guide:null,chips:['Yes, show me','No, go ahead']});
       S.log[S.liveIdx].note=null;S.log[S.liveIdx].text=q;S._result=null;applyGuide(null);say(q,true,['Yes, show me','No, go ahead']);}
     else if(out.action==='open_site'&&S.view==='home'&&!S.openOffered&&!S.paid&&!S._consent){ /* Grace never changes the view on her own: ask first */
-      const q='Shall I open the internet and go to Chase?';S.openOffered=true;S.offer={type:'home',out,spoken};S.history[S.asstIdx].content=JSON.stringify({working:null,action:'none',fill:null,say:q,guide:null,chips:['Yes, open Chase','Not now']});
-      S.log[S.liveIdx].note=null;S.log[S.liveIdx].text=q;S._result=null;applyGuide(null);say(q,true,['Yes, open Chase','Not now']);}
+      const q='Shall I open chase.com?';S.openOffered=true;S.offer={type:'home',out,spoken};S.history[S.asstIdx].content=JSON.stringify({working:null,action:'none',fill:null,say:q,guide:null,chips:['Yes, open chase.com','Not now']});
+      S.log[S.liveIdx].note=null;S.log[S.liveIdx].text=q;S._result=null;applyGuide(null);say(q,true,['Yes, open chase.com','Not now']);}
     else doOut(out,spoken,chips);
   }catch(e){
     if(e&&e.code==='cancelled')return;S.history.pop();const code=e&&e.code;
@@ -1802,7 +1829,7 @@ async function ask(text,isEvent){
     if(S.g?.state==='thinking')say("Sorry, I didn’t catch that. Could you say it again?",false);
   }
 }
-/* An answered offer ("Would you like to watch?", "Shall I open the internet?") runs the action Grace already decided on,
+/* An answered offer ("Would you like to watch?", "Shall I open chase.com?") runs the action Grace already decided on,
    instead of asking the AI again (which could repeat the question). t is what Margaret said; null when she answered by doing it (collapsing the window). */
 function answerResume(t){if(!S.resumeOffer||!ACT)return false;
   const yes=/\b(yes|yeah|yep|sure|ok|okay|please|carry on|go on|continue|go ahead)\b/i.test(t)&&!/\b(no|nope|not now)\b/i.test(t),no=/\b(no|nope|not now|stop|leave it)\b/i.test(t);
@@ -1966,9 +1993,10 @@ document.querySelectorAll('[data-vdef]').forEach(b=>b.addEventListener('click',(
 S.sound=VDEF;drawVdef();
 /* prototype control: compare answer-chip treatments */
 document.querySelectorAll('[data-chatbg]').forEach(b=>b.addEventListener('click',()=>{$('screen').classList.toggle('chat-white',b.dataset.chatbg==='white');document.querySelectorAll('[data-chatbg]').forEach(x=>x.setAttribute('aria-checked',String(x===b)));drawChips();}));
+document.querySelectorAll('[data-receipt]').forEach(b=>b.addEventListener('click',()=>{S.noNumber=b.dataset.receipt==='none';S.restarts=b.dataset.receipt==='restart';document.querySelectorAll('[data-receipt]').forEach(x=>x.setAttribute('aria-checked',String(x===b)));}));
 document.querySelectorAll('[data-chipstyle]').forEach(b=>b.addEventListener('click',()=>{const g=b.dataset.chipstyle==='glass';$('screen').classList.toggle('chips-glass',g);document.querySelectorAll('[data-chipstyle]').forEach(x=>x.setAttribute('aria-checked',String(x===b)));}));
 $('restartB').addEventListener('click',()=>{S.sound=VDEF;dropAct();stopTTS();stopListening();clearTimeout(workTimer);ctl?.abort();
-  setTimeout(startPulse,300);Object.assign(S,{closedMid:false,resumeOffer:false,left:false,task:false,mini:false,paid:false,offer:null,watch:null,showOffered:false,openOffered:false,addrTyping:null,view:'home',browserClosed:true,open:false,started:false,g:null,user:null,kb:null,kbField:null,history:[],log:[],liveIdx:0,expanded:false,lastUser:null,page:'newtab',hist:['newtab'],hi:0,site:{username:'margaret.h',password:'',amount:null,date:'',err:''},guide:null,cursor:null,tipGiven:false,pendingEvents:[]});
+  setTimeout(startPulse,300);Object.assign(S,{closedMid:false,resumeOffer:false,earlier:false,left:false,task:false,mini:false,paid:false,offer:null,watch:null,showOffered:false,openOffered:false,addrTyping:null,view:'home',browserClosed:true,open:false,started:false,g:null,user:null,kb:null,kbField:null,history:[],log:[],liveIdx:0,expanded:false,lastUser:null,page:'newtab',hist:['newtab'],hi:0,site:{username:'margaret.h',password:'',amount:null,date:'',err:''},guide:null,cursor:null,tipGiven:false,pendingEvents:[]});
   Object.assign(X,{online:true,cause:null,netCheck:null});Object.assign(S,{micNet:false,pend:null,_up:false,queue:[],sys:null,resume:null,_offPage:false,_retry:false});X.wifi.steps=false;pendingAfter=null;field.value='';render();});
 var AXREADY=false;
 /* ================= APPS AND DEVICE: Calendar, Email, Settings, Volume, Wi-Fi, text size, "Hey Grace" ================= */
@@ -2029,7 +2057,7 @@ $('bwin').insertAdjacentHTML('afterend','<div class="bwin appw" id="awin" hidden
 $('screen').insertAdjacentHTML('beforeend','<div class="axdim" id="axDim"></div><div id="axPop"></div><div id="axBan"></div><div id="axScrim"></div><div class="zzsleep" id="axSleep" hidden></div><div class="axtoast" id="axToast" role="status"></div>');
 
 /* ---------- helpers ---------- */
-function axToast(html,undo){if(/^No internet/.test(html))return;const net=/online|^Connected to/i.test(html),err=/couldn|didn.t/i.test(html);notice({i:net?railSig(3):err?axi('alert',30,2.2):axi('check',30,2.8),c:err?'err':net?'':'ok',t:html.replace('. Grace can talk again.',''),l:net?'Grace can talk again.':'',b:undo?[['Undo','undo',1]]:[]},undo?10000:8000);}
+function axToast(html,undo){if(/^No internet/.test(html))return;const net=/online|^Connected to/i.test(html),err=/couldn|didn.t/i.test(html);notice({i:net?railSig(3):err?axi('alert',30,2.2):axi('check',30,2.8),c:err?'err':net?'':'ok',t:html.replace('. Grace can talk again.',''),l:net?'Grace can talk again.':'',b:undo?[['Undo','undo',1]]:[]},10000);}
 function axTell(forGrace,line){ /* something Margaret did in an app, for Grace's record */ if(S.open&&S.task)siteEvent(forGrace,line,false);else S.history.push({role:'user',content:'[Event] '+forGrace});}
 function axOpen(app,sub){X.view=app;S.view=app;if(sub)Object.assign(X[app==='calendar'?'cal':app==='email'?'mail':'set'],sub);render();}
 function rings(){ /* Grace's pointers inside an app: anchored to the element, so they stay put */ }
@@ -2089,7 +2117,8 @@ function resumeGrace(){if((S.queue||[]).length){sendWaiting();return;}const q=S.
 function netFix(){X.pop=null;drawPop();Object.assign(X.wifi,{join:null,detail:null,forgetAsk:null,steps:noInet()});X.netCheck=null;S.view='settings';X.set.page='Wi-Fi';if(S.open){S.expanded=false;hideGrace();}else render();}
 $('msgs').addEventListener('click',e=>{if(e.target.closest('[data-netfix]'))netFix();const w=e.target.closest('[data-wx]');if(w){S.queue.splice(+w.dataset.wx,1);if(!S.queue.length)S.sys=null;render();}});
 $('pg').addEventListener('click',e=>{if(e.target.closest('[data-netfix]'))netFix();});
-function railWifi(){const t=document.querySelector('.rail [data-rail="Wi-Fi"]');if(!t)return;const W=X.wifi,cur=X.online&&W&&W.nets.find(x=>x.n===W.cur),sig=['no','weak','good','strong'];
+function acNeeds(){return !mailAccs().length||X.acc.list.some(a=>(a.mail||a.cal)&&!a.ok);}
+function railWifi(){{const st=document.querySelector('.rail [data-rail="Settings"]');if(st){let d=st.querySelector('.ndot');if(acNeeds()&&!d){d=document.createElement('span');d.className='ndot';d.setAttribute('aria-hidden','true');st.appendChild(d);}else if(!acNeeds()&&d)d.remove();}}const t=document.querySelector('.rail [data-rail="Wi-Fi"]');if(!t)return;const W=X.wifi,cur=X.online&&W&&W.nets.find(x=>x.n===W.cur),sig=['no','weak','good','strong'];
  const [ic,lab]=W&&W.busy?[railSig(0,'rwc'),'Wi-Fi, connecting to '+W.busy]:W&&W.signin?[wifiSlash(28),'Wi-Fi, sign-in needed']:X.online?[railSig(cur?cur.sig:3),'Wi-Fi, connected'+(cur?', '+sig[cur.sig]+' signal':'')]:noInet()?[noNet(28),'Wi-Fi, connected, but no internet']:[wifiSlash(28),'Wi-Fi, not connected'];
  t.innerHTML=ic+'Wi-Fi';t.setAttribute('aria-label',lab);
  const a=$('askB');if(a){a.classList.toggle('off',!X.online);a.setAttribute('aria-label',X.online?'Ask Grace':'Ask Grace. Grace is offline: she needs the internet to talk.');if(X.online&&X.pop==='Ask'){X.pop=null;drawPop();}}}
@@ -2115,13 +2144,17 @@ function drawPop(){const box=$('axPop');$('screen').classList.toggle('popup',!!X
 function drawBanner(){const b=$('axBan');if(X.sleep){b.innerHTML='';X._nk='';return;}
  const out=X.acc.list.find(a=>(a.mail||a.cal)&&!a.ok),told=S.open&&!!sysNow(),says=!S.open&&['email','browser'].includes(S.view)||(!S.open&&S.view==='settings'&&X.set.page==='Wi-Fi'),ev=X.cal.events.find(e=>e.id===1);
  let n=X.ntc;
- if(!n){if(X.banner)n={i:axi('bell',30,2.2),c:'',t:ev?ev.title:'Reminder',l:ev?dRel(ev.day)+' at '+tLab(ev.start)+' · Main St clinic':'',b:[['See details','bandetail',1],['Later','bandismiss']],x:'bandismiss'};
-  else if(!X.online&&X.netBan&&!X.netBanX&&!told&&!(says&&Date.now()-X.netBanNew>8000))n={i:netMark(30),c:'',t:noInet()?'Connected, but no internet':'No internet right now',l:'Grace and email need it.',b:[[noInet()?'Get help':'Connect','fixwifi',1]],x:'netbanx'};
-  else if(out&&!X.outX)n={i:axi('alert',30,2.2),c:'err',t:out.name+' needs you to sign in',l:'New email won’t come in until you do.',b:[['Sign in','acresign:'+out.id,1]],x:'outx'};}
+ /* a notice announces; the need keeps its home on screen. Each one leaves after 10 s except a reminder, which stays until she taps */
+ if(!n){const now=Date.now(),C=[];X.ann=X.ann||{};
+  if(X.banner)C.push({stay:1,n:{i:axi('bell',30,2.2),c:'',t:ev?ev.title:'Reminder',l:ev?dRel(ev.day)+' at '+tLab(ev.start)+' · Main St clinic':'',b:[['See details','bandetail',1]],x:'bandismiss'}});
+  if(!X.online&&X.netBan&&!X.netBanX&&!told&&!says)C.push({k:'net:'+X.cause,n:{i:netMark(30),c:'',t:noInet()?'Connected, but no internet':'No internet right now',l:'Grace and email need it.',b:[[noInet()?'Get help':'Connect','fixwifi',1]],x:'netbanx'}});
+  if(out&&!X.outX&&X.online)C.push({k:'out:'+out.id,n:{i:axi('alert',30,2.2),c:'err',t:out.name+' needs you to sign in',l:'New email won’t come in until you do.',b:[['Sign in','acresign:'+out.id,1]],x:'outx'}});
+  if(!mailAccs().length&&!X.addX&&!S.open&&S.view==='home')C.push({k:'add',n:{i:axi('mail',30,2.2),c:'',t:'Add your email',l:'Then your messages, appointments and photos show up here.',b:[['Add email','addemail',1]],x:'addx'}});
+  for(const c of C){if(c.stay){n=c.n;break;}const t=X.ann[c.k]??(X.ann[c.k]=now);if(now-t<10000){n=c.n;clearTimeout(X._annT);X._annT=setTimeout(()=>{X._nk='';drawBanner();},10050-(now-t));break;}}}
  if(!n){b.innerHTML='';X._nk='';return;}
  const gw=$('gwin'),bottom=24,k=n.t; /* always 24px from the edge, over everything; nothing under it moves */
  b.innerHTML=`<div class="ntc${X._nk===k?' still':''}" role="${n.c==='err'?'alert':'status'}" style="bottom:${bottom}px"><span class="ni ${n.c}">${n.i}</span><span class="nt"><b>${n.t}</b>${n.l?`<span>${n.l}</span>`:''}</span>${(n.b||[]).map(([t,a,p])=>`<button class="nb${p?' p':''}" data-ax="${a}">${t}</button>`).join('')}${`<button class="nx" data-ax="${n.x||'ntcx'}" aria-label="Close">${axi('x',26,2.2)}</button>`}</div>`;X._nk=k;}
-function notice(n,ms=8000){X.ntc=n;clearTimeout(X._tt);drawBanner();if(ms)X._tt=setTimeout(()=>{X.ntc=null;X.mail.undo=null;drawBanner();},ms);}
+function notice(n,ms=10000){X.ntc=n;clearTimeout(X._tt);drawBanner();if(ms)X._tt=setTimeout(()=>{X.ntc=null;X.mail.undo=null;drawBanner();},ms);}
 
 /* ---------- Home cards follow the data ---------- */
 /* an empty card keeps its shape: faded rows where its rows would be */
@@ -2130,11 +2163,11 @@ const SPARK='<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke=
 function homeCards(){const cc=document.querySelector('.lc[data-app="Calendar"]');if(cc){const box=cc.querySelector('.lpanel')?.parentElement||cc.querySelector('.lghost')?.parentElement;if(box){
   const up=vEv().filter(e=>e.day>=D0).sort((a,b)=>a.day-b.day||a.start-b.start).slice(0,3);
   box.innerHTML=!up.length?hmGhost()+`<div class="lwait" style="margin-top:auto"><span style="display:flex;color:#9D8BF0">${SPARK}</span><span>Ask Grace to add an appointment.</span></div>`:up.map(e=>`<div class="lpanel" data-ev="${e.id}" style="display:flex;align-items:center;gap:18px;padding:16px 20px"><div style="width:74px;flex:none;text-align:center"><b style="display:block;font-size:18px;line-height:22px;letter-spacing:.06em;color:${e.red?'#E5577A':'#4B5163'}">${sameD(e.day,D0)?'TODAY':WK[e.day.getDay()].toUpperCase()}</b><span style="display:block;font-size:22px;line-height:28px;font-weight:700">${tLab(e.start)}</span></div><div style="width:2px;align-self:stretch;border-radius:1px;background:${e.red?'#E5577A':'#9D8BF0'}"></div><div><b style="display:block;font-size:24px;line-height:30px">${esc(e.title)}</b><span style="display:block;font-size:20px;line-height:26px;color:#4B5163">${esc(e.who?e.who+' · '+e.where.split(' · ')[0]:e.where)}</span></div></div>`).join('');
-  const st=cc.querySelector('.st');if(st){st.textContent=!X.online||calAccs().some(a=>!a.ok)?'Last updated a few minutes ago':!up.length?'Nothing planned':vEv().some(e=>sameD(e.day,D0))?'Today':'Nothing today';cc.setAttribute('aria-label','Calendar: '+st.textContent);}}}
+  const st=cc.querySelector('.st');if(st){const cOut=X.online&&calAccs().find(a=>!a.ok);st.style.color=cOut?'#B3261E':'';st.textContent=cOut?cOut.name+' needs you to sign in':!X.online?'Last updated a few minutes ago':!up.length?'Nothing planned':vEv().some(e=>sameD(e.day,D0))?'Today':'Nothing today';cc.setAttribute('aria-label','Calendar: '+st.textContent);}}}
  const ec=document.querySelector('.lc[data-app="Email"]');if(ec){const st=ec.querySelector('.st'),un=vMail().filter(m=>m.folder==='inbox'&&m.unread);
   const box=ec.querySelector('.lpanel')?.parentElement||ec.querySelector('.lghost')?.parentElement;
-  if(box){if(!mailAccs().length){box.innerHTML=hmGhost(true);st.textContent='No email added yet';}
-   else{box.innerHTML=(un.length?un:vMail().filter(m=>m.folder==='inbox')).slice(0,2).map(m=>`<div class="lpanel" style="display:flex;align-items:center;gap:16px;padding:14px 18px">${av(m.av,52).replace('class="a-av"','class="a-av hav"')}<div style="min-width:0"><b style="display:block;font-size:22px;line-height:28px">${esc(m.from)}${m.unread?' <span style="display:inline-block;width:10px;height:10px;margin-left:6px;border-radius:50%;background:#7C5BD6;vertical-align:middle"></span>':''}</b><span style="display:block;font-size:20px;line-height:26px;color:#4B5163;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(m.subj)}</span></div></div>`).join('')||hmGhost(true);st.textContent=!X.online||mailAccs().some(a=>!a.ok)?'Last updated a few minutes ago':un.length?un.length+' new':'All caught up';}ec.setAttribute('aria-label','Email: '+st.textContent);}}
+  if(box){if(!mailAccs().length){box.innerHTML=hmGhost(true);st.style.color='';st.textContent='No email added yet';}
+   else{box.innerHTML=(un.length?un:vMail().filter(m=>m.folder==='inbox')).slice(0,2).map(m=>`<div class="lpanel" style="display:flex;align-items:center;gap:16px;padding:14px 18px">${av(m.av,52).replace('class="a-av"','class="a-av hav"')}<div style="min-width:0"><b style="display:block;font-size:22px;line-height:28px">${esc(m.from)}${m.unread?' <span style="display:inline-block;width:10px;height:10px;margin-left:6px;border-radius:50%;background:#7C5BD6;vertical-align:middle"></span>':''}</b><span style="display:block;font-size:20px;line-height:26px;color:#4B5163;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(m.subj)}</span></div></div>`).join('')||hmGhost(true);const mOut=X.online&&mailAccs().find(a=>!a.ok);st.style.color=mOut?'#B3261E':'';st.textContent=mOut?mOut.name+' needs you to sign in':!X.online?'Last updated a few minutes ago':un.length?un.length+' new':'All caught up';}ec.setAttribute('aria-label','Email: '+st.textContent);}}
  requestAnimationFrame(()=>{const ic=document.querySelector('.lc[data-app="internet"]');if(ic){/* no Open button: the whole card opens the browser; offline, a tap explains */if(!X.online)$('netSub').textContent='';}});}
 
 /* ---------- app header ---------- */
@@ -2323,9 +2356,10 @@ function trustDlg(){const n=X.wifi.trust;if(!n)return '';
   <div class="a-s" style="margin-top:14px">Only trust it if you are at ${esc(n)} now. If you’re not sure, ask Grace.</div>
   <div class="a-btns"><button class="a-btn prom" data-ax="wtrust">${axi('check',22,2.4)}Trust and join</button><button class="a-btn" data-ax="wtrustgrace">Ask Grace</button><button class="a-btn" data-ax="wtrustno">Cancel</button></div></div></div>`;}
 /* Joining: the password page and sign-in sheet close at once and the network waits in the top row. A network that needs web sign-in opens its sign-in page by itself; closing it leaves Sign in in the top row. */
-function wifiConnect(n){const W=X.wifi;Object.assign(W,{busy:n,fail:null,signin:null,join:null,portal:null,show:false});render();setTimeout(()=>{const nt=W.nets.find(x=>x.n===n);W.busy=null;if(nt&&nt.fails&&!nt.failed){nt.failed=true;W.fail=n;render();notice({i:axi('alert',30,2.2),c:'err',t:'Couldn’t join '+esc(n),l:'Move closer to the internet box and try again.',b:[['Try again','wretry',1]],x:'ntcx'},0);return;}if(nt&&nt.portal&&!nt.signed){W.signin=n;W.portal=n;W.user='';W.pw='';W.agree=false;render();return;}W.err=0;W.show=false;W.portal=null;W.signin=null;W.cur=n;W.join=null;W.pw='';const k=W.nets.find(x=>x.n===n);if(k)k.known=true;netUp('Connected to '+esc(n)+'. Grace can talk again.');axTell('Margaret joined the Wi-Fi network “'+n+'”. The tablet is online.','You joined '+n+'.');},1600);}
+function wifiConnect(n){const W=X.wifi;Object.assign(W,{busy:n,fail:null,signin:null,join:null,portal:null,show:false});render();setTimeout(()=>{const nt=W.nets.find(x=>x.n===n);W.busy=null;if(nt&&nt.fails&&!nt.failed){nt.failed=true;W.fail=n;render();if(!(S.view==='settings'&&X.set.page==='Wi-Fi'))notice({i:axi('alert',30,2.2),c:'err',t:'Couldn’t join '+esc(n),l:'Move closer to the internet box and try again.',b:[['Try again','wretry',1]],x:'ntcx'},0);return;}if(nt&&nt.portal&&!nt.signed){W.signin=n;W.portal=n;W.user='';W.pw='';W.agree=false;render();return;}W.err=0;W.show=false;W.portal=null;W.signin=null;W.cur=n;W.join=null;W.pw='';const k=W.nets.find(x=>x.n===n);if(k)k.known=true;netUp('Connected to '+esc(n)+'. Grace can talk again.');axTell('Margaret joined the Wi-Fi network “'+n+'”. The tablet is online.','You joined '+n+'.');},1600);}
 /* ---------- EMAIL ACCOUNTS (Settings › Email & calendar) ---------- */
-const PROVS=[['G','Gmail','','gmail.com'],['O','Outlook','Also Hotmail, Live and MSN','outlook.com'],['Y','Yahoo','','yahoo.com'],['i','iCloud','Apple’s email','icloud.com'],['A','AOL','','aol.com'],['@','Other email','','']];
+const PROVS=[['G','Gmail','','gmail.com'],['O','Outlook','Also Hotmail, Live, MSN and Microsoft 365','outlook.com'],['Y','Yahoo','','yahoo.com'],['i','iCloud','Apple’s email','icloud.com'],['A','AOL','','aol.com'],['@','Other email','','']];
+const PREADY=['Gmail'],PLATER='Outlook or Hotmail, Yahoo, iCloud, AOL and other email aren’t ready yet, but you can still read them on their own websites.';
 const PURL={Gmail:'accounts.google.com',Outlook:'login.live.com',Yahoo:'login.yahoo.com',iCloud:'appleid.apple.com',AOL:'login.aol.com'};
 const ACOL=['#8E7CC3','#4F7FB5','#5E8C6A','#B07AA1','#B5643F'];
 function accs(){return X.acc.list;}
@@ -2344,10 +2378,10 @@ function mailBanners(){let h='';const bad=X.acc.list.filter(a=>a.mail&&!a.ok);
  if(X.acc.syncing&&accOf(X.acc.syncing))h+=`<div class="a-row" style="margin:0 0 16px;min-height:76px"><span style="display:flex"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="#9D8BF0" stroke-opacity=".25" stroke-width="3"/><path d="M12 3a9 9 0 0 1 9 9" stroke="#7A63EE" stroke-width="3" stroke-linecap="round"><animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="1s" repeatCount="indefinite"/></path></svg></span><div><div class="a-ttl">Getting your ${esc(accShort(X.acc.syncing))} email…</div><div class="a-sub">The newest come first. Older ones keep arriving while you read.</div></div></div>`;
  return h;}
 function mailEmpty(){hdr('Email',{icon:'mail'});
- return `<div class="acempty"><span class="big">${axi('mail',48,1.9)}</span><h3 class="a-h" style="font-size:32px;line-height:40px;margin-top:26px">Get your email on this tablet</h3><div class="a-s" style="margin-top:10px;font-size:20px;line-height:30px">Sign in to the email you already use, like Gmail or Outlook. Its calendar and contacts can come too.</div><div class="a-btns" style="margin-top:28px;justify-content:center"><button class="a-btn prom" data-ax="acgo">${axi('mail',22,2.2)}Connect your email</button><button class="a-btn" data-ax="acgrace">Ask Grace to help</button></div></div>`;}
+ return `<div class="acempty"><span class="big">${axi('mail',48,1.9)}</span><h3 class="a-h" style="font-size:32px;line-height:40px;margin-top:26px">Get your email on this tablet</h3><div class="a-s" style="margin-top:10px;font-size:20px;line-height:30px">Sign in to the email you already use, like Gmail. Its calendar and contacts can come too.</div><div class="a-btns" style="margin-top:28px;justify-content:center"><button class="a-btn prom" data-ax="acgo">${axi('mail',22,2.2)}Connect your email</button><button class="a-btn" data-ax="acgrace">Ask Grace to help</button></div></div>`;}
 function calBanner(){if(calAccs().length||X.acc.calBanX)return '';return acBan(axi('cal',26,2),'Connect your email to keep your calendar up to date','Appointments from your email show up here automatically.',`<button class="a-btn" data-ax="acgo">Connect email</button>`,'calbanx');}
 function evTag(e){if(!calAccs().length)return '';return `<span class="actag2">${e.acct&&e.acct!=='tablet'&&accOf(e.acct)?esc(accOf(e.acct).name):'On this tablet'}</span>`;}
-function provGrid(bare){return `${bare?'':'<div class="a-h2" style="margin:22px 0 0">Which email do you use?</div>'}<div class="acgrid"${bare?' style="margin-top:16px"':''}>${PROVS.map(([l,n,d])=>`<div class="a-row" data-ax="acprov:${n}" data-t="prov-${n}"><span class="actile">${l==='@'?axi('mail',26,2):l}</span><div><div class="a-ttl">${n}</div>${d?`<div class="a-sub">${d}</div>`:''}</div></div>`).join('')}</div>${bare?'':`
+function provGrid(bare){return `${bare?'':'<div class="a-h2" style="margin:22px 0 0">Which email do you use?</div>'}<div class="acgrid" data-story='spec/app/accounts.md, "Story: Connect the email I already use"' data-quint="chooseProvider"${bare?' style="margin-top:16px"':''}>${PROVS.map(([l,n,d])=>[l,n,PREADY.includes(n)?(meDone()?d:'Connects through your Grace account'):[d,'Not ready yet'].filter(Boolean).join(' · ')]).map(([l,n,d])=>`<div class="a-row"${PREADY.includes(n)?` data-ax="${meDone()?'acprov:'+n:'spage:Account'}" data-t="prov-${n}"`:''}><span class="actile">${l==='@'?axi('mail',26,2):l}</span><div><div class="a-ttl">${n}</div>${d?`<div class="a-sub">${d}</div>`:''}</div></div>`).join('')}</div><div class="a-s" style="margin-top:16px">If yours isn’t ready yet, you can still read it on its own website.</div>${bare?'':`
   <div class="a-panel" style="margin-top:18px;padding:16px 20px;display:flex;align-items:center;gap:16px"><div style="flex:1"><div class="a-ttl" style="font-size:20px">Not sure which?</div><div class="a-s">Look at your email address: the part after the @ tells you. Grace can help.</div></div><button class="a-btn" data-ax="acgrace">Ask Grace</button></div>`}`;}
 function acHdr(){const A=X.acc,p=A.page;if(!p)return {icon:'gear'};
  if(p==='add')return {title:'Add an email',back:['Email & calendar','acback']};
@@ -2375,10 +2409,10 @@ function accPage(){const A=X.acc,p=A.page,o=A.other;
  const offer=`<button class="g-row" data-ax="acgrace"><span class="gt"><svg width="24" height="24" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M12 2.5c.5 4.6 2.9 7 7.5 7.5-4.6.5-7 2.9-7.5 7.5-.5-4.6-2.9-7-7.5-7.5 4.6-.5 7-2.9 7.5-7.5z"/></svg></span><span style="flex:1">${A.linkErr?'Want Grace to walk you through it?':'Not sure how? Ask Grace to help.'}</span>${axi('chevR',28,2.4)}</button>`;
  if(A.link){const pr=A.link.prog,ln=(ok,t)=>`<div class="${ok?'ok':''}"><span style="width:28px;text-align:center;font-weight:800">${ok?'✓':'…'}</span>${t}</div>`;
   return `<div class="stp on" style="gap:24px"><div class="b"><div class="t">Finish on your phone</div><div class="d">We texted a link to ${esc(X.me.num)}.</div>
-   <ol style="margin:14px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:10px;font:500 22px/30px Figtree,Arial,sans-serif;color:#1C2030"><li><b style="color:#3B2F63">1</b>&nbsp; Tap the link in the text from Grace.</li><li><b style="color:#3B2F63">2</b>&nbsp; Choose your email, like Gmail or Yahoo.</li><li><b style="color:#3B2F63">3</b>&nbsp; Sign in, then tap Allow.</li></ol>
+   <ol style="margin:14px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:10px;font:500 22px/30px Figtree,Arial,sans-serif;color:#1C2030"><li><b style="color:#3B2F63">1</b>&nbsp; Tap the link in the text from Grace.</li><li><b style="color:#3B2F63">2</b>&nbsp; Choose Gmail.</li><li><b style="color:#3B2F63">3</b>&nbsp; Sign in, then tap Allow.</li></ol>
    <div class="lk-prog">${ln(true,'Link texted to '+esc(X.me.num))}${ln(pr>=1,pr>=1?'You opened the link':'Waiting for you to open the link…')}${pr>=2?ln(false,'You’re on Google’s page. Sign in, then tap Allow.'):''}</div>
    <div class="a-btns" style="margin-top:14px"><button class="a-btn" style="height:56px" data-ax="aclinkagain">Text me a new link</button><button class="a-btn" style="height:56px" data-ax="aclinkcancel">Cancel</button></div></div>${acPhone(pr)}</div>`+offer;}
- if(!accs().length)return `<div class="stp on" style="display:block"><div class="t" style="font-size:28px;line-height:34px">Get your email and calendar here</div><div class="d">Grace reads them so she can help you. She never sends, deletes or changes anything unless you say so.</div><div class="d">We’ll text a link to ${esc(X.me.num)}. You’ll finish on your phone.</div>${A.linkErr?`<div class="me-err" role="alert">${esc(A.linkErr)}</div>`:''}<div class="a-btns" style="margin-top:20px"><button class="a-btn prom" data-ax="aclink">Text me the link</button></div></div>`+offer;
+ if(!accs().length)return `<div class="stp on" style="display:block"><div class="t" style="font-size:28px;line-height:34px">Get your email and calendar here</div><div class="d">Grace reads them so she can help you. She never sends, deletes or changes anything unless you say so.</div><div class="d">We’ll text a link to ${esc(X.me.num)}. You’ll finish on your phone.</div><div class="d">Only Gmail can connect for now. ${PLATER}</div>${A.linkErr?`<div class="me-err" role="alert">${esc(A.linkErr)}</div>`:''}<div class="a-btns" style="margin-top:20px"><button class="a-btn prom" data-ax="aclink">Text me the link</button></div></div>`+offer;
  return `<div class="a-h2">On this tablet</div>`+
   accs().map(a=>`<div class="a-row" style="margin-top:10px;min-height:96px" data-ax="acopen:${a.id}" data-t="acc-${a.id}">${av(a.addr[0].toUpperCase()+':'+a.color)}<div style="min-width:0"><div class="a-ttl">${esc(a.addr)}</div><div class="a-sub">${esc(a.prov)} · ${a.ok?esc([a.mail&&'Email',a.cal&&'calendar',a.con&&'contacts'].filter(Boolean).join(', ').replace(/^./,c=>c.toUpperCase())||'Nothing turned on'):'Needs you to sign in again'}</div></div><span class="chev">${a.ok?axi('chevR',26,2.2):axi('alert',24,2.2)}</span></div>`).join('')+
   `<div class="a-btns" style="margin-top:14px"><button class="a-btn" data-ax="acadd" data-t="acadd">${axi('plus',22,2.4)}Add another email</button></div>`;}
@@ -2430,7 +2464,7 @@ function mePage(){const M=X.me;
 /* her phone, drawn beside the steps: tap it to play her side of the prototype */
 function acPhone(pr){const b='display:block;width:100%;box-sizing:border-box;margin-top:7px;padding:8px 10px;border:1px solid #C9CFD6;border-radius:8px;background:#fff;text-align:left;font:700 14px Arial,sans-serif;color:#1B2733;cursor:pointer';
  const body=pr===0?`<div style="font:700 13px Arial,sans-serif;color:#4C5966">Messages · Grace</div><button style="${b};background:#E9E9EB;border:0;border-radius:16px;font-weight:400" data-ax="phone:1">Tap to connect your email to Grace: grace.link/K7Q2</button>`
-  :pr===1?`<div style="font:700 17px/21px Arial,sans-serif">Connect your email to Grace</div>${['Gmail','Yahoo','AOL','Outlook or Hotmail','Other email'].map(n=>`<button style="${b}" data-ax="phone:${n==='Gmail'?2:'other'}">${n}</button>`).join('')}`
+  :pr===1?`<div style="font:700 17px/21px Arial,sans-serif">Connect your email to Grace</div><button style="${b}" data-ax="phone:2">Gmail</button><div style="margin-top:10px;font:400 13px/18px Arial,sans-serif;color:#4C5966">${PLATER}</div>`
   :`<div style="font:700 13px Arial,sans-serif;color:#4C5966">accounts.google.com</div><div style="font:700 16px/20px Arial,sans-serif;margin-top:6px">Grace wants to read your email and calendar</div><button style="${b};margin-top:12px;background:#1A73E8;color:#fff;border:0;text-align:center" data-ax="phone:allow">Allow</button><button style="${b};text-align:center" data-ax="phone:cancel">Cancel</button>`;
  return `<div style="flex:none;width:210px"><div style="font:700 16px Figtree,Arial,sans-serif;color:#3F3B52;margin:0 0 6px 6px">Her phone</div><div style="height:350px;box-sizing:border-box;border-radius:30px;background:#17151C;padding:10px"><div style="height:100%;box-sizing:border-box;border-radius:22px;background:#fff;padding:16px 12px;overflow:hidden;font-family:Arial,sans-serif;color:#1B2733">${body}</div></div></div>`;}
 function meDlg(){if(!X.me.dlg)return '';
@@ -2440,7 +2474,7 @@ function meDlg(){if(!X.me.dlg)return '';
 function setView(){const P=X.set.page,PIC={'Account':'users','Text size':'type','Brightness':'sun','Grace’s voice':'spk','Wi-Fi':'wifi','Email & calendar':'mail','About this tablet':'info'};
  if(P==='Account')hdr(meDone()?'Account':'Set up Grace',{icon:'users'});else if(P==='Email & calendar'){const o=acHdr();hdr(o.title||'Email & calendar',o.title?o:{icon:'mail'});}else if(P==='Wi-Fi'&&X.wifi.join)hdr('Join '+X.wifi.join,{back:['Wi-Fi','wcancel']});else if(P==='Wi-Fi'&&X.wifi.steps&&noInet())hdr('No internet',{back:['Wi-Fi','wstepsx']});else if(P==='Wi-Fi'&&X.wifi.detail)hdr(X.wifi.detail,{back:['Wi-Fi','wdetailx']});else hdr(P,{icon:PIC[P]||'gear'});
  const M=X.me,prof=`<div class="a-prof${P==='Account'?' sel':''}" data-ax="spage:Account" data-t="nav-Account"><span class="pav">${M.signed?'M':axi('users',26,2)}</span><div><div class="pn">${M.signed?esc(M.num):'Set up Grace'}</div><div class="ps">${meDone()?'Signed in to Grace':M.signed?'One more step':'So she can talk with you'}</div></div></div>`;
- const nav=`<div class="a-nav">${prof}${[['type','Text size'],['sun','Brightness'],['spk','Grace’s voice'],['wifi','Wi-Fi'],['mail','Email & calendar'],['info','About this tablet']].map(([i,t])=>`<div class="a-ni${t===P?' sel':''}" data-ax="spage:${t}" data-t="nav-${t}">${axi(i,26,2)}${t}</div>`).join('')}</div>`;
+ const nav=`<div class="a-nav">${prof}${[['type','Text size'],['sun','Brightness'],['spk','Grace’s voice'],['wifi','Wi-Fi'],['mail','Email & calendar'],['info','About this tablet']].map(([i,t])=>`<div class="a-ni${t===P?' sel':''}" data-ax="spage:${t}" data-t="nav-${t}">${axi(i,26,2)}${t}${t==='Email & calendar'&&acNeeds()?'<span class="ndot" aria-label="needs you"></span>':''}</div>`).join('')}</div>`;
  let r='';
  if(P==='Text size')r=`<div class="a-s">Changes the size of words everywhere on the tablet: Home, every app, websites, the left side and Grace’s messages.</div>
   <div class="a-panel" style="margin-top:22px;display:flex;flex-direction:column;gap:14px"><div style="font:700 26px/1.25 Figtree,Arial,sans-serif;color:#202124">Good morning, Margaret</div><div style="display:flex;align-items:center;gap:14px;padding:10px 16px;border-radius:18px;background:#fff;font:700 22px/1.25 Figtree,Arial,sans-serif;color:#202124"><span style="color:#D64545">${WK[addD(D0,1).getDay()].toUpperCase()} 10 am</span>Doctor’s appointment</div><div style="display:flex"><div class="gb" style="padding:12px 22px;border-radius:24px;background:#E6DEFF">Your doctor’s appointment is tomorrow at 10 am.</div></div></div>
@@ -2514,7 +2548,7 @@ Margaret’s tablet also has Calendar, Email and Settings apps, a Volume button 
 - Never open an app or move her to another screen on your own. Use "app" only when she asks to open something, says “show me”, or taps a chip that says so.
 - Her calendar and email are hers: DRAFT first, she decides. To add an appointment, send "calendar": {"draft": {...}} and ask (“Bridge club, Saturday at 2 pm. Shall I add it?”, chips ["Yes, add it","Change the time","No"]). Only after she says yes send "calendar": {"add": true}. To answer “what’s on…”, just say it, and point at the row if Calendar is open.
 - Email: when she’s reading an email and wants to reply, send "email": {"reply": "the full reply text in her voice, signed Love, Mom if it’s family"} — the reply opens with your words in it and you point at Send: guide {"target":"send","kind":"instruction","title":"Tap Send when it looks right"}. You never send. To find an email: "email": {"search": "word"}. To read one aloud, say its words. Never tap or follow links in emails. If an email asks for a password or money urgently, say plainly it’s a scam and suggest deleting it.
-- Email accounts: Margaret connects an email herself in Settings › Email & calendar, signing in on the email company’s own page. You never see, type or read passwords or codes. When she asks to put her email (or another email) on the tablet, that counts as asking to open it: send "app":"settings:Email & calendar" and ask which email she uses (chips like ["Gmail","Outlook or Hotmail","Yahoo","I’m not sure"]); then tell her to tap it. If an account needs her to sign in again, say which one. With more than one email, a reply goes from the address the email came to, and a new email from the address she last used with that person; she can change From.
+- Email accounts: Margaret connects an email herself in Settings › Email & calendar, signing in on the email company’s own page. You never see, type or read passwords or codes. Only Gmail can connect for now. If she asks for Outlook, Hotmail, Yahoo, iCloud, AOL or any other email, say plainly that it is not ready yet, open nothing, and tell her she can still read it on its own website. Otherwise, when she asks to put her email (or another email) on the tablet, that counts as asking to open it: send "app":"settings:Email & calendar" and, if she did not say which, ask which email she uses (chips like ["Gmail","Another email","I’m not sure"]). If an account needs her to sign in again, say which one. With more than one email, a reply goes from the address the email came to, and a new email from the address she last used with that person; she can change From.
 - Internet not connected: you can’t hear or answer Margaret until it is back; the tablet tells her. Never offer to fix it.
 - Files: everything Margaret saves is in the Files app (Photos first, then Documents). To find something, send "files": {"tab":..., "find":...}; the Files app opens on that tab and you ring the item. Then offer the obvious next step (open it). Opening Files when she asks to find something is fine.
 - Inside apps, "guide" targets come from [Screen now] (for example ev1, m-clinic, send, ts-Larger, link). Use kind "point" to show something, "instruction" (with a title of at most 5 words) when she should tap it.
@@ -2632,9 +2666,8 @@ function axClick(e){const t=e.target.closest('[data-ax]');if(!t)return;const [k,
   case 'phone':{const A=X.acc;if(!A.link)return;
    if(val==='allow'){const re=A.link.resign;A.link=null;if(re){const a=accOf(re);if(a)a.ok=true;axToast('Gmail is connected again');}else accConnect('Gmail','margaret.h@gmail.com');}
    else if(val==='cancel'){A.link=null;A.linkErr='Your email wasn’t connected. You can try again.';axTell('On her phone, Margaret tapped Cancel on Google’s page, so her email isn’t connected. Explain kindly that Allow lets you read her email and calendar to help, and that you never send, delete or change anything unless she says so. Offer to text the link again.','Your email wasn’t connected.');}
-   else if(val==='other')axToast('This prototype plays Gmail. Tap Gmail.');
    else A.link.prog=+val;break;}
-  case 'acgrace':{if(!S.open){S.open=true;S.started=true;}S.expanded=false;render();ask('[Event] Margaret tapped Ask Grace for help connecting her email to the tablet. The tablet texts a link to her mobile; on her phone she taps it, chooses her email company, signs in on that company’s own page and taps Allow. You never see or type passwords or codes. Walk her through it one step at a time, and offer to text the link again if it doesn’t arrive. If Settings › Email & calendar isn’t open, open it with "app":"settings:Email & calendar". Ask which email she uses, with chips like ["Gmail","Outlook or Hotmail","Yahoo","I’m not sure"]. If she’s not sure, ask her to read you the part of her address after the @.',true);return;}
+  case 'acgrace':{if(!S.open){S.open=true;S.started=true;}S.expanded=false;render();ask('[Event] Margaret tapped Ask Grace for help connecting her email to the tablet. The tablet texts a link to her mobile; on her phone she taps it, chooses her email company, signs in on that company’s own page and taps Allow. You never see or type passwords or codes. Walk her through it one step at a time, and offer to text the link again if it doesn’t arrive. If Settings › Email & calendar isn’t open, open it with "app":"settings:Email & calendar". Ask which email she uses, with chips like ["Gmail","Another email","I’m not sure"]. If she’s not sure, ask her to read you the part of her address after the @. Only Gmail can connect for now: if she uses any other email, say plainly that it is not ready yet and that she can still read it on its own website.',true);return;}
   case 'calbanx':X.acc.calBanX=true;break;
   case 'acprov':if(val==='Other email'){X.acc.page='other';Object.assign(X.acc.other,{email:'',pw:'',in:'',out:'',err:'',show:false});}else{X.acc.sheet={prov:val,step:'email',email:'',pw:'',code:'',err:''};axTell(`Margaret chose ${val}. ${val}’s own sign-in page is open on the tablet; she types her own email address and password there.`,'You chose '+val+'.');}break;
   case 'acadd':X.acc.page=null;X.acc.link={prog:0};X.acc.linkErr='';axToast('Link texted to '+esc(X.me.num));break;
@@ -2697,6 +2730,8 @@ function axClick(e){const t=e.target.closest('[data-ax]');if(!t)return;const [k,
   case 'gclose':X.guide=null;break;
   case 'popnet':X.pop=null;drawPop();S.view='settings';X.set.page='Wi-Fi';Object.assign(X.wifi,{join:null,forgetAsk:null,steps:false,detail:X.online?X.wifi.cur:null});if(S.open)hideGrace();break;
   case 'toastx':clearTimeout(X._tt);$('axToast').classList.remove('on');X.mail.undo=null;return;
+  case 'addemail':S.view='settings';X.set.page='Email & calendar';X.acc.page='add';break;
+  case 'addx':X.addX=true;drawBanner();return;
   case 'outx':X.outX=true;drawBanner();return;
   case 'ntcx':X.ntc=null;X.mail.undo=null;clearTimeout(X._tt);drawBanner();return;
   case 'popclose':X.pop=null;drawPop();render();return;
@@ -2724,7 +2759,7 @@ $('axSleep').addEventListener('click',()=>axWakeUp(false));
 /* ---------- rail and home ---------- */
 function axRail(name){if(name==='Settings'){X.pop=null;drawPop();S.view='settings';render();return;}
  if(name==='Volume'||name==='Wi-Fi'){X.pop=X.pop===name?null:name;drawPop();return;}}
-function axHome(app){if(app==='internet'&&!X.online){S._offPage=true;showBrowser();return true;}const a=app==='Calendar'?'calendar':app==='Email'?'email':app==='Files'?'files':null;if(a==='files'){X.files.view=null;X.files.pdf=null;}if(!a)return false;
+function axHome(app){if(app==='Email'&&!mailAccs().length){S.view='settings';X.set.page='Email & calendar';X.acc.page='add';render();return true;}if(app==='internet'&&!X.online){S._offPage=true;showBrowser();return true;}const a=app==='Calendar'?'calendar':app==='Email'?'email':app==='Files'?'files':null;if(a==='files'){X.files.view=null;X.files.pdf=null;}if(!a)return false;
  S.view=a;X.guide=null;render();return true;}
 $('home').addEventListener('click',e=>{const p=e.target.closest('[data-ev]');if(p){e.stopPropagation();S.view='calendar';X.cal.detail=+p.dataset.ev;render();}},true);
 
@@ -2749,10 +2784,10 @@ function axHeyGrace(){if(!X.online&&!S.open){if(X.sleep){X.sleep=false;drawSleep
 
 $('axHeyB').addEventListener('click',()=>axHeyGrace());
 $('axSleepB').addEventListener('click',()=>axSleep());
-function drawNetB(){$('axNetB').textContent=X.online?'Wi-Fi drops':'The internet comes back';$('axInetB').disabled=!X.online;$('nbDown').textContent=$('axNetB').textContent;$('nbInet').disabled=!X.online&&X.cause==='inet';$('nbDay').disabled=X.online||!X.netBanX;$('nbTalk').disabled=!S.open||!X.online;$('nbAsk').disabled=!S.open;$('nbTalk').title=S.open?'':'Open Ask Grace first';}
+function drawNetB(){$('axNetB').textContent=X.online?'Wi-Fi drops':'The internet comes back';$('axInetB').disabled=!X.online;$('nbDown').textContent=$('axNetB').textContent;$('nbInet').disabled=!X.online&&X.cause==='inet';$('nbDay').disabled=false;$('nbTalk').disabled=!S.open||!X.online;$('nbAsk').disabled=!S.open;$('nbTalk').title=S.open?'':'Open Ask Grace first';}
 $('axNetB').addEventListener('click',()=>X.online?netDown('wifi'):netUp());
 $('axInetB').addEventListener('click',()=>netDown('inet'));
-$('nbDown').addEventListener('click',()=>$('axNetB').click());$('nbInet').addEventListener('click',()=>netDown('inet'));{$('ntOut').addEventListener('click',()=>{const a=X.acc.list[0];if(a){a.ok=!a.ok;X.outX=false;render();}});$('ntOk').addEventListener('click',()=>axToast('Saved to Files'));$('ntUndo').addEventListener('click',()=>axToast('Moved to Trash',1));$('ntErr').addEventListener('click',()=>notice({i:axi('alert',30,2.2),c:'err',t:'Your email wasn’t sent',l:'Something went wrong. It’s still in Drafts.',b:[['Try again','ntcx',1],['Open Drafts','ntcx']],x:'ntcx'},0));}{let q=0;const Q=['What will the weather be like?','Remind me to bring my glasses to the doctor','How much is my Chase bill?','Thank you, Grace'];$('nbAsk').addEventListener('click',()=>{if(field.value.trim())return send();const t=Q[q++%Q.length];let k=0;clearInterval(X._ty);X._ty=setInterval(()=>{field.value=t.slice(0,++k);dock();if(k>=t.length){clearInterval(X._ty);renderGrace();setTimeout(send,500);}},28);});}$('nbRem').addEventListener('click',()=>{X.banner='rem';render();});$('nbDay').addEventListener('click',()=>{X.netBanX=false;render();});$('nbTalk').addEventListener('click',()=>{if(S.kb)closeKb();if(!S.mic)S.mic=true;speakAsMargaret('And remind me to bring my glasses to the eye doctor');});
+$('nbDown').addEventListener('click',()=>$('axNetB').click());$('nbInet').addEventListener('click',()=>netDown('inet'));{$('ntNoMail').addEventListener('click',()=>{const A=X.acc;if(A.list.length){A.saved=A.list;A.list=[];}else if(A.saved){A.list=A.saved;A.saved=null;}$('ntNoMail').textContent=A.list.length?'No email yet':'Email comes back';render();});$('ntOut').addEventListener('click',()=>{const a=X.acc.list[0];if(a){a.ok=!a.ok;X.outX=false;render();}});$('ntOk').addEventListener('click',()=>axToast('Saved to Files'));$('ntUndo').addEventListener('click',()=>axToast('Moved to Trash',1));$('ntErr').addEventListener('click',()=>notice({i:axi('alert',30,2.2),c:'err',t:'Your email wasn’t sent',l:'Something went wrong. It’s still in Drafts.',b:[['Try again','ntcx',1]],x:'ntcx'}));}{let q=0;const Q=['What will the weather be like?','Remind me to bring my glasses to the doctor','How much is my Chase bill?','Thank you, Grace'];$('nbAsk').addEventListener('click',()=>{if(field.value.trim())return send();const t=Q[q++%Q.length];let k=0;clearInterval(X._ty);X._ty=setInterval(()=>{field.value=t.slice(0,++k);dock();if(k>=t.length){clearInterval(X._ty);renderGrace();setTimeout(send,500);}},28);});}$('nbRem').addEventListener('click',()=>{X.banner='rem';render();});$('nbDay').addEventListener('click',()=>{X.netBanX=false;X.outX=false;X.addX=false;X.ann={};X._nk='';render();});$('nbTalk').addEventListener('click',()=>{if(S.kb)closeKb();if(!S.mic)S.mic=true;speakAsMargaret('And remind me to bring my glasses to the eye doctor');});
 $('axRemB').addEventListener('click',()=>{X.banner='rem';if(S.view!=='home'){axToast('Reminder: '+esc(X.cal.events[0].title)+' '+dRel(X.cal.events[0].day).toLowerCase()+' at '+tLab(X.cal.events[0].start));}render();});
 
 /* ================= HOME PAGES: Files card + ways to show more apps (A–H) ================= */
@@ -3112,7 +3147,6 @@ window.GraceCore={S,X,HM,APPS,AXP,PHOTO,PEOPLE,TS,D0,$,esc,axi,av,hdr,addD,sameD
   const HOME = { street: '48 Elm Street', town: 'Springfield', line: '48 Elm Street, Springfield' };
   const WEEKDAY = /\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/;
   const NOTICE_EDGE = 24;
-  const NOTICE_GAP = 16;
   const UNDO_MS = 10000;
   const UNDO_HELD_MS = 10000;
   const RECENT_ADD_MS = 120000;
@@ -3133,7 +3167,6 @@ window.GraceCore={S,X,HM,APPS,AXP,PHOTO,PEOPLE,TS,D0,$,esc,axi,av,hdr,addD,sameD
   const CANNED_FALLBACK = /Of course\. Tell me a little more, and I’ll help you with it\./g;
   const NAMED_BUTTON = /\bTap ([^.,;]+?)(?: when you’re ready)?[.,]/;
   const DOCK_GAP = 16;
-  const NOTICE_OBSTACLES = '#gwin, .gx-call-bar, .gx-call-incoming-btns, #apg .a-btn, #apg [data-final], #apg [role="switch"]';
   const VOLUME_STEP = 10;
   const TEXT_STEPS = ['Smaller', 'Normal', 'Larger', 'Largest'];
   const TEXT_WORDS = /\b(text|words?|letters|print|font|writing)\b/;
@@ -3278,7 +3311,7 @@ window.GraceCore={S,X,HM,APPS,AXP,PHOTO,PEOPLE,TS,D0,$,esc,axi,av,hdr,addD,sameD
   const ui = {
     ghost: () => '',
     graceLine: (text) => `<div class="lwait"><span class="gx-grace-mark">${axi('sparkle', 26, 2)}</span><span>${esc(text)}</span></div>`,
-    askRow: (text, key) => `<button class="a-row gx-ask-row" data-ax="${esc(key)}"><span class="gx-grace-mark">${axi('sparkle', 28, 2)}</span><span class="a-ttl">${esc(text)}</span></button>`,
+    askRow: (text, key, story = '') => `<button class="a-row gx-ask-row"${story} data-ax="${esc(key)}"><span class="gx-grace-mark">${axi('sparkle', 28, 2)}</span><span class="a-ttl">${esc(text)}</span></button>`,
     quietLine: (text, icon) => `<div class="lwait"><span class="gx-quiet-mark">${axi(icon || 'users', 26, 2)}</span><span>${esc(text)}</span></div>`,
     spinner: () => '<span class="lspin"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true" style="color:var(--gx-lavender)"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".25" stroke-width="3"/><path d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></span>',
     pendingLine: (text) => `<div class="lwait">${ui.spinner()}<span>${esc(text)}</span></div>`,
@@ -3408,16 +3441,6 @@ window.GraceCore={S,X,HM,APPS,AXP,PHOTO,PEOPLE,TS,D0,$,esc,axi,av,hdr,addD,sameD
     G.notice(held.notice, held.duration);
   }
 
-  function obstacleUnder(box, element) {
-    const rect = element.getBoundingClientRect();
-    if (!rect.width || rect.left >= box.right || rect.right <= box.left || rect.top >= box.bottom || rect.bottom <= box.top) return null;
-    const x = (rect.left + rect.right) / 2;
-    const y = (rect.top + rect.bottom) / 2;
-    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return rect;
-    const hit = document.elementFromPoint(x, y);
-    return hit && element.contains(hit) ? rect : null;
-  }
-
   function settledBox(element) {
     const running = element.getAnimations().filter((animation) => animation.playState === 'running');
     const at = running.map((animation) => animation.currentTime);
@@ -3437,25 +3460,6 @@ window.GraceCore={S,X,HM,APPS,AXP,PHOTO,PEOPLE,TS,D0,$,esc,axi,av,hdr,addD,sameD
     if (!note) return;
     note.style.bottom = `${NOTICE_EDGE}px`;
     note.style.top = '';
-    const screen = $('screen');
-    const screenBox = screen.getBoundingClientRect();
-    const scale = screenBox.height / screen.offsetHeight || 1;
-    const box = settledBox(note);
-    note.style.visibility = 'hidden';
-    const under = [...document.querySelectorAll(NOTICE_OBSTACLES)].map((element) => obstacleUnder(box, element)).filter(Boolean);
-    note.style.visibility = '';
-    if (!under.length) return;
-    const lift = (screenBox.bottom - Math.min(...under.map((rect) => rect.top))) / scale + NOTICE_GAP;
-    if (lift < screen.offsetHeight / 2) {
-      note.style.bottom = `${lift}px`;
-      return;
-    }
-    const graceBar = !$('gwin').hidden && $('gwin').classList.contains('exp') && $('gwin').querySelector('.hdr');
-    const bar = graceBar || (S.view === 'home' ? null : $('ahdr'));
-    const barBox = bar && bar.getBoundingClientRect();
-    const below = barBox && barBox.height ? (barBox.bottom - screenBox.top) / scale + NOTICE_GAP : NOTICE_EDGE;
-    note.style.bottom = 'auto';
-    note.style.top = `${below}px`;
   }
 
   const spoken = (said) => (said && typeof said === 'object' ? { text: said.text || '', chips: said.chips || null, point: said.point || null } : { text: said || '', chips: null, point: null });
@@ -7342,7 +7346,6 @@ const SERVICES = [
     if (on) dispatch('gx-cmp-setup:services');
     else if (concierge()) concierge().setup.services = false;
   } },
-  { id: 'calendar', label: 'Calendar sync', icon: 'cal', mine: true, providers: ['Google'], signIn: true, address: false, isOn: () => phone.calendarSync, turn: (on) => { phone.calendarSync = on; } },
 ];
 const serviceOf = (id) => SERVICES.find((entry) => entry.id === (id === 'calling' ? 'video' : id)) || null;
 const SETUP_MS = 1200;
@@ -7378,8 +7381,6 @@ const clockText = () => {
 const phone = {
   tab: 'home',
   role: 'admin',
-  pwShown: null,
-  pwDraft: null,
   page: null,
   sheet: null,
   callsHer: 'Mom',
@@ -7392,7 +7393,6 @@ const phone = {
   invite: null,
   plan: 'Together',
   planAsk: null,
-  calendarSync: true,
   mirrorBig: false,
   rcMode: 'tap',
   rcZoom: 'fit',
@@ -7445,7 +7445,6 @@ const her = () => phone.callsHer;
 const herPossessive = () => `${phone.callsHer}’s`;
 Object.assign(LAYER, { her, herPossessive });
 const helper = (name) => phone.circle.find((entry) => entry.name === name);
-const isAdminRole = () => phone.role === 'admin';
 const roleLabel = () => (COMPANION_ROLES.find(([id]) => id === phone.role) || [, 'Admin'])[1];
 const canSeeOf = (name) => {
   const api = callingApi();
@@ -7759,7 +7758,8 @@ const button = (label, key, options) => {
   const disabled = settings.disabled ? ' aria-disabled="true"' : '';
   const icon = settings.icon ? axi(settings.icon, 22, 2.2) : '';
   const action = key.startsWith('gx-') ? key : `gx-${key}`;
-  return `<button class="gx-cp-btn${kind}${width}${small}" data-ax="${esc(action)}"${final}${disabled}>${icon}${esc(label)}</button>`;
+  const bind = settings.bind ? ` ${settings.bind}` : '';
+  return `<button class="gx-cp-btn${kind}${width}${small}" data-ax="${esc(action)}"${bind}${final}${disabled}>${icon}${esc(label)}</button>`;
 };
 const tile = (icon, tone) => `<span class="gx-cp-tile${tone ? ` gx-cp-${tone}` : ''}">${axi(icon, 24, 2.2)}</span>`;
 const row = (settings) => {
@@ -7772,6 +7772,8 @@ const row = (settings) => {
 };
 const value = (text) => `<span class="gx-cp-value">${esc(text)}</span>`;
 const toggle = (on, key, label) => `<button class="gx-cp-switch" role="switch" aria-checked="${!!on}" aria-label="${esc(label)}" data-ax="gx-${key}"><span class="a-sw${on ? '' : ' off'}"></span></button>`;
+const alertsMissing = () => (!phone.notifications.allowed ? 'NoPhoneForAlerts' : phone.notifications.missedReminders ? '' : 'AlertsTurnedOff');
+const alertsReason = () => ({ NoPhoneForAlerts: 'Alerts are off on this phone', AlertsTurnedOff: 'Missed reminders is off in Notifications' })[alertsMissing()] || '';
 const section = (title, html) => `<section class="gx-cp-section">${title ? `<h2 class="gx-cp-h">${esc(title)}</h2>` : ''}${html}</section>`;
 const segment = (label, choices, current, key) => `<div class="gx-cp-seg" role="group" aria-label="${esc(label)}">${choices.map(([id, text]) => `<button aria-pressed="${id === current}" data-ax="gx-${key}:${esc(id)}">${esc(text)}</button>`).join('')}</div>`;
 const sheetFrame = (title, body) => `<button class="gx-cp-scrim" data-ax="gx-cp-close" aria-label="Close" tabindex="-1"></button><div class="gx-cp-sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="gx-cp-sheet-head"><h2>${esc(title)}</h2><button class="gx-cp-x" data-ax="gx-cp-close" aria-label="Close">${axi('x', 22, 2.4)}</button></div><div class="gx-cp-sheet-body">${body}</div></div>`;
@@ -8492,7 +8494,7 @@ function serviceRow(service) {
 }
 
 const limitKindsOn = () => LIMIT_KINDS.filter(([kind]) => serviceOf(kind).isOn());
-const notSetUp = () => SERVICES.filter((service) => !service.mine && !service.hers && !service.isOn());
+const notSetUp = () => SERVICES.filter((service) => !service.hers && !service.isOn());
 const andWords = (words) => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`);
 
 function limitsDetail() {
@@ -8519,19 +8521,14 @@ function momPage() {
   const waiting = phone.planAsk ? `<p class="gx-cp-note">Waiting for ${esc(her())} to say yes to ${esc(planLabel(phone.planAsk))} on her tablet.</p>` : phone.planNote ? `<p class="gx-cp-note">${esc(phone.planNote)}</p>` : '';
   const documents = LAYER.need('documents');
   const shared = documents && documents.sharedWith ? documents.sharedWith(ME).length : 0;
-  const passwords = LAYER.need('passwords');
-  const savedPasswords = passwords && passwords.items ? passwords.items().length : 0;
   const latest = phone.log[0];
   const planSection = CALLING_ON
     ? section(`How ${her()} gets help`, `${segment('Care plan', PLANS.map((entry) => [entry.id, entry.label]), phone.plan, 'cp-plan')}<p class="gx-cp-note">${esc(plan.meaning(her()))}</p>${waiting}${row({ key: 'cp-page:limits', lead: tile('coins'), title: 'Spending limits', detail: limitsDetail() })}`)
     : section('Spending & approvals', row({ key: 'cp-page:limits', lead: tile('coins'), title: 'Spending limits', detail: limitsDetail() }));
-  const pwRow = isAdminRole()
-    ? row({ key: 'cp-tab:passwords', lead: tile('lock'), title: 'Password Manager', detail: `${savedPasswords} saved · Admin only` })
-    : '';
   return `${backButton('People', 'cp-page:')}<div class="gx-cp-profile">${herPhoto(112)}<h1>${esc(her())}</h1><p>${esc(HER_FULL_NAME)}</p></div>
 ${section(`About ${her()}`, about.map(([icon, label, text]) => row({ lead: tile(icon), title: text, detail: label })).join('') + row({ key: 'cp-page:tablet-settings', lead: tile('gear'), title: 'Tablet settings & saved details', detail: `Text: ${X.ts} · Volume: ${X.vol}%` }))}
 ${planSection}
-${section('Her things', notSetUpRow() + pwRow + row({ key: 'cp-sheet:send', lead: tile('share'), title: `Send to ${her()}`, detail: 'Photos, videos, radio and shows' }) + row({ key: 'cp-sheet:documents', lead: tile('file'), title: 'Documents', detail: `${shared} shared with you` }) + row({ key: 'cp-sheet:activity', lead: tile('activity'), title: 'Activity', detail: latest ? latest.text : `Talked to Grace ${ago(phone.talkedAt)}` }))}
+${section('Her things', notSetUpRow() + row({ key: 'cp-sheet:send', lead: tile('share'), title: `Send to ${her()}`, detail: 'Photos, videos, radio and shows' }) + row({ key: 'cp-sheet:documents', lead: tile('file'), title: 'Documents', detail: `${shared} shared with you` }) + row({ key: 'cp-sheet:activity', lead: tile('activity'), title: 'Activity', detail: latest ? latest.text : `Talked to Grace ${ago(phone.talkedAt)}` }))}
 `;
 }
 
@@ -8540,26 +8537,6 @@ function tabletSettingsPage() {
   return `${backButton(her(), 'cp-page:mom')}<h1 class="gx-cp-title">Tablet settings</h1>
 ${section('Display & sound', `${segment('Text size', sizes, X.ts, 'cp-tablet-ts')}${row({ lead: tile('bell'), title: 'Tablet volume', side: stepper('Volume', `${X.vol}%`, 'cp-tablet-vol') })}`)}
 ${section('Saved home address', `<input class="gx-cp-field" data-cp-field="homeAddress" placeholder="Home address" aria-label="Home address" autocomplete="off" value="${esc(LAYER.home.line)}"><p class="gx-cp-note">Syncs live with ${esc(herPossessive())} tablet.</p>`)}`;
-}
-
-function passwordsTabScreen() {
-  if (!isAdminRole()) return homeScreen();
-  const pwApi = LAYER.need('passwords');
-  const items = pwApi && pwApi.items ? pwApi.items() : [];
-  const rows = items.map((item) => {
-    const revealed = phone.pwShown === item.id;
-    return `<div class="gx-cp-need">${row({ key: `cp-pw-reveal:${item.id}`, lead: tile('lock'), title: item.site, detail: `${item.user} · ${revealed ? item.secret : '••••••••'}` })}<div class="gx-cp-pair gx-cp-row-action">${button(revealed ? 'Hide' : 'Show', `cp-pw-reveal:${item.id}`, { small: true })}${button('Delete', `cp-pw-delete:${item.id}`, { small: true, kind: 'danger' })}</div></div>`;
-  }).join('');
-  return `<div class="gx-cp-cal-head"><h1 class="gx-cp-title" style="margin:0">Passwords</h1><button class="gx-cp-round" data-ax="gx-cp-pw-add" aria-label="Add a password">${axi('plus', 26, 2.6)}</button></div>
-<p class="gx-cp-note">Admin only. Hidden from Nurse / Caregiver and Family roles.</p>
-${section('Saved sign-ins', rows || `<div class="gx-cp-calm">No passwords saved yet</div>`)}`;
-}
-
-function pwAddSheet() {
-  if (!isAdminRole()) return '';
-  const d = phone.pwDraft || { site: '', user: '', secret: '' };
-  const ready = !!(d.site.trim() && d.user.trim() && d.secret.trim());
-  return sheetFrame('Add saved password', `<input class="gx-cp-field" data-cp-field="pwSite" placeholder="Website name (e.g. Electric Co)" aria-label="Website name" autocomplete="off" value="${esc(d.site)}"><input class="gx-cp-field" data-cp-field="pwUser" placeholder="Username or email" aria-label="Username or email" autocomplete="off" value="${esc(d.user)}"><input class="gx-cp-field" data-cp-field="pwSecret" placeholder="Password" aria-label="Password" autocomplete="off" value="${esc(d.secret)}">${button('Save password', 'cp-pw-save', { kind: 'prom', wide: true, disabled: !ready })}`);
 }
 
 function helperPage(name) {
@@ -8588,13 +8565,10 @@ function grantRows(name) {
 }
 
 function myPage() {
-  const pwRow = isAdminRole()
-    ? row({ key: 'cp-tab:passwords', lead: tile('lock'), title: 'Password Manager', detail: 'Admin only' })
-    : '';
   return `${backButton('People', 'cp-page:')}<div class="gx-cp-profile">${face(ME, 112)}<h1>${esc(ME)}</h1><p>${esc(`Your page · ${roleLabel()}`)}</p></div>
-${section('', (CALLING_ON ? (callState().proposedPhoto ? row({ key: 'cp-now:photo', lead: tile('camera'), title: 'Photo', detail: `Waiting for ${her()} to choose` }) : row({ key: 'cp-sheet:photo', lead: tile('camera'), title: 'Photo', detail: `${her()} sees it when you call` })) : '') + pwRow + row({ key: 'cp-page:notifications', lead: tile('bell'), title: 'Notifications', side: value(phone.notifications.allowed ? 'On' : 'Off') }) + row({ key: 'cp-page:quiet', lead: tile('moon'), title: 'Quiet hours', side: value(`${tLab(phone.quiet.from)} to ${tLab(phone.quiet.to)}`) }) + serviceRow(serviceOf('calendar')))}
+${section('', (CALLING_ON ? (callState().proposedPhoto ? row({ key: 'cp-now:photo', lead: tile('camera'), title: 'Photo', detail: `Waiting for ${her()} to choose` }) : row({ key: 'cp-sheet:photo', lead: tile('camera'), title: 'Photo', detail: `${her()} sees it when you call` })) : '') + row({ key: 'cp-page:notifications', lead: tile('bell'), title: 'Notifications', side: value(phone.notifications.allowed ? 'On' : 'Off') }) + row({ key: 'cp-page:quiet', lead: tile('moon'), title: 'Quiet hours', side: value(`${tLab(phone.quiet.from)} to ${tLab(phone.quiet.to)}`) }))}
 ${section(`What ${her()} lets you do`, grantRows(ME))}${REMOTE_CONTROL_ON ? `<p class="gx-cp-note">${esc(`Screen viewing and screen control are separate switches (both default off). ${her()} can also change these on her tablet.`)}</p>` : ''}
-${section(`${herPossessive()} services`, SERVICES.filter((service) => !service.mine && !service.hers).map(serviceRow).join(''))}
+${section(`${herPossessive()} services`, SERVICES.filter((service) => !service.hers).map(serviceRow).join(''))}
 ${button('Remove this phone', 'cp-sheet:remove-phone', { kind: 'danger', wide: true })}`;
 }
 
@@ -8768,7 +8742,7 @@ function addSheet() {
   const reminders = remindersApi();
   const kinds = [['appointment', 'Appointment'], ...(CALLING_ON ? [['visit', 'Video visit']] : []), ...(reminders ? [['reminder', 'Reminder']] : [])];
   const kindPicker = editing ? '' : segment('What to add', kinds, draft.kind, 'cp-draft-kind');
-  const tell = row({ lead: tile('bell'), title: draft.kind === 'reminder' ? 'Tell me if it’s not done' : `Grace tells ${her()}`, detail: draft.kind === 'reminder' ? 'Off by default' : 'She sees it on her tablet', side: toggle(draft.tell, 'cp-draft-tell', draft.kind === 'reminder' ? 'Tell me if it’s not done' : `Grace tells ${her()}`) });
+  const tell = row({ lead: tile('bell'), title: draft.kind === 'reminder' ? 'Tell me if it’s not done' : `Grace tells ${her()}`, detail: draft.kind === 'reminder' ? alertsReason() || 'Off by default' : 'She sees it on her tablet', side: draft.kind === 'reminder' && !draft.tell && alertsMissing() ? '<span class="a-sw off" role="switch" aria-checked="false" aria-disabled="true" aria-label="Tell me if it’s not done" data-story=\'spec/app/calendar.md, "Story: Be reminded at the time and say I did it"\' data-quint="mayChooseTellFamily"></span>' : toggle(draft.tell, 'cp-draft-tell', draft.kind === 'reminder' ? 'Tell me if it’s not done' : `Grace tells ${her()}`) });
   if (draft.picking === 'day') return dayPicker(draft);
   if (draft.picking === 'time') return timePicker(draft);
   const time = row({ lead: tile('clock'), title: 'Time', side: stepper('Time', tLab(draft.start), 'cp-draft-time', { pick: 'cp-draft-pick:time' }) });
@@ -8834,12 +8808,12 @@ function reminderSheet(id) {
   const rows = [
     row({ lead: tile(alarm ? 'alert' : done ? 'check' : 'bell', alarm ? 'alert' : done ? 'good' : ''), title: [tLab(entry.at), status].filter(Boolean).join(' · '), warn: alarm }),
     plan ? row({ lead: tile('clock'), title: plan.schedule }) : '',
-    plan && plan.tellCaregiver ? row({ lead: tile('users'), title: 'Tells you if not done' }) : '',
+    plan && plan.tellCaregiver ? row({ lead: tile('users'), title: 'Tells you if not done', detail: alertsReason() }) : '',
     mine ? row({ lead: face(ME, 44), title: 'Added by you' }) : '',
   ].join('');
   const actions = [
     ...(missed && CALLING_ON ? [button(`Video call ${her()}`, 'cp-call', { kind: 'prom', wide: true, icon: 'video' })] : []),
-    ...(openOrPending ? [button('Mark done', `cp-reminder-done:${entry.id}`, { kind: missed && !CALLING_ON ? 'prom' : '', wide: true, icon: 'check' })] : []),
+    ...(openOrPending ? [button('Mark done', `cp-reminder-done:${entry.id}`, { kind: missed && !CALLING_ON ? 'prom' : '', wide: true, icon: 'check', bind: `data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"' data-quint="markReminderDone"` })] : []),
     ...(canSnooze ? [button('Snooze 15m', `cp-reminder-snooze:${entry.id}`, { wide: true, icon: 'clock' })] : []),
     ...(openOrPending && plan ? [button('Skip today', `cp-reminder-skip:${plan.id}`, { wide: true, icon: 'x' })] : []),
     ...(plan ? [button('Edit reminder', `cp-reminder-edit:${plan.id}`, { wide: true, icon: 'pencil', disabled: offline })] : []),
@@ -8934,7 +8908,7 @@ function setupSheet() {
 function finishSetup(service) {
   const sheet = phone.sheet;
   if (!sheet || sheet.kind !== 'setup' || sheet.id !== service.id) return;
-  if (tabletOffline() && !service.mine) {
+  if (tabletOffline()) {
     sheet.step = 'failed';
     sheet.failure = `${herPossessive()} tablet is offline. Nothing was set up.`;
     return;
@@ -8952,7 +8926,7 @@ function finishSetup(service) {
   });
   const label = part ? `${part.label} · ${part.provider}` : service.label;
   logActivity(service.icon, `You set up ${label}${part ? '' : ` · ${sheet.provider}`}`);
-  if (!service.mine) LAYER.tell({ t: `${ME} set up ${part ? part.label : service.label}`, l: sheet.provider, i: G.av('susan', 56), c: 'ok' });
+  LAYER.tell({ t: `${ME} set up ${part ? part.label : service.label}`, l: sheet.provider, i: G.av('susan', 56), c: 'ok' });
   sheet.step = part ? 'parts' : 'done';
   sheet.part = null;
 }
@@ -9091,7 +9065,6 @@ function sheetHtml() {
     case 'remove-phone': return removePhoneSheet();
     case 'add-person': return addPersonSheet();
     case 'not-set-up': return notSetUpSheet();
-    case 'pw-add': return pwAddSheet();
     default: return '';
   }
 }
@@ -9278,7 +9251,6 @@ function tabBar() {
   const tabs = [
     ['home', 'Home', 'home'],
     ['calendar', 'Calendar', 'cal'],
-    ...(isAdminRole() ? [['passwords', 'Passwords', 'lock']] : []),
     ['people', 'People', 'users'],
   ];
   return `<nav class="gx-cp-tabs" aria-label="Companion" data-story='spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"' data-quint="tabRoute">${tabs.map(([id, label, icon]) => `<button class="gx-cp-tab" data-ax="gx-cp-tab:${id}" data-story='spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"' data-quint="tabRoute"${phone.tab === id ? ' aria-current="page"' : ''}>${axi(icon, 26, 2.2)}${label}</button>`).join('')}</nav>`;
@@ -9291,16 +9263,12 @@ function phoneHtml() {
     phone.tab = 'home';
     phone.page = null;
   }
-  if (!isAdminRole() && phone.tab === 'passwords') {
-    phone.tab = 'home';
-    phone.page = null;
-  }
   if (phone.pairing) return `<div class="gx-cp" aria-label="Susan’s phone">${statusBar()}${pairingScreen()}</div>`;
   const dropped = CALLING_ON ? droppedCall() : null;
   if (dropped) return `<div class="gx-cp" aria-label="Susan’s phone">${droppedScreen()}</div>`;
   const call = CALLING_ON ? myCall() : null;
   if (call && !phone.callMinimised) return `<div class="gx-cp" aria-label="Susan’s phone">${callScreen(call)}${sheetHtml()}</div>`;
-  const body = phone.tab === 'calendar' ? calendarScreen() : phone.tab === 'passwords' ? passwordsTabScreen() : phone.tab === 'people' ? peopleTab() : homeScreen();
+  const body = phone.tab === 'calendar' ? calendarScreen() : phone.tab === 'people' ? peopleTab() : homeScreen();
   return `<div class="gx-cp" aria-label="Susan’s phone">${statusBar()}${roleSwitcherBar()}<div class="gx-cp-body" data-cp-scroll="${esc(phone.tab + (phone.page || ''))}">${body}</div>${undoBar()}${call ? miniBar(call) : ''}${tabBar()}${sheetHtml()}</div>`;
 }
 
@@ -9309,13 +9277,12 @@ function openSheet(kind, fields) {
 }
 
 function goTab(tab) {
-  if (tab === 'passwords' && !isAdminRole()) return;
   phone.heroSaid = '';
   phone.callAgain = false;
   phone.tab = tab;
   phone.page = null;
   phone.sheet = null;
-  LAYER.companion.go(tab === 'passwords' ? 'home' : tab);
+  LAYER.companion.go(tab);
   phone.tab = tab;
 }
 
@@ -9424,12 +9391,6 @@ LAYER.act('cp-smaller', () => {
 LAYER.act('cp-role', (role) => {
   if (!COMPANION_ROLES.some(([id]) => id === role)) return;
   phone.role = role;
-  if (!isAdminRole()) {
-    phone.pwShown = null;
-    phone.pwDraft = null;
-    if (phone.tab === 'passwords') phone.tab = 'home';
-    if (phone.sheet && phone.sheet.kind === 'pw-add') phone.sheet = null;
-  }
 });
 LAYER.act('cp-perm-see', (name) => {
   if (!REMOTE_CONTROL_ON) return;
@@ -9450,32 +9411,6 @@ LAYER.act('cp-tablet-ts', (size) => {
 });
 LAYER.act('cp-tablet-vol', (step) => {
   X.vol = Math.max(0, Math.min(100, (X.vol || 70) + 10 * Number(step)));
-});
-LAYER.act('cp-pw-reveal', (id) => {
-  if (!isAdminRole()) return;
-  phone.pwShown = phone.pwShown === id ? null : id;
-});
-LAYER.act('cp-pw-add', () => {
-  if (!isAdminRole()) return;
-  phone.pwDraft = { site: '', user: '', secret: '' };
-  openSheet('pw-add');
-});
-LAYER.act('cp-pw-save', () => {
-  if (!isAdminRole() || !phone.pwDraft) return;
-  const pwApi = LAYER.need('passwords');
-  if (pwApi && pwApi.addItem && pwApi.addItem(phone.pwDraft)) {
-    logActivity('lock', `You saved a password for ${phone.pwDraft.site.trim()}`);
-    phone.pwDraft = null;
-    phone.sheet = null;
-  }
-});
-LAYER.act('cp-pw-delete', (id) => {
-  if (!isAdminRole()) return;
-  const pwApi = LAYER.need('passwords');
-  if (pwApi && pwApi.deleteItem && pwApi.deleteItem(id)) {
-    if (phone.pwShown === id) phone.pwShown = null;
-    logActivity('trash', 'You removed a saved password');
-  }
 });
 LAYER.act('cp-reminder-done', (value) => {
   const [id] = value.split(':');
@@ -10136,7 +10071,7 @@ LAYER.act('cp-setup-off', (value) => {
   else service.turn(false);
   const label = part ? part.label : service.label;
   logActivity(service.icon, `You turned off ${label}`);
-  if (!service.mine) LAYER.tell({ t: `${ME} turned off ${label}`, i: G.av('susan', 56), c: '' });
+  LAYER.tell({ t: `${ME} turned off ${label}`, i: G.av('susan', 56), c: '' });
   if (part && service.isOn()) Object.assign(phone.sheet, { confirmOff: false, step: 'parts', part: null });
   else phone.sheet = null;
 });
@@ -10569,13 +10504,6 @@ document.addEventListener('input', (event) => {
   if (name === 'rcType') {
     phone.rcTypeDraft = field.value;
   }
-  if (name === 'pwSite' || name === 'pwUser' || name === 'pwSecret') {
-    if (!phone.pwDraft) phone.pwDraft = { site: '', user: '', secret: '' };
-    const map = { pwSite: 'site', pwUser: 'user', pwSecret: 'secret' };
-    phone.pwDraft[map[name]] = field.value;
-    const save = field.closest('.gx-cp-sheet').querySelector('[data-ax="gx-cp-pw-save"]');
-    if (save) save.setAttribute('aria-disabled', String(!(phone.pwDraft.site.trim() && phone.pwDraft.user.trim() && phone.pwDraft.secret.trim())));
-  }
 });
 
 LAYER.rule('*', 'SUSAN’S PHONE: Susan, Margaret’s daughter, has the Companion on her phone. It shows her what needs her, Margaret’s calendar and video calls. When Margaret asks you to get Susan’s help with something, send "ask_susan": {"what": "<a few plain words from Margaret’s side, e.g. paying the Chase bill>"}; that only drafts it. Say exactly what the draft reads back, “Ask Susan for help with <what>? She’ll see it on her phone.”, and nothing reaches Susan until Margaret taps Ask Susan. Never say you have asked Susan, that Susan is coming or that she has seen it. When Susan asks to join or to see the screen without asking, Margaret answers with her own tap on Yes, Allow or Not now; never answer for her.');
@@ -10744,6 +10672,7 @@ LAYER.start = ((start) => () => {
 
 LAYER.provide('companion', {
   callsHer: her,
+  alertsMissing,
   tookOff: ({ title, day, start }) => phone.takenOff.push({ title: eventTitle({ title }), day, start, at: minutesNow() }),
   circle: () => phone.circle.map((entry) => entry.name),
   seesCalendar: (name) => !!(helper(name) || {}).calendar,
@@ -10794,7 +10723,6 @@ const COSIGN_TIMEOUT_MS = 25000;
 const STORE = { name: 'Hillside Market', host: 'hillsidemarket.com', orderNumber: 'HM-48213', address: LAYER.home.street, card: 'Card ••7731' };
 const CHECK_OUT = `Check out at ${STORE.name}`;
 const TELL_STORE = `Tell ${STORE.name}`;
-const PHARMACY = { name: 'Main St Pharmacy', count: 30, cents: 1000, offerDays: 7 };
 
 const FOOD_ART = {
   milk: '<path d="M27 30 33 16h14l6 14z" fill="#6F97E8"/><rect x="27" y="29" width="26" height="38" rx="4" fill="#fff" stroke="#CDD5E6" stroke-width="2"/><rect x="32" y="40" width="16" height="13" rx="3" fill="#DCE6FA"/><rect x="34" y="12" width="12" height="6" rx="2" fill="#4D78CF"/>',
@@ -10812,7 +10740,6 @@ const FOOD_ART = {
   bananas: '<path d="M18 30c4 22 26 32 46 22-2 4-8 10-20 10C28 62 16 48 18 30z" fill="#F6CE3C"/><path d="M22 28c6 18 24 26 42 20-2 3-7 6-14 6C34 54 22 44 22 28z" fill="#FBDD62"/>',
   ham: '<ellipse cx="38" cy="46" rx="22" ry="17" fill="#E48F94"/><ellipse cx="36" cy="44" rx="13" ry="9" fill="#F2B4B4"/><rect x="56" y="24" width="7" height="20" rx="3.5" transform="rotate(35 59 34)" fill="#F7EFE4"/>',
   pie: '<ellipse cx="40" cy="48" rx="26" ry="14" fill="#C98A47"/><ellipse cx="40" cy="45" rx="22" ry="11" fill="#8E5326"/><path d="M24 41l32 9M24 49l32-9M32 36v18M48 36v18" stroke="#E3B06E" stroke-width="3" stroke-linecap="round"/>',
-  pills: '<rect x="25" y="28" width="30" height="40" rx="6" fill="#E39A3B"/><rect x="23" y="16" width="34" height="13" rx="4" fill="#fff" stroke="#E1DCEA" stroke-width="2"/><rect x="29" y="38" width="22" height="18" rx="3" fill="#fff"/><path d="M33 44h14M33 50h9" stroke="#C8C2D6" stroke-width="2" stroke-linecap="round"/>',
 };
 
 const GROCERIES = [
@@ -10963,7 +10890,7 @@ function startCosign(onTimeout) {
   return wait;
 }
 
-const setup = { delivery: { groceries: true, pharmacy: true, meals: false }, services: true, asked: {} };
+const setup = { delivery: { groceries: true, pharmacy: false, meals: false }, services: true, asked: {} };
 
 function notSetUpView(area, iconName) {
   return LAYER.ui.notSetUpPage(iconName);
@@ -11042,15 +10969,6 @@ const delivery = {
   showMore: false,
 };
 
-const refill = { stage: 'offer', fulfilment: 'Delivery', medId: null };
-const remindersApi = () => LAYER.need('reminders');
-function refillMedicine() {
-  const api = remindersApi();
-  const list = api && api.medicines ? api.medicines().filter((entry) => entry.daysLeft !== null && entry.daysLeft !== undefined) : [];
-  const chosen = list.find((entry) => entry.id === refill.medId) || list.slice().sort((a, b) => a.daysLeft - b.daysLeft)[0];
-  return chosen || { id: 'atorvastatin', name: 'Atorvastatin', dose: '20 mg', daysLeft: 6 };
-}
-
 const cartLines = () => delivery.lines.filter((line) => line.inCart);
 const cartTotal = () => cartLines().reduce((sum, line) => sum + line.cents, 0) + DELIVERY_FEE_CENTS;
 const overLimit = () => cartTotal() > spendLimitCents('delivery');
@@ -11058,24 +10976,9 @@ const dueWords = () => {
   const due = delivery.lines.filter((line) => line.kind === 'due');
   return `${due[0].name}, ${due[1].name.toLowerCase()} and ${due.length - 2} more to buy`;
 };
-const deliverySetUp = () => setup.delivery.groceries || setup.delivery.pharmacy;
+const deliverySetUp = () => setup.delivery.groceries;
 const orderStage = () => delivery.order ? delivery.order.stage : null;
 const itemsWord = (count) => `${count} item${count === 1 ? '' : 's'}`;
-
-const arrivalDay = () => G.dLong(addD(D0, 2)).split(',')[0];
-
-function refillLine() {
-  if (!setup.delivery.pharmacy) return null;
-  const days = refillMedicine().daysLeft;
-  return {
-    offer: `${days} ${days === 1 ? 'day' : 'days'} of pills left`,
-    sending: 'Sending to Main St Pharmacy…',
-    asked: `Refill sent to ${PHARMACY.name}`,
-    failed: `Couldn’t send to ${PHARMACY.name}. This needs the internet.`,
-    ready: `${PHARMACY.name} says it’s ready to pick up`,
-    arriving: `${PHARMACY.name} says it’s on the way · arrives ${arrivalDay()}`,
-  }[refill.stage];
-}
 
 function snapshotOrder(stage) {
   const lines = cartLines().map((line) => ({ id: line.id, name: line.name, cents: line.cents }));
@@ -11186,48 +11089,14 @@ function orderView() {
   }
 }
 
-const topView = () => (setup.delivery.groceries ? shopView() : refillView());
-const topViewName = () => (setup.delivery.groceries ? 'shop' : 'refill');
-
-function refillView() {
-  const medicine = refillMedicine();
-  const line = refillLine();
-  const statusRow = (name, title, sub) => `<div class="a-row" role="status"><span class="gx-c-row-art">${axi(name, 34, 2)}</span><div><div class="a-ttl">${esc(title)}</div><div class="a-sub">${esc(sub)}</div></div></div>`;
-  const choice = (value) => `<button class="spdo${refill.fulfilment === value ? ' sel' : ''}" data-ax="gx-ds-fulfilment:${value}" data-story='spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"' data-quint="fulfilmentFits"${['offer', 'failed'].includes(refill.stage) ? '' : ' aria-disabled="true"'}>${value === 'Delivery' ? 'Bring it to me' : 'I’ll pick it up'}</button>`;
-  const action = {
-    offer: `<button class="a-btn prom gx-c-wide" data-ax="gx-ds-refill" data-t="ds-refill-ask" data-story='spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"' data-quint="requestPharmacyRefill" data-final>Refill</button>`,
-    sending: pendingLine(line),
-    failed: `<p class="a-b" role="alert" style="margin:0">${esc(line)}</p><button class="a-btn prom gx-c-wide" data-ax="gx-ds-refill" data-t="ds-refill-ask" data-final>Try again</button>`,
-    asked: statusRow('check', 'Refill sent', `To ${PHARMACY.name}`),
-    ready: `${statusRow('store', `${PHARMACY.name} says it’s ready`, 'Pick it up there')}${rideThere()}<button class="a-btn gx-c-wide" data-ax="gx-ds-refill-in-hand" data-t="ds-refill-done">I picked it up</button>`,
-    arriving: `${statusRow('truck', `${PHARMACY.name} says it’s on the way`, `Arrives ${arrivalDay()}`)}<button class="a-btn gx-c-wide" data-ax="gx-ds-refill-in-hand" data-t="ds-refill-done">It came</button>`,
-  }[refill.stage];
-  const choosing = ['offer', 'failed'].includes(refill.stage);
-  const how = choosing
-    ? `<div class="a-seg" role="group" aria-label="How to get it">${choice('Delivery')}${choice('Pickup')}</div>`
-    : `<div class="a-b" style="display:flex;align-items:center;gap:12px">${axi(refill.fulfilment === 'Delivery' ? 'car' : 'store', 26, 2)}${esc(refill.fulfilment === 'Delivery' ? 'Bring it to me' : `I’ll pick it up at ${PHARMACY.name}`)}</div>`;
-  return `<div class="gx-c-col"><div class="a-row"><span class="gx-c-row-art">${foodArt('pills', 60)}</span><div><div class="a-ttl">${esc(`${medicine.name} ${medicine.dose || ''}`.trim())}</div><div class="a-sub">${PHARMACY.count} pills · ${PHARMACY.name}</div></div><span class="gx-c-amt">${money(PHARMACY.cents)}</span></div>${how}<div class="gx-c-btns gx-c-main">${action}</div></div>`;
-}
-
-function rideThere() {
-  const rides = LAYER.need('rides');
-  if (refill.fulfilment === 'Delivery' || !rides || !rides.isSetUp() || !rides.draftTo) return '';
-  return `<button class="a-row" style="border:0;width:100%;text-align:left;font:inherit;cursor:pointer" data-ax="gx-ds-ride-there" data-t="ds-ride-there"><span class="gx-c-row-art">${axi('car', 34, 2)}</span><div><div class="a-ttl">Get a ride there</div><div class="a-sub">${esc(PHARMACY.name)}</div></div><span class="chev">${axi('chevR', 26, 2.4)}</span></button>`;
-}
-
-LAYER.act('ds-ride-there', () => {
-  const rides = LAYER.need('rides');
-  if (rides && rides.draftTo) rides.draftTo('pharmacy', ['Medicine', 'gx-ds-refill-back']);
-});
-
-LAYER.act('ds-refill-back', () => openDelivery('refill'));
+const topView = () => shopView();
+const topViewName = () => 'shop';
 
 function deliveryRender() {
   if (!deliverySetUp()) return notSetUpView('delivery', 'basket');
   if (!X.online) return LAYER.ui.needsInternet('Delivery needs the internet.');
-  if (delivery.view === 'shop' && setup.delivery.groceries) return shopView();
   if (delivery.view === 'order') return orderView();
-  if (delivery.view === 'refill' && setup.delivery.pharmacy) return refillView();
+  if (delivery.view === 'refill') return notSetUpView('pharmacy', 'pill');
   return topView();
 }
 
@@ -11246,7 +11115,6 @@ LAYER.view('delivery', {
   },
   header: () => {
     if (!deliverySetUp() || !X.online) return {};
-    if (delivery.view === 'refill' && refill.from) return { title: 'Medicine', back: refill.from, closeName: 'Medicine' };
     if (delivery.view === topViewName() || !DELIVERY_TITLES[delivery.view]) return {};
     return { title: DELIVERY_TITLES[delivery.view], back: ['Delivery', `gx-ds-view:${topViewName()}`] };
   },
@@ -11255,7 +11123,6 @@ LAYER.view('delivery', {
     if (!deliverySetUp()) return 'Delivery app: Not set up. Offer “Ask Susan to set this up” (target ask-setup).';
     if (delivery.view === 'shop') return `Delivery app, Groceries from ${STORE.name}: in the order ${cartLines().map((line) => line.name).join(', ') || 'nothing'}; not in it ${delivery.lines.filter((line) => !line.inCart).map((line) => line.name).join(', ')}. Total ${money(cartTotal())}. ${overLimit() ? 'Over her limit, so the button is Ask Susan to OK it (target ds-ask-susan).' : `The button is ${CHECK_OUT} (target ds-checkout); it opens the store on her order, where she taps Place order herself.`}`;
     if (delivery.view === 'order' && delivery.order) return `Delivery app, her order: ${deliveryGlance().status}.`;
-    if (delivery.view === 'refill') return `Delivery app, Medicine: ${refillMedicine().name} from ${PHARMACY.name}, ${refillLine()}. Refill (target ds-refill-ask) is her tap; she chooses Bring it to me or I’ll pick it up.`;
     return `Delivery app: ${deliveryGlance().status}.`;
   },
 });
@@ -11278,11 +11145,10 @@ LAYER.hook('axHome', (original) => (app) => {
 });
 
 LAYER.act('ds-ask-grace', () => {
-  LAYER.grace('What would you like, groceries or a refill?');
+  LAYER.grace('What would you like on your grocery list?');
 });
 LAYER.act('ds-view', (view) => {
   delivery.view = view;
-  refill.from = null;
   X._key = null;
 });
 
@@ -11494,34 +11360,6 @@ LAYER.act('ds-settle', () => {
   X._key = null;
 });
 
-LAYER.act('ds-fulfilment', (value) => {
-  if (['offer', 'failed'].includes(refill.stage)) refill.fulfilment = value === 'Pickup' ? 'Pickup' : 'Delivery';
-});
-
-LAYER.act('ds-refill-in-hand', () => {
-  if (!['ready', 'arriving'].includes(refill.stage)) return;
-  const api = remindersApi();
-  if (api && api.addSupply) api.addSupply(refillMedicine().id, PHARMACY.count);
-  refill.stage = 'offer';
-});
-
-LAYER.act('ds-refill', () => {
-  if (!['offer', 'failed'].includes(refill.stage)) return;
-  refill.medId = refillMedicine().id;
-  refill.stage = 'sending';
-  setTimeout(() => {
-    if (refill.stage !== 'sending') return;
-    refill.stage = X.online ? 'asked' : 'failed';
-    G.render();
-    if (refill.stage !== 'asked') return;
-    setTimeout(() => {
-      if (refill.stage !== 'asked') return;
-      refill.stage = refill.fulfilment === 'Pickup' ? 'ready' : 'arriving';
-      G.render();
-    }, 4000);
-  }, 1600);
-});
-
 
 const siteRow = (label, value, target) => `<div class="srow"${target ? ` data-t="${target}"` : ''}><span>${esc(label)}</span><b>${esc(withCapitalFirst(String(value)))}</b></div>`;
 const siteButton = (label, key, target, quiet, final) => `<button class="sbtn2 gx-site-btn${quiet ? ' quiet' : ''}" data-ax="${key}" data-t="${target}"${final ? ' data-final style="min-height:64px;min-width:200px;font-size:22px"' : ''}>${esc(label)}</button>`;
@@ -11649,15 +11487,15 @@ LAYER.act('cmp-ds-not-now', () => {
 });
 
 LAYER.act('cmp-setup', (area) => {
-  if (area === 'delivery') setup.delivery.groceries = setup.delivery.pharmacy = true;
+  if (area === 'delivery') setup.delivery.groceries = true;
   if (area === 'services') setup.services = true;
   setup.asked[area] = null;
 });
 
 
-LAYER.rule('delivery', 'Delivery: groceries come from Hillside Market; medicine is one refill from Main St Pharmacy. To change the groceries, send "groceries": {"add": "bananas"} or {"remove": "milk"} (names from [Screen now]); it only changes the list. Margaret checks out herself at Hillside Market and taps Place order there; you never order. Over $120 the button is Ask Susan to OK it. For the refill she taps Refill herself.');
+LAYER.rule('delivery', 'Delivery: groceries come from Hillside Market. To change the groceries, send "groceries": {"add": "bananas"} or {"remove": "milk"} (names from [Screen now]); it only changes the list. Margaret checks out herself at Hillside Market and taps Place order there; you never order. Over $120 the button is Ask Susan to OK it.');
 LAYER.rule('browser', 'Hillside Market’s website opens on her filled order. Read it back and ask “Does this all look right?”; only after her yes point at Place order, which she taps herself. Say her order is placed only once the page shows the order number.');
-LAYER.rule('*', 'Groceries or medicine: say what Delivery shows and offer to open it with "app": "delivery". Never say an order is placed, on its way or delivered unless Delivery shows it.');
+LAYER.rule('*', 'Groceries: say what Delivery shows and offer to open it with "app": "delivery". Never say an order is placed, on its way or delivered unless Delivery shows it.');
 
 LAYER.apply('groceries', (value) => {
   const said = [];
@@ -11792,14 +11630,7 @@ function cancelAnswer() {
   return 'You haven’t ordered any groceries, so there’s nothing to cancel.';
 }
 
-const ASKS_REFILL_FOR_ME = /^\W*(yes|yeah|yep|ok|okay|sure)?\W*(do it|go ahead|order it|refill it)( for me| please)?\W*$|\b(refill|order) (it|them|my pills)\b.*\bfor me\b/;
-
 LAYER.canned((lower) => {
-  const onRefill = S.view === 'delivery' && X.online && setup.delivery.pharmacy && (delivery.view === 'refill' || (delivery.view !== 'order' && !setup.delivery.groceries));
-  if (onRefill && ['offer', 'failed'].includes(refill.stage) && ASKS_REFILL_FOR_ME.test(lower)) {
-    X.guide = { target: 'ds-refill-ask', kind: 'point' };
-    return 'Only you can order the refill. Choose Bring it to me or I’ll pick it up, then tap Refill.';
-  }
   if (lastGraceSaid().endsWith(ASKS_OPEN) && setup.delivery.groceries) {
     if (SAYS_YES.test(lower)) return openList();
     if (SAYS_NO.test(lower)) return 'All right.';
@@ -11844,12 +11675,9 @@ LAYER.canned((lower) => {
     return `Here’s your list: ${listWords()}, ${money(cartTotal())}. ${needsOk ? 'Tap Ask Susan to OK it.' : `Tap ${CHECK_OUT}.`}`;
   }
   if (/\b(refill|pharmacy|pills? (are|is) running)/.test(lower)) {
-    if (!setup.delivery.pharmacy) return LAYER.notSetUpSaid('pharmacy');
-    const medicine = refillMedicine();
     openDelivery('refill');
-    if (!['offer', 'failed'].includes(refill.stage)) return `${medicine.name}: ${refillLine()}.`;
-    X.guide = { target: 'ds-refill-ask', kind: 'point' };
-    return `${medicine.name} has ${medicine.daysLeft === 1 ? '1 day' : `${medicine.daysLeft} days`} left. Choose delivery or pickup, then tap Refill.`;
+    X.guide = { target: 'ask-setup', kind: 'point' };
+    return 'Susan hasn’t set up your pharmacy yet. Tap Ask Susan to set this up.';
   }
   if (/\b(meals?|dinner delivered|take-?out)\b/.test(lower) && !setup.delivery.meals) return LAYER.notSetUpSaid('meals');
   return null;
@@ -11870,22 +11698,7 @@ LAYER.scenario('Groceries arrive', () => {
 LAYER.provide('concierge', { money, tLab, whenWords, whenTitle, susan, graceLine, pendingLine, cosignPanel, decision, startCosign, notSetUpView, setup, isQuietHours, herName, minutesNow, icon, spendLimitCents, dayOffset });
 LAYER.provide('needs:delivery', deliveryNeeds);
 LAYER.provide('delivery', { isSetUp: deliverySetUp, status: () => deliveryGlance().status, open: () => openDelivery(defaultDeliveryView()) });
-LAYER.provide('refills', {
-  state: (medId) => setup.delivery.pharmacy && refill.stage !== 'offer' && medId === refill.medId ? refillLine() : null,
-  busy: (medId) => setup.delivery.pharmacy && !['offer', 'failed'].includes(refill.stage) && medId === refill.medId,
-  open: (medId, from) => {
-    if (refill.stage === 'offer' && medId) refill.medId = medId;
-    refill.from = from || null;
-    openDelivery('refill');
-  },
-});
-function refillNow() {
-  if (!setup.delivery.pharmacy || !['asked', 'arriving', 'ready'].includes(refill.stage)) return [];
-  const detail = { asked: `Sent to ${PHARMACY.name}`, arriving: `${PHARMACY.name} says it arrives ${arrivalDay()}`, ready: `${PHARMACY.name} says it’s ready to pick up` }[refill.stage];
-  return [{ icon: 'pill', title: `${refillMedicine().name} refill`, detail }];
-}
-
-LAYER.provide('now:delivery', () => [...groceriesNow(), ...refillNow()]);
+LAYER.provide('now:delivery', () => groceriesNow());
 
 function groceriesNow() {
   const order = delivery.order;
@@ -11904,7 +11717,11 @@ function groceriesNow() {
 if(window.LAYER){try{(function(LAYER,G){
 const { S, X, $, esc, axi, D0, addD, sameD, dLong, tLab, PHOTO } = G;
 
-Object.assign(G.AXP, { stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>' });
+Object.assign(G.AXP, {
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  zoomIn: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35M11 8v6M8 11h6"/>',
+  zoomOut: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35M8 11h6"/>',
+});
 
 const FAMILY = ['Susan', 'David'];
 const PENDING_RECEIPT_MS = 2200;
@@ -11966,9 +11783,31 @@ function failNotice(text, line, retryKey) {
   G.notice({ i: axi('alert', 30, 2.2), c: 'err', t: text, l: line, b: retryKey ? [['Try again', retryKey, 1]] : [], x: 'ntcx' }, 10000);
 }
 
-function undoNotice(text, undoKey) {
-  G.notice({ i: axi('check', 30, 2.8), c: 'ok', t: text, l: '', b: [['Undo', undoKey, 1]], x: 'ntcx' }, 10000);
+function refuseNotice(text) {
+  G.notice({ i: axi('alert', 30, 2.2), c: 'err', t: text, l: '', b: [], x: 'ntcx', quint: { ntcx: 'dismissRefusal' } }, 10000);
 }
+
+function undoNotice(text, undoKey) {
+  G.notice({ i: axi('check', 30, 2.8), c: 'ok', t: text, l: '', b: [['Undo', undoKey, 1]], x: 'ntcx', quint: { [undoKey]: 'undoDelete', ntcx: 'forgetDeleted' } }, 10000);
+}
+
+function undoFailNotice(text, undoKey) {
+  G.notice({ i: axi('alert', 30, 2.2), c: 'err', t: text, l: '', b: [['Undo', undoKey, 1]], x: 'ntcx', quint: { [undoKey]: 'undoDelete', ntcx: 'forgetDeleted' } }, 10000);
+}
+
+function endUndo(undoKey) {
+  if (X.ntc && (X.ntc.b || []).some(([, key]) => key === undoKey)) X.ntc = null;
+}
+
+LAYER.hook('drawBanner', (original) => () => {
+  original();
+  for (const [key, quint] of Object.entries((X.ntc && X.ntc.quint) || {})) {
+    const button = $('axBan').querySelector(`[data-ax="${key}"]`);
+    if (!button) continue;
+    button.dataset.story = 'spec/app/files.md, "Story: Save, share and remove the chosen file"';
+    button.dataset.quint = quint;
+  }
+});
 
 const share = { item: null, sending: null };
 
@@ -12026,7 +11865,7 @@ LAYER.act('share-retry', () => {
   sendToFamily(sending.name);
 });
 
-LAYER.provide('familyShare', { open: openShare, family: FAMILY, graceBeside, graceEvent, pendingNotice, failNotice, undoNotice });
+LAYER.provide('familyShare', { open: openShare, family: FAMILY, graceBeside, graceEvent, pendingNotice, failNotice, refuseNotice, undoNotice, undoFailNotice, endUndo });
 
 const BILL_DUE = addD(D0, 1);
 const billDueWords = () => {
@@ -12273,7 +12112,45 @@ function spokenOf(doc) {
   return paperMeta.spoken ? paperMeta.spoken() : `This is ${titleOf(doc)}.`;
 }
 
-const state = { open: null, page: 0, scan: null, want: null, wantBack: null, from: null, picker: null, adding: false, deleting: false, reading: null, undo: null, finding: false };
+const EVERYTHING = { from: '', dates: 'all', kind: '' };
+const inThisWeek = (when) => /^(this week|today|yesterday)$/i.test(when);
+const inThisMonth = (when) => inThisWeek(when) || when.replace(/^in /, '') === new Date(D0).toLocaleDateString('en-US', { month: 'long' });
+const fitsDates = (when, dates) => dates === 'all' || (dates === 'week' ? inThisWeek(when) : dates === 'month' ? inThisMonth(when) : !inThisMonth(when));
+const MOST_SCAN_PAGES = 20;
+const scanStory = (quint) => ` data-story='spec/app/files.md, "Story: Save, share and remove the chosen file"' data-quint="${quint}"`;
+const findStory = (quint) => ` data-story='spec/app/files.md, "Story: Find and open something I saved"' data-quint="${quint}"`;
+const filterRow = (label, key, options, chosen) => `<div class="a-seg" role="group" aria-label="${label}"${findStory('narrowedTo')} style="margin-bottom:14px">${options.map(([value, words]) => `<button class="spdo${value === chosen ? ' sel' : ''}" aria-pressed="${value === chosen}" data-ax="${key}:${esc(value)}">${esc(words)}</button>`).join('')}</div>`;
+const listFilters = (people, narrowed, key) => `${people.length ? filterRow('Sent by', `${key}-from`, [['', 'From anyone'], ...people.map((name) => [name, `From ${name}`])], narrowed.from) : ''}${filterRow('Saved', `${key}-dates`, [['all', 'All dates'], ['week', 'This week'], ['month', 'This month'], ['older', 'Older']], narrowed.dates)}`;
+const nothingFits = (key) => `<p class="a-s" style="margin:12px 0 0">Nothing here fits that.</p><div class="a-btns"><button class="a-btn"${findStory('narrowedTo')} data-ax="${key}-all">Show all</button></div>`;
+const damagedLine = '<p class="a-s" style="margin:0 0 14px">One saved file is damaged and can’t be shown.</p>';
+const SIZES = { whole: 100, largest: 300, step: 50 };
+const sizeButtons = (size, key) => {
+  const button = (step, icon, words, off) => `<button class="a-btn" data-ax="${key}:${step}" data-story='spec/app/files.md, "Story: Look at my photos and have my papers read to me"' data-quint="sizeWithin"${off ? ' disabled aria-disabled="true"' : ''}>${axi(icon, 22, 2.2)}${words}</button>`;
+  return `<span role="group" aria-label="Size" style="display:flex;gap:12px">${button(-1, 'zoomOut', 'Smaller', size <= SIZES.whole)}${button(1, 'zoomIn', 'Bigger', size >= SIZES.largest)}</span>`;
+};
+const nextSize = (size, step) => Math.max(SIZES.whole, Math.min(SIZES.largest, size + Number(step) * SIZES.step));
+LAYER.provide('fileSize', { sizeButtons, nextSize });
+LAYER.provide('fileList', { EVERYTHING, findStory, fitsDates, listFilters, nothingFits, damagedLine });
+
+const state = { narrowed: EVERYTHING, damaged: false, open: null, page: 0, size: 100, scan: null, kept: 0, want: null, wantBack: null, from: null, picker: null, adding: false, deleting: false, reading: null, undo: null, undoFails: false, finding: false };
+LAYER.states('Documents', () => [...(state.undoFails ? [] : [{
+  label: 'Undo can’t bring a document back',
+  run: () => {
+    state.undoFails = true;
+  },
+}]), ...(state.damaged ? [] : [{
+  label: 'A saved file is damaged',
+  run: () => {
+    state.damaged = true;
+  },
+}]), {
+  label: 'A paper is locked with a password',
+  run: () => refuseNotice('This paper can’t be added because it is locked with a password.'),
+}, {
+  label: 'Grace may not use the camera',
+  run: () => refuseNotice('Grace can’t use the camera yet. Turn on Camera for Grace in the tablet’s settings.'),
+}]);
+LAYER.provide('undone:gx-doc-undo', () => (state.undo && state.undoFails ? 'This document couldn’t be brought back.' : ''));
 LAYER.provide('documents', {
   open: (name, from) => {
     if (!docByName(name)) return false;
@@ -12304,6 +12181,7 @@ function openDoc(name) {
   if (!doc) return;
   state.open = name;
   state.page = 0;
+  state.size = SIZES.whole;
   state.deleting = false;
   state.scan = null;
   meta(doc).seen = true;
@@ -12399,13 +12277,23 @@ function listRow(doc, index) {
 }
 
 
+function fitsNarrowed(doc) {
+  const { from, dates, kind } = state.narrowed;
+  return (!from || meta(doc).from === from) && fitsDates(whenOf(doc), dates) && (!kind || (kind === 'scan') === !!meta(doc).scan);
+}
+
 function listView() {
   const all = X.files.docs;
   if (!all.length) {
     return LAYER.ui.empty({ icon: 'file', title: 'No documents yet', line: 'Ask Grace to scan a paper.' });
   }
   if (state.picker) return `<p class="a-s" style="margin:0 0 6px">Choose the paper to send to Grace</p>${all.map(listRow).join('')}`;
-  return `${all.map(listRow).join('')}${X.online ? LAYER.ui.askRow('Ask Grace to find a paper', 'gx-doc-find') : ''}`;
+  const people = [...new Set(all.map((doc) => meta(doc).from).filter(Boolean))];
+  const scanned = all.filter((doc) => meta(doc).scan).length;
+  const kinds = scanned && scanned < all.length ? filterRow('Kind', 'gx-doc-kind', [['', 'PDFs and scans'], ['pdf', 'PDFs'], ['scan', 'Scans']], state.narrowed.kind) : '';
+  const filters = all.length > 1 ? listFilters(people, state.narrowed, 'gx-doc') + kinds : '';
+  const rows = all.map((doc, index) => (fitsNarrowed(doc) ? listRow(doc, index) : '')).join('');
+  return `${state.damaged ? damagedLine : ''}${filters}${rows || nothingFits('gx-doc')}${X.online ? LAYER.ui.askRow('Ask Grace to find a paper', 'gx-doc-find', findStory('findFiles')) : ''}`;
 }
 
 function gistStrip(doc) {
@@ -12436,20 +12324,29 @@ function viewerView(doc) {
   const offer = `<div class="a-row" role="button" tabindex="0" data-ax="gx-doc-ask" data-t="askgrace" style="min-height:80px;margin-top:18px;cursor:pointer"><span style="display:flex;color:var(--gx-lavender)">${axi('sparkle', 28, 2)}</span><span class="a-b">Not sure what this says? Ask Grace</span><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`;
   const print = paperMeta.print ? `<button class="a-btn" data-ax="gx-doc-print" data-t="doc-print">${axi('fwd', 22, 2.2)}Ask Susan to print it</button>` : '';
   const actions = `<div class="a-btns" style="gap:16px;margin-top:18px">${print}<button class="a-btn" data-ax="gx-doc-share" data-t="doc-share" data-story='spec/shared/documentVault.md, "Story: Read my own papers and share one with Susan"' data-quint="seniorMayOpen">${axi('fwd', 22, 2.2)}Share</button><button class="a-btn warn" data-ax="gx-doc-delete" data-t="doc-delete" data-story='spec/app/files.md, "Story: Save, share and remove the chosen file"' data-quint="isWrite">${axi('trash', 22, 2.2)}Delete</button></div>`;
-  return `${gistStrip(doc)}${bill}<div style="background:var(--gx-panel);border-radius:26px;padding:28px 28px 20px;margin-top:18px"><div class="a-pdf" data-t="page" aria-label="Page ${at + 1} of ${pages.length}">${pages[at]}</div>${pages.length > 1 ? pager(doc, pages) : ''}</div>${offer}${actions}`;
+  return `${gistStrip(doc)}${bill}<div style="background:var(--gx-panel);border-radius:26px;padding:28px 28px 20px;margin-top:18px"><div style="display:flex;justify-content:center;margin-bottom:18px">${sizeButtons(state.size, 'gx-doc-size')}</div><div style="overflow:auto"><div class="a-pdf" data-t="page" aria-label="Page ${at + 1} of ${pages.length}" style="width:100%;zoom:${state.size / 100}">${pages[at]}</div></div>${pages.length > 1 ? pager(doc, pages) : ''}</div>${offer}${actions}`;
 }
 
 function scanView() {
   const saving = state.scan === 'saving';
   const corner = (position) => `<span style="position:absolute;${position};width:46px;height:46px;border:4px solid var(--gx-glass);border-radius:10px;opacity:.9"></span>`;
   const paperHtml = scanPaper(monthDay(D0), state.want).pages()[0];
-  const action = saving
+  const wide = 'style="width:var(--gx-action-w);max-width:100%;justify-content:center"';
+  const keptLine = state.kept === 1 ? '1 page kept.' : `${state.kept} pages kept.`;
+  const told = state.scan === 'shown' ? `This is page ${state.kept + 1}. Can you read it?` : state.kept ? keptLine : 'Lay the paper flat, inside the corners.';
+  const action = state.scan === 'shown'
+    ? `<button class="a-btn prom" data-ax="gx-scan-keep" data-t="scan-keep"${scanStory('pageKept')} ${wide}>${axi('check', 24, 2.2)}Keep this page</button><button class="a-btn" data-ax="gx-scan-again" data-t="scan-again"${scanStory('pagePhotographed')} ${wide}>${axi('camera', 22, 2.2)}Take it again</button>`
+    : state.scan === 'kept'
+    ? `<button class="a-btn prom" data-ax="gx-scan-save" data-t="scan-save"${scanStory('savesScan')} ${wide}>${axi('check', 24, 2.2)}Save the paper</button>${state.kept < MOST_SCAN_PAGES ? `<button class="a-btn" data-ax="gx-scan-again" data-t="scan-more"${scanStory('pagePhotographed')} ${wide}>${axi('camera', 22, 2.2)}Add another page</button>` : ''}`
+    : saving
     ? `<div class="a-s" role="status" style="display:flex;align-items:center;gap:14px;height:64px;color:var(--gx-foreground)">${LAYER.ui.spinner()}Saving…</div>`
-    : `<button class="a-btn prom" data-ax="gx-scan-shoot" data-t="shutter" data-story='spec/shared/documentVault.md, "Story: Ingest, sanitize, quarantine secrets, and verify household documents"' data-quint="ingestDocument" style="width:var(--gx-action-w);max-width:100%;justify-content:center">${axi('camera', 24, 2.2)}Take the photo</button>`;
-  return `<div style="display:flex;flex-direction:column;align-items:center;gap:20px"><div style="position:relative;width:720px;height:440px;border-radius:24px;overflow:hidden;background:var(--gx-device);display:flex;align-items:center;justify-content:center" role="img" aria-label="The camera sees ${state.want ? SCAN_WANTS[state.want].sees : 'a receipt'} on the table"><div style="width:300px;padding:26px 24px;background:var(--gx-card);border-radius:6px;transform:rotate(-2deg);box-shadow:0 8px 24px rgba(0,0,0,.35)${saving ? ';outline:4px solid var(--gx-lavender)' : ''}">${paperHtml}</div>${corner('left:150px;top:34px;border-right:0;border-bottom:0')}${corner('right:150px;top:34px;border-left:0;border-bottom:0')}${corner('left:150px;bottom:34px;border-right:0;border-top:0')}${corner('right:150px;bottom:34px;border-left:0;border-top:0')}</div><p class="a-s" style="margin:0">Lay the paper flat, inside the corners.</p>${action}${saving ? '' : `<button class="a-btn" data-ax="gx-doc-add" data-t="doc-add" style="width:var(--gx-action-w);max-width:100%;justify-content:center">${axi('down', 22, 2.2)}Add a paper from your email</button>`}</div>`;
+    : `<button class="a-btn prom" data-ax="gx-scan-shoot" data-t="shutter"${scanStory('pagePhotographed')} ${wide}>${axi('camera', 24, 2.2)}Take the photo</button>`;
+  return `<div style="display:flex;flex-direction:column;align-items:center;gap:20px"><div style="position:relative;width:720px;height:440px;border-radius:24px;overflow:${state.scan === 'shown' ? 'auto' : 'hidden'};background:var(--gx-device);display:flex;align-items:${state.scan === 'shown' ? 'safe center' : 'center'};justify-content:${state.scan === 'shown' ? 'safe center' : 'center'}" role="img" aria-label="The camera sees ${state.want ? SCAN_WANTS[state.want].sees : 'a receipt'} on the table"><div style="zoom:${state.scan === 'shown' ? state.size / 100 : 1};width:300px;padding:26px 24px;background:var(--gx-card);border-radius:6px;transform:rotate(-2deg);box-shadow:0 8px 24px rgba(0,0,0,.35)${saving ? ';outline:4px solid var(--gx-lavender)' : ''}">${paperHtml}</div>${corner('left:150px;top:34px;border-right:0;border-bottom:0')}${corner('right:150px;top:34px;border-left:0;border-bottom:0')}${corner('left:150px;bottom:34px;border-right:0;border-top:0')}${corner('right:150px;bottom:34px;border-left:0;border-top:0')}</div><p class="a-s" role="status" style="margin:0">${told}</p>${state.scan === 'shown' ? sizeButtons(state.size, 'gx-doc-size') : ''}${action}${state.scan !== 'aim' || state.kept ? '' : `<button class="a-btn" data-ax="gx-doc-add" data-t="doc-add" style="width:var(--gx-action-w);max-width:100%;justify-content:center">${axi('down', 22, 2.2)}Add a paper from your email</button>`}</div>`;
 }
 
 function docGreeting() {
+  if (state.scan === 'shown') return { text: 'If you can read the page, tap Keep this page. If not, tap Take it again.', point: 'scan-keep' };
+  if (state.scan === 'kept') return { text: 'Tap Add another page if there is more, or Save the paper.', point: 'scan-save' };
   if (state.scan) return { text: 'Lay the paper flat inside the corners, then tap Take the photo.', point: 'shutter' };
   const doc = state.open && docByName(state.open);
   if (!doc) return '';
@@ -12470,6 +12367,7 @@ LAYER.view('documents', {
   protected: true,
   greeting: docGreeting,
   reset: () => {
+    state.narrowed = EVERYTHING;
     state.open = null;
     state.page = 0;
     state.picker = null;
@@ -12489,6 +12387,8 @@ LAYER.view('documents', {
     return listView();
   },
   state: () => {
+    if (state.scan === 'shown') return `Documents app: page ${state.kept + 1} of the paper she is scanning is on screen. Margaret taps “Keep this page” (target scan-keep) or “Take it again” (target scan-again) herself.`;
+    if (state.scan === 'kept') return `Documents app: ${state.kept} pages of the paper are kept and not saved yet. Margaret taps “Save the paper” (target scan-save) or “Add another page” (target scan-more) herself.`;
     if (state.scan) return `Documents app: the camera is open to scan ${state.want ? SCAN_WANTS[state.want].sees : 'a paper'}. Margaret taps “Take the photo” (target shutter) herself.`;
     const doc = state.open && docByName(state.open);
     if (doc) {
@@ -12502,6 +12402,18 @@ LAYER.view('documents', {
   },
 });
 
+LAYER.act('doc-from', (from) => {
+  state.narrowed = { ...state.narrowed, from: from || '' };
+});
+LAYER.act('doc-dates', (dates) => {
+  state.narrowed = { ...state.narrowed, dates };
+});
+LAYER.act('doc-kind', (kind) => {
+  state.narrowed = { ...state.narrowed, kind: kind || '' };
+});
+LAYER.act('doc-all', () => {
+  state.narrowed = EVERYTHING;
+});
 LAYER.act('doc-open', (index) => {
   const doc = X.files.docs[Number(index)];
   if (!doc) return;
@@ -12524,6 +12436,9 @@ LAYER.act('doc-page', (step) => {
   if (!doc) return;
   state.page = Math.max(0, Math.min(pagesOf(doc).length - 1, state.page + Number(step)));
   X._key = null;
+});
+LAYER.act('doc-size', (step) => {
+  state.size = nextSize(state.size, step);
 });
 LAYER.act('doc-read', () => {
   const doc = docByName(state.open);
@@ -12595,12 +12510,17 @@ LAYER.act('doc-delete-yes', () => {
   state.undo = { index, doc: X.files.docs.splice(index, 1)[0] };
   state.open = null;
   X._key = null;
-  undoNotice('Paper deleted', 'gx-doc-undo');
+  undoNotice('Document deleted', 'gx-doc-undo');
 });
 LAYER.act('doc-undo', () => {
   const undo = state.undo;
   X.ntc = null;
   if (!undo) return;
+  if (state.undoFails) {
+    state.undoFails = false;
+    undoFailNotice('This document couldn’t be brought back', 'gx-doc-undo');
+    return;
+  }
   X.files.docs.splice(Math.min(undo.index, X.files.docs.length), 0, undo.doc);
   state.undo = null;
 });
@@ -12687,6 +12607,7 @@ LAYER.canned((lower) => {
 
 function openScan() {
   state.scan = 'aim';
+  state.kept = 0;
   state.want = null;
   state.open = null;
   state.picker = null;
@@ -12697,6 +12618,7 @@ function openScan() {
 
 LAYER.act('scan', (want) => {
   state.scan = 'aim';
+  state.kept = 0;
   state.want = SCAN_WANTS[want] ? want : null;
   state.open = null;
   X._key = null;
@@ -12704,6 +12626,7 @@ LAYER.act('scan', (want) => {
 LAYER.act('scan-cancel', () => {
   const want = state.want && SCAN_WANTS[state.want];
   state.scan = null;
+  state.kept = 0;
   state.want = null;
   state.wantBack = null;
   X._key = null;
@@ -12711,16 +12634,33 @@ LAYER.act('scan-cancel', () => {
 });
 LAYER.act('scan-shoot', () => {
   if (state.scan !== 'aim') return false;
+  state.scan = 'shown';
+  state.size = SIZES.whole;
+});
+LAYER.act('scan-keep', () => {
+  if (state.scan !== 'shown') return false;
+  state.kept += 1;
+  state.scan = 'kept';
+});
+LAYER.act('scan-again', () => {
+  if (!['shown', 'kept'].includes(state.scan)) return false;
+  state.scan = 'aim';
+});
+LAYER.act('scan-save', () => {
+  if (state.scan !== 'kept') return false;
   state.scan = 'saving';
   setTimeout(() => {
     const when = monthDay(D0);
     const want = state.want;
     const name = want ? SCAN_WANTS[want].name : 'Paper you scanned';
     const unique = X.files.docs.some((doc) => doc.name === name) ? `${name} (${X.files.docs.filter((doc) => doc.name.startsWith(name)).length + 1})` : name;
-    X.files.docs.unshift({ name: unique, sub: 'Scanned today', pages: 1 });
-    metas.set(unique, { ...scanPaper(when, want), seen: false, sharedWith: [] });
+    X.files.docs.unshift({ name: unique, sub: 'Scanned today', pages: state.kept });
+    const scannedPaper = scanPaper(when, want);
+    const kept = state.kept;
+    metas.set(unique, { ...scannedPaper, pages: () => Array.from({ length: kept }, () => scannedPaper.pages()[0]), seen: false, sharedWith: [] });
     readScanIfNeeded(X.files.docs[0]);
     state.scan = null;
+    state.kept = 0;
     state.want = null;
     state.wantBack = null;
     X._key = null;
@@ -12784,6 +12724,10 @@ LAYER.hook('axRender', (original) => () => {
     state.picker = null;
     state.from = null;
     state.deleting = false;
+  }
+  if (state.undo && (S.view !== 'documents' || state.open)) {
+    state.undo = null;
+    endUndo('gx-doc-undo');
   }
   lastView = S.view;
   original();
@@ -14124,6 +14068,98 @@ function paintChaseAccount() {
   if (payCard) payCard.hidden = !!result;
 }
 
+const FILE_STORY = 'spec/app/websiteRequests.md, "Story: Choose a file to send to a website"';
+const SAVE_STORY = 'spec/app/websiteRequests.md, "Story: Save a file a website offers"';
+const VISIT_STORY = 'spec/app/workspace.md, "Story: Leave and return without hidden work"';
+const storyOf = (story, quint) => ` data-story='${story}' data-quint="${quint}"`;
+const VISIT_SUMMARY = 'Visit summary';
+const SAVING_MS = 1400;
+const SAVED_LINES = {
+  documents: 'Saved in Documents.',
+  downloads: 'Saved in this tablet’s Downloads, not in Documents.',
+};
+const clinic = { asking: null, sent: '', saved: null, saveAs: 'documents' };
+
+const clinicLink = (kind, words, story) => `<p><button class="gx-ext-link" data-ax="gx-web-ask:${kind}"${storyOf(story, 'raise')}>${words}</button></p>`;
+const openClinic = () => openPage('clinic', {
+  host: 'clinic.example',
+  name: 'Clinic',
+  letter: 'C',
+  color: 'var(--gx-info)',
+  brand: 'Riverside Clinic',
+  tab: () => 'Riverside Clinic',
+  address: () => 'clinic.example',
+  describe: () => 'Riverside Clinic’s page has her visit summary to save and a place to send a file.',
+  guide: () => null,
+  render: () => `<div class="gx-ext-body"><h2>Your visit</h2>${clinicLink('save', 'Download your visit summary', SAVE_STORY)}${clinicLink('file', 'Send the clinic a file', FILE_STORY)}${clinic.sent ? `<p class="gx-ext-step" role="status">Received: ${esc(clinic.sent)}</p>` : ''}</div>`,
+  closed: () => {
+    clinic.asking = null;
+    clinic.sent = '';
+  },
+});
+
+LAYER.states('Internet', () => [
+  { label: 'A website offers a paper', run: () => { clinic.saveAs = 'documents'; openClinic(); clinic.asking = 'save'; } },
+  { label: 'A website offers another kind of file', run: () => { clinic.saveAs = 'downloads'; openClinic(); clinic.asking = 'save'; } },
+  { label: 'A website asks for a file', run: () => { openClinic(); clinic.asking = 'file'; } },
+]);
+
+LAYER.dialog('website-ask', () => {
+  const page = activePage();
+  if (!clinic.asking || !page || page.id !== 'clinic' || S.view !== 'browser') return '';
+  if (clinic.asking === 'save') return `<h2 class="a-h">Save ${VISIT_SUMMARY}?</h2><div class="a-btns"><button class="a-btn prom" data-ax="gx-web-save"${storyOf(SAVE_STORY, 'answer')}>Save</button><button class="a-btn" data-ax="gx-web-cancel"${storyOf(SAVE_STORY, 'answer')}>Don’t save</button></div>`;
+  if (clinic.asking === 'file') return `<h2 class="a-h">clinic.example wants a photo or document</h2><p class="a-s">You choose from your photos and papers, or other files. Only the one you choose goes to the website.</p><div class="a-btns"><button class="a-btn prom" data-ax="gx-web-choose"${storyOf(FILE_STORY, 'answer')}>Choose a file</button><button class="a-btn" data-ax="gx-web-cancel"${storyOf(FILE_STORY, 'answer')}>Cancel</button></div>`;
+  const rows = X.files.docs.slice(0, 3).map((doc, index) => `<button class="a-row" data-ax="gx-web-pick:${index}" style="width:100%;margin-top:12px;border:0;text-align:left;font-family:inherit;cursor:pointer"><span class="a-b">${esc(doc.name)}</span></button>`).join('');
+  return `<h2 class="a-h">Grace · Documents</h2><p class="a-s">This is the tablet’s own file picker.</p>${rows}<div class="a-btns"><button class="a-btn" data-ax="gx-web-cancel">Cancel</button></div>`;
+});
+
+LAYER.protect(() => clinic.asking === 'picker');
+
+LAYER.act('web-ask', (kind) => {
+  clinic.asking = kind;
+});
+LAYER.act('web-cancel', () => {
+  if (clinic.asking === 'save') clinic.saved = { place: 'none' };
+  clinic.asking = null;
+});
+LAYER.act('web-choose', () => {
+  clinic.asking = 'picker';
+});
+LAYER.act('web-pick', (index) => {
+  const doc = X.files.docs[Number(index)];
+  clinic.asking = null;
+  if (doc) clinic.sent = doc.name;
+});
+LAYER.act('web-save', () => {
+  const place = clinic.saveAs;
+  const saving = { place: 'saving' };
+  clinic.asking = null;
+  clinic.saved = saving;
+  setTimeout(() => {
+    if (place === 'documents') G.fSave('doc', { name: VISIT_SUMMARY, sub: 'From clinic.example · Saved today', pages: 1 });
+    if (clinic.saved === saving) clinic.saved = { place };
+    G.render();
+  }, SAVING_MS);
+});
+LAYER.act('web-saved-close', () => {
+  clinic.saved = null;
+});
+LAYER.act('web-saved-open', () => {
+  clinic.saved = null;
+  LAYER.open('documents');
+});
+
+LAYER.overlay('website-saved', () => {
+  if (!clinic.saved || S.view !== 'browser' || S.browserClosed) return '';
+  const { place } = clinic.saved;
+  const saving = place === 'saving';
+  const mark = saving ? LAYER.ui.spinner() : axi(SAVED_LINES[place] ? 'check' : 'alert', 28, 2.2);
+  const line = saving ? 'Saving…' : SAVED_LINES[place] || 'Not saved';
+  const open = place === 'documents' ? `<button class="a-btn" data-ax="gx-web-saved-open"${storyOf(VISIT_STORY, 'visit')}>Open</button>` : '';
+  const close = saving ? '' : `<button class="a-btn" data-ax="gx-web-saved-close"${storyOf(SAVE_STORY, 'dismissDownload')}>Close</button>`;
+  return `<div${storyOf(SAVE_STORY, 'finishDownload')} style="position:absolute;left:50%;top:24px;transform:translateX(-50%);width:640px;max-width:calc(100% - 32px);box-sizing:border-box;z-index:1;display:flex;align-items:center;gap:16px;padding:20px 24px;border-radius:var(--gx-r-row);background:var(--gx-card);color:var(--gx-foreground);box-shadow:0 0 0 1px var(--gx-border),0 8px 24px color-mix(in srgb,var(--gx-primary) 16%,transparent)">${mark}<span style="flex:1;min-width:0"><b class="a-b" style="display:block">${VISIT_SUMMARY}</b><span class="a-s" role="status">${line}</span></span>${open}${close}</div>`;
+});
+
 LAYER.provide('browserPages', { open: openPage, close: closePage, active: () => browserState.active, activePage, opener: () => (activePage() || {}).opener || null, reply: graceReply, register: (id, spec) => sitePages.set(id, { id, ...spec }) });
 LAYER.provide('recentSites', {
   list: () => recentSites.map(pageOf).filter(Boolean).map(({ id, host, name }) => ({ id, host, name })),
@@ -15184,18 +15220,6 @@ LAYER.provide('passwords', {
     vault.from = back;
     LAYER.open('passwords');
   },
-  items: () => vault.items.map((item) => ({ ...item })),
-  addItem: ({ site, address, user, secret }) => {
-    if (!site || !user || !secret) return null;
-    const item = { id: `cpw-${vault.nextId++}`, site: String(site).trim(), address: String(address || '').trim() || `${String(site).trim().toLowerCase().replace(/\s+/g, '')}.com`, user: String(user).trim(), secret: String(secret).trim() };
-    vault.items.push(item);
-    return item;
-  },
-  deleteItem: (id) => {
-    const before = vault.items.length;
-    vault.items = vault.items.filter((item) => item.id !== id);
-    return vault.items.length < before;
-  },
   hasAny: () => vault.items.length > 0,
   siteIn: (text) => (vault.items.find((item) => text.includes(item.site.toLowerCase())) || {}).id || null,
   fillsChase: () => !!chaseFill(),
@@ -15227,7 +15251,7 @@ const PICTURES = { stage: 'Lily on stage at her recital', flowers: 'the daisies'
 
 const library = { state: 'reading' };
 const seen = new Set();
-const state = { slide: null, picker: null, undo: null, deleting: false, collageReplaced: false, compose: null, result: null };
+const state = { size: 100, narrowed: null, damaged: false, slide: null, picker: null, undo: null, undoFails: false, deleting: false, collageReplaced: false, compose: null, result: null };
 const camillaCollage = (() => {
   const inner = document.querySelector('#home .lc[data-app="Files"] .hfin');
   if (!inner) return '';
@@ -15250,7 +15274,21 @@ LAYER.states('Photos', () => (library.state === 'failed' ? [] : [{
   run: () => {
     library.state = 'failed';
   },
+}, ...(state.undoFails ? [] : [{
+  label: 'Undo can’t bring a photo back',
+  run: () => {
+    state.undoFails = true;
+  },
+}]), ...(state.damaged ? [] : [{
+  label: 'A saved file is damaged',
+  run: () => {
+    state.damaged = true;
+  },
+}]), {
+  label: 'A photo is too big to add',
+  run: () => share().refuseNotice('This file can’t be added because it is over 20 MB.'),
 }]));
+LAYER.provide('undone:gx-photo-undo', () => (state.undo && state.undoFails ? 'This photo couldn’t be brought back.' : ''));
 
 const photos = () => X.files.photos;
 const senderOf = (photo) => {
@@ -15327,12 +15365,25 @@ LAYER.hook('axHome', (original) => (app) => {
 
 const hintRow = (text) => `<div style="display:flex;align-items:center;gap:16px;margin-bottom:18px"><span style="flex:1"></span><span class="a-s">${esc(text)}</span></div>`;
 
-const askRow = () => LAYER.ui.askRow('Ask Grace to find a photo', 'gx-photos-ask-grace');
+const fileList = () => LAYER.need('fileList');
+
+const askRow = () => LAYER.ui.askRow('Ask Grace to find a photo', 'gx-photos-ask-grace', fileList().findStory('findFiles'));
+
+function photoFilters() {
+  if (photos().length < 2) return '';
+  return fileList().listFilters([...new Set(photos().map(senderOf).filter(Boolean))], state.narrowed || fileList().EVERYTHING, 'gx-photo');
+}
+
+function fitsNarrowed(photo) {
+  const { from, dates } = state.narrowed || fileList().EVERYTHING;
+  return (!from || senderOf(photo) === from) && fileList().fitsDates(photo.when || '', dates);
+}
 
 function gridView() {
-  let html = state.picker ? hintRow('Tap the photo to send to Grace') : '';
+  let html = state.picker ? hintRow('Tap the photo to send to Grace') : `${state.damaged ? fileList().damagedLine : ''}${photoFilters()}`;
   let group = null;
   photos().forEach((photo, index) => {
+    if (!state.picker && !fitsNarrowed(photo)) return;
     if (photo.when !== group) {
       if (group !== null) html += '</div>';
       html += `<h3 class="a-h" style="margin:${group === null ? 0 : 22}px 0 ${photo.from ? 4 : 12}px">${esc(photo.when)}</h3>${photo.from ? `<div class="a-s" style="margin:0 0 12px">${esc(photo.from)}</div>` : ''}<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px">`;
@@ -15340,6 +15391,7 @@ function gridView() {
     }
     html += `<button data-ax="gx-photo:${index}" data-t="fp-${index}" data-story='spec/app/files.md, "Story: Find and open something I saved"' data-quint="openFile" style="display:block;position:relative;height:200px;padding:0;border:0;border-radius:18px;overflow:hidden;box-shadow:0 2px 10px rgba(60,70,110,.10);cursor:pointer" aria-label="${esc(tileLabel(photo))}">${PHOTO[photo.k]}</button>`;
   });
+  if (group === null) return `${html}${fileList().nothingFits('gx-photo')}${askRow()}`;
   return `${html}</div>${state.picker ? '' : askRow()}`;
 }
 
@@ -15364,7 +15416,8 @@ function viewerView(index) {
   const call = callablePeople().includes(sender) ? `<button class="a-btn prom" data-ax="gx-photo-call:${esc(sender)}" data-t="photo-call" data-story='spec/shared/calling.md, "Story: Call someone from the tablet"' data-quint="placeCall">${axi('video', 22, 2.2)}Video call ${esc(sender)}</button>` : '';
   const buttons = `<div class="a-btns" style="justify-content:center;gap:24px;margin:18px 0 0">${call}<button class="a-btn" data-ax="gx-photo-share" data-t="photo-share" data-story='spec/app/files.md, "Story: Save, share and remove the chosen file"' data-quint="isWrite">${axi('fwd', 22, 2.2)}Share</button><button class="a-btn warn" data-ax="gx-photo-delete" data-t="photo-delete" data-story='spec/app/files.md, "Story: Save, share and remove the chosen file"' data-quint="isWrite">${axi('trash', 22, 2.2)}Delete</button></div>`;
   const result = state.result && state.result.key === photo.k ? `<div class="lwait" role="status" style="justify-content:center;margin-top:14px"><span style="display:flex;color:var(--gx-ok)">${axi('check', 26, 2.6)}</span><span>${esc(state.result.text)}</span></div>` : '';
-  return `<div style="display:flex;flex-direction:column;height:100%"><div class="a-view" style="flex:1;min-height:0;height:auto">${nav(-1, 'Previous photo', 'chevL', index > 0)}<div class="img" data-t="photo" style="position:relative;height:auto;max-height:100%;aspect-ratio:3/2" role="img" aria-label="${esc(tileLabel(photo))}">${PHOTO[photo.k]}${senderCapsule(photo)}</div>${nav(1, 'Next photo', 'chevR', index < all.length - 1)}</div>${result}${buttons}</div>`;
+  const sized = `<div style="display:flex;justify-content:center;margin-top:14px">${LAYER.need('fileSize').sizeButtons(state.size, 'gx-photo-size')}</div>`;
+  return `<div style="display:flex;flex-direction:column;height:100%"><div class="a-view" style="flex:1;min-height:0;height:auto">${nav(-1, 'Previous photo', 'chevL', index > 0)}<div class="img" data-t="photo" style="position:relative;height:auto;max-height:100%;aspect-ratio:3/2" role="img" aria-label="${esc(tileLabel(photo))}"><div style="width:100%;height:100%;overflow:auto"><div style="width:${state.size}%;height:${state.size}%">${PHOTO[photo.k]}</div></div>${senderCapsule(photo)}</div>${nav(1, 'Next photo', 'chevR', index < all.length - 1)}</div>${sized}${result}${buttons}</div>`;
 }
 
 function slideView() {
@@ -15425,6 +15478,14 @@ LAYER.view('photos', {
   },
 });
 
+const narrow = (change) => {
+  state.narrowed = { ...(state.narrowed || fileList().EVERYTHING), ...change };
+};
+LAYER.act('photo-from', (from) => narrow({ from: from || '' }));
+LAYER.act('photo-dates', (dates) => narrow({ dates }));
+LAYER.act('photo-all', () => {
+  state.narrowed = null;
+});
 LAYER.act('photo', (index) => {
   const position = Number(index);
   if (state.picker) {
@@ -15432,6 +15493,7 @@ LAYER.act('photo', (index) => {
     return;
   }
   X.files.view = position;
+  state.size = 100;
   markSeen(position);
   X._key = null;
 });
@@ -15439,8 +15501,12 @@ LAYER.act('photo-step', (step) => {
   const index = viewerIndex();
   if (index === null) return;
   const next = Math.max(0, Math.min(photos().length - 1, index + Number(step)));
+  if (next !== index) state.size = 100;
   X.files.view = next;
   markSeen(next);
+});
+LAYER.act('photo-size', (step) => {
+  state.size = LAYER.need('fileSize').nextSize(state.size, step);
 });
 LAYER.act('photo-back', () => {
   X.files.view = null;
@@ -15494,6 +15560,11 @@ LAYER.act('photo-undo', () => {
   const undo = state.undo;
   X.ntc = null;
   if (!undo) return;
+  if (state.undoFails) {
+    state.undoFails = false;
+    share().undoFailNotice('This photo couldn’t be brought back', 'gx-photo-undo');
+    return;
+  }
   photos().splice(Math.min(undo.index, photos().length), 0, undo.photo);
   state.undo = null;
 });
@@ -15609,9 +15680,14 @@ LAYER.hook('axRender', (original) => () => {
   returnFromCompose();
   if (lastView === 'photos' && S.view !== 'photos') {
     stopSlideshow();
+    state.narrowed = null;
     state.picker = null;
     state.deleting = false;
     state.result = null;
+  }
+  if (state.undo && (S.view !== 'photos' || viewerIndex() !== null || state.slide !== null)) {
+    state.undo = null;
+    share().endUndo('gx-photo-undo');
   }
   lastView = S.view;
   original();
@@ -15895,6 +15971,8 @@ const SNOOZE = 15;
 const CAREGIVER = 'Susan';
 
 const R = {
+  chime: true,
+  aloud: true,
   unanswered: {},
   plans: [
     { id: 'plants', title: 'Water the plants', times: [480], repeat: { kind: 'Daily' }, tellCaregiver: false },
@@ -16209,7 +16287,15 @@ function listView() {
   const todayRows = [...list.map((occurrence) => ({ at: occurrence.at, html: row(occurrence, dueNowRow && dueNowRow.id) })), ...(draftToday ? [{ at: R.draft.times[0], html: draftRows() }] : [])]
     .sort((a, b) => a.at - b.at).map((entry) => entry.html).join('');
   const allRows = plans.map((plan) => `<div class="a-row" data-ax="gx-rem-open:${esc(plan.id)}" data-t="rem-plan-${esc(plan.id)}">${tile(56)}<div style="min-width:0"><div class="a-ttl">${esc(plan.title)}</div><div class="a-sub">${esc(planLine(plan))}</div></div><span class="chev">${axi('chevR', 26, 2.4)}</span></div>`).join('') + (R.draft && !draftToday ? draftRows() : '');
-  return `<div><div style="display:flex;align-items:baseline;gap:14px;margin:8px 0 14px"><h3 class="a-h">Today</h3><span class="a-s">${list.length ? '' : 'Nothing today'}</span></div>${todayRows}<h3 class="a-h" style="margin:30px 0 14px">All reminders</h3>${allRows}</div>`;
+  return `<div><div style="display:flex;align-items:baseline;gap:14px;margin:8px 0 14px"><h3 class="a-h">Today</h3><span class="a-s">${list.length ? '' : 'Nothing today'}</span></div>${todayRows}<h3 class="a-h" style="margin:30px 0 14px">All reminders</h3>${allRows}${chimeRow()}${aloudRow()}</div>`;
+}
+
+function chimeRow() {
+  return `<div class="a-row" style="margin-top:30px" role="switch" aria-checked="${R.chime}" aria-label="Play a chime for my reminders" tabindex="0" data-ax="gx-rem-chime" data-t="rem-chime" data-story='spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"' data-quint="setChimeReminders"><div><div class="a-ttl">Play a chime for my reminders</div></div><span class="a-sw${R.chime ? '' : ' off'}"></span></div>`;
+}
+
+function aloudRow() {
+  return `<div class="a-row" role="switch" aria-checked="${R.aloud}" aria-label="Say my reminders out loud" tabindex="0" data-ax="gx-rem-aloud" data-t="rem-aloud" data-story='spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"' data-quint="setSpeakReminders"><div><div class="a-ttl">Say my reminders out loud</div></div><span class="a-sw${R.aloud ? '' : ' off'}"></span></div>`;
 }
 
 function firstTime(plan) {
@@ -16230,6 +16316,14 @@ function planLine(plan) {
   return starts ? `${scheduleWords(plan)} · starts ${starts.day}` : scheduleWords(plan);
 }
 
+function tellReason() {
+  const companion = LAYER.need('companion');
+  return ({
+    NoPhoneForAlerts: `${CAREGIVER} can’t be told yet. ${CAREGIVER}’s phone isn’t set up for Grace’s alerts.`,
+    AlertsTurnedOff: `${CAREGIVER} isn’t told. Missed reminder alerts are off on ${CAREGIVER}’s phone.`,
+  })[companion && companion.alertsMissing()] || '';
+}
+
 function detailRow(icon, text, extra) {
   return `<div style="display:flex;align-items:center;gap:16px;margin-top:16px" class="a-b"><span style="color:var(--gx-primary);display:flex;flex:none">${axi(icon, 28, 2)}</span><span style="min-width:0">${esc(text)}</span>${extra || ''}</div>`;
 }
@@ -16243,7 +16337,7 @@ function detailView(plan) {
   const rows = [
     detailRow('repeat', scheduleWords(plan)),
     detailRow('bell', 'Grace says it out loud'),
-    plan.tellCaregiver ? detailRow('users', `Tell ${CAREGIVER} if it’s not done`) : '',
+    plan.tellCaregiver ? detailRow('users', tellReason() || `Tell ${CAREGIVER} if it’s not done`) : '',
   ].join('');
   const undo = lastDone && R.outcomes[lastDone.id].by === 'Margaret' ? `<button class="a-btn" data-ax="gx-rem-undodone:${esc(lastDone.id)}" data-t="rem-undo">Undo</button>` : '';
   const main = open
@@ -16314,7 +16408,7 @@ function formView() {
   const days = form.repeat === 'OnDays' ? `<div class="frow"><span class="l">Which days</span><div class="a-seg" style="margin-top:8px;gap:6px;padding:6px">${WEEK_ORDER.map((day) => `<button class="spdo${form.days.includes(day) ? ' sel' : ''}" style="padding:0 6px" data-ax="gx-rem-f-day:${day}" aria-pressed="${form.days.includes(day)}" aria-label="${WEEKDAYS[day]}">${WEEKDAYS[day].slice(0, 3)}</button>`).join('')}</div></div>` : '';
   const onceList = pick === 'day' ? pickList(Array.from({ length: 14 }, (_, offset) => addD(D0, offset)).map((day) => `<button class="spdo${sameD(day, new Date(form.day)) ? ' sel' : ''}" data-ax="gx-rem-f-date:${+day}">${esc(dRel(day) === dLong(day) ? dLong(day) : `${dRel(day)} · ${dLong(day).split(', ')[1]}`)}</button>`)) : '';
   const once = form.repeat === 'Once' ? `<div class="frow"><span class="l">Day</span><span class="fv">${axi('cal', 24, 2)}${esc(dLong(new Date(form.day)))}<button class="a-btn" data-ax="gx-rem-f-pick:day">Change</button></span>${onceList}</div>` : '';
-  const tell = `<div class="fgrp"><div class="frow gx-rem-tell" data-ax="gx-rem-f-tell" role="switch" aria-checked="${form.tellCaregiver}" tabindex="0"><span class="a-b" style="flex:1">Tell ${CAREGIVER} if it’s not done</span><span class="a-sw${form.tellCaregiver ? '' : ' off'}"></span></div></div>`;
+  const tell = `<div class="fgrp"><div class="frow gx-rem-tell" data-ax="gx-rem-f-tell" role="switch" aria-checked="${form.tellCaregiver}"${tellReason() && !form.tellCaregiver ? ' aria-disabled="true"' : ''} tabindex="0" data-story='spec/app/calendar.md, "Story: Be reminded at the time and say I did it"' data-quint="mayChooseTellFamily"><span class="a-b" style="flex:1">Tell ${CAREGIVER} if it’s not done${tellReason() ? `<span class="a-s" style="display:block">${esc(tellReason())}</span>` : ''}</span><span class="a-sw${form.tellCaregiver ? '' : ' off'}"></span></div></div>`;
   return `<div class="fcol gx-rem-form"><div class="fgrp"><div class="frow"><span class="l">What</span><div class="gx-rem-what"><input class="axin" data-axin="gxRemTitle" data-t="rem-what" enterkeyhint="done" value="${esc(form.title)}" placeholder="For example: Water the plants"${R.formNote ? ' aria-invalid="true" aria-describedby="gxRemNote"' : ''}></div>${R.formNote ? `<p class="gx-rem-note" id="gxRemNote" role="alert">${esc(R.formNote)}</p>` : ''}</div></div><div class="fgrp">${timeRows}${addTime}<div class="frow"><span class="l">Repeats</span><div style="margin:8px 0 4px">${segment('repeat', REPEATS)}</div></div>${days}${once}</div>${tell}</div>`;
 }
 
@@ -16409,7 +16503,7 @@ function fillForm(form, value) {
     form.day = +new Date(year, month - 1, date);
     if (!repeat) form.repeat = 'Once';
   }
-  if (value.tellCaregiver !== undefined) form.tellCaregiver = !!value.tellCaregiver;
+  if (value.tellCaregiver !== undefined) form.tellCaregiver = !!value.tellCaregiver && (form.tellCaregiver || !tellReason());
   return form;
 }
 
@@ -16469,7 +16563,7 @@ function addGenericPlan(asked, addedBy) {
     title: asked.title,
     times: [...new Set(times)].sort((a, b) => a - b),
     repeat,
-    tellCaregiver: !!asked.tellCaregiver,
+    tellCaregiver: !!asked.tellCaregiver && !tellReason(),
     addedBy,
     since: +D0,
     notToday: times.filter((at) => at <= now()),
@@ -16577,6 +16671,16 @@ LAYER.sleepLine(10, () => {
 });
 
 const act = (name, handler) => LAYER.act(`rem-${name}`, handler);
+
+act('chime', () => {
+  R.chime = !R.chime;
+  X._key = null;
+});
+
+act('aloud', () => {
+  R.aloud = !R.aloud;
+  X._key = null;
+});
 
 function changeForm(change) {
   if (R.form) change(R.form);
@@ -20107,7 +20211,7 @@ LAYER.act('people-not-now', () => {
 LAYER.hook('setView', (original) => () => {
   const html = original();
   if (G.S.view !== 'settings' || X.set.page !== 'About this tablet') return html;
-  return html.replace('Grace tablet · Prototype</div><div class="a-s" style="margin-top:6px">Everything is up to date.</div>', 'Grace tablet · version 0.1</div>');
+  return html.replace('Grace tablet · Prototype</div><div class="a-s" style="margin-top:6px">Everything is up to date.</div>', 'Grace tablet · version 0.1</div><div class="a-s" style="margin-top:6px">Updates are not set up on this tablet.</div>');
 });
 
 LAYER.hook('axRender', (original) => () => {

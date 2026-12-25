@@ -1,6 +1,5 @@
 export * from "./components/AccountFacts.tsx";
 export * from "./components/AccountHelp.tsx";
-export * from "./components/AccountOverview.tsx";
 export * from "./components/AddressBar.tsx";
 export * from "./components/Alert.tsx";
 export * from "./components/AnswerChip.tsx";
@@ -120,6 +119,7 @@ export * from "./components/SetupStep.tsx";
 export * from "./components/SignalBadge.tsx";
 export * from "./components/SignInSheet.tsx";
 export * from "./components/SitePermissionDialog.tsx";
+export * from "./components/SizeFrame.tsx";
 export * from "./components/Skeleton.tsx";
 export * from "./components/SleepScreen.tsx";
 export * from "./components/Slider.tsx";

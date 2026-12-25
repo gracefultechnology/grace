@@ -14,10 +14,12 @@ import { websiteAddress } from "./origin.ts"
 export type GraceAction = typeof Action.Type
 import type { GuidedAuthority } from "./managedReads.vibe"
 
-export type Outcome = "Applied" | "NotYetAvailable" | "NotFound" | "NeedsPerson" | "NeedsCommitApproval" | "BlockedOrigin" | Refusal
+export type Outcome = "Applied" | "NotYetAvailable" | "NotFound" | "NeedsPerson" | "NeedsCommitApproval" | "BlockedOrigin" | "Unclear" | Refusal
 export type Applied = { readonly action: GraceAction; readonly outcome: Outcome; readonly detail?: string }
 
-export service Agent { apply(actions: readonly GraceAction[], request: Request & { authority?: GuidedAuthority }): readonly Applied[]!! }
+export type ActionRequest = Request & { readonly authority?: GuidedAuthority; readonly agreedAddress?: string }
+
+export service Agent { apply(actions: readonly GraceAction[], request: ActionRequest): readonly Applied[]!! }
 
 export type Step = { readonly event: Event; readonly by: WorkspaceActor }
 

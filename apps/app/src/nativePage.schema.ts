@@ -49,15 +49,15 @@ export const DialogRequested = Schema.Struct({
 
 export const DownloadRequested = Schema.Struct({ ...surface, requestId: RequestKey, fileName: Schema.String })
 
-export const DownloadFinished = Schema.Struct({ ...surface, requestId: RequestKey, status: Schema.Literals(["saved", "failed"]) })
+export const DownloadFinished = Schema.Struct({ ...surface, requestId: RequestKey, status: Schema.Literals(["saved", "failed"]), fileName: Schema.optional(Schema.String), mimeType: Schema.optional(Schema.NullOr(Schema.String)) })
 
-export const FileChooserRequested = Schema.Struct({ ...surface, requestId: RequestKey })
+export const FileChooserRequested = Schema.Struct({ ...surface, requestId: RequestKey, acceptTypes: Schema.optional(Schema.Array(Schema.String)), acceptTypesComplete: Schema.optional(Schema.Boolean), multiple: Schema.optional(Schema.Boolean) })
 
 export const SitePermissionRequested = Schema.Struct({
   ...surface,
   requestId: Schema.NullOr(RequestKey),
   origin: Schema.NullOr(Url),
-  kinds: Schema.NonEmptyArray(Schema.Literals(["camera", "microphone", "location"])),
+  kinds: Schema.Array(Schema.Literals(["camera", "microphone", "location"])).check(Schema.isMinLength(1)),
   topFrame: Schema.Boolean
 })
 
@@ -70,9 +70,7 @@ export const ExternalLinkRequested = Schema.Struct({
   fallbackUrl: Schema.optional(Schema.NullOr(Schema.String))
 })
 
-export const NewWindowRequested = Schema.Struct({ ...surface, url: Url })
-
-export const FullscreenChanged = Schema.Struct({ ...surface, fullscreen: Schema.Boolean })
+export const FullscreenChanged = Schema.Struct({ ...surface, active: Schema.Boolean })
 
 export const IdentityProviderRequested = Schema.Struct({ ...surface, requestId: RequestKey, provider: Schema.Literals(["google", "facebook"]) })
 
@@ -95,6 +93,7 @@ export const LinkObservation = Schema.Struct({
     title: Schema.optional(Schema.NullOr(Schema.String)),
     text: Schema.optional(Schema.NullOr(Schema.String)),
     domRevision: Schema.optional(Schema.Int),
+    inputReadback: Schema.optional(Schema.Struct({ targetRef: Schema.String, matches: Schema.Boolean })),
     statementRegions: Schema.optional(Schema.Struct({
       complete: Schema.Boolean,
       primaryHeading: Schema.optional(Schema.NonEmptyString),
@@ -172,6 +171,11 @@ export const LinkObservation = Schema.Struct({
       width: Schema.Finite, height: Schema.Finite, scale: Schema.Number,
       offsetLeft: Schema.Finite, offsetTop: Schema.Finite
     })),
+    childFrames: Schema.optional(Schema.Array(Schema.Struct({
+      read: Schema.Boolean,
+      reason: Schema.optional(Schema.String),
+      bounds: Schema.Struct({ x: Schema.Finite, y: Schema.Finite, width: Schema.Finite, height: Schema.Finite }),
+    }))),
     blockers: Schema.Array(Schema.Struct({
       kind: Schema.String,
       covers: Schema.String,
@@ -287,6 +291,7 @@ export const PageActionCommand = Schema.Union([
   }),
 ])
 export type PageActionCommand = typeof PageActionCommand.Type
+export type PageTaskPolicy = typeof PageTaskPolicy.Type
 
 const PageActionError = Schema.Union([
   Schema.String,

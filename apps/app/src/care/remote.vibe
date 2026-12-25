@@ -1,11 +1,12 @@
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
-import { type Call, type CallingService, type KillTrigger, type ScreenKind, type SharePhase, evaluateRemoteCommand, maxKillTeardownMs, ringTimeoutSec, sealCallContext, sentBy as sharedSentBy } from "@repo/shared"
+import { type Call, type CallingService, type KillTrigger, type ScreenKind, type ScreenTarget, type SharePhase, evaluateRemoteCommand, maxKillTeardownMs, ringTimeoutSec, sealCallContext, sentBy as sharedSentBy } from "@repo/shared"
+import { screenShownOf } from "../../gen/app__handoffs.effect.vibe"
 import type { Machine as MusicMachine } from "../../gen/app__music.effect.vibe"
 import type { Machine as VideosMachine } from "../../gen/app__videos.effect.vibe"
 import { Machine as Workspaces, privateSurfaceActive, type Workspace } from "../../gen/app__workspace.effect.vibe"
 import { sentBy } from "../actors.auth.vibe"
 import { isVerifiedEnclavePayload, type EnclavePayload, type EnclaveSyncClient } from "../enclaveClient.vibe"
-import type { NativeRemoteActionInput, PrivateViewPlugin, RemoteKillSwitchEvent, RemoteSessionTerminatedEvent, ScreenCapturePlugin } from "../surfacePlugin.ts"
+import type { FilePickerEvent, GraceInFrontEvent, NativeRemoteActionInput, PrivateViewPlugin, RemoteKillSwitchEvent, RemoteSessionTerminatedEvent, ScreenCapturePlugin } from "../surfacePlugin.ts"
 import type { LiveCall, LiveCallControl, LiveCallWanted } from "./liveCall.ts"
 import type { CarePlatformSnapshot, LiveKitConnection, RefreshCare, RunCareEffect } from "./model.vibe"
 import {
@@ -15,10 +16,12 @@ import {
   dispatchWorkspaceNavigate,
   encodeScreenAck,
   encodeViewportSync,
+  focusForNativeText,
   parseKillSwitchMessage,
   parseScreenControl,
   readViewportSync,
   safeZoneBounds,
+  strictestTarget,
   type RemotePointer,
   type ScreenAckStatus,
   type ScreenControl,
@@ -71,21 +74,21 @@ function toNativeRemoteAction(control: ScreenControl, doc: Document | undefined)
     case "Point":
       return undefined
     case "Tap":
-      return { ...base, kind: "tap", x: control.x / 100, y: control.y / 100 }
+      return { ...base, kind: "tap", x: control.x, y: control.y }
     case "LongPress":
-      return { ...base, kind: "longPress", x: control.x / 100, y: control.y / 100, ...(control.durationMs !== undefined ? { durationMs: control.durationMs } : {}) }
+      return { ...base, kind: "longPress", x: control.x, y: control.y, ...(control.durationMs !== undefined ? { durationMs: control.durationMs } : {}) }
     case "Drag":
       return {
         ...base,
         kind: "drag",
-        x: control.x / 100,
-        y: control.y / 100,
-        x2: (control.toX ?? control.x) / 100,
-        y2: (control.toY ?? control.y) / 100,
+        x: control.x,
+        y: control.y,
+        x2: control.toX ?? control.x,
+        y2: control.toY ?? control.y,
         ...(control.durationMs !== undefined ? { durationMs: control.durationMs } : {}),
       }
     case "Scroll":
-      return { ...base, kind: "scroll", x: control.x / 100, y: control.y / 100, dx: control.dx, dy: control.dy }
+      return { ...base, kind: "scroll", x: control.x, y: control.y, dx: control.dx, dy: control.dy }
     case "TypeText":
       return control.text !== "" ? { ...base, kind: "typeText", text: control.text } : undefined
     case "PressKey":
@@ -109,11 +112,8 @@ export function visibleRemotePointer(call: Call, pointer: RemotePointer | null, 
 }
 
 // spec/app/handoffs.md, "Story: Keep my private screens to myself while I share my screen"
-function screenKindOf(state: Workspace): ScreenKind {
-  if (privateSurfaceActive(state)) return "PasswordsScreen"
-  if (state.device.surface === "Documents") return "DocumentsScreen"
-  if (state.device.surface === "DeviceSettings" && state.device.settingsPage === "PeopleWhoHelpSettings") return "AccessSettings"
-  return "OrdinaryScreen"
+function screenKindOf(state: Workspace, filePickerOpen: boolean, graceInFront: boolean): ScreenKind {
+  return privateSurfaceActive(state) ? "PasswordsScreen" : screenShownOf(state.device, filePickerOpen, graceInFront)
 }
 
 effect function applyRemoteRedaction(
@@ -375,15 +375,21 @@ effect function mirrorRemoteEnd(remote: CallingService.Shape, remoteState: Recor
   return (try remote.state()).phase !== local.phase
 }
 
+export service WebsiteTouch {
+  look(doc: Document | undefined, control: ScreenControl): { readonly target: ScreenTarget; readonly mark: string }!!
+}
+
 export effect function applyScreenControl(
   remote: CallingService.Shape,
   pointerRef: Ref.Ref<RemotePointer | null>,
   control: LiveCallControl,
   doc: Document | undefined,
+  scope: Scope.Scope,
   options?: {
     readonly remoteControlEnabled?: boolean
     readonly liveCall?: LiveCall
     readonly screenCapture?: ScreenCapturePlugin
+    readonly website?: WebsiteTouch.Shape
     readonly onKillSwitch?: (trigger: KillTrigger) => CarePlatformSnapshot!!
   },
 ): boolean!! {
@@ -426,7 +432,10 @@ export effect function applyScreenControl(
     try publishAck("Rejected", "remote_control_disabled")
     return false
   }
-  const target = doc === undefined ? parsed.msg.target : classifyScreenTarget(doc, parsed)
+  const launcherTarget = doc === undefined ? strictestTarget("TabletOnlyControl", parsed.msg.target) : classifyScreenTarget(doc, parsed)
+  const website = parsed.msg.targetViewportEpoch !== before.viewportEpoch || before.videoRedacted ? undefined : options?.website
+  const seen = website === undefined ? undefined : try website.look(doc, parsed)
+  const target = seen === undefined ? launcherTarget : strictestTarget(launcherTarget, seen.target)
   const msg = { ...parsed.msg, target }
   const verdict = evaluateRemoteCommand(before, parsed.who, msg)
   const recorded = Effect.as(remote.receive({ type: "sendScreenMsg", who: parsed.who, msg }, sharedSentBy("Phone")), true) catch () => false
@@ -449,27 +458,44 @@ export effect function applyScreenControl(
     return recorded
   }
   try Ref.set(pointerRef, { who: parsed.who, x: parsed.x, y: parsed.y, kind: parsed.msg.kind })
+  const settle = (applied: boolean, error = "target_not_actionable") => effect {
+    const after = try remote.state()
+    try publishAck(applied ? "Applied" : "Rejected", applied ? undefined : error)
+    if (parsed.msg.kind !== "Point") {
+      try publishViewport(after.videoRedacted, after.viewportEpoch)
+    }
+  }
   let applied = parsed.msg.kind === "Point"
   if (verdict === "AcceptedCommand") {
-    if (doc !== undefined) {
-      applied = dispatchScreenControl(doc, { ...parsed, msg }, {
+    const accepted = { ...parsed, msg }
+    const screenCapture = options?.screenCapture
+    const session = screenCapture === undefined
+      ? undefined
+      : (timeout(tryPromise(() => screenCapture.getRemoteSessionStatus()), "2 seconds") catch () => undefined)
+    const seenAgain = website === undefined ? undefined : try website.look(doc, parsed)
+    const targetNow = [seenAgain?.target ?? target, doc === undefined ? target : classifyScreenTarget(doc, parsed)].reduce(strictestTarget, target)
+    const stands = seenAgain?.mark === seen?.mark &&
+      evaluateRemoteCommand(try remote.state(), parsed.who, { ...msg, target: targetNow }) === "AcceptedCommand"
+    if (!stands) {
+      applied = false
+    } else if (screenCapture !== undefined && session?.active === true) {
+      const typable = msg.kind !== "TypeText" || doc === undefined || focusForNativeText(doc, accepted)
+      const nativeInput = typable ? toNativeRemoteAction(accepted, doc) : undefined
+      if (nativeInput !== undefined) {
+        const answer = Effect.try(() => screenCapture.injectRemoteAction(nativeInput)) catch () => undefined
+        try fork.in(scope) effect {
+          const injected = tryPromise(() => Promise.resolve(answer)) catch () => undefined
+          try settle(injected?.accepted === true, injected?.reason)
+        }
+        return true
+      }
+    } else if (doc !== undefined) {
+      applied = dispatchScreenControl(doc, accepted, {
         onNavigate: (nav) => dispatchWorkspaceNavigate(nav, doc),
       })
     }
-    const screenCapture = options?.screenCapture
-    if (screenCapture !== undefined) {
-      const nativeInput = toNativeRemoteAction({ ...parsed, msg }, doc)
-      if (nativeInput !== undefined) {
-        const nativeResult = tryPromise(() => screenCapture.injectRemoteAction(nativeInput)) catch () => undefined
-        if (nativeResult?.accepted) applied = true
-      }
-    }
   }
-  const after = try remote.state()
-  try publishAck(applied ? "Applied" : "Rejected", applied ? undefined : "target_not_actionable")
-  if (parsed.msg.kind !== "Point") {
-    try publishViewport(after.videoRedacted, after.viewportEpoch)
-  }
+  try settle(applied)
   return true
 }
 
@@ -494,8 +520,21 @@ export effect function wireWorkspaceAndKillListeners(
 ) {
   const workspace = try Workspaces
   let mirroredScreen: ScreenKind = "OrdinaryScreen"
-  try fork.scoped Stream.runForEach(workspace.changes, effect (state) => {
-    const nextScreen = screenKindOf(state)
+  const listenPrivacy = privacy?.addListener?.bind(privacy)
+  const filePicker = listenPrivacy === undefined ? Stream.never : Stream.callback<FilePickerEvent>((queue) => acquireRelease(
+    tryPromise(() => listenPrivacy("filePickerChanged", (event) => { Queue.offerUnsafe(queue, event) })),
+    (handle) => Effect.ignore(tryPromise(() => handle.remove())),
+  ).pipe(Effect.ignore))
+  const inFront = listenPrivacy === undefined ? Stream.never : Stream.callback<GraceInFrontEvent>((queue) => acquireRelease(
+    tryPromise(() => listenPrivacy("graceInFrontChanged", (event) => { Queue.offerUnsafe(queue, event) })),
+    (handle) => Effect.ignore(tryPromise(() => handle.remove())),
+  ).pipe(Effect.ignore))
+  const covers = Stream.zipLatest(
+    Stream.concat(Stream.succeed({ open: false }), filePicker),
+    Stream.concat(Stream.succeed({ inFront: true }), inFront),
+  )
+  const screens = Stream.zipLatestWith(workspace.changes, covers, (state, [picker, grace]) => screenKindOf(state, picker.open, grace.inFront))
+  try fork.scoped Stream.runForEach(screens, effect (nextScreen) => {
     if (nextScreen !== mirroredScreen) {
       mirroredScreen = nextScreen
       const remote = try currentRemote()
@@ -561,7 +600,6 @@ export effect function wireWorkspaceAndKillListeners(
       })
     })
   }
-  const listenPrivacy = privacy?.addListener?.bind(privacy)
   if (listenPrivacy !== undefined) {
     try fork.scoped Stream.runForEach(
       Stream.callback<RemoteKillSwitchEvent>((queue) => acquireRelease(

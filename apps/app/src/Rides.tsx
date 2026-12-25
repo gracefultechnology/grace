@@ -326,7 +326,7 @@ function QuotedRideCard({
       </div>
       <div className="flex flex-wrap gap-3 pt-1">
         <Button variant="prominent" size="pill" disabled={!online || ride.noLongerFits || ride.coSignNeeded} onClick={onBook}
-          data-story='spec/concierge/ridePlanning.md, "Story: Book a ride"' data-quint="bookRide">
+          data-story='spec/concierge/ridePlanning.md, "Story: Book a ride"' data-quint="bookRide" data-tablet-only="true">
           <Check size={22} aria-hidden />
           Book ride
         </Button>

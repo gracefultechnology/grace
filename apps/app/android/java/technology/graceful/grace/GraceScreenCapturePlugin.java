@@ -30,13 +30,16 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 @CapacitorPlugin(name = "GraceScreenCapture")
 public final class GraceScreenCapturePlugin extends Plugin {
  static final String REMOTE_AGENT_PACKAGE = "technology.graceful.grace.remoteagent";
  static final String REMOTE_AGENT_SERVICE = "technology.graceful.grace.remoteagent.GraceRemoteAgentService";
+ private static final String CONTROL_REMOTE_SESSION = "technology.graceful.grace.permission.CONTROL_REMOTE_SESSION";
  static final String ACTION_START_REMOTE_SESSION = "technology.graceful.grace.ACTION_START_REMOTE_SESSION";
  static final String ACTION_TERMINATE_REMOTE_SESSION = "technology.graceful.grace.ACTION_TERMINATE_REMOTE_SESSION";
  static final String ACTION_PAUSE_REMOTE_SESSION = "technology.graceful.grace.ACTION_PAUSE_REMOTE_SESSION";
@@ -51,10 +54,15 @@ public final class GraceScreenCapturePlugin extends Plugin {
  private static final int MSG_ACTION_RESULT = 101;
  private static final int MSG_STATUS_REPLY = 102;
  private static final long MAX_TEARDOWN_MS = 150L;
+ private static final long ACTION_ANSWER_MS = 5_000L;
 
  private static final AtomicBoolean ACTIVE_SESSION = new AtomicBoolean(false);
 
+ private record AskedAction(PluginCall call, String kind) {}
+
  private final Object lock = new Object();
+ private final Handler mainHandler = new Handler(Looper.getMainLooper());
+ private final Map<String, AskedAction> askedActions = new ConcurrentHashMap<>();
  private volatile boolean videoCallingEnabled;
  private volatile boolean remoteControlEnabled;
  private volatile boolean privacyPaused;
@@ -73,6 +81,7 @@ public final class GraceScreenCapturePlugin extends Plugin {
     serviceMessenger = new Messenger(service);
     bound = true;
    }
+   if (ACTIVE_SESSION.get()) setProtectedScreenPaused(isProtectedScreenActive(), "ProtectedSurface");
   }
 
   @Override public void onServiceDisconnected(ComponentName name) {
@@ -94,6 +103,7 @@ public final class GraceScreenCapturePlugin extends Plugin {
     privacyPaused = false;
     pauseReason = "";
     sessionToken = null;
+    unbindAgent();
     long teardownMs = intent.getLongExtra("teardownMs", 1L);
     boolean slaMet = intent.getBooleanExtra("slaMet", teardownMs < MAX_TEARDOWN_MS);
     String trigger = intent.getStringExtra("trigger");
@@ -154,7 +164,7 @@ public final class GraceScreenCapturePlugin extends Plugin {
   IntentFilter filter = new IntentFilter(ACTION_REMOTE_SESSION_TERMINATED);
   filter.addAction(ACTION_REMOTE_ACTION_RESULT);
   filter.addAction(ACTION_REMOTE_SESSION_STATUS);
-  ContextCompat.registerReceiver(getContext(), agentReceiver, filter, ContextCompat.RECEIVER_EXPORTED);
+  ContextCompat.registerReceiver(getContext(), agentReceiver, filter, CONTROL_REMOTE_SESSION, null, ContextCompat.RECEIVER_EXPORTED);
   receiverRegistered = true;
  }
 
@@ -325,11 +335,23 @@ public final class GraceScreenCapturePlugin extends Plugin {
     });
    } catch (Exception ignored) { }
   }
+  String asked = actionId;
+  AskedAction action = new AskedAction(call, normalizedKind);
+  if (askedActions.putIfAbsent(asked, action) != null) {
+   call.reject("This remote action was already asked for", "duplicate_action");
+   return;
+  }
   if (!sendActionToAgent(context, extras)) {
+   askedActions.remove(asked);
    call.reject("Could not dispatch remote action to GraceRemoteAgentService", "dispatch_failed");
    return;
   }
-  call.resolve(new JSObject().put("accepted", true).put("actionId", actionId).put("kind", normalizedKind));
+  mainHandler.postDelayed(() -> answerAction(asked, action, false, "no_answer"), ACTION_ANSWER_MS);
+ }
+
+ private void answerAction(String actionId, AskedAction asked, boolean accepted, String reason) {
+  if (asked == null || !askedActions.remove(actionId, asked)) return;
+  asked.call().resolve(new JSObject().put("accepted", accepted).put("actionId", actionId).put("kind", asked.kind()).put("reason", reason));
  }
 
  @PluginMethod public void getRemoteSessionStatus(PluginCall call) {
@@ -337,7 +359,7 @@ public final class GraceScreenCapturePlugin extends Plugin {
  }
 
  @PluginMethod public void pauseForProtectedScreen(PluginCall call) {
-  boolean paused = !Boolean.FALSE.equals(call.getBoolean("paused", true));
+  boolean paused = !Boolean.FALSE.equals(call.getBoolean("paused", true)) || isProtectedScreenActive();
   String reason = call.getString("reason", "ProtectedSurface");
   setProtectedScreenPaused(paused, reason);
   call.resolve(buildStatusSnapshot());
@@ -464,8 +486,10 @@ public final class GraceScreenCapturePlugin extends Plugin {
 
  private void notifyActionResult(Bundle data) {
   if (data == null) return;
+  String actionId = data.getString("actionId", "");
+  answerAction(actionId, askedActions.get(actionId), data.getBoolean("accepted", false), data.getString("reason", ""));
   notifyListeners("remoteActionResult", new JSObject()
-   .put("actionId", data.getString("actionId", ""))
+   .put("actionId", actionId)
    .put("accepted", data.getBoolean("accepted", false))
    .put("reason", data.getString("reason", ""))
    .put("elapsedMs", data.getLong("elapsedMs", 0L)));

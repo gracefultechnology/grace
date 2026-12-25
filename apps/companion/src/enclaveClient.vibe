@@ -10,6 +10,7 @@ import {
   type SecretEnclaveSessionToken,
   type ValidGrants,
 } from "../gen/companion.effect.vibe"
+import type { FamilyAlerts } from "../gen/app__calendar.ts"
 import { type BillCarePlan, parseState as parseBillPolicy } from "../gen/concierge__billPayGuardrails.effect.vibe"
 import type { DeliveryKind, GroceryChannel, SubstitutionPolicy } from "../gen/concierge__groceryAndErrands.effect.vibe"
 import type { Mobility, ReturnMode, RideProvider, RiderPhone, TripPurpose, WhenMode } from "../gen/concierge__ridePlanning.effect.vibe"
@@ -209,8 +210,6 @@ export interface EnclaveCalendarActionPayload {
   readonly way?: string
   readonly graceTells?: boolean
   readonly reason?: string
-  readonly provider?: string
-  readonly direction?: string
   readonly date?: string
   readonly time?: string
   readonly expectedRevision?: number
@@ -223,13 +222,13 @@ export interface EnclaveReminderItem {
   readonly startDate?: string
   readonly outcomeDate?: string
   readonly history?: Readonly<Record<string, "Done" | "Skipped" | "Missed">>
-  readonly kind?: string
   readonly recurrence?: "Daily" | "OnDays" | "Once"
   readonly days?: readonly string[]
   readonly notes?: string
   readonly photoRef?: string
   readonly tellFamily?: boolean
   readonly done?: boolean
+  readonly markedByCaregiver?: boolean
   readonly outcome?: "Done" | "Skipped" | "Snoozed" | "Upcoming" | "Reminded" | "Missed"
   readonly snoozes?: number
   readonly snoozedUntilIso?: string
@@ -244,13 +243,18 @@ schema TabletWatch {
 
 export interface EnclaveRemindersSnapshot {
   readonly serverNowMs?: number
+  readonly tabletDay?: string
+  readonly tabletZone?: string
   readonly tabletWatches?: readonly TabletWatch[]
+  readonly familyAlerts?: FamilyAlerts
   readonly householdId?: string
   readonly revision?: number
   readonly reminders: readonly EnclaveReminderItem[]
 }
 
-type ReminderAck = EnclaveRemindersSnapshot | undefined
+export interface EnclaveRemindersAnswer extends EnclaveRemindersSnapshot {
+  readonly enclaveAck: EnclaveAck
+}
 
 export type EnclaveReminderActionPayload = (
   | { readonly action: "upsert"; readonly reminder: EnclaveReminderItem }
@@ -487,8 +491,8 @@ export service EnclaveClient {
   fetchDigest(): EnclaveDigestSnapshot!EnclaveRequestError
   fetchCalendar(): EnclaveAreaSnapshot!EnclaveRequestError
   syncCalendar(payload: EnclaveCalendarActionPayload | EnclaveCompanionSyncPayload, householdId?: string): (EnclaveAreaSnapshot | EnclaveAck)!EnclaveRequestError
-  fetchReminders(): (EnclaveRemindersSnapshot & { readonly enclaveAck: EnclaveAck })!EnclaveRequestError
-  syncReminders(payload: EnclaveReminderActionPayload): ReminderAck!EnclaveRequestError
+  fetchReminders(): EnclaveRemindersAnswer!EnclaveRequestError
+  syncReminders(payload: EnclaveReminderActionPayload): (EnclaveRemindersAnswer | undefined)!EnclaveRequestError
   fetchCalling(): EnclaveCallingSnapshot!EnclaveRequestError
   syncCalling(payload: EnclaveCallingActionPayload): EnclaveCallingSnapshot!EnclaveRequestError
   fetchDocuments(): EnclaveDocumentsSnapshot!EnclaveRequestError
@@ -685,6 +689,8 @@ function parseCaregiverRole(raw: string | undefined): CaregiverRole | undefined 
   return undefined
 }
 
+const familyAlerts = Schema.Literals(["AlertsUnknown", "AlertsNotOpen", "NoPhoneForAlerts", "AlertsTurnedOff", "AlertsOn"])
+
 function decodeRemindersResponse(raw: unknown): EnclaveRemindersSnapshot | undefined {
   const rec = asRecord(raw)
   const list = Array.isArray(rec.reminders) ? rec.reminders : Array.isArray(raw) ? raw : undefined
@@ -716,7 +722,6 @@ function decodeRemindersResponse(raw: unknown): EnclaveRemindersSnapshot | undef
       ...(Option.isSome(history) ? { history: history.value } : {}),
       ...(typeof row.startDate === "string" ? { startDate: row.startDate } : {}),
       ...(typeof row.outcomeDate === "string" ? { outcomeDate: row.outcomeDate } : {}),
-      ...(typeof row.kind === "string" ? { kind: row.kind } : {}),
       recurrence,
       days,
       ...(typeof row.notes === "string" ? { notes: row.notes } : {}),
@@ -724,16 +729,20 @@ function decodeRemindersResponse(raw: unknown): EnclaveRemindersSnapshot | undef
       tellFamily: row.tellFamily === true,
       done: outcome === "Done",
       outcome,
+      ...(typeof row.markedByCaregiver === "boolean" ? { markedByCaregiver: row.markedByCaregiver } : {}),
       snoozes: typeof row.snoozes === "number" ? row.snoozes : 0,
       ...(typeof row.snoozedUntilIso === "string" ? { snoozedUntilIso: row.snoozedUntilIso } : {}),
     })
   }
   return {
     reminders: items,
+    familyAlerts: Option.getOrElse(Schema.decodeUnknownOption(familyAlerts)(rec.familyAlerts), () => "AlertsUnknown"),
     ...(rec.tabletWatches === undefined ? {} : {
       tabletWatches: Option.getOrElse(Schema.decodeUnknownOption(Schema.Array(TabletWatch))(rec.tabletWatches), () => []),
     }),
     ...(typeof rec.serverNowMs === "number" && Number.isSafeInteger(rec.serverNowMs) && rec.serverNowMs > 0 ? { serverNowMs: rec.serverNowMs } : {}),
+    ...(typeof rec.tabletDay === "string" && /^\d{4}-\d{2}-\d{2}$/.test(rec.tabletDay) ? { tabletDay: rec.tabletDay } : {}),
+    ...(typeof rec.tabletZone === "string" && rec.tabletZone !== "" && rec.tabletZone.length <= 80 ? { tabletZone: rec.tabletZone } : {}),
     ...(typeof rec.householdId === "string" ? { householdId: rec.householdId } : {}),
     ...(typeof rec.revision === "number" && Number.isSafeInteger(rec.revision) && rec.revision >= 0 ? { revision: rec.revision } : {}),
   }
@@ -895,6 +904,17 @@ function parseCallingFeatures(
   return {
     videoCallingEnabled: raw.videoCallingEnabled,
     remoteControlEnabled: raw.videoCallingEnabled && raw.remoteControlEnabled === true,
+  }
+}
+
+function callingSnapshot(parsed: typeof CallingResponseSchema.Type, enclaveAck: ReturnType<typeof mintEnclaveAck>) {
+  const features = parseCallingFeatures(parsed.features)
+  return {
+    householdId: parsed.householdId ?? "",
+    state: parsed.state,
+    ...(features !== undefined ? { features } : {}),
+    ...(parsed.livekit !== undefined ? { livekit: parsed.livekit } : {}),
+    enclaveAck,
   }
 }
 
@@ -1110,7 +1130,8 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
           const response = try postJson(endpoint, payload)
           const raw = try readJson(endpoint, response, "reminders")
           if (!sameSession()) throw new EnclaveRequestError({ endpoint, status: 409, reason: "The signed-in account changed." })
-          return decodeRemindersResponse(raw)
+          const saved = decodeRemindersResponse(raw)
+          return saved === undefined ? undefined : { ...saved, enclaveAck: mintEnclaveAck(endpoint) }
         },
         effect fetchCalling() {
           const endpoint = ROUTE_PATHS.calling
@@ -1119,14 +1140,7 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
           const parsed = Schema.decodeUnknownEffect(CallingResponseSchema)(raw) catch effect () => {
             throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected calling payload" })
           }
-          const features = parseCallingFeatures(parsed.features)
-          return {
-            householdId: parsed.householdId ?? "",
-            state: parsed.state,
-            ...(features !== undefined ? { features } : {}),
-            ...(parsed.livekit !== undefined ? { livekit: parsed.livekit } : {}),
-            enclaveAck: mintEnclaveAck(endpoint),
-          }
+          return callingSnapshot(parsed, mintEnclaveAck(endpoint))
         },
         effect syncCalling(payload: EnclaveCallingActionPayload) {
           const endpoint = ROUTE_PATHS.calling
@@ -1134,17 +1148,9 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
           const raw = response.json catch effect () => ({})
           const parsed = Schema.decodeUnknownOption(CallingResponseSchema)(raw)
           const enclaveAck = mintEnclaveAck(endpoint)
-          if (Option.isNone(parsed)) {
-            return { householdId: "", state: undefined, enclaveAck }
-          }
-          const features = parseCallingFeatures(parsed.value.features)
-          return {
-            householdId: parsed.value.householdId ?? "",
-            state: parsed.value.state,
-            ...(features !== undefined ? { features } : {}),
-            ...(parsed.value.livekit !== undefined ? { livekit: parsed.value.livekit } : {}),
-            enclaveAck,
-          }
+          return Option.isNone(parsed)
+            ? { householdId: "", state: undefined, enclaveAck }
+            : callingSnapshot(parsed.value, enclaveAck)
         },
   }
 }

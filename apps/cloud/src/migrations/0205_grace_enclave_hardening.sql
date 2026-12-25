@@ -24,29 +24,7 @@ CREATE POLICY grace_vault_envelopes_rls_select ON grace_vault_envelopes
   TO grace_app
   USING (
     household_id = grace_current_household_id()
-    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'EnclaveSystem', 'PrivacyOfficer')
-  );
-
-DROP POLICY IF EXISTS grace_vault_envelopes_rls_insert ON grace_vault_envelopes;
-CREATE POLICY grace_vault_envelopes_rls_insert ON grace_vault_envelopes
-  FOR INSERT
-  TO grace_app
-  WITH CHECK (
-    household_id = grace_current_household_id()
-    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver')
-  );
-
-DROP POLICY IF EXISTS grace_vault_envelopes_rls_update ON grace_vault_envelopes;
-CREATE POLICY grace_vault_envelopes_rls_update ON grace_vault_envelopes
-  FOR UPDATE
-  TO grace_app
-  USING (
-    household_id = grace_current_household_id()
-    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'EnclaveSystem')
-  )
-  WITH CHECK (
-    household_id = grace_current_household_id()
-    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'EnclaveSystem')
+    AND app_current_actor_role() IN ('SeniorOwner', 'PrimaryCaregiver', 'CaregiverEditor', 'EnclaveSystem', 'PrivacyOfficer')
   );
 
 DROP POLICY IF EXISTS grace_audit_merkle_batches_rls_insert ON grace_audit_merkle_batches;

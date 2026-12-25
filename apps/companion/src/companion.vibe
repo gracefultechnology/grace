@@ -84,7 +84,6 @@ import {
   type CompanionHouseholdParityState,
   type CompanionMediaState,
   type CompanionNotificationPrefs,
-  type CompanionPasswordVaultState,
   type CompanionUiMetaState,
   type HouseholdSession,
 } from "./companionTypes.ts"
@@ -97,6 +96,7 @@ import { NotificationPrefsStore, makeNotificationActions, receiveNotifications, 
 import { makePairingActions } from "./domains/pairing.vibe"
 import { createReactiveStore, type ReactiveStore } from "./domains/reactiveStore.ts"
 import { AboutHerStore, BillCoSignStore, makeServicesHubActions } from "./domains/servicesHub.vibe"
+import { makeTodayActions, makeTodaySync, type TodaySync } from "./domains/today.vibe"
 import {
   CompanionSession,
   HouseholdResetter,
@@ -107,7 +107,6 @@ import {
 import {
   ActivityLogStore,
   HouseholdParityStore,
-  PasswordVaultStore,
   makeVaultActions,
 } from "./domains/vault.vibe"
 import {
@@ -192,6 +191,7 @@ function makeOperatorAndHydrationActions(
   calendarMetaStore: ReactiveStore<CompanionCalendarMeta>,
   callMediaStore: ReactiveStore<CompanionCallMediaState>,
   enclave: EnclaveClient.Shape,
+  todaySync: TodaySync,
   videoCallingEnabled: boolean,
   loadStations: () => void!unknown,
 ) {
@@ -200,6 +200,7 @@ function makeOperatorAndHydrationActions(
       const session = try sessionSvc.get()
       if (session.kind !== "Connected") return false
       let hydrated = false
+      try todaySync.beginRefresh(session)
 
       const stationsLoaded = Effect.as(loadStations(), true) catch () => false
       if (stationsLoaded) hydrated = true
@@ -257,6 +258,10 @@ function makeOperatorAndHydrationActions(
         }
       }
 
+      const sharing = digestSnap && (!session.householdId || digestSnap.householdId === session.householdId) &&
+        (try sessionSvc.get()) === session ? digestSnap : undefined
+      if (sharing) try todaySync.receiveSharing(session, sharing)
+
       const docsSnap = enclave.fetchDocuments() catch effect () => undefined
       const relay = docsSnap !== undefined ? enclaveRelayAckSender(docsSnap.enclaveAck) : undefined
       if (docsSnap !== undefined && relay !== undefined) {
@@ -291,16 +296,25 @@ function makeOperatorAndHydrationActions(
         }
       }
 
+      let appointmentsRead = false
+      let remindersRead = false
       const calSnap = enclave.fetchCalendar() catch effect () => undefined
       if (calSnap && (!session.householdId || calSnap.householdId === session.householdId) && (try sessionSvc.get()) === session) {
         hydrated = true
+        appointmentsRead = true
         try sync(() => installCalendar(calendarMetaStore, calSnap))
       }
 
       const remSnap = enclave.fetchReminders() catch effect () => undefined
       if (remSnap && (!session.householdId || remSnap.householdId === session.householdId) && (try sessionSvc.get()) === session) {
         hydrated = true
+        remindersRead = true
         try sync(() => installReminders(calendarMetaStore, remSnap))
+      } else if (remSnap === undefined) {
+        try sync(() => calendarMetaStore.update((meta) => ({ ...meta, familyAlerts: "AlertsUnknown" })))
+      }
+      if (session.areas.includes("today") && session.areas.includes("calendar")) {
+        try todaySync.receiveDay(session, sharing && remindersRead ? remSnap : undefined, appointmentsRead)
       }
 
       if (session.areas.includes("notifications")) {
@@ -373,6 +387,7 @@ export type CompanionActions =
   & ActionsOf<typeof makeVaultActions>
   & ActionsOf<typeof makeDocumentActions>
   & ActionsOf<typeof makeCalendarActions>
+  & ActionsOf<typeof makeTodayActions>
   & ActionsOf<typeof makeNotificationActions>
   & ActionsOf<typeof makeOperatorAndHydrationActions>
 
@@ -423,7 +438,6 @@ const companionShellLive = (
       const billPay = try BillPayMachine
       const mediaStore = (try MediaShareStore).store
       const activityLogStore = (try ActivityLogStore).store
-      const passwordVaultStore = (try PasswordVaultStore).store
       const parityStore = (try HouseholdParityStore).store
       const uiMetaStore = (try UiMetaStore).store
       const billStore = (try BillCoSignStore).store
@@ -455,6 +469,8 @@ const companionShellLive = (
         enclave,
         circleActions.hydrateHousehold,
       )
+      const calendarActions = makeCalendarActions(sessionSvc, calendar, rides, uiMetaStore, calendarMetaStore, enclave)
+      const todaySync = try makeTodaySync(sessionSvc, today, uiMetaStore, calendarMetaStore)
       const operatorAndHydration = makeOperatorAndHydrationActions(
         sessionSvc,
         today,
@@ -465,6 +481,7 @@ const companionShellLive = (
         calendarMetaStore,
         callMediaStore,
         enclave,
+        todaySync,
         videoCallingEnabled,
         mediaActions.loadStations,
       )
@@ -506,9 +523,10 @@ const companionShellLive = (
           enclave,
         ),
         ...mediaActions,
-        ...makeVaultActions(sessionSvc, bridge, vault, activityLogStore, passwordVaultStore, parityStore, enclave),
+        ...makeVaultActions(sessionSvc, bridge, vault, activityLogStore, parityStore, enclave),
         ...makeDocumentActions(sessionSvc, vault, enclave),
-        ...makeCalendarActions(sessionSvc, calendar, rides, uiMetaStore, calendarMetaStore, enclave),
+        ...calendarActions,
+        ...makeTodayActions(sessionSvc, todaySync, uiMetaStore, calendarMetaStore, calendarActions.completeReminder),
         ...makeNotificationActions(sessionSvc, bridge, notifications, circle, uiMetaStore, notifPrefsStore, enclave),
         ...operatorAndHydration,
       }
@@ -521,7 +539,6 @@ export function companionApplication(options: CompanionOptions = {}) {
   const sessionStore = createReactiveStore<HouseholdSession>(initialSession)
   const mediaStore = createReactiveStore<CompanionMediaState>({ items: [], stations: [] })
   const activityLogStore = createReactiveStore<CompanionActivityLogState>({ records: undefined })
-  const passwordVaultStore = createReactiveStore<CompanionPasswordVaultState>({ items: [] })
   const parityStore = createReactiveStore<CompanionHouseholdParityState>(INITIAL_HOUSEHOLD_PARITY)
   const uiMetaStore = createReactiveStore<CompanionUiMetaState>(INITIAL_UI_META)
   const initialBillState: CompanionBillState = {
@@ -550,6 +567,7 @@ export function companionApplication(options: CompanionOptions = {}) {
     extraEvents: [],
     reminders: [],
     activeReminderId: "",
+    familyAlerts: "AlertsUnknown",
   }
   const effectiveVideoCalling = options.videoCallingEnabled ?? configuredVideoCallingEnabled()
   const effectiveRemoteControl =
@@ -586,7 +604,6 @@ export function companionApplication(options: CompanionOptions = {}) {
       try sync(() => {
         mediaStore.set({ items: [], stations: [] })
         activityLogStore.set({ records: undefined })
-        passwordVaultStore.set({ items: [] })
         parityStore.set(INITIAL_HOUSEHOLD_PARITY)
         uiMetaStore.set(INITIAL_UI_META)
         billStore.set(initialBillState)
@@ -631,7 +648,6 @@ export function companionApplication(options: CompanionOptions = {}) {
       domainMachinesLayer,
       Layer.succeed(MediaShareStore, { store: mediaStore }),
       Layer.succeed(ActivityLogStore, { store: activityLogStore }),
-      Layer.succeed(PasswordVaultStore, { store: passwordVaultStore }),
       Layer.succeed(HouseholdParityStore, { store: parityStore }),
       Layer.succeed(UiMetaStore, { store: uiMetaStore }),
       Layer.succeed(BillCoSignStore, { store: billStore }),
@@ -670,7 +686,6 @@ export effect function readCompanion() {
     billPay: effect { return try (try BillPayMachine).get() },
     mediaStore: effect { return (try MediaShareStore).store },
     activityLogStore: effect { return (try ActivityLogStore).store },
-    passwordVaultStore: effect { return (try PasswordVaultStore).store },
     parityStore: effect { return (try HouseholdParityStore).store },
     uiMetaStore: effect { return (try UiMetaStore).store },
     billStore: effect { return (try BillCoSignStore).store },
@@ -699,7 +714,6 @@ export {
   NotificationPrefsStore,
   NotificationsMachine,
   PairingMachine,
-  PasswordVaultStore,
   RidesMachine,
   ServicesMachine,
   SharedCalendarMachine,

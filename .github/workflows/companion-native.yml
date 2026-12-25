@@ -42,6 +42,8 @@ jobs:
       TURBO_CACHE: ${{ secrets.TURBO_TOKEN != '' && (github.event_name == 'push' && 'local:rw,remote:rw' || 'local:rw,remote:r') || 'local:rw' }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: true
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -51,7 +53,6 @@ jobs:
           job: companion-android
           verification: "false"
           skip-prepare: "true"
-          install-eliza: "false"
       - uses: actions/cache@v6
         with:
           path: |
@@ -112,12 +113,13 @@ jobs:
       TURBO_CACHE: ${{ secrets.TURBO_TOKEN != '' && (github.event_name == 'push' && 'local:rw,remote:rw' || 'local:rw,remote:r') || 'local:rw' }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: true
       - uses: ./.github/actions/setup
         with:
           job: companion-ios
           verification: "false"
           skip-prepare: "true"
-          install-eliza: "false"
       - name: Generate spec and UI outputs
         run: pnpm all //#gen @repo/ui#gen --concurrency=4
       - name: Build Companion web bundle and sync iOS

@@ -6,9 +6,11 @@ import { Avatar } from "./Avatar.tsx";
 import { Button } from "./Button.tsx";
 import type { AccountColour, AccountStatus, AccountUses } from "./EmailAccountRow.tsx";
 import { ListRow } from "./ListRow.tsx";
-import { PageHeading } from "./PageHeading.tsx";
+import { PageHeading, PageText } from "./PageHeading.tsx";
 import { emailProviders, type EmailProvider } from "./emailProviders.ts";
 import { SettingsSwitchRow } from "./SettingsSwitchRow.tsx";
+
+const statusWords: Record<AccountStatus, string> = { connected: "Connected", needsSignIn: "Needs you to sign in again", notReady: "Not ready yet" };
 
 const switches: { use: keyof AccountUses; icon: ReactNode; title: string; subtitle: string }[] = [
   { use: "mail", icon: <Mail size={28} strokeWidth={2} aria-hidden />, title: "Email", subtitle: "Your inbox, sent emails and folders" },
@@ -50,11 +52,12 @@ export function EmailAccountPage({ address, provider, status, uses, colour, onUs
         subtitle={
           <span className={cn("flex items-center gap-1.5", connected && "text-ok")}>
             {connected && <Check size={20} strokeWidth={2.6} aria-hidden />}
-            {company} · {connected ? "Connected" : "Needs you to sign in again"}
+            {company} · {statusWords[status]}
           </span>
         }
-        trailing={!connected && onSignInAgain && <Button variant="tinted" size="pill" onClick={onSignInAgain}>Sign in again</Button>}
+        trailing={status === "needsSignIn" && onSignInAgain && <Button variant="tinted" size="pill" onClick={onSignInAgain}>Sign in again</Button>}
       />
+      {status === "notReady" && <PageText tone="secondary" className="mt-4">New email can’t come to this tablet yet. You can still read it on its own website.</PageText>}
       <PageHeading level="section" className="mt-6">Use on this tablet</PageHeading>
       <div className="mt-2.5 flex flex-col gap-2.5">
         {switches.map(({ use, icon, title, subtitle }) => (

@@ -34,6 +34,11 @@ export function sha256HexUtf8(value: string): string {
 }
 
 /** @throws {never} */
+export function sha256HexBytes(value: Uint8Array): string {
+  return createHash("sha256").update(value).digest("hex")
+}
+
+/** @throws {never} */
 export function generateInviteToken(): string {
   return `grc_inv_${randomBytes(32).toString("hex")}`
 }

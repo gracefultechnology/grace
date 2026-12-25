@@ -44,25 +44,57 @@ registerProcessor("grace-mic-processor", GraceMicProcessor);
 
 export const speechBytesPerMs = 32;
 
+const framesPerFlush = 32;
+const unsentSocketBytes = framesPerFlush * 3200;
+
+export type SpeechUplink = {
+  open: () => boolean;
+  send: (pcm: ArrayBuffer) => boolean;
+  behind: () => void;
+};
+
 export type Microphone = {
-  attach: (send: (pcm: ArrayBuffer) => void) => void;
-  discard: () => void;
+  hold: () => void;
+  attach: (uplink: SpeechUplink) => void;
+  detach: () => void;
+  turn: (generation: number | null) => void;
+  rest: () => void;
   close: () => Promise<void>;
 };
 
-async function createWorkletTap(audio: AudioContext): Promise<AudioWorkletNode | undefined> {
+const speechSteps = ["started", "recording", "open", "ready", "connected", "heard"] as const;
+
+export const speechClock = () => webView.window.performance.now();
+
+export function markSpeech(step: typeof speechSteps[number], startTime = speechClock()) {
+  const { performance } = webView.window;
+  const name = (each: typeof speechSteps[number]) => `grace/speech/${each}`;
+  if (step === "started") for (const each of speechSteps) performance.clearMarks(name(each));
+  else if (performance.getEntriesByName(name("started")).length === 0) return;
+  if (performance.getEntriesByName(name(step)).length === 0) performance.mark(name(step), { startTime });
+}
+
+async function loadWorklet(audio: AudioContext): Promise<boolean> {
   if (!audio.audioWorklet || typeof webView.window.AudioWorkletNode !== "function" ||
       typeof webView.window.Blob !== "function" || typeof webView.window.URL?.createObjectURL !== "function") {
-    return undefined;
+    return false;
   }
   const url = webView.window.URL.createObjectURL(new webView.window.Blob([micWorkletSource], { type: "application/javascript" }));
   try {
     await audio.audioWorklet.addModule(url);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    webView.window.URL.revokeObjectURL(url);
+  }
+}
+
+function workletTap(audio: AudioContext): AudioWorkletNode | undefined {
+  try {
     return new webView.window.AudioWorkletNode(audio, "grace-mic-processor", { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 });
   } catch {
     return undefined;
-  } finally {
-    webView.window.URL.revokeObjectURL(url);
   }
 }
 
@@ -78,28 +110,50 @@ export async function openMicrophone(signal: AbortSignal, heldBytes: number): Pr
     return closingAudio ??= audio.close();
   };
   const cancel = () => { void release().catch(() => undefined); };
-  signal.addEventListener("abort", cancel, { once: true });
-  try {
-    if (audio.sampleRate !== 16_000) throw new Error("Unsupported microphone sample rate");
-    await audio.resume();
-    signal.throwIfAborted();
-    media = await webView.window.navigator.mediaDevices.getUserMedia({
+  const askForMicrophone = async () => {
+    const stream = await webView.window.navigator.mediaDevices.getUserMedia({
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
       video: false,
     });
+    media = stream;
+    if (closingAudio) for (const track of stream.getTracks()) track.stop();
+    return stream;
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    if (audio.sampleRate !== 16_000) throw new Error("Unsupported microphone sample rate");
+    const [stream, loaded] = await Promise.all([askForMicrophone(), loadWorklet(audio), audio.resume()]);
     signal.throwIfAborted();
-    const input = audio.createMediaStreamSource(media);
-    worklet = await createWorkletTap(audio);
-    signal.throwIfAborted();
+    const input = audio.createMediaStreamSource(stream);
+    worklet = loaded ? workletTap(audio) : undefined;
     const script = worklet ? undefined : audio.createScriptProcessor(1024, 1, 1);
     const tap: AudioNode = worklet ?? script ?? audio.createGain();
     const silence = audio.createGain();
     silence.gain.value = 0;
     let held: ArrayBuffer[] = [];
     let heldSize = 0;
-    let deliver = (pcm: ArrayBuffer) => {
+    let holding = true;
+    let uplink: SpeechUplink | undefined;
+    let recordedIn: number | null | undefined;
+    const erase = () => {
+      held = [];
+      heldSize = 0;
+    };
+    const flush = () => {
+      if (!uplink?.open()) return;
+      let sent = 0;
+      while (sent < framesPerFlush && held.length > 0 && uplink.send(held[0])) {
+        heldSize -= held.shift()?.byteLength ?? 0;
+        sent += 1;
+      }
+    };
+    const deliver = (pcm: ArrayBuffer) => {
+      if (!holding || recordedIn === null || (uplink && !uplink.open())) return;
+      markSpeech("recording");
       held.push(pcm);
       heldSize += pcm.byteLength;
+      flush();
+      if (heldSize > heldBytes && uplink) uplink.behind();
       while (heldSize > heldBytes) heldSize -= held.shift()?.byteLength ?? heldSize;
     };
     if (worklet) {
@@ -123,26 +177,34 @@ export async function openMicrophone(signal: AbortSignal, heldBytes: number): Pr
     input.connect(tap);
     tap.connect(silence);
     silence.connect(audio.destination);
-    const discard = () => {
-      held = [];
-      heldSize = 0;
+    const rest = () => {
+      holding = false;
+      uplink = undefined;
+      erase();
     };
-    let attached = false;
     let closed = false;
     return {
-      discard,
-      attach(send) {
-        if (closed || attached) return;
-        attached = true;
-        const backlog = held;
-        discard();
-        for (const pcm of backlog) send(pcm);
-        deliver = send;
+      rest,
+      hold() {
+        if (!closed) holding = true;
+      },
+      attach(next) {
+        if (closed || !holding || uplink) return;
+        uplink = next;
+        flush();
+      },
+      detach() {
+        uplink = undefined;
+      },
+      turn(next) {
+        if (next === recordedIn) return;
+        if (next === null || recordedIn !== undefined) erase();
+        recordedIn = next;
       },
       async close() {
         if (closed) return;
         closed = true;
-        discard();
+        rest();
         if (worklet) {
           worklet.port.onmessage = null;
         } else if (script) {
@@ -231,6 +293,12 @@ export function gracePlayback() {
       await audio.close();
     },
   };
+}
+
+export function sendSpeechAudio(socket: WebSocket, pcm: ArrayBuffer) {
+  if (socket.readyState !== 1 || socket.bufferedAmount >= unsentSocketBytes) return false;
+  socket.send(pcm);
+  return true;
 }
 
 export function openSpeechSocket(url: string) {

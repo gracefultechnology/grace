@@ -49,6 +49,7 @@ import interaction as I from "./interaction"
 import browserControls as BC from "./browserControls"
 import handoffs as H from "./handoffs"
 import websiteRequests as WR from "./websiteRequests"
+import billKind as BK from "./billKind"
 
 type WorkspaceActor = Person | Host | Store | Actuator
 type StepDetails = { surface: S::Surface, subject: str, outcome: str }
@@ -365,6 +366,16 @@ application access until OS authentication permits it. The model relies on the
 host supplying `WakeDevice` or an admitted `WakeDetection.context.ready` only
 after Grace may be shown. Unlocking alone does not resume the task.
 
+Opening Grace requests the embedded agent even if it is currently stopped.
+An ongoing exchange, a live commitment or an operation still running keeps
+that request. A paused task or a saved receipt alone does not.
+If a tap asks for help with the current screen while the battery has paused
+the agent, the request can wait up to 20 seconds for that agent to start.
+Only the change from unavailable to ready may intervene. Closing Grace,
+leaving the screen, editing the draft, changing accounts or losing the
+connection cancels the request. Grace never turns on the microphone to
+complete a waiting request.
+
 Discovered by requirements review: applying the same pause to Restart retained
 an executable pre-crash task, contrary to ANDROID 09. Restart clears the active
 task, conversation, unsent chat draft and guidance, any question a website was
@@ -463,6 +474,11 @@ pure def lawRestartKeepsCommitmentRecords(w: Workspace, by: WorkspaceActor): boo
     after.otherCommitments.length() == w.otherCommitments.length() and
     w.otherCommitments.every(prior => after.otherCommitments.some(restored => sameDurableCommitmentRecord(prior, restored))) and
     after.otherCommitments.every(p => p.result == p.durable.result and not(p.live) and not(p.fresh))
+pure def needsAgent(w: Workspace): bool =
+  val c = w.assistant.conversation
+  A::isVisible(w.assistant) or c.voice or c.turn == C::Listening or c.turn == C::Thinking or
+    c.turn == C::Speaking or w.wake.phase != W::Dormant or X::canPause(w.execution, X::BrowserBridge) or
+    CM::canStop(w.commitment, T::Host)
 pure def canSetAvailability(w: Workspace, availability: Availability, by: WorkspaceActor): bool =
   by == Host and (availability.observation implies w.device.observationAllowed) and
   (availability.connection != w.device.connectivity or
@@ -478,6 +494,17 @@ pure def setAvailability(w: Workspace, availability: Availability, by: Workspace
     availability.reasoning == w.device.reasoningAvailable and availability.observation == w.device.observationAllowed
   { ...interrupted(device, w.browser, w), microphoneReports:
     if (microphoneOnly) w.microphoneReports + device.contextVersion - w.device.contextVersion else w.microphoneReports }
+pure val batteryHelpWaitMs: int = 20000
+pure def batteryHelpCurrent(opened: Workspace, after: Workspace): bool =
+  val d = opened.device
+  val expected = if (after.device.reasoningAvailable) setAvailability(opened, {
+    connection: d.connectivity, reasoning: true, microphone: d.microphoneAllowed, observation: d.observationAllowed
+  }, Host) else opened
+  not(d.reasoningAvailable) and d.connectivity == S::Online and d.readiness == S::Ready and
+    A::isVisible(opened.assistant) and C::canHostTurn(opened.assistant.conversation, C::AskedForHelp, C::ConversationUser) and
+    not(privateSurfaceActive(after)) and not(localPasswordCommands(d)) and
+    after.device == expected.device and after.assistant == expected.assistant and
+    after.browser.revision == opened.browser.revision
 ```
 
 ### Her question about the page lets Grace read it until she leaves the browser or closes Grace
@@ -655,6 +682,39 @@ pure def purgePrivate(w: Workspace, token: int, messageIndex: int, purgeDraft: b
 }
 ```
 
+### Opening Grace while her agent starts says she is getting ready, then listens
+
+On a low battery her agent runs only while Grace is needed, so opening her can
+start it. Its start takes a while on this tablet. Meanwhile her window says
+"One moment, I’m getting ready." and the mic says it is getting ready. Words
+that need urgent advice still get that advice at once. She can type, and Send
+appears when the agent is ready.
+
+A stopped agent counts as getting ready only for the first five seconds of an
+opening, while Android starts it. An agent that failed, that is missing or
+that stops later shows the message that Grace cannot answer.
+
+Once the agent is ready Grace listens, as she does on any opening, if that is
+still the same opening: Grace never closed, her opening line is still the
+last turn and she has not typed, chosen Type or turned the mic off. If the
+display is off or another app is in front when the agent is ready, Grace
+listens when she comes back to that opening. Otherwise the mic waits for Talk.
+
+```quint
+pure val agentStartNoticeMs: int = 5000
+pure def gettingReady(agent: S::AgentRun, justOpened: bool): bool =
+  agent == S::AgentStarting or (agent == S::AgentStopped and justOpened)
+pure def lawOnlyAStartingAgentIsGettingReady(agent: S::AgentRun, justOpened: bool): bool =
+  ((agent == S::AgentFailed or agent == S::AgentRunning) implies not(gettingReady(agent, justOpened))) and
+  ((agent == S::AgentStopped and not(justOpened)) implies not(gettingReady(agent, justOpened)))
+pure def waitsToListen(w: Workspace): bool =
+  val c = w.assistant.conversation
+  A::isVisible(w.assistant) and c.origin == C::OpeningLine and c.turn == C::Ready and not(c.voice) and
+    c.draft == "" and w.assistant.keyboard == A::NoKeyboard and w.wake.phase == W::Dormant
+pure def lawOnlyAnUntouchedOpeningWaitsToListen(w: Workspace): bool =
+  (waitsToListen(w) and canTalk(w, Person)) implies canListenOnOpen(w, w.assistant.conversation.generation, Host)
+```
+
 ### A turn whose words hold a secret is answered in the step that removes it
 
 The host recognizes a secret in her words before they are submitted and passes
@@ -665,12 +725,14 @@ on. It is never Thinking, so neither turn path sends it to a model and no
 earlier callback can change it. The answer keeps the microphone as it was and
 belongs to the turn like any reply. If a secret is found in a turn that is
 already Thinking, its words are replaced and the turn answered in one step in
-the same way, so a secret is never removed in silence.
+the same way, so a secret is never removed in silence. A card number or password
+said in pieces is one secret: when the pieces of a request hold it together,
+every piece becomes the notice.
 
 ```quint
 type PrivateTurn = WithheldDraft({ revision: int }) | WithheldSpeech({ token: int })
 pure val privateTurnValues = Set(WithheldDraft({ revision: 1 }), WithheldDraft({ revision: 0 }),
-  WithheldSpeech({ token: 1 }), WithheldSpeech({ token: 0 }))
+  WithheldSpeech({ token: 1 }), WithheldSpeech({ token: 2 }), WithheldSpeech({ token: 0 }))
 pure val privateReplyValues = Set("Please say it again without it.", "")
 pure def privateAnswer(privateReply: str, w: Workspace): I::Interaction =
   I::Respond({ token: w.assistant.conversation.generation, text: privateReply, isQuestion: false, answers: List(),
@@ -681,7 +743,7 @@ pure def privateInput(privateTurn: PrivateTurn): I::Interaction = match privateT
 }
 pure def withDraftWithheld(privateTurn: PrivateTurn, w: Workspace): Workspace = match privateTurn {
   | WithheldDraft(_) => { ...w, assistant: { ...w.assistant, conversation: { ...w.assistant.conversation, draft: C::privateNotice } } }
-  | WithheldSpeech(_) => w
+  | WithheldSpeech(_) => if (C::joinsRequest(w.assistant.conversation)) wordsWithheld(C::requestPieces(w.assistant.conversation), w) else w
 }
 pure def submittedPrivately(privateTurn: PrivateTurn, by: WorkspaceActor, w: Workspace): Workspace =
   interact(withDraftWithheld(privateTurn, w), privateInput(privateTurn), by)
@@ -695,27 +757,39 @@ pure def lawAPrivateTurnIsAnsweredAtOnce(w: Workspace, privateTurn: PrivateTurn,
   val before = w.assistant.conversation
   val after = submitPrivate(w, privateTurn, privateReply, by).assistant.conversation
   canSubmitPrivate(w, privateTurn, privateReply, by) implies
-    after.messages == before.messages.append({ author: C::HumanMessage, text: C::privateNotice })
+    after.messages == withDraftWithheld(privateTurn, w).assistant.conversation.messages.append({ author: C::HumanMessage, text: C::privateNotice })
       .append({ author: C::GraceMessage, text: privateReply }) and
     after.turn != C::Thinking and after.voice == before.voice and
     after.generation == before.generation + 1 and after.subject == before.subject
 
-pure def wordsWithheld(text: str, w: Workspace): Workspace =
+pure def wordsWithheld(texts: List[str], w: Workspace): Workspace =
   { ...w, assistant: { ...w.assistant, conversation: { ...w.assistant.conversation,
-    messages: w.assistant.conversation.messages.listMap(m => if (m.text == text) { author: m.author, text: C::privateNotice } else m) } } }
+    messages: w.assistant.conversation.messages.listMap(m => if (texts.includes(m.text)) { author: m.author, text: C::privateNotice } else m) } } }
 pure def lastWords(w: Workspace): str =
   w.assistant.conversation.messages.nthOr(w.assistant.conversation.messages.length() - 1, C::emptyHumanMessage).text
+pure def lastRequest(w: Workspace): List[str] = C::requestPieces(w.assistant.conversation).append(lastWords(w))
 pure def canAnswerPrivate(w: Workspace, token: int, privateReply: str, by: WorkspaceActor): bool =
   by == Host and token == w.assistant.conversation.generation and lastWords(w) != "" and
   canInteract(w, privateAnswer(privateReply, w), Host)
 pure def answerPrivate(w: Workspace, token: int, privateReply: str, by: WorkspaceActor): Workspace =
-  interact(wordsWithheld(lastWords(w), w), privateAnswer(privateReply, w), Host)
+  interact(wordsWithheld(lastRequest(w), w), privateAnswer(privateReply, w), Host)
 pure def lawASecretIsNeverRemovedInSilence(w: Workspace, token: int, privateReply: str, by: WorkspaceActor): bool =
   val after = answerPrivate(w, token, privateReply, by).assistant.conversation
   canAnswerPrivate(w, token, privateReply, by) implies
     after.turn != C::Thinking and C::latestGraceText(after) == privateReply and
     after.messages.length() == w.assistant.conversation.messages.length() + 1 and
     (lastWords(w) != C::privateNotice and lastWords(w) != privateReply implies after.messages.every(m => m.text != lastWords(w)))
+pure def sometimesASecretSaidInPiecesIsRemoved(w: Workspace): bool =
+  val c = w.assistant.conversation
+  c.pieces >= 2 and c.turn != C::Thinking and C::requestPieces(c).every(said => said == C::privateNotice)
+pure val eval_witness_sometimesASecretSaidInPiecesIsRemoved = (
+  ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
+  ("changeLifecycle", StartupSucceeded, Host),
+  ("openGrace", Person),
+  ("talk", Person),
+  ("interact", I::Hear({ token: 1, text: "Hello", owner: C::HumanAudio }), Host),
+  ("submitPrivate", WithheldSpeech({ token: 2 }), "Please say it again without it.", Host)
+)
 
 pure val eval_witness_canSubmitPrivate = (
   ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
@@ -1241,9 +1315,13 @@ pure val eval_witness_canPreferencesSaved = (
 
 Starting a task opens its supplied destination and waits for real loading
 and observation. When she asks Grace for help on a company's website that is
-not open, such as paying her Chase bill, Grace first asks whether to open it;
-her yes starts the task with that company's own HTTPS address, which shows the
-internet and opens it, while a page already open at that address stays open. Manual tab changes, navigation and page interactions pause
+not open, such as paying her Chase bill, Grace first asks whether to open it,
+naming the [address she may offer](./execution.md#the-website-grace-offers-to-open-comes-from-the-bill-else-her-saved-login-else-grace-asks-her-for-it)
+("Shall I open chase.com?"), and asks the same when the internet is already
+open on another website, also while a task is under way there. Her yes starts the task with that HTTPS address,
+which shows the internet and opens it, while a page already open at that
+address stays open. An address Grace's reply asks to go to, outside a task, is
+offered the same way. Manual tab changes, navigation and page interactions pause
 the task. One typed dispatcher covers address editing, empty Go, back/forward,
 reload, tabs, layout capacity, scroll, zoom, page panels and recent shortcuts.
 The resulting browser is stored here. Recent-list edits leave website work
@@ -1324,6 +1402,13 @@ tab, Grace starts the task for that verified origin without reloading or leaving
 the open page. Existing work must finish or be discarded first, and observation
 proceeds on the current loaded page.
 
+She may turn to another kind of task there while a review of the first is still
+open. The unsent review is set aside and nothing is sent. Only a tap on the
+website's button whose result is not known keeps her on its task until that
+result is settled. A review is open while it belongs to the task in hand, or
+while nobody knows whether it was sent. One left by an earlier task, either
+unsent or settled, never holds back the task in hand.
+
 ```quint
 pure def canBeginOnCurrentPage(w: Workspace, taskRequest: TaskRequest, by: WorkspaceActor): bool =
   by == Person and mayAssist(w) and taskRequest.origin != "" and
@@ -1336,6 +1421,14 @@ pure def beginOnCurrentPage(w: Workspace, taskRequest: TaskRequest, by: Workspac
   execution: X::start(w.execution, taskRequest.owner, taskRequest.task, taskRequest.origin, X::User),
   commitment: quietCommitment(w.commitment), commitmentTask: "", wake: W::cancel(w.wake, W::WakeUser)
 }
+pure def mayLeaveForAnotherTask(w: Workspace): bool =
+  not(w.commitment.dispatched and w.commitment.result == CM::Unknown)
+pure def reviewIsOpen(w: Workspace): bool =
+  w.commitment.stage != CM::Empty and
+  (w.commitmentTask == w.assistant.taskId or w.commitment.result == CM::Unknown)
+pure def lawAnUnsettledTapKeepsHerOnItsTask(w: Workspace, commitmentTokens: CommitmentTokens, by: WorkspaceActor): bool =
+  canObserveCommitmentTap(w, commitmentTokens, by) implies
+    not(mayLeaveForAnotherTask(observeCommitmentTap(w, commitmentTokens, by)))
 pure def lawBeginOnCurrentPageKeepsLoadedTab(w: Workspace, taskRequest: TaskRequest, by: WorkspaceActor): bool =
   canBeginOnCurrentPage(w, taskRequest, by) implies
     beginOnCurrentPage(w, taskRequest, by).browser == w.browser
@@ -1358,8 +1451,10 @@ The host identifies a document change caused by the currently dispatched
 ordinary operation or payment. It records that navigation in the actual
 browser and invalidates the old target. Fresh observation follows within the
 active task. A payment result page continues its existing outcome wait; it
-never becomes another submit. An unexpected change pauses instead. When the
-page in view starts again at the address it already shows, the host names the
+never becomes another submit. A page the person opens with her own tap on the
+task's own website is followed ("Her own tap that opens the next page of the
+task's website keeps the task going"). Any other unexpected change pauses
+instead. When the page in view starts again at the address it already shows, the host names the
 load version it was running, and a report naming any other is refused. A
 payment progress callback must belong to the attached task and an active
 execution. A proof witness showed that an unrelated retained payment could
@@ -1430,6 +1525,77 @@ pure val eval_witness_canReceiveProgress = (
 )
 ```
 
+### Her own tap that opens the next page of the task's website keeps the task going
+
+While a task goes on, Margaret signs in, taps a link or taps a button on its
+website herself, and the website opens another page of its own. That is the
+next page of the same task, so nothing pauses and nothing asks her to
+continue. The browser records the page, the old target and the old
+observation end, and Grace looks at the new page before she says anything
+about it. Any step she had prepared for the page before is not carried over.
+The host sees that the page changed, not whose finger did it, so following a
+page is never consent and never a step of the task: it sends nothing,
+approves nothing and records no result.
+
+It holds only for the page in view, on the task's own website, while Grace
+waits: with no step of hers queued or running, no guided plan, no website
+question open and no payment, booking or order of this task under review. An
+attempt an earlier task left unsettled does not pause this one: it still holds
+back a final button and a new review on its website. A page of
+another website pauses the task as before, and so does any page change while
+one of those is open. A paused task stays paused until she resumes it. The
+trusted host decides whether the new address belongs to the task's website.
+
+```quint
+type HerPageMove = { unexpected: UnexpectedNavigation, sameWebsite: bool }
+pure def graceIsWaiting(w: Workspace): bool =
+  (w.assistant.activity == A::ReadyForStep or w.assistant.activity == A::Rechecking or w.assistant.activity == A::UserWait) and
+  X::canInvalidate(w.execution, X::BrowserBridge) and w.execution.phase != X::Queued and w.execution.phase != X::InFlight
+pure def thisTaskHasAReview(w: Workspace): bool =
+  w.commitment.stage != CM::Empty and w.commitmentTask == w.assistant.taskId
+pure def canFollowHerPage(w: Workspace, herMove: HerPageMove, by: WorkspaceActor): bool =
+  canUnexpectedPage(w, herMove.unexpected, by) and mayAssist(w) and herMove.sameWebsite and
+  graceIsWaiting(w) and not(hasNext(w.plan)) and not(thisTaskHasAReview(w)) and not(heldByWebsite(w))
+pure def followHerPage(w: Workspace, herMove: HerPageMove, by: WorkspaceActor): Workspace = {
+  ...w, browser: B::pageMoved(w.browser, herMove.unexpected.destination),
+  assistant: A::supersede(false, w.assistant),
+  execution: X::invalidate(w.execution, X::BrowserBridge),
+  commitment: if (CM::canInvalidate(w.commitment, T::Host)) CM::invalidate(w.commitment, T::Host) else w.commitment
+}
+pure def lawAnotherWebsiteIsNotFollowed(w: Workspace, herMove: HerPageMove, by: WorkspaceActor): bool =
+  not(herMove.sameWebsite) implies not(canFollowHerPage(w, herMove, by))
+pure def lawNoPageIsFollowedWhileSomethingIsOpen(w: Workspace, herMove: HerPageMove, by: WorkspaceActor): bool =
+  (thisTaskHasAReview(w) or heldByWebsite(w) or w.assistant.activity == A::Paused or w.assistant.activity == A::DoingWork or
+    w.execution.phase == X::Queued or w.execution.phase == X::InFlight)
+  implies not(canFollowHerPage(w, herMove, by))
+pure def stepFollowingHerPageSendsNothing(before: Workspace, via: str, after: Workspace, out: List[WorkspaceEffect]): bool =
+  via == "followHerPage" implies
+    (out.length() == 0 and after.assistant.activity == A::Rechecking and after.assistant.taskId == before.assistant.taskId and
+      after.assistant.conversation == before.assistant.conversation and after.execution.phase == X::NeedObservation and
+      after.commitment.attempt == before.commitment.attempt and after.commitment.result == before.commitment.result and
+      after.commitment.dispatched == before.commitment.dispatched and not(after.commitment.confirmed))
+pure val herSamePage: HerPageMove = {
+  unexpected: { id: 1, revision: 3, loadVersion: 2, destination: "https://utility.example/updated" }, sameWebsite: true
+}
+pure val herMoveValues = Set(
+  herSamePage, { ...herSamePage, unexpected: { ...herSamePage.unexpected, destination: "" } },
+  { ...herSamePage, unexpected: { ...herSamePage.unexpected, revision: 2 } },
+  { unexpected: { ...herSamePage.unexpected, destination: "https://credit.example" }, sameWebsite: false })
+pure val weight_followHerPage = 16
+pure val eval_witness_canFollowHerPage = (
+  ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
+  ("changeLifecycle", StartupSucceeded, Host),
+  ("openGrace", Person),
+  ("interact", I::Resize({ expanded: false }), Person),
+  ("visit", S::Browser, Person),
+  ("askAboutPage", { deviceVersion: 6, browserRevision: 1 }, Person),
+  ("begin", { owner: "owner", task: "task", goal: "Read the account", origin: "https://utility.example" }, Person),
+  ("receiveLoad", { id: 1, version: 2, result: B::Loaded, secure: true, endedAt: "https://utility.example" }, Host),
+  ("observe", observed, Host),
+  ("followHerPage", herSamePage, Host)
+)
+```
+
 ### A page that moves by itself where the person is not looking only records where it went
 
 A page in a tab that is not selected, or the selected one while the browser
@@ -1464,16 +1630,29 @@ Ordinary observation, preparation and dispatch are blocked while a website's
 question holds the person. A current wrong-origin report can still stop the
 task and leave it waiting for the person.
 
+While Grace is thinking, or a question of hers is open, no page is read for a
+step. Reading the page for the result of a tap the person already made, while
+that result is still unknown or pending, is different: it starts no step and
+changes nothing Grace is saying, so it does not wait for her. A payment the page
+proves is then recorded even if Grace is answering or has asked something else.
+
 ```quint
-pure def observationArrives(w: Workspace, currentObservation: CurrentObservation, by: WorkspaceActor): bool =
-  by == Host and mayAssist(w) and w.assistant.conversation.turn != C::Thinking and not(w.assistant.conversation.question) and
+pure def awaitsTheResult(w: Workspace): bool =
+  w.assistant.activity == A::WebsiteWait and w.commitment.stage == CM::Checking and w.commitment.dispatched and
+  (w.commitment.result == CM::Unknown or w.commitment.result == CM::Pending)
+pure def graceIsBetweenTurns(w: Workspace): bool =
+  w.assistant.conversation.turn != C::Thinking and not(w.assistant.conversation.question)
+pure def observationFits(w: Workspace, currentObservation: CurrentObservation, by: WorkspaceActor): bool =
+  by == Host and mayAssist(w) and
   currentObservation.deviceVersion == w.device.contextVersion and
   B::observationMatches(w.browser, w.browser.selected, currentObservation.browserRevision) and
   currentObservation.taskVersion == w.assistant.workVersion and currentObservation.checkpoint != "" and
-  (w.assistant.activity == A::ReadyForStep or w.assistant.activity == A::Rechecking or
-    (w.assistant.activity == A::WebsiteWait and w.commitment.stage == CM::Checking and w.commitment.dispatched))
+  (w.assistant.activity == A::ReadyForStep or w.assistant.activity == A::Rechecking or awaitsTheResult(w))
+pure def observationArrives(w: Workspace, currentObservation: CurrentObservation, by: WorkspaceActor): bool =
+  observationFits(w, currentObservation, by) and graceIsBetweenTurns(w)
 pure def canObserve(w: Workspace, currentObservation: CurrentObservation, by: WorkspaceActor): bool =
-  observationArrives(w, currentObservation, by) and X::canObserve(w.execution, currentObservation.website, X::BrowserBridge) and not(heldByWebsite(w))
+  observationFits(w, currentObservation, by) and (graceIsBetweenTurns(w) or awaitsTheResult(w)) and
+  X::canObserve(w.execution, currentObservation.website, X::BrowserBridge) and not(heldByWebsite(w))
 pure def observe(w: Workspace, currentObservation: CurrentObservation, by: WorkspaceActor): Workspace =
   val observedWorkspace = {
     ...w, execution: X::observe(w.execution, currentObservation.website, X::BrowserBridge),
@@ -1483,6 +1662,9 @@ pure def observe(w: Workspace, currentObservation: CurrentObservation, by: Works
     observedDevice: currentObservation.deviceVersion, observedBrowser: currentObservation.browserRevision
   }
   afterCommitmentEvidence(w.commitment, observedWorkspace)
+pure def lawOnlyAResultIsReadDuringGracesTurn(w: Workspace, currentObservation: CurrentObservation, by: WorkspaceActor): bool =
+  (canObserve(w, currentObservation, by) and not(graceIsBetweenTurns(w))) implies
+    (awaitsTheResult(w) and observe(w, currentObservation, by).assistant == w.assistant)
 pure def canPrepare(w: Workspace, operationRequest: OperationRequest, by: WorkspaceActor): bool =
   by == Host and mayAssist(w) and observationIsCurrent(w) and w.assistant.conversation.turn != C::Thinking and not(w.assistant.conversation.question) and
   operationRequest.deviceVersion == w.device.contextVersion and operationRequest.browserRevision == w.browser.revision and
@@ -1553,8 +1735,10 @@ pure def sometimesStepLeftToPerson(w: Workspace): bool =
 Only this transition emits an ordinary browser effect. The actuator rechecks
 the envelope versions at the actual effect boundary, since an interruption
 can happen after queuing. It cannot retract an already delivered action.
-Readback reports success or a visible mismatch; a mismatch pauses for manual
-reconciliation. Neither outcome by itself declares the whole task completed.
+Readback reports success, a visible mismatch or that Grace could not tell; a
+mismatch pauses for manual reconciliation. When she could not tell, the task
+stays open and the page is observed again before any other step, as after a
+page that moved on. No outcome by itself declares the whole task completed.
 A successful readback may identify a manual step that needs the person. Grace
 then waits for Continue and observes the current page again before another step.
 Neither a dispatch nor a readback is accepted while a website's question holds the person.
@@ -1570,18 +1754,28 @@ pure def dispatch(w: Workspace, tokens: OperationTokens, by: WorkspaceActor): Wo
   { state: { ...w, execution: result.state },
     out: result.out.listMap(effect => Execute({ deviceVersion: w.device.contextVersion,
       browserRevision: w.browser.revision, effect: effect })) }
-pure def canVerify(w: Workspace, currentVerification: CurrentVerification, by: WorkspaceActor): bool =
+pure def canVerifyStep(w: Workspace, currentVerification: CurrentVerification, by: WorkspaceActor): bool =
   by == Host and mayAssist(w) and observationIsCurrent(w) and currentVerification.deviceVersion == w.device.contextVersion and
   currentVerification.browserRevision == w.browser.revision and currentVerification.taskVersion == w.assistant.workVersion and
   A::canReceiveStep(w.assistant, w.assistant.taskId, currentVerification.taskVersion, w.assistant.operation, currentVerification.checkpoint, C::ConversationRuntime) and
   X::canVerify(w.execution, currentVerification.website, X::BrowserBridge) and not(heldByWebsite(w))
-pure def verify(w: Workspace, currentVerification: CurrentVerification, by: WorkspaceActor): Workspace =
+pure def verifyStep(w: Workspace, currentVerification: CurrentVerification, by: WorkspaceActor): Workspace =
   val execution = X::verify(w.execution, currentVerification.website, X::BrowserBridge)
   if (currentVerification.website.matches) {
     ...w, execution: execution,
     assistant: A::receiveStep(w.assistant, w.assistant.taskId, currentVerification.taskVersion,
       w.assistant.operation, currentVerification.checkpoint, currentVerification.needsUser, C::ConversationRuntime)
+  } else if (X::unclear(currentVerification.website)) {
+    ...w, execution: execution,
+    commitment: if (CM::canInvalidate(w.commitment, T::Host)) CM::invalidate(w.commitment, T::Host) else w.commitment,
+    assistant: A::receiveStep(w.assistant, w.assistant.taskId, currentVerification.taskVersion,
+      w.assistant.operation, currentVerification.checkpoint, false, C::ConversationRuntime)
   } else { ...w, execution: quietExecution(execution), assistant: quietAssistant(w.assistant), commitment: quietCommitment(w.commitment) }
+pure def lawAnUnclearStepKeepsTheTaskOpenAndLooksAgain(w: Workspace, currentVerification: CurrentVerification, by: WorkspaceActor): bool =
+  val after = verifyStep(w, currentVerification, by)
+  (canVerifyStep(w, currentVerification, by) and X::unclear(currentVerification.website)) implies
+    (after.execution.phase == X::NeedObservation and after.assistant.activity == A::ReadyForStep and
+      after.assistant.taskId == w.assistant.taskId)
 pure def sampleMatchesPreferences(preferenceEffect: R::PreferenceEffect, settings: R::DisplayPreferences): bool =
   match preferenceEffect { | PlaySample(data) => data.pace == settings.pace and
     data.volume == settings.volume and data.muted == settings.muted }
@@ -1992,8 +2186,7 @@ pure def guidedLinkObserved(w: Workspace): bool =
     (w.device.surface == S::Browser and B::activeTab(w.browser).load == B::Loaded and
       B::tabUrl(B::activeTab(w.browser)) == w.plan.linkUrl)
 pure def reviewedRequest(w: Workspace, offer: ReviewOffer): GuidedRequest = {
-  val ask = w.assistant.conversation.messages.foldl("", (latest, message) =>
-    if (message.author == C::HumanMessage) message.text else latest)
+  val ask = C::requestPieces(w.assistant.conversation).nthOr(0, "")
   { owner: offer.owner, task: offer.task, goal: ask, steps: offer.steps }
 }
 pure def canOfferReadReview(w: Workspace, offer: ReviewOffer, by: WorkspaceActor): bool =
@@ -2836,8 +3029,8 @@ pure def journalCommitment(w: Workspace, commitmentTokens: CommitmentTokens, suc
 
 Once the window is saved the host reads the bill-pay guardrails'
 `coSignRequired` for this attempt and records it in the
-[commitment](./commitment.md), as needed or not; until then Margaret's yes
-to the read-back is not taken. The host records the request to Susan as
+[commitment](./commitment.md), as needed or not, and records nothing when it
+cannot read them; until then Margaret's yes to the read-back is not taken. The host records the request to Susan as
 asked once the Companion's server acknowledges her Needs-you row, and
 relays her Approve or Not now for this attempt. Each is taken only for the
 current page, task, revision and attempt.
@@ -3042,6 +3235,55 @@ pure val eval_witness_canObserveCommitmentTap = (
   ("journalCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 0 }, true, Store),
   ("observeCommitmentTap", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 1 }, Host)
 )
+```
+
+### Her tap is seen when the reviewed page gives way after Grace pointed
+
+Once Margaret has said yes to the read-back and Grace has pointed at the
+button, a new page opening in the same tab is recorded as her tap on it, for
+the page, task, revision and attempt in view, and the new page then belongs
+to checking the result. It records a request that may have been sent, never
+one that was paid. The website may open that page at the reviewed page's own
+address, as many checkouts do when the form is sent. A page this tab showed
+before the review, a page whose address ends in the step that edits or changes
+the request, the cart or signing out, a reload she asks Grace for, an address
+she typed and a page in another tab are not her tap: they take her yes away as
+any other page change does. Only the last part of the address is read for
+that, so a result page that mentions the cart in its address still counts.
+While she decides, Grace looks now and then, for a minute and a half, for a
+result shown on the same page with the button gone, and records that the same
+way. If the page that followed the review was not taken for her tap and it
+says itself how the request ended, that is recorded as her tap once she
+continues.
+
+After a tap Grace looks at the page five times while it settles, and then
+stops. If nothing on it proves the result, the result stays not known, and
+Grace offers no second payment. A page that looks as if nothing was sent is
+not recorded as such unless she asks Grace to check again.
+
+```quint
+type ReviewReplaced = { unexpected: UnexpectedNavigation, leadsBack: bool }
+pure def commitmentTokensNow(w: Workspace): CommitmentTokens = {
+  deviceVersion: w.device.contextVersion, browserRevision: w.browser.revision, taskVersion: w.assistant.workVersion,
+  revision: w.commitment.revision, attempt: w.commitment.attempt
+}
+pure def opensAnEarlierPage(w: Workspace, address: str): bool =
+  address != "" and B::activeTab(w.browser).history.includes(address)
+pure def replacesReviewedPage(w: Workspace, reviewReplaced: ReviewReplaced, by: WorkspaceActor): bool =
+  canUnexpectedPage(w, reviewReplaced.unexpected, by) and CM::mayPointAtSubmit(w.commitment) and not(reviewReplaced.leadsBack) and
+  not(opensAnEarlierPage(w, reviewReplaced.unexpected.destination)) and
+  canObserveCommitmentTap(w, commitmentTokensNow(w), by)
+pure def lawAReplacedReviewMayHaveBeenSentAndIsNeverPaid(w: Workspace, reviewReplaced: ReviewReplaced, by: WorkspaceActor): bool =
+  val tapped = observeCommitmentTap(w, commitmentTokensNow(w), by)
+  replacesReviewedPage(w, reviewReplaced, by) implies
+    (tapped.commitment.result == CM::Unknown and tapped.commitment.stage == CM::Checking and tapped.commitment.dispatched and
+     tapped.commitment.attempt == w.commitment.attempt and tapped.commitment.durable == w.commitment.durable)
+pure def lawNoTapIsSeenBeforeHerYesOrOnTheWayBack(w: Workspace, reviewReplaced: ReviewReplaced, by: WorkspaceActor): bool =
+  (not(w.commitment.confirmed) or reviewReplaced.leadsBack or reviewReplaced.unexpected.id != w.browser.selected or
+    opensAnEarlierPage(w, reviewReplaced.unexpected.destination))
+  implies not(replacesReviewedPage(w, reviewReplaced, by))
+pure val reviewReplacedValues = Set(true, false).map(leadsBack => { unexpected: herSamePage.unexpected, leadsBack: leadsBack })
+  .union(Set("", "https://utility.example").map(destination => { unexpected: { ...herSamePage.unexpected, destination: destination }, leadsBack: false }))
 ```
 
 ### Verified provider outcomes finish the task while storage retains the payment record
@@ -3267,6 +3509,8 @@ pure val currentVerificationValues = Set({ deviceVersion: 8, browserRevision: 2,
   { deviceVersion: 7, browserRevision: 3, taskVersion: 1,
     website: X::goodVerification, checkpoint: "Please check the account details", needsUser: true },
   { deviceVersion: 7, browserRevision: 3, taskVersion: 1,
+    website: { ...X::goodVerification, matches: false, reason: X::couldNotTell }, checkpoint: "Look at the page again", needsUser: false },
+  { deviceVersion: 7, browserRevision: 3, taskVersion: 1,
     website: { ...X::goodVerification, task: "other" }, checkpoint: "Please check the account details", needsUser: true })
 pure val completedGoal: GoalCompletion = {
   owner: "owner", task: "task", goal: "Read the account", evidence: "goal-endpoint",
@@ -3341,7 +3585,7 @@ pure val eval_witness_sometimesOperationVerified = (
   ("observe", observed, Host),
   ("prepare", operation, Host),
   ("dispatch", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, generation: 1, observation: 1 }, Actuator),
-  ("verify", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, website: X::goodVerification, checkpoint: "Current account read", needsUser: false }, Host)
+  ("verifyStep", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, website: X::goodVerification, checkpoint: "Current account read", needsUser: false }, Host)
 )
 pure val eval_witness_sometimesGuidedGoalIsObserved = (
   ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
@@ -3447,7 +3691,7 @@ pure val weight_receiveLoad = 24
 pure val weight_observe = 64
 pure val weight_prepare = 24
 pure val weight_dispatch = 24
-pure val weight_verify = 24
+pure val weight_verifyStep = 24
 pure val weight_bindCommitment = 24
 pure val weight_reviewCommitment = 24
 pure val weight_readBackCommitment = 4
@@ -3468,6 +3712,168 @@ pure val weight_wakeReturn = 8
 pure val tokenValues = Set(-1, 2)
 pure val destinationValues = Set(S::Browser, S::Home, S::DeviceSettings, S::Calendar, S::Email, S::Documents)
 pure val lifecycleValues = Set(StartupSucceeded, StartupFailed, RetryStartup, SleepDevice, WakeDevice, RestartDevice)
+```
+
+### After a restart her saved attempts come back, and one that may have been sent is looked at before another
+
+Every attempt whose window opened is kept on the tablet by its subject, one
+record each, saved before Grace points at the website's button and again on
+her tap and on the outcome. A record holds the subject, the reviewed terms,
+the counts, whether her tap was seen, the last durable result with its
+evidence and the website's confirmation number, and whether she has said she
+looked. It holds no password and no card number, a longer number in its words
+keeps only its last four digits, and a page's address keeps only its website.
+A review that was never sent leaves no record. Every record whose result is
+not known is kept, and the twenty newest of the others. If the record
+cannot be saved, or there is nowhere to save it, Grace does not point at the
+button, says so and offers to try again.
+
+When Grace starts, or an account becomes known, the store returns the records
+of that person only. They come back as restarted records: inactive, with no
+yes and no read-back, and with the durable result they had. A record already
+held is never replaced, and bringing records back starts no task, moves no
+page and sends nothing. Another person's records are neither returned nor
+shown.
+
+An attempt that may have been sent, and whose result is not known, is said to
+her in Grace's window: "I'm not sure your last payment went through. Let's
+look before paying again." For a booking, or a request with no amount, she says
+that instead of a payment. Each such attempt is told on its own. Until she
+says she has looked at it, Grace prepares no new review on that website, and
+points at no final button there but the one of a review already confirmed.
+A website is one site whichever of its addresses is in view, so an attempt
+begun at www.shop.example also holds back secure.shop.example; the trusted
+host decides which saved addresses belong to it. Her word that she looked
+counts for the attempt she was told about and for no other, and is no result:
+the record stays as uncertain as it was, and only the website's own page can
+settle it. The attempt of the task in hand is held the same way: once she has
+said yes, or its page has gone, Grace replaces it with no other review until
+the website shows how it ended or she asks Grace to check again. She can always act on the website
+herself.
+
+```quint
+type SavedCommitments = { owner: str, records: List[CM::Commitment] }
+pure def mayHaveBeenSent(p: CM::Commitment): bool = p.result == CM::Unknown or p.result == CM::Pending
+pure def canRestoreCommitments(w: Workspace, savedCommitments: SavedCommitments, by: WorkspaceActor): bool =
+  by == Store and savedCommitments.owner != "" and savedCommitments.records.length() > 0 and
+  savedCommitments.records.every(p => p.key.owner == savedCommitments.owner and CM::canRestart(p, T::Store) and
+    CM::validCommitment(p) and p.durable.result != CM::NotSubmitted and commitmentByKey(w, p.key).stage == CM::Empty and
+    savedCommitments.records.select(other => other.key == p.key).length() == 1)
+pure def restoreCommitments(w: Workspace, savedCommitments: SavedCommitments, by: WorkspaceActor): Workspace = {
+  ...w, otherCommitments: w.otherCommitments.concat(savedCommitments.records.listMap(p => CM::restart(p, T::Store)))
+}
+pure def attemptsToLookAt(w: Workspace, owner: str, lookedAt: List[T::Subject]): List[CM::Commitment] =
+  commitmentRecords(w).select(p => mayHaveBeenSent(p) and p.key.owner == owner and not(lookedAt.includes(p.key)) and
+    (p.key != w.commitment.key or w.commitmentTask == "" or not(A::unfinished(w.assistant))))
+pure def mayOpenAnotherReview(w: Workspace, key: T::Subject, lookedAt: List[T::Subject], sameSite: List[str]): bool =
+  commitmentRecords(w).every(p => p.key == key or p.key.owner != key.owner or
+    (p.key.origin != key.origin and not(sameSite.includes(p.key.origin))) or
+    not(mayHaveBeenSent(p)) or lookedAt.includes(p.key))
+pure def lookFirstWords(p: CM::Commitment): str =
+  val asked = p.proposal
+  if (p.key.kind == T::AppointmentBooking) "I'm not sure your last booking went through. Let's look before booking again."
+  else match asked {
+    | WalkthroughTerms(x) => if (x.walkthrough.priced) "I'm not sure your last payment went through. Let's look before paying again."
+      else "I'm not sure your last request went through. Let's look before sending it again."
+    | _ => "I'm not sure your last payment went through. Let's look before paying again."
+  }
+pure def lawRestoringRecordsSendsNothing(w: Workspace, savedCommitments: SavedCommitments, by: WorkspaceActor): bool =
+  val restored = restoreCommitments(w, savedCommitments, by)
+  canRestoreCommitments(w, savedCommitments, by) implies
+    (restored.commitment == w.commitment and restored.commitmentTask == w.commitmentTask and
+     restored.assistant == w.assistant and restored.execution == w.execution and restored.browser == w.browser and
+     savedCommitments.records.every(prior => restored.otherCommitments.some(p =>
+       sameDurableCommitmentRecord(prior, p) and p.result == prior.durable.result and not(p.live) and not(p.confirmed))))
+pure def lawAnotherPersonsRecordsAreNotReturned(w: Workspace, savedCommitments: SavedCommitments, by: WorkspaceActor): bool =
+  savedCommitments.records.some(p => p.key.owner != savedCommitments.owner) implies
+    not(canRestoreCommitments(w, savedCommitments, by))
+pure def lawAnAttemptThatMayHaveBeenSentHoldsBackAnother(w: Workspace, savedCommitments: SavedCommitments, by: WorkspaceActor, key: T::Subject): bool =
+  canRestoreCommitments(w, savedCommitments, by) implies
+    savedCommitments.records.every(p => p.durable.result == CM::Unknown implies
+      (((key != p.key and key.owner == p.key.owner) implies
+         not(mayOpenAnotherReview(restoreCommitments(w, savedCommitments, by), key, List(), List(p.key.origin)))) and
+       attemptsToLookAt(restoreCommitments(w, savedCommitments, by), savedCommitments.owner, List(p.key))
+         .every(other => other.key != p.key)))
+pure def lawHerWordThatSheLookedCountsForOneAttempt(w: Workspace, savedCommitments: SavedCommitments, by: WorkspaceActor, key: T::Subject): bool =
+  canRestoreCommitments(w, savedCommitments, by) implies
+    savedCommitments.records.every(p =>
+      (p.durable.result == CM::Unknown and key != p.key and w.commitment.key != p.key) implies
+        attemptsToLookAt(restoreCommitments(w, savedCommitments, by), p.key.owner, List(key)).some(other => other.key == p.key))
+pure def stepRestoringKeepsEveryRecord(before: Workspace, via: str, after: Workspace): bool =
+  via == "restoreCommitments" implies commitmentRecords(before).every(prior => commitmentRecords(after).some(p => p == prior))
+pure val savedAttempt: CM::Commitment = { ...CM::initial, key: CM::exampleKey, proposal: CM::exampleTerms, stage: CM::Guarded,
+  result: CM::Unknown, revision: 1, attempt: 1, evidence: "source", ok: CM::OkNotChecked,
+  durable: { result: CM::Unknown, evidence: "source", reference: "" } }
+pure val savedShopAttempt: CM::Commitment = { ...savedAttempt, key: CM::walkthroughKey, proposal: CM::walkthroughTerms }
+pure val savedCommitmentsValues = Set(
+  { owner: "owner", records: List(savedAttempt) }, { owner: "owner", records: List(savedAttempt, savedShopAttempt) },
+  { owner: "other", records: List(savedAttempt) }, { owner: "owner", records: List(savedAttempt, savedAttempt) },
+  { owner: "owner", records: List() })
+pure val weight_restoreCommitments = 8
+pure def sometimesAnEarlierAttemptIsLookedAtFirst(w: Workspace): bool =
+  not(mayOpenAnotherReview(w, { ...CM::exampleKey, ref: "another" }, List(), List()))
+pure val eval_witness_canRestoreCommitments = (
+  ("changeLifecycle", StartupSucceeded, Host),
+  ("restoreCommitments", { owner: "owner", records: List(savedAttempt, savedShopAttempt) }, Store)
+)
+pure val eval_witness_sometimesAnEarlierAttemptIsLookedAtFirst = (
+  ("changeLifecycle", StartupSucceeded, Host),
+  ("restoreCommitments", { owner: "owner", records: List(savedAttempt) }, Store)
+)
+```
+
+### A page on another website opened by her tap proves the outcome only with a number read from it and the same amount
+
+A shop or a company may send her to a payment company's own page after her tap. While the task waits for the result of that tap, a page of another website may prove that it went through, only when the page shows a confirmation number and the amount she agreed to ([the bill kind](./billKind.md), "A page proves a payment only by saying so beside a number read from it, and a possible failure is not a failure"). The outcome is recorded for the task's own website and number. The task does not move: its website, its account and its subject stay as they were, no step of Grace's becomes possible on the other website, and the refusal of a page on another website stands. Without that proof the outcome stays unknown. Nothing is recorded this way while a website's question holds the person, while the task is paused, or for a tap that was not seen.
+
+```quint
+type SuccessorOutcome = { currentOutcome: CurrentOutcome, pageProof: BK::PageProof }
+pure def canRecordSuccessorOutcome(w: Workspace, successorOutcome: SuccessorOutcome, by: WorkspaceActor): bool =
+  val reported = successorOutcome.currentOutcome
+  by == Host and mayAssist(w) and not(heldByWebsite(w)) and
+  w.commitmentTask != "" and w.commitmentTask == w.assistant.taskId and matchingCommitment(w) and
+  A::unfinished(w.assistant) and w.assistant.activity != A::Paused and
+  w.commitment.stage == CM::Checking and w.commitment.dispatched and
+  reported.deviceVersion == w.device.contextVersion and reported.browserRevision == w.browser.revision and
+  reported.taskVersion == w.assistant.workVersion and
+  not(successorOutcome.pageProof.sameSite) and BK::provesPayment(successorOutcome.pageProof) and
+  CM::positiveOutcome(reported.report.result) and CM::canRecordOutcome(w.commitment, reported.report, T::Host)
+pure def recordSuccessorOutcome(w: Workspace, successorOutcome: SuccessorOutcome, by: WorkspaceActor): Workspace =
+  { ...w, commitment: CM::recordOutcome(w.commitment, successorOutcome.currentOutcome.report, T::Host) }
+pure def lawAnotherSiteNeedsANumberAndTheAmount(w: Workspace, successorOutcome: SuccessorOutcome, by: WorkspaceActor): bool =
+  (not(successorOutcome.pageProof.reference) or not(successorOutcome.pageProof.sameAmount)) implies
+    not(canRecordSuccessorOutcome(w, successorOutcome, by))
+pure def stepAnotherSitesPageNeverMovesTheTask(before: Workspace, via: str, after: Workspace): bool =
+  via == "recordSuccessorOutcome" implies
+    (after.execution == before.execution and after.browser == before.browser and
+      after.assistant == before.assistant and after.commitment.key == before.commitment.key)
+pure val successorProof: BK::PageProof = { ...BK::receiptProof, sameSite: false }
+pure val exampleSuccessor: SuccessorOutcome = {
+  currentOutcome: { deviceVersion: 7, browserRevision: 3, taskVersion: 1, report: CM::exampleOutcome }, pageProof: successorProof
+}
+pure val successorOutcomeValues = Set(exampleSuccessor,
+  { ...exampleSuccessor, pageProof: { ...successorProof, reference: false } },
+  { ...exampleSuccessor, pageProof: { ...successorProof, sameAmount: false } },
+  { ...exampleSuccessor, pageProof: BK::receiptProof },
+  { ...exampleSuccessor, currentOutcome: { ...exampleSuccessor.currentOutcome, taskVersion: 2 } })
+pure val weight_recordSuccessorOutcome = 24
+pure val eval_witness_canRecordSuccessorOutcome = (
+  ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
+  ("changeLifecycle", StartupSucceeded, Host),
+  ("openGrace", Person),
+  ("interact", I::Resize({ expanded: false }), Person),
+  ("visit", S::Browser, Person),
+  ("askAboutPage", { deviceVersion: 6, browserRevision: 1 }, Person),
+  ("begin", { owner: "owner", task: "task", goal: "Read the account", origin: "https://utility.example" }, Person),
+  ("receiveLoad", { id: 1, version: 2, result: B::Loaded, secure: true, endedAt: "https://utility.example" }, Host),
+  ("observe", observed, Host),
+  ("bindCommitment", CM::exampleKey, Person),
+  ("reviewCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, review: CM::exampleReview }, Host),
+  ("readBackCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 0 }, Host),
+  ("journalCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 0 }, true, Store),
+  ("observeCommitmentTap", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 1 }, Host),
+  ("recordSuccessorOutcome", exampleSuccessor, Host)
+)
 ```
 
 ## Story: Open an available control from Grace's reply
@@ -3590,12 +3996,78 @@ pure def lawClosingGraceEndsAnOffer(w: Workspace, scope: ReplyScope, messageInde
   not(replyOfferHeld(closeGrace(w, Person), replyOffer(w), scope, messageIndex, messageText))
 ```
 
+### Grace's agent on the tablet is told every action the tablet can offer, and no other
+
+The agent that answers on the tablet is given one list with the exact shape
+of every action the tablet can turn into a control, a question or a review:
+each action's name, the fields the tablet carries into that control and the
+values a field may take. The list stands in every request it makes, the first
+one and the one that warms it up included, so it never has to search for a
+shape or guess one. An action the tablet has no control for yet is left out,
+and so is an older name kept only to read earlier replies. The help actions
+only she can start stay in the list, because on the tablet each becomes a
+button that waits for her tap.
+
+A field the tablet would drop is left out too. The appointment review holds no
+end time, no person, no reminder and no mark of importance, so the agent is
+not told of them and cannot promise one. Pointing at one of Grace's own
+screens, by the name the tablet opens it with, becomes a button that opens it.
+On a website, pointing draws Grace's ring on the one control or fact her words
+are about ([cues](./billCues.md), "Story: Guide me on any website with the same
+clear rings"), and never becomes a button: the agent is told to name a target
+the tablet lists or the exact control on the page, and the tap stays hers. On
+every other screen the tablet lists nothing to point at, because no ring would
+be drawn there.
+
+Being told an action authorizes nothing: every control still waits for her,
+as [above](#a-reply-offers-controls-for-its-current-turn-and-visible-context).
+
+```quint
+pure val replyActionsWithoutAControl = Set("showInbox", "addressEmail", "fillDraft", "forwardMessage", "saveDraft",
+  "restoreMessage", "undoTrash", "markUnread", "proposeFromMessage", "proposeChange")
+pure val replyActionOlderNames = Set("draftMessage", "deleteAppointment", "confirmAppointment", "cancelAppointment", "fill")
+pure val tapOnlyReplyActions = Set("approveRemoteHelp", "removeStation", "placeCall", "callFamily", "reportHomeHazard",
+  "askSusanForHelp", "askFamilyForHelp")
+pure val replyActionValues = Set("beginTask", "walkthroughStep", "stageCommitment", "placeCall", "reportHomeHazard",
+  "proposeAppointment", "proposeChange", "forwardMessage", "fill")
+pure val appointmentFieldsNotReviewed = Set("until", "who", "remind", "important")
+pure val replyFieldValues = Set("title", "until", "who", "remind", "important")
+type GuideSubject = GraceScreenSubject | WebsiteControlSubject
+type TabletPointing = ButtonThatOpensIt | RingOnThePage
+pure val guideSubjectValues = Set(GraceScreenSubject, WebsiteControlSubject)
+pure def tabletAgentIsTold(replyAction: str): bool =
+  not(replyActionsWithoutAControl.contains(replyAction)) and not(replyActionOlderNames.contains(replyAction))
+pure def tabletAgentIsToldField(replyAction: str, replyField: str): bool =
+  tabletAgentIsTold(replyAction) and
+  not(replyAction == "proposeAppointment" and appointmentFieldsNotReviewed.contains(replyField))
+pure def tabletPointingAt(guideSubject: GuideSubject): TabletPointing =
+  if (guideSubject == GraceScreenSubject) ButtonThatOpensIt else RingOnThePage
+pure def lawAnActionWithoutAControlIsNotTold(replyAction: str): bool =
+  replyActionsWithoutAControl.contains(replyAction) implies not(tabletAgentIsTold(replyAction))
+pure def lawTapOnlyHelpIsStillTold(replyAction: str): bool =
+  tapOnlyReplyActions.contains(replyAction) implies tabletAgentIsTold(replyAction)
+pure def lawAFieldTheReviewDropsIsNotTold(replyField: str): bool =
+  appointmentFieldsNotReviewed.contains(replyField) implies not(tabletAgentIsToldField("proposeAppointment", replyField))
+pure def lawAWebsiteControlIsRungAndNeverAButton(guideSubject: GuideSubject): bool =
+  guideSubject == WebsiteControlSubject iff tabletPointingAt(guideSubject) == RingOnThePage
+```
+
 ### Workspace reply actions drive person-admitted workspace steps
 
 Each workspace action a reply can offer (`open`, `showSetting`, `setTextSize`,
 `setPace`, `setVolume`, `setMuted`, `setBrightness`, `setVoiceOutput`, and
 `undoSetting`) declares the workspace transition it drives and runs as
 `Person`, verified against this machine's admitted senders.
+
+A website step she taps runs exactly as it does in a browser, with the same
+refusals: it begins the task she asked for when none is under way, it puts a
+final control up for her review instead of pressing it, it asks for an
+unticked authorization before a review, and on a bill's page it reviews
+nothing. How the step ended reaches Grace's next turn, with the reason when it
+was not done, so Grace never says that a step was done when it was not
+([conversation](./conversation.md)). A review Grace offers where she may not
+ask for one, as on a bill, is never drawn as a button, and why it was withheld
+reaches her next turn the same way.
 
 ```quint
 import agentAction.* from "../kinds/agentAction"
@@ -3655,13 +4127,13 @@ pure def followWebsite(w: Workspace, website: WR::WebsiteRequests, by: Workspace
 pure val aPermissionWaits: WR::WebsiteRequests = { ...WR::initial, tabs: Set(1), shown: true, nextId: 2,
   asking: List({ id: 1, tab: 1, ask: WR::SitePermission({ origin: "https://clinic.example", kinds: WR::clinicCamera }) }) }
 pure val websiteValues = Set(WR::initial, WR::exampleShown, WR::exampleTwoAsk, WR::exampleAsking, aPermissionWaits)
-pure val heldTaskSteps = Set("observe", "prepare", "dispatch", "verify", "receiveProgress", "completeOrdinary",
+pure val heldTaskSteps = Set("observe", "prepare", "dispatch", "verifyStep", "receiveProgress", "followHerPage", "completeOrdinary",
   "publishGuidance", "setGuidedLink", "offerReadReview", "offerGuidedNameCorrection",
   "confirmGuidedNameCorrection", "resumePublicTab",
   "confirmGuided", "confirmGuidedNamedPage", "confirmGuidedSearch", "confirmGuidedPublicSort",
   "stageGuidedRecord", "confirmGuidedRecord", "confirmGuidedMail",
   "rebindGuidedMail", "expectGuidedCalendar", "observeGuidedCalendar", "reconcileGuidedSave",
-  "reviewCommitment", "readBackCommitment", "confirmCommitment", "observeCommitmentTap")
+  "reviewCommitment", "readBackCommitment", "confirmCommitment", "observeCommitmentTap", "recordSuccessorOutcome")
 pure val heldTaskEvidence = Set("recordCommitment", "reconcilePriorCommitment", "saveCommitment")
 pure def stepAHeldTaskDoesNotAdvance(before: Workspace, via: str, after: Workspace): bool =
   heldByWebsite(before) implies

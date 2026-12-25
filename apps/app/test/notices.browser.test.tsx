@@ -27,7 +27,7 @@ describe("Notice queue and ordering", () => {
     const watcher = new MutationObserver(() => {
       const shown = [...document.querySelectorAll("[role=status]")]
         .map((x) => x.textContent ?? "")
-        .find((text) => text !== "" && !/Not connected to the internet|Connected, but no internet/.test(text)) ?? null;
+        .find((text) => text !== "" && !/No internet right now|Connected, but no internet/.test(text)) ?? null;
       if (toasts.at(-1) !== shown) toasts.push(shown);
     });
     onTestFinished(async () => {
@@ -45,8 +45,11 @@ describe("Notice queue and ordering", () => {
     await expect.poll(connectivity).toBe("Online");
     await reach(false);
     await expect.poll(connectivity).toBe("Offline");
+    const offlineNotice = page.getByRole("status").filter({ hasText: "No internet right now" });
+    await expect.element(offlineNotice.getByRole("button", { name: "Connect" }), { timeout: 5_000 }).toBeVisible();
+    expect(document.querySelector("[data-notice]")).not.toBeNull();
     await reach(true);
-    await expect.element(page.getByRole("status").filter({ hasText: "Back online. Grace can talk again." })).toBeVisible();
+    await expect.element(page.getByRole("status").filter({ hasText: "Back online" })).toBeVisible();
 
     await notices((host) => Effect.all([
       host.raise({ source: "Settings", offer: "Undo", subject: "Text size changed", told: "Happened" }, true),
@@ -55,9 +58,8 @@ describe("Notice queue and ordering", () => {
     await act(() => userEvent.click(page.getByRole("button", { name: "Undo" })));
     await notices((host) => host.act(1));
     await expect.poll(() => ({ toasts, replies }), { timeout: 40_000 }).toEqual({
-      toasts: [null, "Back online. Grace can talk again.", "Text size changedUndo", "Saved to Documents", null],
+      toasts: [null, "Back onlineGrace can talk again.", "Text size changedUndo", "Saved to Documents", null],
       replies: [
-        { _tag: "Closed", notice: { id: 0, source: "Connectivity", offer: "NoOffer", subject: "online", told: "Happened" } },
         { _tag: "Undo", notice: { id: 1, source: "Settings", offer: "Undo", subject: "Text size changed", told: "Happened" } },
         { _tag: "Closed", notice: { id: 2, source: "Documents", offer: "NoOffer", subject: "Saved to Documents", told: "Happened" } },
       ],
@@ -101,7 +103,8 @@ it("Due reminder on Home", async () => {
         entries = [];
         return Promise.resolve({ id: selected });
       },
-      addListener: (_event, listener) => {
+      addListener: (event, listener) => {
+        if (event !== "managedDueChanged") return Promise.resolve({ remove: () => Promise.resolve() });
         changed = listener;
         return Promise.resolve({ remove: () => { changed = undefined; return Promise.resolve(); } });
       },

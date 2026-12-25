@@ -7,6 +7,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
+import { sentBy } from "../src/actors.auth.vibe";
 import { Agent } from "../src/agent.vibe";
 import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
@@ -327,7 +328,19 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   const photo1 = { id: "11111111-1111-4111-8111-111111111111", kind: "photo" as const, name: "Roses.jpg", savedAt: 10, pages: 0, from: "Susan" };
   const photo2 = { id: "22222222-2222-4222-8222-222222222222", kind: "photo" as const, name: "Recital.jpg", savedAt: 20, pages: 0, from: "David" };
   const doc1 = { id: "33333333-3333-4333-8333-333333333333", kind: "pdf" as const, name: "Clinic Summary.pdf", savedAt: 30, pages: 2, from: "Clinic" };
-  let entries: Array<typeof photo1 | typeof photo2 | typeof doc1> = [photo1, photo2, doc1];
+  const paper = { id: "44444444-4444-4444-8444-444444444444", kind: "scan" as const, name: "Scan December 22, 2026 at 9.05 AM.pdf", savedAt: 40, pages: 2 };
+  const library = [photo1, photo2, doc1];
+  const bytes = new Map([[photo1.id, "/9j/2Q=="], [photo2.id, "/9j/3Q=="], [doc1.id, "/9j/4Q=="], [paper.id, "/9j/5Q=="]]);
+  let entries: (typeof photo1 | typeof doc1 | typeof paper)[] = library;
+  let photographed: string[] = [];
+  let finished: readonly string[] = [];
+  let paperKept = false;
+  let held: string | undefined;
+  let restoreRefused = true;
+  let intake = "too_large";
+  const refuse = () => Promise.reject(Object.assign(new Error("The file was refused"), { code: intake }));
+  const widths: (number | undefined)[] = [];
+  const stored = (id: string) => entries.some((entry) => entry.id === id) ? Promise.resolve(bytes.get(id) ?? "") : Promise.reject(new Error("No such file on the device"));
 
   const runtime = await mountOnline({
     native: true,
@@ -335,12 +348,50 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
     files: {
       saveAttachments: () => Promise.reject(new Error("unused")),
       open: () => Promise.resolve({ lease }),
-      close: () => Promise.resolve(),
-      list: () => Promise.resolve({ entries }),
-      preview: ({ id, page: pageNo }) => Promise.resolve({ id, page: pageNo, image: "data:image/jpeg;base64,/9j/2Q==" }),
-      content: ({ id }) => Promise.resolve({ id, mimeType: "image/jpeg", data: "/9j/2Q==" }),
+      close: () => {
+        held = undefined;
+        return Promise.resolve();
+      },
+      list: () => Promise.resolve({ entries, damaged: 1 }),
+      pick: refuse,
+      capture: refuse,
+      scanPage: () => {
+        if (intake !== "") return refuse();
+        const id = `55555555-5555-4555-8555-${String(photographed.length + 1).padStart(12, "0")}`;
+        photographed = [...photographed, id];
+        return Promise.resolve({ id, cut: photographed.length !== 2, image: "data:image/jpeg;base64,/9j/6Q==" });
+      },
+      finishScan: ({ pages }) => {
+        finished = pages;
+        return Promise.resolve(paper);
+      },
+      cancelScan: () => {
+        photographed = [];
+        return Promise.resolve();
+      },
+      commit: ({ id }) => {
+        if (!paperKept || id !== paper.id) return Promise.reject(new Error("A refused file is never kept"));
+        entries = [...entries, paper];
+        return Promise.resolve({ id });
+      },
+      preview: async ({ id, page: pageNo, small, width }) => {
+        if (small !== true) widths.push(width);
+        return { id, page: pageNo, image: `data:image/jpeg;base64,${await stored(id)}` };
+      },
+      content: async ({ id }) => ({ id, mimeType: "image/jpeg", data: await stored(id) }),
       remove: ({ id }) => {
+        held = id;
         entries = entries.filter((e) => e.id !== id);
+        return Promise.resolve();
+      },
+      restore: ({ id }) => {
+        if (restoreRefused || held !== id) return Promise.reject(new Error("Device storage unavailable"));
+        held = undefined;
+        entries = library.filter((entry) => entry.id === id || entries.includes(entry));
+        return Promise.resolve(library.find((entry) => entry.id === id));
+      },
+      forget: ({ id }) => {
+        if (held === id) held = undefined;
         return Promise.resolve();
       },
     },
@@ -348,10 +399,64 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await signInToGrace(runtime);
 
   await openHomeApp(3, /^Photos\b/, "Photos");
-  await act(() => userEvent.click(page.getByRole("button", { name: "Roses.jpg" })));
+  const press = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
+  const choose = (name: string) => act(() => userEvent.click(page.getByRole("menuitemradio", { name, exact: true })));
+  const roses = page.getByRole("button", { name: "Roses.jpg" });
+  // spec/app/files.md, "Opening and retrying load the authoritative local library"
+  await expect.element(page.getByText("One saved file is damaged and can’t be shown.")).toBeVisible();
+  await expect.element(roses).toBeVisible();
+
+  // spec/app/files.md, "She can narrow the list on screen by who sent it, when it was saved and what it is"
+  await press("Sent by: From anyone");
+  await choose("From David");
+  await expect.element(page.getByRole("button", { name: "Recital.jpg" })).toBeVisible();
+  expect(roses.query()).toBeNull();
+  await press("Saved: All dates");
+  await choose("This week");
+  await expect.element(page.getByText("Nothing here fits that.")).toBeVisible();
+  await press("Show all");
+  await expect.element(roses).toBeVisible();
+
+  // spec/app/files.md, "A file that cannot be added says why in one plain line"
+  const line = (text: string) => page.getByRole("status").filter({ hasText: text });
+  const tooLarge = line("This file can’t be added because it is over 20 MB.");
+  const noCameraYet = line("Grace can’t use the camera yet. Turn on Camera for Grace in the tablet’s settings.");
+  await press("Add a photo");
+  await expect.element(tooLarge).toBeVisible();
+  const dismiss = tooLarge.getByRole("button", { name: "Close" });
+  await expect.element(dismiss).toHaveAttribute("data-story", 'spec/app/files.md, "Story: Save, share and remove the chosen file"');
+  await expect.element(dismiss).toHaveAttribute("data-quint", "dismissRefusal");
+  await act(() => userEvent.click(dismiss));
+  await expect.element(tooLarge).not.toBeInTheDocument();
+  intake = "camera_refused";
+  await press("Take photo");
+  await expect.element(noCameraYet).toBeVisible();
+  intake = "cancelled";
+  await press("Take photo");
+  await expect.element(noCameraYet).not.toBeInTheDocument();
+
+  await act(() => userEvent.click(roses));
   await expect.element(page.getByText("Photo 1 of 2")).toBeVisible();
+  // spec/app/files.md, "A page can be made larger and stays sharp"
+  const bigger = page.getByRole("button", { name: "Bigger" });
+  const smaller = page.getByRole("button", { name: "Smaller" });
+  await expect.element(bigger).toHaveAttribute("data-story", 'spec/app/files.md, "Story: Look at my photos and have my papers read to me"');
+  await expect.element(bigger).toHaveAttribute("data-quint", "sizeWithin");
+  await expect.element(smaller).toBeDisabled();
+  widths.length = 0;
+  const shownAt = () => {
+    const sized = page.getByRole("img", { name: "Roses.jpg" }).element().parentElement;
+    return Math.round((100 * (sized?.offsetWidth ?? 0)) / (sized?.parentElement?.clientWidth ?? 1));
+  };
+  for (const size of [150, 200, 250, 300]) {
+    await press("Bigger");
+    await expect.poll(shownAt).toBe(size);
+  }
+  await expect.element(bigger).toBeDisabled();
+  expect(widths).toEqual([1950, 2600]);
   await act(() => userEvent.click(page.getByRole("button", { name: "Next photo" })));
   await expect.element(page.getByText("Photo 2 of 2")).toBeVisible();
+  await expect.element(smaller).toBeDisabled();
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Slideshow" })));
   await expect.element(page.getByRole("button", { name: "Stop slideshow" })).toBeVisible();
@@ -364,13 +469,51 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Delete" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Delete photo" })));
-  await expect.element(page.getByRole("button", { name: "Undo" })).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Undo" })));
-  await expect.element(page.getByRole("button", { name: "Recital.jpg" })).toBeVisible();
+  // spec/app/files.md, "Delete takes the photo or paper away at once, with Undo, and does not delete its source email"
+  const undo = page.getByRole("button", { name: "Undo" });
+  await expect.element(page.getByText("Photo deleted.")).toBeVisible();
+  await expect.element(undo).toHaveAttribute("data-story", 'spec/app/files.md, "Story: Save, share and remove the chosen file"');
+  await expect.element(undo).toHaveAttribute("data-quint", "undoDelete");
+  await act(() => userEvent.click(undo));
+  await expect.element(page.getByText("This photo couldn’t be brought back.")).toBeVisible();
+  expect(page.getByText("Restored.").query()).toBeNull();
+  expect(page.getByRole("button", { name: "Recital.jpg" }).query()).toBeNull();
+  restoreRefused = false;
+  await act(() => userEvent.click(undo));
+  await expect.element(page.getByText("Restored.")).toBeVisible();
+  const recital = page.getByRole("button", { name: "Recital.jpg" });
+  await act(() => userEvent.click(recital));
+  await expect.element(page.getByRole("img", { name: "Recital.jpg" })).toHaveAttribute("src", "data:image/jpeg;base64,/9j/3Q==");
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Photos" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Photos" })));
+  await openHomeApp(3, /^Photos\b/, "Photos");
+  await expect.element(recital).toBeVisible();
+  // spec/app/files.md, "Ordinary words find a file by its name, who sent it, what it was about, its kind and when it was saved"
+  const find = async (words: string) => {
+    await act(() => userEvent.fill(page.getByRole("textbox", { name: "Find a file" }), words));
+    await press("Find");
+  };
+  await find("passport");
+  await expect.element(page.getByText("Nothing matched ‘passport’. Try fewer words, or the name of who sent it.")).toBeVisible();
+  await find("the photo from Susan");
+  await expect.element(roses).toHaveAttribute("aria-current", "true");
+  await expect.element(recital).not.toHaveAttribute("aria-current");
+  await find("summary from the clinic");
+  await expect.element(page.getByRole("button", { name: /Clinic Summary\.pdf/ })).toBeVisible();
+  intake = "locked_paper";
+  await press("Add a file");
+  await expect.element(line("This paper can’t be added because it is locked with a password.")).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Documents" })));
 
   await openHomeApp(6, /^Documents\b/, "Documents");
   await act(() => userEvent.click(page.getByRole("button", { name: /Clinic Summary\.pdf/ })));
+  await press("Bigger");
+  await press("Next page");
+  await expect.element(page.getByRole("img", { name: "Page 2 of Clinic Summary.pdf" })).toBeVisible();
+  await press("Smaller");
+  await expect.element(smaller).toBeDisabled();
+  await press("Previous page");
+  await expect.poll(() => widths.slice(-5)).toEqual([1300, 1950, 1950, 1300, 1300]);
   await expect.element(page.getByRole("button", { name: "Read it to me" })).toHaveAttribute("aria-pressed", "false");
   await act(() => userEvent.click(page.getByRole("button", { name: "Read it to me" })));
   await expect.element(page.getByRole("button", { name: "Stop reading" })).toHaveAttribute("aria-pressed", "true");
@@ -382,9 +525,79 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Delete" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Delete document" })));
-  await expect.element(page.getByRole("button", { name: "Undo" })).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Undo" })));
-  await expect.element(page.getByText("Clinic Summary.pdf")).toBeVisible();
+  await expect.element(page.getByText("Document deleted.")).toBeVisible();
+  await act(() => userEvent.click(undo));
+  const clinicSummary = page.getByRole("button", { name: /Clinic Summary\.pdf/ });
+  await expect.element(clinicSummary).toBeVisible();
+  const vaultDeletes = () => enclave.requests.filter((r) => r.path === "/api/product/enclave/documents" && r.method === "DELETE").length;
+  await act(() => userEvent.click(clinicSummary));
+  await expect.element(page.getByRole("img", { name: "Page 1 of Clinic Summary.pdf" })).toHaveAttribute("src", "data:image/jpeg;base64,/9j/4Q==");
+  await act(() => userEvent.click(page.getByRole("button", { name: "Delete" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Delete document" })));
+  const deleted = page.getByRole("status").filter({ hasText: "Document deleted." });
+  await expect.element(deleted).toBeVisible();
+  expect(held).toBe(doc1.id);
+  expect(vaultDeletes()).toBe(0);
+  await act(() => userEvent.click(deleted.getByRole("button", { name: "Close" })));
+  await expect.element(undo).not.toBeInTheDocument();
+  await expect.poll(vaultDeletes).toBe(1);
+  expect(held).toBeUndefined();
+  expect(clinicSummary.query()).toBeNull();
+
+  // spec/app/files.md, "A scan is one paper made of the pages she photographed, in order"
+  const scanStart = page.getByRole("button", { name: "Scan a paper", exact: true });
+  await expect.element(scanStart).toHaveAttribute("data-story", 'spec/app/files.md, "Story: Save, share and remove the chosen file"');
+  await expect.element(scanStart).toHaveAttribute("data-quint", "pagePhotographed");
+  intake = "no_camera";
+  await press("Scan a paper");
+  await expect.element(page.getByRole("status").filter({ hasText: /camera/ })).toBeVisible();
+  intake = "";
+  await press("Scan a paper");
+  await expect.element(line("This is page 1. Can you read it?")).toBeVisible();
+  expect(page.getByRole("button", { name: "Save the paper" }).query()).toBeNull();
+  await expect.element(smaller).toBeDisabled();
+  await press("Bigger");
+  await expect.poll(() => {
+    const sized = page.getByRole("img", { name: "Page 1 of the paper" }).element().parentElement;
+    return Math.round((100 * (sized?.offsetWidth ?? 0)) / (sized?.parentElement?.clientWidth ?? 1));
+  }).toBe(150);
+  const visit = (destination: "Photos" | "Documents") => act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
+    machine.send({ type: "visit", destination }, sentBy("Person")))));
+  await visit("Photos");
+  await expect.element(page.getByRole("region", { name: "Photos", exact: true })).toBeVisible();
+  await expect.element(roses).toBeVisible();
+  expect(page.getByRole("img", { name: "Page 1 of the paper" }).query()).toBeNull();
+  await visit("Documents");
+  await expect.element(line("This is page 1. Can you read it?")).toBeVisible();
+  await press("Cancel");
+  await expect.element(scanStart).toBeVisible();
+  expect(photographed).toEqual([]);
+  expect(finished).toEqual([]);
+  await press("Scan a paper");
+  await press("Take it again");
+  await expect.element(line("The edges of the paper weren’t clear, so the whole photo is here.")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Keep this page" })).toHaveAttribute("data-quint", "pageKept");
+  await press("Keep this page");
+  await expect.element(line("1 page kept.")).toBeVisible();
+  intake = "cancelled";
+  await press("Add another page");
+  await expect.element(line("1 page kept.")).toBeVisible();
+  intake = "";
+  await press("Add another page");
+  await press("Keep this page");
+  await expect.element(line("2 pages kept.")).toBeVisible();
+  const savePaper = page.getByRole("button", { name: "Save the paper" });
+  await expect.element(savePaper).toHaveAttribute("data-quint", "savesScan");
+  const order = photographed.slice(1);
+  await press("Save the paper");
+  await expect.element(line("The paper wasn’t saved. Its pages are still here.")).toBeVisible();
+  expect(finished).toEqual(order);
+  paperKept = true;
+  await press("Save the paper");
+  await expect.element(line("Saved in Documents.")).toBeVisible();
+  expect(photographed).toEqual([]);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Open Scan December 22, 2026 at 9.05 AM.pdf" })));
+  await expect.element(page.getByRole("img", { name: "Page 1 of Scan December 22, 2026 at 9.05 AM.pdf" })).toHaveAttribute("src", "data:image/jpeg;base64,/9j/5Q==");
 });
 
 // spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Story: Check delivery status"

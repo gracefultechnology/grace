@@ -396,6 +396,7 @@ pure def lawExpandedGraceShowsNoGuidance(a: Assistant): bool =
 These wrappers use the conversation's guards, with no second microphone
 lifecycle. Website keyboard input is not a chat draft. The keyboard dismiss
 and window resize paths do not clear a draft or activate the microphone.
+The Mic switch turned off (`stopVoice`) keeps an answer Grace is working on, as Type does.
 Privacy removal is also accepted while hidden: it purges the conversation
 and pauses unfinished work before a sanitized context can be used again.
 Submitting a message, by typing, speaking or tapping an answer, supersedes the
@@ -461,6 +462,9 @@ pure def canFinishSpeech(a: Assistant, token: int, played: bool, by: C::Conversa
   isVisible(a) and C::canFinishSpeech(a.conversation, token, played, by)
 pure def finishSpeech(a: Assistant, token: int, played: bool, by: C::ConversationActor): Assistant =
   { ...a, conversation: C::finishSpeech(a.conversation, token, played, by) }
+pure def canStopVoice(a: Assistant, by: C::ConversationActor): bool = isVisible(a) and C::canChooseType(a.conversation, by)
+pure def stopVoice(a: Assistant, by: C::ConversationActor): Assistant =
+  { ...a, conversation: C::chooseType(a.conversation, by) }
 pure def canQuiet(a: Assistant, by: C::ConversationActor): bool = isVisible(a)
 pure def quiet(a: Assistant, by: C::ConversationActor): Assistant =
   { ...a, conversation: C::quiet(a.conversation, by) }
@@ -512,6 +516,10 @@ pure def canSpeechFailure(a: Assistant, token: int, failure: C::SpeechFailure, b
   isVisible(a) and C::canSpeechFailure(a.conversation, token, failure, by)
 pure def speechFailure(a: Assistant, token: int, failure: C::SpeechFailure, by: C::ConversationActor): Assistant =
   { ...a, conversation: C::speechFailure(a.conversation, token, failure, by) }
+pure def canTellLostWords(a: Assistant, token: int, lostIn: int, failure: C::SpeechFailure, by: C::ConversationActor): bool =
+  isVisible(a) and C::canTellLostWords(a.conversation, token, lostIn, failure, by)
+pure def tellLostWords(a: Assistant, token: int, lostIn: int, failure: C::SpeechFailure, by: C::ConversationActor): Assistant =
+  { ...a, conversation: C::tellLostWords(a.conversation, token, lostIn, failure, by) }
 pure def canPurgePrivate(a: Assistant, token: int, messageIndex: int, purgeDraft: bool, by: C::ConversationActor): bool =
   C::canPurgePrivate(a.conversation, token, messageIndex, purgeDraft, by)
 pure def purgePrivate(a: Assistant, token: int, messageIndex: int, purgeDraft: bool, by: C::ConversationActor): Assistant =

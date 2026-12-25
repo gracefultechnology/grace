@@ -1,7 +1,8 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
-import type { GettingThere } from "../gen/app__calendar.ts";
+import type { FamilyAlerts, GettingThere } from "../gen/app__calendar.ts";
 import type { BillPayPolicy } from "../gen/concierge__billPayGuardrails.ts";
-import type { DigestActor } from "../gen/companion__todayDigest.ts";
+import type { ExternalProvider } from "../gen/companion__sharedCalendar.ts";
+import type { DayRead, DigestActor } from "../gen/companion__todayDigest.ts";
 import type { CareCircle } from "../gen/shared__careCircle.ts";
 
 export type CaregiverRole = Exclude<DigestActor, "SeniorOwner" | "TabletHost" | "CloudRelay">;
@@ -82,18 +83,6 @@ export interface CompanionAuditRecord {
 
 export interface CompanionActivityLogState {
   readonly records: readonly CompanionAuditRecord[] | undefined;
-}
-
-export interface SavedPasswordItem {
-  readonly id: string;
-  readonly site: string;
-  readonly username: string;
-  readonly secret: string;
-  readonly notes: string;
-}
-
-export interface CompanionPasswordVaultState {
-  readonly items: readonly SavedPasswordItem[];
 }
 
 export interface SavedDetailItem {
@@ -195,6 +184,10 @@ export interface CompanionCalendarMeta {
   readonly activeReminderId: string;
   readonly remindersRevision?: number;
   readonly reminderDay?: string;
+  readonly tabletZone?: string;
+  readonly familyAlerts: FamilyAlerts;
+  readonly storedProvider?: ExternalProvider | undefined;
+  readonly neverConnectedTold?: boolean;
 }
 
 export type ReminderRepeat = "Daily" | "OnDays" | "Once";
@@ -208,15 +201,32 @@ export interface CompanionReminder {
   readonly startDate?: string;
   readonly outcomeDate?: string;
   readonly history?: Readonly<Record<string, "Done" | "Skipped" | "Missed">>;
-  readonly kind?: string;
   readonly repeats: ReminderRepeat;
   readonly days: readonly number[];
   readonly notes: string;
   readonly photoRef: string;
   readonly tellFamily: boolean;
   readonly outcome: ReminderOutcome;
+  readonly markedByCaregiver?: boolean;
   readonly snoozes: number;
   readonly snoozedUntilIso: string;
+}
+
+// spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"
+/** @throws {never} */
+export function familyAlertsReason(alerts: FamilyAlerts): string | undefined {
+  switch (alerts) {
+    case "AlertsOn":
+      return undefined;
+    case "NoPhoneForAlerts":
+      return "No phone is set up to get these alerts yet.";
+    case "AlertsTurnedOff":
+      return "Missed reminders is turned off in Notifications.";
+    case "AlertsNotOpen":
+      return "Grace can’t send these alerts yet.";
+    case "AlertsUnknown":
+      return "Can’t check right now if an alert would arrive.";
+  }
 }
 
 /** @throws {never} */
@@ -237,7 +247,7 @@ export function reminderOnDay(reminder: CompanionReminder, day: string): boolean
 /** @throws {never} */
 export function reminderForDay(item: CompanionReminder, today: string): CompanionReminder {
   if (item.repeats === "Once" || !item.outcomeDate || item.outcomeDate === today) return item;
-  const { outcomeDate: _day, ...plan } = item;
+  const { outcomeDate: _day, markedByCaregiver: _marked, ...plan } = item;
   return { ...plan, outcome: item.history?.[today] ?? "Upcoming", snoozes: 0, snoozedUntilIso: "" };
 }
 
@@ -316,16 +326,31 @@ export interface CompanionCallMediaState {
   readonly remoteControlEnabled: boolean;
 }
 
+export interface TodaySource {
+  readonly kind: "ReminderItem" | "AppointmentItem";
+  readonly id: string;
+  readonly day: string;
+  readonly title: string;
+  readonly minuteOfDay: number;
+  readonly went: ReminderOutcome;
+  readonly caregiverMarked: boolean;
+  readonly tellFamily: boolean;
+  readonly asksAgainMin: number | undefined;
+}
+
 export interface CompanionUiMetaState {
   readonly calendarEventWhenMin: number | undefined;
-  readonly entryTitles: Readonly<Record<number, string>>;
+  readonly digestRevision?: number;
+  readonly dayRead: DayRead;
+  readonly todayEntries: Readonly<Record<number, TodaySource>>;
   readonly serviceHomeAddress: string;
   readonly unlockedAlertDetail: string | undefined;
 }
 
 export const INITIAL_UI_META: CompanionUiMetaState = {
   calendarEventWhenMin: undefined,
-  entryTitles: {},
+  dayRead: "DayNotReadYet",
+  todayEntries: {},
   serviceHomeAddress: "",
   unlockedAlertDetail: undefined,
 };

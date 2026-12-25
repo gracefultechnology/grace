@@ -19,7 +19,7 @@ export function OfflineSurfaceBanner({ line }: { line: string }) {
     <Banner
       tone="system"
       icon={<NetworkMark connectivity={connectivity} />}
-      title={connectivity === "WifiOnly" ? "Connected, but no internet" : "Not connected to the internet"}
+      title={connectivity === "WifiOnly" ? "Connected, but no internet" : "No internet right now"}
       line={line}
       actions={
         <BannerButton

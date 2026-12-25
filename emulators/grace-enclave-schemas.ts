@@ -628,6 +628,21 @@ export const DocumentActionBodySchema = Schema.Union([
   act("archive", { documentId: NonBlankText }),
 ]);
 
+const HouseholdFileId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9-]{8,64}$/));
+const AnnouncedFileFields = {
+  mediaId: HouseholdFileId,
+  name: NonBlankText.check(Schema.isMaxLength(200)),
+  contentType: Schema.String,
+  bytes: Schema.Int,
+  sha256: Hex32Bytes,
+};
+export const MediaBodySchema = Schema.Union([
+  act("announce", { ...AnnouncedFileFields, kind: Schema.Literal("HouseholdPhoto") }),
+  act("announce", { ...AnnouncedFileFields, kind: Schema.Literal("HouseholdPaper"), words: Schema.String }),
+  act("received", { mediaId: HouseholdFileId, deviceId: NonBlankText.check(Schema.isMaxLength(128)), sha256: Hex32Bytes }),
+]);
+export const isHouseholdFileId = Schema.is(HouseholdFileId);
+
 const ReminderDay = Schema.String.check(
   Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/),
   Schema.makeFilter((day: string) => new Date(`${day}T00:00:00Z`).toJSON() === `${day}T00:00:00.000Z`),
@@ -644,7 +659,6 @@ const ReminderItemFields = {
   startDate: opt(ReminderDay),
   outcomeDate: opt(ReminderDay),
   recurrence: opt(Schema.Literals(["Daily", "OnDays", "Once"])),
-  kind: opt(NonBlankText),
   done: opt(Schema.Boolean),
   snoozedUntilIso: opt(ReminderDeadline),
   notes: opt(Schema.String),
@@ -660,8 +674,8 @@ export const ReminderItemSchema = Schema.Struct(ReminderItemFields);
 
 export const RemindersBodySchema = Schema.Union([
   act("upsert", { reminder: ReminderItemSchema, expectedRevision: opt(NonNegativeInt) }),
-  act("complete", { id: NonBlankText, outcomeDate: opt(ReminderDay), expectedRevision: opt(NonNegativeInt) }),
-  act("skip", { id: NonBlankText, outcomeDate: opt(ReminderDay), expectedRevision: opt(NonNegativeInt) }),
+  act("complete", { id: NonBlankText, outcomeDate: opt(ReminderDay), answeredAt: opt(ReminderDeadline), expectedRevision: opt(NonNegativeInt) }),
+  act("skip", { id: NonBlankText, outcomeDate: opt(ReminderDay), answeredAt: opt(ReminderDeadline), expectedRevision: opt(NonNegativeInt) }),
   act("snooze", { id: NonBlankText, outcomeDate: opt(ReminderDay), snoozedUntilIso: ReminderDeadline, expectedRevision: opt(NonNegativeInt) }),
   act("remove", { id: NonBlankText, expectedRevision: opt(NonNegativeInt) }),
   act("replaceAll", { reminders: Schema.Array(ReminderItemSchema), expectedRevision: opt(NonNegativeInt) }),
@@ -747,6 +761,7 @@ export const decodeConciergeOperationsBody = Schema.decodeUnknownOption(Concierg
 export const decodeCompanionSyncBody = Schema.decodeUnknownOption(CompanionSyncBodySchema);
 export const decodeCompanionPairingBody = Schema.decodeUnknownOption(CompanionPairingBodySchema);
 export const decodeCompanionPushTokenBody = Schema.decodeUnknownOption(CompanionPushTokenBodySchema);
+export const decodeMediaBody = Schema.decodeUnknownOption(MediaBodySchema);
 export const decodeDocumentActionBody = Schema.decodeUnknownOption(DocumentActionBodySchema);
 export const decodeRemindersBody = Schema.decodeUnknownOption(RemindersBodySchema);
 export const decodeWellnessBody = Schema.decodeUnknownOption(WellnessBodySchema);

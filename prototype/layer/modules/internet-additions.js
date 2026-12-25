@@ -592,6 +592,98 @@ function paintChaseAccount() {
   if (payCard) payCard.hidden = !!result;
 }
 
+const FILE_STORY = 'spec/app/websiteRequests.md, "Story: Choose a file to send to a website"';
+const SAVE_STORY = 'spec/app/websiteRequests.md, "Story: Save a file a website offers"';
+const VISIT_STORY = 'spec/app/workspace.md, "Story: Leave and return without hidden work"';
+const storyOf = (story, quint) => ` data-story='${story}' data-quint="${quint}"`;
+const VISIT_SUMMARY = 'Visit summary';
+const SAVING_MS = 1400;
+const SAVED_LINES = {
+  documents: 'Saved in Documents.',
+  downloads: 'Saved in this tablet’s Downloads, not in Documents.',
+};
+const clinic = { asking: null, sent: '', saved: null, saveAs: 'documents' };
+
+const clinicLink = (kind, words, story) => `<p><button class="gx-ext-link" data-ax="gx-web-ask:${kind}"${storyOf(story, 'raise')}>${words}</button></p>`;
+const openClinic = () => openPage('clinic', {
+  host: 'clinic.example',
+  name: 'Clinic',
+  letter: 'C',
+  color: 'var(--gx-info)',
+  brand: 'Riverside Clinic',
+  tab: () => 'Riverside Clinic',
+  address: () => 'clinic.example',
+  describe: () => 'Riverside Clinic’s page has her visit summary to save and a place to send a file.',
+  guide: () => null,
+  render: () => `<div class="gx-ext-body"><h2>Your visit</h2>${clinicLink('save', 'Download your visit summary', SAVE_STORY)}${clinicLink('file', 'Send the clinic a file', FILE_STORY)}${clinic.sent ? `<p class="gx-ext-step" role="status">Received: ${esc(clinic.sent)}</p>` : ''}</div>`,
+  closed: () => {
+    clinic.asking = null;
+    clinic.sent = '';
+  },
+});
+
+LAYER.states('Internet', () => [
+  { label: 'A website offers a paper', run: () => { clinic.saveAs = 'documents'; openClinic(); clinic.asking = 'save'; } },
+  { label: 'A website offers another kind of file', run: () => { clinic.saveAs = 'downloads'; openClinic(); clinic.asking = 'save'; } },
+  { label: 'A website asks for a file', run: () => { openClinic(); clinic.asking = 'file'; } },
+]);
+
+LAYER.dialog('website-ask', () => {
+  const page = activePage();
+  if (!clinic.asking || !page || page.id !== 'clinic' || S.view !== 'browser') return '';
+  if (clinic.asking === 'save') return `<h2 class="a-h">Save ${VISIT_SUMMARY}?</h2><div class="a-btns"><button class="a-btn prom" data-ax="gx-web-save"${storyOf(SAVE_STORY, 'answer')}>Save</button><button class="a-btn" data-ax="gx-web-cancel"${storyOf(SAVE_STORY, 'answer')}>Don’t save</button></div>`;
+  if (clinic.asking === 'file') return `<h2 class="a-h">clinic.example wants a photo or document</h2><p class="a-s">You choose from your photos and papers, or other files. Only the one you choose goes to the website.</p><div class="a-btns"><button class="a-btn prom" data-ax="gx-web-choose"${storyOf(FILE_STORY, 'answer')}>Choose a file</button><button class="a-btn" data-ax="gx-web-cancel"${storyOf(FILE_STORY, 'answer')}>Cancel</button></div>`;
+  const rows = X.files.docs.slice(0, 3).map((doc, index) => `<button class="a-row" data-ax="gx-web-pick:${index}" style="width:100%;margin-top:12px;border:0;text-align:left;font-family:inherit;cursor:pointer"><span class="a-b">${esc(doc.name)}</span></button>`).join('');
+  return `<h2 class="a-h">Grace · Documents</h2><p class="a-s">This is the tablet’s own file picker.</p>${rows}<div class="a-btns"><button class="a-btn" data-ax="gx-web-cancel">Cancel</button></div>`;
+});
+
+LAYER.protect(() => clinic.asking === 'picker');
+
+LAYER.act('web-ask', (kind) => {
+  clinic.asking = kind;
+});
+LAYER.act('web-cancel', () => {
+  if (clinic.asking === 'save') clinic.saved = { place: 'none' };
+  clinic.asking = null;
+});
+LAYER.act('web-choose', () => {
+  clinic.asking = 'picker';
+});
+LAYER.act('web-pick', (index) => {
+  const doc = X.files.docs[Number(index)];
+  clinic.asking = null;
+  if (doc) clinic.sent = doc.name;
+});
+LAYER.act('web-save', () => {
+  const place = clinic.saveAs;
+  const saving = { place: 'saving' };
+  clinic.asking = null;
+  clinic.saved = saving;
+  setTimeout(() => {
+    if (place === 'documents') G.fSave('doc', { name: VISIT_SUMMARY, sub: 'From clinic.example · Saved today', pages: 1 });
+    if (clinic.saved === saving) clinic.saved = { place };
+    G.render();
+  }, SAVING_MS);
+});
+LAYER.act('web-saved-close', () => {
+  clinic.saved = null;
+});
+LAYER.act('web-saved-open', () => {
+  clinic.saved = null;
+  LAYER.open('documents');
+});
+
+LAYER.overlay('website-saved', () => {
+  if (!clinic.saved || S.view !== 'browser' || S.browserClosed) return '';
+  const { place } = clinic.saved;
+  const saving = place === 'saving';
+  const mark = saving ? LAYER.ui.spinner() : axi(SAVED_LINES[place] ? 'check' : 'alert', 28, 2.2);
+  const line = saving ? 'Saving…' : SAVED_LINES[place] || 'Not saved';
+  const open = place === 'documents' ? `<button class="a-btn" data-ax="gx-web-saved-open"${storyOf(VISIT_STORY, 'visit')}>Open</button>` : '';
+  const close = saving ? '' : `<button class="a-btn" data-ax="gx-web-saved-close"${storyOf(SAVE_STORY, 'dismissDownload')}>Close</button>`;
+  return `<div${storyOf(SAVE_STORY, 'finishDownload')} style="position:absolute;left:50%;top:24px;transform:translateX(-50%);width:640px;max-width:calc(100% - 32px);box-sizing:border-box;z-index:1;display:flex;align-items:center;gap:16px;padding:20px 24px;border-radius:var(--gx-r-row);background:var(--gx-card);color:var(--gx-foreground);box-shadow:0 0 0 1px var(--gx-border),0 8px 24px color-mix(in srgb,var(--gx-primary) 16%,transparent)">${mark}<span style="flex:1;min-width:0"><b class="a-b" style="display:block">${VISIT_SUMMARY}</b><span class="a-s" role="status">${line}</span></span>${open}${close}</div>`;
+});
+
 LAYER.provide('browserPages', { open: openPage, close: closePage, active: () => browserState.active, activePage, opener: () => (activePage() || {}).opener || null, reply: graceReply, register: (id, spec) => sitePages.set(id, { id, ...spec }) });
 LAYER.provide('recentSites', {
   list: () => recentSites.map(pageOf).filter(Boolean).map(({ id, host, name }) => ({ id, host, name })),

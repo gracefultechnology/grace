@@ -833,7 +833,6 @@ export const ReminderItemSchema = Schema.Struct({
   startDate: Schema.optionalKey(ReminderDay),
   outcomeDate: Schema.optionalKey(ReminderDay),
   recurrence: Schema.optionalKey(Schema.Literals(["Daily", "OnDays", "Once"])),
-  kind: Schema.optionalKey(NonBlankText),
   notes: Schema.optionalKey(Schema.String),
   photoRef: Schema.optionalKey(Schema.String),
   tellFamily: Schema.optionalKey(Schema.Boolean),
@@ -866,12 +865,14 @@ export const RemindersBodySchema = Schema.Union([
     action: Schema.Literal("complete"),
     id: NonBlankText,
     outcomeDate: Schema.optionalKey(ReminderDay),
+    answeredAt: Schema.optionalKey(ReminderDeadline),
     expectedRevision: Schema.optionalKey(NonNegativeInt),
   }),
   Schema.Struct({
     action: Schema.Literal("skip"),
     id: NonBlankText,
     outcomeDate: Schema.optionalKey(ReminderDay),
+    answeredAt: Schema.optionalKey(ReminderDeadline),
     expectedRevision: Schema.optionalKey(NonNegativeInt),
   }),
   Schema.Struct({
@@ -1024,6 +1025,30 @@ export const decodeVaultEnvelopeBody = Schema.decodeUnknownOption(VaultEnvelopeB
 export const decodeConciergeTaskBody = Schema.decodeUnknownOption(ConciergeTaskBodySchema)
 export const decodeConciergeVoiceBody = Schema.decodeUnknownOption(ConciergeVoiceBodySchema)
 export const isUrgentHomeAlert = Schema.is(Schema.Struct({ action: Schema.Literals(["reportHomeHazard", "askSusanForHelp"]) }))
+const HouseholdFileIdSchema = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9-]{8,64}$/))
+const Sha256HexSchema = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))
+const AnnouncedFileFields = {
+  action: Schema.Literal("announce"),
+  mediaId: HouseholdFileIdSchema,
+  name: NonBlankText.check(Schema.isMaxLength(200)),
+  contentType: Schema.String,
+  bytes: Schema.Int,
+  sha256: Sha256HexSchema,
+}
+
+export const MediaBodySchema = Schema.Union([
+  Schema.Struct({ ...AnnouncedFileFields, kind: Schema.Literal("HouseholdPhoto") }),
+  Schema.Struct({ ...AnnouncedFileFields, kind: Schema.Literal("HouseholdPaper"), words: Schema.String }),
+  Schema.Struct({
+    action: Schema.Literal("received"),
+    mediaId: HouseholdFileIdSchema,
+    deviceId: NonBlankText.check(Schema.isMaxLength(128)),
+    sha256: Sha256HexSchema,
+  }),
+])
+
+export const isHouseholdFileId = Schema.is(HouseholdFileIdSchema)
+export const decodeMediaBody = Schema.decodeUnknownOption(MediaBodySchema)
 export const decodeDocumentActionBody = Schema.decodeUnknownOption(DocumentActionBodySchema)
 export const decodeCallingBody = Schema.decodeUnknownOption(CallingBodySchema)
 export const decodeLiveKitWebhookEvent = Schema.decodeUnknownOption(LiveKitWebhookEventSchema)

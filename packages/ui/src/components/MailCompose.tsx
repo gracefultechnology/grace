@@ -291,7 +291,7 @@ export function MailCompose({
     >
       <form className="font-sans" onSubmit={(event) => { event.preventDefault(); if (canSend) onSend?.(); }}>
         {draftError != null && (
-          <MailNotice actionLabel={onRetryDraft && l.retry} onAction={onRetryDraft} className="mb-3">
+          <MailNotice data-tablet-only="true" actionLabel={onRetryDraft && l.retry} onAction={onRetryDraft} className="mb-3">
             {draftError}
           </MailNotice>
         )}
@@ -362,7 +362,7 @@ export function MailCompose({
           {guided(
             guide,
             "send",
-            <Button type="submit" variant="prominent" size="pill" className={appProminent} aria-busy={sending || undefined} disabled={!canSend}>
+            <Button type="submit" data-tablet-only="true" variant="prominent" size="pill" className={appProminent} aria-busy={sending || undefined} disabled={!canSend}>
               {pendingMark(sending, <ArrowUp size={22} strokeWidth={2.4} aria-hidden />)}
               {l.send}
             </Button>,

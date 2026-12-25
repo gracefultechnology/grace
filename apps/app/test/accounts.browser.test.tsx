@@ -6,9 +6,10 @@ import { page, userEvent } from "vitest/browser";
 import { application } from "../src/app.vibe";
 import { helpAsked } from "../src/conversation.vibe";
 import type { WiFiPlugin } from "../src/surfacePlugin.ts";
-import { client, expire, otherPassword, outage, ownerName, reply, sentMail, signIn } from "./cloud.vibe";
+import { client, connectedAddresses, expire, otherPassword, outage, ownerName, passwordForWebsite, reply, sentMail, signIn } from "./cloud.vibe";
 import { actOnScreen, browserAccountResponse, tabletView } from "./screen.tsx";
 import { parseState as parseAccounts } from "../gen/app__accounts.ts";
+import { Machine as Setup, signedInTablet } from "../gen/app__setup.effect.vibe";
 import "../src/main.css";
 
 actOnScreen();
@@ -120,12 +121,14 @@ async function providerPage() {
   return providerPages.shift() ?? "";
 }
 
-async function answerOutlook(choice: "allow" | "unfinished") {
+async function answerOutlook(choice: "allow" | "unfinished", address = outlook) {
   await expect.element(sheet("Outlook")).toBeVisible();
-  const body = new URLSearchParams({ address: choice === "allow" ? outlook : "", choice });
+  const body = new URLSearchParams({ address: choice === "allow" ? address : "", choice });
   await act(async () => { await fetched(await providerPage(), { method: "POST", body }); });
   await expect.element(sheet("Outlook")).not.toBeInTheDocument();
 }
+
+const savedAccounts = () => parseAccounts(JSON.parse(localStorage.getItem("accounts") ?? "null"));
 
 async function toasted(text: string) {
   await expect.poll(() => toasts).toContain(text);
@@ -189,6 +192,9 @@ it("Connect the email I already use", async () => {
   // spec/app/accounts.md, "Only the current sign-in attempt can add or renew an account"
   await openEmailSettings();
   await expect.element(page.getByText("Which email do you use?")).toBeVisible();
+  const offered = tile("Outlook").element().closest("[data-quint]");
+  expect(offered).toHaveAttribute("data-story", 'spec/app/accounts.md, "Story: Connect the email I already use"');
+  expect(offered).toHaveAttribute("data-quint", "chooseProvider");
   let release = () => {};
   firstListing = new Promise((resolve) => { release = resolve; });
   await tap(tile("Outlook"));
@@ -253,9 +259,11 @@ it("Connect the email I already use", async () => {
   await answerOutlook("unfinished");
   await expect.element(caution()).toHaveTextContent("Signing in wasn’t finished. You can try again.");
 
+  // spec/app/accounts.md, "Accounts start empty and each address is on the tablet once"
   await tap(tile("Outlook"));
-  await answerOutlook("allow");
+  await answerOutlook("allow", "Margaret@Outlook.com");
   await expect.element(caution()).toHaveTextContent("This email is already on the tablet.");
+  expect(savedAccounts()?.accounts.map((account) => account.address)).toEqual([outlook]);
 
   // spec/app/accounts.md, "An address at a listed company goes to that company’s own page"
   await tap(tile("Other email"));
@@ -281,6 +289,11 @@ it("Connect the email I already use", async () => {
   await act(() => form.getByLabelText("Email address").fill(riverview));
   await act(() => form.getByLabelText("Password").fill(wrongPassword));
   await tap(form.getByRole("button", { name: "Next" }));
+  await expect.element(caution()).toHaveTextContent("That password didn’t work. Check it and try again. Some email companies give you a special password for apps; Grace can explain.");
+  expect(savedAccounts()?.problem).toBe("PasswordRefused");
+  await act(() => form.getByLabelText("Password").fill(passwordForWebsite));
+  await tap(form.getByRole("button", { name: "Next" }));
+  await expect.poll(() => savedAccounts()?.problem).toBe("AppPasswordNeeded");
   await expect.element(caution()).toHaveTextContent("That password didn’t work. Check it and try again. Some email companies give you a special password for apps; Grace can explain.");
   await act(() => form.getByLabelText("Password").fill(otherPassword));
   await tap(form.getByRole("button", { name: "Next" }));
@@ -328,7 +341,7 @@ it("Connect the email I already use", async () => {
   const kept = Object.keys(localStorage).map((key) => localStorage.getItem(key) ?? "").join("\n");
   expect(kept).toContain(riverview);
   expect(told()).toContain(asked);
-  for (const typed of [otherPassword, wrongPassword]) {
+  for (const typed of [otherPassword, wrongPassword, passwordForWebsite]) {
     expect(kept).not.toContain(typed);
     expect(told()).not.toContain(typed);
   }
@@ -351,11 +364,54 @@ it("Connect the email I already use", async () => {
   await tap(leaving.getByRole("button", { name: "Discard 1 email and remove" }));
   await expect.element(page.getByRole("button", { name: new RegExp(riverview) })).not.toBeInTheDocument();
   await toasted("Riverview removed from this tablet");
+  // spec/app/accounts.md, "Removing an email also ends Grace’s access to it at its company"
+  const allowed = () => Effect.runPromise(Effect.provide(connectedAddresses(cloud, secret), client));
+  expect(savedAccounts()?.leaving).toEqual([{ provider: "OtherEmail", address: riverview }]);
+  expect(await allowed()).toContain(riverview);
   await Effect.runPromise(Effect.provide(outage(cloud, secret, false), client));
   await host(true);
+  await expect.poll(allowed).not.toContain(riverview);
+  await expect.poll(() => savedAccounts()?.leaving).toEqual([]);
+  expect(await allowed()).toContain(outlook);
   await closeSettings();
   await askGrace("Is my email working now?");
   expect((await sentBills()).length).toBe(1);
+
+  // spec/app/accounts.md, "Only a provider this tablet can finish is offered"
+  await mounted.dispose();
+  grace.signedIn = false;
+  providerPages.length = 0;
+  mounted = tabletView(ManagedRuntime.make(application(undefined, wifi as WiFiPlugin)));
+  await mounted.render();
+  await openEmailSettings();
+  await expect.element(outlookRow).toHaveAccessibleName(/Outlook · Not ready yet/);
+  await tap(outlookRow);
+  await expect.element(page.getByText("New email can’t come to this tablet yet. You can still read it on its own website.")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Sign in again" })).not.toBeInTheDocument();
+  await closeSettings();
+  await expect.element(emailCard()).toBeVisible();
+  await expect.element(page.getByText(/Outlook needs you to sign in/)).not.toBeInTheDocument();
+  expect(providerPages).toEqual([]);
+
+  await mounted.dispose();
+  localStorage.clear();
+  const unlinked = ManagedRuntime.make(application(undefined, wifi as WiFiPlugin));
+  mounted = tabletView(unlinked);
+  await mounted.render();
+  await openEmailSettings();
+  await expect.element(page.getByText("Also Hotmail, Live, MSN and Microsoft 365 · Not ready yet")).toBeVisible();
+  await expect.element(page.getByText("If yours isn’t ready yet, you can still read it on its own website.")).toBeVisible();
+  for (const company of ["Outlook", "Yahoo", "iCloud", "AOL", "Other email"]) await expect.element(tile(company)).not.toBeInTheDocument();
+  await tap(tile("Gmail"));
+  await expect.element(settings().getByRole("button", { name: "Set up Grace" })).toHaveAttribute("aria-current", "page");
+  expect(providerPages).toEqual([]);
+  await expect.element(page.getByText("Signing in wasn’t finished. You can try again.")).not.toBeInTheDocument();
+  await act(() => unlinked.runPromise(Effect.flatMap(Setup, (setup) => setup.send({ type: "reportGraceAccount",
+    report: signedInTablet, link: { tag: "GoogleLinkUnknown" } }))));
+  await tap(settings().getByRole("button", { name: "Email & calendar" }));
+  await expect.element(page.getByText("Email and calendar can’t connect right now.")).toBeVisible();
+  await expect.element(page.getByText(/^Outlook or Hotmail, Yahoo, iCloud, AOL and other email aren’t ready yet/)).toBeVisible();
+  await expect.element(page.getByText(/Only Gmail can connect/)).not.toBeInTheDocument();
 }, 600_000);
 
 it("Choose what each email brings and take it off the tablet", async () => {
@@ -412,11 +468,13 @@ it("Choose what each email brings and take it off the tablet", async () => {
   await tap(page.getByRole("button", { name: "Send" }));
   await expect.element(page.getByRole("navigation", { name: "Folders" }).getByRole("button", { name: /^Outbox 1/ })).toBeVisible();
 
-  const saved = parseAccounts(JSON.parse(localStorage.getItem("accounts") ?? "null"));
+  const saved = savedAccounts();
   assert(saved);
   const legacy = {
     ...saved,
     discarding: undefined,
+    offered: undefined,
+    leaving: undefined,
     signIn: { ...saved.signIn, lookup: undefined, incoming: undefined, outgoing: undefined },
     accounts: saved.accounts.map((account) => ({ ...account, fromName: undefined })),
   };
@@ -505,8 +563,9 @@ it("Choose what each email brings and take it off the tablet", async () => {
   await host(false);
   await openEmailSettings();
   await expect.element(row(riverview)).toBeVisible();
-  const upgraded = parseAccounts(JSON.parse(localStorage.getItem("accounts") ?? "null"));
+  const upgraded = savedAccounts();
   expect(upgraded?.accounts).toEqual(saved.accounts.map((account) => ({ ...account, fromName: "" })));
+  expect(upgraded?.offered).toEqual(saved.offered);
   expect(upgraded?.signIn).toMatchObject({ lookup: "NotLookedUp", incoming: "", outgoing: "" });
   await tap(row(outlook));
   await tap(page.getByRole("button", { name: "Remove from this tablet" }));

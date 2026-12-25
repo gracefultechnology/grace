@@ -1,15 +1,17 @@
-// spec/app/shell.md, "A pinned tablet starts only Grace and the web browser"; spec/app/shell.md, "A pinned tablet keeps the power menu and Home, and nothing that shares the screen"; spec/app/shell.md, "A managed tablet refuses safe mode and apps from outside an app store"; spec/app/shell.md, "Support with the tablet in hand can unpin Grace until she next starts"; spec/platform/deviceHardening.md, "Story: Enforce two-tier tablet auto-lock and Keystore-first remote crypto-wipe"
+// spec/app/shell.md, "A pinned tablet starts only Grace and the web browser"; spec/app/shell.md, "A pinned tablet keeps the power menu and Home, and nothing that shares the screen"; spec/app/shell.md, "A managed tablet refuses safe mode and apps from outside an app store"; spec/app/shell.md, "A managed tablet opens Grace when it starts, and Home returns to her"; spec/app/shell.md, "Support with the tablet in hand can unpin Grace until she next starts"; spec/platform/deviceHardening.md, "Story: Enforce two-tier tablet auto-lock and Keystore-first remote crypto-wipe"
 package technology.graceful.grace;
 
 import ai.eliza.plugins.passwords.PasswordVaultAccess;
 import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityManager;
+import android.app.KeyguardManager;
 import android.app.admin.DeviceAdminReceiver;
 import android.app.admin.DevicePolicyManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -19,7 +21,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.os.UserManager;
-import android.provider.MediaStore;
 import java.io.File;
 import java.security.KeyStore;
 import java.util.ArrayList;
@@ -205,19 +206,21 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
   GraceAttestation.suspendAll(app, "AttestFailed");
   GraceScreenCapturePlugin.sendEmergencyTermination(app, "RemoteWipe");
   try { PasswordVaultAccess.get(app).lockAndClose(); } catch (Exception ignored) { }
+  GraceMicrosoftMail.dropAccess();
   boolean keystoreDestroyed = destroyAllHardwareKeystoreKeys();
   if (!keystoreDestroyed) return false;
   hardeningPrefs(app).edit()
    .putBoolean(KEY_KEYSTORE_DESTROYED, true)
+   .putBoolean(KEY_LOCAL_FILES_ERASED, false)
    .putString(KEY_WIPE_PHASE, "KeystoreDestroyedPhase")
    .apply();
-  eraseAllLocalGraceFiles(app);
-  hardeningPrefs(app).edit()
-   .putBoolean(KEY_KEYSTORE_DESTROYED, true)
-   .putBoolean(KEY_LOCAL_FILES_ERASED, true)
-   .putString(KEY_WIPE_PHASE, "FullyWipedPhase")
-   .apply();
-  app.sendBroadcast(new Intent(ACTION_REMOTE_WIPE_COMPLETED).setPackage(app.getPackageName()));
+  if (eraseAllLocalGraceFiles(app)) {
+   hardeningPrefs(app).edit()
+    .putBoolean(KEY_LOCAL_FILES_ERASED, true)
+    .putString(KEY_WIPE_PHASE, "FullyWipedPhase")
+    .apply();
+   app.sendBroadcast(new Intent(ACTION_REMOTE_WIPE_COMPLETED).setPackage(app.getPackageName()));
+  }
   if (manages(app)) {
    DevicePolicyManager policy = app.getSystemService(DevicePolicyManager.class);
    if (policy != null) {
@@ -250,14 +253,37 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
   }
  }
 
- private static void eraseAllLocalGraceFiles(Context context) {
-  deleteTree(new File(context.getFilesDir(), "records"));
-  deleteTree(new File(context.getFilesDir(), "reminders"));
-  deleteTree(new File(context.getFilesDir(), "calendar-reminder-bindings"));
-  deleteTree(new File(context.getFilesDir(), "files"));
-  deleteTree(new File(context.getNoBackupFilesDir(), "standalone-password-account"));
-  deleteTree(new File(context.getNoBackupFilesDir(), "password-account"));
-  deleteTree(new File(context.getCacheDir(), "grace-capture"));
+ // spec/platform/deviceHardening.md, "Story: Enforce two-tier tablet auto-lock and Keystore-first remote crypto-wipe"
+ static boolean eraseAllLocalGraceFiles(Context context) {
+  File files = context.getFilesDir();
+  File kept = context.getNoBackupFilesDir();
+  File cache = context.getCacheDir();
+  File[] hers = {
+   new File(files, "records"),
+   new File(files, "reminders"),
+   new File(files, "calendar-reminder-bindings"),
+   new File(files, "files"),
+   new File(kept, "grace-files"),
+   new File(kept, "payment-cards"),
+   new File(kept, "tablet-alarm-times"),
+   new File(kept, "microsoft-mail"),
+   new File(kept, "standalone-password-account"),
+   new File(kept, "password-account"),
+   new File(kept, "eliza-cloud-device-account"),
+   new File(kept, "shared-cloud-account-" + BuildConfig.CLOUD_PROFILE),
+   new File(cache, "grace-file-cache"),
+   new File(cache, "grace-capture")
+  };
+  boolean erased = true;
+  for (File folder : hers) {
+   deleteTree(folder);
+   if (folder.exists()) erased = false;
+  }
+  return erased;
+ }
+
+ static boolean localFilesErased(Context context) {
+  return context != null && hardeningPrefs(context).getBoolean(KEY_LOCAL_FILES_ERASED, false);
  }
 
  private static void deleteTree(File target) {
@@ -273,6 +299,13 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
 
  private static SharedPreferences hardeningPrefs(Context context) {
   return context.getApplicationContext().getSharedPreferences(HARDENING_PREFS, Context.MODE_PRIVATE);
+ }
+
+ // spec/app/shell.md, "Low battery pauses background work and lets Android sleep"
+ static void sleepDisplay(Activity activity) {
+  if (heldForSupport || !manages(activity) || activity.getSystemService(KeyguardManager.class).isDeviceSecure()) return;
+  try { activity.getSystemService(DevicePolicyManager.class).lockNow(); }
+  catch (SecurityException | UnsupportedOperationException unavailable) { }
  }
 
  static void apply(Context context) {
@@ -292,11 +325,25 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
    }
   }
   if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
-  policy.setKeyguardDisabled(admin, false);
-  policy.setMaximumTimeToLock(admin, AMBIENT_AUTO_BLANK_MS);
+  keepHome(context, policy, admin);
+  policy.setKeyguardDisabled(admin, true);
   policy.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS | DevicePolicyManager.LOCK_TASK_FEATURE_HOME);
   policy.setLockTaskPackages(admin, heldForSupport ? new String[0] : opened(context));
   policy.setStatusBarDisabled(admin, !heldForSupport);
+ }
+
+ private static void keepHome(Context context, DevicePolicyManager policy, ComponentName admin) {
+  SharedPreferences kept = context.createDeviceProtectedStorageContext().getSharedPreferences("grace-device-owner", Context.MODE_PRIVATE);
+  ComponentName grace = new ComponentName(context, MainActivity.class);
+  Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
+  ResolveInfo opens = context.getPackageManager().resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY);
+  if (kept.getBoolean("home", false) && opens != null
+    && grace.equals(new ComponentName(opens.activityInfo.packageName, opens.activityInfo.name))) return;
+  IntentFilter filter = new IntentFilter(Intent.ACTION_MAIN);
+  filter.addCategory(Intent.CATEGORY_HOME);
+  filter.addCategory(Intent.CATEGORY_DEFAULT);
+  policy.addPersistentPreferredActivity(admin, filter, grace);
+  kept.edit().putBoolean("home", true).apply();
  }
 
  static void holdForSupport(Context context) {
@@ -330,28 +377,9 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
  private static String[] opened(Context context) {
   TreeSet<String> packages = new TreeSet<>();
   packages.add(context.getPackageName());
-  PackageManager pm = context.getPackageManager();
-  addResolvedPackages(pm, packages, new Intent(Intent.ACTION_VIEW, Uri.parse("https:")).addCategory(Intent.CATEGORY_BROWSABLE));
-  addResolvedPackages(pm, packages, new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"));
-  addResolvedPackages(pm, packages, new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf"));
-  addResolvedPackages(pm, packages, new Intent(MediaStore.ACTION_IMAGE_CAPTURE));
-  addResolvedPackages(pm, packages, Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_EMAIL));
-  addResolvedPackages(pm, packages, Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MESSAGING));
-  try {
-   pm.getPackageInfo(GraceScreenCapturePlugin.REMOTE_AGENT_PACKAGE, 0);
-   packages.add(GraceScreenCapturePlugin.REMOTE_AGENT_PACKAGE);
-  } catch (PackageManager.NameNotFoundException ignored) { }
+  Intent web = new Intent(Intent.ACTION_VIEW, Uri.parse("https:")).addCategory(Intent.CATEGORY_BROWSABLE);
+  for (ResolveInfo browser : context.getPackageManager().queryIntentActivities(web, PackageManager.MATCH_ALL)) packages.add(browser.activityInfo.packageName);
   return packages.toArray(new String[0]);
- }
-
- private static void addResolvedPackages(PackageManager pm, TreeSet<String> packages, Intent intent) {
-  try {
-   for (ResolveInfo info : pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)) {
-    if (info != null && info.activityInfo != null && info.activityInfo.packageName != null) {
-     packages.add(info.activityInfo.packageName);
-    }
-   }
-  } catch (RuntimeException ignored) { }
  }
 
  private static void lockTaskChanged(Context context) {

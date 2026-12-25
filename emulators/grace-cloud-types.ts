@@ -11,6 +11,7 @@ import {
   type SeedContact,
 } from "./seed-data.ts";
 import { requestCorsHeaders, requestOrigin } from "./shared.ts";
+import type { SpeechTurnStep } from "./speech-turns.ts";
 
 export type GraceCloudLlmUpstreamMode = "cerebras-live" | "openai-live" | "ollama-live" | "emulator";
 
@@ -92,6 +93,8 @@ export interface GraceCloudSpeechSession {
   readonly expiresAt: string;
   readonly revoked: boolean;
   readonly opened: boolean;
+  readonly heardPcmBytes: number;
+  readonly lostPcmBytes: number;
 }
 
 export interface GraceCloudArrivalCursor {
@@ -210,6 +213,8 @@ export interface GraceCloudEmulatorState {
   speechConsentGranted: boolean;
   speechDailySessionsUsed: number;
   speechMode: GraceCloudSpeechMode;
+  speechConnectedAfterMs: number;
+  speechTurns: readonly SpeechTurnStep[];
   speechSessions: Record<string, GraceCloudSpeechSession>;
   llmMode: GraceCloudLlmMode;
   llmIdempotency: Record<string, { readonly status: number; readonly body: string; readonly contentType: string }>;
@@ -372,6 +377,8 @@ export function defaultGraceCloudState(options: GraceCloudEmulatorOptions = {}):
     speechConsentGranted: false,
     speechDailySessionsUsed: 0,
     speechMode: "normal",
+    speechConnectedAfterMs: 0,
+    speechTurns: [],
     speechSessions: {},
     llmMode: "normal",
     llmIdempotency: {},

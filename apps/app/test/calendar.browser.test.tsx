@@ -25,8 +25,7 @@ import { advertiseReminderOverrides, client, expire, modelTurns, offsetAt, outag
 import { actOnScreen, homeCalendarLauncher, isolateTabletStorage, mockNetworkReach, mount, mountGmail, tabletView, tapHomeCalendar } from "./screen.tsx";
 import { builtInCalendar, seededCareBoundary, setTabletOnline } from "./careFixtures.ts";
 import { fakeEnclave } from "./fakeEnclave.ts";
-import { googleTabletAccount } from "./tabletAccount.ts";
-import type { ReminderPlugin } from "../src/accountPlugin.ts";
+import { alarmReceiver, type AlarmSchedule, googleTabletAccount } from "./tabletAccount.ts";
 import "../src/main.css";
 
 actOnScreen();
@@ -725,28 +724,43 @@ it('See a due reminder (spec/app/calendarView.md, "Story: See a due reminder and
   await addToday("Tea with Joan", "8 am");
   await click("Close Calendar");
   await expireToast("NoOffer");
-  await expect.element(reminded("Pill pickup")).toBeVisible();
+  await expect.element(reminded("2 appointments coming up")).toBeVisible();
+  await expect.element(reminded("First: Pill pickup")).toBeVisible();
   await expect.element(homeCalendarLauncher()).toHaveAccessibleName("Calendar Today");
   // spec/app/notices.md, "Story: Hear about an appointment wherever I am"
   const due = () => run(Effect.flatMap(Effect.service(Notices), (n) => Effect.map(n.get(), (x) => x.reminders)));
   const beforeClose = await due();
   expect(beforeClose).toHaveLength(2);
-  await act(() => userEvent.click(reminded("Pill pickup").getByRole("button", { name: "Close" })));
-  expect(await due()).toEqual(beforeClose);
-  await expect.element(reminded("Tea with Joan")).toBeVisible();
-  await expect.element(reminded("Pill pickup")).not.toBeInTheDocument();
   // spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"
-  await reach(false);
-  await expect.element(reminded("Tea with Joan")).toBeVisible();
-  await expect.element(page.getByText("Not connected to the internet")).not.toBeInTheDocument();
+  const goOffline = async () => {
+    await reach(false);
+    await expect.poll(async () => {
+      await run(TestClock.adjust("1 second"));
+      return run(Effect.flatMap(Effect.service(Notices), (n) => Effect.map(n.get(), (state) => state.online)));
+    }).toBe(false);
+  };
+  await goOffline();
+  await expect.element(reminded("2 appointments coming up")).toBeVisible();
+  await expect.element(page.getByText("No internet right now")).not.toBeInTheDocument();
   // spec/app/notices.md, "Coming back online is told once, in a notice"
   await reach(true);
   await expect.poll(() => run(Effect.flatMap(Effect.service(Notices), (n) => Effect.map(n.get(), (state) => state.online)))).toBe(true);
-  const reconnected = page.getByText("Back online. Grace can talk again.");
+  const reconnected = page.getByRole("status").filter({ hasText: "Back online" });
   await expect.element(reconnected).not.toBeInTheDocument();
   await expireToast("NoOffer");
-  await expect.element(reminded("Tea with Joan")).toBeVisible();
-  await click("See details");
+  await expect.element(reminded("2 appointments coming up")).toBeVisible();
+  await act(() => userEvent.click(reminded("2 appointments coming up").getByRole("button", { name: "Close" })));
+  expect(await due()).toEqual(beforeClose);
+  await expect.element(reminded("2 appointments coming up")).not.toBeInTheDocument();
+  await expect.element(reconnected).not.toBeInTheDocument();
+  await goOffline();
+  await expect.element(page.getByRole("status").filter({ hasText: "No internet right now" })).toBeVisible();
+  await reach(true);
+  await expect.element(reconnected).toBeVisible();
+  await expireToast("NoOffer");
+  await expect.element(reconnected).not.toBeInTheDocument();
+  await tapHomeCalendar();
+  await act(() => userEvent.click(row("Tea with Joan", "On this tablet")));
   await expect.element(page.getByText(/8 am to 9 am/)).toBeVisible();
   await expect.element(page.getByText(/^Reminder day before/)).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Snooze", exact: true })).not.toBeInTheDocument();
@@ -754,13 +768,6 @@ it('See a due reminder (spec/app/calendarView.md, "Story: See a due reminder and
   await click("Back to Calendar");
   await click("Close Calendar");
   await expect.element(page.getByRole("button", { name: "See details" })).not.toBeInTheDocument();
-  await expect.element(reconnected).not.toBeInTheDocument();
-  await reach(false);
-  await expect.element(page.getByRole("status").filter({ hasText: "Not connected to the internet" })).toBeVisible();
-  await reach(true);
-  await expect.element(reconnected).toBeVisible();
-  await expireToast("NoOffer");
-  await expect.element(reconnected).not.toBeInTheDocument();
   // spec/app/calendar.md, "Time only makes an enabled reminder eligible and never executes the task"
   expect(await due()).toEqual(beforeClose);
   await run(Effect.flatMap(Effect.service(NoticeHost), (host) => host.reply(Reply.Dismiss({ reminder: beforeClose[0] }))));
@@ -1052,6 +1059,29 @@ it.each([false, true])("A local reminder reaches Home at its deadline (restart %
   await expect.element(sheet).toBeVisible();
 }, 30_000);
 
+async function reminderAtHalfPastEight(title: string) {
+  const now = instant(dayOf(Date.now()), 8 * 60);
+  vi.setSystemTime(now);
+  onTestFinished(() => { vi.useRealTimers(); });
+  const runtime = ManagedRuntime.make(application(undefined));
+  await mount(runtime);
+  const care = await runtime.runPromise(Effect.service(CarePlatform));
+  await act(() => runtime.runPromise(care.addTabletReminder({ title, timeLabel: "8:30 am", recurrence: "Daily", tellFamily: false })));
+  const sheet = page.getByRole("dialog", { name: title });
+  return { now, sheet };
+}
+
+// spec/app/notices.md, "A due reminder is a sheet of its own, one at a time, that wakes the screen"
+it("A reminder due while the tablet slept shows as soon as Grace is on screen again", async () => {
+  const { now, sheet } = await reminderAtHalfPastEight("Water the ivy");
+  const shown = () => act(() => Promise.resolve(document.dispatchEvent(new Event("visibilitychange"))));
+  await shown();
+  await expect.element(sheet).not.toBeInTheDocument();
+  vi.setSystemTime(now + 30 * 60_000);
+  await shown();
+  await expect.element(sheet).toBeVisible();
+}, 30_000);
+
 // spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"; spec/app/calendars.md, "Story: See today's reminders at a glance on Home"
 it("The built-in calendar keeps separate same-time reminders after deletion and restart", async () => {
   const { open } = localReminderClock();
@@ -1136,21 +1166,139 @@ it("A quiet snooze survives midnight and restart and answers the original date",
   expect(final.reminders[0]).toMatchObject({ outcome: "Done", outcomeDate: today, history: { [today]: "Done" } });
 }, 30_000);
 
-type AlarmSchedule = Parameters<NonNullable<ReminderPlugin["syncTabletReminders"]>>[0];
-
-function alarmReceiver(schedules: AlarmSchedule[]): ReminderPlugin {
-  return {
-    syncTabletReminders: (input) => { schedules.push(input); return Promise.resolve(); },
-    enableManagedReminders: () => Promise.reject(new Error("No Google account")),
-    managedDue: () => Promise.resolve({ reminders: [] }),
-    openManagedDue: () => Promise.reject(new Error("No appointment")),
-    dismissManagedDue: () => Promise.reject(new Error("No appointment")),
-    addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+// spec/app/notices.md, "A due reminder chimes softly once each time it asks, even on a muted tablet"; spec/app/notices.md, "A due appointment waits in the notice place, and reaches Android only on a tablet Grace does not manage"
+it("A due reminder chimes once each time it asks, on a tablet Android says Grace manages, until she turns the chime off", async () => {
+  const { now } = localReminderClock();
+  const kept: boolean[] = [];
+  let chimes = 0;
+  let answers = false;
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    display: { getDevice: () => answers ? Promise.resolve({ managed: true, lockTaskActive: false }) : Promise.reject(new Error("Android is starting")), setBrightness: () => Promise.resolve(), setVolume: () => Promise.resolve() },
+    reminders: {
+      ...alarmReceiver([]),
+      chimeDue: () => { chimes += 1; return Promise.resolve(); },
+      keepDueChime: ({ on }) => { kept.push(on); return Promise.resolve(); },
+    },
+  }).pipe(Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer())))));
+  await mount(runtime);
+  const care = await runtime.runPromise(Effect.service(CarePlatform));
+  const notices = () => runtime.runPromise(Effect.flatMap(Notices, (m) => m.get()));
+  const pass = async (minutes: number) => {
+    vi.setSystemTime(Date.now() + minutes * 60_000);
+    await act(() => runtime.runPromise(TestClock.adjust(`${minutes} minutes`)));
   };
-}
+  await expect.poll(() => kept).toEqual([true]);
+  expect((await notices()).managed).toBe(false);
+  answers = true;
+  await pass(0.5);
+  await expect.poll(async () => (await notices()).managed).toBe(true);
+  const title = "Water the ferns";
+  await act(() => runtime.runPromise(care.addTabletReminder({ title, timeLabel: "8:01 am", recurrence: "Once", tellFamily: false })));
+  expect(chimes).toBe(0);
+  await pass(1);
+  const sheet = page.getByRole("dialog", { name: title });
+  await expect.element(sheet).toBeVisible();
+  await expect.poll(() => chimes).toBe(1);
+  await pass(1);
+  expect(chimes).toBe(1);
+  await act(() => userEvent.click(sheet.getByRole("button", { name: "Later" })));
+  await expect.element(sheet).not.toBeInTheDocument();
+  expect(chimes).toBe(1);
+  await pass(15);
+  await expect.element(sheet).toBeVisible();
+  await expect.poll(() => chimes).toBe(2);
+  await act(() => userEvent.click(sheet.getByRole("button", { name: "I did it" })));
+
+  await tapHomeCalendar();
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Reminders\b/ })));
+  const chime = page.getByRole("switch", { name: "Play a chime for my reminders" });
+  await expect.element(chime).toBeChecked();
+  await expect.element(chime).toHaveAttribute("data-story", 'spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"');
+  await expect.element(chime).toHaveAttribute("data-quint", "setChimeReminders");
+  const aloud = page.getByRole("switch", { name: "Say my reminders out loud" });
+  await expect.element(aloud).toHaveAttribute("data-story", 'spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"');
+  await expect.element(aloud).toHaveAttribute("data-quint", "setSpeakReminders");
+  await act(() => userEvent.click(chime));
+  await expect.element(chime).not.toBeChecked();
+  await expect.poll(() => kept).toEqual([true, false]);
+  expect(localStorage.getItem("notices/reminder-chime")).toBe("off");
+  const quiet = "Close the shed";
+  await act(() => runtime.runPromise(care.addTabletReminder({ title: quiet, timeLabel: "8:20 am", recurrence: "Once", tellFamily: false })));
+  await pass(3);
+  await expect.element(page.getByRole("dialog", { name: quiet })).toBeVisible();
+  expect(chimes).toBe(2);
+}, 30_000);
+
+// spec/app/calendar.md, "Grace asks at the time, and once more half an hour later"
+// spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
+it("Android's alarm opens the due sheet, its notice stays until the sheet shows, and an answered reminder stays closed", async () => {
+  const now = instant(dayOf(Date.now()), 8 * 60);
+  vi.setSystemTime(now);
+  onTestFinished(() => { vi.useRealTimers(); });
+  const rings = new Set<() => void>();
+  let cleared = 0;
+  let unanswered = false;
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    reminders: {
+      ...alarmReceiver([], rings),
+      clearTabletDue: () => {
+        if (unanswered) {
+          unanswered = false;
+          return Promise.reject(new Error("Android did not clear the notice"));
+        }
+        cleared += 1;
+        return Promise.resolve();
+      },
+    },
+  }));
+  await mount(runtime);
+  const care = await runtime.runPromise(Effect.service(CarePlatform));
+  const notices = await runtime.runPromise(Effect.service(Notices));
+  const cover = (blocked: boolean) => act(() => runtime.runPromise(notices.receive({ type: "cover", blocked }, sentBy("App"))));
+  const ring = () => act(() => { rings.forEach((listener) => { listener(); }); return Promise.resolve(); });
+  const title = "Water the moss";
+  await expect.poll(() => cleared).toBeGreaterThan(0);
+  const added = await act(() => runtime.runPromise(care.addTabletReminder({ title, timeLabel: "8:30 am", recurrence: "Daily", tellFamily: false })));
+  const sheet = page.getByRole("dialog", { name: title });
+  await expect.element(sheet).not.toBeInTheDocument();
+  await cover(true);
+  const before = cleared;
+  vi.setSystemTime(now + 30 * 60_000);
+  await ring();
+  const read = () => runtime.runPromise(care.snapshot());
+  await expect.poll(async () => (await read()).dueReminderId).toBe(added.reminders[0].id);
+  await expect.element(sheet).not.toBeInTheDocument();
+  expect(cleared).toBe(before);
+  unanswered = true;
+  await cover(false);
+  await expect.element(sheet).toBeVisible();
+  await expect.poll(() => unanswered).toBe(false);
+  expect(cleared).toBe(before);
+  await ring();
+  await expect.poll(() => cleared).toBe(before + 1);
+  await expect.element(sheet).toBeVisible();
+  await act(() => userEvent.click(sheet.getByRole("button", { name: "I did it" })));
+  await expect.element(sheet).not.toBeInTheDocument();
+  await expect.poll(() => cleared).toBe(before + 2);
+  await ring();
+  await expect.poll(() => cleared).toBe(before + 3);
+  await expect.element(sheet).not.toBeInTheDocument();
+  expect((await read()).reminders[0].outcome).toBe("Done");
+}, 30_000);
+
+// spec/app/calendar.md, "Grace asks at the time, and once more half an hour later"
+it("A reminder whose timer stood still is found within half a minute while Grace is on screen", async () => {
+  const { now, sheet } = await reminderAtHalfPastEight("Water the palm");
+  await expect.element(sheet).not.toBeInTheDocument();
+  vi.setSystemTime(now + 30 * 60_000);
+  await expect.element(sheet, { timeout: 40_000 }).toBeVisible();
+}, 60_000);
 
 // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
 // spec/app/setup.md, "Household requests belong to the account signed in when they were asked"
+// spec/app/calendar.md, "A sleeping tablet looks for changed reminders about every fifteen minutes"
 it("An offline household keeps private alarm times during startup and refreshes after reconnecting", async () => {
   const { now } = localReminderClock();
   const schedules: AlarmSchedule[] = [];
@@ -1164,6 +1312,8 @@ it("An offline household keeps private alarm times during startup and refreshes 
   let healthChecks = 0;
   let refused = 0;
   let revision = 1;
+  let cleared = 0;
+  const rings = new Set<() => void>();
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
     enclaveOrigin: "https://enclave.grace.test",
@@ -1186,7 +1336,10 @@ it("An offline household keeps private alarm times during startup and refreshes 
         return reply({ householdId });
       },
     },
-    reminders: alarmReceiver(schedules),
+    reminders: {
+      ...alarmReceiver(schedules, rings),
+      clearTabletDue: () => { cleared += 1; return Promise.resolve(); },
+    },
   }).pipe(Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer())))));
   await mount(runtime);
   const owner = await runtime.runPromise(Effect.service(CarePlatform));
@@ -1202,12 +1355,14 @@ it("An offline household keeps private alarm times during startup and refreshes 
   const visit = { at: now + hour, weekly: false, fixed: true };
   await expect.poll(latest).toEqual({ account, alarms: [visit], preservePlans: true });
   expect(schedules.filter((item) => item.account === account).every((item) => item.preservePlans)).toBe(true);
+  expect(cleared).toBe(0);
   await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
   await expect.poll(latest).toEqual({ account, alarms: [visit, { at: now + 75 * 60_000, weekly: false }, { at: now + 105 * 60_000, weekly: false }] });
   expect(healthChecks).toBe(2);
   expect((await read()).reminders[0].title).toBe("Walk in the park");
+  await expect.poll(() => cleared).toBe(1);
   revision = 2;
-  await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
+  await act(() => { rings.forEach((listener) => { listener(); }); return Promise.resolve(); });
   await expect.poll(latest).toEqual({ account, alarms: [visit] });
   expect((await read()).reminders).toEqual([]);
   await expect.poll(async () => (await read()).companionEvents).toEqual([{ ...sharedVisit, householdId }]);
@@ -1631,4 +1786,53 @@ it.each([
     .map((entry) => entry.committed.startAt).sort((a, b) => a - b);
   expect(buses[0]).toBe(Date.parse(nextValid));
   expect(buses.filter((at) => at >= Date.parse(start) && at < Date.parse(end))).toHaveLength(timezone === "Europe/Berlin" ? 1 : 0);
+}, journey);
+
+// spec/app/calendarView.md, "Saving a repeating event updates its whole series through the same form"
+// spec/app/wholeNumbers.md, "Months and weeks before the start count back whole years and weeks"
+it("A monthly appointment changed in January keeps its first day in December", async () => {
+  const december = Date.UTC(2026, 11, 15) / day;
+  const january = Date.UTC(2027, 0, 15) / day;
+  const { open } = localReminderClock();
+  const now = midnight(december + 28) + 12 * hour;
+  vi.setSystemTime(now);
+  const runtime = open(now);
+  await mount(runtime);
+  await tapHomeCalendar();
+  const tablet = await runtime.runPromise(builtInCalendar);
+  const view = () => runtime.runPromise(tablet.get());
+  const { owner, calendarId, timezone } = await view();
+  const at = (n: number) => ({ startAt: midnight(n) + 10 * hour, endAt: midnight(n) + 11 * hour });
+  const incoming = save(approveSave(create(newEntry, {
+    ...noIdentity, owner, calendarId, occurrenceId: "choir-lunch",
+  }, {
+    ...noDetails, title: "Choir lunch", ...at(december), timezone, seriesId: "choir-lunch", recurrence: "Monthly",
+  }, "CalendarUser"), 1, "CalendarUser"), 1, true, "CalendarStore");
+  await act(() => runtime.runPromise(tablet.send({ type: "publishOccurrence", incoming, seriesVersion: 0, scheduleVerified: true }, sentBy("ViewStore"))));
+  const saved = async () => (await view()).entries.filter((entry) => entry.phase === "Saved" && entry.committed.startAt <= at(january).startAt)
+    .map(({ identity, committed }) => ({ id: identity.occurrenceId, location: committed.location, startAt: committed.startAt, endAt: committed.endAt }))
+    .sort((a, b) => a.startAt - b.startAt);
+  await expect.poll(saved).toEqual([{ id: "choir-lunch", location: "", ...at(december) }, { id: "choir-lunch@1", location: "", ...at(january) }]);
+
+  const { entries, generation } = await view();
+  const second = entries.find((entry) => entry.identity.occurrenceId === "choir-lunch@1");
+  if (second === undefined) throw new Error("the January Choir lunch is not on the tablet");
+  const details = { ...second.committed, location: "The club house" };
+  const proposals = await runtime.runPromise(Effect.service(Proposal));
+  const spoken: Request = { generation: 1, workVersion: 1, origin: "Spoken" };
+  const tapped: Request = { generation: 2, workVersion: 1, origin: "Tapped" };
+  await act(() => runtime.runPromise(proposals.send({
+    type: "propose", request: spoken, now: spoken,
+    ask: { tag: "ChangeAsk", target: 0, review: { id: "choir-lunch@1", details, committedRevision: second.revision, calendarGeneration: generation } },
+  }, sentBy("Grace"))));
+  const asked = await runtime.runPromise(proposals.get());
+  await act(() => runtime.runPromise(proposals.send({ type: "agree", given: consent(tapped, asked.spent + 1, proposalOf(asked)), now: tapped }, sentBy("Person"))));
+  await expect.element(page.getByText("The club house")).toBeVisible();
+  await expect.poll(saved).toEqual([
+    { id: "choir-lunch", location: "The club house", ...at(december) }, { id: "choir-lunch@1", location: "The club house", ...at(january) },
+  ]);
+  await click("Back to Calendar");
+  await click("Today");
+  for (let i = 0; i < 4; i++) await click("Previous week");
+  await opensOn("Choir lunch", december);
 }, journey);

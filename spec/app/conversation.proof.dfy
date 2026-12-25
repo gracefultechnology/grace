@@ -60,6 +60,7 @@ lemma removeWaiting_ensures(c: Conversation, position: int, text: string, by_: C
   ensures (inv(c) ==> canRemoveWaiting(c, position, text, by_) ==> alwaysMessagesHaveContent(removeWaiting(c, position, text, by_)))
   ensures (inv(c) ==> canRemoveWaiting(c, position, text, by_) ==> alwaysTheOutageIsTheTabletsOwn(removeWaiting(c, position, text, by_)))
   ensures (inv(c) ==> canRemoveWaiting(c, position, text, by_) ==> stepTypeKeepsPendingResponse(c, "removeWaiting", removeWaiting(c, position, text, by_)))
+  ensures (inv(c) ==> canRemoveWaiting(c, position, text, by_) ==> stepAJoinedRequestIsStillOneRequest(c, "removeWaiting", removeWaiting(c, position, text, by_)))
   ensures (inv(c) ==> canRemoveWaiting(c, position, text, by_) ==> stepSpeakingNeverOpensTheMicrophone(c, "removeWaiting", removeWaiting(c, position, text, by_)))
   ensures (inv(c) ==> canRemoveWaiting(c, position, text, by_) ==> stepOnlyMovingOnLeavesTheSubject(c, "removeWaiting", removeWaiting(c, position, text, by_)))
   ensures (inv(c) ==> canRemoveWaiting(c, position, text, by_) ==> stepOnlyHerTurnStartsAnExchange(c, "removeWaiting", removeWaiting(c, position, text, by_)))
@@ -72,11 +73,12 @@ lemma removeWaiting_ensures(c: Conversation, position: int, text: string, by_: C
   ensures (inv(c) ==> canRemoveWaiting(c, position, text, by_) ==> stepReadingIsNotPulledAway(c, "removeWaiting", removeWaiting(c, position, text, by_)))
   ensures (inv(c) ==> canRemoveWaiting(c, position, text, by_) ==> stepPrivateRemovalCancelsOutput(c, "removeWaiting", removeWaiting(c, position, text, by_)))
   ensures (inv(c) ==> canRemoveWaiting(c, position, text, by_) ==> stepOnlyTalkOpensTheMicrophone(c, "removeWaiting", removeWaiting(c, position, text, by_)))
+  ensures (inv(c) ==> canRemoveWaiting(c, position, text, by_) ==> stepKeptWordsAreNeverSent(c, "removeWaiting", removeWaiting(c, position, text, by_)))
   ensures (inv(c) ==> canRemoveWaiting(c, position, text, by_) ==> stepTheOutageIsNotInTheTranscript(c, "removeWaiting", removeWaiting(c, position, text, by_)))
   ensures (inv(c) ==> canRemoveWaiting(c, position, text, by_) ==> stepWaitingMessagesStayUntilSentOrRemoved(c, "removeWaiting", removeWaiting(c, position, text, by_)))
-  ensures (inv(c) ==> canRemoveWaiting(c, position, text, by_) ==> stepKeptWordsAreNeverSent(c, "removeWaiting", removeWaiting(c, position, text, by_)))
   ensures (inv(c) ==> canRemoveWaiting(c, position, text, by_) ==> stepAnsweringAgainSendsWhatWaited(c, "removeWaiting", removeWaiting(c, position, text, by_)))
   ensures (inv(c) ==> canRemoveWaiting(c, position, text, by_) ==> stepSpeechFailureStopsVoice(c, "removeWaiting", removeWaiting(c, position, text, by_)))
+  ensures (inv(c) ==> canRemoveWaiting(c, position, text, by_) ==> stepTellingOfLostWordsChangesNothingElse(c, "removeWaiting", removeWaiting(c, position, text, by_)))
   ensures (inv(c) ==> canRemoveWaiting(c, position, text, by_) ==> stepReplyPartsWaitForTheWholeReply(c, "removeWaiting", removeWaiting(c, position, text, by_)))
   ensures (inv(c) ==> canRemoveWaiting(c, position, text, by_) ==> stepHostTurnsNeverSpeakForHer(c, "removeWaiting", removeWaiting(c, position, text, by_)))
 {
@@ -96,6 +98,7 @@ lemma answerAgain_ensures(c: Conversation, token: int, by_: ConversationActor)
   ensures (inv(c) ==> canAnswerAgain(c, token, by_) ==> alwaysMessagesHaveContent(answerAgain(c, token, by_)))
   ensures (inv(c) ==> canAnswerAgain(c, token, by_) ==> alwaysTheOutageIsTheTabletsOwn(answerAgain(c, token, by_)))
   ensures (inv(c) ==> canAnswerAgain(c, token, by_) ==> stepTypeKeepsPendingResponse(c, "answerAgain", answerAgain(c, token, by_)))
+  ensures (inv(c) ==> canAnswerAgain(c, token, by_) ==> stepAJoinedRequestIsStillOneRequest(c, "answerAgain", answerAgain(c, token, by_)))
   ensures (inv(c) ==> canAnswerAgain(c, token, by_) ==> stepSpeakingNeverOpensTheMicrophone(c, "answerAgain", answerAgain(c, token, by_)))
   ensures (inv(c) ==> canAnswerAgain(c, token, by_) ==> stepOnlyMovingOnLeavesTheSubject(c, "answerAgain", answerAgain(c, token, by_)))
   ensures (inv(c) ==> canAnswerAgain(c, token, by_) ==> stepOnlyHerTurnStartsAnExchange(c, "answerAgain", answerAgain(c, token, by_)))
@@ -108,11 +111,12 @@ lemma answerAgain_ensures(c: Conversation, token: int, by_: ConversationActor)
   ensures (inv(c) ==> canAnswerAgain(c, token, by_) ==> stepReadingIsNotPulledAway(c, "answerAgain", answerAgain(c, token, by_)))
   ensures (inv(c) ==> canAnswerAgain(c, token, by_) ==> stepPrivateRemovalCancelsOutput(c, "answerAgain", answerAgain(c, token, by_)))
   ensures (inv(c) ==> canAnswerAgain(c, token, by_) ==> stepOnlyTalkOpensTheMicrophone(c, "answerAgain", answerAgain(c, token, by_)))
+  ensures (inv(c) ==> canAnswerAgain(c, token, by_) ==> stepKeptWordsAreNeverSent(c, "answerAgain", answerAgain(c, token, by_)))
   ensures (inv(c) ==> canAnswerAgain(c, token, by_) ==> stepTheOutageIsNotInTheTranscript(c, "answerAgain", answerAgain(c, token, by_)))
   ensures (inv(c) ==> canAnswerAgain(c, token, by_) ==> stepWaitingMessagesStayUntilSentOrRemoved(c, "answerAgain", answerAgain(c, token, by_)))
-  ensures (inv(c) ==> canAnswerAgain(c, token, by_) ==> stepKeptWordsAreNeverSent(c, "answerAgain", answerAgain(c, token, by_)))
   ensures (inv(c) ==> canAnswerAgain(c, token, by_) ==> stepAnsweringAgainSendsWhatWaited(c, "answerAgain", answerAgain(c, token, by_)))
   ensures (inv(c) ==> canAnswerAgain(c, token, by_) ==> stepSpeechFailureStopsVoice(c, "answerAgain", answerAgain(c, token, by_)))
+  ensures (inv(c) ==> canAnswerAgain(c, token, by_) ==> stepTellingOfLostWordsChangesNothingElse(c, "answerAgain", answerAgain(c, token, by_)))
   ensures (inv(c) ==> canAnswerAgain(c, token, by_) ==> stepReplyPartsWaitForTheWholeReply(c, "answerAgain", answerAgain(c, token, by_)))
   ensures (inv(c) ==> canAnswerAgain(c, token, by_) ==> stepHostTurnsNeverSpeakForHer(c, "answerAgain", answerAgain(c, token, by_)))
 {
@@ -132,4 +136,24 @@ lemma answerAgain_ensures(c: Conversation, token: int, by_: ConversationActor)
       }
     }
   }
+}
+
+lemma ARefusedVoiceIsHerNewestMessage(c: Conversation, failure: SpeechFailure)
+  requires !toldByTablet(speechFailureText(failure))
+  ensures nthOr0_app__conversation(speechFailure(c, c.generation, failure, ConversationRuntime).messages, |speechFailure(c, c.generation, failure, ConversationRuntime).messages| - 1, emptyHumanMessage) == Message(GraceMessage, speechFailureText(failure))
+{
+}
+
+lemma ARefusalForTheAccountIsNotAnOutage()
+  ensures !toldByTablet(speechFailureText(SignedOut))
+  ensures !toldByTablet(speechFailureText(NoAllowance))
+{
+}
+
+lemma lawARefusedVoiceReadsTheAccountAgain_ensures(c: Conversation)
+  ensures (lawARefusedVoiceReadsTheAccountAgain(c) == true)
+{
+  ARefusalForTheAccountIsNotAnOutage();
+  ARefusedVoiceIsHerNewestMessage(c, SignedOut);
+  ARefusedVoiceIsHerNewestMessage(c, NoAllowance);
 }

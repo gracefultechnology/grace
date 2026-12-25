@@ -35,15 +35,7 @@ export function SetupNarration({ lineKey, preferences, onSpeaking }: {
   return (
     <div ref={bind}>
       <audio ref={configure} onPlaying={() => onSpeaking(true)} onPause={() => onSpeaking(false)} onEnded={() => onSpeaking(false)} onError={() => onSpeaking(false)} />
-      <Button
-        variant="tinted"
-        size="pill"
-        data-story='spec/app/setup.md, "Story: Set up my tablet"'
-        data-quint="readsAloud"
-        onClick={() => playerRef.current?.replay()}
-      >
-        Read aloud
-      </Button>
+      <Button variant="tinted" size="pill" data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="readsAloud" onClick={() => playerRef.current?.replay()}>Read aloud</Button>
     </div>
   );
 }

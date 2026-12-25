@@ -37,6 +37,9 @@ export type PrivateVerificationApp = "email" | "messages";
 export type PrivateViewKind = "vault" | "browser" | "account" | "remoteRedacted";
 export type RemoteKillTrigger = "StopSafeZonePill" | "HardwareVolumeChord1s" | "LocalVoiceStopCommand";
 export type RemoteKillSwitchEvent = { readonly trigger: RemoteKillTrigger; readonly teardownMs: number };
+export type FilePickerEvent = { readonly open: boolean };
+export type GraceInFrontEvent = { readonly inFront: boolean };
+type PrivateViewEvents = { readonly remoteKillSwitch: RemoteKillSwitchEvent; readonly filePickerChanged: FilePickerEvent; readonly graceInFrontChanged: GraceInFrontEvent };
 
 export type PrivateViewPlugin = {
   matchingLogin?(input: { origin: string }): Promise<unknown>;
@@ -45,7 +48,7 @@ export type PrivateViewPlugin = {
   protect(input: { view: PrivateViewKind; active: boolean }): Promise<void>;
   setHostSurface?(input: { transparent: boolean }): Promise<void>;
   terminateRemoteSession?(input: { trigger: RemoteKillTrigger }): Promise<{ teardownMs: number }>;
-  addListener?(event: "remoteKillSwitch", listener: (event: RemoteKillSwitchEvent) => void): Promise<PluginListenerHandle>;
+  addListener?<Name extends keyof PrivateViewEvents>(event: Name, listener: (event: PrivateViewEvents[Name]) => void): Promise<PluginListenerHandle>;
 };
 
 export type RemoteSessionStatus = {
@@ -99,7 +102,7 @@ export type ScreenCapturePlugin = {
     readonly dpi?: number;
   }): Promise<RemoteSessionStatus & { readonly sessionToken?: string; readonly width?: number; readonly height?: number }>;
   stopRemoteSession(input?: { readonly trigger?: string }): Promise<{ readonly stopped: boolean; readonly trigger: string; readonly teardownMs: number; readonly slaMet: boolean }>;
-  injectRemoteAction(input: NativeRemoteActionInput): Promise<{ readonly accepted: boolean; readonly actionId: string; readonly kind: string }>;
+  injectRemoteAction(input: NativeRemoteActionInput): Promise<{ readonly accepted: boolean; readonly actionId: string; readonly kind: string; readonly reason?: string }>;
   getRemoteSessionStatus(): Promise<RemoteSessionStatus>;
   pauseForProtectedScreen(input: { readonly paused: boolean; readonly reason?: string }): Promise<RemoteSessionStatus>;
   addListener?(event: "remoteSessionTerminated", listener: (event: RemoteSessionTerminatedEvent) => void): Promise<PluginListenerHandle>;
@@ -182,6 +185,8 @@ function isFilesClient(value: unknown): value is FilesClient {
     typeof value.content === "function" &&
     typeof value.saveAttachments === "function" &&
     typeof value.remove === "function" &&
+    typeof value.restore === "function" &&
+    typeof value.forget === "function" &&
     isOptionalFunction(value.pick) &&
     isOptionalFunction(value.capture) &&
     isOptionalFunction(value.commit) &&

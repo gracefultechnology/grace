@@ -20,6 +20,7 @@ on:
       - pnpm-workspace.yaml
       - tsconfig.base.json
       - .github/workflows/android.yml
+      - .github/scripts/website-twins.sh
       - .github/actions/setup/**
   push:
     branches: [develop, main]
@@ -51,6 +52,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: true
+          fetch-depth: 2
+          persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -98,11 +101,27 @@ jobs:
         uses: actions/cache@v6
         with:
           path: vendor/eliza/packages/agent-host/dist/bundle
-          key: android-agent-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.agent-source.outputs.pin }}-${{ steps.agent-source.outputs.tools }}-${{ hashFiles('apps/app/agent/policy.json', 'apps/app/scripts/android.ts', '.github/actions/setup/action.yml', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig*.json') }}
+          key: android-agent-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.agent-source.outputs.pin }}-${{ steps.agent-source.outputs.tools }}-${{ hashFiles('apps/app/agent/**', 'apps/app/src/actionVocabulary.ts', 'apps/app/src/reply.schema.ts', 'apps/app/scripts/android.ts', '.github/actions/setup/action.yml', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig*.json') }}
       - run: pnpm --filter @repo/app android --abi ${{ matrix.abi }}
         env:
           GRADLE_OPTS: -Dorg.gradle.caching=true
           GRACE_ENCLAVE_ORIGIN: ${{ vars.GRACE_ENCLAVE_ORIGIN || 'https://enclave.invalid' }}
+          GRACE_MICROSOFT_CLIENT_ID: ${{ vars.GRACE_MICROSOFT_CLIENT_ID }}
+      - name: Check affected local website practice on an isolated Android device
+        if: github.event_name == 'pull_request' && matrix.abi == 'x86_64'
+        timeout-minutes: 45
+        env:
+          GRADLE_OPTS: -Dorg.gradle.caching=true
+          TURBO_TOKEN: ""
+          TURBO_CACHE: local:rw
+        run: |
+          if ! git diff --quiet HEAD^1 HEAD -- .github/workflows/android.yml .github/scripts/website-twins.sh \
+            apps/app/scripts/android.ts apps/app/scripts/website-twins.ts apps/app/test/website-twins.test.ts \
+            apps/app/android/AndroidManifest.xml apps/app/android/launcher/AndroidManifest.xml \
+            apps/app/android/res/xml/network_security.xml apps/app/android/java/technology/graceful/grace/MainActivity.java \
+            apps/app/src/Browser.tsx apps/app/capacitor.config.ts apps/app/src/nativePage.vibe apps/app/src/webPage.vibe apps/app/src/origin.ts; then
+            bash .github/scripts/website-twins.sh
+          fi
       - name: Stage Cuttlefish launcher with the pinned Chromium APK
         if: matrix.abi == 'x86_64'
         run: |

@@ -7,6 +7,7 @@ import { observationMatches } from "../gen/app__browser.ts";
 import { initial as initialMailbox } from "../gen/app__email.ts";
 import { openEmailLink } from "../gen/app__handoffs.ts";
 import { Machine as Notices } from "../gen/app__notices.effect.vibe";
+import { Machine as Setup } from "../gen/app__setup.effect.vibe";
 import { Machine as WebsiteRequests } from "../gen/app__websiteRequests.effect.vibe";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
@@ -19,6 +20,7 @@ import { builtInCalendar, seededCareBoundary, setTabletOnline } from "./careFixt
 import { fakeEnclave } from "./fakeEnclave.ts";
 import { androidPagePluginAtItsBoundary } from "./journey.tsx";
 import { actOnScreen, mount } from "./screen.tsx";
+import { signedOutTablet } from "./tabletAccount.ts";
 import "../src/main.css";
 
 actOnScreen();
@@ -33,7 +35,7 @@ async function openOnlineInternet() {
 }
 
 // spec/app/shell.md, "Story: Know why a Home card is empty"; spec/app/shell.md, "Story: Keep the tablet to Grace"; spec/app/request.md, "Story: Only her own words ask Grace to act"
-it("Empty Home cards explain why, Rail stays clean, and offline Ask Grace opens AskPopover without sending a request", async () => {
+it("Empty Home cards explain why, Rail stays clean, and offline Ask Grace opens Grace's quiet chat without sending a request", async () => {
   Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
   onTestFinished(() => { Reflect.deleteProperty(navigator, "onLine"); });
   const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, care: { videoCallingEnabled: true } }));
@@ -47,7 +49,7 @@ it("Empty Home cards explain why, Rail stays clean, and offline Ask Grace opens 
   await expect.element(page.getByRole("button", { name: "Calendar Nothing planned" })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Email No email added yet" })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Video calling Last updated a few minutes ago" })).toBeVisible();
-  await expect.element(page.getByRole("status").getByText("Not connected to the internet")).toBeVisible();
+  await expect.element(page.getByRole("status").getByText("No internet right now"), { timeout: 5_000 }).toBeVisible();
   await act(() => userEvent.click(page.getByRole("status").getByRole("button", { name: "Close", exact: true })));
 
   await act(() => userEvent.click(page.getByRole("button", { name: "More apps", exact: true })));
@@ -64,8 +66,10 @@ it("Empty Home cards explain why, Rail stays clean, and offline Ask Grace opens 
 
   const rail = page.getByRole("navigation", { name: "Rail" });
   await act(() => userEvent.click(rail.getByRole("button", { name: /Ask Grace/i })));
-  await expect.element(page.getByText("Grace needs the internet")).toBeVisible();
-  expect(page.getByRole("region", { name: "Grace", exact: true }).query()).toBeNull();
+  const grace = page.getByRole("region", { name: "Grace", exact: true });
+  await expect.element(grace).toBeVisible();
+  expect(page.getByText("Grace needs the internet").query()).toBeNull();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Grace", exact: true })));
 
   await act(() => {
     window.dispatchEvent(new Event("launcher-home"));
@@ -304,7 +308,7 @@ it("Email link handoff declines unreleased or stale links and opens a released l
   await expect.element(page.getByRole("textbox", { name: "Address" })).toHaveValue(handoffUrl);
 });
 
-// spec/app/workspace.md, "Story: Tap the website's button myself, and keep what may have happened"
+// spec/app/workspace.md, "Story: Tap the website's button myself, and keep what may have happened"; spec/concierge/billPayGuardrails.md, "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"
 it("Website commitment review points after confirm and keeps durable key", async () => {
   const pointed: string[] = [];
   const dispatched: string[] = [];
@@ -347,9 +351,10 @@ it("Website commitment review points after confirm and keeps durable key", async
     },
   });
 
-  const runtime = ManagedRuntime.make(application(surface.plugin, undefined, { native: true }));
+  const runtime = ManagedRuntime.make(application(surface.plugin, undefined, { native: true, account: signedOutTablet }));
   await mount(runtime);
   await setTabletOnline(runtime, true);
+  await expect.poll(async () => (await runtime.runPromise(Effect.flatMap(Effect.service(Setup), (setup) => setup.get()))).graceAccount.tag).toBe("GraceDeviceSignedOut");
   const readWs = () => runtime.runPromise(Effect.flatMap(Workspaces, (ws) => ws.get()));
 
   await act(() => userEvent.click(page.getByRole("button", { name: /^Internet\b/ })));

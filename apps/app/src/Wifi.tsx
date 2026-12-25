@@ -164,10 +164,7 @@ function PrivateEntry({ n, person, join, onAskGrace }: { n: NetworkJoin; person:
   const [password, setPassword] = useState("");
   return (
     <>
-      <WifiJoinForm
-        data-story='spec/app/network.md, "Story: Join the network I choose"'
-        data-quint="join"
-        network={ssidOf(n)} password={password} showPassword={n.privateVisible}
+      <WifiJoinForm data-story='spec/app/network.md, "Story: Join the network I choose"' data-quint="join" network={ssidOf(n)} password={password} showPassword={n.privateVisible}
         onPasswordChange={(typed) => {
           setPassword(typed);
           if ((typed !== "") !== n.entryReady) person({ type: "reportEntry", version: n.version, ready: typed !== "" });
@@ -207,10 +204,7 @@ export function WifiNetworks({ runtime, online, onSignIn, noInternet, onGetHelp,
     const shown = connected.id === undefined ? undefined : offersById.get(connected.id);
     return (
       <SettingsApp {...frame} pageTitle={connected.name} backLabel="Wi-Fi" onBack={() => person({ type: "closeDetail" })}>
-        <WifiNetworkPage
-          data-story='spec/app/network.md, "Story: Join the network I choose"'
-          data-quint="forget"
-          name={connected.name} signal={connected.signal} locked={shown?.network.authentication === "SharedPassword"} forgetAsked={n.forgetAsked}
+        <WifiNetworkPage data-story='spec/app/network.md, "Story: Join the network I choose"' data-quint="forget" name={connected.name} signal={connected.signal} locked={shown?.network.authentication === "SharedPassword"} forgetAsked={n.forgetAsked}
           onAskForget={() => person({ type: "askForget" })} onKeep={() => person({ type: "keepNetwork" })}
           onForget={() => { if (can({ type: "forget" }, "Person")) run(page.forget()); }} />
       </SettingsApp>
@@ -253,17 +247,7 @@ export function WifiNetworks({ runtime, online, onSignIn, noInternet, onGetHelp,
           if (offer && can({ type: "choose", network: offer.network }, "Person")) attempt(page.choose(offer));
         }}
         noneLabel={reasons[n.discovery.tag]}
-        action={action !== "NoAction" && (
-          <Button
-            variant="prominent"
-            size="pill"
-            data-story='spec/app/network.md, "Story: See why no networks are listed"'
-            data-quint="listAction"
-            onClick={act}
-          >
-            {actionLabels[action]}
-          </Button>
-        )} />
+        action={action !== "NoAction" && <Button variant="prominent" size="pill" data-story='spec/app/network.md, "Story: See why no networks are listed"' data-quint="listAction" onClick={act}>{actionLabels[action]}</Button>} />
     </SettingsApp>
   );
 }

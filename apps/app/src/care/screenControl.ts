@@ -135,6 +135,11 @@ const focusableSelector = "a[href], button:not([disabled]), input:not([disabled]
 const rank: Readonly<Record<ScreenTarget, number>> = { PlainTarget: 0, TabletOnlyControl: 1, SecretField: 2, StopPillZone: 3 };
 
 /** @throws {never} */
+export function strictestTarget(a: ScreenTarget, b: ScreenTarget): ScreenTarget {
+  return rank[a] >= rank[b] ? a : b;
+}
+
+/** @throws {never} */
 export function parseKillSwitchMessage(payload: Uint8Array, from: string | undefined): KillSwitchPacket | undefined {
   const decoded = decodeKillSwitch(new TextDecoder().decode(payload));
   if (Option.isNone(decoded)) return undefined;
@@ -251,27 +256,60 @@ function insideSafeZone(doc: Document, x: number, y: number): boolean {
 }
 
 /** @throws {never} */
-export function classifyScreenTarget(doc: Document, control: Pick<ScreenControl, "x" | "y" | "msg">): ScreenTarget {
-  if (control.msg.kind === "Navigate" || control.msg.kind === "PressKey") {
-    const active = doc.activeElement;
-    const local: ScreenTarget = active !== null && active.closest(secretSelector) !== null
-      ? "SecretField"
-      : active !== null && active.closest(tabletOnlySelector) !== null
-        ? "TabletOnlyControl"
-        : "PlainTarget";
-    return rank[local] >= rank[control.msg.target] ? local : control.msg.target;
+export function movesAway(control: Pick<ScreenControl, "msg" | "key">): boolean {
+  return control.msg.kind === "Navigate" || (control.msg.kind === "PressKey" && (control.key === "Back" || control.key === "Home"));
+}
+
+/** @throws {never} */
+export function typesIntoLauncher(doc: Document): boolean {
+  return doc.hasFocus() && doc.activeElement !== null && doc.activeElement !== doc.body;
+}
+
+function dragEnd(doc: Document, control: ScreenControl): { readonly x: number; readonly y: number } {
+  const start = pointOf(doc, control);
+  return control.toX !== undefined && control.toY !== undefined
+    ? pointOf(doc, { x: control.toX, y: control.toY })
+    : { x: start.x + control.dx, y: start.y + control.dy };
+}
+
+/** @throws {never} */
+export function touchPoints(doc: Document, control: ScreenControl): readonly { readonly x: number; readonly y: number }[] {
+  const start = pointOf(doc, control);
+  return control.msg.kind === "Drag" ? [start, dragEnd(doc, control)] : [start];
+}
+
+function targetOfElement(element: Element | null): ScreenTarget {
+  if (element === null) return "PlainTarget";
+  if (element.closest(secretSelector) !== null) return "SecretField";
+  return element.closest(tabletOnlySelector) !== null ? "TabletOnlyControl" : "PlainTarget";
+}
+
+function targetOfTyping(element: Element | null, enters: boolean): ScreenTarget {
+  const form = enters && (element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLButtonElement) ? element.form : null;
+  return Array.from(form?.elements ?? [])
+    .filter((sent) => (sent instanceof HTMLButtonElement || sent instanceof HTMLInputElement) && sent.type === "submit")
+    .map(targetOfElement)
+    .reduce(strictestTarget, targetOfElement(element));
+}
+
+/** @throws {never} */
+export function typesKeysOfTheirOwn(text: string): boolean {
+  return /\p{Cc}/u.test(text.replace(/\n$/u, ""));
+}
+
+/** @throws {never} */
+export function classifyScreenTarget(doc: Document, control: ScreenControl): ScreenTarget {
+  const kind = control.msg.kind;
+  if (kind === "Navigate" || kind === "PressKey") {
+    return strictestTarget(targetOfTyping(doc.activeElement, control.key === "Enter"), control.msg.target);
   }
+  const under = touchPoints(doc, control).map(({ x, y }): ScreenTarget =>
+    insideSafeZone(doc, x, y) ? "StopPillZone" : targetOfElement(doc.elementFromPoint(x, y)));
   const { x, y } = pointOf(doc, control);
-  const local: ScreenTarget = insideSafeZone(doc, x, y)
-    ? "StopPillZone"
-    : (() => {
-        const element = doc.elementFromPoint(x, y);
-        if (element === null) return "PlainTarget";
-        if (element.closest(secretSelector) !== null) return "SecretField";
-        if (element.closest(tabletOnlySelector) !== null) return "TabletOnlyControl";
-        return "PlainTarget";
-      })();
-  return rank[local] >= rank[control.msg.target] ? local : control.msg.target;
+  const typed = kind !== "TypeText" ? "PlainTarget"
+    : typesKeysOfTheirOwn(control.text) ? "TabletOnlyControl"
+    : targetOfTyping(resolveEditableTarget(doc, doc.elementFromPoint(x, y)) ?? doc.activeElement, control.text.endsWith("\n"));
+  return [...under, typed].reduce(strictestTarget, control.msg.target);
 }
 
 function scrollableFrom(element: Element | null): Element | null {
@@ -523,6 +561,13 @@ function dispatchNavigate(doc: Document, nav: ScreenControlNav, handlers?: Scree
 }
 
 /** @throws {never} */
+export function focusForNativeText(doc: Document, control: ScreenControl): boolean {
+  const { x, y } = pointOf(doc, control);
+  resolveEditableTarget(doc, doc.elementFromPoint(x, y))?.focus();
+  return doc.activeElement === null || doc.activeElement.closest(secretSelector) === null;
+}
+
+/** @throws {never} */
 export function dispatchScreenControl(doc: Document, control: ScreenControl, handlers?: ScreenControlHandlers): boolean {
   const start = pointOf(doc, control);
   const element = doc.elementFromPoint(start.x, start.y);
@@ -535,10 +580,7 @@ export function dispatchScreenControl(doc: Document, control: ScreenControl, han
       return element !== null && dispatchLongPress(element, start.x, start.y);
     case "Drag": {
       if (element === null) return false;
-      const end = control.toX !== undefined && control.toY !== undefined
-        ? pointOf(doc, { x: control.toX, y: control.toY })
-        : { x: start.x + control.dx, y: start.y + control.dy };
-      return dispatchDrag(doc, element, start, end);
+      return dispatchDrag(doc, element, start, dragEnd(doc, control));
     }
     case "Scroll": {
       const scroller = scrollableFrom(element) ?? doc.scrollingElement;
