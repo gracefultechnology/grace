@@ -470,7 +470,7 @@ effect function listenForPageSignals(workspace: Workspaces.Shape, native: Native
   try fork.scoped Stream.runForEach(native.events, (event) => Queue.offer(routes, Signal.Heard({ event })))
   try fork.scoped Stream.runForEach(visibility, (signal) => Queue.offer(signals, signal))
   const viewport = webView.window.visualViewport
-  if (viewport !== null) {
+  if (viewport !== null && !native.opensWebsites) {
     const keyboard = Stream.map(Stream.fromEventListener(viewport, "resize"), () =>
       Signal.Keyboard({ height: Math.max(0, Math.round(webView.window.innerHeight - viewport.height)) }))
     try fork.scoped Stream.runForEach(keyboard, (signal) => Queue.offer(signals, signal))

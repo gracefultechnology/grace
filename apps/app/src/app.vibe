@@ -23,7 +23,7 @@ import { graceTurns } from "./graceTurns.vibe"
 import { graceSpeech } from "./graceSpeech.vibe"
 import { wakePlugin, type WakePort } from "./graceSpeechPlatform.ts"
 import type { EmbeddedAgent } from "./agentPlugin.ts"
-import { machine as pageLayers } from "../gen/app__surface.effect.vibe"
+import { canReportKeyboard, Machine as PageLayers, machine as pageLayers } from "../gen/app__surface.effect.vibe"
 import { machine as mailChoices } from "../gen/app__mailboxes.effect.vibe"
 import { machine as websiteRequests } from "../gen/app__websiteRequests.effect.vibe"
 import { Machine as Workspaces, needsAgent } from "../gen/app__workspace.effect.vibe"
@@ -131,15 +131,20 @@ const connectivity = (wifi: WiFiPlugin | undefined) => Layer.effectDiscard(effec
   })
 })
 
+// spec/app/surface.md, "The keyboard's height is the host's report, held by the layer"
 /** The keyboard as the native page plugin reports it; where there is none the browser resizes the interface itself. */
 const keyboard = (plugin: SurfacePlugin | undefined) => Layer.effect(Keyboard, effect {
+  const layer = try PageLayers
   const height = try SubscriptionRef.make(0)
   if (plugin !== undefined) try fork.scoped Stream.runForEach(
     Stream.callback<number>((queue) => acquireRelease(
-      Effect.orDie(tryPromise(() => plugin.addListener("keyboardChanged", (e) => { Queue.offerUnsafe(queue, e.visible ? e.height : 0) }))),
+      Effect.orDie(tryPromise(() => plugin.addListener("keyboardChanged", (e) => { Queue.offerUnsafe(queue, e.visible ? Math.ceil(e.height) : 0) }))),
       (handle) => promise(() => handle.remove())
     )),
-    (h) => SubscriptionRef.set(height, h)
+    effect (h) => {
+      if (canReportKeyboard(try layer.get(), h)) try Effect.orDie(layer.send({ type: "reportKeyboard", height: h }))
+      try SubscriptionRef.set(height, h)
+    }
   )
   return { height: SubscriptionRef.changes(height) }
 })
