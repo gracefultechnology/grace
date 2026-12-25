@@ -1,7 +1,11 @@
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"
+import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { describe, expect, it, vi } from "vitest"
 import {
+  DEFAULT_REMOTE_CONTROL_ENABLED,
   DEFAULT_VIDEO_CALLING_ENABLED,
+  isRemoteControlEnabled,
   isVideoCallingEnabled,
 } from "../src/featureFlags.ts"
 import {
@@ -241,8 +245,9 @@ describe("LiveKit WebRTC signaling client", () => {
     expect(session.state()).toBe("disconnected")
   })
 
-  it("supports DataChannel publish & receive on grace.screen.control in fixture mode and exports default-OFF videoCalling flag helpers", async () => {
+  it("supports DataChannel publish & receive on grace.screen.control in fixture mode and exports default-OFF videoCalling and remoteControl flag helpers", async () => {
     expect(DEFAULT_VIDEO_CALLING_ENABLED).toBe(false)
+    expect(DEFAULT_REMOTE_CONTROL_ENABLED).toBe(false)
     expect(isVideoCallingEnabled(undefined)).toBe(false)
     expect(isVideoCallingEnabled("")).toBe(false)
     expect(isVideoCallingEnabled("false")).toBe(false)
@@ -250,6 +255,15 @@ describe("LiveKit WebRTC signaling client", () => {
     expect(isVideoCallingEnabled("true")).toBe(true)
     expect(isVideoCallingEnabled("1")).toBe(true)
     expect(isVideoCallingEnabled(" TRUE ")).toBe(true)
+    expect(isRemoteControlEnabled(undefined, true)).toBe(false)
+    expect(isRemoteControlEnabled("", true)).toBe(false)
+    expect(isRemoteControlEnabled("false", true)).toBe(false)
+    expect(isRemoteControlEnabled("0", true)).toBe(false)
+    expect(isRemoteControlEnabled("true", false)).toBe(false)
+    expect(isRemoteControlEnabled("1", false)).toBe(false)
+    expect(isRemoteControlEnabled("true", true)).toBe(true)
+    expect(isRemoteControlEnabled("1", true)).toBe(true)
+    expect(isRemoteControlEnabled(" TRUE ", true)).toBe(true)
     expect(LIVEKIT_SCREEN_CONTROL_TOPIC).toBe("grace.screen.control")
     expect(MAX_LIVEKIT_PARTICIPANTS).toBe(4)
 
@@ -526,6 +540,121 @@ describe("LiveKit WebRTC signaling client", () => {
     } finally {
       vi.doUnmock("livekit-client")
       vi.unstubAllGlobals()
+    }
+  })
+
+  it("connects two peers through the real LiveKit SFU emulator over WebSocket, relays grace.screen.control DataChannel packets with JWT-stamped identities, and blocks DataChannel when canPublishData is false", async () => {
+    const repoRoot = path.resolve(import.meta.dirname, "../../..")
+    const livekitMod = (await import(pathToFileURL(path.join(repoRoot, "emulators/livekit.ts")).href)) as {
+      readonly createLiveKitEmulator: (opts?: Record<string, unknown>) => Promise<{
+        readonly origin: string
+        readonly stop: () => Promise<void>
+      }>
+    }
+    const sfu = await livekitMod.createLiveKitEmulator({ requireAuth: false })
+    try {
+      const roomName = "grace-sfu-shared-test"
+      const mintToken = async (identity: string, canPublishData: boolean): Promise<string> => {
+        const res = await fetch(`${sfu.origin}/v1/tokens`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ room: roomName, identity, canPublishData }),
+        })
+        expect(res.status).toBe(200)
+        const json = (await res.json()) as { readonly token: string }
+        return json.token
+      }
+
+      const seniorToken = await mintToken("senior", true)
+      const susanToken = await mintToken("susan", true)
+      const seniorReceived: { readonly text: string; readonly sender: string | undefined }[] = []
+      const susanReceived: { readonly text: string; readonly sender: string | undefined }[] = []
+
+      const NativeWs = globalThis.WebSocket as unknown as new (url: string) => LiveKitWebSocketLike
+      const seniorSession = connectLiveKitRoom({
+        connection: { url: sfu.origin, roomName, token: seniorToken },
+        attachLocalMedia: false,
+        onControlData: (bytes, sender) => {
+          seniorReceived.push({ text: new TextDecoder().decode(bytes), sender })
+        },
+        WebSocketImpl: NativeWs,
+        RTCPeerConnectionImpl: FakePeerConnection,
+      })
+      const susanSession = connectLiveKitRoom({
+        connection: { url: sfu.origin, roomName, token: susanToken },
+        attachLocalMedia: false,
+        onControlData: (bytes, sender) => {
+          susanReceived.push({ text: new TextDecoder().decode(bytes), sender })
+        },
+        WebSocketImpl: NativeWs,
+        RTCPeerConnectionImpl: FakePeerConnection,
+      })
+
+      try {
+        await vi.waitFor(() => {
+          expect(seniorSession.state()).toBe("connected")
+          expect(susanSession.state()).toBe("connected")
+        })
+
+        const tapCommand = JSON.stringify({
+          type: "screenMsg",
+          who: "susan",
+          msg: { kind: "Tap", targetViewportEpoch: 1, target: "PlainTarget" },
+          x: 50,
+          y: 50,
+        })
+        expect(await susanSession.publishControlData(tapCommand)).toBe(true)
+        await vi.waitFor(() => {
+          expect(seniorReceived).toEqual([{ text: tapCommand, sender: "susan" }])
+        })
+
+        const ackPacket = JSON.stringify({
+          type: "screenAck",
+          who: "susan",
+          kind: "Tap",
+          status: "Applied",
+          viewportEpoch: 1,
+        })
+        expect(await seniorSession.publishControlData(ackPacket)).toBe(true)
+        await vi.waitFor(() => {
+          expect(susanReceived).toEqual([{ text: ackPacket, sender: "senior" }])
+        })
+
+        await seniorSession.setScreenShareEnabled(true)
+        const restrictedToken = await mintToken("viewer-no-control", false)
+        const restrictedSession = connectLiveKitRoom({
+          connection: { url: sfu.origin, roomName, token: restrictedToken },
+          attachLocalMedia: false,
+          WebSocketImpl: NativeWs,
+          RTCPeerConnectionImpl: FakePeerConnection,
+        })
+        try {
+          await vi.waitFor(() => {
+            expect(restrictedSession.state()).toBe("connected")
+          })
+          const countBefore = seniorReceived.length
+          await restrictedSession.publishControlData(tapCommand)
+          const sentinelCommand = JSON.stringify({
+            type: "screenMsg",
+            who: "susan",
+            msg: { kind: "Point", targetViewportEpoch: 1, target: "PlainTarget" },
+            x: 20,
+            y: 20,
+          })
+          expect(await susanSession.publishControlData(sentinelCommand)).toBe(true)
+          await vi.waitFor(() => {
+            expect(seniorReceived.length).toBe(countBefore + 1)
+          })
+          expect(seniorReceived.at(-1)).toEqual({ text: sentinelCommand, sender: "susan" })
+        } finally {
+          restrictedSession.disconnect()
+        }
+      } finally {
+        seniorSession.disconnect()
+        susanSession.disconnect()
+      }
+    } finally {
+      await sfu.stop()
     }
   })
 })

@@ -1,4 +1,4 @@
-// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/emailItem.md, "Story: Find and open the email I intend"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"; spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendar.md, "Story: Add and correct an appointment or bill reminder"; spec/app/email.md, "A scam warning needs current evidence and holds that message's links"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"; spec/kinds/nativeBridge.md, "Every native call targets one of Grace's 17 registered Capacitor plugins"
+// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/emailItem.md, "Story: Find and open the email I intend"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"; spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendar.md, "Story: Add and correct an appointment or bill reminder"; spec/app/email.md, "A scam warning needs current evidence and holds that message's links"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"; spec/kinds/nativeBridge.md, "Every native call targets one of Grace's 21 registered Capacitor plugins"
 import { homeServicesInitial, ridePlanningInitial, type Ride, type Services } from "@repo/concierge"
 import { alertLine, alertOf, initialCareCircle, managedCountdownSec, personOf, type AlertConcern, type AlertLine, type Call, type CareCircle, type Delivery, type LiveKitSessionState } from "@repo/shared"
 import { sentBy } from "../src/actors.auth.vibe"
@@ -917,8 +917,8 @@ it.live('Tablet stops sharing while another request is still waiting, ends a ses
   const slowPrivacy: PrivateViewPlugin = {
     protect: () => Promise.resolve(),
     terminateRemoteSession: () => Promise.resolve({ teardownMs: 280 }),
-    addListener: (_event, listener) => {
-      Deferred.doneUnsafe(listenerReady, Effect.succeed(listener))
+    addListener: (event, listener) => {
+      if (event === "remoteKillSwitch") Deferred.doneUnsafe(listenerReady, Effect.succeed(listener as (event: RemoteKillSwitchEvent) => void))
       return Promise.resolve({ remove: () => Promise.resolve() })
     },
   }
@@ -943,7 +943,7 @@ it.live('Tablet stops sharing while another request is still waiting, ends a ses
   const enclave = createEnclaveClient(server.origin, "test-enclave-token")
   const requests = try Queue.unbounded<RemoteHelpRequest>()
   try Effect.ensuring(effect {
-    provide Layer.provide(Layer.provideMerge(carePlatform(slowPrivacy, { videoCallingEnabled: true, enclave, call: liveCallWithAnna, remoteRequests: Stream.fromQueue(requests) }), workspacesMachine()), Logger.layer([captureLogger])) {
+    provide Layer.provide(Layer.provideMerge(carePlatform(slowPrivacy, { videoCallingEnabled: true, remoteControlEnabled: true, enclave, call: liveCallWithAnna, remoteRequests: Stream.fromQueue(requests) }), workspacesMachine()), Logger.layer([captureLogger])) {
       const care = try CarePlatform
       const emitKill = try Deferred.await(listenerReady)
       try requestAndAwait(care, requests)
@@ -1146,7 +1146,7 @@ it.live('LiveKit calling uses single capture, setMediaEnabled without reconnect,
 
   const liveWithGrant = { ...liveCallWithAnna, phase: "Ringing" as const, caller: "anna", withWhom: "anna", people: ["senior", "anna"], joined: ["anna"], seniorAnswered: false }
   try Effect.ensuring(effect {
-    provide Layer.provide(carePlatform(undefined, { videoCallingEnabled: true, liveCall, enclave, call: liveWithGrant, pollIntervalMs: 0 }), workspacesMachine()) {
+    provide Layer.provide(carePlatform(undefined, { videoCallingEnabled: true, remoteControlEnabled: true, liveCall, enclave, call: liveWithGrant, pollIntervalMs: 0 }), workspacesMachine()) {
       const care = try CarePlatform
       const answered = try care.answerCall("help")
       try care.setCallMic(false)
@@ -1506,7 +1506,7 @@ it.live('Someone removed, or no longer allowed to see the screen, loses it for t
   const enclave = createEnclaveClient(server.origin, "test-enclave-token")
   const circle = try Effect.try(() => testCircleFixture())
   try Effect.ensuring(effect {
-    provide Layer.provide(carePlatform(undefined, { videoCallingEnabled: true, enclave, circle, pollIntervalMs: 0 }), workspacesMachine()) {
+    provide Layer.provide(carePlatform(undefined, { videoCallingEnabled: true, remoteControlEnabled: true, enclave, circle, pollIntervalMs: 0 }), workspacesMachine()) {
       const care = try CarePlatform
       const seen = ({ circle, remote, lastNotice }: CarePlatformSnapshot) => ({
         status: circle.statuses.david, sees: circle.people.david?.canViewScreen, callable: remote.callable.includes("david"), notice: lastNotice,
@@ -1686,7 +1686,7 @@ it.live('A family member who joins, changes what they may see, or is removed els
   const enclave = createEnclaveClient(server.origin, "test-enclave-token")
   const looks = () => server.requests.filter((r) => r.method === "GET" && r.url === "/api/product/enclave/circle").length
   try Effect.ensuring(effect {
-    provide Layer.provide(carePlatform(undefined, { videoCallingEnabled: true, enclave, pollIntervalMs: 50 }), workspacesMachine()) {
+    provide Layer.provide(carePlatform(undefined, { videoCallingEnabled: true, remoteControlEnabled: true, enclave, pollIntervalMs: 50 }), workspacesMachine()) {
       const care = try CarePlatform
       const seen = ({ circle, remote }: CarePlatformSnapshot) => ({ status: circle.statuses.david, sees: circle.people.david?.canViewScreen, callable: remote.callable.includes("david"), maySee: remote.seeScreen.includes("david") })
       const until = effect (reached: (s: CarePlatformSnapshot) => boolean) => {
@@ -1832,6 +1832,58 @@ it.live('A show Susan sends reaches Videos with its link while the tablet is on,
         [first.videos.configured, first.videos.shows[0]?.title, second.videos.shows.map((show) => [show.title, show.addedBy, second.showLinks[show.id]]), onTablet],
         [true, "Gardening Hour", [["Gardening Hour", "Susan", "https://youtu.be/garden1"], ["Lawrence Welk", "Susan", "https://youtu.be/welk22"]], ["show-garden", "show-welk"]],
       ))
+    }
+  }, Effect.promise(() => server.close()))
+})
+
+schema SharedPaper { ciphertextHex: string }
+
+it.live('A paper I share stays readable after a restart, and is not sent when its household or key is missing (spec/app/files.md, "Story: Save, share and remove the chosen file")', () => effect {
+  const sealed: string[] = []
+  const server = try tryPromise(() => startLoopbackEnclave((entry) => {
+    if (entry.method !== "POST" || entry.url !== "/api/product/enclave/documents") return
+    sealed.push(entry.body)
+  }))
+  const content = new TextEncoder().encode("Blood pressure 120 over 80")
+  const stack = (storage: KeyValueStore.KeyValueStore, householdId: string) => Layer.provide(
+    carePlatform(undefined, { enclave: createEnclaveClient(server.origin, "test-enclave-token"), householdId, pollIntervalMs: 0 }),
+    Layer.merge(workspacesMachine(), Layer.succeed(KeyValueStore.KeyValueStore, storage)),
+  )
+  const share = (storage: KeyValueStore.KeyValueStore, householdId: string) => effect {
+    provide stack(storage, householdId) {
+      const shared = try (try CarePlatform).shareMediaWithFamily({ kind: "document", id: "paper-1", name: "Clinic Summary.pdf", recipientId: "susan", content })
+      return shared.lastNotice
+    }
+  }
+  try Effect.ensuring(effect {
+    provide Layer.fresh(KeyValueStore.layerMemory) {
+      const storage = try KeyValueStore.KeyValueStore
+      const full: KeyValueStore.KeyValueStore = {
+        ...storage,
+        set: (key: string) => Effect.fail(new KeyValueStore.KeyValueStoreError({ message: "No space left", method: "set", key, cause: new Error("QuotaExceededError") })),
+      }
+      const unknownHousehold = try share(storage, "")
+      const unsavedKey = try share(full, "hh-paper")
+      const sentBeforeKept = sealed.length
+      const kept = try share(storage, "hh-paper")
+      const paper = try Schema.decodeUnknownEffect(Schema.fromJsonString(SharedPaper))(sealed[0])
+      const reopened = effect {
+        provide stack(storage, "hh-paper") {
+          return try (try CarePlatform).decryptSharedDocument(paper.ciphertextHex)
+        }
+      }
+      const opened = try reopened
+      try Effect.try(() => assert.deepStrictEqual({
+        unknownHousehold, unsavedKey, sentBeforeKept, kept, sent: sealed.length, name: opened.name, text: new TextDecoder().decode(opened.content),
+      }, {
+        unknownHousehold: "Couldn’t share with family right now",
+        unsavedKey: "Couldn’t share with family right now",
+        sentBeforeKept: 0,
+        kept: null,
+        sent: 1,
+        name: "Clinic Summary.pdf",
+        text: "Blood pressure 120 over 80",
+      }))
     }
   }, Effect.promise(() => server.close()))
 })

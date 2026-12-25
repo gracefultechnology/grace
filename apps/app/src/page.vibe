@@ -17,6 +17,7 @@ import { sendsEmail, startEmailTo } from "./mail.vibe"
 import { type Corners, NativePage, type PageEvent } from "./nativePage.vibe"
 import { PageId, type RequestKey } from "./nativePage.schema.ts"
 import { isSecureOrLoopbackUrl, sameSiteOrigin } from "./origin.ts"
+import { rectOf, sameRect } from "./pageRect.ts"
 import { activePrivateView, type PrivateVerificationApp, webView } from "./surfacePlugin.ts"
 
 type Measured = { page: Rect; corners: Corners; controls: Rect[] }
@@ -43,15 +44,6 @@ export data Part {
 const TAB_WIDTH = 240
 const STRIP_SPARE = 140
 
-function rectOf(element: Element, outward: boolean): Rect {
-  const { left, top, right, bottom } = element.getBoundingClientRect()
-  const [start, end] = outward ? [Math.floor, Math.ceil] : [Math.ceil, Math.floor]
-  const x = start(left)
-  const y = start(top)
-  return { x, y, width: Math.max(0, end(right) - x), height: Math.max(0, end(bottom) - y) }
-}
-
-const sameRect = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
 const sameRects = (a: Rect[], b: Rect[]) => a.length === b.length && a.every((r, i) => sameRect(r, b[i]))
 
 const encloses = (outer: Rect, inner: Rect) =>
@@ -483,7 +475,7 @@ effect function listenForPageSignals(workspace: Workspaces.Shape, native: Native
   try fork.scoped Stream.runForEach(native.events, (event) => Queue.offer(routes, Signal.Heard({ event })))
   try fork.scoped Stream.runForEach(visibility, (signal) => Queue.offer(signals, signal))
   const viewport = webView.window.visualViewport
-  if (viewport !== null) {
+  if (viewport !== null && !native.opensWebsites) {
     const keyboard = Stream.map(Stream.fromEventListener(viewport, "resize"), () =>
       Signal.Keyboard({ height: Math.max(0, Math.round(webView.window.innerHeight - viewport.height)) }))
     try fork.scoped Stream.runForEach(keyboard, (signal) => Queue.offer(signals, signal))
@@ -823,7 +815,8 @@ effect function makePageHost() {
     let l = try layer.get()
     if (canPlace(l, measurer.measured.page)) {
       l = try Effect.orDie(layer.send({ type: "place", page: measurer.measured.page }))
-      for (const id of pages.keys()) try place(id)
+      const front = pageOf(w.browser.selected)
+      for (const id of [front, ...[...pages.keys()].filter((other) => other !== front)]) if (pages.has(id)) try place(id)
     }
     const visible = pageShows(w.device, w.assistant)
     if (l.fullscreen && graceAppears(previousAssistant, w.assistant)) {

@@ -35,6 +35,7 @@ export function Notice({ icon, tone = "plain", title, line, actions, onClose, cl
   return (
     <div
       role="status"
+      data-notice=""
       className={cn(
         "box-border flex min-h-[88px] w-max max-w-[min(1060px,calc(100vw-180px))] animate-rise items-center gap-4 rounded-card bg-card py-3.5 pr-4 pl-[18px] font-sans text-foreground shadow-menu motion-reduce:animate-none",
         !onClose && (actions ? "pr-[18px]" : "pr-7"),

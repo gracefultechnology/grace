@@ -19,7 +19,7 @@ import {
 } from "../src/companion.vibe";
 import { pollCallingWhileActive } from "../src/domains/calling.vibe";
 import { EnclaveClient, EnclaveRequestError, type EnclaveCallingActionPayload } from "../src/enclaveClient.vibe";
-import { replaceLiveKitConnector } from "../src/livekitMedia.ts";
+import type { LiveKitConnect } from "../src/livekitMedia.ts";
 import {
   makeCompanionTestEnclave,
   placeAndAnswerIncomingCall,
@@ -64,9 +64,9 @@ function shownPicture(video: HTMLVideoElement | null) {
   return { left: box.left + (box.width - width) / 2, top: box.top + (box.height - height) / 2, width, height };
 }
 
-function installFakeLiveKit(options: { readonly initialState?: LiveKitSessionState; readonly publishOk?: boolean } = {}) {
+function makeBoundaryLiveKit(options: { readonly initialState?: LiveKitSessionState; readonly publishOk?: boolean } = {}) {
   const controllers: FakeLiveKitController[] = [];
-  const restore = replaceLiveKitConnector((clientOptions) => {
+  const connect: LiveKitConnect = (clientOptions) => {
     let state: LiveKitSessionState = options.initialState ?? "connecting";
     const mediaCalls: Array<{ readonly microphone: boolean; readonly camera: boolean }> = [];
     const publishedData: string[] = [];
@@ -104,9 +104,8 @@ function installFakeLiveKit(options: { readonly initialState?: LiveKitSessionSta
       },
     };
     return session;
-  });
-  onTestFinished(restore);
-  return controllers;
+  };
+  return { controllers, connect };
 }
 
 function makeCallingEnclave(overrides: {
@@ -116,27 +115,34 @@ function makeCallingEnclave(overrides: {
   return makeCompanionTestEnclave({ seniorName: "Margaret", ...overrides });
 }
 
-async function enableVideoCallingForTest(runtime: CompanionRuntime) {
+async function enableCallingFlagsForTest(runtime: CompanionRuntime, remoteControlEnabled: boolean) {
   await runtime.runPromise(
     Effect.flatMap(CallingMachine, (m) =>
-      Effect.flatMap(m.get(), (state) =>
-        state.videoCallingEnabled
-          ? Effect.void
-          : m.send({ type: "syncVideoCallingEnabled", on: true }, testSender("CallServer")),
-      ),
+      Effect.gen(function* () {
+        const state = yield* m.get();
+        if (!state.videoCallingEnabled) {
+          yield* m.send({ type: "syncVideoCallingEnabled", on: true }, testSender("CallServer"));
+        }
+        const afterVideo = yield* m.get();
+        if (afterVideo.remoteControlEnabled !== remoteControlEnabled) {
+          yield* m.send({ type: "syncRemoteControlEnabled", on: remoteControlEnabled }, testSender("CallServer"));
+        }
+      }),
     ),
   );
 }
 
 async function mountCalling(options: CompanionOptions = {}) {
+  const effectiveRemote = options.remoteControlEnabled ?? true;
   const runtime = createCompanionRuntime({
     bridge: permissiveNativeBridge(),
     session: connectedAs("PrimaryCaregiver", "susan"),
     enclaveLayer: makeCallingEnclave(),
     videoCallingEnabled: true,
+    remoteControlEnabled: effectiveRemote,
     ...options,
   });
-  await enableVideoCallingForTest(runtime);
+  await enableCallingFlagsForTest(runtime, effectiveRemote);
   await runtime.runPromise(
     Effect.flatMap(TodayDigestMachine, (m) =>
       m.send({ type: "renameSeniorProfile", nextName: "Margaret" }, testSender("SeniorOwner")),
@@ -151,9 +157,10 @@ async function answerIncomingLiveCall(runtime: CompanionRuntime) {
 }
 
 async function setupScreenControlCall(fakeOpts: { readonly initialState?: LiveKitSessionState; readonly publishOk?: boolean }) {
-  const sessions = installFakeLiveKit(fakeOpts);
+  const { controllers: sessions, connect } = makeBoundaryLiveKit(fakeOpts);
   const enclaveScreenCmds: EnclaveCallingActionPayload[] = [];
   const runtime = await mountCalling({
+    livekitConnect: connect,
     enclaveLayer: makeCallingEnclave({
       onSyncCalling: (payload) => {
         if ("event" in payload && payload.event.type === "sendScreenMsg") {
@@ -168,8 +175,8 @@ async function setupScreenControlCall(fakeOpts: { readonly initialState?: LiveKi
 
 // spec/companion/index.md, "Story: Be in a call with Margaret from my phone"; spec/shared/calling.md, "Story: Answer a call"
 it("CallFacesStage renders up to 4 remote video tiles, self-view from onLocalVideoTrack, and forwards mute/camera toggles", async () => {
-  const sessions = installFakeLiveKit();
-  const runtime = await mountCalling();
+  const { controllers: sessions, connect } = makeBoundaryLiveKit();
+  const runtime = await mountCalling({ livekitConnect: connect });
   await answerIncomingLiveCall(runtime);
 
   expect(sessions).toHaveLength(1);
@@ -340,7 +347,118 @@ it("CallScreenMirrorStage renders remote screen-share video and publishes Point,
     text: "Hello",
   });
 
+  await page.getByRole("radio", { name: "Long press", exact: true }).click();
+  const beforeLongPress = session.publishedData.length;
+  await page.getByRole("button", { name: /Tap Margaret's screen/ }).click();
+  await expect.poll(() => session.publishedData.length).toBe(beforeLongPress + 1);
+  expect(JSON.parse(session.publishedData[beforeLongPress] ?? "{}")).toMatchObject({
+    type: "screenMsg",
+    who: "susan",
+    msg: { kind: "LongPress", target: "PlainTarget" },
+  });
+
+  await page.getByRole("radio", { name: "Drag", exact: true }).click();
+  const mirrorStage = document.querySelector<HTMLElement>("[data-mirror-state]");
+  expect(mirrorStage).not.toBeNull();
+  const stageRect = mirrorStage!.getBoundingClientRect();
+  const dragAcross = async () => {
+    const before = session.publishedData.length;
+    await act(() => {
+      for (const [type, across] of [["pointerdown", 0.2], ["pointerup", 0.75]] as const) {
+        mirrorStage!.dispatchEvent(new PointerEvent(type, {
+          bubbles: true,
+          button: 0,
+          clientX: stageRect.left + stageRect.width * across,
+          clientY: stageRect.top + stageRect.height * 0.4,
+        }));
+      }
+      return Promise.resolve();
+    });
+    await expect.poll(() => session.publishedData.length).toBe(before + 1);
+    const sent: unknown = JSON.parse(session.publishedData[before] ?? "{}");
+    expect(sent).toMatchObject({ type: "screenMsg", who: "susan", msg: { kind: "Drag", target: "PlainTarget" } });
+    return Schema.decodeUnknownSync(Schema.Struct({ x: Schema.Number, y: Schema.Number, toX: Schema.Number, toY: Schema.Number }))(sent);
+  };
+  expect(await dragAcross()).toEqual({ x: 20, y: 40, toX: 75, toY: 40 });
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  expect(await dragAcross()).toEqual({ x: 35, y: 45, toX: 62.5, toY: 45 });
+  await page.getByRole("button", { name: "Zoom out" }).click();
+  await page.getByRole("button", { name: "Zoom out" }).click();
+
+  const clickAndExpectScreenMsg = async (
+    button: ReturnType<typeof page.getByRole>,
+    expected: Record<string, unknown>,
+  ) => {
+    const before = session.publishedData.length;
+    await button.click();
+    await expect.poll(() => session.publishedData.length).toBe(before + 1);
+    expect(JSON.parse(session.publishedData[before] ?? "{}")).toMatchObject({
+      type: "screenMsg",
+      who: "susan",
+      ...expected,
+    });
+  };
+
+  for (const keyName of ["Backspace", "Enter", "Tab", "Escape"] as const) {
+    await clickAndExpectScreenMsg(page.getByRole("button", { name: keyName, exact: true }), {
+      msg: { kind: "PressKey", target: "PlainTarget" },
+      key: keyName,
+    });
+  }
+
+  const callRegion = page.getByRole("region", { name: "Video call with Margaret" });
+  for (const navTarget of ["Back", "Home"] as const) {
+    await clickAndExpectScreenMsg(callRegion.getByRole("button", { name: navTarget, exact: true }), {
+      msg: { kind: "Navigate", target: "PlainTarget" },
+      nav: navTarget,
+    });
+  }
+
+  const enc = new TextEncoder();
+  await act(() => {
+    session.options.onControlData?.(
+      enc.encode(JSON.stringify({ type: "screenAck", who: "susan", kind: "Tap", status: "Applied", viewportEpoch: 1, latencyMs: 6 })),
+      "senior",
+    );
+    session.options.onControlData?.(
+      enc.encode(JSON.stringify({ type: "viewportSync", viewportEpoch: 2, width: 1280, height: 800, protectedScreen: true, focusedInputMode: null })),
+      "senior",
+    );
+    return Promise.resolve();
+  });
+  await expect.element(page.getByText(/Tap applied/)).toBeVisible();
+  await expect.element(page.getByText(/private screen — remote control paused/i)).toBeVisible();
+
+  const beforeKill = session.publishedData.length;
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect.poll(() => session.publishedData.length).toBeGreaterThanOrEqual(beforeKill + 1);
+  expect(
+    session.publishedData.slice(beforeKill).some((raw) => {
+      const parsed = JSON.parse(raw) as { readonly type?: string };
+      return parsed.type === "killSwitch";
+    }),
+  ).toBe(true);
+
   expect(enclaveScreenCmds).toHaveLength(0);
+});
+
+// spec/companion/index.md, "Story: Be in a call with Margaret from my phone"; spec/shared/calling.md, "Story: Answer a call"
+it("Video calling ON with remoteControlEnabled OFF allows 2-party calls while hiding all screen-view and remote-control controls", async () => {
+  const { controllers: sessions, connect } = makeBoundaryLiveKit({ initialState: "connected" });
+  const runtime = await mountCalling({
+    livekitConnect: connect,
+    videoCallingEnabled: true,
+    remoteControlEnabled: false,
+  });
+  await answerIncomingLiveCall(runtime);
+
+  expect(sessions).toHaveLength(1);
+  await expect.element(page.getByRole("button", { name: "Mute" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Camera off" })).toBeVisible();
+  await expect.element(page.getByRole("radio", { name: "Screen" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: /See her screen|Ask to see/i })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: /Take control/i })).not.toBeInTheDocument();
 });
 
 // spec/shared/calling.md, "Story: Help on the screen during a call"
@@ -365,7 +483,7 @@ it("Screen control commands fall back to enclave syncCalling when LiveKit is not
 
 // spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"
 it("pollCallingWhileActive polls enclave.fetchCalling while Ringing/Live, mirrors tablet state, and stops when Ended", async () => {
-  const sessions = installFakeLiveKit({ initialState: "connected" });
+  const { controllers: sessions, connect } = makeBoundaryLiveKit({ initialState: "connected" });
   let fetchCount = 0;
   let remoteSnapshot: TestCallingSnapshot = { householdId: "household-1", state: { phase: "NoCall" } };
   const ringing = (withWhom: string): TestCallingSnapshot => ({
@@ -406,12 +524,14 @@ it("pollCallingWhileActive polls enclave.fetchCalling while Ringing/Live, mirror
   };
   const runtime = await mountCalling({
     bridge,
+    livekitConnect: connect,
     session: connectedAs("PrimaryCaregiver", "member-7"),
     enclaveLayer: makeCompanionTestEnclave({
       seniorName: "Margaret",
       circle: {
         ...circleInitial,
         videoCallingEnabled: true,
+        remoteControlEnabled: true,
         knownIds: ["senior", "member-7"],
         roles: { senior: "SeniorOwner", "member-7": "PrimaryCaregiver" },
         statuses: { senior: "ActiveMember", "member-7": "ActiveMember" },
@@ -447,9 +567,18 @@ it("pollCallingWhileActive polls enclave.fetchCalling while Ringing/Live, mirror
       const sessionSvc = yield* CompanionSession;
       const calling = yield* CallingMachine;
       const circle = yield* CareCircleMachine;
-      const callMediaStore = (yield* CallMediaStore).store;
+      const callMediaSvc = yield* CallMediaStore;
       const enclave = yield* EnclaveClient;
-      yield* pollCallingWhileActive(sessionSvc, bridge, calling, circle, callMediaStore, enclave, 40).pipe(
+      yield* pollCallingWhileActive(
+        sessionSvc,
+        bridge,
+        calling,
+        circle,
+        callMediaSvc.store,
+        callMediaSvc.controller,
+        enclave,
+        40,
+      ).pipe(
         Scope.provide(scope),
       );
     }),

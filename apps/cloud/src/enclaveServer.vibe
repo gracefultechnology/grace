@@ -1,4 +1,5 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"; spec/cloud/enclave.md, "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks"
+import { isVideoCallingEnabled } from "@repo/shared"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { RateLimiter } from "effect/persistence"
 import {
@@ -13,8 +14,9 @@ import {
   validRequestId,
   type SecretEnclaveSessionToken,
 } from "../gen/cloud__enclave.effect.vibe"
+import { verifyLiveKitWebhook } from "./enclave/livekit.egress.vibe"
 import { withEnclaveSessionBearer } from "./enclave/session.egress.vibe"
-import { attachResponseHeaders, emptyResponse, generateRequestId, jsonResponse, readBoundedJsonBody, sessionToken } from "./enclaveRequest.ts"
+import { attachResponseHeaders, emptyResponse, generateRequestId, jsonResponse, readBoundedBytes, readBoundedJsonBody, sessionToken } from "./enclaveRequest.ts"
 import {
   type EnclaveDependencies,
   type EnclaveSession,
@@ -225,6 +227,27 @@ effect function respond(request: Request, options: EnclaveFetchOptions, allowedO
   if (!url.pathname.startsWith(ENCLAVE_PATH)) return responseJson(404, { error: "not_found" }, requestId, cors)
 
   if (request.method === "POST" && url.pathname === LIVEKIT_WEBHOOK_PATH) {
+    if (!isVideoCallingEnabled(env.GRACE_ENABLE_VIDEO_CALLING)) {
+      return responseJson(403, { error: "feature_disabled", feature: "videoCalling" }, requestId, cors)
+    }
+    const authorization = request.headers.get("authorization")?.trim() ?? ""
+    if (authorization.length === 0) {
+      return responseJson(401, { error: "livekit_webhook_unauthorized" }, requestId, cors)
+    }
+    const rawBody = try promise(() => readBoundedBytes(request.clone(), MAX_ENCLAVE_BODY_BYTES))
+    if (rawBody.kind === "too_large") {
+      return responseJson(413, { error: "payload_too_large" }, requestId, cors)
+    }
+    if (rawBody.kind === "invalid") {
+      return responseJson(400, { error: "invalid_request_body" }, requestId, cors)
+    }
+    const verified = tryPromise({
+      try: () => verifyLiveKitWebhook({ env, authorization, body: rawBody.bytes }),
+      catch: () => "livekit_webhook_unverifiable",
+    }) catch () => undefined
+    if (verified === undefined) {
+      return responseJson(401, { error: "livekit_webhook_unauthorized" }, requestId, cors)
+    }
     const webhookResponse = try promise(() => handleLiveKitEnclaveWebhook(request, env, db))
     return attachHeaders(webhookResponse, requestId, cors)
   }

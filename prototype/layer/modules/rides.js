@@ -680,7 +680,10 @@ function reviewHtml() {
   const place = placeOf(draft);
   const asks = needsSusan(draft);
   const ready = !!draft.quote;
-  const button = `<button class="a-btn prom gx-rides-final" data-ax="gx-rides-book" data-t="rides-book" data-final${ready ? '' : ' aria-disabled="true"'}>${asks ? `${LAYER.avatar('Susan', 40)}Ask Susan to OK it` : `${axi('car', 24, 2.2)}Book ride`}</button>`;
+  const bookStoryAttr = asks
+    ? `data-story='spec/concierge/ridePlanning.md, "Story: Susan approves a ride"' data-quint="quoteRide"`
+    : `data-story='spec/concierge/ridePlanning.md, "Story: Book a ride"' data-quint="quoteRide"`;
+  const button = `<button class="a-btn prom gx-rides-final" data-ax="gx-rides-book" data-t="rides-book" ${bookStoryAttr} data-final${ready ? '' : ' aria-disabled="true"'}>${asks ? `${LAYER.avatar('Susan', 40)}Ask Susan to OK it` : `${axi('car', 24, 2.2)}Book ride`}</button>`;
   const notes = [
     draft.eventId && lateBy(draft) >= 0 ? getThereWords(draft) : '',
     draft.home === 'call' && ready ? 'The ride home is priced when you’re ready.' : '',
@@ -711,7 +714,7 @@ const cancelLabel = (ride) => (bothLegs(ride) ? 'Cancel both rides' : 'Cancel ri
 const pickupSaid = (ride) => (ride.now ? `now, ${tLab(ride.pickup)}` : `${sameD(ride.day, D0) ? 'today' : dayName(ride.day)} ${tLab(ride.pickup)}`);
 
 function cancelButton(ride) {
-  return `<button class="a-btn warn" data-ax="gx-rides-cancel:${ride.id}" data-t="rides-cancel">${axi('x', 22, 2.2)}${cancelLabel(ride)}</button>`;
+  return `<button class="a-btn warn" data-ax="gx-rides-cancel:${ride.id}" data-t="rides-cancel" data-story='spec/concierge/ridePlanning.md, "Story: Book a ride"' data-quint="hasRide">${axi('x', 22, 2.2)}${cancelLabel(ride)}</button>`;
 }
 
 const anotherFare = (ride) => placeOf(ride).high + 2;
@@ -723,11 +726,11 @@ const anotherLabel = (ride, words) => (anotherNeedsSusan(ride) ? 'Ask Susan to O
 const anotherIcon = (ride) => (anotherNeedsSusan(ride) ? LAYER.avatar('Susan', 40) : axi('car', 24, 2.2));
 
 function againButton(ride) {
-  return `<button class="a-btn prom gx-rides-final" data-ax="gx-rides-again:${ride.id}" data-t="rides-again" data-final>${anotherIcon(ride)}${anotherLabel(ride, `Book with ${otherVendor(ride)}`)}</button>`;
+  return `<button class="a-btn prom gx-rides-final" data-ax="gx-rides-again:${ride.id}" data-t="rides-again" data-story='spec/concierge/ridePlanning.md, "Story: No car came"' data-quint="prepareRide" data-final>${anotherIcon(ride)}${anotherLabel(ride, `Book with ${otherVendor(ride)}`)}</button>`;
 }
 
 function anotherButton(ride) {
-  return `<button class="a-btn prom" data-ax="gx-rides-another:${ride.id}" data-t="rides-another" data-final>${anotherIcon(ride)}${anotherLabel(ride, 'Get another car')}</button>`;
+  return `<button class="a-btn prom" data-ax="gx-rides-another:${ride.id}" data-t="rides-another" data-story='spec/concierge/ridePlanning.md, "Story: No car came"' data-quint="prepareRide" data-final>${anotherIcon(ride)}${anotherLabel(ride, 'Get another car')}</button>`;
 }
 
 function videoSusanButton() {

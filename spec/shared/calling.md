@@ -1,6 +1,6 @@
 # Video Calls and Screen Help
 
-One model holds a Grace call and the screen help inside it, on both devices. Both video calling and remote screen control are gated behind a single household feature flag, `videoCallingEnabled`, which defaults to `false` (OFF): while `videoCallingEnabled` is `false`, both video calling and remote screen control are hidden and disabled on tablet and Companion. When enabled, calls are video first, mostly one to one and never more than four people, between Margaret's tablet and the phones of the people in her Care Circle who have the Companion and her permission, plus Grace Help, the support desk she can call. Screen help exists only inside a connected call: Margaret starts or approves sharing, each helper sees or helps only as far as the permissions she gave them, her Passwords, Documents and access settings hide themselves, and her own Stop ends sharing in under 150 ms while the call goes on. The call is Live only after the media server reports that people joined, and each device acts only as itself: the tablet is Margaret, a phone is the helper signed in on it, the support desk is Grace Help, and the media server reports what it observed. Grace never places a ring, shares the screen or grants control on her own. There is no drop-in, no emergency calling and no phone number for the agent.
+One model holds a Grace call and the screen help inside it, on both devices. Video calling and remote screen control are gated behind two independent household feature flags that both default to `false` (OFF): `videoCallingEnabled` (default `false`) and `remoteControlEnabled` (default `false`), with the invariant `remoteControlEnabled implies videoCallingEnabled` (`effectiveRemoteControl = videoCallingEnabled and remoteControlEnabled`). While `videoCallingEnabled` is `false`, both video calling and remote screen control are hidden and disabled on tablet and Companion. While `remoteControlEnabled` is `false` (even when `videoCallingEnabled` is `true`), all screen-share and remote-control grants, requests, and remote commands stay hidden and disabled. When enabled, calls are video first, mostly one to one and never more than four people, between Margaret's tablet and the phones of the people in her Care Circle who have the Companion and her permission, plus Grace Help, the support desk she can call. Screen help exists only inside a connected call when both `videoCallingEnabled` and `remoteControlEnabled` are `true`: Margaret starts or approves sharing, each helper sees or helps only as far as the permissions she gave them, her Passwords, Documents, access settings, the tablet's file picker and any other app that opens over Grace hide themselves, and her own Stop ends sharing in under 150 ms while the call goes on. The call is Live only after the media server reports that people joined, and each device acts only as itself: the tablet is Margaret, a phone is the helper signed in on it, the support desk is Grace Help, and the media server reports what it observed. Grace never places a ring, shares the screen or grants control on her own. There is no drop-in, no emergency calling and no phone number for the agent.
 
 Who is callable, and who may see or help on the screen, comes from the [Care Circle](./careCircle.md); a change there reaches the call between calls. On the tablet the call shrinks to the rail's call tile when Margaret opens anything else; on the Companion it is one full-screen call that the tabs can shrink to a call bar.
 
@@ -23,8 +23,8 @@ type CallPhase = NoCall | Ringing | Live | Ended
 type EndReason = NotEnded | HungUp | Declined | Missed | Dropped
 type SharePhase = NotSharing | ShareAsked | ShareCountdown | Sharing
 type KillTrigger = StopSafeZonePill | HardwareVolumeChord1s | LocalVoiceStopCommand
-type ScreenKind = OrdinaryScreen | PasswordsScreen | DocumentsScreen | AccessSettings
-type ScreenMsgKind = Point | Tap | Scroll | TypeText
+type ScreenKind = OrdinaryScreen | PasswordsScreen | DocumentsScreen | AccessSettings | FilePickerScreen | OtherAppScreen
+type ScreenMsgKind = Point | Tap | LongPress | Drag | Scroll | TypeText | PressKey | Navigate
 type ScreenTarget = PlainTarget | StopPillZone | TabletOnlyControl | SecretField
 type ScreenMsg = { kind: ScreenMsgKind, targetViewportEpoch: int, target: ScreenTarget }
 type CommandStatus =
@@ -45,6 +45,7 @@ type CallEffect =
 type Call = {
   callId: int,
   videoCallingEnabled: bool,
+  remoteControlEnabled: bool,
   configured: bool,
   supportStaffed: bool,
   callable: Set[str],
@@ -104,6 +105,7 @@ pure val maxKillTeardownMs: int = 150
 pure val initial: Call = {
   callId: 0,
   videoCallingEnabled: false,
+  remoteControlEnabled: false,
   configured: true,
   supportStaffed: false,
   callable: Set("susan", "david", "lily"),
@@ -158,6 +160,8 @@ pure def actsAsItself(who: str, by: CallDevice): bool =
     (by == Phone and who != seniorId and who != graceHelpId and who != "") or
     (by == SupportDesk and who == graceHelpId)
 
+pure def effectiveRemoteControl(c: Call): bool = c.videoCallingEnabled and c.remoteControlEnabled
+
 pure def noCallNow(c: Call): bool = c.phase == NoCall or c.phase == Ended
 
 pure def isProtectedScreen(k: ScreenKind): bool = k != OrdinaryScreen
@@ -209,7 +213,7 @@ pure def freshCall(caller: str, other: str, wantsScreen: bool, privateContext: S
   callId: c.callId + 1,
   caller: caller,
   withWhom: other,
-  wantsScreen: wantsScreen,
+  wantsScreen: wantsScreen and effectiveRemoteControl(c),
   people: Set(seniorId).union(Set(other)),
   seniorAnswered: caller == seniorId,
   ringSilent: c.quietHours and caller != seniorId,
@@ -238,7 +242,13 @@ pure def canSyncVideoCallingEnabled(c: Call, on: bool, by: CallDevice): bool =
   by == CallServer and noCallNow(c) and on != c.videoCallingEnabled
 
 pure def syncVideoCallingEnabled(c: Call, on: bool, by: CallDevice): Call =
-  { ...c, videoCallingEnabled: on }
+  { ...c, videoCallingEnabled: on, remoteControlEnabled: if (on) c.remoteControlEnabled else false }
+
+pure def canSyncRemoteControlEnabled(c: Call, on: bool, by: CallDevice): bool =
+  by == CallServer and noCallNow(c) and on != c.remoteControlEnabled and (on implies c.videoCallingEnabled)
+
+pure def syncRemoteControlEnabled(c: Call, on: bool, by: CallDevice): Call =
+  { ...c, remoteControlEnabled: on }
 
 pure def canSyncSetUp(c: Call, ready: bool, staffed: bool, by: CallDevice): bool =
   by == CallServer and noCallNow(c) and (ready != c.configured or staffed != c.supportStaffed)
@@ -257,7 +267,7 @@ pure def placeCall(c: Call, callee: str, wantsScreen: bool, privateContext: Secr
 
 pure def canRingFromPhone(c: Call, who: str, wantsScreen: bool, by: CallDevice): bool =
   actsAsItself(who, by) and by == Phone and noCallNow(c) and c.videoCallingEnabled and c.configured and c.callable.contains(who) and
-    (wantsScreen implies c.seeScreen.contains(who))
+    (wantsScreen implies (effectiveRemoteControl(c) and c.seeScreen.contains(who)))
 
 pure def ringFromPhone(c: Call, who: str, wantsScreen: bool, privateContext: SecretCallContext, by: CallDevice): CallStepResult = {
   state: freshCall(who, who, wantsScreen, privateContext, c),
@@ -341,7 +351,7 @@ pure def canSfuJoined(c: Call, who: str, by: CallDevice): bool =
 pure def sfuJoined(c: Call, who: str, by: CallDevice): Call = {
   val joinedNow = c.joined.union(Set(who))
   val goesLive = c.phase == Ringing and joinedNow.contains(seniorId) and joinedNow.exists(p => p != seniorId)
-  val asksForScreen = goesLive and c.wantsScreen and c.caller != seniorId and c.seeScreen.contains(c.caller) and
+  val asksForScreen = goesLive and effectiveRemoteControl(c) and c.wantsScreen and c.caller != seniorId and c.seeScreen.contains(c.caller) and
     joinedNow.contains(c.caller)
   val counts = asksForScreen and c.caller == c.managedPrimary
   val reached = (goesLive or c.phase == Live) and joinedNow.contains(c.missedFrom) and joinedNow.contains(seniorId)
@@ -508,6 +518,8 @@ pure def lawVideoCallingDisabledBlocksCallingAndScreenControl(
   c: Call, who: str, viewerIds: Set[str], wantsScreen: bool, msg: ScreenMsg
 ): bool =
   not(c.videoCallingEnabled) implies
+    not(effectiveRemoteControl(c)) and
+    not(canSyncRemoteControlEnabled(c, true, CallServer)) and
     not(canPlaceCall(c, who, Tablet)) and
     not(canRingFromPhone(c, who, wantsScreen, Phone)) and
     not(canAskScreen(c, who, Phone)) and
@@ -515,6 +527,18 @@ pure def lawVideoCallingDisabledBlocksCallingAndScreenControl(
     not(canTakeControl(c, who, Phone)) and
     evaluateRemoteCommand(c, who, msg) == RejectedNotActive and
     callingGlance(c, who) == CallingDisabled
+
+pure def lawRemoteControlDisabledBlocksScreenHelpAndControl(
+  c: Call, who: str, viewerIds: Set[str], msg: ScreenMsg
+): bool =
+  not(effectiveRemoteControl(c)) implies
+    not(canRingFromPhone(c, who, true, Phone)) and
+    not(canAskScreen(c, who, Phone)) and
+    not(canStartSharing(c, viewerIds, Tablet)) and
+    not(canConfirmBiometric(c, who, Phone)) and
+    not(canTakeControl(c, who, Phone)) and
+    not(canLetGraceHelpTap(c, Tablet)) and
+    evaluateRemoteCommand(c, who, msg) == RejectedNotActive
 
 pure val visitWithValues = Set("", "susan")
 ```
@@ -772,7 +796,7 @@ A helper whose access lets them see the screen may ask to see it during a Live c
 
 ```quint
 pure def canAskScreen(c: Call, who: str, by: CallDevice): bool =
-  actsAsItself(who, by) and isHelperDevice(by) and c.videoCallingEnabled and c.phase == Live and c.joined.contains(who) and
+  actsAsItself(who, by) and isHelperDevice(by) and effectiveRemoteControl(c) and c.phase == Live and c.joined.contains(who) and
     maySee(c, who) and c.sharePhase == NotSharing
 
 pure def askScreen(c: Call, who: str, by: CallDevice): Call = {
@@ -807,7 +831,7 @@ pure def sharingWith(viewerIds: Set[str], c: Call): Call = {
 }
 
 pure def canStartSharing(c: Call, viewerIds: Set[str], by: CallDevice): bool =
-  by == Tablet and c.videoCallingEnabled and c.phase == Live and c.sharePhase != ShareCountdown and viewerIds.size() > 0 and
+  by == Tablet and effectiveRemoteControl(c) and c.phase == Live and c.sharePhase != ShareCountdown and viewerIds.size() > 0 and
     viewerIds.forall(p => c.joined.contains(p) and maySee(c, p))
 
 pure def startSharing(c: Call, viewerIds: Set[str], by: CallDevice): Call = sharingWith(viewerIds, c)
@@ -864,7 +888,8 @@ pure def alwaysViewersMaySee(c: Call): bool =
     (c.sharePhase != Sharing implies c.viewers.size() == 0)
 
 pure def alwaysShareOnlyInLiveCall(c: Call): bool =
-  c.sharePhase != NotSharing implies c.phase == Live
+  (c.remoteControlEnabled implies c.videoCallingEnabled) and
+    (c.sharePhase != NotSharing implies (c.phase == Live and effectiveRemoteControl(c)))
 ```
 
 ### A helper taps for her only after Take control and a Face ID check, one at a time, and the check ends when control does
@@ -873,13 +898,13 @@ A helper's taps point unless they control the screen. Control belongs to the sen
 
 ```quint
 pure def canConfirmBiometric(c: Call, who: str, by: CallDevice): bool =
-  actsAsItself(who, by) and isHelperDevice(by) and c.videoCallingEnabled and c.sharePhase == Sharing and c.viewers.contains(who) and
+  actsAsItself(who, by) and isHelperDevice(by) and effectiveRemoteControl(c) and c.sharePhase == Sharing and c.viewers.contains(who) and
     mayHelp(c, who) and not(c.steppedUp.contains(who))
 
 pure def confirmBiometric(c: Call, who: str, by: CallDevice): Call = { ...c, steppedUp: c.steppedUp.union(Set(who)) }
 
 pure def canTakeControl(c: Call, who: str, by: CallDevice): bool =
-  actsAsItself(who, by) and isHelperDevice(by) and c.videoCallingEnabled and c.sharePhase == Sharing and c.viewers.contains(who) and
+  actsAsItself(who, by) and isHelperDevice(by) and effectiveRemoteControl(c) and c.sharePhase == Sharing and c.viewers.contains(who) and
     mayHelp(c, who) and c.steppedUp.contains(who) and c.controller == seniorId and
     not(isProtectedScreen(c.screen))
 
@@ -948,7 +973,7 @@ pure def sometimesGraceAsksAfterHelp(c: Call): bool =
 
 ### A protected screen hides itself from viewers and refuses every remote tap and point
 
-Passwords, Documents and the access settings are protected screens. While one shows during sharing, viewers get a lock slate instead of video and the Stop pill reads "Susan can't see this screen", and every remote command is dropped, points included. Every screen change advances the viewport epoch.
+Passwords, Documents, the access settings, the tablet's file picker and any other app in front of Grace are protected screens. The picker lists her photos and papers and hands the file picked to whatever asked for it, so it is protected from the moment Grace asks Android to open it until it has closed, whichever screen she opened it from. Another app, such as the tablet's browser on an email company's sign-in page or on a payment page, is protected from the moment Grace leaves the front until she is back, because Grace can judge a tap only on her own screen. While one shows during sharing, viewers get a lock slate instead of video and the Stop pill reads "Susan can't see this screen", and every remote command is dropped, points included. Every screen change advances the viewport epoch.
 
 ```quint
 pure def canShowScreen(c: Call, kind: ScreenKind, by: CallDevice): bool =
@@ -975,11 +1000,11 @@ pure def alwaysProtectedSurfaceRedactsVideo(c: Call): bool =
 
 ### A remote command acts only when it is current, outside the Stop pill, off protected screens and from the controller
 
-Every message from a viewer's phone passes through `evaluateRemoteCommand`, which drops it when no sharing is live, when the sender is not a viewer, when it lands on the Stop pill's safe zone, while a protected screen shows, or when its viewport epoch is stale. A point, and any tap from a viewer who does not control the screen, only shows a pointer. Only the controller's tap, scroll or typing is dispatched into Grace's window.
+Every message from a viewer's phone passes through `evaluateRemoteCommand`, which drops it when remote control is disabled (`not(effectiveRemoteControl(c))`), when no sharing is live, when the sender is not a viewer, when it lands on the Stop pill's safe zone, while a protected screen shows, or when its viewport epoch is stale. A point, and any tap from a viewer who does not control the screen, only shows a pointer. Only the controller's main-tablet actions (`Tap`, `LongPress`, `Drag`, `Scroll`, `TypeText`, `PressKey`, `Navigate`) are dispatched into Grace's window or Android remote agent, with viewport-epoch synchronization and command acknowledgments.
 
 ```quint
 pure def evaluateRemoteCommand(c: Call, who: str, msg: ScreenMsg): CommandStatus =
-  if (not(c.videoCallingEnabled) or c.phase != Live or c.sharePhase != Sharing) RejectedNotActive
+  if (not(effectiveRemoteControl(c)) or c.phase != Live or c.sharePhase != Sharing) RejectedNotActive
   else if (not(c.viewers.contains(who))) RejectedUnauthorized
   else if (msg.target == StopPillZone) RejectedSafeZonePill
   else if (isProtectedScreen(c.screen)) RejectedProtectedSurface
@@ -1025,6 +1050,13 @@ pure def lawProtectedSurfaceBlocksAllCommands(c: Call, who: str, msg: ScreenMsg)
 pure def lawSeeOnlyTapPoints(c: Call, who: str, msg: ScreenMsg): bool =
   not(mayHelp(c, who)) implies evaluateRemoteCommand(c, who, msg) != AcceptedCommand
 
+pure def lawAllMainTabletActionsAcceptedForController(c: Call, who: str, kind: ScreenMsgKind): bool =
+  (effectiveRemoteControl(c) and c.phase == Live and c.sharePhase == Sharing and
+    c.viewers.contains(who) and c.controller == who and mayHelp(c, who) and c.steppedUp.contains(who) and
+    not(isProtectedScreen(c.screen))) implies
+    (evaluateRemoteCommand(c, who, { kind: kind, targetViewportEpoch: c.viewportEpoch, target: PlainTarget }) ==
+      (if (kind == Point) PointedOnly else AcceptedCommand))
+
 pure def sometimesActiveTakeoverDispatched(c: Call): bool =
   c.sharePhase == Sharing and c.controller != seniorId and c.injectedCount >= 1
 
@@ -1034,7 +1066,7 @@ pure def sometimesProtectedSurfaceRedactedAndBlocked(c: Call): bool =
 
 ### A helper's tap on a button only Margaret may press shows as a point and is never dispatched
 
-The share sheet, the call bar, the Add picker, the access control, every one of Grace's consent sheets, and every final button that submits, places an order, hires, books a ride or goes to an agency's site are hers alone. A remote tap that lands on one only points at it, even from the person in control.
+The share sheet, the call bar, the Add picker, the access control, every one of Grace's consent sheets, and every final button that submits, places an order, hires, books a ride or goes to an agency's site are hers alone. A remote tap that lands on one only points at it, even from the person in control. The same holds for typing or a key that would press one, for Enter where Grace cannot tell that it would not, and for a touch on the tablet's on-screen keyboard, whose own keys can send what is typed.
 
 ```quint
 pure def lawTabletOnlyControlsOnlyPoint(c: Call, who: str, msg: ScreenMsg): bool =
@@ -1188,7 +1220,7 @@ Grace Help is not a member of the circle and never rings the tablet. Only the ta
 
 ```quint
 pure def canLetGraceHelpTap(c: Call, by: CallDevice): bool =
-  by == Tablet and c.videoCallingEnabled and c.phase == Live and c.joined.contains(graceHelpId) and not(c.graceHelpMayTap)
+  by == Tablet and effectiveRemoteControl(c) and c.phase == Live and c.joined.contains(graceHelpId) and not(c.graceHelpMayTap)
 
 pure def letGraceHelpTap(c: Call, by: CallDevice): Call = { ...c, graceHelpMayTap: true }
 
@@ -1222,6 +1254,11 @@ pure val teardownMsValues = Set(0, 45, 95, 149, 200)
 pure val msgValues = Set(
   { kind: Tap, targetViewportEpoch: 3, target: PlainTarget },
   { kind: Tap, targetViewportEpoch: 4, target: PlainTarget },
+  { kind: LongPress, targetViewportEpoch: 3, target: PlainTarget },
+  { kind: Drag, targetViewportEpoch: 3, target: PlainTarget },
+  { kind: Scroll, targetViewportEpoch: 3, target: PlainTarget },
+  { kind: PressKey, targetViewportEpoch: 3, target: PlainTarget },
+  { kind: Navigate, targetViewportEpoch: 3, target: PlainTarget },
   { kind: Point, targetViewportEpoch: 3, target: PlainTarget },
   { kind: Tap, targetViewportEpoch: 3, target: StopPillZone },
   { kind: Tap, targetViewportEpoch: 3, target: TabletOnlyControl },
@@ -1229,16 +1266,22 @@ pure val msgValues = Set(
   { kind: TypeText, targetViewportEpoch: 2, target: PlainTarget }
 )
 pure val enabledInitial: Call = syncVideoCallingEnabled(initial, true, CallServer)
+pure val remoteEnabledInitial: Call = syncRemoteControlEnabled(enabledInitial, true, CallServer)
 pure val liveWithSusan: Call =
-  sfuJoined(sfuJoined(placeCall(enabledInitial, "susan", false, "", Tablet).state, "senior", CallServer), "susan", CallServer)
+  sfuJoined(sfuJoined(placeCall(remoteEnabledInitial, "susan", false, "", Tablet).state, "senior", CallServer), "susan", CallServer)
 pure val cValues = Set(
   initial,
   enabledInitial,
+  remoteEnabledInitial,
   liveWithSusan,
   startSharing(liveWithSusan, Set("susan"), Tablet),
   showScreen(startSharing(liveWithSusan, Set("susan"), Tablet), PasswordsScreen, Tablet),
   sfuJoined(invitePerson(liveWithSusan, "senior", "david", Tablet).state, "david", CallServer),
   { ...enabledInitial, configured: false }
+)
+pure val eval_witness_canSyncRemoteControlEnabled = (
+  ("syncVideoCallingEnabled", true, CallServer),
+  ("syncRemoteControlEnabled", true, CallServer)
 )
 pure val eval_witness_sometimesSeniorPlacesCall = (
   ("syncVideoCallingEnabled", true, CallServer),
@@ -1265,6 +1308,7 @@ pure val eval_witness_sometimesMissedIncomingWaits = (
 )
 pure val eval_witness_sometimesFourWayWhileSharing = (
   ("syncVideoCallingEnabled", true, CallServer),
+  ("syncRemoteControlEnabled", true, CallServer),
   ("placeCall", "susan", false, "visit", Tablet),
   ("sfuJoined", "senior", CallServer),
   ("sfuJoined", "susan", CallServer),
@@ -1293,6 +1337,7 @@ pure val eval_witness_canTurnDownJoin = (
 )
 pure val eval_witness_sometimesManagedMemoryCountdownActivates = (
   ("syncVideoCallingEnabled", true, CallServer),
+  ("syncRemoteControlEnabled", true, CallServer),
   ("syncCircle", Set("susan", "david", "lily"), Set("susan", "david"), Set("susan"), "susan", "susan", CallServer),
   ("ringFromPhone", "susan", true, "help", Phone),
   ("answerCall", Tablet),
@@ -1302,6 +1347,7 @@ pure val eval_witness_sometimesManagedMemoryCountdownActivates = (
 )
 pure val eval_witness_sometimesActiveTakeoverDispatched = (
   ("syncVideoCallingEnabled", true, CallServer),
+  ("syncRemoteControlEnabled", true, CallServer),
   ("placeCall", "susan", false, "help", Tablet),
   ("sfuJoined", "senior", CallServer),
   ("sfuJoined", "susan", CallServer),
@@ -1312,6 +1358,7 @@ pure val eval_witness_sometimesActiveTakeoverDispatched = (
 )
 pure val eval_witness_sometimesTabletOnlyTapPointed = (
   ("syncVideoCallingEnabled", true, CallServer),
+  ("syncRemoteControlEnabled", true, CallServer),
   ("placeCall", "susan", false, "help", Tablet),
   ("sfuJoined", "senior", CallServer),
   ("sfuJoined", "susan", CallServer),
@@ -1322,6 +1369,7 @@ pure val eval_witness_sometimesTabletOnlyTapPointed = (
 )
 pure val eval_witness_sometimesSecretFieldDropped = (
   ("syncVideoCallingEnabled", true, CallServer),
+  ("syncRemoteControlEnabled", true, CallServer),
   ("placeCall", "susan", false, "help", Tablet),
   ("sfuJoined", "senior", CallServer),
   ("sfuJoined", "susan", CallServer),
@@ -1330,6 +1378,7 @@ pure val eval_witness_sometimesSecretFieldDropped = (
 )
 pure val eval_witness_sometimesGraceAsksAfterHelp = (
   ("syncVideoCallingEnabled", true, CallServer),
+  ("syncRemoteControlEnabled", true, CallServer),
   ("placeCall", "susan", false, "help", Tablet),
   ("sfuJoined", "senior", CallServer),
   ("sfuJoined", "susan", CallServer),
@@ -1341,6 +1390,7 @@ pure val eval_witness_sometimesGraceAsksAfterHelp = (
 )
 pure val eval_witness_canResumeGraceSteps = (
   ("syncVideoCallingEnabled", true, CallServer),
+  ("syncRemoteControlEnabled", true, CallServer),
   ("placeCall", "susan", false, "help", Tablet),
   ("sfuJoined", "senior", CallServer),
   ("sfuJoined", "susan", CallServer),
@@ -1353,6 +1403,7 @@ pure val eval_witness_canResumeGraceSteps = (
 )
 pure val eval_witness_sometimesProtectedSurfaceRedactedAndBlocked = (
   ("syncVideoCallingEnabled", true, CallServer),
+  ("syncRemoteControlEnabled", true, CallServer),
   ("placeCall", "susan", false, "help", Tablet),
   ("sfuJoined", "senior", CallServer),
   ("sfuJoined", "susan", CallServer),
@@ -1362,6 +1413,7 @@ pure val eval_witness_sometimesProtectedSurfaceRedactedAndBlocked = (
 )
 pure val eval_witness_sometimesSeniorKilledSession = (
   ("syncVideoCallingEnabled", true, CallServer),
+  ("syncRemoteControlEnabled", true, CallServer),
   ("placeCall", "susan", false, "help", Tablet),
   ("sfuJoined", "senior", CallServer),
   ("sfuJoined", "susan", CallServer),
@@ -1378,6 +1430,7 @@ pure val eval_witness_sometimesDropped = (
 )
 pure val eval_witness_canSeniorTouch = (
   ("syncVideoCallingEnabled", true, CallServer),
+  ("syncRemoteControlEnabled", true, CallServer),
   ("placeCall", "susan", false, "help", Tablet),
   ("sfuJoined", "senior", CallServer),
   ("sfuJoined", "susan", CallServer),
@@ -1388,6 +1441,7 @@ pure val eval_witness_canSeniorTouch = (
 )
 pure val eval_witness_canGiveBackControl = (
   ("syncVideoCallingEnabled", true, CallServer),
+  ("syncRemoteControlEnabled", true, CallServer),
   ("placeCall", "susan", false, "help", Tablet),
   ("sfuJoined", "senior", CallServer),
   ("sfuJoined", "susan", CallServer),
@@ -1398,6 +1452,7 @@ pure val eval_witness_canGiveBackControl = (
 )
 pure val eval_witness_sometimesGraceHelpSeesScreen = (
   ("syncVideoCallingEnabled", true, CallServer),
+  ("syncRemoteControlEnabled", true, CallServer),
   ("syncSetUp", true, true, CallServer),
   ("placeCall", "graceHelp", false, "wifi", Tablet),
   ("sfuJoined", "senior", CallServer),
@@ -1406,10 +1461,23 @@ pure val eval_witness_sometimesGraceHelpSeesScreen = (
 )
 pure val eval_witness_canLetGraceHelpTap = (
   ("syncVideoCallingEnabled", true, CallServer),
+  ("syncRemoteControlEnabled", true, CallServer),
   ("syncSetUp", true, true, CallServer),
   ("placeCall", "graceHelp", false, "wifi", Tablet),
   ("sfuJoined", "senior", CallServer),
   ("sfuJoined", "graceHelp", CallServer),
   ("letGraceHelpTap", Tablet)
 )
+```
+
+### Tablet screen capture and remote input bridge calls use only GraceScreenCapture
+
+```quint
+import nativeBridge as NB from "../kinds/nativeBridge"
+
+pure val graceScreenCaptureStartCall: NB::NativeCall = { plugin: "GraceScreenCapture", method: "startRemoteSession", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Network), machine: reflected }
+pure val graceScreenCaptureStopCall: NB::NativeCall = { plugin: "GraceScreenCapture", method: "stopRemoteSession", does: "stopSharing", as: senderName(Tablet), platforms: Set(NB::Android), permissions: Set(NB::None), machine: reflected }
+pure val graceScreenCaptureInjectCall: NB::NativeCall = { plugin: "GraceScreenCapture", method: "injectRemoteAction", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::None), machine: reflected }
+pure val graceScreenCaptureStatusCall: NB::NativeCall = { plugin: "GraceScreenCapture", method: "getRemoteSessionStatus", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::None), machine: reflected }
+pure val graceScreenCapturePauseCall: NB::NativeCall = { plugin: "GraceScreenCapture", method: "pauseForProtectedScreen", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::None), machine: reflected }
 ```

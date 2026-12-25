@@ -104,7 +104,7 @@ it("Video calling uses real media elements without Answer preview, sends Bearer 
       disconnect: () => undefined,
     };
   });
-  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true, liveCall }) });
+  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true, remoteControlEnabled: true, liveCall }) });
 
   await openHomeApp(2, /^Video calling\b/, "Video calling");
 
@@ -331,7 +331,7 @@ it("Music uses real audio element with StreamFailed retry, lets her reorder and 
     shows: [{ id: "show-garden", title: "Gardening Hour", url: "https://youtu.be/garden1", addedBy: "Susan" }],
   });
   const clipsMeta = { ...testClipsMetaFixture, "clip-garden-tour": { title: "Backyard roses", sender: "David", senderId: "david", duration: "1 min", url: "https://clips.example/roses.mp4" } };
-  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true, clipsMeta }) });
+  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true, remoteControlEnabled: true, clipsMeta }) });
   const care = <A,>(use: (platform: CarePlatform["Service"]) => Effect.Effect<A>) => act(() => runtime.runPromise(Effect.flatMap(CarePlatform, use)));
   const say = (media: HTMLMediaElement | null, event: "playing" | "ended" | "error") => act(() => {
     media?.dispatchEvent(new Event(event));
@@ -689,7 +689,7 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   const reading = page.getByText("Reading the summary of Clinic Summary.pdf out loud…");
   const voice = (event: "start" | "end") => act(() => Promise.resolve(said.at(-1)?.dispatchEvent(new Event(event))));
   await press("Read it to me");
-  expect(said.at(-1)?.text).toBe("From Clinic. Clinic Summary.pdf, 2 pages.");
+  expect(said.at(-1)?.text).toBe("From Clinic. Document: Clinic Summary.pdf, 2 pages.");
   await expect.element(readIt).toHaveAttribute("aria-pressed", "false");
   expect(reading.query()).toBeNull();
   await voice("start");
@@ -1142,7 +1142,7 @@ it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen co
   const rail = page.getByRole("navigation", { name: "Rail" });
   await act(() => userEvent.click(rail.getByRole("button", { name: "Settings", exact: true })));
   await act(() => userEvent.click(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "People who help" })));
-  await expect.element(page.getByText("Can see my screen").first()).toBeVisible();
+  expect(page.getByText("Can see my screen").query()).toBeNull();
   expect(page.getByText("Can control my screen").query()).toBeNull();
   await expect.element(page.getByText("Invite someone to help")).toBeVisible();
   await expect.element(page.getByText("Spending limits")).toBeVisible();

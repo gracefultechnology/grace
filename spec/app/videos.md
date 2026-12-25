@@ -165,14 +165,14 @@ pure def lawRadioClosesAPausedVideo(v: Videos): bool =
 
 ## Story: See videos on Home
 
-> As Margaret, I want the Videos card to show the newest clip from my family,
+> As Margaret, I want the Videos glance to show the newest clip from my family,
 > saying it is new until I have watched it, or a show I can start, and to
 > say Not set up rather than pretend.
 
 ### The Videos card shows the newest clip, new until watched, else the first show, and Not set up until it is
 
-The library lists newest first, so the newest clip is its first video. It
-is new until she has watched it. With nothing to show the card says No
+On the active 7/8-stop Home track (`prototype/layer/core.js`), the YouTube web shortcut holds the Videos quarter-tile position on Home while native family Videos stays accessible by voice, Photos/clips, saved route, and Companion. Wherever the Videos glance is shown, the library lists newest first, so the newest clip is its first video. It
+is new until she has watched it. With nothing to show the glance says No
 videos yet, "Videos your family sends will appear here."
 
 ```quint

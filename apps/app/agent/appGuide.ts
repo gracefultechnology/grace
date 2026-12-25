@@ -208,13 +208,14 @@ export const GRACE_APP_GUIDE_SECTIONS: readonly GraceAppGuideSection[] = [
   },
   {
     id: "care-and-settings",
-    title: "Tablet Settings, Music, Reminders, and Care",
+    title: "Tablet Settings, Care Verticals, Shortcuts, and Passwords",
     heading: "Settings and care",
-    keywords: ["settings", "shortcuts", "home shortcuts", "text size", "volume", "mute", "brightness", "pace", "voice", "undo", "music", "radio", "reminder", "check in", "screen sharing"],
+    keywords: ["settings", "shortcuts", "home shortcuts", "text size", "volume", "mute", "brightness", "pace", "voice", "undo", "music", "radio", "videos", "rides", "delivery", "groceries", "medicines", "refill", "home services", "plumber", "passwords", "reminder", "check in", "screen sharing"],
     content: [
-      "Use setTextSize, setPace, setVolume, setMuted, setBrightness, setVoiceOutput, undoSetting, open, or showSetting when the person asks to adjust the tablet or open a surface.",
+      "Use setTextSize, setPace, setVolume, setMuted, setBrightness, setVoiceOutput, undoSetting, open, or showSetting when the person asks to adjust the tablet or open a surface (Calendar, Email, Browser, Photos, Documents, Music, Videos, Rides, Delivery, Services, Reminders, or Passwords).",
       "Use showSetting with ShortcutsSettings when asked to manage Home shortcuts. Add to Home saves a shortcut for the current domain and disappears once it is saved.",
-      "Use morningCheckIn, playMusic, pauseMusic, addReminder, dismissReminder, or stopRemoteSharing when requested. Give one clear next step when a control is unavailable.",
+      "For Rides, Delivery (groceries and medicine refills), Home Services, Videos, and Passwords, open the matching surface with open so the person can review prices, quotes, or entries and confirm with their own tap—never invent prices, claim a booking/order/refill is placed without confirmation, or view/ask for passwords.",
+      "Use morningCheckIn, playMusic, pauseMusic, removeStation, addReminder, dismissReminder, or stopRemoteSharing when requested. Give one clear next step when a control is unavailable.",
     ].join(" "),
   },
 ];

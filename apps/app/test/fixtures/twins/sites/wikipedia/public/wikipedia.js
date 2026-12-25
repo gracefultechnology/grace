@@ -15,6 +15,7 @@ const ui = {
   searchFocused: false,
   loginError: "",
   toast: "",
+  toastTimer: null,
 };
 
 function esc(v) {
@@ -56,9 +57,18 @@ function applyAppearanceClasses() {
   html.classList.add(`wiki-theme-${ui.state?.theme || "day"}`);
 }
 
+function clearToast() {
+  clearTimeout(ui.toastTimer);
+  ui.toastTimer = null;
+  ui.toast = "";
+  root.querySelector(".wiki-toast")?.remove();
+}
+
 function showToast(msg) {
+  clearTimeout(ui.toastTimer);
   ui.toast = msg;
   render();
+  ui.toastTimer = setTimeout(clearToast, 3200);
 }
 
 function currentRoute() {
@@ -85,7 +95,7 @@ function currentRoute() {
 
 async function navigate(href) {
   if (!href.startsWith("/wiki/") && !href.startsWith("/w/index.php?")) return;
-  ui.toast = "";
+  clearToast();
   history.pushState({}, "", href);
   ui.menuOpen = false;
   ui.searchFocused = false;
@@ -498,7 +508,11 @@ function render() {
             ? renderLogin()
             : renderMainPage();
 
-  root.innerHTML = `${renderHeader()}${bodyHtml}${ui.toast ? `<div class="wiki-toast" role="status">${esc(ui.toast)}</div>` : ""}`;
+  root.innerHTML = `${renderHeader()}${bodyHtml}${
+    ui.toast
+      ? `<div class="wiki-toast" role="status" style="display:flex;align-items:center;gap:10px;"><span>${esc(ui.toast)}</span><button type="button" id="wiki-toast-close" aria-label="Dismiss notification" style="background:transparent;border:0;color:inherit;cursor:pointer;font-size:16px;line-height:1;"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M1 1l10 10M11 1L1 11"/></svg></button></div>`
+      : ""
+  }`;
   wireEvents(r);
 }
 
@@ -546,12 +560,24 @@ function wireEvents(route) {
     });
   }
 
+  const toastClose = document.getElementById("wiki-toast-close");
+  if (toastClose) {
+    toastClose.addEventListener("click", clearToast);
+  }
+
   root.querySelectorAll("[data-open-article]").forEach((li) => {
-    li.addEventListener("click", async () => {
+    const openItem = async () => {
       const slug = li.getAttribute("data-open-article");
       const res = await apiGet(`/api/wikipedia/search?q=${encodeURIComponent(ui.searchInput)}`);
       ui.state = res.state;
       await navigate(`/wiki/${slug}`);
+    };
+    li.addEventListener("click", openItem);
+    li.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        openItem();
+      }
     });
   });
 
@@ -645,7 +671,7 @@ function wireEvents(route) {
 }
 
 window.addEventListener("popstate", async () => {
-  ui.toast = "";
+  clearToast();
   const r = currentRoute();
   if (r.kind === "search") {
     const res = await apiGet(`/api/wikipedia/search?q=${encodeURIComponent(r.q)}`);

@@ -360,7 +360,7 @@ export const billPayGuardrailFromMachine = Layer.effect(
 )
 
 export const billPayGuardrailLive = (start: BillPayPolicy = billPayInitial) =>
-  Layer.provide(billPayGuardrailFromMachine, machine(start))
+  Layer.fresh(Layer.provide(Layer.fresh(billPayGuardrailFromMachine), machine(start)))
 
 export effect function readBillPayService() {
   return try (try BillPayGuardrailService).state()

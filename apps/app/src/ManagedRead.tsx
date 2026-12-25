@@ -207,7 +207,17 @@ function MailDraft({ accountId, email, grant, reply, open, onEditing }: {
           setNoticeReviewing(false);
           setMailbox((box) => stepMailbox(box, { type: "editDraft", content: box.draft }, "MailUser"));
         }}>Edit draft</Button>
-        <Button variant="prominent" size="pill" loading={pending} onClick={() => send(false)}>Confirm and send</Button>
+        <Button
+          variant="prominent"
+          size="pill"
+          loading={pending}
+          data-story='spec/app/setup.md, "Story: Read the Google mail and calendar I connected"'
+          data-quint="maySendManagedMail"
+          data-tablet-only="true"
+          onClick={() => send(false)}
+        >
+          Confirm and send
+        </Button>
       </div>
     ) : <>
       <RetryNotice role="status">Grace couldn’t confirm whether Gmail accepted this email. Check Sent before sending another copy.</RetryNotice>
@@ -294,7 +304,7 @@ function AppointmentEditor({ event, selectedDay, seriesFor, proposal, reviewing,
       <PageText>{shown?.location}</PageText>
       <div className="flex flex-wrap gap-3">
         <Button variant="tinted" size="pill" disabled={pending} onClick={() => review(undefined)}>Back</Button>
-        <Button variant={removing ? "tinted-warn" : "prominent"} size="pill" loading={pending} onClick={() => write(reviewing)}>
+        <Button data-tablet-only="true" variant={removing ? "tinted-warn" : "prominent"} size="pill" loading={pending} onClick={() => write(reviewing)}>
           {removing ? "Confirm removal" : "Confirm appointment"}
         </Button>
       </div>

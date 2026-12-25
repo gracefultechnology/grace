@@ -45,7 +45,7 @@ export const UserBubble = memo(function UserBubble({ rise = false, waiting = fal
       {waiting && (
         <span className="mt-1 mr-3 flex items-center text-body leading-[26px] font-medium text-muted-foreground">
           <span>{waitingLabel}</span>
-          {onRemove && <Button variant="plain" size="compact" className="h-11 px-3 text-body font-bold text-primary" onClick={onRemove}>{removeLabel}</Button>}
+          {onRemove && <Button variant="plain" size="compact" className="h-12 px-3 text-body font-bold text-primary" onClick={onRemove}>{removeLabel}</Button>}
         </span>
       )}
     </div>

@@ -1,0 +1,427 @@
+// spec/shared/calling.md, "Story: See video calling on Home"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
+import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest"
+import { NodeFileSystem } from "@effect/platform-node"
+import { Store, storeLayer } from "@elizaos/cloud-worker"
+import { startElizaCloud, type CloudAccount } from "./elizaCloud.vibe"
+import { createStoreEnclaveDbClient } from "../../src/server.vibe"
+import { applyGraceMigrations, graceMigrationsDirectory } from "../../src/graceMigrations.vibe"
+import { enclaveFetchHandler, enclaveHttpLayer } from "../../src/enclaveServer.vibe"
+import { type EnclaveEnv } from "../../src/enclaveRoutes.vibe"
+
+module node {
+  import path from "node:path"
+  import { pathToFileURL } from "node:url"
+  import { connectLiveKitRoom, type LiveKitPeerConnectionLike, type LiveKitWebSocketLike } from "@repo/shared"
+
+  export interface RunningLiveKit {
+    readonly origin: string
+    readonly stop: () => Promise<void>
+  }
+
+  /** @throws {Error} */
+  export async function startLiveKitSfu(testDir: string, jwtSecret: string): Promise<RunningLiveKit> {
+    const modPath = path.resolve(testDir, "../../../../emulators/livekit.ts")
+    const mod = (await import(pathToFileURL(modPath).href)) as {
+      readonly createLiveKitEmulator: (opts?: Record<string, unknown>) => Promise<RunningLiveKit>
+    }
+    return mod.createLiveKitEmulator({ requireAuth: true, jwtSecret })
+  }
+
+  /** @throws {never} */
+  export function decodeJwtPayload(token: string): Record<string, unknown> {
+    const payloadPart = token.split(".")[1] ?? ""
+    return JSON.parse(Buffer.from(payloadPart, "base64url").toString("utf8")) as Record<string, unknown>
+  }
+
+  /** @throws {Error} */
+  export async function dispatchToHandler(
+    handler: (req: Request) => Promise<Response>,
+    url: string,
+    method: "GET" | "POST",
+    headers: Readonly<Record<string, string>>,
+    bodyText?: string,
+  ): Promise<{ readonly status: number; readonly body: Readonly<Record<string, unknown>> }> {
+    const init: RequestInit = bodyText === undefined ? { method, headers } : { method, headers, body: bodyText }
+    const response = await handler(new Request(url, init))
+    const raw = await response.text()
+    try {
+      const json: unknown = JSON.parse(raw)
+      return { status: response.status, body: typeof json === "object" && json !== null ? (json as Record<string, unknown>) : {} }
+    } catch {
+      return { status: response.status, body: {} }
+    }
+  }
+
+  class NodePeerConnection implements LiveKitPeerConnectionLike {
+    ontrack: ((event: { readonly track: MediaStreamTrack; readonly streams: readonly MediaStream[] }) => void) | null = null
+    onicecandidate: ((event: { readonly candidate: RTCIceCandidate | null }) => void) | null = null
+    onconnectionstatechange: ((event: unknown) => void) | null = null
+    connectionState = "new"
+    addTrack(): unknown {
+      return {}
+    }
+    createOffer(): Promise<RTCSessionDescriptionInit> {
+      return Promise.resolve({ type: "offer", sdp: "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=sfu-enclave-test\r\n" })
+    }
+    createAnswer(): Promise<RTCSessionDescriptionInit> {
+      return Promise.resolve({ type: "answer", sdp: "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=sfu-enclave-answer\r\n" })
+    }
+    setLocalDescription(): Promise<void> {
+      return Promise.resolve()
+    }
+    setRemoteDescription(): Promise<void> {
+      this.connectionState = "connected"
+      return Promise.resolve()
+    }
+    addIceCandidate(): Promise<void> {
+      return Promise.resolve()
+    }
+    close(): void {
+      this.connectionState = "closed"
+    }
+  }
+
+  /** @throws {never} */
+  export function connectNodeSfuPeer(
+    url: string,
+    roomName: string,
+    token: string,
+    onControlData?: (text: string, sender: string | undefined) => void,
+  ) {
+    const NativeWs = globalThis.WebSocket as unknown as new (wsUrl: string) => LiveKitWebSocketLike
+    return connectLiveKitRoom({
+      connection: { url, roomName, token },
+      attachLocalMedia: false,
+      onControlData: (bytes, sender) => {
+        onControlData?.(new TextDecoder().decode(bytes), sender)
+      },
+      WebSocketImpl: NativeWs,
+      RTCPeerConnectionImpl: NodePeerConnection,
+    })
+  }
+}
+
+import {
+  connectNodeSfuPeer,
+  decodeJwtPayload,
+  dispatchToHandler,
+  startLiveKitSfu,
+} from node
+
+const webOrigin = "https://tablet.grace.test"
+const enclaveOrigin = "https://enclave.grace.test"
+const systemSecret = "sfu-test-system-secret"
+const livekitSecret = "sfu-test-livekit-jwt-secret"
+
+const tokens: Readonly<Record<string, string>> = {
+  acc_sfu_senior: "eliza_session_" + "s".repeat(43),
+  acc_sfu_primary: "eliza_session_" + "p".repeat(43),
+  acc_sfu_editor: "eliza_session_" + "e".repeat(43),
+}
+
+let cloud: Awaited<ReturnType<typeof startElizaCloud>> | undefined
+
+beforeAll(async () => {
+  const accounts: readonly CloudAccount[] = Object.entries(tokens).map(([account, token]) => ({
+    account,
+    organization: "hh_sfu",
+    token,
+    status: "active" as const,
+  }))
+  cloud = await startElizaCloud(accounts)
+}, 180_000)
+
+afterAll(async () => {
+  if (cloud !== undefined) await cloud.close()
+})
+
+function makeSfuEnv(sfuOrigin: string, flags?: Partial<EnclaveEnv>): EnclaveEnv {
+  return {
+    LIVEKIT_BAA_URL: sfuOrigin,
+    LIVEKIT_API_KEY: "LK_SFU_TEST",
+    LIVEKIT_API_SECRET: livekitSecret,
+    ENCLAVE_SYSTEM_SECRET: systemSecret,
+    ENCLAVE_ZONE_MODE: "two-zone-hipaa",
+    WEB_ORIGIN: webOrigin,
+    PUBLIC_API_ORIGIN: cloud?.url ?? "http://127.0.0.1:1",
+    ZONE1_BAA_EXECUTED: "true",
+    TELNYX_BAA_EXECUTED: "false",
+    ...(flags ?? {}),
+  }
+}
+
+effect function seedSfuHousehold() {
+  try applyGraceMigrations(1795660000000, graceMigrationsDirectory())
+  const store = try Store
+  try store.transaction(effect (tx) => {
+    try tx.query("INSERT INTO grace_households (household_id, account_key) VALUES ('hh_sfu', 'acc_sfu_primary')")
+    try tx.query("INSERT INTO grace_household_keys (household_id, kms_key_arn) VALUES ('hh_sfu', 'alias/grace-hdek-hh_sfu')")
+    try tx.query(
+      "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key, display_name, can_view_screen, can_control_screen, has_companion) VALUES " +
+        "('hh_sfu', 'senior', 'SeniorOwner', 'ActiveMember', 'seed', 'acc_sfu_senior', 'Margaret', FALSE, FALSE, TRUE)," +
+        "('hh_sfu', 'primary', 'PrimaryCaregiver', 'ActiveMember', 'seed', 'acc_sfu_primary', 'Susan', TRUE, TRUE, TRUE)," +
+        "('hh_sfu', 'editor', 'CaregiverEditor', 'ActiveMember', 'primary', 'acc_sfu_editor', 'David', FALSE, FALSE, TRUE)",
+    )
+  })
+}
+
+effect function buildEnclaveHandler(env: EnclaveEnv) {
+  const store = try Store
+  const db = createStoreEnclaveDbClient(store)
+  provide enclaveHttpLayer {
+    return try enclaveFetchHandler({ env, db })
+  }
+}
+
+effect function invokeEnclave(options: {
+  readonly env: EnclaveEnv
+  readonly method: "GET" | "POST"
+  readonly path: string
+  readonly body?: unknown
+  readonly account?: string
+  readonly unauthenticated?: boolean
+  readonly headers?: Readonly<Record<string, string>>
+}) {
+  const handler = try buildEnclaveHandler(options.env)
+  const payload = options.body === undefined ? undefined : JSON.stringify(options.body)
+  const reqHeaders: Record<string, string> = { origin: webOrigin, ...(options.headers ?? {}) }
+  if (!options.unauthenticated) {
+    const bearer = tokens[options.account ?? "acc_sfu_senior"]
+    if (bearer !== undefined) reqHeaders.authorization = `Bearer ${bearer}`
+  }
+  if (payload !== undefined) reqHeaders["content-type"] = "application/json"
+  return try tryPromise(() => dispatchToHandler(handler, `${enclaveOrigin}${options.path}`, options.method, reqHeaders, payload))
+}
+
+effect function withSfuEnclave<A, E>(
+  flags: Partial<EnclaveEnv> | undefined,
+  run: (sfuOrigin: string, env: EnclaveEnv) => A!E!Store,
+) {
+  const sfu = try tryPromise(() => startLiveKitSfu(import.meta.dirname, livekitSecret))
+  return try Effect.ensuring(
+    effect {
+      provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
+        try seedSfuHousehold()
+        return try run(sfu.origin, makeSfuEnv(sfu.origin, flags))
+      }
+    },
+    Effect.promise(() => sfu.stop()),
+  )
+}
+
+effect function postCalling(env: EnclaveEnv, body: unknown, opts?: { readonly account?: string; readonly system?: boolean }) {
+  return try invokeEnclave({
+    env,
+    method: "POST",
+    path: "/api/product/enclave/calling",
+    body,
+    ...(opts?.account === undefined ? {} : { account: opts.account }),
+    ...(opts?.system ? { headers: { "x-grace-system-secret": systemSecret } } : {}),
+  })
+}
+
+effect function postCircle(env: EnclaveEnv, body: unknown, account = "acc_sfu_senior") {
+  return try invokeEnclave({ env, method: "POST", path: "/api/product/enclave/circle", body, account })
+}
+
+effect function syncAndStartCall(env: EnclaveEnv, expectedCanPublishData: boolean) {
+  try expectDeep((try postCalling(env, { action: "syncCircle" }, { system: true })).status, 200)
+  try expectDeep((try postCalling(env, { event: { type: "syncSetUp", ready: true, staffed: true } }, { system: true })).status, 200)
+
+  const placed = try postCalling(env, { event: { type: "placeCall", callee: "primary", wantsScreen: false, privateContext: "" } }, { account: "acc_sfu_senior" })
+  try expectDeep(placed.status, 200)
+  const seniorLk = placed.body.livekit as { readonly url: string; readonly roomName: string; readonly token: string; readonly identity: string }
+  try expectDeep((decodeJwtPayload(seniorLk.token).video as Record<string, unknown>).canPublishData, expectedCanPublishData)
+
+  const primaryJoined = try postCalling(env, { action: "joinCall" }, { account: "acc_sfu_primary" })
+  try expectDeep(primaryJoined.status, 200)
+  const primaryLk = primaryJoined.body.livekit as { readonly url: string; readonly roomName: string; readonly token: string; readonly identity: string }
+  try expectDeep((decodeJwtPayload(primaryLk.token).video as Record<string, unknown>).canPublishData, expectedCanPublishData)
+  return { placed, seniorLk, primaryLk }
+}
+
+effect function expectDeep(actual: unknown, expected: unknown, label?: string) {
+  try Effect.sync(() => {
+    assert.deepStrictEqual(actual, expected, label)
+  })
+}
+
+effect function waitUntil(pred: () => boolean, maxAttempts = 400) {
+  for (let i = 0; i < maxAttempts; i += 1) {
+    if (pred()) return
+    try Effect.sleep("10 millis")
+  }
+  try Effect.sync(() => {
+    assert.fail("Timed out waiting for SFU condition")
+  })
+}
+
+describe("Real-SFU Enclave Dual-Flag Enforcement and 2-Party LiveKit Calling & Remote Control Matrix", () => {
+  // spec/shared/calling.md, "Story: See video calling on Home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
+  it.live("Suite A: Default-OFF enforces videoCallingEnabled=false and remoteControlEnabled=false across health, calling, webhooks, and screen permissions", () =>
+    withSfuEnclave(undefined, (sfuOrigin, defaultEnv) => effect {
+      const health = try invokeEnclave({ env: defaultEnv, method: "GET", path: "/api/product/enclave/health", account: "acc_sfu_senior" })
+      try expectDeep(health.status, 200)
+      try expectDeep(health.body.features, { videoCallingEnabled: false, remoteControlEnabled: false })
+
+      const callingGet = try invokeEnclave({ env: defaultEnv, method: "GET", path: "/api/product/enclave/calling", account: "acc_sfu_senior" })
+      try expectDeep([callingGet.status, callingGet.body.error], [403, "feature_disabled"])
+
+      const callingPost = try postCalling(defaultEnv, { event: { type: "placeCall", callee: "primary", wantsScreen: false, privateContext: "" } }, { account: "acc_sfu_senior" })
+      try expectDeep([callingPost.status, callingPost.body.error], [403, "feature_disabled"])
+
+      const webhook = try invokeEnclave({
+        env: defaultEnv,
+        method: "POST",
+        path: "/api/product/enclave/webhooks/livekit",
+        body: { event: "room_finished" },
+        unauthenticated: true,
+      })
+      try expectDeep([webhook.status, webhook.body.error], [403, "feature_disabled"])
+
+      const viewDenied = try postCircle(defaultEnv, { action: "setScreenView", memberId: "editor", allowed: true })
+      try expectDeep([viewDenied.status, viewDenied.body.error], [403, "remote_control_disabled"])
+
+      const controlDenied = try postCircle(defaultEnv, { action: "setScreenControl", memberId: "editor", allowed: true })
+      try expectDeep([controlDenied.status, controlDenied.body.error], [403, "remote_control_disabled"])
+
+      const remoteWithoutCallingEnv = makeSfuEnv(sfuOrigin, {
+        GRACE_ENABLE_VIDEO_CALLING: "false",
+        GRACE_ENABLE_REMOTE_CONTROL: "true",
+      })
+      const invariantHealth = try invokeEnclave({ env: remoteWithoutCallingEnv, method: "GET", path: "/api/product/enclave/health", account: "acc_sfu_senior" })
+      try expectDeep(invariantHealth.body.features, { videoCallingEnabled: false, remoteControlEnabled: false })
+    }),
+  )
+
+  // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"
+  it.live("Suite B: Video Calling ON / Remote Control OFF allows real 2-party SFU calls while returning 403 on all remote-control routes and blocking DataChannel relay", () =>
+    withSfuEnclave({ GRACE_ENABLE_VIDEO_CALLING: "true", GRACE_ENABLE_REMOTE_CONTROL: "false" }, (_sfuOrigin, callingOnlyEnv) => effect {
+      const health = try invokeEnclave({ env: callingOnlyEnv, method: "GET", path: "/api/product/enclave/health", account: "acc_sfu_senior" })
+      try expectDeep(health.body.features, { videoCallingEnabled: true, remoteControlEnabled: false })
+
+      const wantsScreenBlocked = try postCalling(callingOnlyEnv, { event: { type: "placeCall", callee: "primary", wantsScreen: true, privateContext: "" } }, { account: "acc_sfu_senior" })
+      try expectDeep([wantsScreenBlocked.status, wantsScreenBlocked.body.error], [403, "remote_control_disabled"])
+
+      const { placed, seniorLk, primaryLk } = try syncAndStartCall(callingOnlyEnv, false)
+      try expectDeep(placed.body.features, { videoCallingEnabled: true, remoteControlEnabled: false })
+
+      const seniorReceived: string[] = []
+      const seniorPeer = connectNodeSfuPeer(seniorLk.url, seniorLk.roomName, seniorLk.token, (text) => seniorReceived.push(text))
+      const primaryPeer = connectNodeSfuPeer(primaryLk.url, primaryLk.roomName, primaryLk.token)
+      try Effect.ensuring(
+        effect {
+          try waitUntil(() => seniorPeer.state() === "connected" && primaryPeer.state() === "connected")
+          for (const who of ["senior", "primary"] as const) {
+            try expectDeep((try postCalling(callingOnlyEnv, { action: "sfuJoined", who }, { system: true })).status, 200)
+          }
+          try tryPromise(() => primaryPeer.publishControlData(JSON.stringify({ type: "screenMsg", who: "primary", msg: { kind: "Tap", targetViewportEpoch: 1, target: "PlainTarget" }, x: 50, y: 50 })))
+
+          const remoteEventsBlocked = [
+            { type: "askScreen", who: "primary" },
+            { type: "startSharing", viewerIds: ["primary"] },
+            { type: "approveShare" },
+            { type: "takeControl", who: "primary" },
+            { type: "sendScreenMsg", who: "primary", msg: { kind: "Tap", targetViewportEpoch: 1, target: "PlainTarget" } },
+          ]
+          for (const event of remoteEventsBlocked) {
+            const res = try postCalling(callingOnlyEnv, { event }, { account: "acc_sfu_primary" })
+            try expectDeep([event.type, res.status, res.body.error], [event.type, 403, "remote_control_disabled"])
+          }
+
+          const setViewBlocked = try postCircle(callingOnlyEnv, { action: "setScreenView", memberId: "editor", allowed: true })
+          try expectDeep([setViewBlocked.status, setViewBlocked.body.error], [403, "remote_control_disabled"])
+
+          const hungUp = try postCalling(callingOnlyEnv, { event: { type: "leaveCall", who: "senior" } }, { account: "acc_sfu_senior" })
+          try expectDeep(hungUp.status, 200)
+          try expectDeep((hungUp.body.state as Record<string, unknown>).phase, "Ended")
+          try expectDeep(seniorReceived, [])
+        },
+        Effect.sync(() => {
+          seniorPeer.disconnect()
+          primaryPeer.disconnect()
+        }),
+      )
+    }),
+  )
+
+  // spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
+  it.live("Suite C: Both flags ON mints DataChannel-enabled LiveKit JWTs and relays all remote-control actions, screenAck, viewportSync, and killSwitch through the real SFU", () =>
+    withSfuEnclave({ GRACE_ENABLE_VIDEO_CALLING: "true", GRACE_ENABLE_REMOTE_CONTROL: "true" }, (_sfuOrigin, bothOnEnv) => effect {
+      const health = try invokeEnclave({ env: bothOnEnv, method: "GET", path: "/api/product/enclave/health", account: "acc_sfu_senior" })
+      try expectDeep(health.body.features, { videoCallingEnabled: true, remoteControlEnabled: true })
+
+      try expectDeep((try postCircle(bothOnEnv, { action: "setScreenView", memberId: "editor", allowed: true })).status, 200)
+      const { seniorLk, primaryLk } = try syncAndStartCall(bothOnEnv, true)
+
+      const seniorInbox: Array<{ readonly text: string; readonly sender: string | undefined }> = []
+      const primaryInbox: Array<{ readonly text: string; readonly sender: string | undefined }> = []
+      const seniorPeer = connectNodeSfuPeer(seniorLk.url, seniorLk.roomName, seniorLk.token, (text, sender) => {
+        seniorInbox.push({ text, sender })
+      })
+      const primaryPeer = connectNodeSfuPeer(primaryLk.url, primaryLk.roomName, primaryLk.token, (text, sender) => {
+        primaryInbox.push({ text, sender })
+      })
+
+      try Effect.ensuring(
+        effect {
+          try waitUntil(() => seniorPeer.state() === "connected" && primaryPeer.state() === "connected")
+
+          const actions = [
+            { type: "screenMsg", requestId: "req-1", who: "primary", msg: { kind: "Point", targetViewportEpoch: 1, target: "PlainTarget" }, x: 25, y: 30 },
+            { type: "screenMsg", requestId: "req-2", who: "primary", msg: { kind: "Tap", targetViewportEpoch: 1, target: "PlainTarget" }, x: 50, y: 50 },
+            { type: "screenMsg", requestId: "req-3", who: "primary", msg: { kind: "LongPress", targetViewportEpoch: 1, target: "PlainTarget" }, x: 50, y: 50 },
+            { type: "screenMsg", requestId: "req-4", who: "primary", msg: { kind: "Drag", targetViewportEpoch: 1, target: "PlainTarget" }, x: 20, y: 40, toX: 70, toY: 40 },
+            { type: "screenMsg", requestId: "req-5", who: "primary", msg: { kind: "Scroll", targetViewportEpoch: 1, target: "PlainTarget" }, x: 50, y: 50, dy: 180 },
+            { type: "screenMsg", requestId: "req-6", who: "primary", msg: { kind: "TypeText", targetViewportEpoch: 1, target: "PlainTarget" }, x: 50, y: 50, text: "Hello tablet" },
+            { type: "screenMsg", requestId: "req-7", who: "primary", msg: { kind: "PressKey", targetViewportEpoch: 1, target: "PlainTarget" }, x: 50, y: 50, key: "Enter" },
+            { type: "screenMsg", requestId: "req-8", who: "primary", msg: { kind: "Navigate", targetViewportEpoch: 1, target: "PlainTarget" }, x: 0, y: 0, nav: "Home" },
+          ] as const
+
+          for (const action of actions) {
+            try tryPromise(() => primaryPeer.publishControlData(JSON.stringify(action)))
+          }
+          try waitUntil(() => seniorInbox.length === actions.length)
+
+          const receivedKinds = try Effect.try(() =>
+            seniorInbox.map((entry) => {
+              const parsed = JSON.parse(entry.text) as { readonly msg: { readonly kind: string } }
+              return `${entry.sender ?? ""}:${parsed.msg.kind}`
+            }),
+          )
+          try expectDeep(receivedKinds, [
+            "primary:Point",
+            "primary:Tap",
+            "primary:LongPress",
+            "primary:Drag",
+            "primary:Scroll",
+            "primary:TypeText",
+            "primary:PressKey",
+            "primary:Navigate",
+          ])
+
+          const tabletReplies = [
+            { type: "screenAck", requestId: "req-2", who: "primary", kind: "Tap", status: "Applied", viewportEpoch: 1, latencyMs: 4 },
+            { type: "viewportSync", viewportEpoch: 1, width: 1280, height: 800, scrollX: 0, scrollY: 180, protectedScreen: false, focusedInputMode: "text" },
+            { type: "killSwitch", who: "senior", reason: "StopSafeZonePill" },
+          ] as const
+          for (const reply of tabletReplies) {
+            try tryPromise(() => seniorPeer.publishControlData(JSON.stringify(reply)))
+          }
+          try waitUntil(() => primaryInbox.length === tabletReplies.length)
+          const replyTypes = try Effect.try(() =>
+            primaryInbox.map((entry) => {
+              const parsed = JSON.parse(entry.text) as { readonly type: string }
+              return `${entry.sender ?? ""}:${parsed.type}`
+            }),
+          )
+          try expectDeep(replyTypes, ["senior:screenAck", "senior:viewportSync", "senior:killSwitch"])
+        },
+        Effect.sync(() => {
+          seniorPeer.disconnect()
+          primaryPeer.disconnect()
+        }),
+      )
+    }),
+  )
+})

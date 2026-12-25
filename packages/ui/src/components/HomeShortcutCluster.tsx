@@ -63,7 +63,7 @@ export function HomeShortcutCluster({
       )}
       {...props}
     >
-      <div className={cn("flex shrink-0 items-center justify-between px-1", compact ? "h-9" : "h-11")}>
+      <div className="flex min-h-12 shrink-0 items-center justify-between px-1">
         <span
           className={cn(
             "font-bold tracking-[-0.015em] text-foreground",
@@ -81,7 +81,7 @@ export function HomeShortcutCluster({
           className={cn(
             focusRing,
             "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full bg-glass/72 font-semibold text-primary shadow-capsule backdrop-blur-capsule backdrop-saturate-160 transition-transform duration-press ease-spring hover:bg-card active:scale-[.97] disabled:cursor-default disabled:opacity-55 motion-reduce:transition-none",
-            compact ? "min-h-9 px-3 text-caption leading-5" : "min-h-11 px-4 text-control leading-6",
+            compact ? "min-h-12 px-3.5 text-caption leading-5" : "min-h-12 px-4 text-control leading-6",
           )}
         >
           <Pencil aria-hidden size={compact ? 15 : 17} strokeWidth={2.2} />

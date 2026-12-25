@@ -38,7 +38,7 @@ final class GraceDueChime {
  static int floor(int most) { return Math.max(1, (most * BuildConfig.CHIME_FLOOR_PERCENT + 99) / 100); }
 
  static synchronized void alarm(Context context, boolean reminder) {
-  boolean calling = context.getSystemService(AudioManager.class).getMode() != AudioManager.MODE_NORMAL;
+  boolean calling = context.getSystemService(AudioManager.class).getMode() != AudioManager.MODE_NORMAL || GraceUpdaterPlugin.isInCallActive(context);
   if (!alarmChimes(reminder, on(context), calling) || !play(context) || !reminder) return;
   alarmChimed = true;
   chimedAt = SystemClock.elapsedRealtime();

@@ -20,6 +20,7 @@ const app = {
   searchResults: null,
   searchOpen: false,
   accountMenuOpen: false,
+  postMenuId: null,
   sharePostId: null,
   shareCaption: '',
   commentDrafts: {},
@@ -86,6 +87,7 @@ async function navigate(path, push = true) {
   if (push) window.history.pushState({}, '', path);
   app.route = parseRouteFromLocation();
   app.accountMenuOpen = false;
+  app.postMenuId = null;
   app.searchOpen = false;
   if (app.route.view === 'search' && app.state?.signedIn) {
     app.searchResults = await api(
@@ -290,7 +292,34 @@ function renderPostCard(post) {
             </div>
           </div>
         </div>
-        <a class="fb-circle-btn" href="/stub/post-actions" aria-label="Actions for this post" style="background:transparent;width:36px;height:36px;">•••</a>
+        <div style="position:relative;">
+          <div
+            class="fb-circle-btn"
+            role="button"
+            tabindex="0"
+            aria-label="Actions for this post"
+            aria-haspopup="menu"
+            aria-expanded="${app.postMenuId === post.id ? 'true' : 'false'}"
+            data-action="toggle-post-menu"
+            data-post-id="${esc(post.id)}"
+            style="background:transparent;width:36px;height:36px;"
+          >•••</div>
+          ${
+            app.postMenuId === post.id
+              ? `<div class="fb-account-menu" role="menu" aria-label="Post actions" data-testid="post-actions-menu" style="position:absolute;top:40px;right:0;width:220px;z-index:20;">
+                  <button class="fb-menu-item" type="button" role="menuitem" data-action="save-post" data-post-id="${esc(post.id)}">
+                    <span>${post.saved ? 'Unsave post' : 'Save post'}</span>
+                  </button>
+                  <button class="fb-menu-item" type="button" role="menuitem" data-action="copy-post-link" data-post-id="${esc(post.id)}">
+                    <span>Copy link</span>
+                  </button>
+                  <button class="fb-menu-item" type="button" role="menuitem" data-action="report-post" data-post-id="${esc(post.id)}">
+                    <span>Report post</span>
+                  </button>
+                </div>`
+              : ''
+          }
+        </div>
       </div>
 
       <div class="fb-post-body">${esc(post.body)}</div>
@@ -367,8 +396,21 @@ function renderPostCard(post) {
               </div>
               <div class="fb-comment-meta">
                 <span>${esc(c.time)}</span>
-                <span>Like</span>
-                <span>Reply</span>
+                <button
+                  type="button"
+                  data-action="like-comment"
+                  data-post-id="${esc(post.id)}"
+                  data-comment-id="${esc(c.id)}"
+                  aria-pressed="${c.liked ? 'true' : 'false'}"
+                  style="background:none;border:0;padding:0;font:inherit;cursor:pointer;color:${c.liked ? 'var(--primary-button-background,#0866FF)' : 'inherit'};font-weight:${c.liked ? '700' : '600'};"
+                >${c.liked ? 'Liked' : 'Like'}${c.likes > 0 ? ` (${c.likes})` : ''}</button>
+                <button
+                  type="button"
+                  data-action="reply-comment"
+                  data-post-id="${esc(post.id)}"
+                  data-reply-to="${esc(c.authorName)}"
+                  style="background:none;border:0;padding:0;font:inherit;cursor:pointer;color:inherit;font-weight:600;"
+                >Reply</button>
               </div>
             </div>
           </div>`,
@@ -473,7 +515,13 @@ function renderFeedShell() {
                         <div style="font-weight:600;">${esc(g.name)}</div>
                         <div style="font-size:13px;color:var(--secondary-text);">${esc(g.members)} · ${esc(g.postsPerDay)}</div>
                       </div>
-                      <span class="fb-audience-pill">${g.joined ? 'Joined' : 'Suggested'}</span>
+                      <button
+                        type="button"
+                        class="${g.joined ? 'fb-secondary-btn' : 'fb-primary-sm-btn'}"
+                        data-action="toggle-group"
+                        data-group-id="${esc(g.id)}"
+                        aria-pressed="${g.joined ? 'true' : 'false'}"
+                      >${g.joined ? 'Joined' : 'Join group'}</button>
                     </div>`,
                   )
                   .join('')}
@@ -785,6 +833,65 @@ function bindEvents() {
         const pageId = el.getAttribute('data-page-id');
         await api(`/api/facebook/pages/${encodeURIComponent(pageId)}/toggle`, { method: 'POST', body: '{}' });
         await refreshState();
+      } else if (act === 'toggle-post-menu') {
+        const postId = el.getAttribute('data-post-id');
+        app.postMenuId = app.postMenuId === postId ? null : postId;
+        app.accountMenuOpen = false;
+        render();
+      } else if (act === 'save-post') {
+        const postId = el.getAttribute('data-post-id');
+        const res = await api(`/api/facebook/posts/${encodeURIComponent(postId)}/save`, { method: 'POST', body: '{}' });
+        app.postMenuId = null;
+        await refreshState();
+        showToast(res.post.saved ? 'Saved post.' : 'Removed from saved posts.');
+      } else if (act === 'copy-post-link') {
+        const postId = el.getAttribute('data-post-id');
+        const url = `${window.location.origin}/?post=${encodeURIComponent(postId)}`;
+        navigator.clipboard?.writeText(url).catch(() => {});
+        app.postMenuId = null;
+        showToast('Link copied to clipboard.');
+      } else if (act === 'report-post') {
+        const postId = el.getAttribute('data-post-id');
+        await api(`/api/facebook/posts/${encodeURIComponent(postId)}/report`, {
+          method: 'POST',
+          body: JSON.stringify({ reason: 'Inappropriate content' }),
+        });
+        app.postMenuId = null;
+        await refreshState();
+        showToast('Thanks for letting us know. Post reported.');
+      } else if (act === 'like-comment') {
+        const postId = el.getAttribute('data-post-id');
+        const commentId = el.getAttribute('data-comment-id');
+        await api(`/api/facebook/posts/${encodeURIComponent(postId)}/comments/${encodeURIComponent(commentId)}/like`, {
+          method: 'POST',
+          body: '{}',
+        });
+        await refreshState();
+      } else if (act === 'reply-comment') {
+        const postId = el.getAttribute('data-post-id');
+        const replyTo = el.getAttribute('data-reply-to') || '';
+        const prefix = replyTo ? `@${replyTo} ` : '';
+        if (!app.commentDrafts[postId] || !app.commentDrafts[postId].startsWith(prefix)) {
+          app.commentDrafts[postId] = `${prefix}${app.commentDrafts[postId] || ''}`;
+        }
+        render();
+        const input = document.querySelector(`[data-comment-input="${CSS.escape(postId)}"]`);
+        if (input) {
+          input.focus();
+          try {
+            const range = document.createRange();
+            range.selectNodeContents(input);
+            range.collapse(false);
+            const sel = window.getSelection();
+            sel?.removeAllRanges();
+            sel?.addRange(range);
+          } catch {}
+        }
+      } else if (act === 'toggle-group') {
+        const groupId = el.getAttribute('data-group-id');
+        const res = await api(`/api/facebook/groups/${encodeURIComponent(groupId)}/toggle`, { method: 'POST', body: '{}' });
+        await refreshState();
+        showToast(res.group.joined ? `Joined ${res.group.name}.` : `Left ${res.group.name}.`);
       }
     };
     el.addEventListener('click', run);
@@ -807,10 +914,11 @@ window.addEventListener('keydown', (e) => {
       e.preventDefault();
       si.focus();
     }
-  } else if (e.key === 'Escape' && (app.sharePostId || app.accountMenuOpen || app.searchOpen)) {
+  } else if (e.key === 'Escape' && (app.sharePostId || app.accountMenuOpen || app.searchOpen || app.postMenuId)) {
     app.sharePostId = null;
     app.accountMenuOpen = false;
     app.searchOpen = false;
+    app.postMenuId = null;
     render();
   }
 });

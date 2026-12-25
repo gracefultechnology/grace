@@ -200,12 +200,12 @@ pure def sometimesPausedAfterAVideo(m: Music): bool = m.playback == Paused and n
 
 ## Story: See the radio on Home
 
-> As Margaret, I want the Music card and the app to tell me the same true
+> As Margaret, I want the Music glance and the app to tell me the same true
 > words about the radio, and to say Not set up only when it really is.
 
 ### Music says only what the player reported, and Not set up only until the radio list answers
 
-The card and the app say Playing, with the station and any title the
+On the active 7/8-stop Home track (`prototype/layer/core.js`), the Spotify web shortcut holds the Music quarter-tile position on Home while native Music radio stays accessible by voice, saved route, and Companion. Wherever Music's glance or app header is shown, it says Playing, with the station and any title the
 stream gave, only while the player says it plays; Starting… while it
 loads; Paused, Paused for call or Paused for video for each pause; "This
 station isn't working" when the stream failed; and the last station, Not

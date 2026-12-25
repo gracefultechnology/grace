@@ -124,6 +124,8 @@ function initialData() {
       liked: false,
       saved: false,
       reposted: false,
+      reported: false,
+      taggedHandles: ['mholloway', 'david.holloway'],
       shares: 3,
       comments: [
         {
@@ -157,6 +159,8 @@ function initialData() {
       liked: false,
       saved: false,
       reposted: false,
+      reported: false,
+      taggedHandles: [],
       shares: 5820,
       comments: [
         {
@@ -190,6 +194,8 @@ function initialData() {
       liked: false,
       saved: false,
       reposted: false,
+      reported: false,
+      taggedHandles: ['sarah.holloway'],
       shares: 64,
       comments: [],
     },
@@ -286,6 +292,22 @@ export function createState(seed = 1) {
       post.saved = !post.saved;
       state.auditLog.push({ type: post.saved ? 'save' : 'unsave', postId });
       return { ok: true, post: structuredClone(post) };
+    },
+
+    reportPost(postId, reason = 'Inappropriate content') {
+      const post = state.posts.find((p) => p.id === postId);
+      if (!post) return { ok: false, error: 'Post not found' };
+      post.reported = true;
+      state.auditLog.push({ type: 'report', postId, reason: String(reason || '').trim() });
+      return { ok: true, post: structuredClone(post) };
+    },
+
+    hasProfile(handle) {
+      return state.profiles.some((p) => p.handle === handle);
+    },
+
+    hasPost(postId) {
+      return state.posts.some((p) => p.id === postId || p.shortcode === postId);
     },
 
     addComment(postId, text) {

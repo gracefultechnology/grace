@@ -1,7 +1,6 @@
 Grace is a tablet assistant with a Grace-owned interface, on-device agent and
-dedicated cloud. Start with the [product contract](spec/index.md), the
-[Eliza integration inventory and launch criteria](docs/implementation-acceptance.md)
-and the [validation record](docs/validation-status.md).
+dedicated cloud. Start with the [product contract](spec/index.md) and the
+[Eliza integration inventory and launch criteria](docs/implementation-acceptance.md).
 
 ## Run Grace Cloud
 

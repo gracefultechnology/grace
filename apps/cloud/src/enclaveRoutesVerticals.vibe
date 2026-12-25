@@ -956,7 +956,9 @@ effect function prepareRideQuoteAction(
     account,
     action,
     trustedSystem,
-    (role) => role === "SeniorOwner" || role === "PrimaryCaregiver" || role === "ConciergeAgent" || trustedSystem,
+    action === "quoteRide"
+      ? (role) => role === "ConciergeAgent" || trustedSystem
+      : (role) => role === "SeniorOwner" || role === "PrimaryCaregiver" || role === "ConciergeAgent" || trustedSystem,
   )
 }
 
@@ -1083,6 +1085,7 @@ effect function handleRidesProviderQuotePost(
   })
 }
 
+type RideBookingBody = Extract<ConciergeRidesBody, { readonly action: "bookRide" }>
 type RideTripLeg = { readonly ride: Ride; readonly operation: StoredProviderOperation }
 
 function rideBookingSpec(ride: Ride) {
@@ -1101,16 +1104,19 @@ function isRefusedTrip(trip: { readonly ok: boolean; readonly error?: unknown })
   return !trip.ok && !(trip.error instanceof ProviderBoundaryError && trip.error.uncertain === true)
 }
 
-effect function sendTrips(legs: readonly RideTripLeg[], env: EnclaveEnv, deps: EnclaveDependencies) {
+effect function sendTrips(legs: readonly RideTripLeg[], { pickup, dropoff, rider }: RideBookingBody, env: EnclaveEnv, deps: EnclaveDependencies) {
   uninterruptible {
     provide verticalProvidersLayer(env, deps) {
       const provider = try RideDispatchProvider
-      const send = ({ ride, operation }: RideTripLeg) =>
+      const send = ({ ride, operation }: RideTripLeg, from: RideBookingBody["pickup"], to: RideBookingBody["dropoff"]) =>
         captureExternalOutcome(provider.dispatchTrip({
           provider: ride.quote.provider,
           pickupTimeMin: Math.max(ride.pickupMin, 1),
           mobilityClass: ride.mobility,
           driverNote: ride.driverNote,
+          ...(from === undefined ? {} : { pickup: from }),
+          ...(to === undefined ? {} : { dropoff: to }),
+          ...(rider === undefined ? {} : { rider }),
           ...(ride.quote.quoteRef === "" ? {} : { quoteRef: ride.quote.quoteRef }),
           idempotencyKey: operation.idempotencyKey,
           correlationId: operation.correlationId,
@@ -1122,7 +1128,7 @@ effect function sendTrips(legs: readonly RideTripLeg[], env: EnclaveEnv, deps: E
           trips.push(there)
           continue
         }
-        const trip = try send(leg)
+        const trip = try (there === undefined ? send(leg, pickup, dropoff) : send(leg, dropoff, pickup))
         if (there?.ok === true && isRefusedTrip(trip)) {
           const undone = try captureExternalOutcome(
             provider.cancelTrip(there.value.tripRef, leg.ride.quote.provider, undefined, leg.operation.correlationId),
@@ -1159,14 +1165,14 @@ effect function withRideToChange<A, E>(
 
 // spec/concierge/fulfillment.md, "Callbacks and polling apply the same status transitions, ignore duplicates and never regress"
 effect function handleRideBookingPost(
-  id: string,
+  body: RideBookingBody,
   request: Request,
   env: EnclaveEnv,
   db: EnclaveDbClient,
   account: string,
   deps: EnclaveDependencies,
 ) {
-  const action = "bookRide"
+  const { action, id } = body
   const now = try Clock.currentTimeMillis
   const admitted = try withRideToChange(db, account, now, id, action, (caller, tx, { by, current, ride }) => effect {
     const homeId = homeLegNeeded(ride) ? `${id}-home` : ""
@@ -1194,7 +1200,7 @@ effect function handleRideBookingPost(
   })
   if (admitted.kind === "responded") return admitted.response
 
-  const trips = try sendTrips(admitted.legs, env, deps)
+  const trips = try sendTrips(admitted.legs, body, env, deps)
 
   const settled = try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const { householdId } = caller
@@ -1402,6 +1408,14 @@ export effect function handleConciergeRidesPost(
   if (body.action === "quoteRide") {
     const prepared = try prepareRideQuoteAction(db, account, "quoteRide", trustedSystem)
     if (prepared.kind === "responded") return prepared.response
+    const cleanQuoteRef = body.quoteRef.trim()
+    if (cleanQuoteRef.length < 3 || body.fareCents <= 0 || body.fareMaxCents < body.fareCents) {
+      return try withHouseholdTransaction(db, account, (caller, tx) =>
+        auditedDeny(tx, caller.householdId, "Phi", "concierge.rides.quoteRide.unevidenced", "AuditEnclaveService", 400, {
+          error: "ride_quote_unevidenced",
+        }),
+      )
+    }
 
     const resolvedQuote = {
       id: body.id,
@@ -1410,7 +1424,7 @@ export effect function handleConciergeRidesPost(
       fareMaxCents: Math.max(body.fareCents, body.fareMaxCents),
       returnFareCents: body.returnFareCents,
       pickupEtaMin: body.pickupEtaMin,
-      quoteRef: body.quoteRef,
+      quoteRef: cleanQuoteRef,
       expiresAt: body.expiresAt,
     }
 
@@ -1423,7 +1437,7 @@ export effect function handleConciergeRidesPost(
     return try handleRidesProviderQuotePost(body, request, trustedSystem, env, db, account, deps)
   }
 
-  if (body.action === "bookRide") return try handleRideBookingPost(body.id, request, env, db, account, deps)
+  if (body.action === "bookRide") return try handleRideBookingPost(body, request, env, db, account, deps)
   if (body.action === "cancelRide") return try handleRideCancelPost(body.id, request, env, db, account, deps)
 
   const now = try Clock.currentTimeMillis
@@ -1585,25 +1599,51 @@ effect function handleGroceryShoppingListLinkPost(
       ...(linkOutcome.value.expiresAt === undefined ? {} : { expiresAt: linkOutcome.value.expiresAt }),
       stopAtLink: true,
     }
-    const acked = try completeOperationAck(
-      tx,
-      caller.householdId,
-      admitted.operation.operationId,
-      linkOutcome.value.linkRef,
-      { handoffUrl: linkOutcome.value.url, stopAtLink: true },
+    const acked = try completeOperationAck(tx, caller.householdId, admitted.operation.operationId, linkOutcome.value.linkRef, {
+      handoffUrl: linkOutcome.value.url,
+      stopAtLink: true,
+    })
+    const denyMoved = () =>
+      denyMovedOrShowSettled(tx, caller.householdId, "grocery", "createShoppingListLink", acked, fresh, { handoff }, {
+        glance: deliveryGlance(fresh),
+        handoff,
+      })
+    const order = fresh.orders.find((o) => o.id === body.id)
+    if (order === undefined || JSON.stringify(order) !== JSON.stringify(admitted.current.orders.find((o) => o.id === body.id))) {
+      return try denyMoved()
+    }
+    const replayDeps = Layer.mergeAll(
+      replayGroceryMerchantLayer({
+        orderRef: linkOutcome.value.linkRef,
+        channel: order.channel,
+        totalCents: order.totalCents,
+        handoffUrl: linkOutcome.value.url,
+      }),
+      platformLive(),
     )
-    const audit = try appendPersistedAudit(tx, caller.householdId, {
-      category: "Phi",
-      resultKind: "AllowAudit",
-      actionCode: "concierge.grocery.createShoppingListLink",
-      by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
-    })
-    return verticalOkJson(caller.householdId, "grocery", "createShoppingListLink", fresh, { handoff }, audit.record.seq, {
-      glance: deliveryGlance(fresh),
-      handoff,
-      operation: acked === undefined ? serializeProviderOperation(admitted.operation) : serializeProviderOperation(acked.operation),
-      correlationId: admitted.operation.correlationId,
-    })
+    provide Layer.provideMerge(groceryLive(fresh), replayDeps) {
+      const grocery = try GroceryService
+      return effect {
+        const submitted = try grocery.submitGroceryCart({
+          id: body.id,
+          idempotencyKey: admitted.operation.idempotencyKey,
+          correlationId: admitted.operation.correlationId,
+          by: admitted.by,
+        })
+        const auditSeq = try persistAndAuditVertical(tx, caller, "grocery", "concierge.grocery.createShoppingListLink", submitted.state)
+        return verticalOkJson(caller.householdId, "grocery", "createShoppingListLink", submitted.state, { handoff }, auditSeq, {
+          glance: deliveryGlance(submitted.state),
+          handoff,
+          operation: serializeProviderOperation(acked?.operation ?? admitted.operation),
+          correlationId: admitted.operation.correlationId,
+        })
+      } catch effect (err) => {
+        if (err instanceof GroceryRejected) return try denyMoved()
+        const denied = try denyGroceryBoundaryOrCommon(tx, caller.householdId, "createShoppingListLink", err)
+        if (denied !== undefined) return denied
+        throw err
+      }
+    }
   })
 }
 
@@ -3066,6 +3106,47 @@ export effect function handleConciergeHumanDeskGet(db: EnclaveDbClient, account:
   })
 }
 
+const POSTURE_EVIDENCE_MAX_AGE_MS = 15 * 60_000
+const POSTURE_EVIDENCE_MAX_SKEW_MS = 60_000
+
+function validateAgentPostureEvidence(
+  fido2Ok: boolean,
+  vdiOk: boolean,
+  evidence:
+    | {
+        readonly fido2CredentialId: string
+        readonly authenticatorDataHex: string
+        readonly clientDataHashHex: string
+        readonly fido2SignatureHex: string
+        readonly vdiSessionId: string
+        readonly vdiPostureDigestHex: string
+        readonly verifiedAtIso: string
+      }
+    | undefined,
+  nowMs: number,
+): string | undefined {
+  if (!fido2Ok && !vdiOk) return undefined
+  if (evidence === undefined) return "missing_posture_evidence"
+  if (evidence.authenticatorDataHex.length < 74 || /^0+$/.test(evidence.authenticatorDataHex)) {
+    return "invalid_fido2_authenticator_data"
+  }
+  if (evidence.fido2SignatureHex.length < 64 || /^0+$/.test(evidence.fido2SignatureHex)) {
+    return "invalid_fido2_signature"
+  }
+  if (/^0+$/.test(evidence.clientDataHashHex) || /^0+$/.test(evidence.vdiPostureDigestHex)) {
+    return "invalid_posture_digest"
+  }
+  const verifiedMs = Date.parse(evidence.verifiedAtIso)
+  if (
+    !Number.isFinite(verifiedMs) ||
+    verifiedMs < nowMs - POSTURE_EVIDENCE_MAX_AGE_MS ||
+    verifiedMs > nowMs + POSTURE_EVIDENCE_MAX_SKEW_MS
+  ) {
+    return "posture_evidence_stale"
+  }
+  return undefined
+}
+
 export effect function handleConciergeHumanDeskPost(
   request: Request,
   env: EnclaveEnv,
@@ -3074,6 +3155,7 @@ export effect function handleConciergeHumanDeskPost(
 ) {
   const body = try decodeBodyWith(request, decodeConciergeHumanDeskBody)
   const trustedSystem = hasTrustedSystemActor(request, env)
+  const nowMs = try Clock.currentTimeMillis
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const agentBy = deskSender(caller)
     const isAgentAction =
@@ -3097,6 +3179,15 @@ export effect function handleConciergeHumanDeskPost(
     }
     if (body.action === "evaluateAccess" && agentBy === undefined && !trustedSystem) {
       return try forbiddenActorDeny(tx, caller.householdId, "Auth", "concierge.human_desk.evaluateAccess.role_denied", "evaluateAccess", "ConciergeAgent")
+    }
+    if (body.action === "verifyAgentPosture") {
+      const evidenceError = validateAgentPostureEvidence(body.fido2Ok, body.vdiOk, body.evidence, nowMs)
+      if (evidenceError !== undefined) {
+        return try auditedDeny(tx, caller.householdId, "Auth", "concierge.human_desk.verifyAgentPosture.evidence_invalid", "AuditEnclaveService", 403, {
+          error: "posture_evidence_invalid",
+          reason: evidenceError,
+        })
+      }
     }
 
     const current = try loadConciergeVerticalState(tx, caller.householdId, "human-desk", humanDeskInitial, decodeHumanDeskState)

@@ -1729,6 +1729,7 @@ it("A ride the service never got can be booked again or cancelled, and so can th
   await expect.element(page.getByText("The ride service didn’t get this request. No car is booked.").first()).toBeVisible();
   await expect.element(again.first()).toHaveAttribute("data-story", 'spec/concierge/ridePlanning.md, "Story: Book a ride"');
   await expect.element(again.first()).toHaveAttribute("data-quint", "bookRide");
+  await expect.element(again.first()).toHaveAttribute("data-tablet-only", "true");
   const asked = await read();
   look = { householdId: "household-1", state: { ...asked, rides: asked.rides.map((r) => ({ ...r, vendorRef: `trip-${r.id}` })) }, notReceived: [] };
   await act(() => userEvent.click(again.first()));

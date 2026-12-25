@@ -26,6 +26,7 @@ import {
   type Services,
   tapMayBook,
 } from "@repo/concierge"
+import type * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
   type ActorRole,
   type AlertConcern,
@@ -33,6 +34,7 @@ import {
   type CallingService,
   type CareCircleService,
   type HazardKind,
+  type SealedVaultCiphertext,
   alertNumberOf,
   alertOf,
   decodeCareCircleState,
@@ -100,6 +102,10 @@ export function parseCircleMemberEntry(entry: unknown): {
 
 error EnclaveNotConnected {}
 error RideUnconfirmed {}
+error DocumentEnvelopeInvalid {}
+error DocumentIntegrityMismatch {}
+error DocumentHouseholdUnknown {}
+error DocumentKeyNotKept {}
 
 error NoPharmacyRefillChannel {}
 
@@ -110,39 +116,186 @@ export type TabletMedications = {
   readonly drugLookup: DrugLookupProvider.Shape
 }
 
-effect function encryptDocumentEnvelopeHex(req: {
+const DOCUMENT_VAULT_KEK_PREFIX = "grace.document.vault.kek.v1:"
+const DOCUMENT_VAULT_ORIGIN = "grace-tablet-documents"
+const HEX_KEY_RE = /^[0-9a-f]{64}$/u
+const HEX_EVEN_RE = /^(?:[0-9a-f]{2})+$/iu
+
+const SealedDocumentCiphertextSchema = Schema.Struct({
+  version: Schema.Literal(1),
+  itemId: Schema.NonEmptyString,
+  origin: Schema.NonEmptyString,
+  epoch: Schema.Int,
+  dekIvHex: Schema.NonEmptyString,
+  wrappedDekHex: Schema.NonEmptyString,
+  wrappedDekTagHex: Schema.NonEmptyString,
+  itemIvHex: Schema.NonEmptyString,
+  ciphertextHex: Schema.NonEmptyString,
+  authTagHex: Schema.NonEmptyString,
+})
+
+const DocumentPlaintextSchema = Schema.Struct({
+  version: Schema.Literal(1),
+  id: Schema.NonEmptyString,
+  name: Schema.NonEmptyString,
+  recipientId: Schema.String,
+  sha256Hex: Schema.NonEmptyString,
+  byteLength: Schema.Int,
+  contentBase64: Schema.String,
+})
+
+const SealedDocumentCiphertextJson = Schema.fromJsonString(SealedDocumentCiphertextSchema)
+const DocumentPlaintextJson = Schema.fromJsonString(DocumentPlaintextSchema)
+
+type DocumentEnvelopeRequest = {
   readonly id: string
   readonly name: string
   readonly recipientId: string
   readonly content?: Uint8Array
-}): string!unknown {
+}
+
+export type DecryptedDocumentEnvelope = {
+  readonly id: string
+  readonly name: string
+  readonly recipientId: string
+  readonly sha256Hex: string
+  readonly byteLength: number
+  readonly content: Uint8Array
+}
+
+export type DocumentVaultKeyStore = {
+  readonly loadOrCreateHouseholdKek: () => Uint8Array!unknown
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  let out = ""
+  for (const byte of bytes) out += byte.toString(16).padStart(2, "0")
+  return out
+}
+
+function hexToBytes(hex: string): Uint8Array | undefined {
+  if (!HEX_EVEN_RE.test(hex)) return undefined
+  const out = new Uint8Array(hex.length / 2)
+  for (let i = 0; i < out.length; i += 1) {
+    out[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16)
+  }
+  return out
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = ""
+  const chunkSize = 0x8000
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize))
+  }
+  return btoa(binary)
+}
+
+function base64ToBytes(encoded: string): Uint8Array {
+  const binary = atob(encoded)
+  const out = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i)
+  return out
+}
+
+export function createDocumentVaultKeyStore(
+  householdIdRef: Ref.Ref<string>,
+  storage: KeyValueStore.KeyValueStore | undefined,
+  cacheRef: Ref.Ref<Readonly<Record<string, string>>>,
+): DocumentVaultKeyStore {
+  return {
+    loadOrCreateHouseholdKek: () => effect {
+      const householdId = (try Ref.get(householdIdRef)).trim()
+      if (householdId === "") throw new DocumentHouseholdUnknown()
+      if (storage === undefined) throw new DocumentKeyNotKept()
+      const storageKey = DOCUMENT_VAULT_KEK_PREFIX + householdId
+      const cached = (try Ref.get(cacheRef))[storageKey]
+      if (cached !== undefined && HEX_KEY_RE.test(cached)) {
+        const cachedBytes = hexToBytes(cached)
+        if (cachedBytes !== undefined) return cachedBytes
+      }
+      const stored = try storage.get(storageKey)
+      if (stored !== undefined && HEX_KEY_RE.test(stored)) {
+        const storedBytes = hexToBytes(stored)
+        if (storedBytes !== undefined) {
+          try Ref.update(cacheRef, (current) => ({ ...current, [storageKey]: stored }))
+          return storedBytes
+        }
+      }
+      const generated = try Effect.try(() => defaultCryptoBackend.randomBytes(32))
+      const generatedHex = bytesToHex(generated)
+      try storage.set(storageKey, generatedHex)
+      try Ref.update(cacheRef, (current) => ({ ...current, [storageKey]: generatedHex }))
+      return generated
+    },
+  }
+}
+
+effect function encryptDocumentEnvelopeHex(
+  req: DocumentEnvelopeRequest,
+  keyStore: DocumentVaultKeyStore,
+): string!unknown {
+  const householdKek = try keyStore.loadOrCreateHouseholdKek()
   return try tryPromise(async () => {
-    const encoder = new TextEncoder()
-    const rawBytes = req.content ?? encoder.encode(req.name)
-    const digestHex = sha256Hex(rawBytes)
-    const payloadBytes = encoder.encode(
-      JSON.stringify({
-        id: req.id,
-        name: req.name,
-        recipientId: req.recipientId,
-        sha256Hex: digestHex,
-        byteLength: rawBytes.byteLength,
-      }),
-    )
-    const key = defaultCryptoBackend.randomBytes(32)
     try {
-      const sealed = await defaultCryptoBackend.sealVaultItem({
-        householdKek: key,
+      const encoder = new TextEncoder()
+      const rawBytes = req.content ?? encoder.encode(req.name)
+      const digestHex = sha256Hex(rawBytes)
+      const payloadBytes = encoder.encode(
+        JSON.stringify({
+          version: 1,
+          id: req.id,
+          name: req.name,
+          recipientId: req.recipientId,
+          sha256Hex: digestHex,
+          byteLength: rawBytes.byteLength,
+          contentBase64: bytesToBase64(rawBytes),
+        }),
+      )
+      const sealed: SealedVaultCiphertext = await defaultCryptoBackend.sealVaultItem({
+        householdKek,
         itemId: req.id,
-        origin: "grace-tablet-documents",
+        origin: DOCUMENT_VAULT_ORIGIN,
         epoch: 1,
         plaintext: payloadBytes,
       })
-      return `${sealed.itemIvHex}${sealed.ciphertextHex}${sealed.authTagHex}`
+      return bytesToHex(encoder.encode(JSON.stringify(sealed)))
     } finally {
-      zeroize(key)
+      zeroize(householdKek)
     }
   })
+}
+
+effect function decryptDocumentEnvelopeHex(
+  ciphertextHex: string,
+  keyStore: DocumentVaultKeyStore,
+): DecryptedDocumentEnvelope!unknown {
+  const envelopeBytes = hexToBytes(ciphertextHex)
+  if (envelopeBytes === undefined) throw new DocumentEnvelopeInvalid()
+  const envelopeJson = try Effect.try(() => new TextDecoder().decode(envelopeBytes))
+  const sealed = try Schema.decodeUnknownEffect(SealedDocumentCiphertextJson)(envelopeJson)
+  const householdKek = try keyStore.loadOrCreateHouseholdKek()
+  const plaintextBytes = try tryPromise(async () => {
+    try {
+      return await defaultCryptoBackend.openVaultItem({ sealed, householdKek })
+    } finally {
+      zeroize(householdKek)
+    }
+  })
+  const plaintextJson = try Effect.try(() => new TextDecoder().decode(plaintextBytes))
+  const parsed = try Schema.decodeUnknownEffect(DocumentPlaintextJson)(plaintextJson)
+  const content = try Effect.try(() => base64ToBytes(parsed.contentBase64))
+  if (content.byteLength !== parsed.byteLength || sha256Hex(content) !== parsed.sha256Hex) {
+    throw new DocumentIntegrityMismatch()
+  }
+  return {
+    id: parsed.id,
+    name: parsed.name,
+    recipientId: parsed.recipientId,
+    sha256Hex: parsed.sha256Hex,
+    byteLength: parsed.byteLength,
+    content,
+  }
 }
 
 // spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
@@ -251,8 +404,9 @@ export function circleHandlers(
     const c = try circle.state()
     const activeIds = c.knownIds.filter((id) => id !== "senior" && id !== "graceHelp" && statusOf(c, id) === "ActiveMember")
     const callableIds = activeIds.filter((id) => personOf(c, id).hasCompanion === true)
-    const seeIds = callableIds.filter((id) => personOf(c, id).canViewScreen)
-    const helpIds = c.videoCallingEnabled ? seeIds.filter((id) => personOf(c, id).canControlScreen) : []
+    const remoteOn = c.videoCallingEnabled && c.remoteControlEnabled
+    const seeIds = remoteOn ? callableIds.filter((id) => personOf(c, id).canViewScreen) : []
+    const helpIds = remoteOn ? seeIds.filter((id) => personOf(c, id).canControlScreen) : []
     const primaryCaregiverId = callableIds.find((id) => roleOf(c, id) === "PrimaryCaregiver") ?? activeIds.find((id) => roleOf(c, id) === "PrimaryCaregiver") ?? ""
     const primaryId = c.carePlan === "ManagedMemorySupport" && helpIds.includes(primaryCaregiverId) ? primaryCaregiverId : ""
     remote.send({
@@ -571,6 +725,7 @@ export function memoryHandlers(
   savedDetails: SavedDetailsMachine.Shape,
   enclave: EnclaveSyncClient,
   run: RunCareEffect,
+  documentKeyStore: DocumentVaultKeyStore,
 ) {
   return {
     proposeSavedDetail: (proposedFact: FactProposal) => run(effect () => {
@@ -588,12 +743,13 @@ export function memoryHandlers(
     forgetAllSavedDetails: () => run(effect () => {
       try savedDetails.send({ type: "forgetAll", answer: "ForgetEverything" }, sentBy("MemoryUser"))
     }, "Nothing to forget"),
+    decryptSharedDocument: (ciphertextHex: string) => decryptDocumentEnvelopeHex(ciphertextHex, documentKeyStore),
     shareMediaWithFamily: (req: { readonly kind: "photo" | "document"; readonly id: string; readonly name: string; readonly recipientId: string; readonly content?: Uint8Array }) => run(effect () => {
       if (!enclave.configured) {
         throw new EnclaveNotConnected()
       }
       if (req.kind === "document") {
-        const ciphertextHex = try encryptDocumentEnvelopeHex(req)
+        const ciphertextHex = try encryptDocumentEnvelopeHex(req, documentKeyStore)
         try enclave.postDocuments({
           action: "ingest",
           documentId: req.id,

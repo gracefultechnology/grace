@@ -78,7 +78,7 @@ added yet, each was removed, or each one’s Email switch is off, Email shows
 "Get your email on this tablet" with two choices only: Connect your email,
 which opens Settings › Email & calendar, and Ask Grace to help. It has no
 Write, no search and no folders
-(`prototype/index.html:2122–2123`). Switching off the Email of the
+(`prototype/grace.js` `mailView`). Switching off the Email of the
 last account that had it on brings this screen, and as soon as one account
 has Email on, Email shows its folders and Write again.
 
@@ -114,7 +114,7 @@ says why, so the card has no note or button of its own. Only then does it say
 shown accounts’ inboxes, or "All caught up". Its rows come from what Grace is
 shown of the inboxes: the unread ones when there are any, else every inbox
 row; the shell shows the first two in the list’s newest-first order
-(`prototype/index.html:1946–1949`). A hidden account’s unread email
+(`prototype/grace.js` `homeCards`). A hidden account’s unread email
 is never counted and never shown. Tapping the card while offline is the
 notices’ concern, not this card’s. The first shown account that needs her to
 sign in again is the one Home’s banner names.
@@ -459,7 +459,7 @@ pure def lawStartFromIsAChoice(registry: A::Accounts, sources: List[MailSource],
 ### Writing starts at Who is it to?, and Cc and Bcc show once opened or used
 
 Write, Forward and Share from Photos or Documents open the recipient picker for To before
-the composer (`prototype/Grace Prototype.html:2009–2011`). That first
+the composer (`prototype/grace.js` `mailCompose`). That first
 picker’s Back reads "Inbox" and discards the new email. Write opens it in the
 account a new email starts from, and the first person she picks there moves
 an email with nothing attached to the account that person starts from

@@ -11,6 +11,7 @@ import { Machine as Proposal } from "../gen/app__proposal.effect.vibe";
 import type { Origin } from "../gen/app__request.ts";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { Agent, type GraceAction } from "../src/agent.vibe";
+import { CarePlatform, type CareBoundary } from "../src/carePlatform.vibe";
 import { hostStarted, pageMoved, stepDone, stepNotDone } from "../src/conversation.vibe";
 import { day, dayOf, midnight } from "../src/calendar.vibe";
 import { resolveApiOrigin } from "../src/graceAccount.vibe";
@@ -26,11 +27,13 @@ import { client, modelTurns, otherPassword, script, signIn } from "./cloud.vibe"
 import { pageCommand } from "@elizaos/os/browser/runtime/page-command.mjs";
 import { pageGuidance } from "@elizaos/os/browser/runtime/page-guidance.mjs";
 import { androidPagePluginAtItsBoundary, launch, launchTablet } from "./journey.tsx";
+import { helperInControl } from "./liveCall.ts";
 import { deviceAgent, sentTurn } from "./appBrowserHelpers.tsx";
 import { agentTextLimit, saidEarlier, tabletShows } from "../src/agentTurn.ts";
 import { healthBoundary } from "../src/healthGuard.vibe";
 import { Conversation } from "../src/conversation.vibe";
 import { application } from "../src/app.vibe";
+import { fixtureRelay } from "./speechRelay.ts";
 import { signedInTablet } from "./tabletAccount.ts";
 import { actOnScreen, allowOutlook, captureSignedOutChat, connected, emergencyJourney, emergencyMoments, expectPhoneAdviceWithoutModel, mount, mountAccounts } from "./screen.tsx";
 import "../src/main.css";
@@ -54,6 +57,26 @@ const dateOf = (n: number) => new Date(midnight(n)).toLocaleDateString("en-CA");
 const tile = (n: number) => new RegExp(`^(Today|${new Date(midnight(n)).toLocaleDateString("en-US", { weekday: "short" })})\\s*${new Date(midnight(n)).getDate()}(\\s*has plans)?$`);
 const mondayOf = (n: number) => n - ((new Date(n * day).getUTCDay() + 6) % 7);
 const row = (title: string, tag: string) => page.getByRole("button", { name: new RegExp(`${title}.*${tag}`) });
+
+const speechService = () => {
+  const path = "/api/v1/voice/speech";
+  const lease = { version: 1, sessionId: crypto.randomUUID(), token: "8".repeat(42) + "A" };
+  const originalFetch = window.fetch.bind(window);
+  const minted = vi.spyOn(window, "fetch").mockImplementation((input, options) => {
+    const { pathname } = new URL(input instanceof Request ? input.url : input, location.href);
+    if (!pathname.startsWith(path)) return originalFetch(input, options);
+    return Promise.resolve(Response.json(pathname.endsWith("/session")
+      ? { ...lease, expiresAt: new Date(Date.now() + 60_000).toISOString(), wsUrl: `ws://localhost:8787${path}/ws?sessionId=${lease.sessionId}` }
+      : { revoked: true }));
+  });
+  const relay = fixtureRelay({ token: lease.token, path: path + "/ws" });
+  vi.stubGlobal("WebSocket", relay.Socket);
+  onTestFinished(() => {
+    minted.mockRestore();
+    vi.unstubAllGlobals();
+  });
+  return relay;
+};
 
 const kept = (withOutlook: boolean) => {
   const first = connected(initial, "Gmail", gmail, "Gmail");
@@ -1297,7 +1320,8 @@ it("Path A keeps messages[0] byte-identical across turns and surfaces, injects v
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "A streamed reply arrives in order and ends the turn once"
 it("Path B warms on open, ignores provisional tokens, streams settled reply text, and reports barge-in via /heard", async () => {
   const { agent, requests, listeners, warmed, heardReports, created } = deviceAgent();
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent }));
+  const relay = speechService();
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, agent }));
   await mount(runtime);
   await expect.poll(() => runtime.runSync(Effect.flatMap(Workspaces, (machine) => machine.get())).device.reasoningAvailable).toBe(true);
 
@@ -1306,6 +1330,7 @@ it("Path B warms on open, ignores provisional tokens, streams settled reply text
 
   const workspace = await runtime.runPromise(Workspaces);
   await expect.poll(() => runtime.runSync(workspace.get()).assistant.conversation.turn).toBe("Ready");
+  relay.holdComplete = true;
   await act(() => runtime.runPromise(Effect.gen(function* () {
     const current = yield* workspace.get();
     const { connectivity, reasoningAvailable, observationAllowed } = current.device;
@@ -1612,21 +1637,22 @@ it('Cues on the sample bill pages (spec/app/billCues.md, "Story: See on the page
 
 type TabletBill = Awaited<ReturnType<typeof payBillOnTablet>>;
 
-async function payBillOnTablet(bank: string, account: Parameters<typeof launchTablet>[1]["account"], task: "PayBill" | "WebWalkthrough" = "PayBill", folder: SampleSite = "bill") {
+async function payBillOnTablet(bank: string, account: Parameters<typeof launchTablet>[1]["account"], task: "PayBill" | "WebWalkthrough" = "PayBill", folder: SampleSite = "bill", helped?: { care: CareBoundary; press: typeof tap }) {
+  const press = helped?.press ?? tap;
   const site = await sampleBillSite(bank, folder);
   const { agent, requests, answer } = deviceAgent();
-  const { ui, workspace, runtime } = await launchTablet(site.surface.plugin, { agent, account });
+  const { ui, workspace, runtime } = await (helped ? launch(site.surface.plugin, { native: false, agent, care: helped.care }) : launchTablet(site.surface.plugin, { agent, account }));
   await expect.poll(() => workspace().device.reasoningAvailable).toBe(true);
   await expect.poll(() => document.querySelector("[data-grace-websites]")).not.toBeNull();
-  await tap(ui.getByRole("button", { name: "Internet", exact: true }));
+  await press(ui.getByRole("button", { name: "Internet", exact: true }));
   await act(() => ui.getByRole("textbox", { name: "Address" }).fill(bank));
-  await tap(ui.getByRole("button", { name: "Go", exact: true }));
+  await press(ui.getByRole("button", { name: "Go", exact: true }));
   site.surface.finished(bank);
   await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
-  await tap(ui.getByRole("button", { name: "Ask Grace", exact: true }));
+  await press(ui.getByRole("button", { name: "Ask Grace", exact: true }));
   const say = async (words: string) => {
     await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill(words));
-    await tap(ui.getByRole("button", { name: "Send", exact: true }));
+    await press(ui.getByRole("button", { name: "Send", exact: true }));
   };
   const answered = async (index: number, text: string, actions: readonly GraceAction[] = []) => {
     await answer(index, { text, isQuestion: false, answers: [], actions });
@@ -1640,7 +1666,7 @@ async function payBillOnTablet(bank: string, account: Parameters<typeof launchTa
   await say(asked);
   await expect.poll(() => sentTurn(requests[0]?.body).said).toBe(asked);
   await reply(0, "I'll go through it with you.", [{ kind: "beginTask", task, goal: task === "PayBill" ? "Pay my Riverside Power bill" : "Sign in to Riverside Power" }]);
-  await tap(ui.getByRole("button", { name: "Start guided walkthrough", exact: true }));
+  await press(ui.getByRole("button", { name: "Start guided walkthrough", exact: true }));
   await expect.poll(() => workspace().assistant.presentation).toBe("Compact");
   const panel = ui.getByRole("region", { name: "Grace", exact: true });
   await expect.element(panel).toHaveAttribute("data-size", "compact");
@@ -1738,6 +1764,49 @@ it("On the tablet Grace shows what the bill page says, waits for her yes, and fi
   await expect.poll(async () => (await prepared()).fillBy).toBe("PersonFills");
   expect(bill.workspace().commitment.stage).toBe("Empty");
   expect(bill.pressed).toEqual([]);
+});
+
+// spec/shared/calling.md, "A helper's tap on a button only Margaret may press shows as a point and is never dispatched"; spec/app/prep.md, "Story: Understand the bill before deciding how to pay"
+it("A helper in control only points at Grace's questions about a bill, and Margaret's own tap answers them", async () => {
+  const bank = "https://riverside.example/bill/";
+  const helper = helperInControl();
+  const press: typeof tap = (target) => act(() => {
+    const element = target instanceof Element ? target : target.element();
+    (element as HTMLElement).click();
+    return Promise.resolve();
+  });
+  const bill = await payBillOnTablet(bank, signedInTablet("bill-owner", "bill-lease"), "PayBill", "bill", { care: helper.care, press });
+  const { ui, runtime } = bill;
+  const prepared = () => runtime.runPromise(Effect.flatMap(Walkthrough, (guide) => guide.prepState()));
+  const call = async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).remote;
+  const helperOnlyPoints = async (name: string) => {
+    const chip = ui.getByRole("button", { name, exact: true });
+    await expect.element(chip).toBeVisible();
+    await expect.poll(() => {
+      const box = chip.element().getBoundingClientRect();
+      return chip.element().contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    }).toBe(true);
+    const before = await prepared();
+    const { controller, viewportEpoch } = await call();
+    expect(controller).toBe("anna");
+    helper.taps(name, chip.element(), viewportEpoch);
+    await expect.poll(() => helper.acks.find((ack) => ack.requestId === name)).toMatchObject({ status: "Rejected", error: "target_not_actionable" });
+    expect((await call()).lastCommandStatus).toBe("PointedOnly");
+    expect(await prepared()).toEqual(before);
+    return chip;
+  };
+  await graceSaysNextStep(bill, "amount", bank + "amount.html", "Here is your bill.", (website) => {
+    const accounts = website.createElement("select");
+    accounts.append(new Option("Checking 123456789012", "checking"));
+    const from = website.createElement("label");
+    from.append("Pay from ", accounts);
+    website.querySelector("form")!.prepend(from);
+  });
+  await press(await helperOnlyPoints("Yes, that's right"));
+  await press(await helperOnlyPoints("Pay $84.12 today"));
+  await helperOnlyPoints("Yes, fill it in");
+  await press(await helperOnlyPoints("No, I'll do it"));
+  await expect.poll(async () => (await prepared()).fillBy).toBe("PersonFills");
 });
 
 const couldNotPoint = ({ runtime }: TabletBill) =>

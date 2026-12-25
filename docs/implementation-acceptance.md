@@ -9,9 +9,32 @@ the device exercise that walks it on the tablet emulator.
 The rows cover the owner's directions of November 2026 (DIR) and every id of
 the PRD's build plan and requirements reference
 ([prototype/prd.md](../prototype/prd.md), lines 1776 to 2215). A PRD id the
-new direction replaces is `superseded`, with what replaces it. The
-[requirements coverage](requirements-coverage.md) maps the specs to these
-ids in more detail.
+new direction replaces is `superseded`, with what replaces it. Story-to-shell
+and test coverage is tracked directly in `spec/` and verified with
+`pnpm exec vibestack qa trace --json`.
+
+## Current platform architecture (Tablet, Companion, Concierge, Enclave)
+
+- **Tablet Home & 8 Web Shortcuts (`spec/app/shell.md`, `spec/app/shortcuts.md`)**:
+  Home uses a 7-stop horizontal card track by default (`Email`, `Calendar`,
+  `Files`, `Shortcuts` with 8 quarter-tile web shortcuts, `Passwords`,
+  `Reminders`, `Settings`), expanding to 8 stops when Video Calling is enabled
+  (`videoCallingEnabled` / `?calling=1`).
+- **Companion App & Caregiver Access (`spec/companion/index.md`, `apps/companion/`)**:
+  Dedicated caregiver Companion web/native app (with iOS Xcode and Android
+  Gradle Capacitor projects under `apps/companion/ios/` and
+  `apps/companion/android/`) supporting Care Circle roles, paired household
+  management, zero-knowledge Vault custody, Services Hub, and the `/concierge`
+  operator console.
+- **Video Calling & Assisted Control (`spec/shared/calling.md`)**:
+  Video Calling is off by default and enabled only by explicit household flag
+  (`videoCallingEnabled`). There is no silent drop-in; every call requires an
+  explicit answer, and remote screen control enforces a hardware-accessible
+  kill switch (`<150ms`) and private-screen redaction.
+- **HIPAA Zone-1 Enclave & Zone-2 Boundary (`spec/cloud/enclave.md`, `spec/platform/`)**:
+  PHI stays strictly in the executed-BAA Zone-1 enclave (`infra/hipaa-enclave/`)
+  with per-household H-DEK crypto-shredding and 6-year WORM audit chains;
+  Zone-2 cloud traffic passes through a fail-closed per-vendor scrubber.
 
 ## Eliza integration inventory
 
@@ -242,7 +265,7 @@ adapters. Those modules are outside the Grace deployment dependency graph.
 
 | Area | Observed result | Remaining launch work |
 | --- | --- | --- |
-| Browser guidance | Grace imports `@elizaos/cloud/clef-decisions` from its pinned Eliza checkout. The copied SDK was removed. A local Worker with real PostgreSQL and the real Workers AI binding returned 401 for an anonymous caller, 403 for an account mismatch, and selected the expected library-hours link for the signed-in account. The same signed-in account selected the expected link through the public production API after email verification. Chromium exercised account changes and stale page targets. The browser qualification also exercises the upstream staging API. [Browser qualification](specification-plan.md#release-qualification-and-remaining-work) | Exercise the signed tablet’s native credential, page highlight and manual tap together through the deployed Grace Worker. |
+| Browser guidance | Grace imports `@elizaos/cloud/clef-decisions` from its pinned Eliza checkout. The copied SDK was removed. A local Worker with real PostgreSQL and the real Workers AI binding returned 401 for an anonymous caller, 403 for an account mismatch, and selected the expected library-hours link for the signed-in account. The same signed-in account selected the expected link through the public production API after email verification. Chromium exercised account changes and stale page targets. The browser qualification also exercises the upstream staging API. | Exercise the signed tablet’s native credential, page highlight and manual tap together through the deployed Grace Worker. |
 | Account credits | Real PostgreSQL recorded one credit across an initial credit, an exact replay, a replay with a different amount and an invalid amount. [Worker funding decision](https://github.com/elizaOS/eliza/commit/dd0632672a9f2365ee66132d83d9252242266ca3) In the isolated Grace Stripe sandbox the Worker opened a USD 30/month Checkout session. Stripe's test payment method paid the subscription through its API. Signed webhooks granted the allowance once and revoked access after cancellation. On Grace `ace4d8e`, a signed-in test user opened the Stripe-hosted card form from Grace and submitted a sandbox payment. Stripe reported a completed checkout and paid invoice. Grace returned the user to the same account with the subscription active. The test subscription was then cancelled. | Production checkout, subscription events and the portal need the live Grace credential, webhook and portal configuration in Eliza Labs. |
 | Android Node | Eliza published Node.js 26.13.1 for arm64-v8a and x86_64. Both downloaded archives matched their producer digests. Verification checked the original license, signed Node.js source checksum, binary hash, Android interpreter, system libraries and 16 KiB load alignment. The published runtime lock in `56d0508` was used to build and verify launcher and standalone debug APKs on both architectures. The ARM64 executable returned `v26.13.1` and `android/arm64` on an API 36 emulator. Grace built both release-signed ARM64 flavors. On the `d270a80` Eliza pin both packages contained the verified Node executable and agent bundle. Android recorded the signed standalone app’s first draw on an API 37.2 emulator. Its signed launcher rendered Home on an API 36 tablet emulator and Android verified the Grace App Link. The Android process-owner repair let the official Node runtime open its private PGlite database and answer authenticated local requests. At the `21fac1f` Eliza pin, all four launcher APKs passed the content check (sizes and SHA-256 in the [app README](../apps/app/README.md#android)). [Runtime release](https://github.com/elizaOS/eliza/releases/tag/android-node-v26.13.1-ndk-29.0.14206865) · [Grace release pin](https://github.com/gracefultechnology/grace-new/pull/84) · [Upstream lock](https://github.com/elizaOS/eliza/pull/39874) · [Android process owner](https://github.com/gracefultechnology/grace-new/pull/88) | Complete account sign-in, native browser pointing and microphone operation on the signed release. |
 | Full Grace check | Six simulations hit the 60-minute limit on the launch checkout. They cover Assistant, Execution, Workspace, Website Requests, Email and Setup. The run also reported pending spec and contract reviews. | Complete the simulations on the integrated source and reconcile the reviews for owner acceptance. |
@@ -730,7 +753,7 @@ no rule states it.
 | BUILD 09 | Approved payment and verified outcome | n/a | n/a | n/a | n/a | superseded: the plan's waves order the work; its ids keep their own rows |
 | BUILD 10 | Technical enforcement and diagnosis | n/a | n/a | n/a | n/a | superseded: the plan's waves order the work; its ids keep their own rows |
 | BUILD 11 | Live proof, reset and test boundaries | n/a | n/a | n/a | n/a | superseded: the plan's waves order the work; its ids keep their own rows |
-| SCOPE 01 | Delivery exclusions | n/a | n/a | n/a | n/a | superseded in part. Now in: onboarding and set-up (DIR 05), cloud login (DIR 04), email, attachments and connectors (DIR 02, DIR 09a), calendar (DIR 09b), reminders and notices (DIR 09c), Files and file pickers (DIR 09d, DIR 03a), Grace's own Settings (DIR 08), general tasks (DIR 01), Passwords (DIR 12), “Hey Grace” while Grace is in the foreground (DIR 06). Still out: system-wide wake, automatic codes, creating a biller or provider account, new cards or banks, autopay, third-party app control, OCR, rich history, cellular and SIM, Bluetooth pairing, proactive tasks, companion app, caregiver access, multiuser memory, parallel tasks, a workflow builder, broad website claims, offline assistance |
+| SCOPE 01 | Delivery exclusions | n/a | n/a | n/a | n/a | superseded in part. Now in: onboarding and set-up (DIR 05), cloud login (DIR 04), email, attachments and connectors (DIR 02, DIR 09a), calendar (DIR 09b), reminders and notices (DIR 09c), Files and file pickers (DIR 09d, DIR 03a), Grace's own Settings (DIR 08), general tasks (DIR 01), Passwords (DIR 12), “Hey Grace” while Grace is in the foreground (DIR 06), 7-stop (8 with `?calling=1`) Home track with 8 web shortcuts (`spec/app/shell.md`, `spec/app/shortcuts.md`), Companion app and Care Circle caregiver access (`apps/companion/`, `spec/companion/index.md`), and opt-in Video Calling with no drop-in (`spec/shared/calling.md`). Still out: system-wide wake, automatic codes, creating a biller or provider account, new cards or banks, autopay, third-party app control, cellular and SIM, Bluetooth pairing, silent drop-in calling, multiuser memory, parallel tasks, a workflow builder, broad website claims, offline assistance |
 | SCOPE 02 | Phase 1 and Phase 2 boundaries | n/a | n/a | n/a | n/a | superseded by decision 4: one delivery for user QA |
 | GATE 01 | Preparation and payment on a real biller | `commitment.md` "Review and authorize the exact payment" | the JOURNEY rows | `task` | `bill` | user QA on the real tablet (decision 4); the test-site run is open (task-shell-bill) |
 | GATE 02 | Reasoning without prerecorded actions | planned `request.md` | `execution.md` "Only classified ordinary operations use the generic dispatch path" | `eval`, `task` | `bill` | open (model-eval-run, task-shell-bill); on a real site: user QA |

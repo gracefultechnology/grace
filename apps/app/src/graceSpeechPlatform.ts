@@ -56,6 +56,7 @@ export type SpeechUplink = {
 export type Microphone = {
   hold: () => void;
   attach: (uplink: SpeechUplink) => void;
+  detach: () => void;
   turn: (generation: number | null) => void;
   rest: () => void;
   close: () => Promise<void>;
@@ -191,6 +192,9 @@ export async function openMicrophone(signal: AbortSignal, heldBytes: number): Pr
         if (closed || !holding || uplink) return;
         uplink = next;
         flush();
+      },
+      detach() {
+        uplink = undefined;
       },
       turn(next) {
         if (next === recordedIn) return;

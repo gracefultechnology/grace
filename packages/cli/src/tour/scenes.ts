@@ -100,12 +100,15 @@ export const scenes = {
       tablet: [
         swipe(current(button("Page 2"))), verify(seen(card("Reminders"))), still("page-2"),
         page(3), verify(seen(card("Photos"))), still("page-3"),
-        page(4), verify(seen(card("YouTube"))), verify(seen(card("Spotify"))), still("page-4"),
-        page(5), verify(seen(card("TaskRabbit"))), verify(seen(card("Facebook"))), still("page-5"),
+        page(4), verify(seen(card("YouTube"))), verify(seen(card("Spotify"))), verify(seen(card("Instacart"))), verify(seen(card("Uber"))), still("page-4"),
+        page(5), verify(seen(card("TaskRabbit"))), verify(seen(card("Facebook"))), verify(seen(card("Instagram"))), verify(seen(card("Wikipedia"))), still("page-5"),
         page(6), verify(seen(card("Documents"))), still("page-6"),
         page(7), verify(seen(card("Passwords"))), still("page-7"),
       ],
     },
+    unfilmable: [
+      { moment: "Eighth Home stop for Video calling", reason: "Video calling is off by default and adds an eighth stop only when ?calling=1 or videoCallingEnabled is set." },
+    ],
   },
   "2.2": {
     title: "Reminders and morning check-in",

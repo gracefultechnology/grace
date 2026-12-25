@@ -37,6 +37,8 @@ export function ServicesSetUp({ services }: { readonly services: Services }) {
               variant="prominent"
               size="pill"
               disabled={!online || address.trim() === ""}
+              data-story='spec/concierge/homeServices.md, "Story: Margaret sets up Services"'
+              data-quint="setUpServices"
               onClick={() => {
                 void run((care) => care.setUpHomeServices(address.trim()));
                 setAddress("");
@@ -59,6 +61,8 @@ export function ServicesSetUp({ services }: { readonly services: Services }) {
             variant="tinted"
             size="pill"
             disabled={!online || !(limitCents > 0)}
+            data-story='spec/concierge/homeServices.md, "Story: Margaret sets up Services"'
+            data-quint="setServiceCap"
             onClick={() => {
               void run((care) => care.setHomeServiceLimit(limitCents));
               setLimit("");
@@ -99,6 +103,8 @@ export function ServicesSetUp({ services }: { readonly services: Services }) {
             variant="tinted"
             size="pill"
             disabled={!online || proName.trim() === "" || phone === undefined}
+            data-story='spec/concierge/homeServices.md, "Story: Margaret sets up Services"'
+            data-quint="addTrustedPro"
             onClick={() => {
               if (phone === undefined) return;
               void run((care) => care.addHomeTrustedPro(proName.trim(), phone));

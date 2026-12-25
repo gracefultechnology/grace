@@ -330,6 +330,7 @@ export function createState(seed = 1) {
       fullscreen: false,
       theater: false,
       playbackRate: 1,
+      quality: '1080p HD',
     },
     lastSearchQuery: '',
     lastSearchFilters: {},
@@ -514,6 +515,9 @@ export function createState(seed = 1) {
       if (typeof patch.fullscreen === 'boolean') state.player.fullscreen = patch.fullscreen;
       if (typeof patch.theater === 'boolean') state.player.theater = patch.theater;
       if (typeof patch.playbackRate === 'number') state.player.playbackRate = patch.playbackRate;
+      if (typeof patch.quality === 'string' && ['Auto (1080p)', '1080p HD', '720p', '480p', '360p'].includes(patch.quality)) {
+        state.player.quality = patch.quality;
+      }
       const player = state.player;
       const changed = before.videoId !== player.videoId;
       if (changed) state.playback = {};
