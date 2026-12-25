@@ -172,7 +172,11 @@ pure def lawCheckMyEmailNeedsACodeByEmailAndAMailbox(sentBy: CodeSentBy, mailbox
 ### The browser toolbar shows at most one contextual pill, prioritizing secure login assist over Home shortcut actions
 
 A loaded HTTPS or loopback test page may offer help with a visible login form.
-Android handles account selection and filling. Grace never reads a password.
+Where she saved a login for that exact address, the pill names the website and
+opens Passwords, where she shows or copies the login. She then types or pastes
+it on the page and taps Sign in herself. This browser cannot fill a login into
+the page yet, so neither the pill nor Grace says that it will. Grace never
+reads a password.
 Otherwise, Add to Home saves a single shortcut, only when space remains and
 the domain is missing. There is no second Shortcuts action, saved badge or
 removal button in the browser. Editing and removal live in Home shortcuts.

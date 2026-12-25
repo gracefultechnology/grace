@@ -2553,7 +2553,7 @@ it('Follow one reviewed plan across apps (spec/app/workspace.md, "Story: Follow 
     await tap(page.getByRole("button", { name: "Home", exact: true }));
     await openBrowserAndAsk();
     await send("fill my password");
-    await routeTo(page.getByText("Ask Grace to use a saved password.", { exact: true }));
+    await routeTo(page.getByText("Show or copy your login in Passwords, then type it on the page.", { exact: true }));
     await tap(page.getByRole("button", { name: "Home", exact: true }));
     await tap(page.getByRole("button", { name: "Page 7", exact: true }));
     await tap(page.getByRole("button", { name: /^Passwords\b/ }));

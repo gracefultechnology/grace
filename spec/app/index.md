@@ -73,9 +73,10 @@ The application in `apps/app` is a Capacitor Android application. The MVP ships 
 
 > I can open Passwords from the last Home page and immediately find,
 > add, change or delete a saved sign-in, even if my tablet has no screen lock.
-> I can tap to show or copy a password. When I ask Grace to sign in on a website,
-> Android lets me choose a matching account. Grace can point to these controls
-> without receiving a password. I can also manage payment cards privately on my tablet.
+> I can tap to show or copy a password. On a website whose sign-in I saved, a
+> Saved login button opens Passwords; I enter the sign-in on the page and tap
+> Sign in myself. Grace can point to these controls without receiving a
+> password. I can also manage payment cards privately on my tablet.
 
 ### Passwords displays sign-in details only while the vault is available
 

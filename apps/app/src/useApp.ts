@@ -695,7 +695,7 @@ const selectPasswordGuide = (state: PasswordViewState | undefined): PasswordGuid
 });
 
 const passwordRequests = new WeakMap<Runtime, (revision: number) => Promise<boolean>>();
-const loginFillGuides = new WeakMap<Runtime, () => Promise<boolean>>();
+const savedLoginGuides = new WeakMap<Runtime, () => Promise<boolean>>();
 
 export function usePasswordGuide() {
   const runtime = useRuntime();
@@ -705,12 +705,12 @@ export function usePasswordGuide() {
     request = (revision: number) => runtime.runPromise(Effect.flatMap(Effect.service(Passwords), (service) => service.guideTyped(revision)));
     passwordRequests.set(runtime, request);
   }
-  let guideLoginFill = loginFillGuides.get(runtime);
-  if (!guideLoginFill) {
-    guideLoginFill = () => runtime.runPromise(Effect.flatMap(Effect.service(Passwords), (service) => service.guideLoginFill()));
-    loginFillGuides.set(runtime, guideLoginFill);
+  let guideSavedLogin = savedLoginGuides.get(runtime);
+  if (!guideSavedLogin) {
+    guideSavedLogin = () => runtime.runPromise(Effect.flatMap(Effect.service(Passwords), (service) => service.guideSavedLogin()));
+    savedLoginGuides.set(runtime, guideSavedLogin);
   }
-  return useMemo(() => ({ guide, mic, request, guideLoginFill }), [guide, mic, request, guideLoginFill]);
+  return useMemo(() => ({ guide, mic, request, guideSavedLogin }), [guide, mic, request, guideSavedLogin]);
 }
 
 const pointings: Record<GuidanceKind, GuidePointing["kind"]> = { Look: "point", Tap: "instruction", Done: "confirm" };

@@ -66,10 +66,10 @@ export const GRACE_APP_GUIDE_SECTIONS: readonly GraceAppGuideSection[] = [
     id: "website-sign-in",
     title: "Signing In on a Website",
     heading: "Signing in on a website",
-    keywords: ["sign in", "log in", "login", "password", "code", "OTP", "username", "bank", "PERSON ONLY", "private", "Fill login"],
+    keywords: ["sign in", "log in", "login", "password", "code", "OTP", "username", "bank", "PERSON ONLY", "private", "Saved login"],
     content: [
       "The person signs in themselves, on the website’s own page. When they ask to sign in, point at the page’s own sign-in box or button and let them type and tap; you never see passwords or verification codes.",
-      "When a saved login matches the secure site, point out the Fill login button named for that site. Let the person choose the login and tap Sign in. The person enters any codes privately.",
+      "When a saved login matches the secure site, the toolbar shows a button named Saved … login. It opens Passwords, where the person shows or copies the login; then they type or paste it on the website and tap Sign in themselves. Never say that you or the tablet will fill in a login. The person enters any codes privately.",
       "Whenever Private fields on page or PERSON ONLY controls appear (passwords, sign-in, OTP codes and their submit buttons), never emit walkthroughStep or stageCommitment for them: ask the person to enter credentials or code and submit on the website, then tell you when done (with actions: []).",
     ].join(" "),
   },
