@@ -371,3 +371,27 @@ lemma lawAWaitingListOpensWithHers_ensures(owned: SavedDetails, waiting: SavedDe
     DistinctMeansOneKey(both);
   }
 }
+
+lemma DetailOfKindIsHeld(d: SavedDetails, wanted: app__memory_FactKind, website: string)
+  ensures detailOfKind(d, wanted, website) != app__memory_initial ==>
+    detailOfKind(d, wanted, website) in d.facts && detailOfKind(d, wanted, website).kind == wanted && usableOn(detailOfKind(d, wanted, website), website)
+{
+  var p := (f: app__memory_PersonalFact) => ((f.kind == wanted) && usableOn(f, website));
+  var held := ProofLib.Filter(p, d.facts);
+  assert detailOfKind(d, wanted, website) == (if |held| == 1 then held[0] else app__memory_initial);
+  if |held| == 1 {
+    ProofLib.FilterMember(p, d.facts, held[0]);
+  }
+}
+
+lemma lawAFieldTakesASavedDetailOfItsKind_ensures(d: SavedDetails, wanted: app__memory_FactKind, website: string)
+  ensures (lawAFieldTakesASavedDetailOfItsKind(d, wanted, website) == true)
+{
+  DetailOfKindIsHeld(d, wanted, website);
+}
+
+lemma lawADetailBeingChangedIsNeitherToldNorFilled_ensures(d: SavedDetails, wanted: app__memory_FactKind, website: string)
+  ensures (lawADetailBeingChangedIsNeitherToldNorFilled(d, wanted, website) == true)
+{
+  DetailOfKindIsHeld(d, wanted, website);
+}

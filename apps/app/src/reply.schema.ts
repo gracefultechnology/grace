@@ -8,6 +8,7 @@ import type { DeleteScope } from "../gen/app__calendarView.effect.vibe"
 import type { Folder } from "../gen/app__emailItem.effect.vibe"
 import type { GuidedStep } from "../gen/app__workspace.effect.vibe"
 import type { LibraryApp } from "../gen/app__files.effect.vibe"
+import type { FactKind } from "../gen/app__memory.effect.vibe"
 
 export const WalkthroughTaskKind = Schema.Literals(["PayBill", "BookAppointment", "WebWalkthrough"])
 export type WalkthroughTaskKind = typeof WalkthroughTaskKind.Type
@@ -30,6 +31,8 @@ const Day = Schema.String.annotate({ description: "a date written YYYY-MM-DD" })
 const Clock = Schema.String.annotate({ description: "a time written HH:MM on a 24-hour clock" }).check(Schema.isPattern(/^([01]\d|2[0-3]):[0-5]\d$/))
 const of = <T extends string>() => <const L extends readonly [T, ...T[]]>(literals: L) => Schema.Literals(literals)
 const Repeat = of<Recurrence>()(["Once", "Weekly", "Monthly"])
+// spec/app/savedDetails.md, "Grace is told which kinds of detail are saved, not what they say"
+const SavedKind = of<FactKind>()(["Name", "ContactEmail", "Phone", "Address", "Preference", "ProviderAssociation", "SignInIdentifier"])
 export const Remind = Schema.Literals(["NoReminder", "HourBefore", "DayBefore"])
 const appointment = {
   title: Words, day: Day, time: Clock, until: Schema.optionalKey(Clock), place: Schema.optionalKey(Words), who: Schema.optionalKey(Words), remind: Schema.optionalKey(Remind),
@@ -147,6 +150,7 @@ export const Action = Schema.Union([
     operation: WalkthroughStepOperation,
     target: Words,
     value: Schema.optionalKey(Words),
+    saved: Schema.optionalKey(SavedKind),
     option: Schema.optionalKey(Words),
     direction: Schema.optionalKey(Schema.Literals(["up", "down"])),
   }),

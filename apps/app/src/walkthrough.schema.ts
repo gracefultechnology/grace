@@ -2,6 +2,7 @@
 import { Schema } from "effect"
 import { codeHelp } from "../gen/app__browserControls.ts"
 import type { Consequence, PageFact, PageTarget } from "../gen/app__execution.effect.vibe"
+import type { FactKind } from "../gen/app__memory.effect.vibe"
 import { LinkObservation } from "./nativePage.schema.ts"
 import { sameSiteOrigin } from "./origin.ts"
 import { withhold } from "./private.ts"
@@ -1090,6 +1091,7 @@ export function walkthroughStepPayload(action: {
   readonly operation: WalkthroughStepOperation
   readonly target: string
   readonly value?: string
+  readonly saved?: FactKind
   readonly option?: string
   readonly direction?: "up" | "down"
 }) {
@@ -1097,6 +1099,7 @@ export function walkthroughStepPayload(action: {
     operation: action.operation,
     target: action.target,
     ...(action.value !== undefined ? { value: action.value } : {}),
+    ...(action.saved !== undefined ? { saved: action.saved } : {}),
     ...(action.option !== undefined ? { option: action.option } : {}),
     ...(action.direction !== undefined ? { direction: action.direction } : {}),
   }

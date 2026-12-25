@@ -180,6 +180,31 @@ pure def stepDetailFillUsesCurrentApproval(before: SavedDetails, after: SavedDet
   })
 ```
 
+### Grace is told which kinds of detail are saved, not what they say
+
+With what is on the screen, the tablet tells Grace only the kinds of the
+details she could use there, for example Address. A detail whose change waits
+for her yes is not among them, and a detail kept for one website is told only
+on that website. To fill a field Grace names the kind; the tablet finds the
+one saved detail of that kind and queues it as above. With none, or with more
+than one, nothing is filled and Grace asks her. What she types or says herself
+is not covered by this, nor is what the website itself shows.
+
+```quint
+pure def usableOn(f: M::PersonalFact, website: str): bool =
+  f.status == M::Stored and not(f.proposed) and (not(M::scopedKind(f.kind)) or f.scope == website)
+pure def kindsToldTo(d: SavedDetails, website: str): List[M::FactKind] =
+  d.facts.select(f => usableOn(f, website)).listMap(f => f.kind)
+pure def detailOfKind(d: SavedDetails, wanted: M::FactKind, website: str): M::PersonalFact =
+  val held = d.facts.select(f => f.kind == wanted and usableOn(f, website))
+  if (held.length() == 1) held.nthOr(0, M::initial) else M::initial
+pure def lawAFieldTakesASavedDetailOfItsKind(d: SavedDetails, wanted: M::FactKind, website: str): bool =
+  detailOfKind(d, wanted, website) != M::initial implies
+    d.facts.some(f => f == detailOfKind(d, wanted, website) and f.kind == wanted and usableOn(f, website))
+pure def lawADetailBeingChangedIsNeitherToldNorFilled(d: SavedDetails, wanted: M::FactKind, website: str): bool =
+  d.facts.every(f => f.kind != wanted or f.proposed) implies detailOfKind(d, wanted, website) == M::initial
+```
+
 ### A changed, deleted or cleared detail has no current saved value
 
 Right after she changes a detail, its fact waits for her yes; right after she
@@ -239,6 +264,8 @@ pure val dValues = Set(initial, { facts: List(savedName) }, { facts: List(savedN
 pure val ownedValues = Set(initial, { facts: List(savedName) }, { facts: List(savedName, M::exampleProposedFact) },
   { facts: List({ ...savedName, value: "Rose" }) })
 pure val waitingValues = Set(initial, { facts: List({ ...savedName, value: "Rose" }) })
+pure val wantedValues: Set[M::FactKind] = Set(M::Name, M::ContactEmail, M::Address, M::SignInIdentifier)
+pure val websiteValues = Set("https://clinic.example", "")
 pure val versionValues = Set(0, 1, 2, 3, 4)
 pure val answerValues = Set(ForgetEverything, KeepEverything)
 ```

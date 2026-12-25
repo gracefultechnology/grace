@@ -53,7 +53,7 @@ import { NativePage, PageEvent, PageFailed } from "../src/nativePage.vibe"
 import { PageId, type LinkObservation } from "../src/nativePage.schema.ts"
 import { NoticeHost } from "../src/notices.vibe"
 import { Library } from "../src/files.vibe"
-import { looker, screen } from "../src/context.vibe"
+import { looker, render, screen } from "../src/context.vibe"
 import { ReplyControls } from "../src/replyControls.vibe"
 import { PageHost, pageHost } from "../src/page.vibe"
 import { reportCorrelatedLoad } from "./correlatedLoad.vibe"
@@ -196,7 +196,7 @@ const payFrom = stubField("e-from", "Pay from", { tag: "select", type: null, opt
 ] })
 const paymentForm = [stubField("e-amount", "Payment amount"), stubField("e-date", "Payment date", { type: "date" }), stubField("e-name", "Full name"), payFrom]
 
-function billWebsite(url: string, page: { text: string; elements: readonly StubElement[] }, typed: string[]) {
+function typingPage(url: string, page: { text: string; elements: readonly StubElement[] }, typed: string[]) {
   let revision = 1
   const seen = (): LinkObservation => ({
     documentId: "doc-1", frameScope: "main",
@@ -214,7 +214,11 @@ function billWebsite(url: string, page: { text: string; elements: readonly StubE
     }),
     pointAt: () => Effect.succeed(true),
   })
-  return Layer.fresh(Layer.provideMerge(walkthrough, Layer.mergeAll(Workspace.machine(), Layer.succeed(NativePage, stub), KeyValueStore.layerMemory)))
+  return Layer.succeed(NativePage, stub)
+}
+
+function billWebsite(url: string, page: { text: string; elements: readonly StubElement[] }, typed: string[]) {
+  return Layer.fresh(Layer.provideMerge(walkthrough, Layer.mergeAll(Workspace.machine(), typingPage(url, page, typed), KeyValueStore.layerMemory)))
 }
 
 const placeOrder = stubField("e-pay", "Place order", { tag: "button", type: "submit", role: "button", consequence: "commit", actionTier: "commit" })
@@ -1709,6 +1713,36 @@ describe("Grace story-driven QA coverage", () => {
         assert.isTrue(cleared)
         assert.equal(SavedDetailsModel.greetingName(after), "")
       })
+    }
+  })
+
+  // spec/app/savedDetails.md, "Grace is told which kinds of detail are saved, not what they say"
+  it.live("Grace is told only that her name is saved, and a form takes it when Grace names the kind for the account that saved it", () => effect {
+    const url = "https://clinic.example/book"
+    for (const sameAccount of [true, false]) {
+      const typed: string[] = []
+      provide application(undefined) {
+        const svc = try SavedDetailsService
+        const setup = try Setup.Machine
+        try svc.saveName("Margaret")
+        try readyWorkspaceWithLoadedSite(url)
+        provide Layer.provide(Layer.fresh(walkthrough), Layer.merge(typingPage(url, { text: "Book a visit", elements: [stubField("e-name", "Full name")] }, typed), KeyValueStore.layerMemory)) {
+          const guide = try Walkthrough
+          const look = try looker()
+          const owner = walkthroughOwner((try setup.get()).graceAccount)
+          try guide.begin({ kind: "WebWalkthrough", goal: "Book a visit", owner: sameAccount ? owner : "another-account" })
+          const { text } = render(try look(), 0, { notDone: [], unread: [] }, [], { kind: "legacy" })
+          const unsaved = try guide.step({ operation: "fill", target: "e-name", saved: "Address" })
+          const filled = try guide.step({ operation: "fill", target: "e-name", saved: "Name" })
+          try Effect.try(() => {
+            assert.include(text, "Saved details on this tablet, told to you by kind only: Name.")
+            assert.notInclude(text, "Margaret")
+            assert.equal(unsaved.kind, "Refused")
+            assert.equal(filled.kind, sameAccount ? "Applied" : "NeedsPerson")
+            assert.deepStrictEqual(typed, sameAccount ? ["e-name=Margaret"] : [])
+          })
+        }
+      }
     }
   })
 
