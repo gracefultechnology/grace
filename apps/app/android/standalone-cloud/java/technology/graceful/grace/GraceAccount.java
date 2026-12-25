@@ -275,7 +275,8 @@ public final class GraceAccount extends Plugin {
     String address = GraceOwnerRead.signInAddress(call, 1);
     var account = account(getContext());
     closePicker(account);
-    account.sendEmailSignInCode(BuildConfig.APPLICATION_ID, MOBILE_ENVIRONMENT, address);
+    if (account.sendSignInCode(BuildConfig.APPLICATION_ID, MOBILE_ENVIRONMENT, CloudDeviceAccount.CodeMethod.EMAIL, address).outcome() != CloudDeviceAccount.CodeOutcome.SENT)
+     throw new IllegalStateException("The sign-in code was not sent");
     call.resolve(new JSObject().put("kind", "sent"));
    } catch (Exception unavailable) { call.reject("Couldn't send a sign-in code"); }
   });
@@ -286,15 +287,15 @@ public final class GraceAccount extends Plugin {
    try {
     String address = GraceOwnerRead.signInAddress(call, 2), code = GraceOwnerRead.signInCode(call);
     var account = account(getContext());
-    CloudDeviceAccount.EmailSignIn result = changeAccount(() -> {
-     var verified = account.verifyEmailSignInCode(address, code);
-     if (verified == CloudDeviceAccount.EmailSignIn.SIGNED_IN) GracePasswordsOwner.confirmVerifiedAccount(getContext(), account.session());
+    CloudDeviceAccount.CodeOutcome result = changeAccount(() -> {
+     var verified = account.verifySignInCode(CloudDeviceAccount.CodeMethod.EMAIL, address, code).outcome();
+     if (verified == CloudDeviceAccount.CodeOutcome.SIGNED_IN) GracePasswordsOwner.confirmVerifiedAccount(getContext(), account.session());
      return verified;
     });
     switch (result) {
      case SIGNED_IN -> { publishStatus(account); call.resolve(new JSObject().put("kind", "signedIn")); }
      case ADDITIONAL_VERIFICATION -> call.resolve(new JSObject().put("kind", "additionalVerification"));
-     case REFUSED -> call.reject("Couldn't verify the sign-in code");
+     default -> call.reject("Couldn't verify the sign-in code");
     }
    } catch (Exception unavailable) { call.reject("Couldn't verify the sign-in code"); }
    finally { retryRevocation(); }
@@ -303,7 +304,7 @@ public final class GraceAccount extends Plugin {
 
  @PluginMethod public void cancelSignInCode(PluginCall call) {
   ACCOUNT.execute(() -> {
-   try { account(getContext()).cancelEmailSignInCode(); call.resolve(); }
+   try { account(getContext()).cancelSignInCode(); call.resolve(); }
    catch (Exception unavailable) { call.reject("Couldn't cancel email sign-in"); }
   });
  }

@@ -8,6 +8,8 @@ import { Machine as PageLayers } from "../gen/app__surface.effect.vibe";
 import { Machine as Setup, planNotRead } from "../gen/app__setup.effect.vibe";
 import { Machine as WebsiteRequests } from "../gen/app__websiteRequests.effect.vibe";
 import type { FilesPort } from "../src/filesPlugin.ts";
+import { sentBy } from "../src/actors.auth.vibe";
+import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { client, script, signIn } from "./cloud.vibe";
 import { androidPagePluginAtItsBoundary, BrowserControl, decisionCloud, launch, SelectorRead, startBrowserReadPlan, typedAddress } from "./journey.tsx";
 import { signInToGrace, startQaProbes } from "./screen.tsx";
@@ -210,8 +212,16 @@ it("Enter a website and understand loading or failure", async () => {
   await expect.poll(() => count("goBack")).toBe(1);
   await arrive("https://example.com/b");
 
+  // spec/app/browser.md, "Story: Adjust the page without stale assistance"
+  const zooms = () => device.called("setTextZoom").map(({ id, percent }) => ({ id, percent }));
+  expect(zooms()).toEqual([]);
+  await runtime.runPromise(Effect.flatMap(Workspaces, (item) => item.send({ type: "changePreferences", settings: { ...workspace().preferences.session, textSize: "Larger" } }, sentBy("Person"))));
+  await expect.poll(zooms).toEqual([{ id: "tab-1", percent: 125 }]);
+  await expect.poll(() => tab().zoomPercent).toBe(125);
+
   device.crashed();
   await expect.poll(() => device.called("createSurface").at(-1)?.url).toBe("https://example.com/b");
+  await expect.poll(zooms).toEqual([{ id: "tab-1", percent: 125 }, { id: "tab-1", percent: 125 }]);
   device.started();
   device.finished("https://example.com/b");
   await userEvent.click(page.getByRole("button", { name: "Back" }));
@@ -527,15 +537,24 @@ it("Website downloads, file chooser, and blocked sign-in", async () => {
   await expect.element(question).not.toBeInTheDocument();
   await expect.poll(() => device.called("answerFileChooser").at(-1)).toMatchObject({ requestId: "fc-3", open: false });
 
-  device.ask("identityProviderRequested", { requestId: "idp-1", provider: "google" });
+  device.ask("identityProviderRequested", { requestId: "idp-1", provider: "google", openUrl: "https://example.com/portal/next", browserAvailable: true });
   await expect.element(question.getByText("Google sign-in opens in your browser.")).toBeVisible();
   await userEvent.click(question.getByRole("button", { name: "Cancel", exact: true }));
   expect(device.called("openIdentityProvider")).toEqual([]);
 
-  device.ask("identityProviderRequested", { requestId: "idp-2", provider: "facebook" });
+  device.ask("identityProviderRequested", { requestId: "idp-2", provider: "facebook", openUrl: "https://example.com/portal/next", browserAvailable: true });
   await expect.element(question.getByText("Facebook sign-in opens in your browser.")).toBeVisible();
   await userEvent.click(question.getByRole("button", { name: "Continue", exact: true }));
   await expect.poll(() => device.called("openIdentityProvider").map((item) => item.requestId)).toEqual(["idp-2"]);
+
+  for (const reported of [{ openUrl: "https://example.com/portal/next", browserAvailable: false }, { openUrl: null, browserAvailable: true }]) {
+    device.ask("identityProviderRequested", { requestId: "idp-3", provider: "google", ...reported });
+    await expect.element(question.getByText("This link can't open here.")).toBeVisible();
+    await expect.element(question.getByRole("button", { name: "Continue", exact: true })).not.toBeInTheDocument();
+    await userEvent.click(question.getByRole("button", { name: "Close", exact: true }));
+    await expect.element(question).not.toBeInTheDocument();
+  }
+  expect(device.called("openIdentityProvider")).toHaveLength(1);
 
   device.ask("downloadRequested", { requestId: "dl-5", fileName: "statement.pdf" });
   await userEvent.click(question.getByRole("button", { name: "Save", exact: true }));
@@ -558,7 +577,7 @@ it("Finishing a website's sign-in in the tablet's browser leaves Grace's tab sig
   const device = androidPagePluginAtItsBoundary({
     async openIdentityProvider() {
       finished.push((await site({ kind: "continue" })).status);
-      return { status: "dispatched" };
+      return { status: "dispatched", reportsClosing: false };
     },
   });
   const { runtime, workspace } = await launch(device.plugin);
@@ -574,20 +593,20 @@ it("Finishing a website's sign-in in the tablet's browser leaves Grace's tab sig
   expect(await site({ kind: "status" })).toEqual({ status: "You are not signed in." });
 
   const journeys = [
-    { role: "link", name: "Continue with Practice ID", outcome: "This sign-in did not start in this browser." },
-    { role: "button", name: "Continue in a small window", outcome: "The page that asked is not open in this browser." },
-    { role: "button", name: "Start in a small window", outcome: "This sign-in did not start in this browser." },
-    { role: "button", name: "Check and continue in a small window", outcome: "The page that asked is not open in this browser." },
-    { role: "link", name: "Members' offers", outcome: "This sign-in did not start in this browser." },
+    { role: "link", name: "Continue with Practice ID" },
+    { role: "button", name: "Continue in a small window" },
+    { role: "button", name: "Start in a small window" },
+    { role: "button", name: "Check and continue in a small window" },
+    { role: "link", name: "Members' offers" },
   ] as const;
-  for (const [index, { role, name, outcome }] of journeys.entries()) {
+  for (const [index, { role, name }] of journeys.entries()) {
     expect(await site({ kind: "tap", role, name })).toEqual({ status: "You are not signed in." });
-    device.ask("identityProviderRequested", { requestId: `refused-${index}`, provider: "google" });
+    device.ask("identityProviderRequested", { requestId: `refused-${index}`, provider: "google", openUrl: url, browserAvailable: true });
     await expect.element(question.getByText("Google sign-in opens in your browser.")).toBeVisible();
     expect(finished).toHaveLength(index);
     await userEvent.click(question.getByRole("button", { name: "Continue", exact: true }));
     await expect.poll(() => finished.length, { timeout: 15_000 }).toBe(index + 1);
-    expect(finished.at(-1)).toBe(outcome);
+    expect(finished.at(-1)).toBe("Signed in as Margaret Holloway");
     expect(device.called("openIdentityProvider").at(-1)?.requestId).toBe(`refused-${index}`);
     await expect.poll(() => ({ requests: website().requests, openings: website().openings })).toEqual({ requests: [], openings: [] });
     expect(await site({ kind: "status" })).toEqual({ status: "You are not signed in." });
@@ -637,7 +656,7 @@ it("A website's video fills the screen until the website, or Grace appearing, en
   await expect.poll(() => [device.called("pauseSurface").length, device.called("resumeSurface").length]).toEqual([pauses + 1, resumes + 1]);
 });
 
-it.each(["later winner", "earlier winner", "tied latest", "changed scope", "mismatched detail", "wrong record kind", "ambiguous collection", "conflicting counts", "unclear count", "conflicting account", "private form", "newsletter list", "unverified account", "same-name account switch", "short dates", "public list"] as const)('Check the latest item across record pages ($0) (spec/app/workspace.md, "Story: Follow one reviewed plan across apps")', async (scenario) => {
+it.each(["later winner", "earlier winner", "tied latest", "changed scope", "mismatched detail", "wrong record kind", "ambiguous collection", "conflicting counts", "unclear count", "conflicting account", "private form", "newsletter list", "unverified account", "same-name account switch", "short dates", "public list", "deeply nested list"] as const)('Check the latest item across record pages ($0) (spec/app/workspace.md, "Story: Follow one reviewed plan across apps")', async (scenario) => {
   localStorage.clear();
   const status = scenario === "earlier winner" ? "cancelled" : "completed";
   const requested = `Show the most recent ${status} order`;
@@ -731,7 +750,7 @@ it.each(["later winner", "earlier winner", "tied latest", "changed scope", "mism
     expect(await route({ kind: "requests" })).toEqual({ count: 0, leaked: false });
     return;
   }
-  if (scenario === "public list") {
+  if (scenario === "public list" || scenario === "deeply nested list") {
     await point();
     await follow("/view/1");
     await userEvent.click(check);

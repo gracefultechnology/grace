@@ -1,7 +1,7 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "Story: Approve a password backup in my browser"
 // spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"; spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
 // spec/cloud/index.md, "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud"; spec/cloud/index.md, "Story: Keep browser session tokens secret at the cloud gateway"; spec/cloud/index.md, "Story: Keep inference cache credentials secret at the cloud gateway"
-import { cachedGraceReadOnlyCloudWorker, nativeAssetLinks, type CloudBindings } from "@elizaos/cloud-worker"
+import { cachedGoogleMountReadOnlyWorker, nativeAssetLinks, type CloudBindings } from "@elizaos/cloud-worker"
 import { ManagedRuntime } from "effect"
 import { HttpServerResponse } from "effect/http"
 import type { Receipt, Sender } from "../gen/_machine.ts"
@@ -46,6 +46,7 @@ import {
 import { sentBy } from "./actors.auth.vibe"
 import { bindInferenceCache } from "./cache.egress.vibe"
 import { type Endpoint, NotThisSender, matchesEndpoint, route } from "./kinds/endpoint.vibe"
+import { keepEarlierTabletsSignedIn } from "./importedGrants.vibe"
 import { sessionScopeDigest, withSessionBearer } from "./session.egress.vibe"
 import { forwardedRequest, isReturnTemplate, stripeWebhookRequest } from "./workerRequest.ts"
 
@@ -374,7 +375,7 @@ function scopeResponse(status: number, payload: unknown) {
   return HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe(payload, { status, headers: { "cache-control": "private, no-store" } }))
 }
 
-const cloud = cachedGraceReadOnlyCloudWorker<GraceCloud>(async (request, _env, db, account) => {
+const cloud = cachedGoogleMountReadOnlyWorker<GraceCloud>(async (request, _env, db, account) => {
   const pathname = new URL(request.url).pathname
   if (!matchesEndpoint(filesScopeRoute.instance, request.method, pathname, validateGatewayParam)) return scopeResponse(404, { error: "not_found" })
   const token = browserSessionToken(request)
@@ -489,7 +490,14 @@ export effect function handleGatewayRequest(
 export function createGatewayWorker(upstream: UpstreamFetch = cloud.fetch) {
   const runtime = ManagedRuntime.make(Layer.fresh(cloudMachine()))
   return {
-    scheduled: cloud.scheduled,
+    async scheduled(event: Parameters<typeof cloud.scheduled>[0], env: GraceCloud) {
+      const carrying = runtime.runPromise(keepEarlierTabletsSignedIn(env))
+      try {
+        await cloud.scheduled(event, env)
+      } finally {
+        await carrying
+      }
+    },
     async fetch(request: Request, env: GraceCloud, lifetime?: Parameters<typeof cloud.fetch>[2]) {
       const outcome = await runtime.runPromise(handleGatewayRequest(request, env, upstream, lifetime))
       return outcome.response
