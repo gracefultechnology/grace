@@ -3,7 +3,7 @@ import { homePaused } from "@repo/shared"
 import { Machine as Notices, sheetShows } from "../gen/app__notices.effect.vibe"
 import { reminderSubject } from "./care/reminders.ts"
 import { Machine as PasswordViews, type GuideMic } from "../gen/app.effect.vibe"
-import { Schemas as ConversationSchemas, apply as applyConversation, currentQuestionText, echoTailMs, failureWhile, firstWordLimitMs, initial as initialConversation, interruptedLatest, isEcho, microphoneLimitMs, needsSession, overtaken, sendsHerVoice, showsHeardWords, speechFailureText, type SecretSpeechToken, thinksAboutWhatSheSaid, unclearSpokenAnswer, unfinishedWaitMs, voiceDisclosure } from "../gen/app__conversation.effect.vibe"
+import { Schemas as ConversationSchemas, apply as applyConversation, currentQuestionText, echoTailMs, failureWhile, firstWordLimitMs, initial as initialConversation, interruptedLatest, isEcho, microphoneLimitMs, losesHerWords, needsSession, overtaken, replacesSession, sendsHerVoice, showsHeardWords, speechFailureText, tellsOfLostWords, type SecretSpeechToken, thinksAboutWhatSheSaid, turnsMicOff, unclearSpokenAnswer, unfinishedWaitMs, voiceDisclosure } from "../gen/app__conversation.effect.vibe"
 import type { SpeechFailure } from "../gen/app__conversation.ts"
 import { graceAccountStartSpeechCall, graceAccountStopSpeechCall, Machine as Setup, type Setup as SetupState } from "../gen/app__setup.effect.vibe"
 import { graceWakeChimeCall, graceWakeConfigureCall, graceWakeRequestPermissionCall, graceWakeStatusCall, mayArmWake } from "../gen/app__wake.effect.vibe"
@@ -56,6 +56,7 @@ effect function wireRemoteVoiceStop(wake: WakePort, workspace: Workspaces.Shape,
 
 error SpeechUnavailable { failure: SpeechFailure }
 error SpeechEnded
+error SpeechBehind
 type PasswordViewState = Effect.Success<ReturnType<PasswordViews.Shape["get"]>>
 type InputFrame = { kind: "setup"; setup: SetupState } | { kind: "view"; view: PasswordViewState } | { kind: "state"; workspace: Workspace } | { kind: "open" } | { kind: "closed" } |
   { kind: "behind" } | { kind: "late" } | { kind: "paused"; pause: number } | { kind: "hidden" } | { kind: "received"; payload: unknown } | { kind: "drained"; token: number; played: boolean }
@@ -64,7 +65,8 @@ type VoiceCapture = { microphone: Microphone; guide?: { person: string; ticket: 
 type VoiceUse = "talk" | "command"
 export type WakeStatus = typeof NativeWakeStatus.Type & { armed: boolean }
 type SpeechReadiness = SubscriptionRef.SubscriptionRef<number | "Talk" | null>
-type Replaced = (conversation: Workspace["assistant"]["conversation"]) => boolean
+type OfTurn = (conversation: Workspace["assistant"]["conversation"]) => boolean
+type LostWords = { exchange: number; failure: SpeechFailure } | undefined
 type OpeningCapture = Ref.Ref<Deferred.Deferred<void> | undefined>
 type WakeArm = { generation: number; interaction: number }
 type WakeUpdate = { kind: "status"; value: unknown } | { kind: "detection"; value: unknown } | { kind: "reconcile" }
@@ -467,7 +469,7 @@ function unsentWords({ workspace, passwords, turns, notifications, heard, said, 
   }
 }
 
-effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref.Ref<VoiceCapture | null>, currentMic: () => VoiceCapture | null, heardIn: Ref.Ref<number | null>, heard: SubscriptionRef.SubscriptionRef<Heard>, said: Ref.Ref<Unsent>, connected: SpeechReadiness, spoken: SubscriptionRef.SubscriptionRef<Spoken>, openingCapture: OpeningCapture, closing: Scope.Scope, replaced: Replaced, wake?: WakePort) {
+effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref.Ref<VoiceCapture | null>, currentMic: () => VoiceCapture | null, heardIn: Ref.Ref<number | null>, heard: SubscriptionRef.SubscriptionRef<Heard>, said: Ref.Ref<Unsent>, connected: SpeechReadiness, spoken: SubscriptionRef.SubscriptionRef<Spoken>, openingCapture: OpeningCapture, closing: Scope.Scope, replaced: OfTurn, wake?: WakePort) {
   const passwords = try Passwords
   const care = try CarePlatform
   const turns = try Conversation
@@ -607,7 +609,7 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
     }
     if (frame.kind === "hidden") throw new SpeechEnded()
     if (frame.kind === "closed") throw (try sessionLost())
-    if (frame.kind === "behind") throw busy()
+    if (frame.kind === "behind") throw new SpeechBehind()
     if (frame.kind === "late") return try sendLate()
     if (frame.kind === "paused") return try pauseEnded(frame.pause)
     const state = latestWorkspace
@@ -739,14 +741,33 @@ effect function voiceNoticeScope(native: boolean, setup: Setup.Shape) {
   return graceAccount.tag === "GraceSignedIn" ? "web/" + graceAccount.accountId : undefined
 }
 
-effect function endSpeech(workspace: Workspaces.Shape, said: Ref.Ref<Unsent>, cause: unknown) {
-  const { generation: token, turn, voice } = (try workspace.get()).assistant.conversation
+// spec/app/conversation.md, "A speech failure while she talks, Grace speaks, speech is paused or Grace is idle tells her and leaves Type usable"
+effect function endSpeech(workspace: Workspaces.Shape, said: Ref.Ref<Unsent>, lostWords: Ref.Ref<LostWords>, replacedBefore: OfTurn, cause: unknown) {
+  const { conversation } = (try workspace.get()).assistant
+  const { generation: token, turn, voice } = conversation
+  const failure = cause instanceof SpeechUnavailable ? cause.failure : "ServiceBusy"
   if (voice && turn === "Thinking") {
-    if ((try Ref.get(said))?.token === token) workspace.send({ type: "interact", input: { tag: "StopVoice" } }, sentBy("Person")) catch () => undefined
+    const before = replacedBefore(conversation)
+    const behind = cause instanceof SpeechBehind
+    const shown = (try Ref.get(said))?.token === token
+    if (losesHerWords(conversation, before, behind, shown) && (try pageVisible())) try Ref.set(lostWords, { exchange: conversation.exchange, failure })
+    if (turnsMicOff(conversation, before, behind, shown)) workspace.send({ type: "interact", input: { tag: "StopVoice" } }, sentBy("Person")) catch () => undefined
     return
   }
-  if (voice && !(cause instanceof SpeechEnded)) return try tellFailure(workspace, cause instanceof SpeechUnavailable ? cause.failure : "ServiceBusy")
+  if (voice && !(cause instanceof SpeechEnded)) return try tellFailure(workspace, failure)
   workspace.send({ type: "interact", input: turn === "Listening" ? { tag: "Silence", token } : { tag: "FinishSpeech", token, played: false } }, sentBy("Host")) catch () => undefined
+}
+
+// spec/app/conversation.md, "A speech failure while she talks, Grace speaks, speech is paused or Grace is idle tells her and leaves Type usable"
+effect function watchLostWords(workspace: Workspaces.Shape, lostWords: Ref.Ref<LostWords>) {
+  try Stream.runForEach(workspace.changes, effect ({ assistant: { conversation }, device }) => {
+    const lost = try Ref.get(lostWords)
+    if (lost === undefined) return
+    const over = conversation.exchange !== lost.exchange || (conversation.voice && conversation.turn !== "Thinking")
+    const tells = !over && tellsOfLostWords(device.connectivity === "Online", conversation, lost.exchange)
+    if (over || tells) try Ref.set(lostWords, undefined)
+    if (tells) try tellFailure(workspace, lost.failure)
+  })
 }
 
 effect function finishGuide(views: PasswordViews.Shape, ticket: number | undefined, result: GuideMic) {
@@ -935,12 +956,13 @@ effect function noticeFor(native: boolean, use: VoiceUse, scope: string | undefi
   return undefined
 }
 
-effect function watchSpeechSessions<R>(workspace: Workspaces.Shape, said: Ref.Ref<Unsent>, start: (current: Workspace, replaced: Replaced) => Effect.Effect<void, unknown, R>) {
+effect function watchSpeechSessions<R>(workspace: Workspaces.Shape, said: Ref.Ref<Unsent>, lostWords: Ref.Ref<LostWords>, start: (current: Workspace, replaced: OfTurn) => Effect.Effect<void, unknown, R>) {
   let live = false
   let startedFor: string | undefined
   let epoch = 0
   const turnOf = ({ generation, turn }: Workspace["assistant"]["conversation"]) => `${generation}/${turn}`
-  const replaced: Replaced = (conversation) => thinksAboutWhatSheSaid(conversation) && turnOf(conversation) !== startedFor
+  const replacedBefore: OfTurn = (conversation) => turnOf(conversation) === startedFor
+  const replaced: OfTurn = (conversation) => replacesSession(conversation, replacedBefore(conversation), false, false)
   const ended = try SubscriptionRef.make(0)
   const changed = Stream.mergeAll([workspace.changes, Stream.mapEffect(SubscriptionRef.changes(ended), () => workspace.get())], { concurrency: "unbounded" })
   const sessions = Stream.changes(Stream.map(changed, (state) => {
@@ -968,7 +990,7 @@ effect function watchSpeechSessions<R>(workspace: Workspaces.Shape, said: Ref.Re
           if (latest.wake.generation === current.wake.generation) try failWake(workspace, latest.wake, wakeServiceUnavailable)
           return
         }
-        try endSpeech(workspace, said, cause)
+        try endSpeech(workspace, said, lostWords, replacedBefore, cause)
       }
     })
     if (epoch === session) live = false
@@ -1152,6 +1174,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
   }
   const heard = try SubscriptionRef.make<Heard>(undefined)
   const said = try Ref.make<Unsent>(undefined)
+  const lostWords = try Ref.make<LostWords>(undefined)
   const cutOff = try Ref.make(false)
   const agentAwaited = try SubscriptionRef.make(false)
   const micLost = try Ref.make(false)
@@ -1265,13 +1288,14 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     try addFinalizer(() => remoteStop.reset())
   }
   try fork.scoped watchWakeTimers(workspace, connected, heardIn)
-  try fork.scoped watchSpeechSessions(workspace, said, effect (current, replaced) => {
+  try fork.scoped watchSpeechSessions(workspace, said, lostWords, effect (current, replaced) => {
     if (current.wake.phase === "AwaitingSpeech") {
       try opening.withPermits(1)(Effect.void)
       if ((try Ref.get(mic)) === null) return
     }
     try runSpeech(native, workspace, mic, () => activeMic, heardIn, heard, said, connected, spoken, openingCapture, closing, replaced, wake)
   })
+  try fork.scoped watchLostWords(workspace, lostWords)
   try fork.scoped watchListeningReady(workspace, connected)
   try watchMicLifecycle(workspace, mic, opening, closeMic, reportMic, syncWake)
   try addFinalizer(() => closeMic())

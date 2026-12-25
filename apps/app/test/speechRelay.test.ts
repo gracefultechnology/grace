@@ -423,7 +423,7 @@ it("Words said before a slow service listens are each heard once, in order", asy
 
 // spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
 it("Words a slow connection cannot carry wait in order, and past the limit she is told the service is busy", async () => {
-  const { relay, socket, talk, speak, levels, said, conversation } = await talking();
+  const { relay, socket, talk, speak, levels, said, conversation, send, microphones } = await talking();
   await talk();
   await soon(() => { speak(1); return relay.heardFrames; }).toBeGreaterThan(0);
   const before = levels.length;
@@ -441,6 +441,24 @@ it("Words a slow connection cannot carry wait in order, and past the limit she i
   speak(125);
   await soon(() => conversation().voice).toBe(false);
   expect(said()).toContain(speechFailureText("ServiceBusy"));
+
+  relay.uplinkHeld = false;
+  relay.holdComplete = true;
+  await talk();
+  relay.turns = [...spokenTurn("Call Anna")];
+  await soon(() => { speak(1); return conversation().turn; }).toBe("Thinking");
+  const opened = relay.sockets.length;
+  relay.uplinkHeld = true;
+  speak(250);
+  await soon(() => [conversation().voice, conversation().turn, microphones.at(-1)]).toEqual([false, "Thinking", "stopped"]);
+  expect([relay.sockets.length, said().at(-1)]).toEqual([opened, "Call Anna"]);
+  relay.uplinkHeld = false;
+  await send({ type: "interact", input: { tag: "Respond", token: conversation().generation, text: "Her mobile or her home?", isQuestion: true, answers: ["Her mobile", "Her home"], audible: true } }, "Host");
+  await soon(() => relay.finishes).toBe(1);
+  expect([conversation().turn, said().at(-1)]).toEqual(["Speaking", "Her mobile or her home?"]);
+  relay.release();
+  await soon(() => said().slice(-2)).toEqual(["Her mobile or her home?", speechFailureText("ServiceBusy")]);
+  expect([conversation().turn, conversation().voice, conversation().answers]).toEqual(["Ready", false, ["Her mobile", "Her home"]]);
 });
 
 // spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
@@ -546,6 +564,71 @@ it.each([true, false])("A session lost while Grace thinks about what she said is
   relay.turns = [...spokenTurn("Try the kitchen phone")];
   await soon(() => { speak(1); return said(); }).toContain("Try the kitchen phone");
   expect(relay.sockets.length).toBe(2);
+});
+
+// spec/app/conversation.md, "A speech failure while she talks, Grace speaks, speech is paused or Grace is idle tells her and leaves Type usable"
+it.each([
+  { then: "Grace answers", tells: "ServiceBusy" },
+  { then: "Grace answers, her allowance used up,", tells: "NoAllowance" },
+  { then: "the internet drops and returns before Grace answers", tells: "ServiceBusy" },
+  { then: "she talks again first", tells: undefined },
+  { then: "she closes Grace first", tells: undefined },
+  { then: "she left the screen, which ended it", tells: undefined },
+] as const)("A replacement lost before she adds to the request turns the microphone off, and when $then she is told of it: $tells", async ({ then, tells }) => {
+  const { relay, socket, asks, talk, speak, said, conversation, send, connect, microphones } = await talking();
+  relay.turns = [...spokenTurn("Call Anna")];
+  await talk();
+  await soon(() => { speak(1); return conversation().turn; }).toBe("Thinking");
+  socket().close();
+  await soon(() => relay.sockets.length).toBe(2);
+  relay.turns = [...spokenTurn("on her mobile")];
+  await soon(() => { speak(1); return said(); }).toEqual(["Call Anna", "on her mobile"]);
+  relay.connected = Latch.makeUnsafe();
+  socket().close();
+  await soon(() => relay.sockets.length).toBe(3);
+  await soon(() => socket().readyState).toBe(1);
+  speak(5);
+  expect([conversation().turn, conversation().voice]).toEqual(["Thinking", true]);
+  const leaves = then.startsWith("she left the screen");
+  if (leaves) {
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await soon(() => [conversation().voice, conversation().turn, microphones.at(-1)]).toEqual([false, "Ready", "stopped"]);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+  } else {
+    await soon(() => {
+      if (tells === "NoAllowance") socket().receive({ t: "error", code: "unavailable", reason: "allowance_exhausted" });
+      else socket().close();
+      return [conversation().voice, conversation().turn, microphones.at(-1)];
+    }).toEqual([false, "Thinking", "stopped"]);
+  }
+  expect([relay.sockets.length, said()]).toEqual([3, ["Call Anna", "on her mobile"]]);
+  relay.connected.openUnsafe();
+  if (leaves || then === "she talks again first") {
+    await talk();
+    expect(conversation().voice).toBe(true);
+    await send({ type: "interact", input: { tag: "StopVoice" } }, "Person");
+    await talk();
+    relay.turns = [...spokenTurn("Call the pharmacy")];
+    await soon(() => { speak(1); return said(); }).toContain("Call the pharmacy");
+  } else if (then === "she closes Grace first") {
+    await send({ type: "closeGrace" }, "Person");
+    await send({ type: "openGrace" }, "Person");
+    await soon(() => said().length).toBeGreaterThan(2);
+  } else {
+    if (then.startsWith("the internet drops")) {
+      await soon(() => asks.length).toBe(2);
+      await connect("Offline");
+      await soon(() => [conversation().turn, conversation().outage]).toEqual(["Ready", speechFailureText("NoInternet")]);
+      await connect("Online");
+      await soon(() => [conversation().turn, asks.length]).toEqual(["Thinking", 3]);
+      expect(said()).toEqual(["Call Anna", "on her mobile"]);
+    }
+    await send({ type: "interact", input: { tag: "Respond", token: conversation().generation, text: "Calling Anna.", isQuestion: false, answers: [], audible: false } }, "Host");
+  }
+  if (tells) await soon(() => said().slice(-2)).toEqual(["Calling Anna.", speechFailureText(tells)]);
+  expect((["ServiceBusy", "NoAllowance"] as const).filter((failure) => said().includes(speechFailureText(failure)))).toEqual(tells ? [tells] : []);
 });
 
 // spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
