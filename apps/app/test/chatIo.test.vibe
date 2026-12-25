@@ -20,7 +20,7 @@ import { initial as initialWorkspace, replyActionsWithoutAControl, tabletAgentIs
 import { actionKinds, kindsWithoutTabletControl, tabletVocabulary, vocabulary } from "../src/actionVocabulary.ts"
 import { emailAccessOf, helpWith, render, screen, type Scene } from "../src/context.vibe"
 import { createKnownSecretRedactor, createLocalPiiSession, KNOWN_SECRET_PLACEHOLDER } from "../src/localPiiSession.ts"
-import { Action, GraceScreen, Reply, tapOnlyCareActions } from "../src/reply.schema.ts"
+import { Action, GraceScreen, Reply, tapOnlyActions } from "../src/reply.schema.ts"
 import { createStreamingScreener, extractStreamingReplyText, safeStreamingText, screenStreamingText } from "../src/streamText.ts"
 
 type PlannerRuntime = Parameters<typeof configurePlannerProfile>[0]
@@ -378,8 +378,8 @@ it.live("The tablet's agent is told each action it can offer once, with its allo
       expect(times(tabletVocabulary, kind), kind).toBe(tabletAgentIsTold(kind) ? 1 : 0)
     }
     expect([...kindsWithoutTabletControl].toSorted()).toEqual([...replyActionsWithoutAControl].toSorted())
-    expect([...tapOnlyCareActions].toSorted()).toEqual([...tapOnlyReplyActions].toSorted())
-    for (const kind of tapOnlyCareActions) {
+    expect([...tapOnlyActions].toSorted()).toEqual([...tapOnlyReplyActions].toSorted())
+    for (const kind of tapOnlyActions) {
       expect(times(vocabulary, kind), kind).toBe(0)
     }
     expect(vocabulary).toContain('"kind": "forwardMessage"')
@@ -448,7 +448,7 @@ it.live("The pinned agent sends the tablet's action list once when it warms up a
 
 it.live("Path A vocabulary drops forbidden and redundant legacy aliases while keeping Reply decoding compatible", () => effect {
   try Effect.try(() => {
-    for (const forbidden of tapOnlyCareActions) {
+    for (const forbidden of tapOnlyActions) {
       expect(vocabulary).not.toContain(`"kind": "${forbidden}"`)
     }
     for (const alias of ["draftMessage", "deleteAppointment", "confirmAppointment", "cancelAppointment", "fill", "ReachNamedPage", "SortPublicListing", "SearchPublicSite", "ReadLatestRecord"]) {

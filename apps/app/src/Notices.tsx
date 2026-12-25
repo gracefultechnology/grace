@@ -69,7 +69,7 @@ function NoticeCard({ toast }: { toast: Told }) {
   const wrong = toast.told === "WentWrong" || wentWrong(toast.subject);
   return (
     <Notice icon={wrong ? alert : done} tone={wrong ? "error" : "ok"} title={toast.subject} onClose={onClose}
-      actions={toast.offer === "Undo" && canAct ? <NoticeButton onClick={host((h) => h.act(toast.id))}>Undo</NoticeButton> : undefined} />
+      actions={toast.offer === "Undo" && canAct ? <NoticeButton data-story='spec/app/notices.md, "Story: See one message at a time, in the order things happened"' data-quint="act" onClick={host((h) => h.act(toast.id))}>Undo</NoticeButton> : undefined} />
   );
 }
 

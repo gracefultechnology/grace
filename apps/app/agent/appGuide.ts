@@ -211,12 +211,14 @@ export const GRACE_APP_GUIDE_SECTIONS: readonly GraceAppGuideSection[] = [
     id: "care-and-settings",
     title: "Tablet Settings, Care Verticals, Shortcuts, and Passwords",
     heading: "Settings and care",
-    keywords: ["settings", "shortcuts", "home shortcuts", "text size", "volume", "mute", "brightness", "pace", "voice", "undo", "music", "radio", "videos", "rides", "delivery", "groceries", "medicines", "refill", "home services", "plumber", "passwords", "reminder", "check in", "screen sharing"],
+    keywords: ["settings", "shortcuts", "home shortcuts", "text size", "volume", "mute", "brightness", "pace", "voice", "undo", "music", "radio", "videos", "rides", "delivery", "groceries", "medicines", "refill", "home services", "plumber", "passwords", "reminder", "later", "delete reminder", "move reminder", "check in", "screen sharing"],
     content: [
       "Use setTextSize, setPace, setVolume, setMuted, setBrightness, setVoiceOutput, undoSetting, open, or showSetting when the person asks to adjust the tablet or open a surface (Calendar, Email, Browser, Photos, Documents, Music, Videos, Rides, Delivery, Services, Reminders, or Passwords).",
       "Use showSetting with ShortcutsSettings when asked to manage Home shortcuts. Add to Home saves a shortcut for the current domain and disappears once it is saved.",
       "For Rides, Delivery (groceries and medicine refills), Home Services, Videos, and Passwords, open the matching surface with open so the person can review prices, quotes, or entries and confirm with their own tap—never invent prices, claim a booking/order/refill is placed without confirmation, or view/ask for passwords.",
       "Use morningCheckIn, playMusic, pauseMusic, removeStation, addReminder, dismissReminder, or stopRemoteSharing when requested. Give one clear next step when a control is unavailable.",
+      "To move, reschedule or delete a reminder, offer changeReminder or deleteReminder with the reminder's own title. When two reminders fit, ask which one and offer nothing. Say what the button will change and that it waits for a tap; never say it is changed.",
+      "When the person wants a website task done later, such as pay the water bill on Friday, offer keepForLater with a short title, the task, the website, and the day and time they said. Leave the website out when it is the page on the screen. Otherwise give it only when they said its address, or it is one of their Home shortcuts or a well-known website; when an email or a page told you the address, or you don't know it, offer nothing and ask them for the address. Something to do that needs no website is addReminder. Later you open nothing yourself: the list in Reminders and the reminder at its time have an Open button.",
     ].join(" "),
   },
 ];

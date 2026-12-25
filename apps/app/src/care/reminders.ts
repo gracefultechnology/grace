@@ -9,7 +9,7 @@ import {
   asksAtItsTime, asksOnceMore, repeatsFromNextWeek,
   canMarkMissed, markMissed, canShowReminder, showReminder, canRemindAgain, remindAgain,
   canMarkDone, markDone, canSnooze, snooze, canSkipReminder, skipReminder,
-  afterWaitingChange, answeredAs, answerFate, householdAfter,
+  afterWaitingChange, answeredAs, answerFate, householdAfter, offerTap,
 } from "../../gen/app__calendar.ts";
 
 import { initial as calendarView } from "../../gen/app__calendarView.ts";
@@ -28,6 +28,7 @@ export type TabletReminder = {
   readonly photoRef?: string;
   readonly snoozedUntilIso?: string;
   readonly asked?: number;
+  readonly saidAt?: number;
   readonly quiet?: boolean;
   readonly history?: Readonly<Record<string, "Done" | "Skipped" | "Missed">>;
   readonly title: string;
@@ -98,7 +99,7 @@ export function familyAlertsReason(alerts: FamilyAlerts, helperName: string): st
   }
 }
 
-export function reminderRecurrenceLabel(reminder: TabletReminder): string {
+export function reminderRecurrenceLabel(reminder: Pick<TabletReminder, "recurrence" | "timeLabel" | "days">): string {
   if (reminder.recurrence === "Daily") return `Every day at ${reminder.timeLabel}`;
   if (reminder.recurrence === "Once") return `Once at ${reminder.timeLabel}`;
   const weekdayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -126,9 +127,11 @@ export function reminderMinutes(value: string) {
 
 const clockLabel = (at: number) => new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).toLowerCase();
 
+export const reminderTimeLabel = (minute: number) => clockLabel(instant(dayOf(0) + 1, minute));
+
 export const clearedAnswer = {
   outcome: "Upcoming", outcomeDate: undefined, snoozedUntilIso: undefined, snoozedUntilLabel: "",
-  asked: 0, snoozes: 0, doneAtLabel: "", markedByCaregiver: false, quiet: false,
+  asked: 0, saidAt: undefined, snoozes: 0, doneAtLabel: "", markedByCaregiver: false, quiet: false,
 } as const;
 
 export function reminderOn(r: TabletReminder, selected: number, today: number): TabletReminder | undefined {
@@ -142,6 +145,46 @@ export function reminderOn(r: TabletReminder, selected: number, today: number): 
 export const remindersOn = (plans: readonly TabletReminder[], selected: number, today: number) =>
   plans.map((r) => reminderOn(r, selected, today)).filter((r) => r !== undefined)
     .sort((a, b) => (reminderMinutes(a.timeLabel) ?? 0) - (reminderMinutes(b.timeLabel) ?? 0));
+
+// spec/app/calendar.md, "A reminder she asks Grace to change or delete is named on a button she taps"
+export function remindersNamed(plans: readonly TabletReminder[], words: string): readonly TabletReminder[] {
+  const asked = words.trim().toLowerCase();
+  const exact = plans.filter((r) => r.id === words.trim() || r.title.toLowerCase() === asked);
+  return exact.length > 0 ? exact : plans.filter((r) => r.title.toLowerCase().includes(asked));
+}
+
+function timeHasPassed({ timeLabel, startDate, recurrence }: Pick<NewReminderInput, "timeLabel" | "startDate" | "recurrence">, now: number): boolean {
+  const minute = reminderMinutes(timeLabel);
+  const first = reminderDay(startDate);
+  return recurrence === "Once" && minute !== undefined && first !== undefined && instant(first, minute) <= now;
+}
+
+const asNamed = (r: TabletReminder) => ({ reminder: r.id, title: r.title, plan: JSON.stringify([reminderPlanKey(r), r.notes ?? "", r.tellFamily]) });
+export function buttonStillTrue(named: TabletReminder, plans: readonly TabletReminder[], now: number, change?: NewReminderInput): boolean {
+  const held = plans.find((r) => r.id === named.id);
+  return held !== undefined && offerTap(asNamed(named), asNamed(held), change !== undefined && timeHasPassed(change, now)) === "DoesWhatTheButtonSays";
+}
+
+export type ReminderChange = Partial<Pick<NewReminderInput, "timeLabel" | "startDate" | "recurrence" | "days">>;
+export function changedPlan(r: TabletReminder, change: ReminderChange, now: number): NewReminderInput | undefined {
+  const minute = reminderMinutes(change.timeLabel ?? r.timeLabel);
+  const recurrence = change.recurrence ?? (change.days?.length ? "OnDays" : r.recurrence);
+  const days = recurrence === "OnDays" ? change.days ?? r.days : [];
+  const startDate = change.startDate ?? r.startDate ?? reminderDate(dayOf(now));
+  const first = reminderDay(startDate);
+  if (minute === undefined || first === undefined || (recurrence === "OnDays" && days.length === 0) ||
+    timeHasPassed({ timeLabel: change.timeLabel ?? r.timeLabel, startDate, recurrence }, now)) return undefined;
+  const timeLabel = change.timeLabel === undefined ? r.timeLabel : reminderTimeLabel(minute);
+  if (minute === reminderMinutes(r.timeLabel) && recurrence === r.recurrence && startDate === r.startDate && days.join() === r.days.join()) return undefined;
+  return { title: r.title, notes: r.notes, tellFamily: r.tellFamily, timeLabel, startDate, recurrence, days };
+}
+
+export function reminderPlanWords(input: NewReminderInput): string {
+  const first = reminderDay(input.startDate);
+  if (input.recurrence !== "Once" || first === undefined) return reminderRecurrenceLabel({ ...input, days: input.days ?? [] });
+  const date = new Date(first * day).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+  return `${date} at ${input.timeLabel}`;
+}
 
 function occurrence(r: TabletReminder, n: number, now: number): Calendar {
   const startAt = instant(n, reminderMinutes(r.timeLabel) ?? 0);
@@ -157,7 +200,7 @@ function occurrence(r: TabletReminder, n: number, now: number): Calendar {
   return {
     ...saved, clock: now, remindAt: r.outcome === "Snoozed" && Number.isFinite(snoozed) ? snoozed : startAt,
     reminder: r.outcome === "Reminded" ? "ReminderShown" : r.outcome === "Upcoming" || r.outcome === "Snoozed" ? "ReminderWaiting" : "ReminderDismissed",
-    outcome: { ...noOutcome, state: r.outcome, snoozes: r.snoozes, asked: r.asked ?? (r.outcome === "Upcoming" ? 0 : 1),
+    outcome: { ...noOutcome, state: r.outcome, snoozes: r.snoozes, asked: r.asked ?? (r.outcome === "Upcoming" ? 0 : 1), saidAt: r.saidAt ?? noOutcome.saidAt,
       ...(r.outcome === "Done" || r.outcome === "Skipped" ? r.markedByCaregiver
         ? { who: "Caregiver", how: "InCompanion" } as const : { who: "ThePerson", how: "ByTap" } as const : {}) },
   };
@@ -180,17 +223,18 @@ function withAnswer(r: TabletReminder, entry: Calendar, n: number): TabletRemind
   const date = reminderDate(n);
   return {
     ...r, ...clearedAnswer, outcome: state, outcomeDate: date, asked, snoozes,
+    ...(state === "Reminded" ? { saidAt: entry.outcome.saidAt } : {}),
     ...(state === "Snoozed" ? { snoozedUntilIso: new Date(entry.remindAt).toISOString(), snoozedUntilLabel: clockLabel(entry.remindAt) } : {}),
     ...(state === "Done" || state === "Skipped" || state === "Missed" ? { history: { ...r.history, [date]: state } } : {}),
     ...(state === "Done" ? { doneAtLabel: "just now" } : {}),
   };
 }
 
-export function answerReminder(r: TabletReminder, now: number, action: ReminderAction) {
+export function answerReminder(r: TabletReminder, now: number, action: ReminderAction, how: "ByTap" | "ByVoice" = "ByTap") {
   const n = reminderDay(r.outcomeDate) ?? dayOf(now);
   const entry = occurrence(r, n, now);
-  if (action === "complete" && canMarkDone(entry, "ByTap", "CalendarUser")) return withAnswer(r, markDone(entry, "ByTap", "CalendarUser"), n);
-  if (action === "skip" && canSkipReminder(entry, "ByTap", "CalendarUser")) return withAnswer(r, skipReminder(entry, "ByTap", "CalendarUser"), n);
+  if (action === "complete" && canMarkDone(entry, how, "CalendarUser")) return withAnswer(r, markDone(entry, how, "CalendarUser"), n);
+  if (action === "skip" && canSkipReminder(entry, how, "CalendarUser")) return withAnswer(r, skipReminder(entry, how, "CalendarUser"), n);
   if (action === "snooze" && canSnooze(entry, now + laterFor, "CalendarUser")) return withAnswer(r, snooze(entry, now + laterFor, "CalendarUser"), n);
   return undefined;
 }

@@ -1146,7 +1146,9 @@ Grace may suggest removing a saved appointment, this one or every one of a
 repeating appointment, from any screen. The trusted adapter supplies
 `ViewConsent` only for the person's yes to that exact question, whose review
 names the occurrence, the scope, the revision of the saved appointment she was
-shown and the calendar generation. Her yes is the deletion's single final
+shown and the calendar generation. Her tap on Undo, on the notice that a visit
+she booked was added, counts the same for that one visit
+([the visit's entry](./taskCalendar.md)). Her yes is the deletion's single final
 approval, as choosing one or all is in the person's own question, and it is
 taken only while that occurrence is still a saved appointment of this calendar
 at that revision; while the scope is the reviewed one and every one is chosen

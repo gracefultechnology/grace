@@ -24,7 +24,7 @@ import { type GuidedManagedSelection, surfaceOwner } from "./managedReads.vibe"
 import { isSecureOrLoopbackUrl } from "./origin.ts"
 import { namesCode, withhold } from "./private.ts"
 import { CarePlatform } from "./carePlatform.vibe"
-import { remindersOn, reminderTabletStatus, type TabletReminder } from "./care/reminders.ts"
+import { reminderPlanWords, remindersOn, reminderTabletStatus, type TabletReminder } from "./care/reminders.ts"
 import { dayOf } from "./calendarWindow.vibe"
 import { actionKinds } from "./actionVocabulary.ts"
 import { Bills, billsTold } from "./bills.vibe"
@@ -37,6 +37,7 @@ import { billLines, payWords } from "./billFacts.ts"
 import { observedOnActiveTab, Walkthrough, type HouseholdCaregiver } from "./walkthrough.vibe"
 import { formatRedactedPageLines, MAX_REDACTED_CONTROLS, type NotedPageDetail, type RedactedPageSummary, type WalkthroughTrajectoryEntry } from "./walkthrough.schema.ts"
 import { billTargets, finalPaymentButtons, targetNames } from "./billPage.ts"
+import { type KeptThing, Machine as Intentions } from "../gen/app__intents.effect.vibe"
 import { noVisit } from "../gen/app__siteGuides.ts"
 import { termsBarAutomation } from "./knownSites.ts"
 import { guidedPage, guideElements } from "./siteGuides.ts"
@@ -52,6 +53,7 @@ export type Scene = {
   readonly calendars: CalendarSource[]
   readonly reminders?: readonly TabletReminder[]
   readonly reminderDraft?: TabletReminder | null
+  readonly later?: readonly KeptThing[]
   readonly pending: Pending
   readonly content: (account: number, ref: string) => MailContent | undefined
   readonly pageSummary?: RedactedPageSummary
@@ -89,6 +91,7 @@ export effect function looker() {
   const savedDetailsService = try Effect.serviceOption(SavedDetailsService)
   const care = try Effect.serviceOption(CarePlatform)
   const billList = try Effect.serviceOption(Bills)
+  const kept = try Effect.serviceOption(Intentions)
   const visit = try Ref.make(noVisit)
   return effect (refreshPage = true): Scene!! => {
     const registry = try accounts.get()
@@ -152,6 +155,7 @@ export effect function looker() {
       workspace: current,
       reminders: schedule?.reminders,
       reminderDraft: schedule?.reminderDraft,
+      ...(Option.isSome(kept) && !privateSurfaceActive(current) ? { later: (try kept.value.get()).things } : {}),
       registry,
       emailAccess: emailAccessOf(try setup.get(), webView.window.location.hash),
       mail,
@@ -717,6 +721,12 @@ function reminderContext(s: Scene, now: number): string[] {
   const rows = remindersOn(s.reminders ?? [], today, today)
   const lines = rows.length ? [`Today’s reminders: ${rows.map((r) => `${quoted(cleaned(r.title))} ${r.timeLabel}${r.outcome === "Upcoming" ? "" : ` · ${reminderTabletStatus(r)}`}`).join("; ")}.`] : []
   if (s.reminderDraft) lines.push(`Reminder awaiting confirmation: ${quoted(cleaned(s.reminderDraft.title))} at ${s.reminderDraft.timeLabel}. It has not been saved yet.`)
+  // spec/app/intents.md, "Story: Come back to something I asked for"
+  const kept = (s.later ?? []).map((thing) => {
+    const reminder = s.reminders?.find((r) => r.id === thing.reminder)
+    return `${quoted(cleaned(thing.title))} on ${URL.parse(thing.site)?.host ?? thing.site}${reminder ? `, ${reminderPlanWords(reminder)}` : ""}`
+  })
+  if (kept.length > 0) lines.push(`Kept for later: ${kept.join("; ")}. Only the person opens one, with Open in Reminders.`)
   return lines
 }
 

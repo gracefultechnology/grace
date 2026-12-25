@@ -2,7 +2,7 @@
 import { Alert, AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, Input, PageHeading, PageText, Panel, SettingsSwitchRow, SignalBadge } from "@repo/ui";
 import { AlarmClock, Bell, Check, Pencil, Plus, Trash2 } from "lucide-react";
 import { type ComponentProps, useState } from "react";
-import { mayChooseTellFamily } from "../gen/app__calendar.ts";
+import { mayChooseTellFamily, showsUnread } from "../gen/app__calendar.ts";
 import { useMachine as useNotices } from "../gen/app__notices.react.ts";
 import { sentBy } from "./actors.auth.vibe";
 import { primaryHelperNameOf } from "./carePlatform.vibe";
@@ -21,6 +21,7 @@ import {
   type ReminderRecurrence,
   type TabletReminder,
 } from "./care/reminders.ts";
+import { LaterThingsList } from "./LaterThings.tsx";
 import { WindowNotice } from "./Notices.tsx";
 import { useCarePlatform, useCarePlatformActions, useRuntime, useToday } from "./useApp.ts";
 
@@ -396,6 +397,11 @@ export function Reminders({ onClose, ...cover }: Covered & { onClose: () => void
       >
         <div className="flex flex-col gap-6 pb-6">
           {snapshot.lastNotice ? <Alert variant="caution">{snapshot.lastNotice}</Alert> : null}
+          {showsUnread(snapshot.reminders.length + snapshot.unreadReminders, snapshot.reminders.length) && <Alert variant="caution"
+            data-story='spec/app/calendar.md, "Story: Be reminded at the time and say I did it"' data-quint="showsUnread">
+            {snapshot.unreadReminders === 1 ? "Grace couldn’t read one reminder, so it won’t ring." : `Grace couldn’t read ${snapshot.unreadReminders} reminders, so they won’t ring.`}
+            {helperName !== "your family" && ` Ask ${helperName} to look at your reminders.`}
+          </Alert>}
 
           {draft && <Panel className="flex flex-col gap-3"
             data-story={'spec/app/calendars.md, "Story: See today\'s reminders at a glance on Home"'} data-quint="reminderDraftRows">
@@ -462,6 +468,7 @@ export function Reminders({ onClose, ...cover }: Covered & { onClose: () => void
               <span className="text-body text-muted-foreground">{reminderRecurrenceLabel(r)}{r.startDate ? ` · ${r.startDate}` : ""}</span>
             </button>)}
           </section>}
+          <LaterThingsList />
           <ReminderSound />
           <section aria-label="Morning check-in" className="flex flex-col gap-3">
             <PageHeading level="title">Morning check-in</PageHeading>

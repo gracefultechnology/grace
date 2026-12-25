@@ -1065,6 +1065,34 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       const deletedAnswer = try respond({ action: "complete", id: "rem-1", outcomeDate: "2026-12-11" })
       try expectDeep(deletedAnswer.status, 404)
 
+      // spec/app/calendar.md, "The household keeps only a reminder the tablet can read, and never writes over a list it cannot read"
+      const plan = { id: "rem-2", title: "Water the plants", timeIso: "7:40 am", startDate: "2026-12-06", recurrence: "OnDays", days: ["1", "3"] }
+      try expectDeep((try respond({ action: "upsert", reminder: plan })).status, 200)
+      for (const unreadable of [
+        { ...plan, timeIso: "25:00" }, { ...plan, timeIso: "breakfast" }, { ...plan, timeIso: "2026-02-30T09:00:00" },
+        { ...plan, days: ["7"] }, { ...plan, days: ["Monday"] }, { ...plan, days: ["3", "1"] }, { ...plan, days: [] },
+        { ...plan, recurrence: "Daily" }, { ...plan, startDate: "2026-02-30" },
+      ]) {
+        try expectDeep((try respond({ action: "upsert", reminder: unreadable })).status, 400, JSON.stringify(unreadable))
+        try expectDeep((try respond({ action: "replaceAll", reminders: [plan, unreadable] })).status, 400)
+      }
+      const reminders = () => invokeRoute({ method: "GET", path: "/api/product/enclave/reminders", account: "acc_p7_senior" })
+      const stands = (try reminders()).body
+      try expectDeep([stands.revision, (stands.reminders as ReadonlyArray<Record<string, unknown>>)[0]?.timeIso], [10, "7:40 am"])
+      const store = try Store
+      const stored = "SELECT state_json, revision FROM grace_reminders_state WHERE household_id = 'hh_pass7'"
+      const unreadableList = JSON.stringify({ reminders: [plan, { id: "rem-3", title: "Call Dan" }] })
+      try store.transaction(effect (tx) => try tx.query(
+        "UPDATE grace_reminders_state SET state_json = $1::jsonb, time_zone = 'America/New_York' WHERE household_id = 'hh_pass7'", [unreadableList]))
+      const before = try store.transaction(effect (tx) => try tx.query(stored))
+      const refusedRead = try reminders()
+      const refusedWrite = try respond({ action: "upsert", reminder: plan })
+      try expectDeep([refusedRead.status, refusedWrite.status], [503, 503])
+      try store.transaction(effect (tx) => try tx.query("INSERT INTO grace_reminder_wakes (household_id, wake_at_ms) VALUES ('hh_pass7', 0)"))
+      try expectDeep([try checkDueReminder(trackedDb, baseEnv()), try checkDueReminder(trackedDb, baseEnv())], [true, false], "One household's list never stops the clock for the others")
+      try expectDeep(try store.transaction(effect (tx) => try tx.query(stored)), before)
+      try store.transaction(effect (tx) => try tx.query("UPDATE grace_reminders_state SET state_json = '{\"reminders\":[]}'::jsonb WHERE household_id = 'hh_pass7'"))
+
       const wellOffer = try invokeRoute({
         method: "POST",
         path: "/api/product/enclave/wellness",

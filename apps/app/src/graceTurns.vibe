@@ -14,6 +14,7 @@ import { divertedWords, looker, render, requestWords, sendable } from "./context
 import { answersNow, Conversation, helpAsked, hostStarted, makeOpeningOffers, noInternetText, purgePrivateMessages, stillThinking } from "./conversation.vibe"
 import { HealthGuard, healthBoundary } from "./healthGuard.vibe"
 import { SpeechActions } from "./graceSpeech.vibe"
+import { spokenReminders } from "./spokenReminder.vibe"
 import { LocalPii } from "./localPii.vibe"
 import { withhold } from "./private.ts"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
@@ -297,6 +298,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
   const lastWarmed = try Ref.make(0)
   const agentRun = try SubscriptionRef.make<AgentRun>("AgentStopped")
   const openingOffers = try makeOpeningOffers(workspace, agent, setup, look)
+  const reminderAnswers = try spokenReminders(workspace)
 
   effect function sendHostEvent(event: HostWorkspaceEvent) {
     workspace.send(event, sentBy("Host")) catch () => undefined
@@ -394,6 +396,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
       try purgePrivateMessages(workspace, token)
       return
     }
+    if (try turns.settlingReply(reminderAnswers(words, token, source.origin))) return
     // spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"
     if (try turns.settlingReply(openingOffers.answer(words, token, source.origin, authority))) return
     const piiSession = try pii.createSession()

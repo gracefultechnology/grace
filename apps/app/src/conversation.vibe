@@ -8,8 +8,7 @@ import { Digest } from "effect/crypto"
 // spec/app/workspace.md, "Story: Follow one reviewed plan across apps"
 import { Machine as Accounts, type Accounts as Registry } from "../gen/app__accounts.effect.vibe"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
-import { billAvailable } from "../gen/app__calendar.effect.vibe"
-import { openSelected, showsCalendar, sourceAt } from "../gen/app__calendars.effect.vibe"
+import { openSelected, sourceAt } from "../gen/app__calendars.effect.vibe"
 import { entryAt } from "../gen/app__calendarView.effect.vibe"
 import { messageRecord } from "../gen/app__email.effect.vibe"
 import type { Interaction } from "../gen/app__interaction.effect.vibe"
@@ -29,14 +28,15 @@ import { HealthGuard, carriesSecret, healthBoundary } from "./healthGuard.vibe"
 import { LocalPii } from "./localPii.vibe"
 import { webView } from "./surfacePlugin.ts"
 import { withhold } from "./private.ts"
-import { Reply, tapOnlyCareActions, unreadable } from "./reply.schema.ts"
-import { addressOf, answerOffer, herWords, offerOpening, originOf, resolveWorkspaceOpeningActions, websiteToOffer, type HeldOffer, type OfferStep, type WebsiteAction } from "./openOffer.ts"
-import { HomeShortcuts } from "./shortcuts.vibe"
+import { Reply, tapOnlyActions, unreadable } from "./reply.schema.ts"
+import { addressOf, answerOffer, offerOpening, originOf, resolveWorkspaceOpeningActions, websiteToOffer, type HeldOffer, type OfferStep, type WebsiteAction } from "./openOffer.ts"
+import { addressSources } from "./addressSources.vibe"
 import { addressesIn, sourcedAddress } from "./siteAddress.ts"
 import { GuidedRecovery } from "./guidedRecovery.vibe"
 import { ManagedReads, guidedAuthority, guidedOwner, type GuidedAuthority } from "./managedReads.vibe"
 import { comparableName, NativePage, guidedPageState } from "./nativePage.vibe"
 import { type LinkObservation, PageId } from "./nativePage.schema.ts"
+import { spokenReminders } from "./spokenReminder.vibe"
 import { statementRead } from "./statement.vibe"
 import { Walkthrough } from "./walkthrough.vibe"
 import { type GuideAction, handoffGuide, PageCues, stillAnswers } from "./pageCues.vibe"
@@ -85,7 +85,7 @@ export service Conversation {
 const origins: Record<PersonTurn["tag"], "Typed" | "Tapped"> = { SendDraft: "Typed", ChooseAnswer: "Tapped" }
 const newsLimit = 50
 const apology = "Sorry, I didn’t catch that. Could you say it again?"
-const noControls = "This conversation shows no controls under your reply. If the person asks to sign in, direct them to the website’s own sign-in form. Never offer " + tapOnlyCareActions.join(", ") + " here either: they cannot run and no button appears."
+const noControls = "This conversation shows no controls under your reply. If the person asks to sign in, direct them to the website’s own sign-in form. Never offer " + tapOnlyActions.join(", ") + " here either: they cannot run and no button appears."
 export const hostStarted = "(The person has not spoken: the tablet started this turn. Answer what it just told you happened.)"
 export const helpAsked = "(The person tapped Ask Grace: what they want help with is what the tablet just told you.)"
 const askedForHelp = { tag: "HostTurn", turnOrigin: "AskedForHelp" } as const
@@ -749,7 +749,7 @@ effect function followChatAccess(link: CloudLink | "browser" | undefined, setup:
 }
 
 export effect function makeOpeningOffers(workspace: Workspaces.Shape, agent: Agent.Shape, setup: Setup.Shape, look: (refreshPage?: boolean) => Scene!!) {
-  const homeShortcuts = try Effect.serviceOption(HomeShortcuts)
+  const sources = try addressSources(look)
   const heldOpening = try Ref.make<HeldOffer | undefined>(undefined)
   const skipWatch = try Ref.make(false)
   const agreed = try Ref.make<string | undefined>(undefined)
@@ -780,17 +780,10 @@ export effect function makeOpeningOffers(workspace: Workspaces.Shape, agent: Age
   }
 
   effect function wantedAddress(action: WebsiteAction) {
-    const { workspace: w, registry, calendars } = try look(false)
-    const shortcuts = Option.isSome(homeShortcuts) ? (try homeShortcuts.value.get()).items : []
     return sourcedAddress({
       site: addressOf(action) ?? "",
       ...(action.kind === "beginTask" ? { name: action.name ?? "", onBill: action.task === "PayBill" } : { onBill: false }),
-    }, {
-      bills: calendars.filter((calendar) => showsCalendar(registry, calendar.key)).flatMap(({ view }) => view.entries.filter(billAvailable)
-        .map(({ committed, identity }) => ({ title: committed.title, address: identity.billOrigin }))),
-      said: herWords(w.assistant.conversation.messages),
-      shortcuts: shortcuts.map(({ title, url }) => ({ title, address: url })),
-    })
+    }, try sources())
   }
 
   effect function perform(offer: OfferStep, token: number, origin: Origin, authority: GuidedAuthority, audibly: boolean) {
@@ -1292,6 +1285,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
   const cues = try Effect.serviceOption(PageCues)
   const continuing = try makeContinue(workspace, walkthrough, (current) => take(pageLoaded, { origin: "FromPage", context: taskGoesOn }, "Host", current))
   const localPii = try Effect.serviceOption(LocalPii)
+  const reminderAnswers = try spokenReminders(workspace)
   const openingOffers = try makeOpeningOffers(workspace, agent, setup, look)
   const { streaming, setStreaming, clearStreaming, settlingReply } = try makeStreamingState(workspace)
   const { adding, beginReply, addToRequest, addingEnded, sinceFirst, stillJoins } = try makeRequestGate(workspace, asked)
@@ -1329,6 +1323,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     if (!stillThinking(try workspace.get(), token)) return
     const lastWords = w.assistant.conversation.origin === "HerRequest" ? w.assistant.conversation.messages.findLast((said) => !toldByTablet(said.text)) : undefined
     const herWords = lastWords?.author === "HumanMessage" ? requestWords(w.assistant.conversation) : undefined
+    if (try settlingReply(reminderAnswers(herWords, token, source.origin))) return
     if (try settlingReply(openingOffers.answer(herWords, token, source.origin, authority))) return
     const notes = try contextNotes()
     const help = source.origin === "AskedForHelp" || source.origin === "FromPage" ? "\n" + source.context : ""

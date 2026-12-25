@@ -41,6 +41,8 @@ const appointment = {
 const action = <const Kind extends string, const Fields extends Schema.Struct.Fields>(kind: Kind, fields: Fields) =>
   Schema.Struct({ kind: Schema.Literal(kind), ...fields })
 
+const Weekdays = Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 }))).annotate({ description: "weekdays for OnDays, Sunday 0 through Saturday 6" })
+
 const careActions = [
   action("morningCheckIn", { mood: Schema.Literals(["Feeling Well", "A Little Tired", "Need Check-In"]) }),
   action("approveRemoteHelp", {}),
@@ -57,11 +59,19 @@ const careActions = [
     title: Words,
     timeLabel: Schema.optionalKey(Words),
     startDate: Schema.optionalKey(Day),
-    days: Schema.optionalKey(Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 }))).annotate({ description: "weekdays for OnDays, Sunday 0 through Saturday 6" })),
+    days: Schema.optionalKey(Weekdays),
     notes: Schema.optionalKey(Words),
     recurrence: Schema.optionalKey(Schema.Literals(["Daily", "OnDays", "Once"])),
     tellFamily: Schema.optionalKey(Schema.Boolean),
   }),
+  action("changeReminder", {
+    reminder: Words,
+    timeLabel: Schema.optionalKey(Words),
+    startDate: Schema.optionalKey(Day),
+    days: Schema.optionalKey(Weekdays),
+    recurrence: Schema.optionalKey(Schema.Literals(["Daily", "OnDays", "Once"])),
+  }),
+  action("deleteReminder", { reminder: Words }),
 ] as const
 
 export type CareAction = (typeof careActions)[number]["Type"]
@@ -74,7 +84,10 @@ export const tapOnlyCareActions = [
   "reportHomeHazard",
   "askSusanForHelp",
   "askFamilyForHelp",
+  "changeReminder",
+  "deleteReminder",
 ] as const satisfies readonly CareAction["kind"][]
+export const tapOnlyActions = [...tapOnlyCareActions, "keepForLater"] as const
 
 export const ReadPlanStep = Schema.Union([
   of<GuidedStep["tag"]>()(["ReadMail", "ReadBrowser", "ReadChangedBrowser", "ReadStatement", "ReadCalendar", "SaveMailAppointment"]),
@@ -145,6 +158,7 @@ export const Action = Schema.Union([
     tab: of<LibraryApp>()(["Photos", "Documents"]), query: Words, person: Schema.optionalKey(Words), since: Schema.optionalKey(Day), until: Schema.optionalKey(Day),
     fileKind: Schema.optionalKey(Schema.Literals(["Photo", "Video", "Paper"])),
   }),
+  action("keepForLater", { task: WalkthroughTaskKind, title: Words, site: Schema.optionalKey(Words), startDate: Schema.optionalKey(Day), timeLabel: Schema.optionalKey(Words) }),
   action("beginTask", { task: WalkthroughTaskKind, goal: Schema.optionalKey(Words), site: Schema.optionalKey(Words), name: Schema.optionalKey(Words), watch: Schema.optionalKey(Schema.Boolean) }),
   action("walkthroughStep", {
     operation: WalkthroughStepOperation,

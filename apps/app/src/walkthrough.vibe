@@ -1,4 +1,4 @@
-// spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/prep.md, "Story: Understand the bill before deciding how to pay"; spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"; spec/app/taskBridge.md, "Story: Review the payment I actually chose"; spec/app/actuation.md, "Story: Stop old website actions before they reach the page"; spec/app/taskCalendar.md, "Story: My booked visit goes on my calendar"
+// spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/prep.md, "Story: Understand the bill before deciding how to pay"; spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"; spec/app/taskBridge.md, "Story: Review the payment I actually chose"; spec/app/actuation.md, "Story: Stop old website actions before they reach the page"
 import { billPayInitial, decodeBillPayState, nobodyToAsk, requiresCoSign, type CaregiverCheck } from "@repo/concierge"
 import { EnclaveRequestError, HouseholdEnclave, type EnclavePayload, type EnclaveSyncClient } from "./enclaveClient.vibe"
 import { sentBy } from "./actors.auth.vibe"
@@ -6,7 +6,6 @@ import { currentEffect } from "../gen/app__actuation.effect.vibe"
 import { anotherDueDay, pageOutcome, thanksWithoutANumber, validBill, type BillFacts, type PageProof, type ReviewMatch, type ValidBill } from "../gen/app__billKind.effect.vibe"
 import { validVisit, type ValidVisit, type VisitFacts } from "../gen/app__bookingKind.effect.vibe"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
-import type { EntrySeed } from "../gen/app__calendarView.effect.vibe"
 import { couldNotTell, graceMayOperate, mayTakeAgain, type OperationKind, type UnclearStep } from "../gen/app__execution.effect.vibe"
 import { type GraceAccount, householdCaller, Machine as Setup } from "../gen/app__setup.effect.vibe"
 import {
@@ -52,7 +51,6 @@ import {
   type Walkthrough as WalkthroughTerms,
 } from "../gen/app__task.effect.vibe"
 import { captureWebsiteCommand, convertPreparedReview, fillPermitted, journaledTaskAttempt, type TaskProgress } from "../gen/app__taskBridge.effect.vibe"
-import { appointmentFor, recordAllowed } from "../gen/app__taskCalendar.effect.vibe"
 import { factsFit, standing, termsFit, validWalkthroughFacts, type ValidWalkthroughFacts, type WalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
 import {
   Machine as Workspaces,
@@ -140,6 +138,7 @@ export type BeginWalkthroughRequest = {
   readonly watch?: boolean
   readonly name?: string
   readonly dueDay?: number
+  readonly task?: string
 }
 
 export type GraceHand = {
@@ -257,7 +256,6 @@ export service Walkthrough {
   choosePrepTerms(terms: ValidatedTerms, clashConsent?: ClashConsent): boolean!!
   decidePrepFill(fillBy: FillBy): boolean!!
   adoptPrepFormChoice(proposal: ValidatedTerms, evidence: string): boolean!!
-  bookedAppointment(): (EntrySeed | undefined)!!
   trajectory(): readonly WalkthroughTrajectoryEntry[]!!
   pageObservation(): (ObservedPage | undefined)!!
   billTask(): boolean!!
@@ -317,7 +315,6 @@ type WalkthroughDeps = {
   readonly lastReview: Ref.Ref<CommitWalkthroughReview | undefined>
   readonly okCheck: SubscriptionRef.SubscriptionRef<OkCheck>
   readonly noNumber: SubscriptionRef.SubscriptionRef<ObservedPage | undefined>
-  readonly bookedAppointment: Ref.Ref<EntrySeed | undefined>
   readonly hand: SubscriptionRef.SubscriptionRef<GraceHand | undefined>
   readonly opens: Queue.Queue<BeginWalkthroughRequest & { readonly site: string }>
   readonly opened: PubSub.PubSub<string>
@@ -1095,7 +1092,7 @@ effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
     w = try deps.workspace.get()
   }
   const stamp = try Clock.currentTimeMillis
-  const taskId = `walkthrough-${stamp.toString(36)}`
+  const taskId = request.task ?? `walkthrough-${stamp.toString(36)}`
   const held = try deps.prep.get()
   const handedOver = !opening && kind === "BillPay" && billUnderWay(held) ? held.key.ref : undefined
   const safeGoal = try Effect.orDie(Effect.try(() => withhold({ text: request.goal, passwords: [] })))
@@ -1926,7 +1923,7 @@ effect function recordObservedCommitmentOutcome(
     ? (deps.workspace.send({ type: "recordCommitment", currentOutcome }, sentBy("Host")) catch () => undefined)
     : (deps.workspace.send({ type: "recordSuccessorOutcome", successorOutcome }, sentBy("Host")) catch () => undefined)
   if (recorded === undefined) return false
-  try saveCommitmentAndRecord(deps, recorded.state)
+  try saveCommitment(deps, recorded.state)
   return true
 }
 
@@ -1986,15 +1983,11 @@ effect function observeTap(deps: WalkthroughDeps): boolean!! {
   return tapped !== undefined
 }
 
-effect function saveCommitmentAndRecord(deps: WalkthroughDeps, w: Workspace): boolean!! {
+effect function saveCommitment(deps: WalkthroughDeps, w: Workspace): boolean!! {
   const persisted = try deps.journal.save(w.commitment)
   const saveReport = { key: w.commitment.key, revision: w.commitment.revision, succeeded: persisted }
   if (!canSaveCommitment(w, saveReport, "Store")) return false
   const saved = deps.workspace.send({ type: "saveCommitment", saveReport }, sentBy("Store")) catch () => undefined
-  if (saved !== undefined && recordAllowed(saved.state.commitment)) {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
-    try Ref.set(deps.bookedAppointment, appointmentFor(saved.state.commitment, "tablet", tz))
-  }
   return saved !== undefined
 }
 
@@ -2017,7 +2010,7 @@ effect function resetUnsubmittedGuarded(deps: WalkthroughDeps, w0: Workspace, ev
   if (!canRecordCommitment(w0, currentOutcome, "Host")) return w0
   const recorded = deps.workspace.send({ type: "recordCommitment", currentOutcome }, sentBy("Host")) catch () => undefined
   if (recorded === undefined) return w0
-  const persisted = try saveCommitmentAndRecord(deps, recorded.state)
+  const persisted = try saveCommitment(deps, recorded.state)
   return persisted ? (try deps.workspace.get()) : recorded.state
 }
 
@@ -2500,7 +2493,6 @@ export const walkthrough = Layer.provide(
       lastReview: try Ref.make<CommitWalkthroughReview | undefined>(undefined),
       okCheck: try SubscriptionRef.make<OkCheck>("Settled"),
       noNumber: try SubscriptionRef.make<ObservedPage | undefined>(undefined),
-      bookedAppointment: try Ref.make<EntrySeed | undefined>(undefined),
       hand: try SubscriptionRef.make<GraceHand | undefined>(undefined),
       opens: try Queue.unbounded<BeginWalkthroughRequest & { readonly site: string }>(),
       opened: try PubSub.unbounded<string>(),
@@ -2637,7 +2629,7 @@ export const walkthrough = Layer.provide(
       retryCommitmentSave: effect () => {
         const w = try deps.workspace.get()
         const openWindow = try Ref.get(deps.openWindow)
-        if (w.commitment.stage !== "Reviewed") return try saveCommitmentAndRecord(deps, w)
+        if (w.commitment.stage !== "Reviewed") return try saveCommitment(deps, w)
         return openWindow !== undefined && (try Effect.ensuring(openWindow(), settleOkCheck(deps)))
       },
       earlierAttempts: effect () => attemptsToLookAt(try deps.workspace.get(), try currentOwner(deps), try SubscriptionRef.get(deps.lookedAt)),
@@ -2682,7 +2674,6 @@ export const walkthrough = Layer.provide(
       },
       prepState: () => deps.prep.get(),
       ...prepCommands(deps),
-      bookedAppointment: () => Ref.get(deps.bookedAppointment),
       trajectory: () => Ref.get(deps.trace),
       pageObservation: () => SubscriptionRef.get(deps.lastObservation),
       billTask: () => Effect.map(deps.prep.get(), billUnderWay),

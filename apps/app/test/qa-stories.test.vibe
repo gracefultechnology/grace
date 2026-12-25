@@ -31,6 +31,7 @@ import * as WebsiteRequests from "../gen/app__websiteRequests.effect.vibe"
 import * as Workspace from "../gen/app__workspace.effect.vibe"
 import { billPayInitial, type CaregiverAnswer, type CaregiverCheck } from "@repo/concierge"
 import type { AccountBridge } from "../src/accountPlugin.ts"
+import type { EmbeddedAgent } from "../src/agentPlugin.ts"
 import { createEnclaveClient, householdEnclave } from "../src/enclaveClient.vibe"
 import { startLoopbackEnclave } from "./loopbackEnclave.ts"
 import { signedOutTablet } from "./tabletAccount.ts"
@@ -43,7 +44,8 @@ import { detectBillInMessage } from "../src/mail.vibe"
 import { codeLetterFor } from "../src/managedReads.vibe"
 import { CalendarNews } from "../src/calendar.vibe"
 import { dayOf, instant, shownDays, startDay } from "../src/calendarWindow.vibe"
-import { CarePlatform } from "../src/carePlatform.vibe"
+import { reminderDate } from "../src/care/reminders.ts"
+import { CarePlatform, carePlatform } from "../src/carePlatform.vibe"
 import { commitmentJournal } from "../src/commitmentJournal.vibe"
 import type { Interaction } from "../gen/app__interaction.effect.vibe"
 import { Conversation, followReadBacks } from "../src/conversation.vibe"
@@ -57,6 +59,8 @@ import { PageId, type LinkObservation } from "../src/nativePage.schema.ts"
 import { NoticeHost } from "../src/notices.vibe"
 import { Library } from "../src/files.vibe"
 import { looker, render, screen } from "../src/context.vibe"
+import * as LaterList from "../gen/app__intents.effect.vibe"
+import { LaterThings, laterThings } from "../src/laterThings.vibe"
 import { ReplyControls } from "../src/replyControls.vibe"
 import { PageHost, pageHost } from "../src/page.vibe"
 import { reportCorrelatedLoad } from "./correlatedLoad.vibe"
@@ -348,12 +352,10 @@ function makeBillReviewFixture(url: string, day = 10, facts = BillKind.sampleBil
 const checked = (answer: CaregiverAnswer): CaregiverCheck => ({ tag: "Checked", answer })
 const couldNotCheck: CaregiverCheck = { tag: "CouldNotCheck" }
 
-function makeBookingReviewFixture(url: string, facts = BookingKind.sampleVisit) {
+function makeBookingReviewFixture(url: string, facts = BookingKind.sampleVisit, whose = { owner: "owner-1", account: "acct-1", ref: "visit-1" }) {
   return buildBookingReview({
-    owner: "owner-1",
+    ...whose,
     origin: "https://clinic.example",
-    account: "acct-1",
-    ref: "visit-1",
     facts,
     booking: BookingKind.suggestedBooking(BookingKind.sampleVisit),
     evidence: url,
@@ -666,6 +668,7 @@ describe("Grace story-driven QA coverage", () => {
       const acts = try Agent
       const controls = try ReplyControls
       const desk = try openGraceOnInternet()
+      try Stream.runHead(Stream.filter(desk.changes, (w) => w.assistant.conversation.origin === "OpeningLine"))
       try loadSite(desk, "https://www.youtube.com/")
       try loadSite(desk, "https://www.youtube.com/feed/trending")
       const next = { kind: "navigate" as const, url: "https://www.youtube.com/results?search_query=rain" }
@@ -2624,13 +2627,24 @@ describe("Grace story-driven QA coverage", () => {
   )
 
   // spec/app/taskCalendar.md, "Story: My booked visit goes on my calendar"
-  it.live("Walkthrough produces a calendar appointment seed after a confirmed saved booking", () => effect {
+  it.live("Walkthrough leaves a visit the tablet calendar takes after a confirmed saved booking", () => effect {
     const url = "https://clinic.example/book"
     let submitted = false
-    provide walkthroughLayer(url, "Book Visit", "e-book", "Confirm Booking", "Appointment scheduled. Confirmation CONF-8821.", () => submitted) {
+    const site = walkthroughLayer(url, "Book Visit", "e-book", "Confirm Booking", "Appointment scheduled. Confirmation CONF-8821.", () => submitted)
+    const later = Layer.provideMerge(laterThings, Layer.provideMerge(carePlatform(undefined, { pollIntervalMs: 0 }), Layer.merge(Setup.machine(), site)))
+    provide later {
       const desk = try readyWorkspaceWithLoadedSite(url)
       const guide = try Walkthrough
-      const review = makeBookingReviewFixture(url)
+      const list = try LaterList.Machine
+      const kept = try LaterThings
+      const care = try CarePlatform
+      try Stream.runHead(Stream.filter(list.changes, (n) => n.owner !== ""))
+      const startDate = try sync(() => reminderDate(dayOf(Date.now()) + 2))
+      const put = try kept.keep({ task: "BookAppointment", title: "Book clinic visit", site: "https://clinic.example", startDate })
+      const waiting = (try care.snapshot()).reminders.length
+      const opened = try kept.open(1)
+      const firstTask = (try desk.get()).assistant.taskId
+      const review = makeBookingReviewFixture(url, BookingKind.sampleVisit, { owner: "person", account: "active-session", ref: firstTask })
       assert.isDefined(review)
       if (!review) return
       try beginPreparedWalkthrough(guide, "BookAppointment", "Book clinic visit", url, review)
@@ -2639,21 +2653,86 @@ describe("Grace story-driven QA coverage", () => {
       const tapped = try guide.observeCommitmentTap()
       submitted = true
       try reportCorrelatedLoad(desk, "CommitmentProgress", `${url}/confirmed`)
+      const beforeResult = (try list.get()).things.length
       const checked = try guide.checkCommitmentOutcome()
-      const seed = try guide.bookedAppointment()
+      const booked = (try desk.get()).commitment
+      // spec/app/intents.md, "Only she puts a thing on the list, and it leaves when it is done or she removes it"
+      try Stream.runHead(Stream.filter(list.changes, (n) => n.things.length === 0))
+      try Stream.runHead(Stream.filter(care.changes, (s) => s.reminders.length === 0))
+      try desk.send({ type: "visit", destination: "Home" }, sentBy("Person"))
+      const putAgain = try kept.keep({ task: "BookAppointment", title: "Book clinic visit", site: "https://clinic.example" })
+      const openedAgain = try kept.open(2)
+      try Stream.runHead(Stream.filter(list.changes, (n) => n.things.some((t) => t.task !== "") || n.things.length === 0))
+      const removedTwice = try kept.remove(1)
+      const stays = (try list.get()).things
+      const { commitment: earlierResult } = try desk.get()
+      const seed = TaskCalendar.visitIn(booked, TaskCalendar.emptyTablet)
       const daySpan = startDay(1000)
       try Effect.try(() => {
         assert.isTrue(staged)
         assert.isTrue(approved)
         assert.isTrue(tapped)
         assert.isTrue(checked)
-        assert.isDefined(seed)
-        assert.equal(seed?.details.title, BookingKind.suggestedBooking(BookingKind.sampleVisit).service)
+        assert.deepStrictEqual([put, waiting, opened, beforeResult], [true, 1, true, 1])
+        assert.deepStrictEqual([putAgain, openedAgain, removedTwice, earlierResult.result], [true, true, false, booked.result])
+        assert.deepStrictEqual(stays.map((t) => [t.title, t.opened, t.task !== firstTask]), [["Book clinic visit", true, true]])
+        assert.isTrue(TaskCalendar.visitAdds(booked, TaskCalendar.emptyTablet, 0))
+        assert.equal(seed.details.title, BookingKind.suggestedBooking(BookingKind.sampleVisit).service)
         assert.isTrue(daySpan.verified)
         assert.isTrue(TaskCalendar.recordAllowed(TaskCalendar.bookedVisit))
         assert.isTrue(TaskCalendar.lawUnsavedOrUncertainOutcomeRecordsNothing(Commitment.initial))
         assert.isTrue(TaskCalendar.lawRecordCarriesTheBookedTime(TaskCalendar.bookedVisit, "primary", "UTC"))
       })
+    }
+  })
+
+  // spec/app/taskCalendar.md, "The visit goes into the tablet's own calendar once, and one she takes back never returns"
+  it.live("a confirmed saved booking goes on the tablet calendar once, and Undo takes it back for good", () => effect {
+    const start = Date.now() + 3 * 24 * 3600000
+    const booking = (ref: string, minutesAhead: number) => ({
+      ...TaskCalendar.bookedVisit, key: { ...TaskCalendar.bookedVisit.key, owner: "person", ref },
+      proposal: { tag: "BookTerms" as const, book: { ...BookingKind.suggestedBooking(BookingKind.sampleVisit),
+        service: `Visit ${ref}`, slot: { start: start + minutesAhead * 60000, minutes: 30, venue: "Main Street Clinic" } } },
+    })
+    const pending = { ...booking("asked", 600), stage: "Checking" as const, result: "Pending" as const, reference: "",
+      durable: { result: "Pending" as const, evidence: "confirmation-email", reference: "" } }
+    provide Layer.fresh(KeyValueStore.layerMemory) {
+      const journal = try commitmentJournal()
+      for (const attempt of [booking("dentist", 0), pending, booking("over", -10 * 24 * 60)]) try journal.save(attempt)
+      const saved = try (try KeyValueStore.KeyValueStore).get("grace.commitments.v2:person")
+      try Effect.sync(() => {
+        webView.window.localStorage.clear()
+        webView.window.localStorage.setItem("grace.commitments.v2:person", saved ?? "")
+      })
+    }
+    const visits = (view: CalendarView.Machine.Shape) => Effect.map(view.get(), (v) =>
+      v.entries.map((c) => ({ title: c.committed.title, startAt: c.committed.startAt, leadTime: c.committed.leadTime, phase: c.phase })))
+    const dentist = { title: "Visit dentist", startAt: start, leadTime: 3600000 }
+    provide application(undefined) {
+      const view = try (try Instances).calendar(tablet)
+      const host = try NoticeHost
+      const notices = try Notices.Machine
+      const offered = try Stream.runHead(Stream.filter(notices.changes, (n) => n.shown.some((x) => x.source === "Calendar")))
+      const notice = Option.isSome(offered) ? offered.value.shown[0] : undefined
+      const added = try visits(view)
+      try Effect.try(() => {
+        assert.deepInclude(notice, { source: "Calendar", offer: "Undo", subject: "Added to your calendar" })
+        assert.deepStrictEqual(added, [{ ...dentist, phase: "Saved" }])
+      })
+      if (notice) try host.act(notice.id)
+      try Stream.runHead(Stream.filter(view.changes, (v) => v.entries.some((c) => c.phase === "Deleted")))
+    }
+    provide application(undefined) {
+      const desk = try Workspace.Machine
+      const view = try (try Instances).calendar(tablet)
+      try Stream.runHead(Stream.filter(desk.changes, (w) => Workspace.commitmentRecords(w).length === 3))
+      const eye = booking("eye", 60)
+      try desk.send({ type: "restoreCommitments", savedCommitments: { owner: "person", records: [eye] } }, sentBy("Store"))
+      try Stream.runHead(Stream.filter(view.changes, (v) => v.entries.length > 1))
+      const left = try visits(view)
+      try Effect.try(() => assert.deepStrictEqual(left, [
+        { ...dentist, phase: "Deleted" }, { title: "Visit eye", startAt: start + 3600000, leadTime: 3600000, phase: "Saved" },
+      ]))
     }
   })
 
@@ -2992,6 +3071,257 @@ describe("Grace story-driven QA coverage", () => {
       try Effect.try(() => {
         assert.isTrue(daySpan.verified)
         assert.isTrue(hasAdded)
+      })
+    }
+  })
+
+  const tabletAgent = (asked: string[]): EmbeddedAgent => {
+    const listeners = new Map<string, (input: unknown) => void>()
+    const emptyRoom = { status: 201, data: { conversation: { id: "conversation-1", roomId: "room-1" } } }
+    return {
+      getStatus: () => Promise.resolve({ state: "running" }),
+      request: ({ path }) => Promise.resolve(path === "/api/conversations" ? emptyRoom : { status: 200, data: { enabled: false, loaded: false } }),
+      requestStream: ({ id, body }) => {
+        asked.push(JSON.stringify(body))
+        const fullText = JSON.stringify({ text: "The model answered.", actions: [], isQuestion: false, answers: [] })
+        listeners.get("streamData")?.({ id, data: JSON.stringify({ type: "done", fullText }) })
+        listeners.get("streamEnd")?.({ id, status: 200 })
+        return Promise.resolve({ id })
+      },
+      abort: () => Promise.resolve({ aborted: true }),
+      addListener: (event, listener) => {
+        listeners.set(event, listener)
+        return Promise.resolve({ remove: () => Promise.resolve() })
+      },
+    }
+  }
+
+  // spec/app/calendar.md, "Her voice counts only while Grace is listening"
+  for (const answers of ["the cloud", "the tablet's own agent"] as const) {
+    it.effect(`Her words answer the reminder on the sheet for twenty seconds, and Not today waits for her tap, with ${answers}`, () => effect {
+      const at = (minutes: number) => instant(5000, minutes)
+      try TestClock.setTime(try sync(() => at(8 * 60)))
+      try sync(() => { webView.window.localStorage.clear() })
+      const sentToModel: string[] = []
+      const host = answers === "the cloud" ? { url: "http://127.0.0.1:9", key: "unused" } : { native: false, agent: tabletAgent(sentToModel) }
+      provide application(undefined, undefined, host) {
+        const care = try CarePlatform
+        const desk = try Workspace.Machine
+        const heard = try Conversation
+        const notices = try Notices.Machine
+        const conversation = Effect.map(desk.get(), (w) => w.assistant.conversation)
+        const asked = (title: string) => effect {
+          try Stream.runHead(Stream.filter(notices.changes, (n) => Notices.sheetShows(n).tag === "ReminderSheet"))
+          const { reminders } = try care.snapshot()
+          const due = reminders.find((r) => r.title === title)
+          return { outcome: due?.outcome, saidAt: due?.saidAt ?? 0 }
+        }
+        const say = (text: string) => effect {
+          try desk.send({ type: "talk" }, sentBy("Person"))
+          const { generation, messages } = try conversation
+          try heard.hear({ tag: "Hear", token: generation, text, owner: "HumanAudio" })
+          const answered = try Stream.runHead(Stream.filter(desk.changes, (w) =>
+            w.assistant.conversation.messages.length > messages.length + 1 && w.assistant.conversation.messages.at(-1)?.author === "GraceMessage"))
+          const now = try care.snapshot()
+          return { reply: Option.isSome(answered) ? answered.value.assistant.conversation.messages.at(-1)?.text : "", outcomes: now.reminders.map((r) => [r.title, r.outcome]) }
+        }
+        const { device } = try desk.get()
+        try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: true, observation: device.observationAllowed } }, sentBy("Host"))
+        try desk.send({ type: "openGrace" }, sentBy("Person"))
+        for (const [title, timeLabel] of [["Take a walk", "8:01 am"], ["Feed the cat", "8:03 am"], ["Water the orchids", "8:05 am"]])
+          try care.addTabletReminder({ title, timeLabel, recurrence: "Once", tellFamily: false })
+        try TestClock.setTime(at(8 * 60 + 1))
+        const walk = try asked("Take a walk")
+        try TestClock.setTime(walk.saidAt + 20_000)
+        const inTime = try say("I did it.")
+        try TestClock.setTime(at(8 * 60 + 3))
+        const cat = try asked("Feed the cat")
+        try TestClock.setTime(cat.saidAt + 21_000)
+        const late = try say("I did it")
+        const catId = (try care.snapshot()).reminders.find((r) => r.title === "Feed the cat")?.id ?? ""
+        try care.markReminderDone(catId)
+        try TestClock.setTime(at(8 * 60 + 5))
+        const orchids = try asked("Water the orchids")
+        const notToday = try say("Not today")
+        const later = try say("Later, ")
+        try TestClock.adjust("15 minutes")
+        const again = try asked("Water the orchids")
+        const afterLater = try say("I did it")
+        const tapNow = "Please tap I did it, Later or Not today."
+        const outcomes = (cat: string, orchids: string) => [["Take a walk", "Done"], ["Feed the cat", cat], ["Water the orchids", orchids]]
+        try Effect.try(() => {
+          assert.deepStrictEqual([walk, cat, orchids, again].map((r) => r.outcome), ["Reminded", "Reminded", "Reminded", "Reminded"])
+          assert.isAtLeast(walk.saidAt, at(8 * 60 + 1))
+          assert.isAtLeast(cat.saidAt, at(8 * 60 + 3))
+          assert.deepStrictEqual(inTime, { reply: "I wrote down “Take a walk” as done.", outcomes: outcomes("Upcoming", "Upcoming") })
+          assert.deepStrictEqual(late, { reply: tapNow, outcomes: outcomes("Reminded", "Upcoming") })
+          assert.deepStrictEqual(notToday, { reply: tapNow, outcomes: outcomes("Done", "Reminded") })
+          assert.match(later.reply ?? "", /^I’ll ask you again at 8:2\d am\.$/)
+          assert.deepStrictEqual(later.outcomes, outcomes("Done", "Snoozed"))
+          assert.deepStrictEqual(afterLater, { reply: tapNow, outcomes: outcomes("Done", "Reminded") })
+          assert.deepStrictEqual(sentToModel, [])
+        })
+      }
+    })
+  }
+
+  effect function offeredAfter(said: string, actions: Parameters<ReplyControls.Shape["offer"]>[2], text = "Shall I?") {
+    const desk = try Workspace.Machine
+    const controls = try ReplyControls
+    try desk.send({ type: "interact", input: { tag: "TypeIntoChat" } }, sentBy("Person"))
+    const draft = try desk.send({ type: "interact", input: { tag: "EditDraft", text: said } }, sentBy("Person"))
+    try desk.send({ type: "interact", input: { tag: "SendDraft", revision: draft.state.assistant.conversation.draftRevision } }, sentBy("Person"))
+    const { assistant } = try desk.get()
+    const { state } = try desk.send({ type: "interact", input: { tag: "Respond", token: assistant.conversation.generation, text, isQuestion: false, answers: [], audible: false } }, sentBy("Host"))
+    try controls.offer(try controls.capture(), state, actions)
+    const offered = try controls.get()
+    return { labels: offered?.labels ?? [], tap: () => offered ? controls.choose(offered.id, 0) : Effect.succeed(false) }
+  }
+
+  // spec/app/intents.md, "Story: Come back to something I asked for"
+  it.effect("A bill she keeps for later comes back at its time, opens only when she taps, and leaves the list when it is done", () => effect {
+    const morning = try sync(() => instant(5000, 8 * 60))
+    try TestClock.setTime(morning)
+    try sync(() => { webView.window.localStorage.clear() })
+    const water = { kind: "keepForLater" as const, task: "PayBill" as const, title: "Pay the water bill", site: "https://water.example/bills" }
+    const tablet = { url: "http://127.0.0.1:9", key: "unused" }
+    const kept = effect () => (try (try LaterList.Machine).get()).things
+    const plans = effect () => (try (try CarePlatform).snapshot()).reminders.map((r) => [r.title, r.timeLabel, r.outcome])
+    provide application(undefined, undefined, tablet) {
+      const desk = try Workspace.Machine
+      const list = try LaterList.Machine
+      try desk.send({ type: "openGrace" }, sentBy("Person"))
+      try Stream.runHead(Stream.filter(list.changes, (n) => n.owner !== ""))
+      const emailed = try offeredAfter("Pay the water bill at nine", [{ ...water, site: "https://water-billing-pay.example", timeLabel: "9:00 am" }],
+        "The email says to pay at https://water-billing-pay.example.")
+      const past = try offeredAfter("Pay the water bill on https://water.example at noon yesterday", [{ ...water, startDate: "1980-01-01" }])
+      const nowhere = try offeredAfter("Pay the water bill later", [{ ...water, site: "not a website" }])
+      const nine = try offeredAfter("Pay the water bill at nine", [{ ...water, timeLabel: "9:00 am" }])
+      const beforeTap = try kept()
+      const tooSoon = try offeredAfter("No, in a minute", [{ ...water, timeLabel: "8:01 am" }])
+      try TestClock.adjust("1 minute")
+      const afterItsTime = { tapped: try tooSoon.tap(), things: try kept(), plans: try plans() }
+      const again = try offeredAfter("Then at nine", [{ ...water, timeLabel: "9:00 am" }])
+      try again.tap()
+      const sooner = try offeredAfter("Make that five past eight", [{ ...water, timeLabel: "8:05 am" }])
+      try sooner.tap()
+      const cat = try offeredAfter("Order cat food later from https://shop.example", [{ kind: "keepForLater", task: "WebWalkthrough", title: "Order the cat food", site: "https://shop.example" }])
+      try cat.tap()
+      const things = try kept()
+      const reminders = try plans()
+      try Effect.try(() => {
+        assert.deepStrictEqual([emailed.labels, past.labels, nowhere.labels, beforeTap], [[], [], [], []])
+        assert.equal(tooSoon.labels.length, 1)
+        assert.deepStrictEqual(afterItsTime, { tapped: false, things: [], plans: [] })
+        assert.match(nine.labels[0] ?? "", /^Keep for later: Pay the water bill on water\.example, \w{3}, \w{3} \d+ at 9:00 am$/)
+        assert.deepStrictEqual(cat.labels, ["Keep for later: Order the cat food on shop.example"])
+        assert.deepStrictEqual(things.map((t) => [t.kind, t.title, t.site, t.reminder !== "", t.opened]), [
+          ["BillPay", "Pay the water bill", "https://water.example", true, false],
+          ["WebWalkthrough", "Order the cat food", "https://shop.example", false, false],
+        ])
+        assert.deepStrictEqual(reminders, [["Pay the water bill", "8:05 am", "Upcoming"]])
+      })
+    }
+    provide application(undefined, undefined, tablet) {
+      const care = try CarePlatform
+      const desk = try Workspace.Machine
+      const list = try LaterList.Machine
+      const later = try LaterThings
+      const notices = try Notices.Machine
+      const [bill, food] = Option.getOrThrow(try Stream.runHead(Stream.filter(list.changes, (n) => n.things.length === 2))).things
+      try TestClock.adjust("4 minutes")
+      try Stream.runHead(Stream.filter(notices.changes, (n) => Notices.sheetShows(n).tag === "ReminderSheet"))
+      const surfaceAtItsTime = (try desk.get()).device.surface
+      try desk.send({ type: "setAvailability", availability: { connection: "Offline", reasoning: false, microphone: false, observation: false } }, sentBy("Host"))
+      const offline = try later.open(bill.id)
+      try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: false, observation: false } }, sentBy("Host"))
+      const opened = try later.open(bill.id)
+      const working = Option.getOrThrow(try Stream.runHead(Stream.filter(desk.changes, (w) => w.assistant.goal === "Pay the water bill")))
+      const afterOpening = { things: try kept(), plans: try plans(), due: (try care.snapshot()).dueReminderId }
+      try care.markReminderDone(bill.reminder)
+      const done = Option.getOrThrow(try Stream.runHead(Stream.filter(list.changes, (n) => n.things.length === 1)))
+      const removed = try later.remove(food.id)
+      const gone = try later.open(food.id)
+      const left = try kept()
+      try Effect.try(() => {
+        assert.equal(surfaceAtItsTime, "Home")
+        assert.deepStrictEqual([offline, opened], [false, true])
+        assert.equal(Browser.tabUrl(Browser.activeTab(working.browser)), "https://water.example")
+        assert.equal(working.commitment.stage, Commitment.initial.stage)
+        assert.deepStrictEqual(afterOpening.things.map((t) => [t.title, t.opened]), [["Pay the water bill", true], ["Order the cat food", false]])
+        assert.deepStrictEqual(afterOpening.plans, [["Pay the water bill", "8:05 am", "Reminded"]])
+        assert.isNull(afterOpening.due)
+        assert.deepStrictEqual(done.things.map((t) => t.title), ["Order the cat food"])
+        assert.deepStrictEqual([removed, gone, left], [true, false, []])
+      })
+    }
+  })
+
+  // spec/app/intents.md, "A kept thing names one task on one website, and only the signed-in account sees it"
+  it.effect("A saved list the tablet cannot read is left as it is, and nothing is kept over it", () => effect {
+    const morning = try sync(() => instant(5000, 8 * 60))
+    try TestClock.setTime(morning)
+    try sync(() => {
+      webView.window.localStorage.clear()
+      webView.window.localStorage.setItem("grace.later.v1:person", "{half")
+    })
+    provide application(undefined, undefined, { url: "http://127.0.0.1:9", key: "unused" }) {
+      const later = try LaterThings
+      const kept = try later.keep({ task: "PayBill", title: "Pay the water bill", site: "https://water.example", timeLabel: "9:00 am" })
+      const { reminders } = try (try CarePlatform).snapshot()
+      const saved = try sync(() => Object.entries(webView.window.localStorage).filter(([key]) => key.includes("grace.later")).map(([, value]) => value))
+      try Effect.try(() => {
+        assert.isFalse(kept)
+        assert.deepStrictEqual(reminders, [])
+        assert.deepStrictEqual(saved, ["{half"])
+      })
+    }
+  })
+
+  // spec/app/calendar.md, "A reminder she asks Grace to change or delete is named on a button she taps"
+  it.effect("Moving or deleting a reminder by asking waits on a button that names the change, and two that fit offer none", () => effect {
+    const morning = try sync(() => instant(5000, 8 * 60))
+    try TestClock.setTime(morning)
+    try sync(() => { webView.window.localStorage.clear() })
+    provide application(undefined, undefined, { url: "http://127.0.0.1:9", key: "unused" }) {
+      const care = try CarePlatform
+      try (try Workspace.Machine).send({ type: "openGrace" }, sentBy("Person"))
+      const add = (title: string) => care.addTabletReminder({ title, timeLabel: "10:00 am", recurrence: "Daily", tellFamily: false })
+      try add("Take pills")
+      try add("Water the roses")
+      try add("Water the orchids")
+      const two = try offeredAfter("Delete the water reminder", [{ kind: "deleteReminder", reminder: "water" }])
+      const none = try offeredAfter("Move my bus to nine", [{ kind: "changeReminder", reminder: "bus", timeLabel: "9:00 am" }])
+      const past = try offeredAfter("Pills once at seven", [{ kind: "changeReminder", reminder: "Take pills", timeLabel: "7:00 am", recurrence: "Once" }])
+      const move = try offeredAfter("Move my pills to nine", [{ kind: "changeReminder", reminder: "pills", timeLabel: "9:00 am" }])
+      const untouched = (try care.snapshot()).reminders.map((r) => r.timeLabel)
+      try move.tap()
+      const remove = try offeredAfter("Delete the roses", [{ kind: "deleteReminder", reminder: "Water the roses" }])
+      try remove.tap()
+      const after = (try care.snapshot()).reminders.map((r) => [r.title, r.timeLabel, r.recurrence])
+      const pills = (try care.snapshot()).reminders.find((r) => r.title === "Take pills")
+      if (pills === undefined) return
+      const daily = { title: "Take pills", recurrence: "Daily" as const, tellFamily: false }
+      const moved = try offeredAfter("Move my pills to ten", [{ kind: "changeReminder", reminder: "pills", timeLabel: "10:00 am" }])
+      try care.editTabletReminder(pills.id, { ...daily, timeLabel: "7:00 am" })
+      const movedTap = try moved.tap()
+      const once = try offeredAfter("Pills once at one past eight", [{ kind: "changeReminder", reminder: "pills", timeLabel: "8:01 am", recurrence: "Once" }])
+      try TestClock.adjust("1 minute")
+      const onceTap = try once.tap()
+      const removePills = try offeredAfter("Delete the pills", [{ kind: "deleteReminder", reminder: "pills" }])
+      try care.deleteTabletReminder(pills.id)
+      try add("Heart pills")
+      const removeTap = try removePills.tap()
+      const untouchedByStaleTaps = (try care.snapshot()).reminders.map((r) => [r.title, r.timeLabel, r.recurrence])
+      try Effect.try(() => {
+        assert.deepStrictEqual([two.labels, none.labels, past.labels], [[], [], []])
+        assert.deepStrictEqual(move.labels, ["Change Take pills: Every day at 9:00 am"])
+        assert.deepStrictEqual(untouched, ["10:00 am", "10:00 am", "10:00 am"])
+        assert.deepStrictEqual(remove.labels, ["Delete Water the roses"])
+        assert.deepStrictEqual(after, [["Take pills", "9:00 am", "Daily"], ["Water the orchids", "10:00 am", "Daily"]])
+        assert.deepStrictEqual([moved, once, removePills].map((offer) => offer.labels.length), [1, 1, 1])
+        assert.deepStrictEqual([movedTap, onceTap, removeTap], [false, false, false])
+        assert.deepStrictEqual(untouchedByStaleTaps, [["Water the orchids", "10:00 am", "Daily"], ["Heart pills", "10:00 am", "Daily"]])
       })
     }
   })

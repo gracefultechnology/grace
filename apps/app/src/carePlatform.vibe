@@ -218,9 +218,10 @@ export service CarePlatform {
   shareMediaWithFamily(req: { readonly kind: "photo" | "document"; readonly id: string; readonly name: string; readonly recipientId: string; readonly content?: Uint8Array }): CarePlatformSnapshot!!
   proposeTabletReminder(input: NewReminderInput): CarePlatformSnapshot!!
   answerTabletReminder(id: string, input: NewReminderInput | null): CarePlatformSnapshot!!
-  addTabletReminder(input: NewReminderInput): CarePlatformSnapshot!!
+  addTabletReminder(input: NewReminderInput, id?: string): CarePlatformSnapshot!!
   editTabletReminder(id: string, input: NewReminderInput): CarePlatformSnapshot!!
   markReminderDone(id: string, doneAtLabel?: string): CarePlatformSnapshot!!
+  answerReminderAloud(id: string, action: "complete" | "snooze"): CarePlatformSnapshot!!
   skipReminderToday(id: string): CarePlatformSnapshot!!
   snoozeReminderLater(id: string, untilLabel?: string): CarePlatformSnapshot!!
   deleteTabletReminder(id: string): CarePlatformSnapshot!!
@@ -328,6 +329,7 @@ const snapshotKeys = [
   "reminderDraft",
   "dueReminderId",
   "familyAlerts",
+  "unreadReminders",
   "nonSamd",
   "wellness",
   "deviceHardening",
@@ -1003,9 +1005,10 @@ function bindCarePlatformService(
     shareMediaWithFamily: (req) => via((m) => m.shareMediaWithFamily(req)),
     proposeTabletReminder: (input) => via((m) => m.proposeTabletReminder(input)),
     answerTabletReminder: (id, input) => via((m) => m.answerTabletReminder(id, input)),
-    addTabletReminder: (input) => via((m) => m.addTabletReminder(input)),
+    addTabletReminder: (input, id) => via((m) => m.addTabletReminder(input, id)),
     editTabletReminder: (id, input) => via((m) => m.editTabletReminder(id, input)),
     markReminderDone: (id, doneAtLabel) => via((m) => m.markReminderDone(id, doneAtLabel)),
+    answerReminderAloud: (id, action) => via((m) => m.answerReminderAloud(id, action)),
     skipReminderToday: (id) => via((m) => m.skipReminderToday(id)),
     snoozeReminderLater: (id, untilLabel) => via((m) => m.snoozeReminderLater(id, untilLabel)),
     deleteTabletReminder: (id) => via((m) => m.deleteTabletReminder(id)),
@@ -1124,6 +1127,7 @@ effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | u
   const reminderDraft = try Ref.make<TabletReminder | null>(null)
   const reminderRevision = try Ref.make<number | undefined>(undefined)
   const familyAlertsRef = try Ref.make<FamilyAlerts>("AlertsUnknown")
+  const unreadRemindersRef = try Ref.make(0)
   const remoteOutcomes = new Map<string, string>()
   const remoteOutcome = (r: TabletReminder) => `${r.outcomeDate ?? ""}/${r.outcome}/${r.snoozes}`
   const householdIdRef = try Ref.make<string>(boundary.householdId ?? "")
@@ -1169,6 +1173,7 @@ effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | u
       reminderDraft: Ref.get(reminderDraft),
       dueReminderId: Ref.get(dueReminderRef),
       familyAlerts: Ref.get(familyAlertsRef),
+      unreadReminders: Ref.get(unreadRemindersRef),
       nonSamd: d.nonSamd.state(),
       wellness: d.wellness.state(),
       deviceHardening: d.deviceHardening.state(),
@@ -1212,7 +1217,7 @@ effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | u
     sharedEnclave, enclave, dispatchContext, videoCallingEnabled, remoteControlEnabledRef, screenCapture, documentKeyStore, savedDetails, initialDomain, domainRef, initialCaller,
     initialEpoch, householdReachRef, pendingPairingRef, answeredPairingRef, livekitRef, stationStore, clipsMetaRef, rideDraftRef,
     storage, companionEvents, companionRevision, remindersRef, dueReminderRef, reminderDraft, reminderRevision, familyAlertsRef,
-    remoteOutcomes, remoteOutcome, householdIdRef, morningMood, lastNotice, syncDegradedRef, syncErrorRef,
+    unreadRemindersRef, remoteOutcomes, remoteOutcome, householdIdRef, morningMood, lastNotice, syncDegradedRef, syncErrorRef,
     hydrationFiberRef, scope, gate, liveCall, remotePointerRef, stateRef, refresh, recordSyncDegraded, pollIntervalMs, waiting, website
   }
 }
@@ -1240,7 +1245,7 @@ effect function watchCareSchedules(
 ) {
   const {
     enclave, householdReachRef, storage, companionEvents, companionRevision, remindersRef, dueReminderRef,
-    reminderRevision, familyAlertsRef, remoteOutcomes, remoteOutcome, householdIdRef, gate, stateRef, refresh, pollIntervalMs, waiting
+    reminderRevision, familyAlertsRef, unreadRemindersRef, remoteOutcomes, remoteOutcome, householdIdRef, gate, stateRef, refresh, pollIntervalMs, waiting
   } = runtime
   // spec/app/calendar.md, "Grace asks at the time, and once more half an hour later"
   const planChanges = Stream.changesWith(Stream.map(SubscriptionRef.changes(stateRef), (state) => state.reminders), Object.is)
@@ -1382,6 +1387,7 @@ effect function watchCareSchedules(
         try Ref.set(familyAlertsRef, "AlertsUnknown")
         if (!boundary.reminders) {
           try Ref.set(remindersRef, [])
+          try Ref.set(unreadRemindersRef, 0)
           try Ref.set(reminderRevision, undefined)
           try Ref.set(dueReminderRef, null)
           remoteOutcomes.clear()
@@ -1416,12 +1422,13 @@ effect function watchCareSchedules(
       const now = try Clock.currentTimeMillis
       remoteOutcomes.clear()
       const listed = parseHydratedReminders(payload, now)
+      try Ref.set(unreadRemindersRef, payload.reminders.length - listed.length)
       const received = listed.map((r) => {
         remoteOutcomes.set(r.id, remoteOutcome(r))
         const prior = existing.find((p) => p.id === r.id)
         if (!prior) return r
         return { ...r, history: { ...prior.history, ...r.history }, ...prior.outcomeDate && prior.outcomeDate === r.outcomeDate && prior.outcome === r.outcome
-          ? { quiet: prior.quiet, asked: prior.asked } : {} }
+          ? { quiet: prior.quiet, asked: prior.asked, saidAt: prior.saidAt } : {} }
       })
       const answered = try waiting.receive(listed, received)
       if (!answered) return
@@ -1483,7 +1490,7 @@ export const carePlatform = (
       sharedEnclave, enclave, dispatchContext, videoCallingEnabled, remoteControlEnabledRef, screenCapture, documentKeyStore, savedDetails, initialDomain, domainRef, initialCaller,
       initialEpoch, householdReachRef, pendingPairingRef, answeredPairingRef, livekitRef, stationStore, clipsMetaRef, rideDraftRef,
       storage, companionEvents, companionRevision, remindersRef, dueReminderRef, reminderDraft, reminderRevision, familyAlertsRef,
-      remoteOutcomes, householdIdRef, morningMood, lastNotice, syncDegradedRef, syncErrorRef, hydrationFiberRef, scope,
+      unreadRemindersRef, remoteOutcomes, householdIdRef, morningMood, lastNotice, syncDegradedRef, syncErrorRef, hydrationFiberRef, scope,
       gate, liveCall, remotePointerRef, stateRef, refresh, recordSyncDegraded, pollIntervalMs, waiting, website
     } = runtime
 
@@ -1699,6 +1706,7 @@ export const carePlatform = (
           try Ref.set(companionEvents, [])
           try Ref.set(companionRevision, -1)
           try Ref.set(remindersRef, restored.reminders)
+          try Ref.set(unreadRemindersRef, 0)
           try Ref.set(dueReminderRef, restored.due)
           try Ref.set(reminderDraft, null)
           remoteOutcomes.clear()

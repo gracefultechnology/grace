@@ -37,6 +37,7 @@ const LAST_PICK_TIME = 1320;
 const MAX_TIMES = 6;
 const MISSED_AFTER = 60;
 const SNOOZE = 15;
+const LISTEN_FOR = 20000;
 const CAREGIVER = 'Susan';
 
 const R = {
@@ -49,10 +50,13 @@ const R = {
     { id: 'walk', title: 'Evening walk', times: [1050], repeat: { kind: 'Daily' }, tellCaregiver: false },
     { id: 'trash', title: 'Take out the trash', times: [420], repeat: { kind: 'OnDays', days: [1] }, tellCaregiver: false },
   ],
+  kept: [{ id: 'card', title: 'Pay the Chase card', site: 'chase', plan: null }],
+  offer: null,
   outcomes: {},
   snoozes: {},
   laters: {},
   asked: {},
+  askedAt: {},
   setAside: {},
   draft: null,
   draftAsks: null,
@@ -192,7 +196,7 @@ function tile(size) {
 }
 
 function snapshot() {
-  return JSON.stringify({ plans: R.plans, outcomes: R.outcomes, snoozes: R.snoozes, laters: R.laters, family: R.family });
+  return JSON.stringify({ plans: R.plans, kept: R.kept, outcomes: R.outcomes, snoozes: R.snoozes, laters: R.laters, family: R.family });
 }
 
 function remember(label) {
@@ -212,6 +216,7 @@ function markDone(occurrence, by) {
   remember('done');
   R.outcomes[occurrence.id] = { state: 'Done', at: now(), by };
   delete R.snoozes[occurrence.id];
+  R.kept = R.kept.filter((thing) => thing.plan !== occurrence.plan.id);
   tellWithUndo(`${occurrence.plan.title} · Done at ${tLab(now())}`, '');
   G.axTell(`Margaret said she did “${occurrence.plan.title}” (${tLab(occurrence.at)}).`, `${occurrence.plan.title}: done at ${tLab(now())}.`);
 }
@@ -270,9 +275,38 @@ function heldOccurrence() {
 
 const carSoon = () => { const rides = LAYER.need('rides'); return !!rides && rides.carSoon(); };
 
+const DID_IT = new Set(['i did it', 'yes i did it', 'i did', 'i already did it', 'i did that', 'did it', 'done', 'it\'s done', 'all done', 'i\'m done']);
+const NOT_TODAY = new Set(['not today', 'skip it', 'skip it today', 'skip today']);
+const plainWords = (text) => String(text).toLowerCase().replace(/’/g, '\'').replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/\s+/g, ' ').trim();
+const askingKey = (occurrence) => `${occurrence.id}/${R.laters[occurrence.id] || 0}`;
+
+function spokenAnswer(text) {
+  const occurrence = sheetOccurrence();
+  if (!occurrence) return null;
+  if (NOT_TODAY.has(plainWords(text))) return 'To skip it today, tap Not today.';
+  if (!DID_IT.has(plainWords(text))) return null;
+  if (Date.now() - (R.askedAt[askingKey(occurrence)] || 0) > LISTEN_FOR) {
+    pointAtDone(occurrence);
+    return 'Tap I did it, and I’ll note it.';
+  }
+  markDone(occurrence, 'Margaret');
+  return `I wrote down “${occurrence.plan.title}” as done.`;
+}
+
 function askingNow(occurrence) {
   const showing = sheetOccurrence();
   return !!showing && showing.id === occurrence.id;
+}
+
+const KEEP_STORY = `data-story='spec/app/intents.md, "Story: Come back to something I asked for"'`;
+const keptBy = (planId) => R.kept.find((thing) => thing.plan === planId) || null;
+
+function keptRows() {
+  if (!R.kept.length) return '';
+  return `<h3 class="a-h" style="margin:30px 0 14px">Things for later</h3>${R.kept.map((thing) => {
+    const plan = planOf(thing.plan);
+    return `<div class="a-row" role="group" aria-label="${esc(thing.title)}" data-t="rem-kept-${esc(thing.id)}"><div style="min-width:0;flex:1"><div class="a-ttl">${esc(thing.title)}</div><div class="a-sub">${esc(`${thing.site}.com · ${plan ? withCapital(whenWords(plan)) : 'No reminder'}`)}</div></div><button class="a-btn prom" ${KEEP_STORY} data-quint="openThing" data-ax="gx-rem-openthing:${esc(thing.id)}">Open</button><button class="a-btn" ${KEEP_STORY} data-quint="removeThing" data-ax="gx-rem-removething:${esc(thing.id)}">Remove</button></div>`;
+  }).join('')}`;
 }
 
 function dueSheet() {
@@ -280,13 +314,14 @@ function dueSheet() {
   if (!occurrence || heldOccurrence()) return '';
   const plan = occurrence.plan;
   const until = laterUntil(occurrence);
+  R.askedAt[askingKey(occurrence)] ??= Date.now();
   const voice = X.online
     ? `<div style="display:flex;align-items:flex-start;gap:12px;padding:14px 20px;border-radius:22px;background:var(--gx-bubble);font:500 22px/30px Figtree,Arial,sans-serif;color:var(--gx-grace-ink)"><span style="display:flex;flex:none;margin-top:2px;color:var(--gx-primary)">${axi('sparkle', 24, 2)}</span><span>${esc(spokenLine(occurrence))}</span></div>`
     : `<div style="display:flex;align-items:flex-start;gap:12px;padding:14px 20px;border-radius:22px;background:var(--gx-bubble-system);font:500 22px/30px Figtree,Arial,sans-serif;color:var(--gx-foreground)"><span style="display:flex;flex:none;margin-top:2px;color:var(--gx-muted-foreground)">${axi('wifiOff', 24, 2.2)}</span><span>${esc(spokenLine(occurrence))}</span></div>`;
   const second = until
     ? `<button class="a-btn" data-story='spec/app/calendar.md, "Story: See a reminder and choose what to do"' data-quint="snooze" data-ax="gx-rem-later:${esc(occurrence.id)}" data-t="rem-later">${axi('clock', 22, 2.2)}Remind me in ${SNOOZE} minutes</button>`
     : `<button class="a-btn" data-ax="gx-rem-setaside:${esc(occurrence.id)}">Not now</button>`;
-  return `${voice}<div style="display:flex;align-items:center;gap:22px;margin-top:22px">${tile(120)}<div style="min-width:0"><h3 class="a-h" style="font-size:30px;line-height:38px">${esc(plan.title)}</h3><div class="a-s" style="margin-top:4px">${esc(now() - occurrence.at >= SNOOZE ? `Due at ${tLab(occurrence.at)}` : tLab(occurrence.at))}</div></div></div><div class="a-btns"><button class="a-btn prom" data-story='spec/app/calendar.md, "Story: Be reminded at the time and say I did it"' data-quint="markDone" data-ax="gx-rem-done:${esc(occurrence.id)}" data-t="rem-done">${axi('check', 22, 2.4)}I did it</button>${second}<button class="a-btn" data-story='spec/app/calendar.md, "Story: Be reminded at the time and say I did it"' data-quint="skipReminder" data-ax="gx-rem-skipone:${esc(occurrence.id)}">Not today</button></div>`;
+  return `${voice}<div style="display:flex;align-items:center;gap:22px;margin-top:22px">${tile(120)}<div style="min-width:0"><h3 class="a-h" style="font-size:30px;line-height:38px">${esc(plan.title)}</h3><div class="a-s" style="margin-top:4px">${esc(now() - occurrence.at >= SNOOZE ? `Due at ${tLab(occurrence.at)}` : tLab(occurrence.at))}</div></div></div><div class="a-btns"><button class="a-btn prom" data-story='spec/app/calendar.md, "Story: Be reminded at the time and say I did it"' data-quint="markDone" data-ax="gx-rem-done:${esc(occurrence.id)}" data-t="rem-done">${axi('check', 22, 2.4)}I did it</button>${keptBy(plan.id) ? `<button class="a-btn" ${KEEP_STORY} data-quint="openThing" data-ax="gx-rem-openthing:${esc(keptBy(plan.id).id)}">Open ${esc(keptBy(plan.id).site)}.com</button>` : ''}${second}<button class="a-btn" data-story='spec/app/calendar.md, "Story: Be reminded at the time and say I did it"' data-quint="skipReminder" data-ax="gx-rem-skipone:${esc(occurrence.id)}">Not today</button></div>`;
 }
 
 const CARD_ROWS = 3;
@@ -346,7 +381,7 @@ function draftRows() {
 }
 
 function listView() {
-  if (!R.plans.length && !R.draft) {
+  if (!R.plans.length && !R.draft && !R.kept.length) {
     return LAYER.ui.empty({ icon: 'bell', title: 'No reminders yet', line: 'Ask Grace to set a reminder.' });
   }
   const list = today();
@@ -356,7 +391,7 @@ function listView() {
   const todayRows = [...list.map((occurrence) => ({ at: occurrence.at, html: row(occurrence, dueNowRow && dueNowRow.id) })), ...(draftToday ? [{ at: R.draft.times[0], html: draftRows() }] : [])]
     .sort((a, b) => a.at - b.at).map((entry) => entry.html).join('');
   const allRows = plans.map((plan) => `<div class="a-row" data-ax="gx-rem-open:${esc(plan.id)}" data-t="rem-plan-${esc(plan.id)}">${tile(56)}<div style="min-width:0"><div class="a-ttl">${esc(plan.title)}</div><div class="a-sub">${esc(planLine(plan))}</div></div><span class="chev">${axi('chevR', 26, 2.4)}</span></div>`).join('') + (R.draft && !draftToday ? draftRows() : '');
-  return `<div><div style="display:flex;align-items:baseline;gap:14px;margin:8px 0 14px"><h3 class="a-h">Today</h3><span class="a-s">${list.length ? '' : 'Nothing today'}</span></div>${todayRows}<h3 class="a-h" style="margin:30px 0 14px">All reminders</h3>${allRows}${chimeRow()}${aloudRow()}</div>`;
+  return `<div><div style="display:flex;align-items:baseline;gap:14px;margin:8px 0 14px"><h3 class="a-h">Today</h3><span class="a-s">${list.length ? '' : 'Nothing today'}</span></div>${todayRows}<h3 class="a-h" style="margin:30px 0 14px">All reminders</h3>${allRows}${keptRows()}${chimeRow()}${aloudRow()}</div>`;
 }
 
 function chimeRow() {
@@ -825,6 +860,26 @@ act('undo', () => {
   R.undo = null;
   closeNotice();
 });
+act('openthing', (id) => {
+  const thing = R.kept.find((entry) => entry.id === id);
+  if (!thing) return;
+  if (!X.online) {
+    LAYER.tell({ t: 'No internet right now', l: 'It stays on your list.', i: axi('wifiOff', 30, 2.2), c: 'err' });
+    return;
+  }
+  const due = sheetOccurrence();
+  if (due && due.plan.id === thing.plan) R.setAside[due.id] = true;
+  LAYER.need('browserPages').open(thing.site);
+});
+act('removething', (id) => {
+  const thing = R.kept.find((entry) => entry.id === id);
+  if (!thing) return;
+  remember('delete');
+  R.kept = R.kept.filter((entry) => entry !== thing);
+  R.plans = R.plans.filter((plan) => plan.id !== thing.plan);
+  X._key = null;
+  tellWithUndo('Removed', thing.title);
+});
 act('edit', (id) => {
   const plan = planOf(id);
   if (!plan) return;
@@ -1003,7 +1058,8 @@ LAYER.hook('axState', (original) => function reminderContext() {
 });
 
 LAYER.rule('*', 'Generic reminders live in Reminders ("reminders"). Calendar shows a summary for the chosen day. Do not duplicate them as appointments. Every reminder has a plain free-text title, time(s), repeat ("Every day", "Some days", or "Once"), and an optional "Tell Susan if it’s not done" switch (default off). There is no special medicine category. To set one, draft it: "reminder": {"draft": {"title": "Water the plants", "times": ["08:00"], "repeat": "Every day" | "Some days" | "Once", "days": ["Monday"] (Some days only), "date": "YYYY-MM-DD" (Once only)}}. Repeat is "Once" (today, or tomorrow if the time has passed) unless she says every, daily, each or names repeating days. Keep her capital letters for names ("Call David"). It shows as "Not added yet"; read it back with chips "Yes, add it", "Change it", "Not now". Only after she says yes send "reminder": {"add": true}; after no, {"cancel": true}. Never say a reminder is set before it is added.');
-LAYER.rule('*', 'You never mark a reminder done; only Margaret’s own tap on “I did it” does. When she says she did one ("I did it"), send "reminder": {"point": true} and say "Tap I did it, and I’ll note it." If it is already marked done, say so with its time. "later" or "remind me again" while one is due: {"later": true}. A reminder already marked done today is never raised again that day. Reminders keep working without the internet.');
+LAYER.rule('*', 'You never decide that a reminder is done. While its sheet is on the screen and all she says is a plain “I did it” or “Not today”, send "reminder": {"did": "her exact words"}: the tablet records “I did it” within 20 seconds of asking, and always asks her to tap Not today. Any other time she says she did one, send "reminder": {"point": true} and say "Tap I did it, and I’ll note it." If it is already marked done, say so with its time. "later" or "remind me again" while one is due: {"later": true}. A reminder already marked done today is never raised again that day. Reminders keep working without the internet.');
+LAYER.rule('*', 'When she wants a website task done later ("Pay the Chase card on Friday"), or wants a reminder moved or deleted, send "reminder": {"ask": "her exact words"}. The tablet shows one button that names the thing, its website and its time, or asks which reminder she means. Only her tap on it changes anything; never say it is done before. A kept thing waits under Things for later in Reminders until she removes it or it is done, and only she opens it.');
 LAYER.rule('reminders', 'Rows: tapping a row opens that reminder. In one reminder, “I did it” (rem-done) answers today’s, “Not today” (rem-skip) skips today, Edit and Delete change it. Point at what she should tap; never delete for her.');
 LAYER.rule('reminders', 'With the New or Edit reminder form open you may fill it: "reminder": {"form": {"title", "times", "repeat", "days"}} (same values as a draft); then point at Save (kind "instruction", "Tap Save"). Margaret taps Save herself.');
 
@@ -1016,6 +1072,8 @@ LAYER.apply('reminder', (value) => {
   if (value.draft && value.draft.title) setDraft(formFromSpoken(value.draft));
   if (value.cancel && R.draft) R.draft = null;
   if (value.add && R.draft) said.push(`Added ${addDraft().title}`);
+  if (value.did) said.push(spokenAnswer(value.did) || '');
+  if (value.ask) said.push(askedFor(value.ask) || '');
   if (value.point || value.done) {
     const open = sheetOccurrence() || today().find(isOpen);
     if (open) pointAtDone(open);
@@ -1030,7 +1088,7 @@ LAYER.apply('reminder', (value) => {
       said.push(`Asks again at ${tLab(until)}`);
     }
   }
-  return said;
+  return said.filter(Boolean);
 });
 
 const NUMBER_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, noon: 12 };
@@ -1187,6 +1245,66 @@ function laterReply(lower) {
   return `All right. I’ll ask again at ${tLab(until)}.`;
 }
 
+const CHANGE_WORDS = /\b(move|change|reschedule)\b/;
+const DELETE_WORDS = /\b(delete|remove)\b/;
+
+function offered(label, line, run) {
+  R.offer = { label, run };
+  return withChips(line, [label, 'Not now']);
+}
+
+function keepOffer(lower, text) {
+  const hasTime = spokenTime(text) !== null || /\b(tomorrow|tonight|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/.test(lower);
+  if (/\bremind me\b/.test(lower) || !/\bpay\b.*\b(chase|card)\b/.test(lower) || !(hasTime || /\blater\b/.test(lower))) return null;
+  const title = 'Pay the Chase card';
+  const form = hasTime ? { ...draftFromWords(`remind me to ${text}`), title, repeat: 'Once' } : null;
+  if (form && spokenTime(text) === null) form.times = [540];
+  const when = form ? `, ${relativeDay(new Date(form.day))} at ${tLab(form.times[0])}` : '';
+  return offered(`Keep for later: ${title} on chase.com${when}`, 'Tap the button and I’ll keep it in Reminders. Nothing is paid until you do it yourself.', () => {
+    if (form && sameD(new Date(form.day), D0) && form.times[0] <= now()) return 'That time has passed, so I didn’t keep it.';
+    remember('add');
+    const before = R.kept.find((thing) => thing.title === title);
+    R.plans = R.plans.filter((plan) => !before || plan.id !== before.plan);
+    R.kept = [...R.kept.filter((thing) => thing !== before), { id: `kept${R.nextId++}`, title, site: 'chase', plan: form ? savePlan(form, 'Margaret').id : null }];
+    return `Kept for later. ${title} is in Reminders.`;
+  });
+}
+
+function planOffer(lower, text) {
+  const time = CHANGE_WORDS.test(lower) ? spokenTime(text) : null;
+  if (R.form || (time === null && !DELETE_WORDS.test(lower))) return null;
+  const words = (title) => title.toLowerCase().split(/\s+/).filter((word) => word.length > 2 && !GENERIC_WORDS.has(word));
+  const fitting = R.plans.filter((plan) => words(plan.title).some((word) => new RegExp(`\\b${word}\\b`).test(lower)));
+  if (!fitting.length) return /\breminder\b/.test(lower) ? 'I didn’t find that reminder.' : null;
+  if (fitting.length > 1) return `Which one do you mean: ${listWords(fitting.map((plan) => plan.title))}?`;
+  const [plan] = fitting;
+  const named = JSON.stringify([plan.title, plan.times, plan.repeat]);
+  const whenStillTrue = (run) => () => {
+    const held = planOf(plan.id);
+    return held && JSON.stringify([held.title, held.times, held.repeat]) === named ? run() : 'That reminder has changed since, so I left it as it is.';
+  };
+  if (time === null) return offered(`Delete ${plan.title}`, 'Tap the button to delete it.', whenStillTrue(() => { LAYER.run('rem-delall', plan.id); return `${plan.title} is deleted.`; }));
+  const changed = { ...plan, times: [time] };
+  return offered(`Change ${plan.title}: ${scheduleWords(changed)}`, 'Tap the button to change it.', whenStillTrue(() => {
+    remember('change');
+    savePlan({ ...formFromPlan(plan), times: [time] }, 'Margaret');
+    return `Changed. ${plan.title}, ${lowerFirst(scheduleWords(plan))}.`;
+  }));
+}
+
+function askedFor(text) {
+  const { offer } = R;
+  const lower = String(text).toLowerCase();
+  R.offer = null;
+  if (offer && plainWords(text) === plainWords(offer.label)) {
+    const said = offer.run();
+    X._key = null;
+    G.render();
+    return said;
+  }
+  return keepOffer(lower, String(text)) || planOffer(lower, String(text));
+}
+
 const NUMBER_NAMES = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
 
 function missedReply(lower) {
@@ -1201,7 +1319,7 @@ function missedReply(lower) {
 
 LAYER.hook('canned', (original) => (text) => {
   const lower = String(text).toLowerCase();
-  return laterReply(lower) || draftReply(lower, String(text)) || missedReply(lower) || original(text);
+  return spokenAnswer(text) || laterReply(lower) || draftReply(lower, String(text)) || askedFor(text) || missedReply(lower) || original(text);
 });
 
 function whatNowHere() {
