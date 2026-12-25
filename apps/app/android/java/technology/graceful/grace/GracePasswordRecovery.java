@@ -235,16 +235,23 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
   int margin = (int) (24 * activity.getResources().getDisplayMetrics().density);
   recovery.setPadding(margin, margin, margin, margin);
   recovery.setText(Base64.getUrlEncoder().withoutPadding().encodeToString(key).replaceAll("(.{5})(?!$)", "$1 "));
-  show(new AlertDialog.Builder(activity).setTitle("Your recovery key")
+  AlertDialog shown = show(new AlertDialog.Builder(activity).setTitle("Your recovery key")
     .setMessage("Write down this key. You will need it to restore your passwords on another tablet. If you already have a cloud backup, this replaces it.")
     .setView(recovery)
-    .setPositiveButton("I wrote it down", (dialog, which) -> answer.accept(written.getAndSet(null)))
+    .setPositiveButton("I wrote it down", null)
     .setNegativeButton("Cancel", null),
    () -> {
     recovery.setText("");
     byte[] unused = written.getAndSet(null);
     if (unused != null) { forget(unused); answer.accept(null); }
    });
+  shown.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+   byte[] kept = written.getAndSet(null);
+   if (kept == null) return;
+   view.setEnabled(false);
+   shown.dismiss();
+   answer.accept(kept);
+  });
  }
 
  private void askForRecoveryKey(Consumer<byte[]> answer) {
@@ -267,6 +274,7 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
    byte[] key = parseRecoveryKey(recovery.getText().toString());
    if (key == null) { recovery.setError("Enter the full key as written down."); return; }
    entered[0] = true;
+   view.setEnabled(false);
    prompt.dismiss();
    answer.accept(key);
   });
