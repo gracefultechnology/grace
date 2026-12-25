@@ -164,7 +164,9 @@ no email while the inbox is being read, could not be read, or Grace cannot
 tell whether it may be read, never "No email added yet" or
 "All caught up" for an inbox it has not read. While the card says "No email
 added yet", the notice says "Add your email", as it does for a tablet with
-no email of its own. It never says "Last updated".
+no email of its own. While Home stays open Grace reads the inbox again as
+often as the calendar beside it, and the emails from the last answer stay until
+the next one. It never says "Last updated".
 
 ```quint
 type ManagedInbox = InboxNotAllowed | InboxNotRead | InboxRead({ emails: int, unread: int })

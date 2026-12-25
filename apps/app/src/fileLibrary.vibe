@@ -16,7 +16,7 @@ import { invokeNativeCall, nativePlatformFor, queryNativeCall, runNativeCall } f
 import { Handoffs } from "./handoffs.vibe"
 import { Mail } from "./mail.vibe"
 import { type AccountBridge } from "./accountPlugin.ts"
-import { adding, completion, Content, FileCatalog as Catalog, FileEntry as Entry, fileId, FileLease as Lease, FileStorage, Library, filesAccount, accountRefreshes, Preview, refusedAs, savedFile, ScannedPage, type Origin } from "./files.vibe"
+import { adding, completion, Content, FileCatalog as Catalog, FileEntry as Entry, fileId, FileLease as Lease, FileStorage, Library, filesAccount, accountRefreshes, Preview, refusedAs, savedFile, ScannedPage, type Origin, whileAdding } from "./files.vibe"
 import { recordFilesReceipt } from "./receipts.vibe"
 import { cancelFileSpeech, speakFileText } from "./filesPlugin.ts"
 
@@ -147,6 +147,7 @@ effect function resolveFindOwner(port: FileStorage.Shape["port"], setup: Setup.S
 
 type FileContentAccess = {
   port: FileStorage.Shape["port"]
+  additions: FileStorage.Shape["additions"]
   enclave: EnclaveSyncClient | undefined
   careOption: Option.Option<CarePlatform.Shape>
   latest: SubscriptionRef.SubscriptionRef<FileSnapshot>
@@ -157,7 +158,7 @@ type FileContentAccess = {
   exposeCatalog: (ready: Ready) => void!FilesRejected
 }
 
-function fileContents({ port, enclave, careOption, latest, scope, serial, advance, keep, exposeCatalog }: FileContentAccess) {
+function fileContents({ port, additions, enclave, careOption, latest, scope, serial, advance, keep, exposeCatalog }: FileContentAccess) {
 
   effect function clearBusy(lease: string) {
     const current = try SubscriptionRef.get(latest)
@@ -200,7 +201,7 @@ function fileContents({ port, enclave, careOption, latest, scope, serial, advanc
     const { scanPage: photograph } = port
     const busy = { ...(try withoutRefusal(ready)), busy: true, issue: false }
     try keep(busy)
-    return try Effect.ensuring(effect {
+    return try whileAdding(additions, Effect.ensuring(effect {
       const taken = effect {
         const raw = try queryNativeCall(graceFilesScanPageCall.instance, nativePlatformFor(graceFilesScanPageCall.instance), () => adding(() => photograph({ lease: ready.lease })))
         return { page: try Schema.decodeUnknownEffect(ScannedPage)(raw) }
@@ -212,7 +213,7 @@ function fileContents({ port, enclave, careOption, latest, scope, serial, advanc
       } else if (taken.refused === undefined) try keep(idle)
       else try advance(idle, { type: "refuseFile", fileRefusal: { owner: ready.lease, generation: busy.model.generation, reason: taken.refused } }, "FileHost")
       return true
-    }, clearBusy(ready.lease))
+    }, clearBusy(ready.lease)))
   }
 
   effect function dropScan(ready: Ready) {
@@ -231,7 +232,7 @@ function fileContents({ port, enclave, careOption, latest, scope, serial, advanc
     const input = { lease: ready.lease }
     const busy = { ...(try withoutRefusal(ready)), busy: true, issue: false }
     try keep(busy)
-    return try Effect.ensuring(effect {
+    return try whileAdding(additions, Effect.ensuring(effect {
       const added = effect {
         const result = command.kind === "capture"
           ? try queryNativeCall(graceFilesCaptureCall.instance, nativePlatformFor(graceFilesCaptureCall.instance), () => adding(() => capture?.(input) ?? Promise.resolve(undefined)))
@@ -263,7 +264,7 @@ function fileContents({ port, enclave, careOption, latest, scope, serial, advanc
       } }, "FileStore")
       if (success) try exposeCatalog(command.kind === "finishScan" ? (try dropScan(after)) : after)
       return success
-    }, clearBusy(ready.lease))
+    }, clearBusy(ready.lease)))
   }
 
   effect function withoutRefusal(ready: Ready) {
@@ -702,7 +703,7 @@ effect function startedFind(current: Ready, find: FileFind): (Ready | undefined)
 }
 
 export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(FileLibrary, effect {
-  const { port } = try FileStorage
+  const { port, additions } = try FileStorage
   const desk = try Workspaces
   const setup = try Setup
   const mail = try Effect.serviceOption(Mail)
@@ -830,7 +831,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
   }
 
   const enclave = Option.isSome(enclaveOption) ? enclaveOption.value.client : undefined
-  const { readSelected, resize, scanPage, dropScan, importOwner, withoutRefusal, deleteFile, undoDelete, forgetFamilyCopy, forgetDeleted } = fileContents({ port, enclave, careOption, latest, scope, serial, advance, keep, exposeCatalog })
+  const { readSelected, resize, scanPage, dropScan, importOwner, withoutRefusal, deleteFile, undoDelete, forgetFamilyCopy, forgetDeleted } = fileContents({ port, additions, enclave, careOption, latest, scope, serial, advance, keep, exposeCatalog })
 
   const sharePhoto = (ready: Ready, command: Extract<Command, { kind: "sharePhoto" }>) =>
     sharePhotoViaHandoff(ready, command, desk, mail, handoff, keep)

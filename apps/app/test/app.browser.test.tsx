@@ -857,7 +857,7 @@ it('Start a website task from the tablet agent (spec/app/workspace.md, "Grace\'s
     text: "I can help with that.", isQuestion: false, answers: [],
     actions: [{ kind: "beginTask", task, goal: "Pay my Portal bill", site: "https://portal.example/", name: "Portal" }],
   });
-  const open = page.getByRole("button", { name: "Yes, open Portal", exact: true });
+  const open = page.getByRole("button", { name: "Yes, open portal.example", exact: true });
 
   await say("Can you help me pay my Portal bill?");
   await expect.poll(() => sentTurn(requests[0]?.body).said).toBe("Can you help me pay my Portal bill?");
@@ -865,10 +865,10 @@ it('Start a website task from the tablet agent (spec/app/workspace.md, "Grace\'s
   await expect.element(page.getByText("I can help with that.", { exact: true })).toBeVisible();
   expect(open.query()).toBeNull();
 
-  await say("Open Portal so I can pay it.");
+  await say("Open https://portal.example so I can pay it.");
   await expect.poll(() => sentTurn(requests[1]?.body).shown).toContain("beginTask could not be read");
   await answer(1, begin("PayBill"));
-  await expect.element(page.getByText("Shall I open the internet and go to Portal?")).toBeVisible();
+  await expect.element(page.getByText("Shall I open portal.example?")).toBeVisible();
   expect(runtime.runSync(workspace.get()).device.surface).toBe("Home");
   await act(() => userEvent.click(open));
   await expect.element(page.getByText("I’ll open Portal’s website. Would you like to watch me do it?")).toBeVisible();

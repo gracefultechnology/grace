@@ -1,4 +1,4 @@
-// spec/app/shell.md, "A pinned tablet starts only Grace and the web browser"; spec/app/shell.md, "A pinned tablet keeps the power menu and Home, and nothing that shares the screen"; spec/app/shell.md, "A managed tablet refuses safe mode and apps from outside an app store"; spec/app/shell.md, "Support with the tablet in hand can unpin Grace until she next starts"; spec/platform/deviceHardening.md, "Story: Enforce two-tier tablet auto-lock and Keystore-first remote crypto-wipe"
+// spec/app/shell.md, "A pinned tablet starts only Grace and the web browser"; spec/app/shell.md, "A pinned tablet keeps the power menu and Home, and nothing that shares the screen"; spec/app/shell.md, "A managed tablet refuses safe mode and apps from outside an app store"; spec/app/shell.md, "A managed tablet opens Grace when it starts, and Home returns to her"; spec/app/shell.md, "Support with the tablet in hand can unpin Grace until she next starts"; spec/platform/deviceHardening.md, "Story: Enforce two-tier tablet auto-lock and Keystore-first remote crypto-wipe"
 package technology.graceful.grace;
 
 import ai.eliza.plugins.passwords.PasswordVaultAccess;
@@ -11,6 +11,7 @@ import android.app.admin.DevicePolicyManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -205,6 +206,7 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
   GraceAttestation.suspendAll(app, "AttestFailed");
   GraceScreenCapturePlugin.sendEmergencyTermination(app, "RemoteWipe");
   try { PasswordVaultAccess.get(app).lockAndClose(); } catch (Exception ignored) { }
+  GraceMicrosoftMail.dropAccess();
   boolean keystoreDestroyed = destroyAllHardwareKeystoreKeys();
   if (!keystoreDestroyed) return false;
   hardeningPrefs(app).edit()
@@ -264,6 +266,7 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
    new File(kept, "grace-files"),
    new File(kept, "payment-cards"),
    new File(kept, "tablet-alarm-times"),
+   new File(kept, "microsoft-mail"),
    new File(kept, "standalone-password-account"),
    new File(kept, "password-account"),
    new File(kept, "eliza-cloud-device-account"),
@@ -322,10 +325,25 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
    }
   }
   if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
+  keepHome(context, policy, admin);
   policy.setKeyguardDisabled(admin, true);
   policy.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS | DevicePolicyManager.LOCK_TASK_FEATURE_HOME);
   policy.setLockTaskPackages(admin, heldForSupport ? new String[0] : opened(context));
   policy.setStatusBarDisabled(admin, !heldForSupport);
+ }
+
+ private static void keepHome(Context context, DevicePolicyManager policy, ComponentName admin) {
+  SharedPreferences kept = context.createDeviceProtectedStorageContext().getSharedPreferences("grace-device-owner", Context.MODE_PRIVATE);
+  ComponentName grace = new ComponentName(context, MainActivity.class);
+  Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
+  ResolveInfo opens = context.getPackageManager().resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY);
+  if (kept.getBoolean("home", false) && opens != null
+    && grace.equals(new ComponentName(opens.activityInfo.packageName, opens.activityInfo.name))) return;
+  IntentFilter filter = new IntentFilter(Intent.ACTION_MAIN);
+  filter.addCategory(Intent.CATEGORY_HOME);
+  filter.addCategory(Intent.CATEGORY_DEFAULT);
+  policy.addPersistentPreferredActivity(admin, filter, grace);
+  kept.edit().putBoolean("home", true).apply();
  }
 
  static void holdForSupport(Context context) {

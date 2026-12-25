@@ -73,6 +73,7 @@ pure val verificationReportValues = Set(
   goodVerification, { ...goodVerification, generation: 2 }, { ...goodVerification, generation: 3 },
   { ...goodVerification, observation: 2 }, { ...goodVerification, generation: 2, observation: 2 },
   { ...goodVerification, matches: false, reason: "changed" }, { ...goodVerification, owner: "other" },
+  { ...goodVerification, matches: false, reason: couldNotTell },
   { ...goodVerification, task: "other" }, { ...goodVerification, matches: false },
   { ...goodVerification, observation: 2, matches: false, reason: "field rejected" },
   { ...goodVerification, observation: 3 },
@@ -143,28 +144,82 @@ pure def sometimesOtherOriginRefused(x: Execution): bool = x.phase == Blocked an
 ### The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it
 
 When she asks for a task by a company's name ("Pay my Chase bill") with no
-bill open, Grace never guesses the company's address. It comes, in order,
+bill open, Grace never guesses the company's address. When exactly one of her
+bills carries that name, the bill decides which website is meant, even when her
+bill is paid on another website than the company's own. The address comes, in order,
 from the verified bill or other source the task started from, else from the
-saved login for that company in Passwords, else Grace asks "What's the
-website for Chase? It's on your bill." and she types it. Grace's offer names
-the address it will open ("Shall I open chase.com?"), and only her yes opens
-it. That holds when she is already on the internet too. While she stays on the
-internet, Grace does not ask again to open the website she last said yes to.
+saved login for that company in Passwords, else from an address in her own
+words ("chase dot com" counts), else from a shortcut on her Home, else from
+Grace's list of [well-known websites](#a-name-that-fits-two-well-known-websites-makes-grace-ask-which-one),
+else Grace asks "What's the website for Chase? It's on your bill." and she
+says or types it. The offer names the address it will open ("Shall I open
+chase.com?"), and only her yes opens it, also when the internet is already
+open on another website. While she stays on the internet, Grace does not ask
+again to open the website she last said yes to.
+
+An address in Grace's own reply only says which website is meant. It picks
+one of those sources when both are the same website, meaning the same
+registered domain, and the source's address opens, never the reply's. When it
+fits none, the company's name may still find a shortcut or a listed website.
+An address she gives whose ending is on no list of real endings ("chase.con")
+does not count when the company's name finds one other website that way.
+Words on an answer button came from Grace, not from her, so a reply whose
+buttons carry a web address shows none of its buttons. Her yes to "Shall I open
+chase.com?", tapped or spoken, adds no address of hers either, so her shortcut's
+own address still opens the next time.
+
+Two of these sources come up empty for now. Grace cannot look up a saved login by
+company name, because the names in Passwords never leave that screen. No part of
+the tablet records the website of a bill yet, so no bill gives an address either.
 
 ```quint
 type StartingAddress = OpenAddress({ origin: str }) | AskForAddress
-pure def startingAddress(fromSource: str, fromSavedLogin: str): StartingAddress =
+type AddressSource = FromBill | FromSavedLogin | FromHerWords | FromHerShortcut | FromKnownSite
+type AddressCandidate = { address: str, domain: str, source: AddressSource }
+pure def startingAddress(fromSource: str, fromSavedLogin: str, fromHerWords: str, fromHerShortcut: str, fromKnownSite: str): StartingAddress =
   if (fromSource != "") OpenAddress({ origin: fromSource })
   else if (fromSavedLogin != "") OpenAddress({ origin: fromSavedLogin })
+  else if (fromHerWords != "") OpenAddress({ origin: fromHerWords })
+  else if (fromHerShortcut != "") OpenAddress({ origin: fromHerShortcut })
+  else if (fromKnownSite != "") OpenAddress({ origin: fromKnownSite })
   else AskForAddress
-pure def lawTheAddressIsNeverInvented(fromSource: str, fromSavedLogin: str): bool =
-  val chosen = startingAddress(fromSource, fromSavedLogin)
+pure def lawTheAddressIsNeverInvented(fromSource: str, fromSavedLogin: str, fromHerWords: str, fromHerShortcut: str, fromKnownSite: str): bool =
+  val chosen = startingAddress(fromSource, fromSavedLogin, fromHerWords, fromHerShortcut, fromKnownSite)
   match chosen {
-    | OpenAddress(a) => a.origin != "" and (a.origin == fromSource or (fromSource == "" and a.origin == fromSavedLogin))
-    | AskForAddress => fromSource == "" and fromSavedLogin == ""
+    | OpenAddress(a) => a.origin != "" and
+        (a.origin == fromSource or
+          (fromSource == "" and (a.origin == fromSavedLogin or
+            (fromSavedLogin == "" and (a.origin == fromHerWords or
+              (fromHerWords == "" and (a.origin == fromHerShortcut or
+                (fromHerShortcut == "" and a.origin == fromKnownSite))))))))
+    | AskForAddress => fromSource == "" and fromSavedLogin == "" and fromHerWords == "" and fromHerShortcut == "" and fromKnownSite == ""
   }
 pure val fromSourceValues = Set("https://utility.example", "")
 pure val fromSavedLoginValues = Set("https://credit.example", "")
+pure val fromHerWordsValues = Set("https://bank.example", "")
+pure val fromHerShortcutValues = Set("https://groceries.example", "")
+pure val fromKnownSiteValues = Set("https://benefits.example", "")
+pure val noAddressCandidate: AddressCandidate = { address: "", domain: "", source: FromKnownSite }
+pure def addressFrom(addressCandidates: List[AddressCandidate], wantedDomain: str, addressSource: AddressSource): str =
+  addressCandidates.select(c => c.domain == wantedDomain and c.source == addressSource).nthOr(0, noAddressCandidate).address
+pure def addressFor(addressCandidates: List[AddressCandidate], wantedDomain: str): StartingAddress =
+  startingAddress(
+    addressFrom(addressCandidates, wantedDomain, FromBill),
+    addressFrom(addressCandidates, wantedDomain, FromSavedLogin),
+    addressFrom(addressCandidates, wantedDomain, FromHerWords),
+    addressFrom(addressCandidates, wantedDomain, FromHerShortcut),
+    addressFrom(addressCandidates, wantedDomain, FromKnownSite))
+pure def lawOnlyACandidateOfThatWebsiteOpens(addressCandidates: List[AddressCandidate], wantedDomain: str): bool =
+  val chosen = addressFor(addressCandidates, wantedDomain)
+  match chosen {
+    | OpenAddress(a) => addressCandidates.some(c => c.address == a.origin and c.domain == wantedDomain)
+    | AskForAddress => true
+  }
+pure val billCandidate: AddressCandidate = { address: "https://utility.example", domain: "utility.example", source: FromBill }
+pure val saidCandidate: AddressCandidate = { address: "https://pay.utility.example", domain: "utility.example", source: FromHerWords }
+pure val listedCandidate: AddressCandidate = { address: "https://benefits.example", domain: "benefits.example", source: FromKnownSite }
+pure val addressCandidatesValues = Set(List(), List(listedCandidate), List(saidCandidate, billCandidate), List(listedCandidate, saidCandidate))
+pure val wantedDomainValues = Set("utility.example", "benefits.example", "utility-pay.example", "")
 ```
 
 ### The goal is fulfilled only when the current page shows its fact with a quote
@@ -283,7 +338,7 @@ pure def sometimesOutOfReachStepIsThePersons(x: Execution): bool =
 
 ### Only classified ordinary operations use the generic dispatch path
 
-Read and navigation may proceed as routine steps of the requested task. Ordinary personal-data fills require the authenticated matched account and the chosen value. A non-secret sign-in identifier may instead be filled on the verified origin before authentication; its value reference must be supplied by the person or approved origin-scoped memory. The trusted bridge validates the planner's semantic target and effect classification before accepting preparation. Unknown effects, credentials, final submission, cookie consent and permission dialogs cannot use this route. The person handles site consent and private entry, and the final submit of a payment, booking, order or application is always her own tap, which the [commitment](./commitment.md) only observes. No site name appears in the policy.
+Read and navigation may proceed as routine steps of the requested task. Ordinary personal-data fills require the authenticated matched account and the chosen value. A non-secret sign-in identifier may instead be filled on the verified origin before authentication; its value reference must be supplied by the person or approved origin-scoped memory. The trusted bridge validates the planner's semantic target and effect classification before accepting preparation. Unknown effects, credentials, final submission, cookie consent and permission dialogs cannot use this route. The person handles site consent and private entry, and the final submit of a payment, booking, order or application is always her own tap, which the [commitment](./commitment.md) only observes. No website's name changes what Grace may do, except that she [only speaks and points](#on-a-website-whose-terms-bar-automation-grace-only-speaks-and-points) where its terms bar automation.
 
 Choosing an option or pressing an ordinary button is a routine step too. Whatever the operation, its target must be one the current observation names and Grace may take, by the target's consequence class and reach.
 
@@ -303,6 +358,29 @@ pure def alwaysPrepared(x: Execution): bool =
   (x.phase == Queued or x.phase == InFlight) implies x.contextRef != "" and x.target != "" and ordinary(x.kind) and x.originVerified and x.redactionReady and not(x.privateInput) and
     (x.kind == FillOrdinary implies x.matchedAccount != "" and x.valueRef != "") and
     (x.kind == FillSignInIdentifier implies x.valueRef != "")
+```
+
+### On a website whose terms bar automation, Grace only speaks and points
+
+Some websites' own terms or policies do not let software use them for her:
+YouTube, Spotify, Netflix, Instacart, DoorDash, Uber, Lyft, TaskRabbit, Facebook
+and Instagram. There Grace may read the page, scroll it, say what comes next and
+ring the control. Every tap and every typed or chosen value is the person's,
+also when she asked Grace to do it. Every page there is hers to open too: Grace
+goes to no other page of that website by its address, and does not go back, go
+forward or reload there. A button of Grace's own that says so, such as "Go back",
+is the person's tap. Grace may still open a new tab, and offers another website
+as she does anywhere. A saved login she picks herself still fills
+the sign-in boxes, as it does everywhere. TaskRabbit's policy bars only some
+automatic uses, and it is on the list to be careful. Grace's list keeps the terms
+it relied on and the day they were read. Every other website keeps the rules above.
+
+```quint
+pure def graceMayOperate(barsAutomation: bool, operationKind: OperationKind): bool =
+  ordinary(operationKind) and (barsAutomation implies operationKind == ReadPage)
+pure def lawABarredWebsiteTakesNoTapOrValue(operationKind: OperationKind): bool =
+  graceMayOperate(true, operationKind) iff operationKind == ReadPage
+pure val operationKindValues = Set(ReadPage, Navigate, Choose, FillOrdinary, FillSignInIdentifier, PrivateEntry, FinalSubmit, ConsentChoice, UnknownControl)
 ```
 
 ### The effect boundary checks both generations and dispatches a prepared operation once
@@ -326,15 +404,43 @@ pure def sometimesOperationDispatched(x: Execution): bool = x.phase == InFlight
 
 The bridge verifies the resulting page and populated values, not just an invocation result. Late callbacks with an old owner, task or generation are rejected. A mismatch produces a reason and requires new observation; it never invents success. Under PRD U07, one failed attempt permits one unchanged retry. A second failure of the same semantic context, target, value and operation closes that approach and offers manual continuation or a different approach: Grace says "That didn't work. You can tap it yourself. It's here." and points at it. A successful operation clears the consecutive failure record. A genuinely changed context or choice can be attempted; a new observation number alone cannot reset the limit.
 
+A step is called done only when the page shows it: the field holds what Grace typed, the choice is the one now selected, or the address, the document or what the page shows has changed after a press. The website accepting a press is not that evidence. When the page neither shows the step nor contradicts it, or is still loading after the time Grace waits, the result is that Grace could not tell. That is not done and not a failed attempt, so it leaves the failure record as it was. It blocks nothing: the page must be observed again before any other step.
+
+After such a step Grace never takes the same step again by herself. The same step is the same control, value and operation while the page still shows what it showed when she could not tell. She takes it again only when the person asks for it again, with a tap or a new turn of hers, or when the page has come to show something else. Any difference from what the page showed then counts.
+
 ```quint
+type UnclearStep = { target: str, valueRef: str, kind: OperationKind, page: str, asked: int }
+pure def mayTakeAgain(unclearStep: UnclearStep, laterStep: UnclearStep, tapped: bool): bool =
+  tapped or laterStep.asked > unclearStep.asked or laterStep.page != unclearStep.page or
+  laterStep.target != unclearStep.target or laterStep.valueRef != unclearStep.valueRef or laterStep.kind != unclearStep.kind
+pure def lawGraceNeverRepeatsAnUnclearStepHerself(unclearStep: UnclearStep): bool =
+  not(mayTakeAgain(unclearStep, unclearStep, false))
+pure def lawAskingAgainOrAChangedPageAllowsTheStep(unclearStep: UnclearStep, changedPage: str, tapped: bool): bool =
+  mayTakeAgain(unclearStep, unclearStep, true) and
+  mayTakeAgain(unclearStep, { ...unclearStep, asked: unclearStep.asked + 1 }, tapped) and
+  (changedPage != unclearStep.page implies mayTakeAgain(unclearStep, { ...unclearStep, page: changedPage }, tapped))
+pure val changedPageValues = Set("page-facts", "changed-page-facts", "")
+pure val unclearStepValues: Set[UnclearStep] = Set(
+  { target: "control", valueRef: "", kind: Choose, page: "page-facts", asked: 1 },
+  { target: "name-field", valueRef: "value", kind: FillOrdinary, page: "page-facts", asked: 0 })
+pure val couldNotTell = "could not tell"
+pure def unclear(verificationReport: VerificationReport): bool =
+  not(verificationReport.matches) and verificationReport.reason == couldNotTell
 pure def canVerify(x: Execution, verificationReport: VerificationReport, by: ExecutionActor): bool =
   x.phase == InFlight and verificationReport.owner == x.owner and verificationReport.task == x.task and
   verificationReport.generation == x.generation and verificationReport.observation == x.observation and
   (verificationReport.matches or verificationReport.reason != "") and by == BrowserBridge
 pure def verify(x: Execution, verificationReport: VerificationReport, by: ExecutionActor): Execution =
-  { ...x, phase: if (verificationReport.matches) Verified else Blocked, reason: if (verificationReport.matches) "" else verificationReport.reason,
+  if (unclear(verificationReport)) { ...invalidate(x, by), reason: couldNotTell }
+  else { ...x, phase: if (verificationReport.matches) Verified else Blocked, reason: if (verificationReport.matches) "" else verificationReport.reason,
     failedApproach: if (verificationReport.matches) noApproach else currentApproach(x),
     failures: if (verificationReport.matches) 0 else if (x.failedApproach == currentApproach(x)) x.failures + 1 else 1 }
+pure def lawAnUnclearResultIsNeitherDoneNorAFailure(x: Execution, verificationReport: VerificationReport, by: ExecutionActor): bool =
+  val after = verify(x, verificationReport, by)
+  (canVerify(x, verificationReport, by) and unclear(verificationReport)) implies
+    (after.phase == NeedObservation and after.generation > x.generation and
+      after.failures == x.failures and after.failedApproach == x.failedApproach)
+pure def sometimesCouldNotTell(x: Execution): bool = x.phase == NeedObservation and x.reason == couldNotTell
 pure def canBlock(x: Execution, reason: str, by: ExecutionActor): bool =
   (x.phase == NeedObservation or x.phase == Observed or x.phase == Queued) and reason != "" and by == BrowserBridge
 pure def block(x: Execution, reason: str, by: ExecutionActor): Execution =
@@ -375,10 +481,11 @@ address is one of its names, so "medicare dot gov" finds Medicare and
 airline and the dental plan, makes Grace ask which one she means. Any other
 name gives no address.
 
-Today the list only answers a name; it is not yet part of what Grace offers.
-The bill and her saved login remain the only addresses she offers, until the
-rule on [the website Grace offers to open](#the-website-grace-offers-to-open-comes-from-the-bill-else-her-saved-login-else-grace-asks-her-for-it)
-adds a listed address. Only her yes opens a website.
+The list is the last place Grace looks before she
+[asks for the address](#the-website-grace-offers-to-open-comes-from-the-bill-else-her-saved-login-else-grace-asks-her-for-it).
+When a name fits more than one website, her bill, her own words or her
+shortcut may still settle it; otherwise Grace asks "Which website do you mean?"
+with the names as answers. Only her yes opens a website.
 
 ```quint
 type KnownSite = { title: str, address: str, names: List[str] }

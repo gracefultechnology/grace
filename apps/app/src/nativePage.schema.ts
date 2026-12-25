@@ -93,6 +93,7 @@ export const LinkObservation = Schema.Struct({
     title: Schema.optional(Schema.NullOr(Schema.String)),
     text: Schema.optional(Schema.NullOr(Schema.String)),
     domRevision: Schema.optional(Schema.Int),
+    inputReadback: Schema.optional(Schema.Struct({ targetRef: Schema.String, matches: Schema.Boolean })),
     statementRegions: Schema.optional(Schema.Struct({
       complete: Schema.Boolean,
       primaryHeading: Schema.optional(Schema.NonEmptyString),
@@ -290,6 +291,7 @@ export const PageActionCommand = Schema.Union([
   }),
 ])
 export type PageActionCommand = typeof PageActionCommand.Type
+export type PageTaskPolicy = typeof PageTaskPolicy.Type
 
 const PageActionError = Schema.Union([
   Schema.String,

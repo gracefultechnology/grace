@@ -372,6 +372,8 @@ a different folder cancels the previous content read, clears its selection and
 search, and requests that folder's listing. An empty successful listing is
 distinct from loading or failure. Search covers the chosen folder; provider
 results must echo the exact owner, account, folder, query and generation.
+A listing names only the folder and her words; how a company writes that
+search is that company's own and never reaches this mailbox.
 Opening a Drafts row resumes its saved draft through `restoreDraft`; other rows
 use the message reader. The message registry owns unread and Trash metadata,
 so folder changes never fabricate a read, delete or restore operation.
@@ -874,7 +876,29 @@ terminal evidence still belongs to an issued operation, and unsaved Sent must
 not have retired its draft; those facts preserve the unknown-send fence after
 a process loses the unsaved result.
 
+Outlook gives no receipt for a send, so the tablet keeps one itself. It
+saves the approved email at Microsoft as a draft, writes down that draft and
+that it is about to ask, and only then asks Microsoft to send that draft. A
+draft it never asked to send is a certain non-send and is erased. When the
+answer to saving that draft was lost, the tablet finds the draft by the mark
+it put on it, and one it could not look for or erase yet is tried again with
+the account’s next email and when the account is removed. Trying the same
+email again erases such a draft first, and saves no second one until the first
+is gone. A reply is the exception: Microsoft makes its draft and the tablet
+can only mark it afterwards, so when the answer to making it was lost the
+tablet cannot find it. That draft was never sent and has none of her words,
+and it can stay in her Outlook drafts. After a lost answer to sending it
+looks at that same email: no longer a draft means sent, and a draft still
+there or nothing found leaves the send unknown. It never asks a second time by
+itself.
+
 ```quint
+type SentProof = FoundSent | FoundDraft | NothingFound
+pure def settledSend(asked: bool, proof: SentProof): SendStatus =
+  if (not(asked)) SendFailed else if (proof == FoundSent) Sent else SendUnknown
+pure def lawASendIsSettledOnlyByProof(asked: bool, proof: SentProof): bool =
+  (settledSend(asked, proof) == Sent iff (asked and proof == FoundSent)) and
+  (settledSend(asked, proof) == SendFailed iff not(asked))
 pure def canSendDraft(m: Mailbox, operationId: str, recipientValid: bool, persisted: bool, by: MailActor): bool =
   (by == MailHost) and not(draftStoreBusy(m)) and m.connection == Connected and m.canSend and m.sendStatus == Reviewing and
   m.approvedRevision == m.revision and operationId != "" and not(m.issuedSends.contains(operationId)) and recipientValid and persisted

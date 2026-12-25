@@ -74,11 +74,11 @@ export type SettingsAppProps = Omit<AppWindowProps, "title" | "icon" | "nav" | "
   pageTitle?: string;
   /** The side list's words, by page. */
   labels?: Partial<Record<SettingsPage, string>>;
-  /** Pages whose row carries a red dot because something there needs her, such as Email & calendar with no email or an account to sign in to again. */
+  /** Pages whose row carries a red dot because something there needs her, such as Email & calendar with no email, or Account with a payment that did not go through. */
   needsYou?: SettingsPage[];
   /** Grace pointing at a page in the side list (prototype `nav-<page>`). */
   guide?: Guide<SettingsPage>;
-  /** The open page: `SettingsTextSize`, `SettingsBrightness`, `SettingsVoice`, `WifiNetworkList` or `WifiJoinForm`, `EmailAccountList`, `EmailAccountPage`, `OtherEmailForm` or `MailServersForm`, `AccountOverview`, `SettingsAbout`. */
+  /** The open page: `SettingsTextSize`, `SettingsBrightness`, `SettingsVoice`, `WifiNetworkList` or `WifiJoinForm`, `EmailAccountList`, `EmailAccountPage`, `OtherEmailForm` or `MailServersForm`, `AccountFacts`, `SettingsAbout`. */
   children: ReactNode;
 };
 

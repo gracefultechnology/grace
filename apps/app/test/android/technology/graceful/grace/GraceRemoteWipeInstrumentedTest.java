@@ -42,7 +42,7 @@ public final class GraceRemoteWipeInstrumentedTest {
 
  @Test public void aRemoteWipeLeavesNoneOfHerFilesOnTheTablet() throws Exception {
   for (String path : List.of("files/records/memory.json", "files/reminders/due", "files/calendar-reminder-bindings/day", "files/files/letter",
-    "no_backup/grace-files/owner/letter/content", "no_backup/payment-cards/card", "no_backup/tablet-alarm-times/alarms",
+    "no_backup/grace-files/owner/letter/content", "no_backup/payment-cards/card", "no_backup/tablet-alarm-times/alarms", "no_backup/microsoft-mail/addresses",
     "no_backup/standalone-password-account/owner", "no_backup/password-account/owner", "no_backup/eliza-cloud-device-account/credential",
     "no_backup/shared-cloud-account-" + BuildConfig.CLOUD_PROFILE + "/credential",
     "cache/grace-file-cache/owner/preview", "cache/grace-capture/photo")) keep(path);

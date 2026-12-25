@@ -332,7 +332,7 @@
         "emulators/speech-turns.ts"
       ],
       "status": "unverified",
-      "contractHash": "f11e99aee51bd94628ff23eedeb89c4dd0689bfd855b0bd114b4a745dde9263a",
+      "contractHash": "ae32eb1cae8c14fd08f3dd0674c44467cfe19122139cb2fc43c39dfeb1828bba",
       "notes": "Stateful HTTP + binary WebSocket Grace Cloud Worker emulator (also exposes VITE_GRACE_CLOUD_WEB_ORIGIN) with email OTP, 2FA/SMS OTP, password backup, refresh cookies, Stripe webhooks, Gmail/Calendar/non-Google CRUD, and speech/LLM presets. Speech relay limits follow Eliza's speechRelay contract; /__control/speech-turns scripts turns."
     },
     {
@@ -499,6 +499,24 @@
       "status": "unverified",
       "contractHash": "7710240657d33da70aefdd6ac5eafa0b7489bd2e9329832e8f728f91fe4231b9",
       "notes": "Stateful Outlook/Graph, Yahoo, iCloud, AOL, and generic IMAP/SMTP/CalDAV provider emulator with OAuth consent pages, drafts, calendar CRUD, and 2FA/app-password fixtures."
+    },
+    {
+      "service": "microsoft",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "MAIL_PROVIDERS_BASE_URL",
+      "docsUrl": "https://learn.microsoft.com/en-us/graph/api/overview",
+      "files": [
+        "apps/app/test/microsoftMailbox.ts",
+        "emulators/calendar.ts",
+        "emulators/index.ts",
+        "emulators/mail-providers.ts",
+        "emulators/seed-data.ts",
+        "emulators/shared.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "894a9141168978bee8f3e8873dd093a5ce26eb352ea62dfa57b497a734360709",
+      "notes": "Microsoft Graph alias: the mail providers emulator lists messages and events at /v1.0/me. The tablet's own Outlook connection makes its requests in native code, and its tests put the stateful mailbox and calendar of microsoftMailbox.ts in place of that bridge."
     },
     {
       "service": "nih",

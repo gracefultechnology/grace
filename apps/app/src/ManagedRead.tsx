@@ -5,7 +5,7 @@ import { type ReactNode, useMemo, useState, useTransition } from "react";
 import type { Recurrence } from "../gen/app__calendar.ts";
 import { emptyContent, initial as initialMailbox, step as stepMailbox, worthPreserving, type DraftContent, type Mailbox } from "../gen/app__email.ts";
 import { isRefusal, refusalLine } from "../gen/app__files.ts";
-import { type GraceAccount, type Setup, managedReadAccountId, mayChangeManaged, mayReadManaged, maySendManagedMail, skipsMonthsWithoutItsDay } from "../gen/app__setup.ts";
+import { accountNeedAction, accountNeedWords, type GraceAccount, type Setup, tabletSignInRejected, managedReadAccountId, mayChangeManaged, mayReadManaged, maySendManagedMail, skipsMonthsWithoutItsDay } from "../gen/app__setup.ts";
 import { actionableMailBody, inboxTrashVersion, keepMailDraft, localMailDraft, ManagedReads, type EventRow, type LocalMailDraft, type MailReply, type ManagedFolder, type ManagedSnapshot, type ManagedWrite, type AppointmentChange, type ReadView } from "./managedReads.vibe";
 import { messageLinkParts } from "./messageLinks.vibe";
 import { calendarGrid } from "./calendarDisplay.ts";
@@ -474,13 +474,20 @@ function dedupeAttachments<T extends { readonly partId: string; readonly name: s
   return Array.from(seen.entries());
 }
 
-function WaitingView({ view, reason, pending, failed, run }: {
+function WaitingView({ view, reason, rejected, pending, failed, run }: {
+  rejected: boolean;
   view: ReadView;
   reason: Extract<ManagedSnapshot, { kind: "waiting" }>["reason"];
   pending: boolean;
   failed: boolean;
   run: (command: ReadCommand) => void;
 }) {
+  if (rejected) {
+    return <EmptyState title={accountNeedWords("SignInAgainNeeded")}>
+      <Button variant="prominent" size="pill" loading={pending} data-story='spec/app/setup.md, "Story: Know when my Grace account needs me"' data-quint="accountNeedAction" onClick={() => run({ kind: "account" })}>{accountNeedAction("SignInAgainNeeded")}</Button>
+      {failed && <RetryNotice role="alert">Grace couldn’t finish that request.</RetryNotice>}
+    </EmptyState>;
+  }
   if (reason === "leaseUpgrade") {
     return <EmptyState title="Sign in again to use email and calendar">
       <Button variant="prominent" size="pill" loading={pending} onClick={() => run({ kind: "account" })}>Go to Account</Button>
@@ -590,7 +597,7 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
   </div>;
 
   if (snapshot.kind === "waiting" && snapshot.view === view && snapshot.reason !== "checking") {
-    const waiting = <WaitingView view={view} reason={snapshot.reason} pending={pending} failed={failed !== undefined} run={run} />;
+    const waiting = <WaitingView view={view} reason={snapshot.reason} rejected={person !== undefined && tabletSignInRejected(person)} pending={pending} failed={failed !== undefined} run={run} />;
     return view === "Calendar" ? <TabletAgenda today={today}>{waiting}</TabletAgenda> : waiting;
   }
 

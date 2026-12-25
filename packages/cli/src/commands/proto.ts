@@ -6,7 +6,7 @@ import type { Browser, Page } from "playwright";
 import { defineCommand, type CommandResult } from "../runner.ts";
 import { protoMeta } from "./descriptors.ts";
 
-export const CAMILLA_SHA256 = "45105ff2411acf2b8614187e083da3aae47e1192487239648cedb7c829fb1557";
+export const CAMILLA_SHA256 = "93a9c910f0a16909a30cc5cf6fb869d4e003e322c5b48d2e94fd763c80bcd09c";
 export const CAMILLA_CHANGED = "Camilla's prototype changed: review her change, then re-pin.";
 
 export const protoPaths = {
@@ -326,7 +326,7 @@ async function camillaJourney(page: Page, view: JourneyView): Promise<readonly s
   await step(async () => {
     await page.fill("#field", "Help me pay my Chase bill");
     await page.press("#field", "Enter");
-    await page.getByText("Yes, open Chase").click({ timeout: 20_000 });
+    await page.getByText("Yes, open chase.com").click({ timeout: 20_000 });
     await page.waitForSelector('#pg [data-f="password"]', { timeout: 60_000 });
   });
   await step(async () => {

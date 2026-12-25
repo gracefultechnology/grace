@@ -358,11 +358,13 @@ internet opens to Camilla's no-internet note with Connect or Get help, and
 never discards what it holds. Wi-Fi and Volume popovers close on a second
 tap, outside tap or Close. Settings lists its pages in one order, People who
 help and What Grace remembers just before About this tablet, which is last;
-the No internet help page is reached from Wi-Fi, not listed. Whenever there is
-no email or an account needs her to sign in again
-([Notices](./notices.md) `settingsNeedsYou`), a red dot sits on the rail's
-Settings button and on Settings' Email & calendar row: the need's home,
-which stays after its notice leaves, until she adds an email or signs in.
+the No internet help page is reached from Wi-Fi, not listed. A red dot marks
+the need's home and stays after its notice leaves, until the need ends. It
+sits on Settings' Email & calendar row while there is no email or an email
+account needs her to sign in again ([Notices](./notices.md) `emailNeedsYou`),
+on the Account row while [her Grace account needs her](./setup.md)
+(`accountNeedsYou`), and on the rail's Settings button for either
+(`settingsNeedsYou`).
 
 People who help (sidebar nav label `Helpers`, page header `People who help`) exposes Care Circle invite/revoke, Care Plan visibility, Spending limits, and the Activity / Audit log symmetrically with the Companion. Each person's independent `Can see my screen` and `Can control my screen` switches (both off by default) show only when both `videoCallingEnabled` and `remoteControlEnabled` are `true`. Account sits at the top of Settings (with `Your photo` when `videoCallingEnabled` is `true`). What Grace remembers (sidebar nav label `Memory`, page header `What Grace remembers`) exposes Saved details (`Forget this` + Undo, `Forget everything`), `Websites you've visited` + `Sign out of all websites`, and `Open Passwords`.
 
@@ -429,7 +431,8 @@ pure def sometimesPeopleWhoHelpIsReachable(s: Shell): bool =
 
 About this tablet says "Grace tablet · version 0.1". Under it, "Last checked
 for updates today at 9:02 am" shows only when the host has reported a check,
-with that check's time; nothing says everything is up to date.
+with that check's time. It says everything is up to date only when that
+finished check found nothing newer, as [updates](./updates.md) says.
 
 ```quint
 type UpdateLine = NoUpdateLine | LastCheckedLine
@@ -875,7 +878,9 @@ sent in a message. Location stays on for Wi-Fi, as [network
 joining](./network.md) says. USB debugging is not restricted: it can only be
 turned on from Android's settings, which do not start while Grace is pinned,
 and it is how a developer or support person with the tablet in hand installs
-a new build. Every build of Grace, debug or release, restricts and pins the
+a new build. Whoever prepares the tablet turns it off from the computer as the
+last step. From then on support cannot unpin Grace or install over USB, and
+only a factory reset, which erases the tablet, brings that back. Every build of Grace, debug or release, restricts and pins the
 tablet the same way. A tablet Grace does not manage is restricted in
 nothing and never pinned.
 
@@ -885,6 +890,73 @@ pure def lawAManagedTabletRefusesSafeModeAndUnknownApps(tablet: Tablet, restrict
   (restricts(tablet, restriction) iff (tablet.managed and (restriction == NoSafeMode or restriction == NoUnknownApps or restriction == NoLocationChange))) and
   (not(tablet.managed) implies not(pinned(tablet)))
 pure val restrictionValues: Set[TabletRestriction] = Set(NoSafeMode, NoUnknownApps, NoLocationChange, NoUsbDebugging)
+```
+
+### A managed tablet opens Grace when it starts, and Home returns to her
+
+Grace is a managed tablet's only Home app, set by Grace as the device owner
+and not by anyone choosing it. Restarting the tablet opens her, pinned, with
+no question about which Home app to use, and an app installed later cannot
+take her place. It stays so while support holds the tablet unpinned: Home
+still opens Grace, and the apps that open again then are reached from the
+computer or from Android's settings. On a tablet she does not manage, the
+person's own choice of Home app is left alone.
+
+```quint
+type HomeApp = GraceIsHome | PersonChoosesHome
+pure def homeApp(tablet: Tablet): HomeApp = if (tablet.managed) GraceIsHome else PersonChoosesHome
+pure def lawAManagedTabletStartsInGrace(tablet: Tablet): bool =
+  (homeApp(tablet) == GraceIsHome iff tablet.managed) and
+  (pinned(tablet) implies homeApp(tablet) == GraceIsHome)
+```
+
+### Preparing a tablet shows every change first, and stops when the tablet is someone's
+
+A tablet becomes managed in one of two ways, and neither erases anything.
+Android's own set-up of a new or reset tablet can ask Grace how she will
+manage it. She answers that she manages the whole tablet, or declines when
+that is not among the answers Android allows, and sets her policy before
+set-up ends. Home should then open Grace. This way has not been tried on a
+tablet or an emulator yet, by QR code or otherwise.
+
+A person can also prepare a tablet over USB from a computer. The command first
+reads the tablet and lists what will change, including that only a factory
+reset takes the management away again. It changes nothing until the person
+answers yes for that tablet. It stops, having changed nothing, when Grace is
+not installed, another app already manages the tablet, someone is signed in to
+an account on it or it has more than one user, because then it is somebody's
+tablet. It never resets a tablet and never removes an account or an owner.
+Afterwards it reads the tablet again and fails unless Grace is the owner, is
+Home and is pinned. It leaves USB debugging on and says so, with the command
+that turns it off and what that ends.
+
+```quint
+type SetUpAnswer = ManageTheWholeTablet | DeclineToManage
+pure def setUpAnswer(wholeTabletAllowed: bool): SetUpAnswer =
+  if (wholeTabletAllowed) ManageTheWholeTablet else DeclineToManage
+type TabletFound = { graceInstalled: bool, ownedByGrace: bool, ownedByAnother: bool, accounts: int, users: int }
+type PrepareStep =
+  AlreadyPrepared | GraceMissing | AnotherOwner | SignedInAccounts | SeveralUsers | ShowTheChanges | TakeOwnership
+pure def prepareStep(found: TabletFound, agreed: bool): PrepareStep =
+  if (found.ownedByAnother) AnotherOwner
+  else if (not(found.graceInstalled)) GraceMissing
+  else if (found.ownedByGrace) AlreadyPrepared
+  else if (found.accounts != 0) SignedInAccounts
+  else if (found.users != 1) SeveralUsers
+  else if (agreed) TakeOwnership
+  else ShowTheChanges
+pure def lawOnlyAnAgreedEmptyTabletChangesOwner(found: TabletFound, agreed: bool): bool =
+  prepareStep(found, agreed) == TakeOwnership iff
+    (agreed and found.graceInstalled and not(found.ownedByGrace) and not(found.ownedByAnother) and found.accounts == 0 and found.users == 1)
+pure def lawSetUpAnswersOnlyWhatAndroidAllows(wholeTabletAllowed: bool): bool =
+  setUpAnswer(wholeTabletAllowed) == ManageTheWholeTablet iff wholeTabletAllowed
+pure val foundValues: Set[TabletFound] = {
+  val signedIn = Set(0, 1, 2).map(accounts => { graceInstalled: false, ownedByGrace: false, ownedByAnother: false, accounts: accounts, users: 1 })
+  val shared = signedIn.union(signedIn.map(found => { ...found, users: 2 }))
+  val installed = shared.union(shared.map(found => { ...found, graceInstalled: true }))
+  val graces = installed.union(installed.map(found => { ...found, ownedByGrace: true }))
+  graces.union(graces.map(found => { ...found, ownedByAnother: true }))
+}
 ```
 
 ### Support with the tablet in hand can unpin Grace until she next starts

@@ -5,7 +5,8 @@ import { ExperimentalNodeLocks } from "vibelang-runtime/experimental/platform-no
 import { inject } from "vitest"
 import { createEmulatorControlClient, NAMESPACE_HEADER } from "vibestack/emulate"
 import policy from "../../agent/policy.json" with { type: "json" }
-import { Connector, connector, SignInPage } from "../../src/connector.vibe"
+import { connector } from "../../src/cloudConnector.vibe"
+import { Connector, SignInPage } from "../../src/connector.vibe"
 import { client, ownerName, setListening, signIn, visiting } from "../cloud.vibe"
 
 const cloud = inject("cloud")

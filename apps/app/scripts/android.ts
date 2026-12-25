@@ -16,7 +16,8 @@ import { generateAndroidConsumerHost } from "@elizaos/os/android/consumer-host.m
 import { manifestFacts, parseApkSignerDigest } from "@elizaos/os";
 import { resolveAndroidSdkRoot, resolveJavaHome } from "@elizaos/os/android/toolchain.ts";
 import config, { androidPaths, CloudProfile, cloudProfiles, standaloneProfile } from "../capacitor.config.ts";
-import { dueArrivalMs, dueDisplayMs } from "../gen/app__notices.ts";
+import { lookEveryMs } from "../gen/app__calendar.ts";
+import { chimeFloorPercent, dueArrivalMs, dueDisplayMs } from "../gen/app__notices.ts";
 import { agentRestMs, lowBatteryIdleMs, lowBatteryPercent, recoveredBatteryPercent } from "../gen/app__shell.ts";
 import { nightEndsHour, nightStartsHour, wakeRetryLimit, wakeRetryMs } from "../gen/app__wake.ts";
 import { stageWebsiteBrowser } from "./website-twins.ts";
@@ -130,6 +131,7 @@ const wakeLimit = 64 * 1024 * 1024;
 const exportedComponents: Readonly<Record<string, string | null>> = {
   [`${identity.appId}.MainActivity`]: null,
   [`${identity.appId}.GraceDeviceOwner`]: "android.permission.BIND_DEVICE_ADMIN",
+  [`${identity.appId}.GraceProvisioning`]: "android.permission.BIND_DEVICE_ADMIN",
   [`${identity.appId}.GraceSupportUnpin`]: "android.permission.DUMP",
   [`${identity.appId}.GraceLibraryProvider`]: "android.permission.MANAGE_DOCUMENTS",
   "ai.eliza.plugins.passwords.ElizaPasswordAutofillService": "android.permission.BIND_AUTOFILL_SERVICE",
@@ -370,15 +372,18 @@ const Step = Schema.Union([
   Schema.Struct({ approve: Schema.NonEmptyString }),
   Schema.Struct({ notification: Schema.String.check(Schema.isPattern(/^[\w ,.-]+$/)) }),
   Schema.Struct({ browse: Schema.String.check(Schema.isPattern(/^https:\/\/[\w.-]+\/[\w./-]*$/)) }),
-  Schema.Struct({ inFront: Schema.Literal("Grace") }),
+  Schema.Struct({ inFront: Schema.Literal("Grace"), withinMinutes: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 }))) }),
+  Schema.Struct({ chimed: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5 })) }),
+  Schema.Struct({ network: Schema.Literals(["off", "on"]) }),
+  Schema.Struct({ look: Schema.Literal("reminders") }),
   Schema.Struct({ instrumented: Schema.String.check(Schema.isPattern(/^[\w.]+(,[\w.]+)*$/)) }),
-  Schema.Struct({ restart: Schema.Literals(["force-stop", "reinstall"]) }),
+  Schema.Struct({ restart: Schema.Literals(["force-stop", "reinstall", "reboot"]) }),
 ]);
 type Step = typeof Step.Type;
-type OnDevice = Extract<Step, { service: string } | { leaveFor: string } | { key: string } | { battery: number } | { power: typeof PowerReading.Type } | { grant: string } | { forget: string } | { approve: string } | { notification: string } | { browse: string } | { inFront: string } | { instrumented: string }>;
+type OnDevice = Extract<Step, { service: string } | { leaveFor: string } | { key: string } | { battery: number } | { power: typeof PowerReading.Type } | { grant: string } | { forget: string } | { approve: string } | { notification: string } | { browse: string } | { inFront: string } | { chimed: number } | { network: string } | { look: string } | { instrumented: string }>;
 type Touch = Extract<Step, { touch: string }>;
 type InSession = Exclude<Step, { restart: string }>;
-const isOnDevice = (step: InSession): step is OnDevice => "service" in step || "leaveFor" in step || "key" in step || "battery" in step || "power" in step || "grant" in step || "forget" in step || "approve" in step || "notification" in step || "browse" in step || "inFront" in step || "instrumented" in step;
+const isOnDevice = (step: InSession): step is OnDevice => "service" in step || "leaveFor" in step || "key" in step || "battery" in step || "power" in step || "grant" in step || "forget" in step || "approve" in step || "notification" in step || "browse" in step || "inFront" in step || "chimed" in step || "network" in step || "look" in step || "instrumented" in step;
 const Benchmark = Schema.Struct({
   taskId: Schema.NonEmptyString,
   intent: Schema.NonEmptyString,
@@ -615,6 +620,14 @@ function optionalEnclaveOrigin(value: string | undefined, release: boolean) {
   return url.origin;
 }
 
+// spec/app/accounts.md, "Only a provider this tablet can finish is offered"
+function microsoftClientId(value: string | undefined) {
+  const trimmed = value?.trim().toLowerCase() ?? "";
+  if (trimmed !== "" && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(trimmed))
+    throw new Error("GRACE_MICROSOFT_CLIENT_ID must be the public client id Microsoft gave Grace's registration");
+  return trimmed;
+}
+
 type TestIssuer = "billworld" | "website";
 function buildAndroid({
   release = false,
@@ -643,6 +656,7 @@ function buildAndroid({
   }
   const selected = cloudProfiles[cloudProfile];
   const enclaveOrigin = optionalEnclaveOrigin(process.env.GRACE_ENCLAVE_ORIGIN, release);
+  const microsoftClient = microsoftClientId(process.env.GRACE_MICROSOFT_CLIENT_ID);
   const output = fixture?.output ?? apkOutput(cloudProfile);
   const project = gradleProject(output, cloudProfile);
   const webDir = cloudProfile === standaloneProfile ? androidPaths.web : `${output}/web`;
@@ -708,10 +722,13 @@ function buildAndroid({
         { name: "NIGHT_ENDS_HOUR", type: "int" as const, value: nightEndsHour },
         { name: "DUE_ARRIVAL_MS", type: "int" as const, value: dueArrivalMs },
         { name: "DUE_DISPLAY_MS", type: "int" as const, value: dueDisplayMs },
+        { name: "CHIME_FLOOR_PERCENT", type: "int" as const, value: chimeFloorPercent },
+        { name: "REMINDER_LOOK_EVERY_MS", type: "int" as const, value: lookEveryMs },
         ...Object.entries({
           CLOUD_PROFILE: cloudProfile, CLOUD_ENVIRONMENT: selected.environment, CLOUD_API_ORIGIN: selected.apiOrigin,
           CLOUD_WEB_ORIGIN: selected.webOrigin, CLOUD_CALLBACK_PATH: selected.callbackPath,
           ENCLAVE_API_ORIGIN: enclaveOrigin,
+          MICROSOFT_CLIENT_ID: microsoftClient,
           GRACE_UPDATE_MANIFEST_URL: resolvedUpdateManifestUrl,
           GRACE_UPDATE_ALLOWED_HOSTS: resolvedUpdateHosts,
           GRACE_UPDATE_SIGNER_SHA256: resolvedSignerSha256,
@@ -742,6 +759,7 @@ function buildAndroid({
         GRACE_ANDROID_CAPACITOR_PROJECT: project, GRACE_ANDROID_CAPACITOR_WEB_DIR: webDir,
         VITE_GRACE_CLOUD_PROFILE: cloudProfile, VITE_GRACE_CLOUD_API_ORIGIN: selected.apiOrigin, VITE_GRACE_CLOUD_WEB_ORIGIN: selected.webOrigin,
         VITE_ENCLAVE_API_ORIGIN: enclaveOrigin,
+        VITE_GRACE_OUTLOOK_READY: microsoftClient === "" ? "" : "1",
       },
       variants: [variant],
       release,
@@ -923,9 +941,9 @@ function writeCheckedManifest(cloudProfile: CloudProfile, directory: string, iss
           throw new Error(`${name} has an unverified or ambiguous browser intent`);
         return Object.fromEntries(Array.from(data[1].matchAll(/A: android:(\w+)\(\w+\)="([^"]+)"/g), ([, key, value]) => [key, value]));
       });
-    const expectedLinks = [selected.callbackPath, "/android/files/import"].map((route) => ({ scheme: "https", host: callbackHost, path: route }));
+    const expectedLinks = [selected.callbackPath, "/android/files/import", "/android/mail/signed-in"].map((route) => ({ scheme: "https", host: callbackHost, path: route }));
     if (links.length !== expectedLinks.length || !expectedLinks.every((expected) => links.some((link) => isDeepStrictEqual(link, expected))))
-      throw new Error(`${name} must declare the selected account return and Files import links for ${selected.webOrigin}`);
+      throw new Error(`${name} must declare the selected account return, Files import and email sign-in links for ${selected.webOrigin}`);
     for (const [entry, digest] of allowedWake) {
       if (entries.filter((candidate) => candidate === entry).length !== 1) throw new Error(`${name} must package ${entry} once`);
       verifyWakeBytes(unzipEntry(file, entry), digest, `${name}:${entry}`);
@@ -1570,6 +1588,34 @@ async function withBatterySimulation(serial: typeof EmulatorSerial.Type, journey
   }
 }
 
+const reminderLookJob = 0x475252;
+
+async function observeChimes(serial: typeof EmulatorSerial.Type, pid: string, expected: number) {
+  const deadline = performance.now() + 15_000;
+  for (;;) {
+    const report = await shell(serial, "dumpsys audio | grep 'player piid:' || true");
+    const players = new Set([...report.matchAll(/new player piid:(\d+) uid\/pid:\d+\/(\d+)/g)].flatMap(([, player, owner]) => owner === pid ? [player] : []));
+    const chimed = new Set(report.split("\n").filter((line) => line.includes("USAGE_ALARM")).map((line) => /player piid:(\d+)/.exec(line)?.[1]).filter((player) => player !== undefined && players.has(player)));
+    if (chimed.size >= expected) return;
+    if (performance.now() >= deadline) throw new Error(`Android heard ${chimed.size} chimes from Grace, expected at least ${expected}`);
+    await delay(500);
+  }
+}
+
+async function setNetwork(serial: typeof EmulatorSerial.Type, network: "off" | "on") {
+  const [change, mode] = network === "off" ? ["enable", "enabled"] : ["disable", "disabled"];
+  await shell(serial, `cmd connectivity airplane-mode ${change} && until [ "$(cmd connectivity airplane-mode)" = ${mode} ]; do sleep 1; done`, 60);
+}
+
+async function withNetworkRestored(serial: typeof EmulatorSerial.Type, journey: () => Promise<void>) {
+  if ((await shell(serial, "cmd connectivity airplane-mode")).trim() !== "disabled") throw new Error("An exercise that turns the network off needs an emulator with airplane mode off");
+  try {
+    await journey();
+  } finally {
+    await setNetwork(serial, "on");
+  }
+}
+
 async function onDevice(serial: typeof EmulatorSerial.Type, pid: string, step: OnDevice, cloudProfile: CloudProfile) {
   if ("battery" in step) {
     const source = step.charging ? "cmd battery set usb 1 && cmd battery set status 2" : "cmd battery set status 3 && cmd battery unplug";
@@ -1634,7 +1680,16 @@ async function onDevice(serial: typeof EmulatorSerial.Type, pid: string, step: O
     return;
   }
   if ("inFront" in step) {
-    await shell(serial, `until ${resumed} | grep -qF '${activity}'; do input keyevent KEYCODE_WAKEUP; sleep 1; done`, 240);
+    await shell(serial, `until ${resumed} | grep -qF '${activity}'; do input keyevent KEYCODE_WAKEUP; sleep 1; done`, (step.withinMinutes ?? 4) * 60);
+    return;
+  }
+  // spec/app/notices.md, "A due reminder chimes softly once each time it asks, even on a muted tablet"
+  if ("chimed" in step) return observeChimes(serial, pid, step.chimed);
+  if ("network" in step) return setNetwork(serial, step.network);
+  // spec/app/calendar.md, "A sleeping tablet looks for changed reminders about every fifteen minutes"
+  if ("look" in step) {
+    const report = await shell(serial, `cmd jobscheduler run -f ${identity.appId} ${reminderLookJob}`);
+    if (!report.includes("Running job")) throw new Error(`Android did not run Grace's look at her reminders: ${report}`);
     return;
   }
   await unpin(serial);
@@ -1661,12 +1716,23 @@ async function makeDeviceOwner(serial: typeof EmulatorSerial.Type) {
     .catch(failing(`Making Grace the device owner of ${serial}, which Android allows only on an emulator with no accounts and no other owner`));
 }
 
+// spec/app/shell.md, "A managed tablet opens Grace when it starts, and Home returns to her"
+async function reboot(serial: typeof EmulatorSerial.Type) {
+  const before = (await shell(serial, "cat /proc/sys/kernel/random/boot_id")).trim();
+  await adb(["-s", serial, "reboot"]);
+  await adb(["-s", serial, "wait-for-disconnect"], 120);
+  await adb(["-s", serial, "wait-for-device", "shell", booted], 900).catch(failing(`Waiting for ${serial} to start again`));
+  if ((await shell(serial, "cat /proc/sys/kernel/random/boot_id")).trim() === before) throw new Error(`${serial} did not restart`);
+  await shell(serial, `until dumpsys activity activities | grep topResumedActivity | grep -qF '${activity}' && dumpsys activity activities | grep -qF mLockTaskModeState=LOCKED; do sleep 1; done`, 600)
+    .catch(failing(`Waiting for ${serial} to open Grace, pinned, by itself after it restarted`));
+}
+
 async function walk(serial: typeof EmulatorSerial.Type, exercise: ReadonlyArray<Step>, release: boolean, cloudProfile: CloudProfile, benchmark?: BenchmarkRun) {
   const apk = path.join(app, apkOutput(cloudProfile), `${variant}-${release ? "release" : "debug"}.apk`);
   await installGrace(serial, apk);
   await makeDeviceOwner(serial);
   const resolveHome = "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -n 1";
-  if ((await shell(serial, resolveHome)).trim() !== activity) await shell(serial, `cmd package set-home-activity ${activity}`);
+  if ((await shell(serial, resolveHome)).trim() !== activity) await shell(serial, `am start -W -n ${activity}`, 120);
   await shell(serial, `until [ "$(${resolveHome})" = ${activity} ]; do sleep 1; done`, 600)
     .catch(async (error: unknown) => failing(`Waiting for Home to resolve to Grace rather than ${(await shell(serial, resolveHome).catch(String)).trim()}`)(error));
   const webView = /Current WebView package \(name, version\): \((.*)\)/.exec(await shell(serial, "dumpsys webviewupdate"))?.[1];
@@ -1683,7 +1749,8 @@ async function walk(serial: typeof EmulatorSerial.Type, exercise: ReadonlyArray<
       const previous = (await shell(serial, `pidof ${identity.appId}`)).trim();
       await adb(["-s", serial, "install", "-r", apk], 1800);
       if (previous === (await shell(serial, `pidof ${identity.appId} || true`)).trim()) throw new Error("Grace did not stop for a cold start after reinstall");
-    } else await shell(serial, `am force-stop ${identity.appId}`);
+    } else if (step.restart === "reboot") await reboot(serial);
+    else await shell(serial, `am force-stop ${identity.appId}`);
     process.stdout.write(`${JSON.stringify(step)} ok\n`);
   }
   await visit(serial, segment, release, cloudProfile, benchmark);
@@ -1764,8 +1831,9 @@ async function withGracePage(serial: typeof EmulatorSerial.Type, waitForPid: str
   }
 }
 
+const booted = 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done';
+
 async function deliver({ serial, exited }: Target, exercise: ReadonlyArray<Step>, release: boolean, cloudProfile: CloudProfile, benchmark?: BenchmarkRun) {
-  const booted = 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done';
   await Promise.race([adb(["-s", serial, "wait-for-device", "shell", booted], 900), exited]).catch(failing("Waiting for the emulator to boot"));
   const installing = (await shell(serial, "date +%s")).trim();
   const anrs = async () => (await shell(serial, `logcat -d -b events -s am_anr -T ${installing}.000`))
@@ -1776,7 +1844,7 @@ async function deliver({ serial, exited }: Target, exercise: ReadonlyArray<Step>
     return events.length;
   };
   const journey = () => walk(serial, exercise, release, cloudProfile, benchmark);
-  await (exercise.some((step) => "battery" in step) ? withBatterySimulation(serial, journey) : journey()).catch(async (error: unknown) => {
+  await (exercise.some((step) => "battery" in step) ? withBatterySimulation(serial, journey) : exercise.some((step) => "network" in step) ? withNetworkRestored(serial, journey) : journey()).catch(async (error: unknown) => {
     responding(await anrs().catch(() => { throw error; }), error);
     throw error;
   });

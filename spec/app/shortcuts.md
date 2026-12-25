@@ -447,15 +447,17 @@ pure val itemsValues = Set(
 
 ## Story: Everyday assistive journeys across the eight default web apps
 
-> As Margaret using any of the eight default quarter tiles — YouTube, Spotify, Instacart, Uber, TaskRabbit, Facebook, Instagram or Wikipedia — I want Grace to help me find what I want, fill ordinary search or detail fields when I ask, offer my saved login when a sign-in screen appears, and always point at every Sign in, Pay, Request ride, Confirm booking, Cancel, Post or Share button so my own tap makes every consequential decision.
+> As Margaret using any of the eight default quarter tiles — YouTube, Spotify, Instacart, Uber, TaskRabbit, Facebook, Instagram or Wikipedia — I want Grace to help me find what I want, show me each step or do the ordinary ones where the website allows it, offer my saved login when a sign-in screen appears, and always point at every Sign in, Pay, Request ride, Confirm booking, Cancel, Post or Share button so my own tap makes every consequential decision.
 
 - **YouTube (`Videos`)**: sign in via password-manager login assist (user taps Sign in), sign out (user taps Sign out), search, select a video, play/pause, adjust volume or mute/unmute, toggle captions or fullscreen, add to favorites and view favorites.
 - **Spotify (`Music`)**: sign in/out (user taps), search tracks or artists, select and play/pause, adjust volume or mute/unmute, like/favorite tracks, create a playlist, add tracks to a playlist, and view/play playlists.
 - **Instacart (`Delivery`)**: login/out (user taps), search and select a store, search grocery items, add to cart, remove from cart, clear cart (with confirmation), review checkout, and pay (Grace points at Place order / Pay; user always taps Pay).
 - **Uber (`Rides`)**: login/out (user taps), fill pickup and destination, view live fare price, confirm/request ride (user always taps Request / Confirm), and cancel ride (user always taps Cancel).
 - **TaskRabbit (`Home Services`)**: login/out (user taps), search a service, compare and select a tasker, confirm booking (user always taps Book / Confirm), and cancel booking (user always taps Cancel).
-- **Facebook & Instagram (`Social`)**: login/out (user taps), search people or posts, like a post, reshare/repost (user always taps Share / Repost), draft a comment (Grace may help type), and publish the comment (user always taps Post).
+- **Facebook & Instagram (`Social`)**: login/out (user taps), search people or posts, like a post, reshare/repost (user always taps Share / Repost), draft a comment (Grace suggests the words and she types them), and publish the comment (user always taps Post).
 - **Wikipedia (`Encyclopedia`)**: search articles with autocomplete, open an article, jump to Table of Contents sections, toggle appearance text size (Small / Standard / Large), sign in via password-manager login assist (user taps Log in), star/unstar Watchlist articles, open Random article, and sign out (user taps Log out).
+
+Seven of the eight, all but Wikipedia, [bar automation](./execution.md#on-a-website-whose-terms-bar-automation-grace-only-speaks-and-points). On those websites Grace says and rings each step above and Margaret takes it. On Wikipedia Grace may do the ordinary steps. Grace's [step guides](./siteGuides.md) cover only what a signed-out visitor can see. Facebook and Instagram show almost nothing before she signs in, so they have none.
 
 ### Each default shortcut opens only its own website when the person taps
 

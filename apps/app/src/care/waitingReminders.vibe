@@ -3,8 +3,10 @@ import type * as KeyValueStore from "effect/persistence/KeyValueStore"
 import type { FamilyAlerts } from "../../gen/app__calendar.ts"
 import { EnclaveRequestError, type EnclaveSyncClient } from "../enclaveClient.vibe"
 import type { ReminderRecords } from "../preferencesPlugin.ts"
+import type { KeptReminders } from "./keptReminders.vibe"
 import { familyAlertsIn, savedDay, savedReminder, serializedReminder } from "./reminderPlans.vibe"
 import { applyWaiting, withWaiting, type AppliedReminder, type TabletReminder, type WaitingReminder } from "./reminders.ts"
+import { tabletRecord } from "./tabletRecord.vibe"
 
 const waitingKey = "calendar/waiting-reminders"
 const Waiting = Schema.Union([
@@ -19,27 +21,18 @@ const Waiting = Schema.Union([
 const Saved = Schema.fromJsonString(Schema.Struct({
   account: Schema.String, household: Schema.NonEmptyString, waiting: Schema.Array(Waiting),
 }))
-const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
-const Stored = Schema.Struct({ revision: Revision, value: Schema.optional(Schema.NullOr(Schema.String)) })
-schema Written { revision: Revision }
 
 error WaitingNotSaved {}
 
 function waitingStore(storage: KeyValueStore.KeyValueStore | undefined, records: ReminderRecords | undefined) {
-  effect function record(port: ReminderRecords) {
-    return try Schema.decodeUnknownEffect(Stored)(try timeout(tryPromise(() => port.read({ name: "reminders" })), "2 seconds"))
-  }
+  if (records) return tabletRecord({
+    read: () => records.read({ name: "reminders" }),
+    write: (revision, value) => records.write({ name: "reminders", revision, value }),
+  })
   effect function read() {
-    if (records) return (try record(records)).value ?? ""
     return storage ? (try storage.get(waitingKey)) ?? "" : ""
   }
   effect function write(value: string) {
-    if (records) {
-      const { revision } = try record(records)
-      const raw = try timeout(tryPromise(() => records.write({ name: "reminders", revision, value })), "4 seconds")
-      if ((try Schema.decodeUnknownEffect(Written)(raw)).revision !== revision + 1) throw new WaitingNotSaved()
-      return
-    }
     if (!storage) throw new WaitingNotSaved()
     if (!value) {
       try storage.remove(waitingKey)
@@ -73,19 +66,25 @@ export effect function waitingReminders(options: {
   readonly alerts: Ref.Ref<FamilyAlerts>
   readonly storage: KeyValueStore.KeyValueStore | undefined
   readonly records: ReminderRecords | undefined
+  readonly kept: KeptReminders
 }) {
-  const { enclave, household, revision } = options
+  const { enclave, household, revision, kept } = options
   const store = waitingStore(options.storage, options.records)
   const waiting = try Ref.make<readonly WaitingReminder[]>([])
   const listed = try Ref.make<readonly TabletReminder[] | undefined>(undefined)
-  const opened = try Ref.make(false)
+  const opened = try Ref.make<string | undefined>(undefined)
+  const restored = try Ref.make("")
   const stored = try Ref.make<{ readonly saved: typeof Saved.Type | undefined } | undefined>(undefined)
   let mustErase = false
   let conflictAt: number | undefined = undefined
 
+  effect function homeNow() {
+    return (try Ref.get(household)) || (try Ref.get(restored))
+  }
+
   effect function save(items: readonly WaitingReminder[]) {
     const account = enclave.currentAccountId()
-    const home = try Ref.get(household)
+    const home = try homeNow()
     try store.write(items.length ? JSON.stringify({ account, household: home, waiting: items }) : "")
   }
 
@@ -102,12 +101,35 @@ export effect function waitingReminders(options: {
   }
 
   effect function open() {
-    if (try Ref.get(opened)) return
+    const home = try homeNow()
+    const before = try Ref.get(opened)
+    if (before === home) return
+    if (before !== undefined) try Ref.set(stored, undefined)
     const saved = try own()
-    const mine = saved?.household === (try Ref.get(household)) ? saved : undefined
+    const mine = saved?.household === home ? saved : undefined
     if (saved && !mine) try store.write("")
     try Ref.set(waiting, mine ? mine.waiting : [])
-    try Ref.set(opened, true)
+    try Ref.set(opened, home)
+  }
+
+  // spec/app/calendar.md, "A tablet that starts without internet keeps the last list the household confirmed"
+  effect function confirm(account: string, reminders: readonly TabletReminder[]) {
+    try Ref.set(listed, reminders)
+    try kept.save(account, try homeNow(), reminders)
+  }
+
+  effect function restore() {
+    if ((try Ref.get(listed)) !== undefined) return undefined
+    const saved = kept.restore(try Clock.currentTimeMillis) catch () => undefined
+    if (!saved) return undefined
+    try Ref.set(restored, saved.household)
+    const read = Effect.as(open(), true) catch () => false
+    if (!read) {
+      try Ref.set(restored, "")
+      return undefined
+    }
+    try Ref.set(listed, saved.reminders)
+    return try overlaid(saved.reminders)
   }
 
   effect function overlaid(shown: readonly TabletReminder[]) {
@@ -125,16 +147,22 @@ export effect function waitingReminders(options: {
   }
 
   effect function close(erase = false): void!! {
-    if (erase) mustErase = true
+    if (erase) {
+      mustErase = true
+      try kept.erase()
+    }
     conflictAt = undefined
     try Ref.set(waiting, [])
     try Ref.set(listed, undefined)
-    try Ref.set(opened, false)
+    try Ref.set(opened, undefined)
+    try Ref.set(restored, "")
     try Ref.set(stored, undefined)
   }
 
   effect function claim(): void!! {
-    if (!enclave.accountUnread()) Effect.asVoid(own()) catch () => undefined
+    if (enclave.accountUnread()) return
+    Effect.asVoid(own()) catch () => undefined
+    try kept.claim()
   }
 
   effect function send(): WaitingSent!! {
@@ -152,6 +180,7 @@ export effect function waitingReminders(options: {
         continue
       }
       const epoch = enclave.currentEpoch()
+      const account = enclave.currentAccountId()
       let status = 0
       const reply = Effect.timeout(enclave.postReminders({ ...body, expectedRevision }), "5 seconds") catch effect (err) => {
         status = err instanceof EnclaveRequestError ? err.status : 0
@@ -161,7 +190,7 @@ export effect function waitingReminders(options: {
       if (reply && String(reply.householdId) === home && typeof reply.revision === "number" && reply.revision > expectedRevision) {
         try Ref.set(revision, reply.revision)
         try Ref.set(options.alerts, familyAlertsIn(reply))
-        try Ref.set(listed, applied.reminders)
+        try confirm(account, applied.reminders)
         try settle(rest)
         continue
       }
@@ -182,9 +211,15 @@ export effect function waitingReminders(options: {
   }
 
   return {
-    send, close, claim,
+    send, close, claim, restore, looked: kept.looked,
+    fromTablet: () => effect {
+      return (try Ref.get(restored)) !== ""
+    },
+    changed: () => effect {
+      return (try Ref.get(waiting)).length > 0
+    },
     idle: () => effect {
-      return (try Ref.get(opened)) && (try Ref.get(waiting)).length === 0
+      return (try Ref.get(opened)) !== undefined && (try Ref.get(waiting)).length === 0
     },
     holds: (item: WaitingReminder) => Effect.map(Ref.get(waiting), (items) => items.includes(item)),
     keep: effect (item: WaitingReminder) => {
@@ -203,16 +238,23 @@ export effect function waitingReminders(options: {
       try settle((try Ref.get(waiting)).filter((other) => other !== item))
     },
     receive: effect (reminders: readonly TabletReminder[], shown: readonly TabletReminder[]) => {
+      const epoch = enclave.currentEpoch()
+      const account = enclave.currentAccountId()
       open() catch () => undefined
-      try Ref.set(listed, reminders)
+      if (epoch !== enclave.currentEpoch()) return undefined
+      try Ref.set(restored, "")
+      try confirm(account, reminders)
       return try overlaid(shown)
     },
     reopen: effect (shown: readonly TabletReminder[]) => {
-      if (try Ref.get(opened)) return shown
+      if ((try Ref.get(opened)) !== undefined) return shown
       open() catch () => undefined
       return try overlaid(shown)
     },
-    note: (reminder: TabletReminder) => Ref.update(listed, (reminders) => reminders?.map((r) => r.id === reminder.id ? reminder : r)),
+    note: effect (reminder: TabletReminder) => {
+      const reminders = try Ref.get(listed)
+      if (reminders) try confirm(enclave.currentAccountId(), reminders.map((r) => r.id === reminder.id ? reminder : r))
+    },
   }
 }
 

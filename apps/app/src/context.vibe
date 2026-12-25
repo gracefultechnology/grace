@@ -33,6 +33,9 @@ import { billLines } from "./billFacts.ts"
 import { observedOnActiveTab, Walkthrough, type HouseholdCaregiver } from "./walkthrough.vibe"
 import { formatRedactedPageLines, MAX_REDACTED_CONTROLS, type NotedPageDetail, type RedactedPageSummary, type WalkthroughTrajectoryEntry } from "./walkthrough.schema.ts"
 import { billTargets, finalPaymentButtons, targetNames } from "./billPage.ts"
+import { noVisit } from "../gen/app__siteGuides.ts"
+import { termsBarAutomation } from "./knownSites.ts"
+import { guidedPage, guideElements } from "./siteGuides.ts"
 
 export type EmailAccess = { readonly setUp: boolean; readonly google?: GoogleSettings }
 
@@ -56,6 +59,7 @@ export type Scene = {
   readonly noNumberShown?: boolean
   readonly lookFirst?: string
   readonly bill?: readonly string[]
+  readonly siteGuide?: readonly string[]
 }
 
 export type Shown = { readonly text: string; readonly targets: ReadonlySet<string> }
@@ -78,6 +82,7 @@ export effect function looker() {
   const walkthrough = try Effect.serviceOption(Walkthrough)
   const savedDetailsService = try Effect.serviceOption(SavedDetailsService)
   const care = try Effect.serviceOption(CarePlatform)
+  const visit = try Ref.make(noVisit)
   return effect (refreshPage = true): Scene!! => {
     const registry = try accounts.get()
     const mail: MailSource[] = []
@@ -102,6 +107,14 @@ export effect function looker() {
     // spec/app/billCues.md, "A cue rings one target on the page now, as a ring, a labelled ring, a green check or Grace's working ring"
     const observed = pageSummary && Option.isSome(walkthrough) ? try walkthrough.value.pageObservation() : undefined
     if (!observed || !observedOnActiveTab(observed, current) || observed.result.snapshotId !== pageSummary?.snapshotId || observed.result.url !== pageSummary.url) pageSummary = undefined
+    // spec/app/siteGuides.md, "Two pages in a row without any of its steps withdraw a guide until a page shows one again"
+    const guided = observed && pageSummary
+      ? guidedPage(pageSummary.url, guideElements(observed), pageSummary.hasPrivateInputs || pageSummary.hasAuthInputs, try Ref.get(visit))
+      : undefined
+    if (guided !== undefined && refreshPage) {
+      try Ref.set(visit, guided.visit)
+      if (guided.missed !== undefined) try logInfo("Website guide did not match", guided.missed)
+    }
     const pageTargets = observed && pageSummary ? [...(try Effect.orDie(Effect.try(() => billTargets(observed)))).keys()].map((target) => targetNames[target]) : []
     // spec/app/billCues.md, "Only the person presses the bill page's buttons"
     const finalButtonShown = observed && pageSummary ? (try Effect.orDie(Effect.try(() => finalPaymentButtons(observed)))).length > 0 : false
@@ -142,6 +155,7 @@ export effect function looker() {
       ...(noNumberShown ? { noNumberShown } : {}),
       ...(bill.length > 0 ? { bill } : {}),
       ...(earlier ? { lookFirst: `${lookFirstWords(earlier)} It was on ${URL.parse(earlier.key.origin)?.host ?? "that website"}.` } : {}),
+      ...(guided && guided.lines.length > 0 ? { siteGuide: guided.lines } : {}),
       ...(walkthroughHistory && walkthroughHistory.length > 0 ? { walkthroughHistory } : {}),
       ...(walkthroughDetails && walkthroughDetails.length > 0 ? { walkthroughDetails } : {}),
       ...(savedDetails && savedDetails.length > 0 ? { savedDetails } : {}),
@@ -164,8 +178,11 @@ const problems: Record<Problem, string> = {
   NoProblem: "",
   ListedProvider: "The address the person typed belongs to a company with its own sign-in page, so the tablet sends them there.",
   PasswordRefused: "Their email company said the password they typed was wrong. You cannot see it: help them calmly to type it again exactly.",
+  AppPasswordNeeded: "Their email company refused the password because it wants a special password made only for apps, which they make on the company’s own website. You cannot see what they typed: help them calmly to find where to make one.",
+  TwoStepNeeded: "Their email company refused the password because it also asks for a code at each sign-in. You cannot see what they typed: a special password for apps, made on the company’s own website, usually works instead.",
   ServersRefused: "Their email company did not accept the mail server settings.",
   SignInUnfinished: "Signing in at their email company was not finished.",
+  WorkplaceMustApprove: "Their workplace or school does not let people connect Grace to its email until the person who looks after email there approves Grace. Trying again will not help before that.",
   AlreadyOnTablet: "That email is already on the tablet.",
   EmailWaiting: "That email cannot be removed yet: an email from it still waits in Outbox."
 }
@@ -183,7 +200,8 @@ const outcomes: Record<Outcome, string> = {
   RepeatsOnlyOnTablet: "was not done: only appointments kept On this tablet can repeat or stop repeating; an email account’s calendar keeps the repeats its company sent",
   NeedsPerson: "waits for the person: that step is private or out of reach, so ask them to finish it on the website and choose Continue",
   NeedsCommitApproval: "requires a current review of the terms. Wait for the tablet to allow the next step",
-  BlockedOrigin: "was stopped because the website moved to another domain"
+  BlockedOrigin: "was stopped because the website moved to another domain",
+  Unclear: "was sent to the website, but the page does not show whether it worked. Say so plainly, read the page as it is now, and do not say it was done. Choose the same step again only if the person asks for it again or the page now shows something else"
 }
 
 const mailTarget = (account: number, ref: string) => `mail:${account}:${ref}`
@@ -517,7 +535,7 @@ export function browserPointTargets(workspace: Workspace, summary: RedactedPageS
   const walkthroughContext = workspace.execution.phase !== "Idle" || workspace.commitment.stage !== "Empty"
   return summary.controls
     .slice(0, MAX_REDACTED_CONTROLS)
-    .filter((control) => !walkthroughContext || control.consequence === "PersonOnly")
+    .filter((control) => !walkthroughContext || control.consequence === "PersonOnly" || termsBarAutomation(summary.url))
     .map((control) => control.id)
 }
 
@@ -532,7 +550,7 @@ function browserScreen(s: Scene): Part {
   const detailLines = summary ? formatRedactedPageLines(summary) : []
   const targets = summary ? [...s.pageTargets ?? [], ...browserPointTargets(s.workspace, summary)] : []
   return {
-    lines: [`The person already has a website open in the selected tab on ${url.hostname}. The page is loaded. Omit site when using beginTask on this already-open page.`, ...detailLines],
+    lines: [`The person already has a website open in the selected tab on ${url.hostname}. The page is loaded. Omit site when using beginTask on this already-open page.`, ...detailLines, ...summary === undefined ? [] : s.siteGuide ?? []],
     targets,
   }
 }
@@ -650,6 +668,10 @@ export function walkthroughStatusLines(
         return `${start + idx + 1}. ${entry.action}${label ? ` ${label}` : ""} (done)`
       })
       lines.push(`Completed walkthrough steps so far: ${recent.join("; ")}. Do NOT repeat an already-completed step; choose the NEXT control from Visible controls on the current page.`)
+    }
+    const last = history?.at(-1)
+    if (last?.gateVerdict === "allowed" && !last.readbackVerified) {
+      lines.push(`The last step, ${last.action}${last.targetLabel ? ` “${last.targetLabel}”` : ""}, was sent, but the page did not show whether it worked. Read the page as it is now, tell the person you could not tell, and choose that step again only if they ask for it again or the page now shows something else.`)
     }
     if (w.assistant.activity === "UserWait" || w.execution.phase === "Blocked") {
       lines.push("Waiting for the person to finish their private step on the website and choose Continue or tell you when they are done.")

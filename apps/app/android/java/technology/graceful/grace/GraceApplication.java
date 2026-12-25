@@ -14,6 +14,7 @@ public final class GraceApplication extends Application {
   PasswordVaultAccess.installDeviceUnlockedCustody(this);
   GraceDeviceOwner.installAutoLock(this);
   GraceDeviceLeaseJob.schedule(this);
+  GraceReminderRefreshJob.schedule(this);
   GraceUpdaterPlugin.configureAndSchedule(this);
  }
 }

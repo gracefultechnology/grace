@@ -1178,7 +1178,7 @@ function pageState0(){
   if(S.view==='home'&&S.paid)return `Home screen is showing. The Chase payment is finished and scheduled, so the task is done: if Margaret closed the browser, that's her wrapping up. Don't offer to open Chase or revisit the bill; just acknowledge briefly (or say nothing more than a short, warm close). Only open it again if she asks. Grace's window is ${S.expanded?'EXPANDED':'compact'}.`;
   if(S.view==='home'&&S.earlier)return `Home screen is showing. The tablet restarted after Margaret tapped Submit payment on chase.com, so the result of that payment is not known. If she wants to pay, first say exactly "I'm not sure your last payment went through. Let's look before paying again." Never say it went through or that it did not.`;
   if(S.view==='home'&&!S.task)return `Home screen is showing (cards: Calendar, Email, Internet). Nothing has been asked of you yet, so don't bring up the browser or any website; just help with what she says. To go to the bank website, use action open_site. Grace's window is ${S.expanded?'EXPANDED':'compact'}.`;
-  if(S.view==='home')return `Home screen is showing (cards: Calendar, Email, Internet). The browser is ${S.browserClosed?'closed':'hidden; its page is kept as it was'}. ${S.left?'Margaret chose to leave the website, so ASK before opening it again (e.g. "Shall I open the internet and go to Chase?" with chips ["Yes, open Chase","Not now"]) and use action open_site ONLY in the reply right after she says yes to that offer.':'The website isn\'t open yet. If she has already agreed to you opening it (for example she said yes to watching you open it), use action open_site now: never ask again for something she has agreed to.'} Nothing to point at. Grace's window is ${S.expanded?'EXPANDED':'compact'}.`;
+  if(S.view==='home')return `Home screen is showing (cards: Calendar, Email, Internet). The browser is ${S.browserClosed?'closed':'hidden; its page is kept as it was'}. ${S.left?'Margaret chose to leave the website, so ASK before opening it again (e.g. "Shall I open chase.com?" with chips ["Yes, open chase.com","Not now"]) and use action open_site ONLY in the reply right after she says yes to that offer.':'The website isn\'t open yet. If she has already agreed to you opening it (for example she said yes to watching you open it), use action open_site now: never ask again for something she has agreed to.'} Nothing to point at. Grace's window is ${S.expanded?'EXPANDED':'compact'}.`;
   const P=PAGES[S.page];let d=P.desc.replace('EMPTY_OR_FILLED',S.site.password?'filled in by Margaret':'empty').replace(/AMOUNT/g,amtText()).replace(/DATE/g,S.site.date||'not set');
   const t=P.targets?Object.entries(P.targets).map(([k,v])=>k+' = '+v).join('; '):'none';
   const vis=$('pg').clientHeight,where=Object.keys(P.targets||{}).map(k=>{const o=offScreen(rectOf(k),vis);return o==='down'?k+' is below the visible part':(o==='up'?k+' is above the visible part':null);}).filter(Boolean);
@@ -1819,8 +1819,8 @@ async function ask(text,isEvent){
       S.history[S.asstIdx].content=JSON.stringify({working:null,action:'none',fill:null,say:q,guide:null,chips:['Yes, show me','No, go ahead']});
       S.log[S.liveIdx].note=null;S.log[S.liveIdx].text=q;S._result=null;applyGuide(null);say(q,true,['Yes, show me','No, go ahead']);}
     else if(out.action==='open_site'&&S.view==='home'&&!S.openOffered&&!S.paid&&!S._consent){ /* Grace never changes the view on her own: ask first */
-      const q='Shall I open the internet and go to Chase?';S.openOffered=true;S.offer={type:'home',out,spoken};S.history[S.asstIdx].content=JSON.stringify({working:null,action:'none',fill:null,say:q,guide:null,chips:['Yes, open Chase','Not now']});
-      S.log[S.liveIdx].note=null;S.log[S.liveIdx].text=q;S._result=null;applyGuide(null);say(q,true,['Yes, open Chase','Not now']);}
+      const q='Shall I open chase.com?';S.openOffered=true;S.offer={type:'home',out,spoken};S.history[S.asstIdx].content=JSON.stringify({working:null,action:'none',fill:null,say:q,guide:null,chips:['Yes, open chase.com','Not now']});
+      S.log[S.liveIdx].note=null;S.log[S.liveIdx].text=q;S._result=null;applyGuide(null);say(q,true,['Yes, open chase.com','Not now']);}
     else doOut(out,spoken,chips);
   }catch(e){
     if(e&&e.code==='cancelled')return;S.history.pop();const code=e&&e.code;
@@ -1829,7 +1829,7 @@ async function ask(text,isEvent){
     if(S.g?.state==='thinking')say("Sorry, I didn’t catch that. Could you say it again?",false);
   }
 }
-/* An answered offer ("Would you like to watch?", "Shall I open the internet?") runs the action Grace already decided on,
+/* An answered offer ("Would you like to watch?", "Shall I open chase.com?") runs the action Grace already decided on,
    instead of asking the AI again (which could repeat the question). t is what Margaret said; null when she answered by doing it (collapsing the window). */
 function answerResume(t){if(!S.resumeOffer||!ACT)return false;
   const yes=/\b(yes|yeah|yep|sure|ok|okay|please|carry on|go on|continue|go ahead)\b/i.test(t)&&!/\b(no|nope|not now)\b/i.test(t),no=/\b(no|nope|not now|stop|leave it)\b/i.test(t);
@@ -2358,7 +2358,7 @@ function trustDlg(){const n=X.wifi.trust;if(!n)return '';
 /* Joining: the password page and sign-in sheet close at once and the network waits in the top row. A network that needs web sign-in opens its sign-in page by itself; closing it leaves Sign in in the top row. */
 function wifiConnect(n){const W=X.wifi;Object.assign(W,{busy:n,fail:null,signin:null,join:null,portal:null,show:false});render();setTimeout(()=>{const nt=W.nets.find(x=>x.n===n);W.busy=null;if(nt&&nt.fails&&!nt.failed){nt.failed=true;W.fail=n;render();if(!(S.view==='settings'&&X.set.page==='Wi-Fi'))notice({i:axi('alert',30,2.2),c:'err',t:'Couldn’t join '+esc(n),l:'Move closer to the internet box and try again.',b:[['Try again','wretry',1]],x:'ntcx'},0);return;}if(nt&&nt.portal&&!nt.signed){W.signin=n;W.portal=n;W.user='';W.pw='';W.agree=false;render();return;}W.err=0;W.show=false;W.portal=null;W.signin=null;W.cur=n;W.join=null;W.pw='';const k=W.nets.find(x=>x.n===n);if(k)k.known=true;netUp('Connected to '+esc(n)+'. Grace can talk again.');axTell('Margaret joined the Wi-Fi network “'+n+'”. The tablet is online.','You joined '+n+'.');},1600);}
 /* ---------- EMAIL ACCOUNTS (Settings › Email & calendar) ---------- */
-const PROVS=[['G','Gmail','','gmail.com'],['O','Outlook','Also Hotmail, Live and MSN','outlook.com'],['Y','Yahoo','','yahoo.com'],['i','iCloud','Apple’s email','icloud.com'],['A','AOL','','aol.com'],['@','Other email','','']];
+const PROVS=[['G','Gmail','','gmail.com'],['O','Outlook','Also Hotmail, Live, MSN and Microsoft 365','outlook.com'],['Y','Yahoo','','yahoo.com'],['i','iCloud','Apple’s email','icloud.com'],['A','AOL','','aol.com'],['@','Other email','','']];
 const PREADY=['Gmail'],PLATER='Outlook or Hotmail, Yahoo, iCloud, AOL and other email aren’t ready yet, but you can still read them on their own websites.';
 const PURL={Gmail:'accounts.google.com',Outlook:'login.live.com',Yahoo:'login.yahoo.com',iCloud:'appleid.apple.com',AOL:'login.aol.com'};
 const ACOL=['#8E7CC3','#4F7FB5','#5E8C6A','#B07AA1','#B5643F'];
@@ -15971,6 +15971,8 @@ const SNOOZE = 15;
 const CAREGIVER = 'Susan';
 
 const R = {
+  chime: true,
+  aloud: true,
   unanswered: {},
   plans: [
     { id: 'plants', title: 'Water the plants', times: [480], repeat: { kind: 'Daily' }, tellCaregiver: false },
@@ -16285,7 +16287,15 @@ function listView() {
   const todayRows = [...list.map((occurrence) => ({ at: occurrence.at, html: row(occurrence, dueNowRow && dueNowRow.id) })), ...(draftToday ? [{ at: R.draft.times[0], html: draftRows() }] : [])]
     .sort((a, b) => a.at - b.at).map((entry) => entry.html).join('');
   const allRows = plans.map((plan) => `<div class="a-row" data-ax="gx-rem-open:${esc(plan.id)}" data-t="rem-plan-${esc(plan.id)}">${tile(56)}<div style="min-width:0"><div class="a-ttl">${esc(plan.title)}</div><div class="a-sub">${esc(planLine(plan))}</div></div><span class="chev">${axi('chevR', 26, 2.4)}</span></div>`).join('') + (R.draft && !draftToday ? draftRows() : '');
-  return `<div><div style="display:flex;align-items:baseline;gap:14px;margin:8px 0 14px"><h3 class="a-h">Today</h3><span class="a-s">${list.length ? '' : 'Nothing today'}</span></div>${todayRows}<h3 class="a-h" style="margin:30px 0 14px">All reminders</h3>${allRows}</div>`;
+  return `<div><div style="display:flex;align-items:baseline;gap:14px;margin:8px 0 14px"><h3 class="a-h">Today</h3><span class="a-s">${list.length ? '' : 'Nothing today'}</span></div>${todayRows}<h3 class="a-h" style="margin:30px 0 14px">All reminders</h3>${allRows}${chimeRow()}${aloudRow()}</div>`;
+}
+
+function chimeRow() {
+  return `<div class="a-row" style="margin-top:30px" role="switch" aria-checked="${R.chime}" aria-label="Play a chime for my reminders" tabindex="0" data-ax="gx-rem-chime" data-t="rem-chime" data-story='spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"' data-quint="setChimeReminders"><div><div class="a-ttl">Play a chime for my reminders</div></div><span class="a-sw${R.chime ? '' : ' off'}"></span></div>`;
+}
+
+function aloudRow() {
+  return `<div class="a-row" role="switch" aria-checked="${R.aloud}" aria-label="Say my reminders out loud" tabindex="0" data-ax="gx-rem-aloud" data-t="rem-aloud" data-story='spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"' data-quint="setSpeakReminders"><div><div class="a-ttl">Say my reminders out loud</div></div><span class="a-sw${R.aloud ? '' : ' off'}"></span></div>`;
 }
 
 function firstTime(plan) {
@@ -16661,6 +16671,16 @@ LAYER.sleepLine(10, () => {
 });
 
 const act = (name, handler) => LAYER.act(`rem-${name}`, handler);
+
+act('chime', () => {
+  R.chime = !R.chime;
+  X._key = null;
+});
+
+act('aloud', () => {
+  R.aloud = !R.aloud;
+  X._key = null;
+});
 
 function changeForm(change) {
   if (R.form) change(R.form);
@@ -20191,7 +20211,7 @@ LAYER.act('people-not-now', () => {
 LAYER.hook('setView', (original) => () => {
   const html = original();
   if (G.S.view !== 'settings' || X.set.page !== 'About this tablet') return html;
-  return html.replace('Grace tablet · Prototype</div><div class="a-s" style="margin-top:6px">Everything is up to date.</div>', 'Grace tablet · version 0.1</div>');
+  return html.replace('Grace tablet · Prototype</div><div class="a-s" style="margin-top:6px">Everything is up to date.</div>', 'Grace tablet · version 0.1</div><div class="a-s" style="margin-top:6px">Updates are not set up on this tablet.</div>');
 });
 
 LAYER.hook('axRender', (original) => () => {

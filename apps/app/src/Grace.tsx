@@ -19,7 +19,8 @@ import { billUnderWay } from "../gen/app__prep.ts";
 import { validProposal, type Proposal } from "../gen/app__task.ts";
 import type { Connectivity } from "../gen/app__shell.ts";
 import { networkStepEvent, networkStepWords } from "./noInternet.ts";
-import { mayReadManaged, type Setup } from "../gen/app__setup.ts";
+import { accountNeedAction, accountNeedStopsGrace, accountNeedWords, mayReadManaged, type Setup } from "../gen/app__setup.ts";
+import { useAccountNeed } from "./needs.ts";
 import { activeTab, tabUrl } from "../gen/app__browser.ts";
 import { mailAccounts } from "../gen/app__accounts.ts";
 import { safeLocation, websiteCodeHelp } from "./walkthrough.schema.ts";
@@ -203,7 +204,20 @@ function Outage({ conversation, connectivity, onConnect, onRemove }: {
       {showsOutage(connectivity === "Online", conversation) && (
         <GraceBubble tone="system" role="status" action={<GraceBubbleAction onClick={onConnect}>{networkStepWords(connectivity)}</GraceBubbleAction>}>{conversation.outage}</GraceBubble>
       )}
+      <AccountNeedMessage />
     </>
+  );
+}
+
+// spec/app/setup.md, "Each state has one sentence and one action"
+function AccountNeedMessage() {
+  const { need, open } = useAccountNeed();
+  if (!accountNeedStopsGrace(need)) return null;
+  return (
+    <GraceBubble tone="system" role="status"
+      action={<GraceBubbleAction data-story='spec/app/setup.md, "Story: Know when my Grace account needs me"' data-quint="accountNeedAction" onClick={open}>{accountNeedAction(need)}</GraceBubbleAction>}>
+      {accountNeedWords(need)}
+    </GraceBubble>
   );
 }
 

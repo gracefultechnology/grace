@@ -166,7 +166,8 @@ public class MainActivity extends ElizaBridgeActivity {
   Intent launch = getIntent();
   Uri accountCallback = accountCallback(launch);
   String attachmentTicket = ManagedAttachmentImport.ticket(launch);
-  if (ManagedAttachmentImport.targets(launch)) setIntent(new Intent(Intent.ACTION_MAIN));
+  Uri mailReturn = GraceMicrosoftMail.returned(launch);
+  if (ManagedAttachmentImport.targets(launch) || GraceMicrosoftMail.targets(launch)) setIntent(new Intent(Intent.ACTION_MAIN));
   else if (accountCallback != null) setIntent(new Intent(launch).setData(null));
   GraceDeviceOwner.apply(this);
   registerPlugin(EmbeddedAgentPlugin.class);
@@ -222,6 +223,7 @@ public class MainActivity extends ElizaBridgeActivity {
   });
   acceptAccountCallback(accountCallback);
   acceptAttachmentImport(attachmentTicket);
+  if (mailReturn != null) GraceMicrosoftMail.accept(mailReturn, getApplicationContext());
  }
 
  private static boolean isTrustedAppOrigin(Bridge bridge, Uri origin) {
@@ -525,6 +527,12 @@ public class MainActivity extends ElizaBridgeActivity {
   if (ManagedAttachmentImport.targets(intent)) {
    super.onNewIntent(new Intent(Intent.ACTION_MAIN));
    acceptAttachmentImport(ManagedAttachmentImport.ticket(intent));
+   return;
+  }
+  if (GraceMicrosoftMail.targets(intent)) {
+   super.onNewIntent(new Intent(Intent.ACTION_MAIN));
+   Uri mailReturn = GraceMicrosoftMail.returned(intent);
+   if (mailReturn != null) GraceMicrosoftMail.accept(mailReturn, getApplicationContext());
    return;
   }
   Uri accountCallback = accountCallback(intent);

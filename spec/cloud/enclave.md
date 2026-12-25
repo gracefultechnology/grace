@@ -700,6 +700,34 @@ pure val complianceB2bQuestionnairePostRoute: EnclaveEndpoint = {
 }
 ```
 
+### The household works out a sleeping tablet's alarms by the calendar's own rule
+
+A sleeping tablet cannot run the calendar, so the household answers her
+tablet's reminders read with the alarm times beside the list
+([calendar](../app/calendar.md), "A sleeping tablet looks for changed
+reminders about every fifteen minutes"). Whether a day still asks at its time,
+asks once more or waits for next week is the calendar's own rule, read here
+from the calendar, so a tablet that sleeps and one that is awake ask at the
+same times. Only her tablet is given them.
+
+```quint
+import calendar as CAL from "../app/calendar"
+type TabletAsk = { atItsTime: bool, onceMore: bool, fromNextWeek: bool }
+pure def tabletAsk(dayState: CAL::OutcomeState, comesBack: bool, startsAt: int, laterUntil: int, clockNow: int): TabletAsk = {
+  atItsTime: CAL::asksAtItsTime(dayState, startsAt, clockNow),
+  onceMore: CAL::asksOnceMore(dayState, 0, startsAt, laterUntil, clockNow),
+  fromNextWeek: CAL::repeatsFromNextWeek(comesBack, dayState, startsAt, clockNow)
+}
+pure val dayStateValues: Set[CAL::OutcomeState] = Set(CAL::Upcoming, CAL::Reminded, CAL::Snoozed, CAL::Done, CAL::Skipped, CAL::Missed)
+pure val startsAtValues = Set(0, 10, 1800000, 3600000)
+pure val laterUntilValues = Set(0, 900010, 1800010, 2700000)
+pure val clockNowValues = Set(0, 9, 10, 1800009, 1800010, 3600000)
+pure def lawAnAnsweredDayRingsTheTabletOnlyNextWeek(dayState: CAL::OutcomeState, comesBack: bool, startsAt: int, laterUntil: int, clockNow: int): bool =
+  val ask = tabletAsk(dayState, comesBack, startsAt, laterUntil, clockNow)
+  Set(CAL::Done, CAL::Skipped, CAL::Missed).contains(dayState) implies
+    (not(ask.atItsTime) and not(ask.onceMore) and (ask.fromNextWeek iff comesBack))
+```
+
 ## Story: Keep a household's photos and papers in one place
 
 > As someone in the family, I want every photo and paper we send to stay in our

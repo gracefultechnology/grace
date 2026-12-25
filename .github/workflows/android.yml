@@ -106,6 +106,7 @@ jobs:
         env:
           GRADLE_OPTS: -Dorg.gradle.caching=true
           GRACE_ENCLAVE_ORIGIN: ${{ vars.GRACE_ENCLAVE_ORIGIN || 'https://enclave.invalid' }}
+          GRACE_MICROSOFT_CLIENT_ID: ${{ vars.GRACE_MICROSOFT_CLIENT_ID }}
       - name: Check affected local website practice on an isolated Android device
         if: github.event_name == 'pull_request' && matrix.abi == 'x86_64'
         timeout-minutes: 45

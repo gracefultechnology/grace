@@ -302,9 +302,23 @@ public final class GraceAccount extends ElizaSignInPlugin {
   GraceOwnerRead.accountRequest(getContext(), call, ACCOUNT);
  }
 
+ @PluginMethod public void openPaymentPage(PluginCall call) {
+  GraceOwnerRead.openPaymentPage(getActivity(), call);
+ }
+
  @PluginMethod public void enclaveRequest(PluginCall call) {
   GraceEnclaveRequest.run(getContext(), call);
  }
+
+ @PluginMethod public void beginMailSignIn(PluginCall call) { GraceMicrosoftMail.beginSignIn(call, getActivity()); }
+
+ @PluginMethod public void cancelMailSignIn(PluginCall call) { GraceMicrosoftMail.cancelSignIn(call); }
+
+ @PluginMethod public void mailRequest(PluginCall call) { GraceMicrosoftMail.request(call, getContext()); }
+
+ @PluginMethod public void forgetMail(PluginCall call) { GraceMicrosoftMail.forget(call, getContext()); }
+
+ @PluginMethod public void keepOnlyMail(PluginCall call) { GraceMicrosoftMail.keepOnly(call, getContext()); }
 
  @PluginMethod public void connectGoogle(PluginCall call) {
   GraceGoogleConnection.connect(call, getActivity());
