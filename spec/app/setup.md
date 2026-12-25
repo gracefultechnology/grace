@@ -1184,6 +1184,67 @@ pure def stepTheGoogleLinkChangesOnlyByReport(before: Setup, via: str, after: Se
   after.googleLink != before.googleLink implies (via == "reportGraceAccount" or via == "reportGraceService")
 ```
 
+### When connecting Google on the tablet adds it as a way to sign in, she is told
+
+Connecting Google on the tablet for email and calendar can also let her sign
+in to Grace with that Google account. The Grace service does this only for an
+account that has no Google sign-in yet and only when Google confirms the same
+email address. Its answer says whether it did.
+
+When it did, Email & calendar says in one sentence that she can now also sign
+in with Google, even if reading the new connection back then fails. Only the
+account that connected is told. The sentence stays until she connects,
+reconnects or disconnects Google, or leaves the page. When the service added
+nothing, or she cancelled, nothing is said about signing in.
+
+```quint
+type GoogleConnectAnswer = NoGoogleConnectAnswer | GoogleNowConnected({ accountId: str, signInMethodAdded: bool })
+pure val googleSignInWords = "You can now also sign in to Grace with Google."
+pure def googleSignInTold(connected: GoogleConnectAnswer, account: GraceAccount): bool = match connected {
+  | GoogleNowConnected(c) => c.signInMethodAdded and c.accountId != "" and c.accountId == tabletMailAccountId(account)
+  | NoGoogleConnectAnswer => false
+}
+pure def lawAnAddedGoogleSignInIsTold(account: GraceAccount): bool =
+  tabletMailAccountId(account) != "" implies
+    googleSignInTold(GoogleNowConnected({ accountId: tabletMailAccountId(account), signInMethodAdded: true }), account)
+pure def lawNothingIsToldWhenGoogleAddedNoSignIn(account: GraceAccount): bool =
+  not(googleSignInTold(GoogleNowConnected({ accountId: tabletMailAccountId(account), signInMethodAdded: false }), account)) and
+  not(googleSignInTold(NoGoogleConnectAnswer, account))
+pure def lawAGoogleSignInIsToldOnlyToTheAccountThatConnected(account: GraceAccount): bool =
+  tabletMailAccountId(account) != "known" implies
+    not(googleSignInTold(GoogleNowConnected({ accountId: "known", signInMethodAdded: true }), account))
+```
+
+### A Google connection Grace could not read back is not called a failure
+
+After Google connects on the tablet, Grace reads the new connection back. When
+that reading gets no answer, Email & calendar says that Google connected but
+could not be checked yet, and asks her to look again in a few minutes. It does
+not say that Google didn't connect, or that email and calendar can't connect.
+The sentence goes once a later reading shows the connection.
+
+When Google was not connected, when the service answers that no connection is
+there, or when the tablet now belongs to another account, it says that Google
+didn't connect.
+
+```quint
+pure val googleNotConnectedWords = "Google didn’t connect. Check which account you chose and try again."
+pure val googleUncheckedWords = "Google connected, but Grace couldn’t check it yet. Look here again in a few minutes."
+pure def googleConnectFailedWords(connected: GoogleConnectAnswer, account: GraceAccount, link: GoogleLink): str = match connected {
+  | GoogleNowConnected(c) =>
+    if (link == GoogleLinkReady or c.accountId == "" or (tabletMailAccountId(account) != "" and tabletMailAccountId(account) != c.accountId)) googleNotConnectedWords
+    else if (mayOfferGoogleLink(account, link)) ""
+    else googleUncheckedWords
+  | NoGoogleConnectAnswer => googleNotConnectedWords
+}
+pure def lawAConnectedGoogleIsNotCalledAFailure(googleOwner: GraceAccount, link: GoogleLink): bool =
+  (tabletMailAccountId(googleOwner) != "" and link != GoogleLinkReady) implies
+    googleConnectFailedWords(GoogleNowConnected({ accountId: tabletMailAccountId(googleOwner), signInMethodAdded: false }), googleOwner, link) ==
+      (if (mayOfferGoogleLink(googleOwner, link)) "" else googleUncheckedWords)
+pure def lawAGoogleThatNeverConnectedIsCalledAFailure(googleOwner: GraceAccount, link: GoogleLink): bool =
+  googleConnectFailedWords(NoGoogleConnectAnswer, googleOwner, link) == googleNotConnectedWords
+```
+
 
 ## Story: Know when my Grace account needs me
 

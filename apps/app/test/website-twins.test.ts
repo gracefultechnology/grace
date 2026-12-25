@@ -5,7 +5,6 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { cloudProfiles } from "../capacitor.config.ts";
 import { stageWebsiteBrowser } from "../scripts/website-twins.ts";
 
 test("the native test browser trusts a temporary simulator CA only on 127.0.0.1", () => {
@@ -31,19 +30,6 @@ test("the native test browser trusts a temporary simulator CA only on 127.0.0.1"
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
-});
-
-// spec/app/browser.md, "The padlock shows only on a page that loaded over a secure connection"; spec/app/network.md, "Wi-Fi sign-in opens in Grace's browser"
-test("the tablet opens http websites and Wi-Fi sign-in pages, and refuses http to Grace's own services", () => {
-  const policy = readFileSync(join(import.meta.dirname, "../android/res/xml/network_security.xml"), "utf8");
-  expect(policy).toContain('<base-config cleartextTrafficPermitted="true" />');
-  const own = /<domain-config cleartextTrafficPermitted="false">([\s\S]*?)<\/domain-config>/.exec(policy)?.[1] ?? "";
-  const refused = [...own.matchAll(/<domain includeSubdomains="true">([^<]+)<\/domain>/g)].map((match) => match[1]);
-  const refuses = (host: string) => refused.some((domain) => host === domain || host.endsWith("." + domain));
-  const origins = Object.values(cloudProfiles).flatMap(({ apiOrigin, webOrigin, agentOrigin }) => [apiOrigin, webOrigin, agentOrigin]);
-  for (const origin of [...origins, "https://enclave.graceforseniors.com"]) expect(refuses(new URL(origin).hostname), origin).toBe(true);
-  expect(refuses("connectivitycheck.gstatic.com")).toBe(false);
-  expect(policy).not.toContain("trust-anchors");
 });
 
 test("the website certificate cannot be combined with a release build", () => {

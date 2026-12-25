@@ -94,7 +94,7 @@ final class GraceGoogleConnection {
        || status.getString("connectionId").trim().isEmpty()
        || !consent.request().verifiedEmail().equalsIgnoreCase(status.getJSONObject("identity").getString("email")))
     throw new IllegalStateException("Google connection was not confirmed");
-   consent.call().resolve(new JSObject().put("kind", "connected"));
+   consent.call().resolve(new JSObject().put("kind", "connected").put("signInMethodAdded", Boolean.TRUE.equals(status.opt("signInMethodAdded"))));
   } catch (Exception unavailable) {
    consent.call().reject("Couldn’t connect Google");
   }

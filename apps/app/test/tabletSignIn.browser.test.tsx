@@ -169,13 +169,15 @@ it.each(["confirmed", "interrupted"] as const)('Redeem without checkout and reco
   let deviceGrant: typeof granted | null = null;
   let connected = false;
   let consentAttempts = 0;
+  let unread = false;
   const tabletCodes: string[] = [];
   const body = (value: unknown) => Promise.resolve({ status: 200, body: JSON.stringify(value) });
-  const tablet = tabletView(ManagedRuntime.make(application(undefined, undefined, {
+  const tabletRuntime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
     account: {
       ...signedInTablet(device.id, leaseVersion),
       readGoogle: (request) => {
+        if (unread && response === "interrupted") return Promise.reject(new Error("The connection could not be read"));
         expect(request).toMatchObject({ accountId: device.id, leaseVersion, route: "status" });
         return body({ accountId: device.id, provider: "google", side: "owner", mode: "cloud_managed", configured: true, connected,
           identity: connected ? { email: device.email } : null, connectionId: connected ? "tablet-mail" : null,
@@ -184,9 +186,10 @@ it.each(["confirmed", "interrupted"] as const)('Redeem without checkout and reco
       connectGoogle: (request) => {
         expect(request).toEqual({ accountId: device.id, ...googlePermissions });
         consentAttempts += 1;
-        if (consentAttempts !== 2) return Promise.resolve({ kind: "cancelled" });
+        if (consentAttempts === 1 || consentAttempts === 4) return Promise.resolve({ kind: "cancelled" });
         connected = true;
-        return Promise.resolve({ kind: "connected" });
+        unread = consentAttempts === 5;
+        return Promise.resolve({ kind: "connected", signInMethodAdded: consentAttempts === 5 || consentAttempts === (response === "confirmed" ? 2 : 3) });
       },
       disconnectGoogle: ({ accountId }) => {
         expect(accountId).toBe(device.id);
@@ -194,7 +197,7 @@ it.each(["confirmed", "interrupted"] as const)('Redeem without checkout and reco
         return Promise.resolve();
       },
       accountRequest: (request) => {
-        if (request.action === "profile") return body({ success: true, data: device });
+        if (request.action === "profile") return unread ? Promise.reject(new Error("The profile could not be read")) : body({ success: true, data: device });
         expect(request.accountId).toBe(device.id);
         if (request.action === "redeem") {
           tabletCodes.push(request.code);
@@ -206,7 +209,8 @@ it.each(["confirmed", "interrupted"] as const)('Redeem without checkout and reco
         return body(request.action === "plans" ? { plans: [] } : browserBillingSnapshot(deviceGrant));
       },
     },
-  })));
+  }));
+  const tablet = tabletView(tabletRuntime);
   onTestFinished(() => tablet.dispose());
   const originalTabletLocation = location.href;
   await tablet.render();
@@ -219,16 +223,37 @@ it.each(["confirmed", "interrupted"] as const)('Redeem without checkout and reco
   const googleLink = page.getByRole("button", { name: "Connect Gmail and Calendar" });
   const reconnect = page.getByRole("button", { name: "Reconnect Google" });
   const disconnect = page.getByRole("button", { name: "Disconnect Google" });
+  const signInAdded = page.getByRole("status").getByText("You can now also sign in to Grace with Google.", { exact: true });
   await act(() => userEvent.click(googleLink));
   await expect.element(googleLink).toBeEnabled();
   await expect.element(disconnect).not.toBeInTheDocument();
-  await act(() => userEvent.click(googleLink));
-  await expect.element(disconnect).toBeEnabled();
-  await act(() => userEvent.click(reconnect));
-  await expect.element(disconnect).toBeEnabled();
-  expect(consentAttempts).toBe(3);
+  await expect.element(signInAdded).not.toBeInTheDocument();
+  // spec/app/setup.md, "When connecting Google on the tablet adds it as a way to sign in, she is told"
+  for (const [attempt, control] of [[2, googleLink], [3, reconnect], [4, reconnect]] as const) {
+    await act(() => userEvent.click(control));
+    await expect.poll(() => consentAttempts).toBe(attempt);
+    await expect.element(disconnect).toBeEnabled();
+    if (attempt === (response === "confirmed" ? 2 : 3)) {
+      await expect.element(signInAdded).toBeVisible();
+      await expect.element(signInAdded).toHaveAttribute("data-quint", "googleSignInTold");
+    } else await expect.element(signInAdded).not.toBeInTheDocument();
+  }
   await act(() => userEvent.click(disconnect));
   await expect.element(disconnect).not.toBeInTheDocument();
+  // spec/app/setup.md, "A Google connection Grace could not read back is not called a failure"
+  const notChecked = page.getByRole("status").getByText("Google connected, but Grace couldn’t check it yet. Look here again in a few minutes.", { exact: true });
+  await act(() => userEvent.click(googleLink));
+  await expect.element(notChecked).toBeVisible();
+  await expect.element(notChecked).toHaveAttribute("data-quint", "googleConnectFailedWords");
+  await expect.element(signInAdded).toBeVisible();
+  await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Email and calendar can’t connect right now.")).not.toBeInTheDocument();
+  unread = false;
+  await act(() => tabletRuntime.runPromise(Effect.flatMap(AccountActions, (actions) => actions.run({ kind: "refresh" }))));
+  await expect.element(disconnect).toBeEnabled();
+  await expect.element(notChecked).not.toBeInTheDocument();
+  await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  await expect.element(signInAdded).toBeVisible();
   expect({ tabletCodes, webRedemptions: redemption.length, charges, location: location.href }).toEqual({
     tabletCodes: ["FACEFACEFACEFACE"], webRedemptions: 2, charges: [], location: originalTabletLocation,
   });

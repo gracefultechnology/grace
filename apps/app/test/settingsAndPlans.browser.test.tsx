@@ -389,12 +389,15 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
 it('Use a standalone vault and private typed guidance (spec/app/index.md, "Story: Manage my saved passwords privately")', async () => {
   let lockRequests = 0;
   let needsMigration = true;
+  let lostKey = false;
   let saved = { id: "first-login", revision: 4, updatedAt: 1, label: "Utility account", username: "Pat", bindings: [] };
   let shown = false;
   const vault: PasswordVault = {
     status: () => Promise.resolve(needsMigration
-      ? { ...foregroundVault, locked: true, reason: "legacy-authorization-required" }
-      : foregroundVault),
+      ? { ...foregroundVault, locked: true, reason: "key-authorization-required" }
+      : lostKey
+        ? { ...foregroundVault, locked: true, reason: "stored-key-unavailable" }
+        : foregroundVault),
     lock: () => { lockRequests += 1; return Promise.resolve(); },
     unlock: () => {
       if (!needsMigration) return Promise.reject(new Error("The existing sign-in was already migrated"));
@@ -474,6 +477,12 @@ it('Use a standalone vault and private typed guidance (spec/app/index.md, "Story
   await act(() => userEvent.type(draft, "Open passwords"));
   await act(() => userEvent.click(page.getByRole("button", { name: "Send", exact: true })));
   await expect.element(page.getByRole("button", { name: "Add password" })).toBeEnabled();
+  lostKey = true;
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Passwords" })));
+  await askForPasswords();
+  await expect.element(page.getByText("This tablet can no longer open these saved passwords. Use each website’s password recovery.")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Add password" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Open saved passwords" })).not.toBeInTheDocument();
 });
 
 const passwordBackupApproval = {

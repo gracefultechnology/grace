@@ -686,6 +686,16 @@ effect function replied(native: NativePage.Shape, request: Request, reply: Websi
   return done
 }
 
+// spec/app/browser.md, "Manual page changes and zoom invalidate observations without restyling the website"
+effect function zoomWebsites(native: NativePage.Shape, ids: Iterable<PageId>, percent: number) {
+  let applied = true
+  for (const id of ids) {
+    const zoomed = Effect.as(native.zoom(id, percent), true) catch effect (cause) => { try warn("zoom", id, cause); return false }
+    if (!zoomed) applied = false
+  }
+  return applied
+}
+
 effect function makePageHost() {
   const workspace = try Workspaces
   const layer = try PageLayers
@@ -795,11 +805,6 @@ effect function makePageHost() {
     }
   }
 
-  // spec/app/browser.md, "Manual page changes and zoom invalidate observations without restyling the website"
-  effect function zoomWebsites() {
-    return Effect.as(native.zoom(appliedZoom), true) catch effect (cause) => { try warn("zoom", undefined, cause); return false }
-  }
-
   effect function open(tab: Tab, shown: boolean) {
     const id = pageOf(tab.id)
     if (unmade.get(tab.id) === tab.loadVersion) return
@@ -814,10 +819,10 @@ effect function makePageHost() {
       return
     }
     unmade.delete(tab.id)
-    try zoomWebsites()
     const page: Page = { tab, held: { from: tab.cursor, to: tab.cursor }, url: "", load: undefined, adrift: false, asked: [{ version: tab.loadVersion, url: tabUrl(tab) }] }
     pages.set(id, page)
     presented = undefined
+    if (appliedZoom !== zoomForTextSize.StandardText) try zoomWebsites(native, [id], appliedZoom)
     try place(id)
     const l = try layer.get()
     if (!canRecreate(l)) return
@@ -854,7 +859,7 @@ effect function makePageHost() {
     const targetZoom = zoomForTextSize[w.preferences.session.textSize]
     if (targetZoom !== appliedZoom) {
       appliedZoom = targetZoom
-      const applied = try zoomWebsites()
+      const applied = try zoomWebsites(native, pages.keys(), appliedZoom)
       if (applied && w.device.surface === "Browser") {
         const zoomed = try report(workspace, { type: "changePage", browserInput: { tag: "ZoomPage", percent: targetZoom } })
         if (zoomed !== undefined) w = zoomed.state
