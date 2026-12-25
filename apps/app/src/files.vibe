@@ -74,7 +74,7 @@ const picture = Schema.String.check(Schema.isMaxLength(encodedFileLimit + 32), S
 export schema Preview { id: fileId; page: Schema.Int; image: picture }
 export schema ScannedPage { id: fileId; cut: Schema.Boolean; image: picture }
 schema Content { id: fileId; mimeType: Schema.NonEmptyString; data: Schema.NonEmptyString }
-schema PageText { id: fileId; page: Schema.Int; text: Schema.String }
+schema PageText { id: fileId; page: Schema.Int; text: Schema.String; looked?: Schema.Boolean }
 schema SendingCopy { id: fileId; page: Schema.Int; longest: Schema.Int; data: Schema.NonEmptyString }
 export const completion = Schema.decodeUnknownEffect(Schema.Struct({ id: fileId }))
 
@@ -95,12 +95,14 @@ export type PageRead = { readonly state: PageState; readonly words: string }
 // spec/app/files.md, "The words of a page come only from that page, and a page without words says so"
 export effect function readPageWords(port: FilesPort, lease: string, { file: id, kind, page }: PageAt): PageRead!! {
   const { pageText } = port
-  if (!pageText || !isPaged(kind)) return { state: pageStateOf(isPaged(kind), true, false), words: "" }
+  const scanned = kind === "Scan"
+  if (!pageText || !isPaged(kind)) return { state: pageStateOf(isPaged(kind), true, false, scanned), words: "" }
   const read = effect {
     const got = try Schema.decodeUnknownEffect(PageText)(try queryNativeCall(graceFilesPageTextCall.instance, nativePlatformFor(graceFilesPageTextCall.instance), () => tryPromise(() => pageText({ lease, id, page }))))
-    return got.id === id && got.page === page ? got.text.trim() : undefined
+    return got.id === id && got.page === page ? { words: got.text.trim(), looked: scanned || got.looked !== false } : undefined
   } catch () => undefined
-  return { state: pageStateOf(true, read !== undefined, read !== undefined && read !== ""), words: read ?? "" }
+  const { words, looked } = read ?? { words: "", looked: false }
+  return { state: pageStateOf(true, read !== undefined, words !== "", looked), words }
 }
 
 export type Origin = { readonly from: string; readonly subject: string }

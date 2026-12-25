@@ -1,18 +1,20 @@
-// spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Read it to me reads the page on screen, never a paper set aside or kept for Susan only"; spec/app/files.md, "Reading aloud ends with the page, and says plainly when it cannot be done"
+// spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Reading aloud ends with the page, and says plainly when it cannot be done"
 import { aloudLine, fileAt, isPaged, keepsReading, nothingAloud, offersToPay, readAloudPage, showsGist, type AloudEnd, type Gist, type PageReading, type ReadingAloud } from "../gen/app__files.effect.vibe"
 import { Machine as Workspaces, privateSurfaceActive, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { sentBy } from "./actors.auth.vibe"
-import { mayLeave, withoutLongNumbers } from "./attachments.vibe"
+import { mayLeave } from "./attachments.vibe"
 import { paperAsks } from "./billFacts.ts"
 import { CarePlatform } from "./carePlatform.vibe"
 import { FileLibrary, type FileSnapshot } from "./fileLibrary.vibe"
 import { FileStorage, readPageWords, type PageAt, type PageRead } from "./files.vibe"
 import { outputVolume, SpeechActions } from "./graceSpeech.vibe"
 import { LocalPii } from "./localPii.vibe"
+import { withoutLongNumbers } from "./longNumbers.ts"
 import { withhold } from "./private.ts"
 
 export type PaperOnScreen = { readonly aloud: ReadingAloud; readonly line: string; readonly gist?: Gist; readonly pays: boolean }
-type OpenPage = PageAt & { readonly lease: string }
+type OpenPage = PageAt & { readonly lease: string; readonly name: string }
+type Reading = { readonly at: OpenPage; readonly running: Fiber.Fiber<unknown, unknown> }
 type AloudEndNow = { readonly ending: AloudEnd }
 type Known = { readonly at: OpenPage; readonly read: PageRead; readonly asks: { readonly reading: PageReading; readonly gist: Gist } }
 
@@ -22,16 +24,16 @@ export service PaperReading {
   stop(): void!!
 }
 
-const hiddenNumber = /\*{3,}(?:[ -]?\*{3,})*/gu
+const hiddenSecret = /\*{3,}(?:[ -]?\*{3,})*|\[redacted credential\]/gu
 const nothingRead: PaperOnScreen = { aloud: nothingAloud, line: "", pays: false }
 const samePage = (a: OpenPage | undefined, b: OpenPage | undefined) => a?.lease === b?.lease && a?.file === b?.file && a?.page === b?.page
 
 function openPage(snapshot: FileSnapshot): OpenPage | undefined {
   if (snapshot.kind !== "ready") return undefined
   const { lease, model } = snapshot
-  const { kind } = fileAt(model, model.selected)
+  const { kind, name } = fileAt(model, model.selected)
   const page = readAloudPage(model, false, false)
-  return page > 0 && isPaged(kind) ? { lease, file: model.selected, kind, page } : undefined
+  return page > 0 && isPaged(kind) ? { lease, file: model.selected, name, kind, page } : undefined
 }
 
 const graceTalks = ({ assistant: { conversation } }: Workspace) => conversation.voice || conversation.turn === "Speaking"
@@ -46,11 +48,12 @@ export const paperReading = Layer.effect(PaperReading, effect {
   const scope = try Effect.scope
   const state = try SubscriptionRef.make(nothingRead)
   const known = try Ref.make<Known | undefined>(undefined)
-  const reading = try Ref.make<Fiber.Fiber<unknown, unknown> | undefined>(undefined)
+  const reading = try Ref.make<Reading | undefined>(undefined)
+  const serial = try Semaphore.make(1)
 
   effect function halt() {
-    const running = try Ref.getAndSet(reading, undefined)
-    if (running !== undefined) try Fiber.interrupt(running)
+    const now = try Ref.getAndSet(reading, undefined)
+    if (now !== undefined) try Fiber.interrupt(now.running)
   }
   const ended = (ending: AloudEnd) => SubscriptionRef.update(state, (now) => ({ ...now, aloud: nothingAloud, line: aloudLine(ending) }))
 
@@ -70,9 +73,13 @@ export const paperReading = Layer.effect(PaperReading, effect {
 
   const pages = Stream.changesWith(Stream.map(files.changes, openPage), samePage)
   try fork.scoped Stream.runDrain(Stream.switchMap(pages, (at) => Stream.fromEffect(effect {
-    try halt()
     try Ref.set(known, undefined)
-    try SubscriptionRef.set(state, nothingRead)
+    try serial.withPermit(effect {
+      const now = try Ref.get(reading)
+      if (at !== undefined && samePage(now?.at, at)) return
+      try halt()
+      try SubscriptionRef.set(state, nothingRead)
+    })
     if (at !== undefined) try look(at)
   })))
 
@@ -87,18 +94,16 @@ export const paperReading = Layer.effect(PaperReading, effect {
     const now = held !== undefined && samePage(held.at, at) ? held : try look(at)
     if (now === undefined || now.read.state === "PageNotRead") return { ending: "AloudFailed" }
     if (now.read.state === "PageHasNoWords") return { ending: "AloudNoWords" }
-    if ((try mayLeave(at.kind, now.read, false)) !== "GoesAsWords") return { ending: "AloudAboutHealth" }
+    if (now.read.state === "PageWordsUnknown") return { ending: "AloudWordsUnknown" }
+    if ((try mayLeave(at, now.read, false)) !== "GoesAsWords") return { ending: "AloudAboutHealth" }
     const { device, preferences } = try workspace.get()
     if (outputVolume(preferences.session) <= 0) return { ending: "AloudSoundOff" }
     if (device.connectivity !== "Online") return { ending: "AloudNoInternet" }
     const safe = try pii.redactKnownSecrets(now.read.words)
-    return try Effect.orDie(Effect.try(() => withoutLongNumbers(withhold({ text: safe, passwords: [] })).replace(hiddenNumber, "hidden")))
+    return try Effect.orDie(Effect.try(() => withoutLongNumbers(withhold({ text: safe, passwords: [] })).replace(hiddenSecret, "hidden")))
   }
 
-  effect function readAloud() {
-    try halt()
-    const at = openPage(try files.get())
-    if (at === undefined) return
+  effect function readPage(at: OpenPage) {
     const words = try sayable(at)
     if (typeof words !== "string") return try ended(words.ending)
     const { conversation } = (try workspace.get()).assistant
@@ -106,23 +111,25 @@ export const paperReading = Layer.effect(PaperReading, effect {
     if (conversation.turn === "Speaking") workspace.send({ type: "interact", input: { tag: "PauseSpeech" } }, sentBy("Person")) catch () => undefined
     const aloud = { file: at.file, page: at.page }
     try SubscriptionRef.update(state, (now) => ({ ...now, aloud, line: "" }))
-    const running = try fork.in(scope) effect {
-      const spoken: AloudEnd = effect {
-        try Effect.raceFirst(speech.readPage(words), interrupted(aloud))
-        return (try workspace.get()).device.connectivity === "Online" ? "AloudDone" : "AloudNoInternet"
-      } catch effect () => (try workspace.get()).device.connectivity === "Online" ? "AloudFailed" : "AloudNoInternet"
-      try Ref.set(reading, undefined)
-      try ended(spoken)
-    }
-    try Ref.set(reading, running)
+    const spoken: AloudEnd = effect {
+      try Effect.raceFirst(speech.readPage(words), interrupted(aloud))
+      return (try workspace.get()).device.connectivity === "Online" ? "AloudDone" : "AloudNoInternet"
+    } catch effect () => (try workspace.get()).device.connectivity === "Online" ? "AloudFailed" : "AloudNoInternet"
+    try ended(spoken)
   }
+
+  const readAloud = () => serial.withPermit(effect {
+    try halt()
+    const at = openPage(try files.get())
+    if (at !== undefined) try Ref.set(reading, { at, running: try fork.in(scope) readPage(at) })
+  })
 
   return {
     state,
     readAloud,
-    stop: effect () => {
+    stop: () => serial.withPermit(effect {
       try halt()
       try ended("AloudDone")
-    },
+    }),
   }
 })

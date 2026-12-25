@@ -18,7 +18,7 @@ export type BillReading = {
 
 const unread: Balance = { known: false, amount: 0 };
 const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-const monthName = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`;
+export const monthName = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`;
 const dateWords = String.raw`\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/(?:\d{4}|\d{2})|\d{1,2}/\d{1,2}|(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+)?${monthName}\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?`;
 const moneyWords = String.raw`\$\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{2})?(?![\d.,]*\d)`;
 const labelled = (label: string) => new RegExp(String.raw`(?<![\p{L}\d])(?:${label})(?:\s+(?:is|of))?\s*[:,]?\s*(${moneyWords})`, "giu");
@@ -76,10 +76,11 @@ function onlyWritten(text: string, labels: readonly RegExp[]): string[] {
 export function paperAsks(file: string, page: number, words: string): { reading: PageReading; gist: Gist } {
   const text = oneLine(words);
   const all = (pattern: RegExp) => [...text.matchAll(pattern)].map(([found]) => found);
-  const settled = nothing.test(text);
+  const owing = onlyWritten(text, [statementBalance, amountDue]);
+  const settled = nothing.test(text) || (owing.length > 0 && owing.every((amount) => centsOf(amount) === 0));
   return {
     reading: { file, page, amounts: all(moneyAnywhere), dates: all(dateAnywhere), quarantined: false },
-    gist: { file, amounts: settled ? [] : onlyWritten(text, [statementBalance, amountDue]), dates: settled ? [] : onlyWritten(text, [dueDate]) },
+    gist: { file, amounts: settled ? [] : owing, dates: settled ? [] : onlyWritten(text, [dueDate]) },
   };
 }
 

@@ -702,6 +702,7 @@ public class GraceFiles extends Plugin {
    String id = call.getString("id", "");
    File file = chosen(lease, id);
    int page = call.getInt("page", 0);
+   boolean looked = Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM;
    String words = onPage(file, page, selected -> {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return "";
     StringBuilder read = new StringBuilder();
@@ -709,7 +710,7 @@ public class GraceFiles extends Plugin {
     return read.substring(0, Math.min(read.length(), MAX_PAGE_CHARS)).trim();
    });
    current(call);
-   call.resolve(new JSObject().put("id", id).put("page", page).put("text", words));
+   call.resolve(new JSObject().put("id", id).put("page", page).put("text", words).put("looked", looked));
   });
  }
 

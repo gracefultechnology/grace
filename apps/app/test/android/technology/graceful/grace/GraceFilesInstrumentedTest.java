@@ -217,6 +217,7 @@ public final class GraceFilesInstrumentedTest {
   assertEquals(Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM ? "" : "Amount due $68.40",
     SignedInTablet.done(tablet.files::pageText, on(lease, bill).put("page", 2)).getString("text"));
   assertEquals("files_unavailable", SignedInTablet.answer(tablet.files::pageText, on(lease, bill).put("page", 3)).getString("refused"));
+  assertEquals(Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM, SignedInTablet.done(tablet.files::pageText, on(lease, bill).put("page", 2)).getBoolean("looked"));
   String page = scanned(lease);
   String scan = SignedInTablet.done(tablet.files::finishScan, new JSObject().put("lease", lease).put("pages", new JSArray(Arrays.asList(page)))).getString("id");
   SignedInTablet.done(tablet.files::commit, on(lease, scan));

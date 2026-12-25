@@ -561,8 +561,9 @@ pure def lawGistOnlyFromWhatGraceRead(f: Files, gist: Gist, reading: PageReading
     (not(reading.quarantined) and reading.file == f.selected and reading.page == f.page and
       gist.amounts.every(a => reading.amounts.includes(a)) and gist.dates.every(d => reading.dates.includes(d)))
 pure val gistValues = Set({ file: "document", amounts: List("$68.40"), dates: List("Dec 15") },
-  { file: "document", amounts: List("$99.00"), dates: List() })
+  { file: "document", amounts: List("$99.00"), dates: List() }, { file: "document", amounts: List("$0.00"), dates: List() })
 pure val readingValues = Set({ file: "document", page: 1, amounts: List("$68.40"), dates: List("Dec 15"), quarantined: false },
+  { file: "document", page: 1, amounts: List("$0.00"), dates: List(), quarantined: false },
   { file: "document", page: 1, amounts: List("$68.40"), dates: List("Dec 15"), quarantined: true })
 ```
 
@@ -571,31 +572,42 @@ pure val readingValues = Set({ file: "document", page: 1, amounts: List("$68.40"
 A digital paper carries its own words, and Grace uses those, one page at a
 time. Nothing on the tablet recognises writing in a picture, so a photo, a
 scan and a page that is only a picture have no words, and a page that will
-not open was not read. Grace says so plainly and never fills it in with a
-guess.
+not open was not read. Older tablets cannot look for the words in a digital
+paper at all; such a page is never called empty, and Grace says the tablet
+cannot read it. Grace says so plainly and never fills it in with a guess.
 
 ```quint
-type PageState = PageHasWords | PageHasNoWords | PageNotRead
-pure def pageStateOf(paper: bool, readable: bool, worded: bool): PageState =
-  if (not(paper)) PageHasNoWords else if (not(readable)) PageNotRead else if (worded) PageHasWords else PageHasNoWords
-pure def lawWordsComeOnlyFromAPaperThatOpened(paper: bool, readable: bool, worded: bool): bool =
-  pageStateOf(paper, readable, worded) == PageHasWords implies (paper and readable and worded)
+type PageState = PageHasWords | PageHasNoWords | PageNotRead | PageWordsUnknown
+pure def pageStateOf(paper: bool, readable: bool, worded: bool, looked: bool): PageState =
+  if (not(paper)) PageHasNoWords
+  else if (not(readable)) PageNotRead
+  else if (worded) PageHasWords
+  else if (looked) PageHasNoWords
+  else PageWordsUnknown
+pure def lawWordsComeOnlyFromAPaperThatOpened(paper: bool, readable: bool, worded: bool, looked: bool): bool =
+  pageStateOf(paper, readable, worded, looked) == PageHasWords implies (paper and readable and worded)
+pure def lawAPageIsCalledEmptyOnlyWhenItWasLookedAt(paper: bool, readable: bool, worded: bool, looked: bool): bool =
+  (paper and pageStateOf(paper, readable, worded, looked) == PageHasNoWords) implies looked
 ```
 
 ### Help me pay this bill is offered only when the page she is looking at says an amount to pay
 
 Under an open paper, Help me pay this bill shows only with the strip above
-and only when that strip holds an amount. A letter, a scan Grace has not
-read and a page with no amount due offer no such button. It opens Grace with
+and only when that strip holds an amount above zero. A letter, a scan Grace
+has not read, a page with no amount due and a bill for $0.00 offer no such
+button. It opens Grace with
 this page attached and the request written for her to send; it pays nothing
 by itself.
 
 ```quint
+pure def isNothing(amount: str): bool = amount == "$0" or amount == "$0.00"
 pure def offersToPay(f: Files, gist: Gist, reading: PageReading): bool =
-  showsGist(f, gist, reading) and gist.amounts.length() > 0
+  showsGist(f, gist, reading) and gist.amounts.some(a => not(isNothing(a)))
 pure def lawPayingNeedsAnAmountOnThePage(f: Files, gist: Gist, reading: PageReading): bool =
   offersToPay(f, gist, reading) implies
     (gist.amounts.length() > 0 and gist.amounts.every(a => reading.amounts.includes(a)))
+pure def lawZeroIsNotAnAmountToPay(f: Files, gist: Gist, reading: PageReading): bool =
+  gist.amounts.every(a => isNothing(a)) implies not(offersToPay(f, gist, reading))
 ```
 
 ### Read it to me reads the page on screen, never a paper set aside or kept for Susan only
@@ -603,7 +615,9 @@ pure def lawPayingNeedsAnAmountOnThePage(f: Files, gist: Gist, reading: PageRead
 Read it to me, the paper viewer's prominent button, reads aloud the words of
 the page she is looking at, in Grace's own cloud voice, and Stop ends it.
 Grace never reads aloud a paper set aside as suspicious, nor one Susan keeps
-for herself; Margaret can still open and look at every paper of her own.
+for herself; Margaret can still open and look at every paper of her own. No
+saved paper carries either mark yet, so this half of the rule takes effect
+only once one can.
 
 ```quint
 pure def readAloudPage(f: Files, quarantined: bool, susanOnly: bool): int =
@@ -619,15 +633,19 @@ The tablet makes no speech of its own, so reading aloud needs the internet.
 It ends at the last word, on Stop, when she turns the page or leaves the
 paper, when the connection drops, and when she or Grace talks or a call
 comes in; the button is then Read it to me again. When it cannot be done one
-plain line says why: the page has no words, it may be about her health, the
-sound is off, there is no internet, or the voice did not answer. A page
-without words is offered to Grace instead. The voice is a cloud service too,
-so a number that must stay private is said as "hidden", and any other long
-number by its last four digits.
+plain line says why: the page has no words, this tablet cannot read the words
+in such a paper, it may be about her health, the sound is off, there is no
+internet, or the voice did not answer. A page without words is offered to
+Grace instead. One reading goes on at a time: a second tap begins it again,
+and Stop ends it even before the first word. The voice is a cloud service
+too, so a saved password, a card number, a Social Security number and a code
+are said as "hidden", and any other long number by its last four digits.
+Names, addresses, phone numbers and dates are read as they stand, as they
+are in Grace's own spoken answers.
 
 ```quint
 type ReadingAloud = { file: str, page: int }
-type AloudEnd = AloudDone | AloudNoWords | AloudAboutHealth | AloudSoundOff | AloudNoInternet | AloudFailed
+type AloudEnd = AloudDone | AloudNoWords | AloudWordsUnknown | AloudAboutHealth | AloudSoundOff | AloudNoInternet | AloudFailed
 pure val nothingAloud: ReadingAloud = { file: "", page: 0 }
 pure def keepsReading(f: Files, aloud: ReadingAloud, interrupted: bool): bool =
   aloud != nothingAloud and not(interrupted) and aloud.file == f.selected and aloud.page == readAloudPage(f, false, false)
@@ -637,6 +655,7 @@ pure def lawReadingEndsWithThePage(f: Files, aloud: ReadingAloud, interrupted: b
 pure def aloudLine(ending: AloudEnd): str = match ending {
   | AloudDone => ""
   | AloudNoWords => "I can’t find words on this page to read out loud."
+  | AloudWordsUnknown => "This tablet can’t read the words in this paper, so I can’t read it out loud."
   | AloudAboutHealth => "This page may be about your health, so it stays on your tablet and I can’t read it out loud."
   | AloudSoundOff => "The sound is off. Turn it up to hear this page."
   | AloudNoInternet => "Reading out loud needs the internet, and it isn’t connected right now."
@@ -688,7 +707,8 @@ goes one page at a time: the page she was looking at, or its first. Each
 shows in Grace's window with its name and Remove, up to four, and goes with
 her own requests while it shows there, so that a second question about it
 works too. It goes with nothing Grace starts by herself. Closing Grace, a new
-conversation and signing out take everything out. A request that fails leaves
+conversation and signing out take everything out, one still being opened
+included. A request that fails leaves
 what she attached where it is, to try again. A fifth one is not taken, and
 she is told to take one out first.
 
@@ -718,19 +738,26 @@ pure val attachedValues = Set(List(), List(sampleAttachment), List(sampleAttachm
 A page with words of its own goes as those words, with private details
 hidden as [the redaction rules](./localPii.md) say. A page whose words may be
 about her health does not go: health details belong to the enclave, not to
-Grace's chat. A photo, a scan or a page without words goes as a picture, and
+Grace's chat. The whole page and the paper's name are looked at, with the
+same check that keeps her own health questions out of the chat, and hospital
+papers, test results, surgery and prescriptions count too. What a page or its
+name says goes in quotation marks it cannot close, so it never passes for her
+own words. A photo, a scan or a page without words goes as a picture, and
 only when Grace's cloud model can read pictures; until it says it can, the
 answer is no. Private details in a picture cannot be hidden, so while one is
 attached Grace's window says that the picture itself goes to her cloud
 service. Anything that stays is not shown as attached, and Grace says in
-one plain line why. An account number on a page is left out or goes as its
-last four digits, and the dates and amounts beside it stay whole.
+one plain line why; a digital paper whose words this tablet cannot read stays
+too, for nobody knows what it says. An account number on a page goes as its
+last four digits, however its digits are grouped, and the dates, amounts and
+phone numbers beside it stay whole.
 
 ```quint
-type Leaving = GoesAsWords | GoesAsPicture | StaysAboutHealth | StaysPicture | StaysUnread
+type Leaving = GoesAsWords | GoesAsPicture | StaysAboutHealth | StaysPicture | StaysUnread | StaysUnknown
 pure def leavingAs(kind: FileKind, pageState: PageState, aboutHealth: bool, seesPictures: bool): Leaving =
   if (kind == Video or pageState == PageNotRead) StaysUnread
   else if (aboutHealth) StaysAboutHealth
+  else if (pageState == PageWordsUnknown) StaysUnknown
   else if (pageState == PageHasWords) GoesAsWords
   else if (seesPictures) GoesAsPicture
   else StaysPicture
@@ -746,6 +773,7 @@ pure def stayLine(way: Leaving, kind: FileKind): str = match way {
   | StaysAboutHealth => "That page may be about your health, so it stays on your tablet."
   | StaysPicture => if (isPaged(kind)) "I can’t find words on that page, and I can’t look at pictures yet. It stays on your tablet."
       else "I can’t look at pictures yet. Your photos stay on your tablet."
+  | StaysUnknown => "This tablet can’t read the words in that paper, so it stays here."
   | StaysUnread => "I couldn’t open that one, so it stays on your tablet. Please try again."
 }
 ```
