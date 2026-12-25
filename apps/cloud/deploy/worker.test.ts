@@ -14,7 +14,9 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Test from "@alchemy.run/test/Vitest";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Logger from "effect/Logger";
 import * as Redacted from "effect/Redacted";
+import * as References from "effect/References";
 import { expect } from "vitest";
 import { hashAssetDirectory, resolveStage } from "vibestack/alchemy";
 import { createEmulatorControlClient, type RunningEmulator } from "vibestack/emulate";
@@ -154,7 +156,8 @@ const GraceCloudWorkerdStack = Alchemy.Stack(
     state: Alchemy.localState(),
   },
   Effect.gen(function* () {
-    const { origin } = yield* database;
+    const { origin: { port: _port, ...server }, proxy } = yield* database;
+    const origin = { ...server, port: proxy.port };
     const hyperdrive = yield* Cloudflare.Hyperdrive.Connection("Hyperdrive", { origin, dev: { ...origin, sslmode: "disable" } });
     const assets = hashAssetDirectory(fixtureAssetsDir);
     const signInEmail = yield* Cloudflare.Email.SendEmail("SIGN_IN_EMAIL", {
@@ -194,12 +197,38 @@ const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   stage,
 });
 
-const database = beforeAll(Effect.promise(startDatabase));
+async function startStallingProxy(port: number) {
+  const held = new Set<net.Socket>();
+  let holds = 0;
+  const server = net.createServer((client) => {
+    client.on("error", () => client.destroy());
+    if (holds > 0) {
+      holds -= 1;
+      held.add(client);
+      client.resume();
+      return;
+    }
+    const upstream = net.connect(port, "127.0.0.1");
+    upstream.on("error", () => client.destroy());
+    client.on("close", () => upstream.destroy());
+    client.pipe(upstream).pipe(client);
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("The proxy needs a loopback TCP port");
+  const release = () => { holds = 0; for (const socket of held) socket.destroy(); held.clear(); };
+  return { port: address.port, hold: (count: number) => { holds = count; }, held: () => held.size, release, close: () => { release(); server.close(); } };
+}
+
+const database = beforeAll(Effect.promise(async () => {
+  const pg = await startDatabase();
+  return { ...pg, proxy: await startStallingProxy(pg.origin.port) };
+}));
 const stack = beforeAll(deploy(GraceCloudWorkerdStack));
 afterAll(
   Effect.gen(function* () {
     const pg = yield* database;
-    yield* destroy(GraceCloudWorkerdStack).pipe(Effect.ensuring(Effect.sync(() => pg.close())));
+    yield* destroy(GraceCloudWorkerdStack).pipe(Effect.ensuring(Effect.sync(() => { pg.proxy.close(); pg.close(); })));
     fs.rmSync(fixtureAssetsDir, { recursive: true, force: true });
   }),
 );
@@ -289,6 +318,51 @@ test("the deployed Worker carries tablet sign-ins an earlier release stored unde
   expect(earlier()).toBe(0);
   expect(stored()).toEqual(carried);
 }));
+
+// spec/cloud/index.md, "Grace Android completes email sign-in and manages its device credential"
+test("a database connection that never answers holds up neither the minute's other work nor the next minute", Effect.gen(function* () {
+  const url = (yield* stack)?.url;
+  if (!url) throw new Error("Missing local workerd URL");
+  const pg = yield* database;
+  yield* Effect.addFinalizer(() => Effect.sync(() => pg.proxy.release()));
+  const tick = () => requestWithHost(url, apiHost, "/cdn-cgi/local/scheduled");
+  const reads = pg.reads();
+  pg.proxy.hold(1);
+  const oneHeld = tick();
+  yield* Effect.promise(() => expect.poll(() => pg.reads(), { timeout: 20_000 }).toBeGreaterThan(reads));
+  expect(pg.proxy.held()).toBe(1);
+  yield* Effect.promise(() => oneHeld);
+
+  pg.proxy.hold(Number.POSITIVE_INFINITY);
+  expect((yield* Effect.promise(tick)).status).toBe(200);
+  expect(pg.proxy.held()).toBeGreaterThan(1);
+  pg.proxy.release();
+  pg.sql(`INSERT INTO device_grants VALUES ('after-stall', 1, '{"phase":{"tag":"LegacyActive"},"origin":{"tag":"LegacyGrant"}}')`);
+  yield* Effect.promise(tick);
+  expect(pg.sql("SELECT state->'phase'->>'tag' FROM device_grants WHERE key = 'after-stall'")).toBe("ImportedActive");
+}).pipe(Effect.scoped));
+
+// spec/cloud/index.md, "Grace Android completes email sign-in and manages its device credential"
+test("a rewriting that cannot succeed is logged with its cause and without the database address", Effect.gen(function* () {
+  const pg = yield* database;
+  const { keepEarlierTabletsSignedIn } = yield* Effect.promise(async () =>
+    await import(pathToFileURL(path.join(cloudDir, "dist/src/importedGrants.js")).href) as { keepEarlierTabletsSignedIn: (env: Record<string, unknown>) => Effect.Effect<void> });
+  const { CLOUD_IDENTITY_DIGEST, CLOUD_ENVIRONMENT } = wrangler.env.staging.vars;
+  const env = { CLOUD_IDENTITY_DIGEST, CLOUD_ENVIRONMENT, DATABASE_URL: `postgres://cloud_worker:fixture@127.0.0.1:${pg.origin.port}/postgres` };
+  const logged = (bindings: Record<string, unknown>) => Effect.gen(function* () {
+    const entries: unknown[] = [];
+    const capture = Logger.make(({ logLevel, message, fiber }) => { entries.push([logLevel, message, fiber.getRef(References.CurrentLogAnnotations)]); });
+    yield* keepEarlierTabletsSignedIn(bindings).pipe(Effect.provide(Logger.layer([capture])));
+    return entries;
+  });
+  const refused = (facts: Record<string, string>) => [["Error", ["Tablet sign-ins from an earlier release were not carried"], facts]];
+  expect(yield* logged(env)).toEqual([]);
+  expect(yield* logged({ ...env, CLOUD_IDENTITY_DIGEST: "0".repeat(64) })).toEqual(refused({ problem: "the database is not this environment's" }));
+  expect(yield* logged({ ...env, DATABASE_URL: undefined })).toEqual(refused({ problem: "no database is configured" }));
+  pg.sql("REVOKE UPDATE ON device_grants FROM cloud_worker");
+  yield* Effect.addFinalizer(() => Effect.sync(() => pg.sql("GRANT UPDATE ON device_grants TO cloud_worker")));
+  expect(yield* logged(env)).toEqual(refused({ problem: "the database refused", operation: "query", code: "42501" }));
+}).pipe(Effect.scoped));
 
 test('retire prepaid speech and chat after preserving each account’s receipts (spec/app/conversation.md, "Story: Talk with Grace through her cloud voice")', Effect.scoped(Effect.gen(function* () {
   const pg = yield* database;

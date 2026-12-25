@@ -135,7 +135,17 @@ whose grant is not rewritten yet is answered with `503` and tries again, usually
 less than a minute. While an old Worker is still being replaced it cannot read a
 rewritten grant, and any grant it writes is rewritten a minute later. Putting only
 the Worker back to an earlier release leaves it unable to read the rewritten grants.
-The migration command does the same work at once and logs the same number.
+The migration command does not rewrite grants, because an old Worker that still
+serves could not read them.
+
+If the Worker logs `Tablet sign-ins from an earlier release were not carried` or
+`await the next tick` for more than a few minutes, those tablets keep getting `503`
+until the cause is fixed. The first line names it. `code` is PostgreSQL's own
+error code: `42501` means the Worker's database role lacks `SELECT` on `cloud_identity`
+or `SELECT` and `UPDATE` on `device_grants`. A database that is not this environment's
+means the `HYPERDRIVE` binding or `CLOUD_IDENTITY_DIGEST` is wrong. The second line
+means the database did not answer within ten seconds. Once the cause is fixed, the
+next minute's run rewrites the grants without a command.
 
 A push to `develop` that changes `vendor/eliza`, `apps/app` or `apps/cloud` deploys
 staging by itself and runs no migration. Production is started by hand. A retry of a

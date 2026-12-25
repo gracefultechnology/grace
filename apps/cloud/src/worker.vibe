@@ -46,7 +46,7 @@ import {
 import { sentBy } from "./actors.auth.vibe"
 import { bindInferenceCache } from "./cache.egress.vibe"
 import { type Endpoint, NotThisSender, matchesEndpoint, route } from "./kinds/endpoint.vibe"
-import { carryDeployedDeviceGrants } from "./importedGrants.vibe"
+import { keepEarlierTabletsSignedIn } from "./importedGrants.vibe"
 import { sessionScopeDigest, withSessionBearer } from "./session.egress.vibe"
 import { forwardedRequest, isReturnTemplate, stripeWebhookRequest } from "./workerRequest.ts"
 
@@ -487,21 +487,16 @@ export effect function handleGatewayRequest(
   return { response, receipts: [admitted.receipt] }
 }
 
-// spec/cloud/index.md, "Grace Android completes email sign-in and manages its device credential"
-effect function keepEarlierTabletsSignedIn(env: GraceCloud) {
-  const carriedGrants = timeout(carryDeployedDeviceGrants(env), "10 seconds") catch effect () => {
-    try logWarning("Tablet sign-ins from an earlier release await the next tick")
-    return 0
-  }
-  if (carriedGrants > 0) try annotateLogs(logInfo("Tablet sign-ins from an earlier release carried"), { carriedGrants })
-}
-
 export function createGatewayWorker(upstream: UpstreamFetch = cloud.fetch) {
   const runtime = ManagedRuntime.make(Layer.fresh(cloudMachine()))
   return {
     async scheduled(event: Parameters<typeof cloud.scheduled>[0], env: GraceCloud) {
-      await runtime.runPromise(keepEarlierTabletsSignedIn(env))
-      await cloud.scheduled(event, env)
+      const carrying = runtime.runPromise(keepEarlierTabletsSignedIn(env))
+      try {
+        await cloud.scheduled(event, env)
+      } finally {
+        await carrying
+      }
     },
     async fetch(request: Request, env: GraceCloud, lifetime?: Parameters<typeof cloud.fetch>[2]) {
       const outcome = await runtime.runPromise(handleGatewayRequest(request, env, upstream, lifetime))
