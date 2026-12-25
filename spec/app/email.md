@@ -638,19 +638,21 @@ pure def sometimesFlaggedLinkHeld(m: Mailbox): bool = m.link.status == LinkHeld
 
 ### A confirmed bill never flagged as a scam shows one bill row with Help me pay this bill
 
-Under the subject of a confirmed bill email, one calm row says "A bill from
-Riverside Electric · $84.20 due Dec 12". Help me pay this bill stands beside it
-only when one of her own Home shortcuts is that company's
-([my bills](./bills.md)). A
+Under the subject of a bill email, one calm row says "A bill from
+Riverside Electric · $84.20 due Dec 12". Whether there is a row, what it asks or
+warns, and whether Help me pay this bill stands beside it is decided in one place
+for every mailbox, [my bills](./bills.md), so a receipt has no row. Her Yes there
+also confirms the bill on this email. A
 message flagged as a scam shows the warning and never a bill row. An email
 about an appointment shows instead the calendar's row, "In your calendar ·
 Tomorrow at 10 am" or Add to calendar, as [calendars](./calendars.md) decides;
 it never saves anything on its own.
 
 ```quint
-pure def showsBillRow(m: Mailbox): bool = billReady(m) and not(showsScamWarning(m)) and m.warning.evidence == ""
+pure def allowsBillRow(m: Mailbox): bool = not(showsScamWarning(m)) and m.warning.evidence == ""
+pure def showsBillRow(m: Mailbox): bool = billReady(m) and allowsBillRow(m)
 pure def lawAFlaggedMessageShowsNoBillRow(m: Mailbox): bool =
-  m.warning.evidence != "" implies not(showsBillRow(m))
+  m.warning.evidence != "" implies (not(allowsBillRow(m)) and not(showsBillRow(m)))
 pure def sometimesABillRowIsShown(m: Mailbox): bool = showsBillRow(m)
 ```
 
