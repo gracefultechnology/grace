@@ -177,9 +177,12 @@
           "reportHomeHazard",
           "askSusanForHelp",
           "askFamilyForHelp",
-          "addReminder"
+          "addReminder",
+          "changeReminder",
+          "deleteReminder",
+          "keepForLater"
         ],
-        "becomes": "spec/app/workspace.md replyControls care actions (music, reminders, and tap-only family call and hazard controls)"
+        "becomes": "spec/app/workspace.md replyControls care actions (music, reminders, website tasks kept for later, and tap-only family call and hazard controls)"
       }
     },
     "upstream": {

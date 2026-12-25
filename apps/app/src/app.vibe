@@ -18,6 +18,7 @@ import { type FilesPort, filesPlugin } from "./filesPlugin.ts"
 import { managedReads } from "./managedReads.vibe"
 import { replyControls } from "./replyControls.vibe"
 import { healthGuard } from "./healthGuard.vibe"
+import { laterThings } from "./laterThings.vibe"
 import { localPii, type LocalPiiPort } from "./localPii.vibe"
 import { graceTurns } from "./graceTurns.vibe"
 import { graceSpeech } from "./graceSpeech.vibe"
@@ -194,7 +195,7 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   )
   const walked = Layer.provideMerge(pageCues, Layer.provideMerge(Layer.provide(walkthrough, tabletStorage), enclaved))
   const cared = Layer.provideMerge(Layer.provide(carePlatform(platform.privateView ?? privateViewPlugin, platform.care, activeReminders, platform.native ? platform.waitingReminders ?? reminderRecords : undefined, platform.native ? platform.keptReminders ?? keptReminderRecords : undefined), tabletStorage), walked)
-  const noticed = Layer.provideMerge(Layer.provide(notices(wifi, activeReminders, platform.native ? platform.display ?? preferenceDevice : undefined), tabletStorage), cared)
+  const noticed = Layer.provideMerge(Layer.provide(notices(wifi, activeReminders, platform.native ? platform.display ?? preferenceDevice : undefined), tabletStorage), Layer.provideMerge(Layer.provide(laterThings, tabletStorage), cared))
   const deviceAccount = platform.native || platform.account !== undefined
   const shell = Layer.provideMerge(Layer.mergeAll(pageHost, started(platform.onboarding === true), persistPreferences(records), connectivity(wifi), keyboard(plugin), services(cloud, platform.native ? platform.microsoft : undefined), browserGuide(platform.native, host.guideDecision), graceAccount(deviceAccount, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup, platform.display ?? preferenceDevice, platform.native ? platform.privateView : undefined)), noticed)
   const managed = Layer.provideMerge(Layer.mergeAll(managedReads(deviceAccount, platform.native ? platform.keptAppointments ?? keptAppointmentRecords : undefined), applyDeviceChoices(platform.native ? platform.display ?? preferenceDevice : undefined), fileLibrary(activeAccount), localPii(platform.agent, platform.localPii, platform.privateView ?? privateViewPlugin, platform.vault ?? vault)), shell)

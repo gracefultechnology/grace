@@ -1,9 +1,11 @@
 // spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, PageText, Panel, SignalBadge } from "@repo/ui";
 import type { Effect } from "effect";
-import { AlarmClock, Bell, Check } from "lucide-react";
+import { AlarmClock, Bell, Check, ExternalLink } from "lucide-react";
 import { useState } from "react";
+import { opensFrom } from "../gen/app__intents.ts";
 import { useMachine } from "../gen/app__notices.react.ts";
+import { useLaterThings } from "./useLaterThings.ts";
 import type { CarePlatform, CarePlatformSnapshot } from "./carePlatform.vibe";
 import { reminderOnSheet } from "./care/dueSheet.ts";
 import { reminderCanSnooze, reminderSubject } from "./care/reminders.ts";
@@ -18,6 +20,8 @@ export function DueReminderSheet() {
   const { state } = useMachine(useRuntime());
   const due = state && reminderOnSheet(snapshot, state);
   const open = due !== undefined;
+  const later = useLaterThings();
+  const kept = due && later.state && opensFrom(later.state, due.id) ? later.state.things.find((thing) => thing.reminder === due.id) : undefined;
 
   // spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"
   const answer = (action: (care: CarePlatform["Service"]) => Effect.Effect<CarePlatformSnapshot>) => {
@@ -45,6 +49,7 @@ export function DueReminderSheet() {
           </Panel>
         ) : null}
         {notice ? <Alert variant="caution">{notice}. Please tap it again.</Alert> : null}
+        {kept && later.failed ? <Alert variant="caution">{later.failed}</Alert> : null}
 
         <DialogActions className="flex-wrap">
           {due ? (
@@ -53,6 +58,12 @@ export function DueReminderSheet() {
                 <Check size={22} aria-hidden />
                 I did it
               </Button>
+              {kept ? (
+                <Button variant="tinted" size="pill" data-story='spec/app/intents.md, "Story: Come back to something I asked for"' data-quint="openThing" onClick={() => later.open(kept.id)}>
+                  <ExternalLink size={22} aria-hidden />
+                  Open it
+                </Button>
+              ) : null}
               {reminderCanSnooze(due) ? (
                 <Button variant="tinted" size="pill" data-story='spec/app/calendar.md, "Story: See a reminder and choose what to do"' data-quint="snooze" onClick={() => answer((care) => care.snoozeReminderLater(due.id, "in 15 min"))}>
                   <AlarmClock size={22} aria-hidden />

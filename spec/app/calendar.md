@@ -393,6 +393,25 @@ pure def sometimesAppointmentPutOff(c: Calendar): bool =
     c.remindAt == c.committed.startAt - quarterBefore
 ```
 
+### A reminder she asks Grace to change or delete is named on a button she taps
+
+When Margaret says "move my pills to nine" or "delete the plants reminder",
+Grace offers a button that names the reminder and what will change, its days
+and its time, such as "Change Take pills: Every day at 9:00 am" or "Delete
+Water the plants". Nothing changes until she taps it, and saying yes aloud is
+not a tap. When two of her reminders fit her words Grace offers no button and
+asks which one she means, and when none fits she says she didn't find it. A new
+time that has already passed is not offered.
+
+```quint
+type ReminderAsk = OffersTheChange | AsksWhichReminder | SaysNoReminderFits
+pure def reminderAsk(fitting: int): ReminderAsk =
+  if (fitting == 1) OffersTheChange else if (fitting > 1) AsksWhichReminder else SaysNoReminderFits
+pure val fittingValues = Set(0, 1, 2, 3)
+pure def lawOnlyOneFittingReminderIsOffered(fitting: int): bool =
+  reminderAsk(fitting) == OffersTheChange iff fitting == 1
+```
+
 ### A bill handoff names the saved occurrence and carries no approval
 
 Only saved, undeleted bill occurrences can start a bill-details handoff. The

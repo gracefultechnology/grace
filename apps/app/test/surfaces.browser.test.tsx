@@ -285,11 +285,11 @@ it("Music uses real audio element with StreamFailed retry, lets her reorder and 
     onTablet: ["wbgo", "npr-news"],
   });
 
-  const spoken = careStep({ kind: "removeStation", station: "jazz" }, await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot())));
+  const spoken = careStep({ kind: "removeStation", station: "jazz" }, await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot())), Date.now());
   expect([spoken.title, spoken.available]).toEqual(["Remove WBGO Jazz 88.3", true]);
   const afterSpoken = await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => spoken.run(care))));
   expect(afterSpoken.music.stations.map((s) => s.id)).toEqual(["npr-news"]);
-  expect(careStep({ kind: "removeStation", station: "NPR" }, afterSpoken).available).toBe(false);
+  expect(careStep({ kind: "removeStation", station: "NPR" }, afterSpoken, Date.now()).available).toBe(false);
   await expect.element(page.getByRole("button", { name: "Remove NPR News", exact: true })).not.toBeInTheDocument();
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Music" })));
 

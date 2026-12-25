@@ -1,0 +1,136 @@
+// spec/app/intents.md, "Story: Come back to something I asked for"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { enabled as listEnabled, initial, keepForLaterAction, machine, Machine, taskFinishes, validList, type Intents, type KeptThing, Schemas } from "../gen/app__intents.effect.vibe"
+import { Machine as Setup } from "../gen/app__setup.effect.vibe"
+import { mayRequestReasoning } from "../gen/app__shell.ts"
+import { enabled, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
+import { sentBy } from "./actors.auth.vibe"
+import { dayOf, instant } from "./calendarWindow.vibe"
+import { reminderDate, reminderDay, reminderMinutes, reminderTimeLabel, type NewReminderInput } from "./care/reminders.ts"
+import { CarePlatform } from "./carePlatform.vibe"
+import { dispatchAgentAction } from "./kinds/agentAction.vibe"
+import { withhold } from "./private.ts"
+import type { WalkthroughTaskKind } from "./reply.schema.ts"
+import { Walkthrough, walkthroughOwner } from "./walkthrough.vibe"
+
+const prefix = "grace.later.v1:"
+const Saved = Schema.fromJsonString(Schema.Struct({ things: Schema.Array(Schemas.KeptThing), nextId: Schema.Int }))
+const taskKinds = { PayBill: "BillPay", BookAppointment: "AppointmentBooking", WebWalkthrough: "WebWalkthrough" } as const satisfies Record<WalkthroughTaskKind, KeptThing["kind"]>
+const walkthroughKinds = { BillPay: "PayBill", AppointmentBooking: "BookAppointment", WebWalkthrough: "WebWalkthrough", Ordinary: "WebWalkthrough" } as const satisfies Record<KeptThing["kind"], WalkthroughTaskKind>
+
+export type AskedLater = { readonly task: WalkthroughTaskKind; readonly title: string; readonly site: string; readonly startDate?: string; readonly timeLabel?: string }
+
+export const keptThing = (asked: AskedLater, reminder: string) => ({ kind: taskKinds[asked.task], title: asked.title.trim(), site: asked.site, reminder })
+
+export function laterReminder({ title, startDate, timeLabel }: AskedLater, now: number): NewReminderInput | "Past" | undefined {
+  if (startDate === undefined && timeLabel === undefined) return undefined
+  const minute = reminderMinutes(timeLabel ?? "9:00 am")
+  const asked = startDate === undefined ? dayOf(now) : reminderDay(startDate)
+  if (minute === undefined || asked === undefined) return "Past"
+  const day = startDate === undefined && instant(asked, minute) <= now ? asked + 1 : asked
+  return instant(day, minute) <= now ? "Past"
+    : { title, startDate: reminderDate(day), timeLabel: reminderTimeLabel(minute), recurrence: "Once", tellFamily: false }
+}
+
+export service LaterThings {
+  keep(asked: AskedLater): boolean!!
+  open(id: number): boolean!!
+  remove(id: number): boolean!!
+}
+
+const actions = Layer.effect(LaterThings, effect {
+  const list = try Machine
+  const store = try KeyValueStore.KeyValueStore
+  const care = try CarePlatform
+  const workspace = try Workspaces
+  const setup = try Setup
+  const guide = try Walkthrough
+  const gate = try Semaphore.make(1)
+  effect function save(n: Intents): boolean!! {
+    return Effect.as(store.set(prefix + n.owner, JSON.stringify({ things: n.things, nextId: n.nextId })), true) catch () => false
+  }
+
+  effect function show(n: { readonly owner: string; readonly things: readonly KeptThing[]; readonly nextId: number }) {
+    try Effect.ignore(list.send({ type: "loadThings", owner: n.owner, things: [...n.things], nextId: n.nextId }, sentBy("IntentStore")))
+  }
+
+  effect function load(owner: string) {
+    try show(initial)
+    const raw = Effect.map(store.get(prefix + owner), (found) => found ?? JSON.stringify({ things: [], nextId: 1 })) catch () => ""
+    const saved = Option.getOrUndefined(Schema.decodeUnknownOption(Saved)(raw))
+    if (saved !== undefined && validList([...saved.things], saved.nextId)) try show({ owner, ...saved })
+  }
+
+  effect function changed<A, E>(change: A!E): boolean!! {
+    const before = try list.get()
+    const done = Effect.as(change, true) catch () => false
+    if (!done) return false
+    if (try save(try list.get())) return true
+    try show(before)
+    return false
+  }
+
+  effect function dropReminder(id: string) {
+    const { reminders } = try care.snapshot()
+    if (reminders.some((r) => r.id === id && r.outcome !== "Done")) try care.deleteTabletReminder(id)
+  }
+
+  effect function keep(asked: AskedLater): boolean!! {
+    const now = try Clock.currentTimeMillis
+    const plan = try sync(() => laterReminder(asked, now))
+    const title = asked.title.trim()
+    const plain = try sync(() => withhold({ text: title, passwords: [] }) === title)
+    if (plan === "Past" || !plain) return false
+    const reminder = plan === undefined ? "" : `rem-later-${now.toString(36)}-${(try Random.nextInt).toString(36)}`
+    const newThing = keptThing(asked, reminder)
+    const before = try list.get()
+    if (!listEnabled(before, { type: "keepThing", newThing }, "IntentPerson")) return false
+    if (plan !== undefined && (try care.addTabletReminder(plan, reminder)).lastNotice !== null) return false
+    const kept = try changed(dispatchAgentAction(keepForLaterAction, { type: keepForLaterAction.instance.does, newThing },
+      sentBy(keepForLaterAction.instance.as), (event, by) => list.send(event, by)))
+    const replaced = before.things.find((t) => t.kind === newThing.kind && t.title === title && t.site === asked.site)
+    if (!kept) try dropReminder(reminder)
+    else if (replaced !== undefined) try dropReminder(replaced.reminder)
+    return kept
+  }
+
+  effect function leave<A, E>(thing: KeptThing, change: A!E): boolean!! {
+    const left = try changed(change)
+    if (left) try dropReminder(thing.reminder)
+    return left
+  }
+
+  const named = (id: number) => Effect.map(list.get(), (n) => n.things.find((t) => t.id === id))
+
+  const owners = Stream.changes(Stream.map(setup.changes, ({ graceAccount }) => walkthroughOwner(graceAccount)))
+  try fork.scoped Stream.runForEach(owners, (owner) => gate.withPermit(load(owner)))
+  const settled = Stream.changesWith(Stream.map(workspace.changes, (w) => ({ goal: w.assistant.goal, own: w.commitmentTask !== "" && w.commitmentTask === w.assistant.taskId, result: w.commitment })),
+    (a, b) => a.goal === b.goal && a.own === b.own && a.result === b.result)
+  const reminders = Stream.changesWith(Stream.map(care.changes, (s) => s.reminders), Object.is)
+  try fork.scoped Stream.runForEach(Stream.zipLatestAll(settled, reminders, list.changes), ([task, plans]) => gate.withPermit(effect {
+    for (const thing of (try list.get()).things) {
+      const answered = thing.reminder !== "" && plans.some((r) => r.id === thing.reminder && r.outcome === "Done")
+      if (answered || (task.own && taskFinishes(thing, task.goal, task.result))) try leave(thing, list.send({ type: "finishThing", id: thing.id }, sentBy("IntentHost")))
+    }
+  }))
+
+  return {
+    keep: (asked) => gate.withPermit(keep(asked)),
+    open: (id) => gate.withPermit(effect {
+      const thing = try named(id)
+      const before = try workspace.get()
+      if (thing === undefined || before.device.connectivity !== "Online" || !mayRequestReasoning(before.device)) return false
+      if (enabled(before, { type: "openGrace" }, "Person")) try Effect.ignore(workspace.send({ type: "openGrace" }, sentBy("Person")))
+      if (!(try guide.begin({ kind: walkthroughKinds[thing.kind], goal: thing.title, owner: (try list.get()).owner, site: thing.site, watch: false }))) return false
+      try changed(list.send({ type: "openThing", id }, sentBy("IntentPerson")))
+      if (thing.reminder !== "" && (try care.snapshot()).dueReminderId === thing.reminder) try care.dismissDueReminderSheet()
+      return true
+    }),
+    remove: (id) => gate.withPermit(effect {
+      const thing = try named(id)
+      return thing !== undefined && (try leave(thing, list.send({ type: "removeThing", id }, sentBy("IntentPerson"))))
+    }),
+  }
+})
+
+export const laterThings = Layer.provideMerge(actions, machine())

@@ -582,7 +582,7 @@ export const agent = Layer.effect(Agent, effect {
   effect function careDone(action: CareAction, request: Request, s: Scene): Outcome!! {
     if (!mayAct(request, momentOf(s))) return "NotHerTurn"
     if (tapOnly.has(action.kind)) return "OwnerRefused"
-    const planned = careStep(action, try care.snapshot())
+    const planned = careStep(action, try care.snapshot(), try Clock.currentTimeMillis)
     if (!planned.available) return "OwnerRefused"
     if (planned.openSurface) {
       if (planned.visitSurface !== undefined && s.workspace.device.surface !== planned.surface) {

@@ -380,13 +380,14 @@ it('Agent refuses consent care actions while ReplyControls tap executes (spec/sh
 
 
   const snoozedSnap = await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snoozeMorningCheckIn())));
-  expect(careStep({ kind: "morningCheckIn", mood: "Feeling Well" }, snoozedSnap).available).toBe(false);
+  expect(careStep({ kind: "morningCheckIn", mood: "Feeling Well" }, snoozedSnap, Date.now()).available).toBe(false);
   expect(careStep(
     { kind: "morningCheckIn", mood: "Feeling Well" },
     {
       ...snoozedSnap,
       wellness: { ...snoozedSnap.wellness, checkInStatus: "CheckInPrompted", checkInsToday: snoozedSnap.wellness.dailyCheckInCap },
     },
+    Date.now(),
   ).available).toBe(true);
   const wsAfterTurn = await runtime.runPromise(Effect.flatMap(Workspaces, (machine) => machine.get()));
   const snoozedOutcome = await runtime.runPromise(

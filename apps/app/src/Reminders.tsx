@@ -21,6 +21,7 @@ import {
   type ReminderRecurrence,
   type TabletReminder,
 } from "./care/reminders.ts";
+import { LaterThingsList } from "./LaterThings.tsx";
 import { WindowNotice } from "./Notices.tsx";
 import { useCarePlatform, useCarePlatformActions, useRuntime, useToday } from "./useApp.ts";
 
@@ -467,6 +468,7 @@ export function Reminders({ onClose, ...cover }: Covered & { onClose: () => void
               <span className="text-body text-muted-foreground">{reminderRecurrenceLabel(r)}{r.startDate ? ` · ${r.startDate}` : ""}</span>
             </button>)}
           </section>}
+          <LaterThingsList />
           <ReminderSound />
           <section aria-label="Morning check-in" className="flex flex-col gap-3">
             <PageHeading level="title">Morning check-in</PageHeading>

@@ -14,6 +14,8 @@ import {
   askFamilyForHelpAction,
   askSusanForHelpAction,
   callFamilyAction,
+  changeReminderAction,
+  deleteReminderAction,
   enabled,
   morningCheckInAction,
   placeCallAction,
@@ -35,6 +37,9 @@ import { Machine as Setup, maySendManagedMail, mayChangeManaged } from "../gen/a
 import { Machine as Notices } from "../gen/app__notices.effect.vibe"
 import { NoticeHost, Reply } from "./notices.vibe"
 import { Machine as Proposals, agreeProposalAction, asking, proposalOf } from "../gen/app__proposal.effect.vibe"
+import { reminderAsk } from "../gen/app__calendar.effect.vibe"
+import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
+import { canKeepThing, Machine as Intentions, type Intents } from "../gen/app__intents.effect.vibe"
 import { consent } from "../gen/app__request.effect.vibe"
 import { dispatchAgentAction } from "./kinds/agentAction.vibe"
 import { ManagedReads, type ManagedSnapshot, type ProposedWork } from "./managedReads.vibe"
@@ -46,6 +51,8 @@ import type { Action, CareAction } from "./reply.schema.ts"
 import { CarePlatform, type CarePlatformSnapshot, isRemoteSessionStoppable, primaryHelperNameOf, resolveCircleMemberId } from "./carePlatform.vibe"
 import { type FileFind, FileLibrary, sameWord, wordsOf } from "./fileLibrary.vibe"
 import type { Applied } from "./agent.vibe"
+import { changedPlan, reminderPlanWords, remindersNamed } from "./care/reminders.ts"
+import { type AskedLater, keptThing, LaterThings, laterReminder } from "./laterThings.vibe"
 import { type GuideAction, handoffGuide, PageCues } from "./pageCues.vibe"
 import { Walkthrough } from "./walkthrough.vibe"
 import { performWebsiteAction, type WebsiteAction } from "./walkthroughActions.vibe"
@@ -61,6 +68,7 @@ type Control =
   | { kind: "managed"; title: string; proposed: ProposedWork }
   | { kind: "read"; title: string; accountId: string; grant: string; id: string }
   | { kind: "care"; title: string; action: CareAction }
+  | { kind: "keepForLater"; title: string; asked: AskedLater }
   | { kind: "walkthrough"; title: string; action: WebsiteAction }
   | { kind: "approveCommitment"; title: string; token: number; text: string }
   | { kind: "declineCommitment"; title: string }
@@ -70,6 +78,8 @@ type RequestScene = {
   context: ReplyControlContext; managed: ManagedSnapshot; care: CarePlatformSnapshot
   fileSearch?: { said: readonly string[]; owner: string }
   hasProposal: boolean
+  now: number
+  later?: Intents
   reminders: readonly string[]
 }
 type Offered = { control: Control; bound: Bound }
@@ -165,7 +175,7 @@ const careActionStep = (
 const careActionKinds: ReadonlySet<string> = new Set([
   "morningCheckIn", "approveRemoteHelp", "stopRemoteSharing",
   "playMusic", "pauseMusic", "removeStation", "placeCall", "callFamily",
-  "reportHomeHazard", "askSusanForHelp", "askFamilyForHelp", "addReminder",
+  "reportHomeHazard", "askSusanForHelp", "askFamilyForHelp", "addReminder", "changeReminder", "deleteReminder",
 ])
 
 const urgentHelpActions: ReadonlySet<string> = new Set(["reportHomeHazard", "askSusanForHelp", "askFamilyForHelp"])
@@ -193,7 +203,7 @@ function matchCallable(query: string, s: CarePlatformSnapshot): { readonly id: s
   return undefined
 }
 
-export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep {
+export function careStep(action: CareAction, s: CarePlatformSnapshot, now: number): CareStep {
   const canOfferCheckIn =
     !s.wellness.quietHoursActive &&
     !s.wellness.proactiveOptOut &&
@@ -278,6 +288,27 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep 
       }),
       { available: s.reminderDraft === null && title.trim() !== "" && (action.recurrence !== "OnDays" || !!action.days?.length), workspaceAction: addReminderAction },
     );
+    // spec/app/calendar.md, "A reminder she asks Grace to change or delete is named on a button she taps"
+    when { kind: "changeReminder", let reminder }: (() => {
+      const fitting = remindersNamed(s.reminders, reminder)
+      const changed = reminderAsk(fitting.length) === "OffersTheChange" ? changedPlan(fitting[0], action, now) : undefined
+      return careActionStep(
+        "Reminders",
+        changed ? `Change ${changed.title}: ${reminderPlanWords(changed)}` : "Change reminder",
+        (care) => changed ? care.editTabletReminder(fitting[0].id, changed) : care.snapshot(),
+        { available: changed !== undefined, workspaceAction: changeReminderAction },
+      )
+    })();
+    when { kind: "deleteReminder", let reminder }: (() => {
+      const fitting = remindersNamed(s.reminders, reminder)
+      const offered = reminderAsk(fitting.length) === "OffersTheChange"
+      return careActionStep(
+        "Reminders",
+        offered ? "Delete " + fitting[0].title : "Delete reminder",
+        (care) => offered ? care.deleteTabletReminder(fitting[0].id) : care.snapshot(),
+        { available: offered, workspaceAction: deleteReminderAction },
+      )
+    })();
   }
 }
 
@@ -300,9 +331,9 @@ export const pointsAtThePage = (w: Workspace) => (action: Suggested): action is 
 
 const withoutControl = (_kind: KindWithoutTabletControl) => undefined
 
-function plan(action: Suggested, w: Workspace, { managed, fileSearch, care, hasProposal, reminders }: RequestScene): Control | undefined {
+function plan(action: Suggested, w: Workspace, { managed, fileSearch, care, hasProposal, reminders, now, later }: RequestScene): Control | undefined {
   if (isCareAction(action)) {
-    const planned = careStep(action, care)
+    const planned = careStep(action, care, now)
     return planned.available ? { kind: "care", title: planned.title, action } : undefined
   }
   const settings = w.preferences.session
@@ -430,6 +461,16 @@ function plan(action: Suggested, w: Workspace, { managed, fileSearch, care, hasP
       return w.commitment.stage !== "Empty" && !privateSurfaceActive(w)
         ? { kind: "declineCommitment", title: "Cancel submission" }
         : undefined
+    // spec/app/intents.md, "Only she puts a thing on the list, and it leaves when it is done or she removes it"
+    case "keepForLater": {
+      const shown = w.device.surface === "Browser" && !privateSurfaceActive(w) ? tabUrl(activeTab(w.browser)) : ""
+      const site = websiteAddress(action.site ?? shown)?.origin
+      if (site === undefined || later === undefined || !safeText(action.title, 160)) return undefined
+      const asked: AskedLater = { task: action.task, title: action.title, site, startDate: action.startDate, timeLabel: action.timeLabel }
+      const reminder = laterReminder(asked, now)
+      if (reminder === "Past" || !canKeepThing(later, keptThing(asked, ""), "IntentPerson")) return undefined
+      return { kind: "keepForLater", title: `Keep for later: ${action.title}${reminder ? `, ${reminderPlanWords(reminder)}` : ""}`, asked }
+    }
     case "proposeReadPlan": return undefined
     default: return withoutControl(action.kind)
   }
@@ -462,6 +503,8 @@ export const replyControls = Layer.effect(ReplyControls, effect {
   const noticeState = try Effect.serviceOption(Notices)
   const walkthrough = try Effect.serviceOption(Walkthrough)
   const cues = try Effect.serviceOption(PageCues)
+  const laterThings = try Effect.serviceOption(LaterThings)
+  const laterList = try Effect.serviceOption(Intentions)
   const active = try SubscriptionRef.make<Offer | undefined>(undefined)
   const serial = try Ref.make(0)
   const gate = try Semaphore.make(1)
@@ -591,7 +634,7 @@ export const replyControls = Layer.effect(ReplyControls, effect {
       }
       case "managed": return try managed.stage(choice.proposed)
       case "care": {
-        const planned = careStep(choice.action, try care.snapshot())
+        const planned = careStep(choice.action, try care.snapshot(), try Clock.currentTimeMillis)
         if (!planned.available) return false
         if (planned.urgent) {
           const urgent = try planned.run(care)
@@ -602,6 +645,7 @@ export const replyControls = Layer.effect(ReplyControls, effect {
         const after = try planned.run(care)
         return after.lastNotice === null
       }
+      case "keepForLater": return Option.isSome(laterThings) && (try laterThings.value.keep(choice.asked))
       case "walkthrough": return try runWebsiteAction(choice.action)
       case "approveCommitment":
         return Option.isSome(cues) && (try cues.value.approve())
@@ -634,7 +678,8 @@ export const replyControls = Layer.effect(ReplyControls, effect {
       const hasProposal = Option.isSome(proposals) && asking(try proposals.value.get())
       const reminders = Option.isSome(noticeState) ? (try noticeState.value.get()).reminders : []
       return { context: replyControlContext(w), managed: try managed.get(), care: try care.snapshot(),
-        fileSearch: owner ? { said: wordsOf(said), owner } : undefined, hasProposal, reminders }
+        fileSearch: owner ? { said: wordsOf(said), owner } : undefined, hasProposal, reminders,
+        now: try Clock.currentTimeMillis, later: Option.isSome(laterList) ? try laterList.value.get() : undefined }
     },
     offer: (scene, response, actions) => gate.withPermit(offer(scene, response, actions)),
     choose: effect (id, index) => gate.withPermit(choose(id, index)) catch () => false

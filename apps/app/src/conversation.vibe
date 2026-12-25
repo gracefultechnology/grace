@@ -29,7 +29,7 @@ import { HealthGuard, carriesSecret, healthBoundary } from "./healthGuard.vibe"
 import { LocalPii } from "./localPii.vibe"
 import { webView } from "./surfacePlugin.ts"
 import { withhold } from "./private.ts"
-import { Reply, tapOnlyCareActions, unreadable } from "./reply.schema.ts"
+import { Reply, tapOnlyActions, unreadable } from "./reply.schema.ts"
 import { addressOf, answerOffer, herWords, offerOpening, originOf, resolveWorkspaceOpeningActions, websiteToOffer, type HeldOffer, type OfferStep, type WebsiteAction } from "./openOffer.ts"
 import { HomeShortcuts } from "./shortcuts.vibe"
 import { addressesIn, sourcedAddress } from "./siteAddress.ts"
@@ -85,7 +85,7 @@ export service Conversation {
 const origins: Record<PersonTurn["tag"], "Typed" | "Tapped"> = { SendDraft: "Typed", ChooseAnswer: "Tapped" }
 const newsLimit = 50
 const apology = "Sorry, I didn’t catch that. Could you say it again?"
-const noControls = "This conversation shows no controls under your reply. If the person asks to sign in, direct them to the website’s own sign-in form. Never offer " + tapOnlyCareActions.join(", ") + " here either: they cannot run and no button appears."
+const noControls = "This conversation shows no controls under your reply. If the person asks to sign in, direct them to the website’s own sign-in form. Never offer " + tapOnlyActions.join(", ") + " here either: they cannot run and no button appears."
 export const hostStarted = "(The person has not spoken: the tablet started this turn. Answer what it just told you happened.)"
 export const helpAsked = "(The person tapped Ask Grace: what they want help with is what the tablet just told you.)"
 const askedForHelp = { tag: "HostTurn", turnOrigin: "AskedForHelp" } as const

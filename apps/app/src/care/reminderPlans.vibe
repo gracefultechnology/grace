@@ -210,8 +210,8 @@ export function reminderPlans(
       if (input) try add(try prepare(input, id))
       try Ref.set(draft, null)
     }, "Couldn’t update that reminder"),
-    addTabletReminder: (input: NewReminderInput) => run(effect () => {
-      try add(try prepare(input))
+    addTabletReminder: (input: NewReminderInput, id?: string) => run(effect () => {
+      try add(try prepare(input, id))
     }, "Couldn’t add that reminder"),
     editTabletReminder: (id: string, input: NewReminderInput) => run(effect () => {
       const list = try Ref.get(reminders)

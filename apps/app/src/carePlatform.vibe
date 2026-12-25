@@ -215,7 +215,7 @@ export service CarePlatform {
   shareMediaWithFamily(req: { readonly kind: "photo" | "document"; readonly id: string; readonly name: string; readonly recipientId: string; readonly content?: Uint8Array }): CarePlatformSnapshot!!
   proposeTabletReminder(input: NewReminderInput): CarePlatformSnapshot!!
   answerTabletReminder(id: string, input: NewReminderInput | null): CarePlatformSnapshot!!
-  addTabletReminder(input: NewReminderInput): CarePlatformSnapshot!!
+  addTabletReminder(input: NewReminderInput, id?: string): CarePlatformSnapshot!!
   editTabletReminder(id: string, input: NewReminderInput): CarePlatformSnapshot!!
   markReminderDone(id: string, doneAtLabel?: string): CarePlatformSnapshot!!
   answerReminderAloud(id: string, action: "complete" | "snooze"): CarePlatformSnapshot!!
@@ -952,7 +952,7 @@ function bindCarePlatformService(
     shareMediaWithFamily: (req) => via((m) => m.shareMediaWithFamily(req)),
     proposeTabletReminder: (input) => via((m) => m.proposeTabletReminder(input)),
     answerTabletReminder: (id, input) => via((m) => m.answerTabletReminder(id, input)),
-    addTabletReminder: (input) => via((m) => m.addTabletReminder(input)),
+    addTabletReminder: (input, id) => via((m) => m.addTabletReminder(input, id)),
     editTabletReminder: (id, input) => via((m) => m.editTabletReminder(id, input)),
     markReminderDone: (id, doneAtLabel) => via((m) => m.markReminderDone(id, doneAtLabel)),
     answerReminderAloud: (id, action) => via((m) => m.answerReminderAloud(id, action)),
