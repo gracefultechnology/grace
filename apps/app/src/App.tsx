@@ -13,7 +13,7 @@ import type { Turn } from "../gen/app__conversation.ts";
 import { type BackAction, type CallOrSheet, declineChoice, deviceBack } from "../gen/app__deviceKeys.ts";
 import { muteChoice, textScalePercent, volumeChoice } from "../gen/app__preferences.ts";
 import { greetingName as savedGreetingName } from "../gen/app__savedDetails.ts";
-import { canResume, managedReadAccountId, mayReadManaged, type Setup } from "../gen/app__setup.ts";
+import { canResume, managedReadAccountId, mayReadManaged, showsGoogleCopy, type Setup } from "../gen/app__setup.ts";
 import type { Connectivity, RailPopover as Popover, Surface } from "../gen/app__shell.ts";
 import { sleepHint } from "../gen/app__wake.ts";
 import { type Event as WebsiteEvent, type WebsiteRequests, presented } from "../gen/app__websiteRequests.ts";
@@ -246,8 +246,6 @@ const selectHomeCardIdentity = (setup: Setup | undefined): HomeCardIdentity =>
   setup !== undefined && managedReadAccountId(setup.graceAccount) !== "" && setup.googleLink.tag === "GoogleLinkConnected"
     ? { accountId: managedReadAccountId(setup.graceAccount), grant: setup.googleLink.grant }
     : undefined;
-const sameHomeCardIdentity = (a: HomeCardIdentity, b: HomeCardIdentity) =>
-  a === b || (a !== undefined && b !== undefined && a.accountId === b.accountId && a.grant === b.grant);
 
 type ManagedReadable = { readonly mail: boolean; readonly calendar: boolean } | undefined;
 const selectManagedReadable = (setup: Setup | undefined): ManagedReadable =>
@@ -257,11 +255,16 @@ const selectManagedReadable = (setup: Setup | undefined): ManagedReadable =>
 const sameManagedReadable = (a: ManagedReadable, b: ManagedReadable) =>
   a === b || (a !== undefined && b !== undefined && a.mail === b.mail && a.calendar === b.calendar);
 
+// spec/app/setup.md, "The tablet keeps one copy of the coming Google appointments, only for the account, sign-in and permission that read it"
 function useHomeCards(): HomeCards | undefined {
-  const identity = useSetupSelector(selectHomeCardIdentity, sameHomeCardIdentity);
   const snapshot = useManagedHomeCardsSnapshot();
-  if (!identity || !snapshot) return undefined;
-  return snapshot.accountId === identity.accountId && snapshot.grant === identity.grant ? snapshot : undefined;
+  const mine = useSetupSelector(useCallback((setup: Setup | undefined) => {
+    const identity = selectHomeCardIdentity(setup);
+    if (!setup || !snapshot) return false;
+    if (identity) return snapshot.accountId === identity.accountId && snapshot.grant === identity.grant;
+    return showsGoogleCopy(setup.graceAccount, setup.googleLink, snapshot.accountId, snapshot.leaseVersion ?? "", snapshot.grant);
+  }, [snapshot]));
+  return mine ? snapshot : undefined;
 }
 
 const selectOwner = (setup: Setup | undefined) => surfaceOwner(setup, window.location.hash);
@@ -676,7 +679,7 @@ function HomeScreenConnected({
     ...(ours && accounts
       ? homeCalendar(accounts, calendars, slice.online, nowMs, updated, actions, shared)
       : {
-          ...owner === "Hosted" ? managedHomeCalendar(cards?.events?.map((event) => hostedAppointmentDate(event).getTime()), readable?.calendar, nowMs, local.map((e) => e.at)) : {},
+          ...owner === "Hosted" ? managedHomeCalendar(cards, readable?.calendar, nowMs, local.map((e) => e.at)) : {},
           events: [...local, ...(cards?.events ?? []).slice(0, 3).map((event, index) => {
             const { date, time } = hostedAppointmentDisplay(event);
             return {
@@ -687,7 +690,7 @@ function HomeScreenConnected({
               weekday: appointmentWeekday(date),
               time,
               next: index === 0,
-              onClick: !cards || !slice.canCalendar ? undefined : () => void runtime.runPromise(Effect.flatMap(ManagedReads, (managed) =>
+              onClick: !cards || !slice.canCalendar || !readable?.calendar ? undefined : () => void runtime.runPromise(Effect.flatMap(ManagedReads, (managed) =>
                 managed.send({ kind: "homeOccurrence", row: { accountId: cards.accountId, grant: cards.grant, id: event.externalId, version: event.etag ?? null } }))),
             };
           })].sort((a, b) => a.at - b.at).slice(0, 3).map(({ at: _at, ...event }) => event),

@@ -3,11 +3,11 @@ import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { alertLine, alertOf, homePaused, personOf } from "@repo/shared"
 import type { SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
-import { type admits as noticeAdmits, type AskKind, type BannerKind, type Event, type Notice, type NoticeApp, type Place, Machine as Notices, type Rejected, type SusanAlertLine, initial, lifetimeMs, machineOver, noticeClosesItselfMs, onScreen, setUpDays, sheetShows, queued, shownAtLeastMs } from "../gen/app__notices.effect.vibe"
+import { type admits as noticeAdmits, type AskKind, type BannerKind, type Event, type Notice, type NoticeApp, type Place, Machine as Notices, type Rejected, type SusanAlertLine, canChimeDue, initial, lifetimeMs, machineOver, noticeClosesItselfMs, onScreen, setUpDays, sheetReminder, sheetShows, queued, shownAtLeastMs } from "../gen/app__notices.effect.vibe"
 import { Machine as Proposals, asking } from "../gen/app__proposal.effect.vibe"
 import { Machine as WebsiteRequests, presented } from "../gen/app__websiteRequests.effect.vibe"
 import { accountSessionFingerprint } from "./enclaveClient.vibe"
-import { Machine as Setup, type GraceAccount } from "../gen/app__setup.effect.vibe"
+import { Machine as Setup, type GraceAccount, accountDetailsShown, accountNeedTold } from "../gen/app__setup.effect.vibe"
 import type { Surface } from "../gen/app__shell.effect.vibe"
 import type { ReminderPlugin } from "./accountPlugin.ts"
 import { Machine as Workspaces, type Workspace } from "../gen/app__workspace.effect.vibe"
@@ -21,9 +21,11 @@ import { reminderSubject } from "./care/reminders.ts"
 import { Instances } from "./instances.vibe"
 import { managedMailMissing, surfaceOwner } from "./managedReads.vibe"
 import { dueRecheckMs } from "../gen/app__calendar.effect.vibe"
-import { dueNoticeClears, graceRemindersDismissCall, graceRemindersDueCall, graceRemindersOpenCall } from "../gen/app__calendarView.effect.vibe"
+import { dueNoticeClears, graceRemindersChimeCall, graceRemindersKeepChimeCall, graceRemindersDismissCall, graceRemindersDueCall, graceRemindersOpenCall } from "../gen/app__calendarView.effect.vibe"
 import { elizaWifiStateCall } from "../gen/app__network.effect.vibe"
+import { graceDeviceGetCall } from "../gen/app__preferences.effect.vibe"
 import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
+import type { PreferenceDevice } from "./preferencesPlugin.ts"
 import { type WiFiPlugin, webView } from "./surfacePlugin.ts"
 
 export data Reply {
@@ -48,6 +50,7 @@ export service NoticeHost {
   dismissDue(subject: string): void!!
   readAloud(): boolean!!
   setSpeakReminders(speak: boolean): void!!
+  setChimeReminders(chime: boolean): void!!
   setManagedReviewing(reviewing: boolean): void!!
   reply(reply: Reply): void!!
   readonly replies: Stream.Stream<Reply>
@@ -65,6 +68,7 @@ const ReminderTime = Schema.Int.check(Schema.isBetween({ minimum: -8_640_000_000
 schema DueReminder { id: ReminderId; title: Schema.NonEmptyString; eventAt: ReminderTime }
 schema DueReminders { reminders: DueReminder[] }
 schema DismissedReminder { id: ReminderId }
+schema TabletManagement { managed: boolean }
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" })
 const reminderLabel = (reminder: DueReminder) => reminder.title + " · " + dateTime.format(new Date(reminder.eventAt))
 
@@ -349,7 +353,31 @@ effect function attachManagedReminderSync(
   }))
 }
 
-const host = (appointments: Map<string, string>, wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => Layer.effect(NoticeHost, effect {
+// spec/app/notices.md, "A due reminder chimes softly once each time it asks, even on a muted tablet"
+effect function attachDueChime(
+  port: ReminderPlugin,
+  notices: Effect.Success<typeof Notices>,
+  serial: <A, E, R>(eff: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>,
+) {
+  const chimeTimeout = "5 seconds"
+  const chosen = Stream.changes(Stream.map(notices.changes, (n) => n.chimeReminders))
+  try fork.scoped Stream.runForEach(chosen, (on) => Effect.ignore(timeout(queryNativeCall(graceRemindersKeepChimeCall.instance,
+    nativePlatformFor(graceRemindersKeepChimeCall.instance), () => tryPromise(() => port.keepDueChime?.({ on }) ?? Promise.resolve())), chimeTimeout)))
+  const asking = Stream.changes(Stream.map(notices.changes, (n) => canChimeDue(n, "App") ? sheetReminder(sheetShows(n)) : ""))
+  try fork.scoped Stream.runForEach(asking, (subject) => subject === "" ? Effect.void : Effect.ignore(effect {
+    try serial(notices.send({ type: "chimeDue" }, sentBy("App")))
+    try timeout(queryNativeCall(graceRemindersChimeCall.instance, nativePlatformFor(graceRemindersChimeCall.instance),
+      () => tryPromise(() => port.chimeDue?.() ?? Promise.resolve())), chimeTimeout)
+  }))
+}
+
+// spec/app/notices.md, "A due appointment waits in the notice place, and reaches Android only on a tablet Grace does not manage"
+effect function managedTablet(device: Pick<PreferenceDevice, "getDevice">) {
+  const raw = try timeout(queryNativeCall(graceDeviceGetCall.instance, nativePlatformFor(graceDeviceGetCall.instance), () => tryPromise(() => device.getDevice())), "5 seconds")
+  return (try Schema.decodeUnknownEffect(TabletManagement)(raw)).managed
+}
+
+const host = (appointments: Map<string, string>, wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin, device?: Pick<PreferenceDevice, "getDevice">) => Layer.effect(NoticeHost, effect {
   const notices = try Notices
   const workspace = try Workspaces
   const requests = try WebsiteRequests
@@ -392,6 +420,10 @@ const host = (appointments: Map<string, string>, wifi: WiFiPlugin | undefined, r
     if (place !== n.place) try Effect.orDie(notices.send({ type: "move", place }, sentBy("Host")))
     if ((place === "Background" || place === "Asleep") && (n.place === "Home" || n.place === "OtherScreen")) try report(queued(n))
     if (says !== n.screenSaysOffline) try Effect.orDie(notices.send({ type: "observeScreen", says }, sentBy("Host")))
+    const need = accountNeedTold(try setups.get())
+    const accountNeed = need === "NoAccountNeed" ? "" : need
+    const accountShown = assistant.presentation !== "Closed" || accountDetailsShown(device)
+    if (accountNeed !== n.accountNeed || accountShown !== n.accountShown) try Effect.orDie(notices.send({ type: "observeAccountNeed", need: accountNeed, shown: accountShown }, sentBy("Host")))
     if (cause !== n.offlineCause) try Effect.orDie(notices.send({ type: "observeCause", cause }, sentBy("Host")))
     if (app !== n.app) try Effect.orDie(notices.send({ type: "observeApp", app }, sentBy("Host")))
     if (expanded !== n.expanded) try Effect.orDie(notices.send({ type: "expand", expanded }, sentBy("Host")))
@@ -442,7 +474,9 @@ const host = (appointments: Map<string, string>, wifi: WiFiPlugin | undefined, r
   )
   const requestBlocked = Stream.changes(Stream.map(requests.changes, (r) => presented(r).id !== 0))
   const proposalBlocked = Stream.changes(Stream.map(proposals.changes, (q) => asking(q) && q.agreed === 0))
+  const accountNeeds = Stream.changes(Stream.map(setups.changes, accountNeedTold))
   const scene = Stream.mergeAll([
+    Stream.as(accountNeeds, undefined),
     Stream.as(workspaceView, undefined),
     Stream.as(requestBlocked, undefined),
     Stream.as(proposalBlocked, undefined),
@@ -459,6 +493,7 @@ const host = (appointments: Map<string, string>, wifi: WiFiPlugin | undefined, r
     const shown = onScreen(n)
     if (shown.tag !== "WaitingShown") return undefined
     if (shown.waiting.tag === "OfflineWaiting") return { kind: "OfflineBanner" as const, subject: n.offlineCause }
+    if (shown.waiting.tag === "AccountWaiting") return { kind: "AccountBanner" as const, subject: shown.waiting.need }
     if (shown.waiting.tag === "SignInWaiting") return { kind: "SignInBanner" as const, subject: shown.waiting.account }
     return undefined
   }), (a, b) => a?.kind === b?.kind && a?.subject === b?.subject)
@@ -475,13 +510,13 @@ const host = (appointments: Map<string, string>, wifi: WiFiPlugin | undefined, r
     try sleep(elapsed)
     serial(notices.send({ type: "closeEmailSetup", elapsed }, sentBy("Host"))) catch () => undefined
   })))
-  const dueCount = Stream.changes(Stream.map(notices.changes, (n) => n.reminders.length))
-  let lastDue = 0
-  try fork.scoped Stream.runForEach(dueCount, effect (count) => {
-    const more = count > lastDue
-    lastDue = count
-    if (!more || (try sync(webView.hidden))) return
-    if ((try workspace.get()).device.readiness === "Sleeping") workspace.send({ type: "changeLifecycle", lifecycle: "WakeDevice" }, sentBy("Host")) catch () => undefined
+  if (device !== undefined) try fork.scoped Effect.ignore(effect {
+    let managed = managedTablet(device) catch () => undefined
+    while (managed === undefined) {
+      try sleep(dueRecheckMs)
+      managed = managedTablet(device) catch () => undefined
+    }
+    try serial(notices.send({ type: "observeTablet", managed }, sentBy("Host")))
   })
   try fork.scoped Effect.forever(effect {
     const now = try Clock.currentTimeMillis
@@ -495,6 +530,7 @@ const host = (appointments: Map<string, string>, wifi: WiFiPlugin | undefined, r
 
   if (reminderPort !== undefined) {
     try attachManagedReminderSync(reminderPort, setups, notices, replies, serial, follow)
+    try attachDueChime(reminderPort, notices, serial)
     // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
     const sheetOnScreen = (n: Effect.Success<ReturnType<typeof notices.get>>) => {
       const sheet = sheetShows(n)
@@ -554,6 +590,9 @@ const host = (appointments: Map<string, string>, wifi: WiFiPlugin | undefined, r
     effect setSpeakReminders(speak: boolean) {
       serial(notices.send({ type: "setSpeakReminders", speak }, sentBy("Person"))) catch () => undefined
     },
+    effect setChimeReminders(chime: boolean) {
+      serial(notices.send({ type: "setChimeReminders", chime }, sentBy("Person"))) catch () => undefined
+    },
     effect setManagedReviewing(reviewing: boolean) {
       try SubscriptionRef.set(managedReviewing, reviewing)
     },
@@ -584,7 +623,9 @@ const setupMachine = (appointments: Map<string, string>) => Layer.effect(Notices
   const elapsed = saved && today >= saved.first ? Math.min(setUpDays, today - saved.first) : 0
   const voiceKey = "notices/reminder-voice"
   const voice = storage ? (storage.get(voiceKey) catch () => undefined) : undefined
-  const state = try Ref.make({ ...initial, emailDays: elapsed, emailToldToday: saved?.told === today, speakReminders: voice !== "off" })
+  const chimeKey = "notices/reminder-chime"
+  const chime = storage ? (storage.get(chimeKey) catch () => undefined) : undefined
+  const state = try Ref.make({ ...initial, emailDays: elapsed, emailToldToday: saved?.told === today, speakReminders: voice !== "off", chimeReminders: chime !== "off" })
   const closedKey = "notices/closed-appointments"
   const held = storage ? (storage.get(closedKey) catch () => undefined) : undefined
   const closed = new Set<string>(Option.getOrUndefined(Schema.decodeUnknownOption(closedOccurrences)(held))?.slice(-closedLimit))
@@ -612,6 +653,9 @@ const setupMachine = (appointments: Map<string, string>) => Layer.effect(Notices
     if (storage && previous.speakReminders !== next.speakReminders) {
       storage.set(voiceKey, next.speakReminders ? "on" : "off") catch () => undefined
     }
+    if (storage && previous.chimeReminders !== next.chimeReminders) {
+      storage.set(chimeKey, next.chimeReminders ? "on" : "off") catch () => undefined
+    }
     if (storage && (previous.noEmail !== next.noEmail || previous.emailDays !== next.emailDays || previous.emailToldToday !== next.emailToldToday)) {
       if (next.noEmail) {
         const day = dayOf(try Clock.currentTimeMillis)
@@ -624,7 +668,7 @@ const setupMachine = (appointments: Map<string, string>) => Layer.effect(Notices
   })
 })
 
-export const notices = (wifi: WiFiPlugin | undefined, reminders?: ReminderPlugin) => Layer.unwrap(effect {
+export const notices = (wifi: WiFiPlugin | undefined, reminders?: ReminderPlugin, device?: Pick<PreferenceDevice, "getDevice">) => Layer.unwrap(effect {
   const appointments = new Map<string, string>()
-  return Layer.provideMerge(host(appointments, wifi, reminders), setupMachine(appointments))
+  return Layer.provideMerge(host(appointments, wifi, reminders, device), setupMachine(appointments))
 })

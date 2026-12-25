@@ -10,7 +10,7 @@ import type { PreferenceDevice } from "./preferencesPlugin.ts"
 import { type SurfacePlugin, identity } from "./surfacePlugin.ts"
 import {
   AppUnavailable, DialogRequested, DownloadFinished, DownloadRequested, ExternalLinkRequested, FileChooserRequested, FullscreenChanged, IdentityProviderRequested,
-  LinkObservation, PageActionResult, VisibleTextRead, NavigationChanged, PageStarted, type PageActionCommand, type PageId, PermissionClosed, PointResult, PurgeResult, RequestKey, SecurePage, SitePermissionAnswer, SitePermissionRequested,
+  LinkObservation, PageActionResult, VisibleTextRead, NavigationChanged, PageStarted, type PageActionCommand, type PageId, type PageTaskPolicy, PermissionClosed, PointResult, PurgeResult, RequestKey, SecurePage, SitePermissionAnswer, SitePermissionRequested,
   SitePermissionWithdrawn, SurfaceCrashed, type Url
 } from "./nativePage.schema.ts"
 import { sameSiteOrigin } from "./walkthrough.schema.ts"
@@ -167,7 +167,7 @@ export service NativePage {
   readonly privateSignIn: boolean
   readonly opensWebsites: boolean
   observeLinks(id: PageId): LinkObservation!PageFailed
-  observePage(id: PageId): LinkObservation!PageFailed
+  observePage(id: PageId, taskPolicy?: PageTaskPolicy): LinkObservation!PageFailed
   observeStatement(id: PageId, documentId: string): LinkObservation!PageFailed
   executePage(id: PageId, documentId: string, command: PageActionCommand): PageActionResult!PageFailed
   readRecordText(id: PageId, selector: string): (typeof VisibleTextRead.Type)!PageFailed
@@ -306,7 +306,8 @@ function devicePage(plugin: SurfacePlugin, device: LockTaskDevice | undefined) {
     privateSignIn: true,
     opensWebsites: true,
     observeLinks: (id) => observe(id, () => askSpec(surfaceControlPageCall.instance, LinkObservation, (p) => p.controlPage({ ...own(id), command: { subaction: "snapshot" } }))),
-    observePage: (id) => observe(id, () => askSpec(surfaceControlPageCall.instance, LinkObservation, (p) => p.controlPage({ ...own(id), command: structuredSnapshot }))),
+    observePage: (id, taskPolicy) => observe(id, () => askSpec(surfaceControlPageCall.instance, LinkObservation, (p) =>
+      p.controlPage({ ...own(id), command: taskPolicy === undefined ? structuredSnapshot : { ...structuredSnapshot, taskPolicy } }))),
     observeStatement: (id, documentId) => observe(id, () => askSpec(surfaceControlPageCall.instance, LinkObservation, (p) =>
       p.controlPage({ ...own(id), documentId, command: { subaction: "snapshot", statementRegions: true } }))),
     executePage: (id, documentId, command) => observe(id, () => askSpec(surfaceControlPageCall.instance, PageActionResult, (p) =>

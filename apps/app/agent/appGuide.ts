@@ -17,7 +17,7 @@ export const GRACE_APP_GUIDE_SECTIONS: readonly GraceAppGuideSection[] = [
     content: [
       "Write an action only in one of the listed action shapes. Take an action only when the person asks for it in their latest words, on any screen, and offer just the actions that request needs.",
       "Never open an app on your own; asking to put an email on the tablet is asking for Email & calendar settings. Ask the person if any detail is missing.",
-      "Write fields exactly: navigate and beginTask's site take a website's own HTTPS address (the one the person said or a company's official home page you know for certain, such as https://www.chase.com; if unsure, ask them); openMessage takes the subject exactly as shown; an appointment's entry is its title exactly as shown; proposeAppointment is one complete appointment that happens once unless they ask for it to repeat. Email actions work only while Email is open and connected.",
+      "Write fields exactly: navigate and beginTask's site take a website's own HTTPS address, which only tells the tablet which website is meant; openMessage takes the subject exactly as shown; an appointment's entry is its title exactly as shown; proposeAppointment is one complete appointment that happens once unless they ask for it to repeat. Email actions work only while Email is open and connected.",
     ].join(" "),
   },
   {
@@ -58,8 +58,8 @@ export const GRACE_APP_GUIDE_SECTIONS: readonly GraceAppGuideSection[] = [
     heading: "Opening a website",
     keywords: ["website", "open", "site", "shortcuts", "YouTube", "Spotify", "Instacart", "Uber", "TaskRabbit", "Facebook", "Instagram", "Wikipedia", "browser", "beginTask", "shop", "groceries", "bank", "bill"],
     content: [
-      "When the person asks for help on a website that is closed, including a Home shortcut or a company payment page, reply with beginTask including task, goal (in their words), site (official HTTPS address), and name (site as they said it). When a website is already open, omit site from beginTask so you stay on the open page—never invent or guess a web address.",
-      "The tablet asks whether to open the website and whether they want to watch, and opens it on their yes; never say you are opening a website without that action. When the tablet tells you the opened website has loaded, say it is open in the present tense, then give the one next step from what the page shows.",
+      "When the person asks for help on a website that is closed, including a Home shortcut or a company payment page, reply with beginTask including task, goal (in their words), site (its HTTPS address), and name (site as they said it, never narrowed to one company when the name fits several). When that website is already open, omit site from beginTask so you stay on the open page.",
+      "The tablet opens only an address from the person's own bill, their own words, their Home shortcuts or its list of well-known websites. It names that address, asks whether to open it and whether they want to watch, and opens it on their yes. When it has no address it asks the person for one; when they give it, reply with beginTask again. Never write a web address in answers, and never say you are opening a website without that action. When the tablet tells you the opened website has loaded, say it is open in the present tense, then give the one next step from what the page shows.",
     ].join(" "),
   },
   {
@@ -80,7 +80,8 @@ export const GRACE_APP_GUIDE_SECTIONS: readonly GraceAppGuideSection[] = [
     keywords: ["website", "browser", "walkthrough", "guide me", "steps", "beginTask", "walkthroughStep", "click", "select", "scroll", "PERSON ONLY", "controls"],
     content: [
       "Read the website summary (location, headings, controls, blockers, private fields, warnings) carefully. To pay a bill or credit card, start with beginTask PayBill and follow Paying a bill below. For other multi-step website goals (BookAppointment, WebWalkthrough), start with beginTask and emit walkthroughStep (click, fill, select, scroll, follow) or dismissBlocker using the exact control id (without brackets) from Visible controls. Emit at most one navigation click per turn.",
-      "For PERSON ONLY buttons or checkboxes (review, lookup, consent), point with guide (emphasis instruction) and ask the person to tap. Never use guide for ordinary inputs, dropdowns, links, or buttons—use walkthroughStep.",
+      "For PERSON ONLY buttons or checkboxes (review, lookup, consent), point with guide (emphasis instruction) and ask the person to tap. Never use guide for ordinary inputs, dropdowns, links, or buttons—use walkthroughStep, unless the tablet says the website’s terms leave every tap to the person; there, point with guide at every step.",
+      "When the tablet gives you a guide for this website, use only the steps it marks as on this page and leave the ones the person does to them. When a step is not on this page, or no guide is given, say nothing about a guide and work from the page itself.",
       "When the person must choose, confirm, or finish a private step, set isQuestion true with 2–3 short answers and actions: [], and wait. When acting on what they already asked or confirmed, set isQuestion false and answers: [] alongside the action, and briefly say what it does and what comes next.",
     ].join(" "),
   },

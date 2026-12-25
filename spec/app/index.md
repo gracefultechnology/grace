@@ -16,6 +16,7 @@ person using Companion can submit a native service request.
 
 - [Home shortcuts and web app journeys](./shortcuts.md)
 - [Device readiness, Home and native settings](./shell.md)
+- [What this tablet lets Grace do](./deviceEdition.md)
 - [Grace updates on Grace OS and tablets](./updates.md)
 - [Set-up of a new tablet, resumable across restarts](./setup.md)
 - [Wi-Fi selection, private password entry and connection recovery](./network.md)
@@ -52,6 +53,7 @@ person using Companion can submit a native service request.
 - [The task kinds: what each needs, its facts and its fill](./taskKinds.md)
 - [A bill as a task kind: its facts and fitting payment](./billKind.md)
 - [Cues on the bill payment pages: what Grace rings next](./billCues.md)
+- [Step guides for well-known websites, used only where they match the page](./siteGuides.md)
 - [A visit as a task kind: its facts and fitting booking](./bookingKind.md)
 - [Generic evidence-grounded website operations](./execution.md)
 - [Bill discovery, choices and verified preparation](./prep.md)
