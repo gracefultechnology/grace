@@ -63,9 +63,9 @@ import { seededCareBoundary, testRemindersFixture } from "./careFixtures.ts"
 import { confirmPasswordApproval } from "../src/passwordBackupConsent.vibe"
 import { Passwords } from "../src/passwords.vibe"
 import { withhold } from "../src/private.ts"
-import { type BillList, billOffered, initial as noBills, payAnswer, sameBillAs } from "../gen/app__bills.effect.vibe"
+import { answerBill, type BillFound, billFrom, type BillList, billOffered, canRecordResult, initial as noBills, type KeptBill, noBill, payAnswer, sameBillAs } from "../gen/app__bills.effect.vibe"
 import { billEmailOf } from "../src/billMail.ts"
-import { Bills, billsTold, resultsOf } from "../src/bills.vibe"
+import { Bills, billsTold, resultsOf, websiteBillOf } from "../src/bills.vibe"
 import { HomeShortcuts } from "../src/shortcuts.vibe"
 import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
 import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
@@ -1067,6 +1067,9 @@ describe("Grace story-driven QA coverage", () => {
       const again = try bills.answer({ ...mention, ref: "acct-1/bill-2" }, true)
       const list = try bills.get()
       const water = sameBillAs(list, mention)
+      const later = { ...mention, ref: "acct-1/later", dueDay: today + 40 }
+      for (const [index, amount] of [6420, 7000, 6420].entries()) try bills.answer({ ...later, ref: `acct-1/later-${index}`, amount: { known: true, amount } }, true)
+      const disagreed = sameBillAs(try bills.get(), later)
       const w = try desk.get()
       const attempted = (change: Partial<Commitment.Commitment>) => resultsOf({ ...w, commitment: { ...w.commitment, attempt: 1, dispatched: true, result: "Completed", reference: "A-771",
         key: { kind: "BillPay", owner: list.owner, origin: "https://my.utility.example", account: "4471", ref: water.key }, ...change } }, list)
@@ -1084,12 +1087,15 @@ describe("Grace story-driven QA coverage", () => {
       const paidHelp = try bills.help(water.key)
       const end = try count()
       const told = billsTold(try bills.get(), (text) => text).join(" ")
+      const paidBills = Array.from({ length: 40 }, (_, index): KeptBill => ({ ...water, key: `old-${index}`, payee: index === 39 ? "City Gas" : "City Power", dueDay: today - 30 * index, result: "Completed", reference: `P-${index}` }))
+      const old = { owner: "margaret", bills: [...paidBills, { ...water, key: "due", payee: "Oak Dental", dueDay: today - 2000 }] }
+      const toldSome = billsTold(old, (text) => text, "Did I pay the gas bill?").join(" ")
       try Effect.try(() => {
         assert.deepEqual([refused, kept, again], [true, true, true])
         assert.equal(list.bills.filter((bill) => bill.hers).length, 1)
         assert.deepEqual(water.sources, ["acct-1/bill-1", "acct-1/bill-2"])
         assert.isFalse(sameBillAs(list, notHers).hers)
-        assert.deepEqual(attempted({}), [{ billKey: water.key, result: "Completed", reference: "A-771" }])
+        assert.deepEqual(attempted({}), [{ billKey: water.key, dueDay: 0, result: "Completed", reference: "A-771" }])
         assert.deepEqual([attempted({ dispatched: false }), attempted({ attempt: 0 }), attempted({ result: "NotSubmitted" }), attempted({ key: { ...w.commitment.key, kind: "BillPay", owner: "someone-else", ref: water.key } })], [[], [], [], []])
         assert.deepEqual([reminded, twice], [true, false])
         assert.equal(afterReminder.reminders.length, start + 1)
@@ -1105,6 +1111,12 @@ describe("Grace story-driven QA coverage", () => {
         assert.deepEqual([lateReminder, paidHelp], [false, false])
         assert.include(told, "you have not seen the website say so")
         assert.notInclude(told, "Other")
+        assert.include(told, "For any other bill, say you don’t have a record of it.")
+        assert.deepEqual({ sources: disagreed.sources.length, amount: disagreed.amount, differ: disagreed.amountsDiffer }, { sources: 3, amount: { known: false, amount: 0 }, differ: true })
+        assert.include(toldSome, "City Gas")
+        assert.include(toldSome, "Oak Dental")
+        assert.include(toldSome, "never say you have no record of it")
+        assert.notInclude(toldSome, "say you don’t have a record of it")
       })
     }
   })
@@ -1159,6 +1171,36 @@ describe("Grace story-driven QA coverage", () => {
         assert.isTrue(said)
         assert.isFalse(helped)
         assert.notEqual(surface, "Browser")
+      })
+    }
+    const site = "https://utility.example/pay"
+    const day = dayOf(at)
+    const page: { text: string; elements: readonly StubElement[] } = { text: "Statement balance $84.20\nDue date August 23, 2026", elements: [...paymentForm] }
+    const july: BillFound = { ref: "acct-1/july", payee: "City Water", site: "utility.example", account: "4471", dueDay: day + 10, amount: { known: true, amount: 6420 }, paysItself: false }
+    provide billWebsite(site, page, []) {
+      try readyWorkspaceWithLoadedSite(site)
+      const guide = try Walkthrough
+      const desk = try Workspace.Machine
+      try guide.begin({ kind: "PayBill", goal: "Pay the City Water bill", owner: "owner-1", ref: july.ref, account: july.account, dueDay: july.dueDay })
+      try guide.observe()
+      const august = try prepReaches(guide, "Choosing")
+      page.text = "Statement balance $84.20\nDue date July 24, 2026"
+      try guide.observe()
+      try Stream.runHead(Stream.filter(guide.prepChanges, (prep) => prep.key.ref === july.ref && prep.phase === "Choosing"))
+      const back = try guide.prepState()
+      const checked = websiteBillOf({ ...august, factsConfirmed: true }, () => "City Water")
+      assert.isDefined(checked)
+      if (!checked) return
+      const list = answerBill({ owner: "owner-1", bills: [billFrom(noBill, july, true)] }, checked, true, "BillPerson")
+      const w = try desk.get()
+      const paid = (ref: string, days = {}) => resultsOf({ ...w, commitment: { ...w.commitment, attempt: 1, dispatched: true, result: "Completed", reference: "A-771",
+        key: { ...august.key, ref } } }, list, days)
+      try Effect.try(() => {
+        assert.deepEqual([august.key.ref, back.key.ref], [`${july.ref}/${day + 40}`, july.ref])
+        assert.deepEqual(list.bills.map(({ key, dueDay }) => ({ key, dueDay })), [{ key: july.ref, dueDay: day + 10 }, { key: august.key.ref, dueDay: day + 40 }])
+        assert.deepEqual(paid(august.key.ref).map(({ billKey }) => billKey), [august.key.ref])
+        assert.deepEqual(paid(july.ref, { [july.ref]: day + 40 }), [])
+        assert.isFalse(canRecordResult(list, july.ref, day + 40, "Completed", "A-771", "BillHost"))
       })
     }
   })

@@ -107,12 +107,12 @@ lemma answerBill_ensures(list: BillList, mention: BillFound, hers: bool, by_: Bi
   }
 }
 
-lemma recordResult_ensures(list: BillList, billKey: string, result: app__commitment_Outcome, reference: string, by_: BillActor)
-  ensures (inv(list) ==> canRecordResult(list, billKey, result, reference, by_) ==> alwaysEveryBillIsWhole(recordResult(list, billKey, result, reference, by_)))
-  ensures (inv(list) ==> canRecordResult(list, billKey, result, reference, by_) ==> alwaysOneRecordForEachBill(recordResult(list, billKey, result, reference, by_)))
-  ensures (inv(list) ==> canRecordResult(list, billKey, result, reference, by_) ==> stepOnlyHerAnswerAddsABill(list, "recordResult", recordResult(list, billKey, result, reference, by_)))
+lemma recordResult_ensures(list: BillList, billKey: string, dueDay: int, result: app__commitment_Outcome, reference: string, by_: BillActor)
+  ensures (inv(list) ==> canRecordResult(list, billKey, dueDay, result, reference, by_) ==> alwaysEveryBillIsWhole(recordResult(list, billKey, dueDay, result, reference, by_)))
+  ensures (inv(list) ==> canRecordResult(list, billKey, dueDay, result, reference, by_) ==> alwaysOneRecordForEachBill(recordResult(list, billKey, dueDay, result, reference, by_)))
+  ensures (inv(list) ==> canRecordResult(list, billKey, dueDay, result, reference, by_) ==> stepOnlyHerAnswerAddsABill(list, "recordResult", recordResult(list, billKey, dueDay, result, reference, by_)))
 {
-  if inv(list) && canRecordResult(list, billKey, result, reference, by_) {
+  if inv(list) && canRecordResult(list, billKey, dueDay, result, reference, by_) {
     BillAtIsKept(list, billKey);
     ChangedBillKeepsInv(list, billKey, billAt(list, billKey).(result := result, reference := reference));
   }

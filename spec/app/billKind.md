@@ -69,13 +69,14 @@ pure def whyNot(facts: BillFacts): str = if (not(facts.paymentAllowed)) "Online 
 
 ### A later page changes the bill when it is being paid, nothing is due, or it shows a fee or an amount neither read before nor chosen
 
-The website can say more on its next page. A payment scheduled there, automatic payments that are on, nothing due, a fee not read before, or a balance other than the one read before is a change to the bill, and what was read before no longer stands. The amount she chose, with its fee, is no change: the next page repeats it. An account to pay from that shows only later adds to the bill and changes nothing she was asked about.
+The website can say more on its next page. A payment scheduled there, automatic payments that are on, nothing due, a fee not read before, or a due day or a balance other than the one read before is a change to the bill, and what was read before no longer stands. The amount she chose, with its fee, is no change: the next page repeats it. An account to pay from that shows only later adds to the bill and changes nothing she was asked about.
 
 ```quint
 pure def anotherAmount(held: Balance, shown: Balance, chosen: List[int]): bool =
   held.known and shown.known and shown.amount != held.amount and not(chosen.includes(shown.amount))
+pure def anotherDueDay(held: int, shown: int): bool = held > 0 and shown > 0 and held != shown
 pure def billMovedOn(held: BillFacts, shown: BillFacts, chosen: List[int]): bool =
-  underWay(shown) or nothingDue(shown) or anotherAmount(held.statement, shown.statement, chosen) or
+  underWay(shown) or nothingDue(shown) or anotherDueDay(held.dueDay, shown.dueDay) or anotherAmount(held.statement, shown.statement, chosen) or
   anotherAmount(held.minimum, shown.minimum, chosen) or anotherAmount(held.current, shown.current, chosen) or
   (shown.fee.known and shown.fee.amount > 0 and shown.fee != held.fee)
 pure def addsOnlyFunding(held: BillFacts, shown: BillFacts): bool =

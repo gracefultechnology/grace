@@ -738,7 +738,7 @@ export function render(s: Scene, now: number, { notDone, unread }: Last, told: r
     `Settings: text size ${session.textSize}, volume ${session.muted ? "muted" : session.volume}, brightness ${session.brightness}, you ${session.voiceOutput ? "speak aloud" : "do not speak aloud"}, pace ${session.pace}.`,
     ...privateView || activeBrowserWalkthrough ? [] : [emailOffered(s.registry, s.emailAccess)],
     ...!privateView && s.savedDetails && s.savedDetails.length > 0 ? [`Saved details on this tablet: ${s.savedDetails.map((d) => `${d.kind}: ${d.value}`).join(", ")}.`] : [],
-    ...!privateView && s.bills ? billsTold(s.bills, (text) => quoted(cleaned(text))) : [],
+    ...!privateView && s.bills ? billsTold(s.bills, (text) => quoted(cleaned(text)), assistant.conversation.messages.filter(({ author }) => author === "HumanMessage").slice(-3).map(({ text }) => text).join(" ")) : [],
     ...legacy && !privateView && !activeBrowserWalkthrough ? always(s, now) : [],
     ...!privateView && !activeBrowserWalkthrough && (device.surface === "Home" || device.surface === "Calendar" || device.surface === "Reminders") ? reminderContext(s, now) : [],
     ...assistant.activity === "NoTask" ? [] : [`You are helping with: ${assistant.goal}.`],

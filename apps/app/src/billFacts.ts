@@ -1,5 +1,5 @@
 // spec/app/billKind.md, "Story: Read a bill and judge a payment against it"; spec/app/prep.md, "Current bill facts distinguish payment choices, no payment due and an existing payment"
-import { nothingDue, owed, payable, payChoices, reviewMatch, underWay, type Balance, type BillFacts, type ReviewMatch, type ReviewShown } from "../gen/app__billKind.ts";
+import { anotherDueDay, nothingDue, owed, payable, payChoices, reviewMatch, underWay, type Balance, type BillFacts, type ReviewMatch, type ReviewShown } from "../gen/app__billKind.ts";
 import { billUnderWay, type BillField, type Prep } from "../gen/app__prep.ts";
 import type { Proposal } from "../gen/app__task.ts";
 import { billTargets, finalPaymentButtons } from "./billPage.ts";
@@ -132,7 +132,7 @@ export function readBill(observation: LinkObservation, today: number, earlier: B
 
 function joined(earlier: BillFacts, now: BillFacts): BillFacts {
   const differs = (before: Balance, after: Balance) => before.known && after.known && before.amount !== after.amount;
-  if (differs(earlier.statement, now.statement) || differs(earlier.minimum, now.minimum) || differs(earlier.current, now.current)) return now;
+  if (anotherDueDay(earlier.dueDay, now.dueDay) || differs(earlier.statement, now.statement) || differs(earlier.minimum, now.minimum) || differs(earlier.current, now.current)) return now;
   const kept = (before: Balance, after: Balance) => after.known ? after : before;
   return {
     ...now,

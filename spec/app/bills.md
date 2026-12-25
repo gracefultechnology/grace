@@ -30,7 +30,7 @@ import commitment as CM from "./commitment"
 
 type BillFound = { ref: str, payee: str, site: str, account: str, dueDay: int, amount: BK::Balance, paysItself: bool }
 type KeptBill = {
-  key: str, sources: List[str], payee: str, site: str, account: str, dueDay: int, amount: BK::Balance, paysItself: bool,
+  key: str, sources: List[str], payee: str, site: str, account: str, dueDay: int, amount: BK::Balance, amountsDiffer: bool, paysItself: bool,
   hers: bool, reminder: str, result: CM::Outcome, reference: str, saidPaid: bool
 }
 type BillMatch = SameBill | MaybeSameBill | OtherBill
@@ -57,7 +57,7 @@ Nothing is written down when Grace only sees a bill. Her Yes to "Is this your
 bill?" keeps it as hers; her Not now keeps that answer for that one email, so
 Grace does not ask about it again. A second mention of the same bill joins the
 one already kept. If the two show different amounts, neither is kept, because
-the website has the right one. The list belongs to the person signed in when she
+the website has the right one, and no later mention brings an amount back. The list belongs to the person signed in when she
 answered; another account on the tablet sees its own.
 
 ```quint
@@ -66,7 +66,7 @@ type BillList = { owner: str, bills: List[KeptBill] }
 pure val initial: BillList = { owner: "", bills: List() }
 pure val unreadAmount: BK::Balance = { known: false, amount: 0 }
 pure val noBill: KeptBill = {
-  key: "", sources: List(), payee: "", site: "", account: "", dueDay: 0, amount: unreadAmount, paysItself: false,
+  key: "", sources: List(), payee: "", site: "", account: "", dueDay: 0, amount: unreadAmount, amountsDiffer: false, paysItself: false,
   hers: false, reminder: "", result: CM::NotSubmitted, reference: "", saidPaid: false
 }
 pure def billAt(list: BillList, billKey: str): KeptBill = list.bills.select(b => b.key == billKey).nthOr(0, noBill)
@@ -74,17 +74,19 @@ pure def sameBillAs(list: BillList, mention: BillFound): KeptBill =
   list.bills.select(b => billMatch(b, mention) == SameBill).nthOr(0, noBill)
 pure def alikeBills(list: BillList, mention: BillFound): List[KeptBill] =
   list.bills.select(b => b.hers and billMatch(b, mention) == MaybeSameBill)
-pure def agreedAmount(before: BK::Balance, mentioned: BK::Balance): BK::Balance =
-  if (not(before.known)) mentioned
-  else if (not(mentioned.known) or before.amount == mentioned.amount) before
-  else unreadAmount
+pure def amountsDisagree(kept: KeptBill, mentioned: BK::Balance): bool =
+  kept.amountsDiffer or (kept.amount.known and mentioned.known and kept.amount.amount != mentioned.amount)
+pure def agreedAmount(kept: KeptBill, mentioned: BK::Balance): BK::Balance =
+  if (amountsDisagree(kept, mentioned)) unreadAmount
+  else if (kept.amount.known) kept.amount
+  else mentioned
 pure def billFrom(kept: KeptBill, mention: BillFound, hers: bool): KeptBill =
   if (kept.key == "") {
     ...noBill, key: mention.ref, sources: List(mention.ref), payee: mention.payee, site: mention.site, account: mention.account,
     dueDay: mention.dueDay, amount: mention.amount, paysItself: mention.paysItself, hers: hers
   } else {
     ...kept, sources: if (kept.sources.includes(mention.ref)) kept.sources else kept.sources.append(mention.ref),
-    amount: agreedAmount(kept.amount, mention.amount), paysItself: kept.paysItself or mention.paysItself,
+    amount: agreedAmount(kept, mention.amount), amountsDiffer: amountsDisagree(kept, mention.amount), paysItself: kept.paysItself or mention.paysItself,
     hers: kept.hers or hers, reminder: if (mention.paysItself) "" else kept.reminder
   }
 pure def withBill(bills: List[KeptBill], bill: KeptBill): List[KeptBill] =
@@ -92,7 +94,8 @@ pure def withBill(bills: List[KeptBill], bill: KeptBill): List[KeptBill] =
   else bills.append(bill)
 pure def wholeBill(b: KeptBill): bool =
   b.key != "" and b.site != "" and b.dueDay >= 0 and (b.reminder != "" implies (b.hers and not(b.paysItself))) and
-  (b.saidPaid implies b.hers) and (b.result != CM::NotSubmitted implies b.hers)
+  (b.saidPaid implies b.hers) and (b.result != CM::NotSubmitted implies b.hers) and
+  (b.amountsDiffer implies not(b.amount.known))
 pure def oneRecordEach(bills: List[KeptBill]): bool =
   bills.every(b => bills.select(other => other.key == b.key).length() == 1)
 pure def canOpenBills(list: BillList, owner: str, savedBills: List[KeptBill], by: BillActor): bool =
@@ -112,19 +115,24 @@ pure def lawGraceNeverAnswersForHer(list: BillList, mention: BillFound, hers: bo
 pure def lawDifferentAmountsKeepNeither(kept: KeptBill, mention: BillFound, hers: bool): bool =
   (kept.key != "" and kept.amount.known and mention.amount.known and kept.amount.amount != mention.amount.amount) implies
     not(billFrom(kept, mention, hers).amount.known)
+pure def lawNoLaterMentionBringsAnAmountBack(kept: KeptBill, mention: BillFound, hers: bool): bool =
+  (kept.key != "" and kept.amountsDiffer) implies
+    (billFrom(kept, mention, hers).amountsDiffer and not(billFrom(kept, mention, hers).amount.known))
 ```
 
 ### The website says how a payment ended, and her own word is kept apart as hers
 
 When Grace saw the company's website say how a payment ended, the bill keeps that
-result and its number. A result never goes back to nothing sent. When she says
+result and its number. A result never goes back to nothing sent, and it is never
+recorded on a bill with another due day. When she says
 "I paid it", the bill keeps that as her word and leaves the website's result as it
 was, so Grace says "You told me you paid it", never that the company has it.
 
 ```quint
-pure def canRecordResult(list: BillList, billKey: str, result: CM::Outcome, reference: str, by: BillActor): bool =
-  by == BillHost and billKey != "" and billAt(list, billKey).key == billKey and billAt(list, billKey).hers and result != CM::NotSubmitted
-pure def recordResult(list: BillList, billKey: str, result: CM::Outcome, reference: str, by: BillActor): BillList =
+pure def canRecordResult(list: BillList, billKey: str, dueDay: int, result: CM::Outcome, reference: str, by: BillActor): bool =
+  by == BillHost and billKey != "" and billAt(list, billKey).key == billKey and billAt(list, billKey).hers and result != CM::NotSubmitted and
+  not(BK::anotherDueDay(billAt(list, billKey).dueDay, dueDay))
+pure def recordResult(list: BillList, billKey: str, dueDay: int, result: CM::Outcome, reference: str, by: BillActor): BillList =
   { ...list, bills: withBill(list.bills, { ...billAt(list, billKey), result: result, reference: reference }) }
 pure def canSayPaid(list: BillList, billKey: str, by: BillActor): bool =
   by == BillPerson and billKey != "" and billAt(list, billKey).key == billKey and billAt(list, billKey).hers and not(billAt(list, billKey).saidPaid)
@@ -143,7 +151,24 @@ pure def mayBePaid(kept: KeptBill): bool =
   answer != NoPaymentKnown and answer != PaymentFailed
 pure def lawHerWordIsNeverTheWebsites(kept: KeptBill): bool =
   payAnswer(kept) == PaidOnRecord implies (kept.result == CM::Completed or kept.result == CM::Accepted)
+pure def lawAResultStaysOffABillWithAnotherDueDay(list: BillList, billKey: str, dueDay: int, reference: str): bool =
+  BK::anotherDueDay(billAt(list, billKey).dueDay, dueDay) implies not(canRecordResult(list, billKey, dueDay, CM::Completed, reference, BillHost))
 pure def lawOnlySheSaysSheHasPaid(list: BillList, billKey: str): bool = not(canSayPaid(list, billKey, BillHost))
+```
+
+### Grace says she has no record of a bill only when she was told every bill
+
+Grace is told the bills of hers that matter for the answer first: those of a
+company she just named, then those not paid yet, then the latest. When some are
+left out, Grace is told so. She then never says there is no record of a bill, and
+asks which company and which month it was.
+
+```quint
+pure def tellsEveryBill(billsKept: int, billsTold: int): bool = billsTold >= billsKept
+pure def lawALeftOutBillIsNeverDenied(billsKept: int, billsTold: int): bool =
+  billsTold < billsKept implies not(tellsEveryBill(billsKept, billsTold))
+pure val billsKeptValues = Set(0, 12, 13, 40)
+pure val billsToldValues = Set(0, 12, 30)
 ```
 
 ### A bill she checked on the company's website is kept too, so its payment is remembered
@@ -153,7 +178,9 @@ page shows, that bill is hers and joins the same list, if the page showed the da
 it is due. An email about that bill then finds it there, with how its payment
 ended. Without a due day nothing is kept, because no later bill could be told from
 it. A bill already kept stays as it was, except that two amounts that differ leave
-neither. The payment belongs to the bill that the website or the email named.
+neither. When she asked for help with one bill and the website shows the bill of
+another month, that is another bill: it is kept beside the first with its own due
+day, and what she chooses, pays and hears belongs to it, not to the first.
 
 ```quint
 pure def billOf(list: BillList, ref: str): KeptBill = list.bills.select(b => b.sources.includes(ref)).nthOr(0, noBill)
@@ -209,7 +236,7 @@ pure def billOffered(list: BillList, mail: BillEmail): BillOffered =
   }
   else if (alikeIsPaid) LookFirst
   else AskIfHers
-pure def shownAmount(list: BillList, mention: BillFound): BK::Balance = agreedAmount(sameBillAs(list, mention).amount, mention.amount)
+pure def shownAmount(list: BillList, mention: BillFound): BK::Balance = agreedAmount(sameBillAs(list, mention), mention.amount)
 pure def lawADoubtfulEmailOnlyWarns(list: BillList, mail: BillEmail): bool =
   (mail.isBill and mail.mention.site != "" and (mail.spam or mail.sender == SenderFailed or mail.lookalike)) implies
     billOffered(list, mail) == CautionOnly
@@ -293,7 +320,8 @@ pure val mentionValues = Set(waterMention, { ...waterMention, ref: "mail-2" }, {
   { ...waterMention, ref: "mail-6", site: "power.example", account: "", dueDay: 0, paysItself: true }, { ...waterMention, ref: "walkthrough-1", account: "" }, { ...waterMention, ref: "", site: "" })
 pure val keptValues = Set(noBill, waterBill, { ...waterBill, hers: false }, { ...waterBill, reminder: "reminder-1" },
   { ...waterBill, result: CM::Completed, reference: "WP-1" }, { ...waterBill, result: CM::Unknown }, { ...waterBill, saidPaid: true },
-  { ...waterBill, account: "" }, { ...waterBill, dueDay: 0 }, { ...waterBill, paysItself: true }, { ...waterBill, result: CM::Returned })
+  { ...waterBill, account: "" }, { ...waterBill, dueDay: 0 }, { ...waterBill, paysItself: true }, { ...waterBill, result: CM::Returned },
+  { ...waterBill, amount: unreadAmount, amountsDiffer: true })
 pure val savedBillsValues = Set(List(), List(waterBill), List(waterBill, billFrom(noBill, { ...waterMention, ref: "mail-3", dueDay: 70 }, true)),
   List(waterBill, waterBill), List(noBill))
 pure val listValues = Set(initial, { owner: "margaret", bills: List() }, { owner: "margaret", bills: List(waterBill) },

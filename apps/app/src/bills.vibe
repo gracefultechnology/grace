@@ -16,7 +16,9 @@ import {
   type PayAnswer,
   reminderIsOver,
   sameBillAs,
+  tellsEveryBill,
 } from "../gen/app__bills.effect.vibe"
+import { anotherDueDay } from "../gen/app__billKind.effect.vibe"
 import type { Outcome } from "../gen/app__commitment.effect.vibe"
 import type { Prep } from "../gen/app__prep.effect.vibe"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
@@ -34,7 +36,7 @@ const storedUnder = (owner: string) => `grace:bills:v1:${owner}`
 
 const StoredBill = Schema.Struct({
   key: Schema.String, sources: Schema.mutable(Schema.Array(Schema.String)), payee: Schema.String, site: Schema.String, account: Schema.String, dueDay: Schema.Int,
-  amount: Schema.Struct({ known: Schema.Boolean, amount: Schema.Int }), paysItself: Schema.Boolean, hers: Schema.Boolean, reminder: Schema.String,
+  amount: Schema.Struct({ known: Schema.Boolean, amount: Schema.Int }), amountsDiffer: Schema.Boolean, paysItself: Schema.Boolean, hers: Schema.Boolean, reminder: Schema.String,
   result: Schema.Literals(["NotSubmitted", "Unknown", "Pending", "Scheduled", "Accepted", "Completed", "VerifiedFailure", "Returned"]),
   reference: Schema.String, saidPaid: Schema.Boolean,
 })
@@ -57,21 +59,30 @@ const answerWords: Record<PayAnswer, (bill: KeptBill) => string> = {
   PaymentFailed: () => "the website said the payment did not go through",
   NoPaymentKnown: () => "you have no record of a payment",
 }
-const mostBillsTold = 12
+const billsAlwaysTold = 12
+const mostBillsTold = 30
+const everyCompany = /^(?:the|and|bill|bills|company|corp|inc|llc|co)$/u
+const wordsIn = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 2 && !everyCompany.test(word))
 
-// spec/app/bills.md, "The website says how a payment ended, and her own word is kept apart as hers"
-export function billsTold(list: BillList, quoted: (text: string) => string): readonly string[] {
-  const hers = list.bills.filter((bill) => bill.hers).toSorted((a, b) => b.dueDay - a.dueDay).slice(0, mostBillsTold)
+// spec/app/bills.md, "Grace says she has no record of a bill only when she was told every bill"
+export function billsTold(list: BillList, quoted: (text: string) => string, asked = ""): readonly string[] {
+  const said = new Set(wordsIn(asked))
+  const firstOf = (bill: KeptBill) => wordsIn(`${bill.payee} ${bill.site.split(".")[0]}`).some((word) => said.has(word)) ? 0 : mayBePaid(bill) || bill.paysItself ? 2 : 1
+  const all = list.bills.filter((bill) => bill.hers).toSorted((a, b) => firstOf(a) - firstOf(b) || b.dueDay - a.dueDay)
+  const hers = all.slice(0, Math.min(mostBillsTold, Math.max(billsAlwaysTold, all.filter((bill) => firstOf(bill) < 2).length)))
+  const rest = tellsEveryBill(all.length, hers.length) ? "For any other bill, say you don’t have a record of it."
+    : `These are not all of them: ${all.length - hers.length} more are kept that you are not shown. If the person asks about a bill that is not here, never say you have no record of it; ask which company and which month it was.`
   if (hers.length === 0) return ["You have no record of any bill of the person’s. If they ask whether they paid one, say you don’t have a record of it."]
-  return [`Bills the person said are theirs: ${hers.map((bill) => `${quoted(bill.payee)}${bill.amount.known ? ` ${dollars(bill.amount.amount)}` : ""}${bill.dueDay > 0 ? ` due ${dayWords(bill.dueDay)}` : ""}: ${answerWords[payAnswer(bill)](bill)}`).join("; ")}. For any other bill, say you don’t have a record of it.`]
+  return [`Bills the person said are theirs: ${hers.map((bill) => `${quoted(bill.payee)}${bill.amount.known ? ` ${dollars(bill.amount.amount)}` : ""}${bill.dueDay > 0 ? ` due ${dayWords(bill.dueDay)}` : ""}: ${answerWords[payAnswer(bill)](bill)}`).join("; ")}. ${rest}`]
 }
 
 // spec/app/bills.md, "The website says how a payment ended, and her own word is kept apart as hers"
-export function resultsOf(w: Workspace, list: BillList) {
-  return [w.commitment, ...w.otherCommitments].flatMap(({ key, attempt, dispatched, result, reference }): { billKey: string; result: Outcome; reference: string }[] => {
+export function resultsOf(w: Workspace, list: BillList, dayShown: Readonly<Record<string, number>> = {}) {
+  return [w.commitment, ...w.otherCommitments].flatMap(({ key, attempt, dispatched, result, reference }): { billKey: string; dueDay: number; result: Outcome; reference: string }[] => {
+    const dueDay = dayShown[key.ref] ?? 0
     const kept = billOf(list, key.ref)
-    return key.kind === "BillPay" && key.owner === list.owner && kept.key !== "" && kept.hers && attempt > 0 && dispatched &&
-      result !== "NotSubmitted" && (kept.result !== result || kept.reference !== reference) ? [{ billKey: kept.key, result, reference }] : []
+    return key.kind === "BillPay" && key.owner === list.owner && kept.key !== "" && kept.hers && attempt > 0 && dispatched && !anotherDueDay(kept.dueDay, dueDay) &&
+      result !== "NotSubmitted" && (kept.result !== result || kept.reference !== reference) ? [{ billKey: kept.key, dueDay, result, reference }] : []
   })
 }
 
@@ -94,6 +105,7 @@ const billsImpl = Layer.effect(Bills, effect {
   const shortcuts = try HomeShortcuts
   const walkthrough = try Walkthrough
   const gate = try Semaphore.make(1)
+  const dayShown = try Ref.make<Readonly<Record<string, number>>>({})
 
   effect function keep(before: BillList) {
     const { owner, bills } = try machine.get()
@@ -137,6 +149,7 @@ const billsImpl = Layer.effect(Bills, effect {
     const list = try machine.get()
     const { items } = try shortcuts.get()
     const mention = websiteBillOf(prep, (site) => items.find(({ domain }) => domain === site)?.title ?? site)
+    if (mention !== undefined && mention.dueDay > 0) try Ref.update(dayShown, (days) => ({ ...days, [mention.ref]: mention.dueDay }))
     if (mention !== undefined && prep.key.owner === list.owner && keepsWebsiteBill(list, mention)) try answer(mention, true)
   }
 
@@ -150,9 +163,9 @@ const billsImpl = Layer.effect(Bills, effect {
   }
 
   effect function record(w: Workspace) {
-    for (const { billKey, result, reference } of resultsOf(w, try machine.get())) {
+    for (const { billKey, dueDay, result, reference } of resultsOf(w, try machine.get(), try Ref.get(dayShown))) {
       const before = try machine.get()
-      const recorded = machine.send({ type: "recordResult", billKey, result, reference }, sentBy("BillHost")) catch () => undefined
+      const recorded = machine.send({ type: "recordResult", billKey, dueDay, result, reference }, sentBy("BillHost")) catch () => undefined
       if (recorded !== undefined) try keep(before)
     }
     try endReminders()
@@ -187,7 +200,7 @@ const billsImpl = Layer.effect(Bills, effect {
     const shortcut = (try shortcuts.get()).items.find(({ domain }) => domain === bill.site)
     if (bill.key === "" || !bill.hers || bill.paysItself || mayBePaid(bill) || shortcut === undefined ||
       alikeBills(list, { ...bill, ref: bill.key }).some(mayBePaid)) return false
-    return try walkthrough.begin({ kind: "PayBill", goal: `Pay the ${bill.payee} bill`, owner: list.owner, ref: bill.key, site: shortcut.url, name: bill.payee,
+    return try walkthrough.begin({ kind: "PayBill", goal: `Pay the ${bill.payee} bill`, owner: list.owner, ref: bill.key, dueDay: bill.dueDay, site: shortcut.url, name: bill.payee,
       ...(bill.account === "" ? {} : { account: bill.account }) })
   }
 
