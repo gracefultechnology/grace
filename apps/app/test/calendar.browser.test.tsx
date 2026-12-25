@@ -896,7 +896,7 @@ it("Grace offers a dated reminder for review and keeps only a confirmed weekday 
 }, 30_000);
 
 // spec/app/intents.md, "Story: Come back to something I asked for"
-it("A bill kept for later waits in Reminders, and its due sheet offers Open it, which opens the website and answers nothing", async () => {
+it("A bill kept for later waits in Reminders, and its due sheet names the website on its button, which opens the website and answers nothing", async () => {
   const { open } = localReminderClock();
   const runtime = open();
   const view = tabletView(runtime);
@@ -924,7 +924,7 @@ it("A bill kept for later waits in Reminders, and its due sheet offers Open it, 
   await click("Close Reminders");
   await act(() => runtime.runPromise(TestClock.adjust("1 minute")));
   const due = page.getByRole("dialog", { name: "Pay the water bill" });
-  const openIt = due.getByRole("button", { name: "Open it" });
+  const openIt = due.getByRole("button", { name: "Open water.example", exact: true });
   await expect.element(openIt).toHaveAttribute("data-story", 'spec/app/intents.md, "Story: Come back to something I asked for"');
   await expect.element(openIt).toHaveAttribute("data-quint", "openThing");
   await act(() => userEvent.click(openIt));

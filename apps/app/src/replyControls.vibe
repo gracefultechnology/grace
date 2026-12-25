@@ -39,13 +39,16 @@ import { NoticeHost, Reply } from "./notices.vibe"
 import { Machine as Proposals, agreeProposalAction, asking, proposalOf } from "../gen/app__proposal.effect.vibe"
 import { reminderAsk } from "../gen/app__calendar.effect.vibe"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
-import { canKeepThing, Machine as Intentions, type Intents } from "../gen/app__intents.effect.vibe"
+import { canKeepThing, Machine as Intentions, type Intents, siteToKeep } from "../gen/app__intents.effect.vibe"
 import { consent } from "../gen/app__request.effect.vibe"
 import { dispatchAgentAction } from "./kinds/agentAction.vibe"
 import { ManagedReads, type ManagedSnapshot, type ProposedWork } from "./managedReads.vibe"
 import { websiteAddress } from "./origin.ts"
 import { isLoadedSite, personOpensPages } from "./openOffer.ts"
 import { withhold } from "./private.ts"
+import { addressSources } from "./addressSources.vibe"
+import { looker } from "./context.vibe"
+import { type AddressSources, sourcedAddress } from "./siteAddress.ts"
 import type { KindWithoutTabletControl } from "./actionVocabulary.ts"
 import type { Action, CareAction } from "./reply.schema.ts"
 import { CarePlatform, type CarePlatformSnapshot, isRemoteSessionStoppable, primaryHelperNameOf, resolveCircleMemberId } from "./carePlatform.vibe"
@@ -142,10 +145,10 @@ export type CareStep = {
   readonly urgent: boolean
   readonly visitSurface?: (desk: Workspaces.Shape) => Accepted<"app__workspace", VisitEvent>!Rejected
   readonly run: (care: CarePlatform.Shape) => CarePlatformSnapshot!!
+  readonly stillTrue?: (s: CarePlatformSnapshot, now: number) => boolean
 }
 
 function makeVisitSurface(
-  readonly stillTrue?: (s: CarePlatformSnapshot, now: number) => boolean
   bound: BoundAction<VisitActionInstance, undefined, Event, "app__workspace">,
   destination: Surface,
 ): CareStep["visitSurface"] {
@@ -330,9 +333,18 @@ function screenNamed(target: string) {
 export const pointsAtThePage = (w: Workspace) => (action: Suggested): action is GuideAction =>
   action.kind === "guide" && w.device.surface === "Browser" && screenNamed(action.target) === undefined
 
+// spec/app/intents.md, "Only she puts a thing on the list, and it leaves when it is done or she removes it"
+function siteForLater(named: string | undefined, w: Workspace, sources: AddressSources): URL | undefined {
+  const tab = activeTab(w.browser)
+  const onScreen = w.device.surface === "Browser" && tab.load === "Loaded" ? websiteAddress(tabUrl(tab))?.origin ?? "" : ""
+  const found = named === undefined ? undefined : sourcedAddress({ site: named, onBill: false }, sources)
+  const kept = siteToKeep(onScreen, named === undefined || isLoadedSite(named, w), found?.kind === "found" ? found.address : "")
+  return websiteAddress(kept)
+}
+
 const withoutControl = (_kind: KindWithoutTabletControl) => undefined
 
-function plan(action: Suggested, w: Workspace, { managed, fileSearch, care, hasProposal, reminders, now, later }: RequestScene): Control | undefined {
+function plan(action: Suggested, w: Workspace, { managed, fileSearch, care, hasProposal, reminders, now, later }: RequestScene, sources: AddressSources): Control | undefined {
   if (isCareAction(action)) {
     const planned = careStep(action, care, now)
     return planned.available ? { kind: "care", title: planned.title, action, ...(planned.stillTrue ? { named: planned } : {}) } : undefined
@@ -464,13 +476,13 @@ function plan(action: Suggested, w: Workspace, { managed, fileSearch, care, hasP
         : undefined
     // spec/app/intents.md, "Only she puts a thing on the list, and it leaves when it is done or she removes it"
     case "keepForLater": {
-      const shown = w.device.surface === "Browser" && !privateSurfaceActive(w) ? tabUrl(activeTab(w.browser)) : ""
-      const site = websiteAddress(action.site ?? shown)?.origin
-      if (site === undefined || later === undefined || !safeText(action.title, 160)) return undefined
-      const asked: AskedLater = { task: action.task, title: action.title, site, startDate: action.startDate, timeLabel: action.timeLabel }
-      const reminder = laterReminder(asked, now)
-      if (reminder === "Past" || !canKeepThing(later, keptThing(asked, ""), "IntentPerson")) return undefined
-      return { kind: "keepForLater", title: `Keep for later: ${action.title}${reminder ? `, ${reminderPlanWords(reminder)}` : ""}`, asked }
+      const site = siteForLater(action.site, w, sources)
+      if (site === undefined || privateSurfaceActive(w) || later === undefined || !safeText(action.title, 160)) return undefined
+      const reminder = laterReminder(action, now)
+      if (reminder === "Past") return undefined
+      const asked: AskedLater = { task: action.task, title: action.title, site: site.origin, startDate: reminder?.startDate, timeLabel: reminder?.timeLabel }
+      if (!canKeepThing(later, keptThing(asked, ""), "IntentPerson")) return undefined
+      return { kind: "keepForLater", title: `Keep for later: ${action.title} on ${site.host}${reminder ? `, ${reminderPlanWords(reminder)}` : ""}`, asked }
     }
     case "proposeReadPlan": return undefined
     default: return withoutControl(action.kind)
@@ -506,6 +518,7 @@ export const replyControls = Layer.effect(ReplyControls, effect {
   const cues = try Effect.serviceOption(PageCues)
   const laterThings = try Effect.serviceOption(LaterThings)
   const laterList = try Effect.serviceOption(Intentions)
+  const sources = try addressSources(try looker())
   const active = try SubscriptionRef.make<Offer | undefined>(undefined)
   const serial = try Ref.make(0)
   const gate = try Semaphore.make(1)
@@ -537,8 +550,9 @@ export const replyControls = Layer.effect(ReplyControls, effect {
     const actions = suggested.filter((action) => !page(action) && !(refusal !== undefined && action.kind === "stageCommitment"))
     if (!actions.length) return withheld
     const account = try setup.get()
+    const allowedSites = actions.some(({ kind }) => kind === "keepForLater") ? try sources() : { bills: [], said: [], shortcuts: [] }
     const planned = actions.slice(0, 3).map((action) => {
-      const direct = plan(action, w, scene)
+      const direct = plan(action, w, scene, allowedSites)
       const view = !direct ? managedView(action) : undefined
       const control = direct ?? (view && w.device.surface !== view ? ownerControl("Open " + view, { type: "visit", destination: view }) : undefined)
       if (control?.kind === "workspace" && !enabled(w, control.event, "Person")) return undefined

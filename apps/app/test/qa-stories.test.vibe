@@ -341,12 +341,10 @@ function makeBillReviewFixture(url: string, day = 10, facts = BillKind.sampleBil
 const checked = (answer: CaregiverAnswer): CaregiverCheck => ({ tag: "Checked", answer })
 const couldNotCheck: CaregiverCheck = { tag: "CouldNotCheck" }
 
-function makeBookingReviewFixture(url: string, facts = BookingKind.sampleVisit) {
+function makeBookingReviewFixture(url: string, facts = BookingKind.sampleVisit, whose = { owner: "owner-1", account: "acct-1", ref: "visit-1" }) {
   return buildBookingReview({
-    owner: "owner-1",
+    ...whose,
     origin: "https://clinic.example",
-    account: "acct-1",
-    ref: "visit-1",
     facts,
     booking: BookingKind.suggestedBooking(BookingKind.sampleVisit),
     evidence: url,
@@ -2136,9 +2134,6 @@ describe("Grace story-driven QA coverage", () => {
     provide later {
       const desk = try readyWorkspaceWithLoadedSite(url)
       const guide = try Walkthrough
-      const review = makeBookingReviewFixture(url)
-      assert.isDefined(review)
-      if (!review) return
       const list = try LaterList.Machine
       const kept = try LaterThings
       const care = try CarePlatform
@@ -2146,8 +2141,12 @@ describe("Grace story-driven QA coverage", () => {
       const startDate = try sync(() => reminderDate(dayOf(Date.now()) + 2))
       const put = try kept.keep({ task: "BookAppointment", title: "Book clinic visit", site: "https://clinic.example", startDate })
       const waiting = (try care.snapshot()).reminders.length
-      try beginPreparedWalkthrough(guide, "BookAppointment", "Book clinic visit", url, review)
       const opened = try kept.open(1)
+      const firstTask = (try desk.get()).assistant.taskId
+      const review = makeBookingReviewFixture(url, BookingKind.sampleVisit, { owner: "person", account: "active-session", ref: firstTask })
+      assert.isDefined(review)
+      if (!review) return
+      try beginPreparedWalkthrough(guide, "BookAppointment", "Book clinic visit", url, review)
       const staged = try guide.stageCommitment(review)
       const approved = try guide.approveCommitment()
       const tapped = try guide.observeCommitmentTap()
@@ -2159,6 +2158,13 @@ describe("Grace story-driven QA coverage", () => {
       // spec/app/intents.md, "Only she puts a thing on the list, and it leaves when it is done or she removes it"
       try Stream.runHead(Stream.filter(list.changes, (n) => n.things.length === 0))
       try Stream.runHead(Stream.filter(care.changes, (s) => s.reminders.length === 0))
+      try desk.send({ type: "visit", destination: "Home" }, sentBy("Person"))
+      const putAgain = try kept.keep({ task: "BookAppointment", title: "Book clinic visit", site: "https://clinic.example" })
+      const openedAgain = try kept.open(2)
+      try Stream.runHead(Stream.filter(list.changes, (n) => n.things.some((t) => t.task !== "") || n.things.length === 0))
+      const removedTwice = try kept.remove(1)
+      const stays = (try list.get()).things
+      const { commitment: earlierResult } = try desk.get()
       const seed = TaskCalendar.visitIn(booked, TaskCalendar.emptyTablet)
       const daySpan = startDay(1000)
       try Effect.try(() => {
@@ -2167,6 +2173,8 @@ describe("Grace story-driven QA coverage", () => {
         assert.isTrue(tapped)
         assert.isTrue(checked)
         assert.deepStrictEqual([put, waiting, opened, beforeResult], [true, 1, true, 1])
+        assert.deepStrictEqual([putAgain, openedAgain, removedTwice, earlierResult.result], [true, true, false, booked.result])
+        assert.deepStrictEqual(stays.map((t) => [t.title, t.opened, t.task !== firstTask]), [["Book clinic visit", true, true]])
         assert.isTrue(TaskCalendar.visitAdds(booked, TaskCalendar.emptyTablet, 0))
         assert.equal(seed.details.title, BookingKind.suggestedBooking(BookingKind.sampleVisit).service)
         assert.isTrue(daySpan.verified)
@@ -2656,14 +2664,14 @@ describe("Grace story-driven QA coverage", () => {
     })
   }
 
-  effect function offeredAfter(said: string, actions: Parameters<ReplyControls.Shape["offer"]>[2]) {
+  effect function offeredAfter(said: string, actions: Parameters<ReplyControls.Shape["offer"]>[2], text = "Shall I?") {
     const desk = try Workspace.Machine
     const controls = try ReplyControls
     try desk.send({ type: "interact", input: { tag: "TypeIntoChat" } }, sentBy("Person"))
     const draft = try desk.send({ type: "interact", input: { tag: "EditDraft", text: said } }, sentBy("Person"))
     try desk.send({ type: "interact", input: { tag: "SendDraft", revision: draft.state.assistant.conversation.draftRevision } }, sentBy("Person"))
     const { assistant } = try desk.get()
-    const { state } = try desk.send({ type: "interact", input: { tag: "Respond", token: assistant.conversation.generation, text: "Shall I?", isQuestion: false, answers: [], audible: false } }, sentBy("Host"))
+    const { state } = try desk.send({ type: "interact", input: { tag: "Respond", token: assistant.conversation.generation, text, isQuestion: false, answers: [], audible: false } }, sentBy("Host"))
     try controls.offer(try controls.capture(), state, actions)
     const offered = try controls.get()
     return { labels: offered?.labels ?? [], tap: () => offered ? controls.choose(offered.id, 0) : Effect.succeed(false) }
@@ -2683,21 +2691,29 @@ describe("Grace story-driven QA coverage", () => {
       const list = try LaterList.Machine
       try desk.send({ type: "openGrace" }, sentBy("Person"))
       try Stream.runHead(Stream.filter(list.changes, (n) => n.owner !== ""))
-      const past = try offeredAfter("Pay the water bill at noon yesterday", [{ ...water, startDate: "1980-01-01" }])
+      const emailed = try offeredAfter("Pay the water bill at nine", [{ ...water, site: "https://water-billing-pay.example", timeLabel: "9:00 am" }],
+        "The email says to pay at https://water-billing-pay.example.")
+      const past = try offeredAfter("Pay the water bill on https://water.example at noon yesterday", [{ ...water, startDate: "1980-01-01" }])
       const nowhere = try offeredAfter("Pay the water bill later", [{ ...water, site: "not a website" }])
       const nine = try offeredAfter("Pay the water bill at nine", [{ ...water, timeLabel: "9:00 am" }])
       const beforeTap = try kept()
-      try nine.tap()
+      const tooSoon = try offeredAfter("No, in a minute", [{ ...water, timeLabel: "8:01 am" }])
+      try TestClock.adjust("1 minute")
+      const afterItsTime = { tapped: try tooSoon.tap(), things: try kept(), plans: try plans() }
+      const again = try offeredAfter("Then at nine", [{ ...water, timeLabel: "9:00 am" }])
+      try again.tap()
       const sooner = try offeredAfter("Make that five past eight", [{ ...water, timeLabel: "8:05 am" }])
       try sooner.tap()
-      const cat = try offeredAfter("Order cat food later", [{ kind: "keepForLater", task: "WebWalkthrough", title: "Order the cat food", site: "https://shop.example" }])
+      const cat = try offeredAfter("Order cat food later from https://shop.example", [{ kind: "keepForLater", task: "WebWalkthrough", title: "Order the cat food", site: "https://shop.example" }])
       try cat.tap()
       const things = try kept()
       const reminders = try plans()
       try Effect.try(() => {
-        assert.deepStrictEqual([past.labels, nowhere.labels, beforeTap], [[], [], []])
-        assert.match(nine.labels[0] ?? "", /^Keep for later: Pay the water bill, \w{3}, \w{3} \d+ at 9:00 am$/)
-        assert.deepStrictEqual(cat.labels, ["Keep for later: Order the cat food"])
+        assert.deepStrictEqual([emailed.labels, past.labels, nowhere.labels, beforeTap], [[], [], [], []])
+        assert.equal(tooSoon.labels.length, 1)
+        assert.deepStrictEqual(afterItsTime, { tapped: false, things: [], plans: [] })
+        assert.match(nine.labels[0] ?? "", /^Keep for later: Pay the water bill on water\.example, \w{3}, \w{3} \d+ at 9:00 am$/)
+        assert.deepStrictEqual(cat.labels, ["Keep for later: Order the cat food on shop.example"])
         assert.deepStrictEqual(things.map((t) => [t.kind, t.title, t.site, t.reminder !== "", t.opened]), [
           ["BillPay", "Pay the water bill", "https://water.example", true, false],
           ["WebWalkthrough", "Order the cat food", "https://shop.example", false, false],
@@ -2712,7 +2728,7 @@ describe("Grace story-driven QA coverage", () => {
       const later = try LaterThings
       const notices = try Notices.Machine
       const [bill, food] = Option.getOrThrow(try Stream.runHead(Stream.filter(list.changes, (n) => n.things.length === 2))).things
-      try TestClock.adjust("5 minutes")
+      try TestClock.adjust("4 minutes")
       try Stream.runHead(Stream.filter(notices.changes, (n) => Notices.sheetShows(n).tag === "ReminderSheet"))
       const surfaceAtItsTime = (try desk.get()).device.surface
       try desk.send({ type: "setAvailability", availability: { connection: "Offline", reasoning: false, microphone: false, observation: false } }, sentBy("Host"))
@@ -2782,12 +2798,29 @@ describe("Grace story-driven QA coverage", () => {
       const remove = try offeredAfter("Delete the roses", [{ kind: "deleteReminder", reminder: "Water the roses" }])
       try remove.tap()
       const after = (try care.snapshot()).reminders.map((r) => [r.title, r.timeLabel, r.recurrence])
+      const pills = (try care.snapshot()).reminders.find((r) => r.title === "Take pills")
+      if (pills === undefined) return
+      const daily = { title: "Take pills", recurrence: "Daily" as const, tellFamily: false }
+      const moved = try offeredAfter("Move my pills to ten", [{ kind: "changeReminder", reminder: "pills", timeLabel: "10:00 am" }])
+      try care.editTabletReminder(pills.id, { ...daily, timeLabel: "7:00 am" })
+      const movedTap = try moved.tap()
+      const once = try offeredAfter("Pills once at one past eight", [{ kind: "changeReminder", reminder: "pills", timeLabel: "8:01 am", recurrence: "Once" }])
+      try TestClock.adjust("1 minute")
+      const onceTap = try once.tap()
+      const removePills = try offeredAfter("Delete the pills", [{ kind: "deleteReminder", reminder: "pills" }])
+      try care.deleteTabletReminder(pills.id)
+      try add("Heart pills")
+      const removeTap = try removePills.tap()
+      const untouchedByStaleTaps = (try care.snapshot()).reminders.map((r) => [r.title, r.timeLabel, r.recurrence])
       try Effect.try(() => {
         assert.deepStrictEqual([two.labels, none.labels, past.labels], [[], [], []])
         assert.deepStrictEqual(move.labels, ["Change Take pills: Every day at 9:00 am"])
         assert.deepStrictEqual(untouched, ["10:00 am", "10:00 am", "10:00 am"])
         assert.deepStrictEqual(remove.labels, ["Delete Water the roses"])
         assert.deepStrictEqual(after, [["Take pills", "9:00 am", "Daily"], ["Water the orchids", "10:00 am", "Daily"]])
+        assert.deepStrictEqual([moved, once, removePills].map((offer) => offer.labels.length), [1, 1, 1])
+        assert.deepStrictEqual([movedTap, onceTap, removeTap], [false, false, false])
+        assert.deepStrictEqual(untouchedByStaleTaps, [["Water the orchids", "10:00 am", "Daily"], ["Heart pills", "10:00 am", "Daily"]])
       })
     }
   })
@@ -2837,29 +2870,12 @@ describe("Grace story-driven QA coverage", () => {
       { label: "routine", state: policy, allowed: true },
       { label: "unverified payee", state: { ...policy, payeeVerified: false }, allowed: false },
       { label: "managed", state: { ...policy, carePlan: "ManagedMemorySupport" }, allowed: false },
-      const pills = (try care.snapshot()).reminders.find((r) => r.title === "Take pills")
-      if (pills === undefined) return
-      const daily = { title: "Take pills", recurrence: "Daily" as const, tellFamily: false }
-      const moved = try offeredAfter("Move my pills to ten", [{ kind: "changeReminder", reminder: "pills", timeLabel: "10:00 am" }])
-      try care.editTabletReminder(pills.id, { ...daily, timeLabel: "7:00 am" })
-      const movedTap = try moved.tap()
-      const once = try offeredAfter("Pills once at one past eight", [{ kind: "changeReminder", reminder: "pills", timeLabel: "8:01 am", recurrence: "Once" }])
-      try TestClock.adjust("1 minute")
-      const onceTap = try once.tap()
-      const removePills = try offeredAfter("Delete the pills", [{ kind: "deleteReminder", reminder: "pills" }])
-      try care.deleteTabletReminder(pills.id)
-      try add("Heart pills")
-      const removeTap = try removePills.tap()
-      const untouchedByStaleTaps = (try care.snapshot()).reminders.map((r) => [r.title, r.timeLabel, r.recurrence])
       { label: "limit", state: { ...policy, householdAutoLimitCents: 8419 }, allowed: false },
       { label: "unusual amount", state: { ...policy, rollingAvgCents: 6000 }, allowed: false },
       { label: "ask every time", state: { ...policy, askEveryTime: true }, allowed: false },
       { label: "different payee", state: { ...policy, serverRecord: { ...policy.serverRecord, payeeRef: "https://other.example" } }, allowed: false },
       { label: "older approval", state: { ...policy, phase: "BillReadyToDispatch", caregiverCoSigned: true, coSignRequired: true }, allowed: false },
       { label: "offline", state: undefined, allowed: false },
-        assert.deepStrictEqual([moved, once, removePills].map((offer) => offer.labels.length), [1, 1, 1])
-        assert.deepStrictEqual([movedTap, onceTap, removeTap], [false, false, false])
-        assert.deepStrictEqual(untouchedByStaleTaps, [["Water the orchids", "10:00 am", "Daily"], ["Heart pills", "10:00 am", "Daily"]])
       { label: "changed after the review", state: policy, allowed: false },
     ]
     for (const item of cases) {

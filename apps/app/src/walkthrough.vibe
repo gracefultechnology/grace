@@ -133,6 +133,7 @@ export type BeginWalkthroughRequest = {
   readonly site?: string
   readonly watch?: boolean
   readonly name?: string
+  readonly task?: string
 }
 
 export type GraceHand = {
@@ -998,7 +999,7 @@ effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
     w = try deps.workspace.get()
   }
   const stamp = try Clock.currentTimeMillis
-  const taskId = `walkthrough-${stamp.toString(36)}`
+  const taskId = request.task ?? `walkthrough-${stamp.toString(36)}`
   const held = try deps.prep.get()
   const handedOver = !opening && kind === "BillPay" && billUnderWay(held) ? held.key.ref : undefined
   const safeGoal = try Effect.orDie(Effect.try(() => withhold({ text: request.goal, passwords: [] })))

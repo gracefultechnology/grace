@@ -1,6 +1,6 @@
 // spec/app/intents.md, "Story: Come back to something I asked for"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
-import { enabled as listEnabled, initial, keepForLaterAction, machine, Machine, taskFinishes, validList, type Intents, type KeptThing, Schemas } from "../gen/app__intents.effect.vibe"
+import { enabled as listEnabled, initial, keepForLaterAction, machine, Machine, mayKeepAt, taskFinishes, validList, type Intents, type KeptThing, Schemas } from "../gen/app__intents.effect.vibe"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
 import { mayRequestReasoning } from "../gen/app__shell.ts"
 import { enabled, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
@@ -22,13 +22,13 @@ export type AskedLater = { readonly task: WalkthroughTaskKind; readonly title: s
 
 export const keptThing = (asked: AskedLater, reminder: string) => ({ kind: taskKinds[asked.task], title: asked.title.trim(), site: asked.site, reminder })
 
-export function laterReminder({ title, startDate, timeLabel }: AskedLater, now: number): NewReminderInput | "Past" | undefined {
+export function laterReminder({ title, startDate, timeLabel }: Omit<AskedLater, "site">, now: number): NewReminderInput | "Past" | undefined {
   if (startDate === undefined && timeLabel === undefined) return undefined
   const minute = reminderMinutes(timeLabel ?? "9:00 am")
   const asked = startDate === undefined ? dayOf(now) : reminderDay(startDate)
   if (minute === undefined || asked === undefined) return "Past"
   const day = startDate === undefined && instant(asked, minute) <= now ? asked + 1 : asked
-  return instant(day, minute) <= now ? "Past"
+  return !mayKeepAt(instant(day, minute), now) ? "Past"
     : { title, startDate: reminderDate(day), timeLabel: reminderTimeLabel(minute), recurrence: "Once", tellFamily: false }
 }
 
@@ -46,6 +46,7 @@ const actions = Layer.effect(LaterThings, effect {
   const setup = try Setup
   const guide = try Walkthrough
   const gate = try Semaphore.make(1)
+  const opening = try Ref.make<{ readonly id: number; readonly task: string } | undefined>(undefined)
   effect function save(n: Intents): boolean!! {
     return Effect.as(store.set(prefix + n.owner, JSON.stringify({ things: n.things, nextId: n.nextId })), true) catch () => false
   }
@@ -104,13 +105,18 @@ const actions = Layer.effect(LaterThings, effect {
 
   const owners = Stream.changes(Stream.map(setup.changes, ({ graceAccount }) => walkthroughOwner(graceAccount)))
   try fork.scoped Stream.runForEach(owners, (owner) => gate.withPermit(load(owner)))
-  const settled = Stream.changesWith(Stream.map(workspace.changes, (w) => ({ goal: w.assistant.goal, own: w.commitmentTask !== "" && w.commitmentTask === w.assistant.taskId, result: w.commitment })),
-    (a, b) => a.goal === b.goal && a.own === b.own && a.result === b.result)
+  const settled = Stream.changesWith(Stream.map(workspace.changes, (w) => ({ task: w.assistant.taskId, own: w.commitmentTask !== "" && w.commitmentTask === w.assistant.taskId, result: w.commitment })),
+    (a, b) => a.task === b.task && a.own === b.own && a.result === b.result)
   const reminders = Stream.changesWith(Stream.map(care.changes, (s) => s.reminders), Object.is)
-  try fork.scoped Stream.runForEach(Stream.zipLatestAll(settled, reminders, list.changes), ([task, plans]) => gate.withPermit(effect {
+  try fork.scoped Stream.runForEach(Stream.zipLatestAll(settled, reminders, list.changes), ([now, plans]) => gate.withPermit(effect {
+    const started = try Ref.get(opening)
+    if (started !== undefined && started.task === now.task) {
+      try Ref.set(opening, undefined)
+      try changed(list.send({ type: "startThing", id: started.id, startedTask: started.task }, sentBy("IntentHost")))
+    }
     for (const thing of (try list.get()).things) {
       const answered = thing.reminder !== "" && plans.some((r) => r.id === thing.reminder && r.outcome === "Done")
-      if (answered || (task.own && taskFinishes(thing, task.goal, task.result))) try leave(thing, list.send({ type: "finishThing", id: thing.id }, sentBy("IntentHost")))
+      if (answered || (now.own && taskFinishes(thing, now.task, now.result))) try leave(thing, list.send({ type: "finishThing", id: thing.id }, sentBy("IntentHost")))
     }
   }))
 
@@ -121,7 +127,9 @@ const actions = Layer.effect(LaterThings, effect {
       const before = try workspace.get()
       if (thing === undefined || before.device.connectivity !== "Online" || !mayRequestReasoning(before.device)) return false
       if (enabled(before, { type: "openGrace" }, "Person")) try Effect.ignore(workspace.send({ type: "openGrace" }, sentBy("Person")))
-      if (!(try guide.begin({ kind: walkthroughKinds[thing.kind], goal: thing.title, owner: (try list.get()).owner, site: thing.site, watch: false }))) return false
+      const task = `walkthrough-later-${(try Clock.currentTimeMillis).toString(36)}-${(try Random.nextInt).toString(36)}`
+      if (!(try guide.begin({ kind: walkthroughKinds[thing.kind], goal: thing.title, owner: (try list.get()).owner, site: thing.site, watch: false, task }))) return false
+      try Ref.set(opening, { id, task })
       try changed(list.send({ type: "openThing", id }, sentBy("IntentPerson")))
       if (thing.reminder !== "" && (try care.snapshot()).dueReminderId === thing.reminder) try care.dismissDueReminderSheet()
       return true

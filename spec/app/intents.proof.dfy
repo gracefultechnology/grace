@@ -187,3 +187,27 @@ lemma openThing_ensures(n: Intents, id: int, by_: IntentActor)
     }
   }
 }
+
+lemma startThing_ensures(n: Intents, id: int, startedTask: string, by_: IntentActor)
+  ensures (inv(n) ==> canStartThing(n, id, startedTask, by_) ==> alwaysTheListIsWhole(startThing(n, id, startedTask, by_)))
+  ensures (inv(n) ==> canStartThing(n, id, startedTask, by_) ==> alwaysNothingIsKeptForNobody(startThing(n, id, startedTask, by_)))
+  ensures (inv(n) ==> canStartThing(n, id, startedTask, by_) ==> stepOnlyDoneOrRemovedLeavesTheList(n, "startThing", startThing(n, id, startedTask, by_)))
+  ensures (inv(n) ==> canStartThing(n, id, startedTask, by_) ==> stepOnlySheAddsToTheList(n, "startThing", startThing(n, id, startedTask, by_)))
+  ensures (inv(n) ==> canStartThing(n, id, startedTask, by_) ==> stepOpeningKeepsEveryThing(n, "startThing", startThing(n, id, startedTask, by_)))
+{
+  if inv(n) && canStartThing(n, id, startedTask, by_) {
+    var after := startThing(n, id, startedTask, by_);
+    OnceView(n.things);
+    OnceView(after.things);
+    forall t | t in after.things
+      ensures |ProofLib.Filter((o: KeptThing) => ((o.id == t.id) || sameTask(o, t)), after.things)| == 1 && validThing(t) && t.id < after.nextId
+    {
+      var i :| 0 <= i < |after.things| && after.things[i] == t;
+      var was := n.things[i];
+      assert was in n.things;
+      FilterMapped((o: KeptThing) => ((o.id == t.id) || sameTask(o, t)), n.things, after.things);
+      FilterFewer((o: KeptThing) => ((o.id == t.id) || sameTask(o, t)), (o: KeptThing) => ((o.id == was.id) || sameTask(o, was)), n.things);
+      FilterFewer((o: KeptThing) => ((o.id == was.id) || sameTask(o, was)), (o: KeptThing) => ((o.id == t.id) || sameTask(o, t)), n.things);
+    }
+  }
+}
