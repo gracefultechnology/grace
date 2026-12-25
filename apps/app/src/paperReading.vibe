@@ -1,5 +1,6 @@
 // spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Reading aloud ends with the page, and says plainly when it cannot be done"
 import { aloudLine, fileAt, isPaged, keepsReading, nothingAloud, offersToPay, readAloudPage, showsGist, type AloudEnd, type Gist, type PageReading, type ReadingAloud } from "../gen/app__files.effect.vibe"
+import { Machine as Notices } from "../gen/app__notices.effect.vibe"
 import { Machine as Workspaces, privateSurfaceActive, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { sentBy } from "./actors.auth.vibe"
 import { mayLeave } from "./attachments.vibe"
@@ -44,6 +45,7 @@ export const paperReading = Layer.effect(PaperReading, effect {
   const workspace = try Workspaces
   const speech = try SpeechActions
   const care = try CarePlatform
+  const notices = try Notices
   const pii = try LocalPii
   const scope = try Effect.scope
   const state = try SubscriptionRef.make(nothingRead)
@@ -83,10 +85,10 @@ export const paperReading = Layer.effect(PaperReading, effect {
     if (at !== undefined) try look(at)
   })))
 
-  const interrupted = (aloud: ReadingAloud) => Stream.runHead(Stream.filter(
-    Stream.map(Stream.zipLatest(Stream.zipLatest(workspace.changes, care.changes), files.changes), ([[w, { remote }], snapshot]) =>
+  const interrupted = (aloud: ReadingAloud, saidBefore: number) => Stream.runHead(Stream.filter(
+    Stream.map(Stream.zipLatestAll(workspace.changes, care.changes, files.changes, notices.changes), ([w, { remote }, snapshot, { spoken }]) =>
       snapshot.kind === "ready" && keepsReading(snapshot.model, aloud,
-        graceTalks(w) || privateSurfaceActive(w) || w.device.connectivity !== "Online" || remote.phase === "Ringing" || remote.phase === "Live")),
+        graceTalks(w) || spoken !== saidBefore || privateSurfaceActive(w) || w.device.connectivity !== "Online" || remote.phase === "Ringing" || remote.phase === "Live")),
     (goesOn) => !goesOn))
 
   effect function sayable(at: OpenPage): (string | AloudEndNow)!! {
@@ -106,6 +108,7 @@ export const paperReading = Layer.effect(PaperReading, effect {
   }
 
   effect function readPage(at: OpenPage) {
+    const { spoken: saidBefore } = try notices.get()
     const words = try sayable(at)
     if (typeof words !== "string") return try ended(words.ending)
     const { conversation } = (try workspace.get()).assistant
@@ -114,7 +117,7 @@ export const paperReading = Layer.effect(PaperReading, effect {
     const aloud = { file: at.file, page: at.page }
     try SubscriptionRef.update(state, (now) => ({ ...now, aloud, line: "" }))
     const spoken: AloudEnd = effect {
-      try Effect.raceFirst(speech.readPage(words), interrupted(aloud))
+      try Effect.raceFirst(speech.readPage(words), interrupted(aloud, saidBefore))
       return (try workspace.get()).device.connectivity === "Online" ? "AloudDone" : "AloudNoInternet"
     } catch effect () => (try workspace.get()).device.connectivity === "Online" ? "AloudFailed" : "AloudNoInternet"
     try ended(spoken)

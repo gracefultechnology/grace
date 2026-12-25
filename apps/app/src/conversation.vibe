@@ -1,6 +1,6 @@
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "A turn may start without her words, marked with where it came from"; spec/app/mailboxes.md, "Grace is told what Margaret did with her email, and being told authorizes nothing"; spec/app/calendars.md, "Grace is told what changed in a calendar, and being told authorizes nothing"; spec/app/accounts.md, "Grace is told what happened to the accounts, never what was typed"; spec/app/request.md, "Only a current request from the person's own turn may ask for an action on any surface"; spec/app/conversation.md, "Responses have a written equivalent and only current callbacks change the turn"; spec/app/conversation.md, "A current speech or response failure leaves a usable typed fallback"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/conversation.md, "Each turn sends a bounded window of the transcript"; spec/app/conversation.md, "Offline, every failure is told as no internet"
 import { WebsiteTask } from "./websiteTask.vibe"
-import { joinLimitMs, joinsNow, joinsRequest, mayBeginReply, movedOnSince, Schemas as ConversationSchemas, offlineFailure, speechFailureText, tappedStepStartsTurn, toldByTablet } from "../gen/app__conversation.effect.vibe"
+import { joinLimitMs, joinsNow, joinsRequest, mayBeginReply, movedOnSince, Schemas as ConversationSchemas, offlineFailure, onlySpeechFailedSince, speechFailureText, tappedStepStartsTurn, toldByTablet } from "../gen/app__conversation.effect.vibe"
 import character from "../agent/character.json" with { type: "json" }
 import policy from "../agent/policy.json" with { type: "json" }
 import { GRACE_DOMAIN_GUIDE_TEXT } from "../agent/appGuide.ts"
@@ -55,7 +55,7 @@ export type PersonTurn = Extract<Interaction, { tag: "SendDraft" | "ChooseAnswer
 export type SpokenTurn = Extract<Interaction, { tag: "Hear" }>
 
 type AskedTurn = { readonly generation: number; readonly source: TurnSource; readonly since: number }
-type TurnSource = { readonly origin: Exclude<Origin, "AskedForHelp" | "FromPage"> } | { readonly origin: "AskedForHelp" | "FromPage"; readonly context: string }
+type TurnSource = { readonly origin: Exclude<Origin, "AskedForHelp" | "FromPage">; readonly websiteWaits?: boolean } | { readonly origin: "AskedForHelp" | "FromPage"; readonly context: string }
 
 export service Conversation {
   readonly streaming: SubscriptionRef.SubscriptionRef<StreamingReply>
@@ -800,6 +800,8 @@ export effect function makeOpeningOffers(workspace: Workspaces.Shape, agent: Age
   }
 
   return {
+    // spec/app/execution.md, "The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it"
+    end: () => Ref.set(heldOpening, undefined),
     answer: effect (words: string | undefined, token: number, origin: Origin, authority: GuidedAuthority) => {
       const held = try Ref.getAndSet(heldOpening, undefined)
       const heardOffer = origin !== "Spoken" || heardLastReply((try workspace.get()).assistant.conversation)
@@ -900,21 +902,26 @@ effect function makeContinue(
   walkthrough: Option.Option<Walkthrough.Shape>,
   nextStep: (current: (w: Workspace) => boolean) => boolean!!,
 ) {
-  const tappedAt = try Ref.make<number | undefined>(undefined)
-  const goneOnSince = ({ assistant: { conversation: c, presentation } }: Workspace, before: number) => ({
-    chatOpen: presentation !== "Closed", graceQuiet: (c.turn === "Ready" && !c.voice) || c.turn === "Listening", sheSpokeSince: c.generation !== before,
+  type AtTheTap = Workspace["assistant"]["conversation"]
+  const tappedAt = try Ref.make<AtTheTap | undefined>(undefined)
+  const goneOnSince = ({ assistant: { conversation: c, presentation } }: Workspace, before: AtTheTap) => ({
+    chatOpen: presentation !== "Closed", graceQuiet: (c.turn === "Ready" && !c.voice) || c.turn === "Listening",
+    sheSpokeSince: c.generation !== before.generation && !onlySpeechFailedSince(before, c),
   })
   effect function answerTheTap() {
     const before = try Ref.get(tappedAt)
-    if (before === undefined || continueWaits(goneOnSince(try workspace.get(), before))) return
-    if (try Ref.modify(tappedAt, (kept) => [kept === before, kept === before ? undefined : kept] as const))
+    if (before === undefined) return
+    const now = try workspace.get()
+    const waits = continueWaits(goneOnSince(now, before))
+    const taken = try Ref.modify(tappedAt, (kept) => [kept === before, kept !== before ? kept : waits ? now.assistant.conversation : undefined] as const)
+    if (taken && !waits)
       try nextStep((w) => continueStartsTurn(goneOnSince(w, before)))
   }
   try fork.scoped Stream.runForEach(workspace.changes, answerTheTap)
   return {
     tapped: effect () => {
       if (!Option.isSome(walkthrough)) return false
-      const before = (try workspace.get()).assistant.conversation.generation
+      const before = (try workspace.get()).assistant.conversation
       if (!putsTheTaskToWork({ taskWaits: try walkthrough.value.taskWaits(), tapped: true, onlySaysGoOn: false, answersWait: false })) return false
       if (!(try walkthrough.value.continueTask())) return false
       try Ref.set(tappedAt, before)
@@ -922,12 +929,12 @@ effect function makeContinue(
       return true
     },
     said: effect (words: string) => {
-      if (!Option.isSome(walkthrough)) return
+      if (!Option.isSome(walkthrough)) return false
       const { conversation: c } = (try workspace.get()).assistant
-      const onlySaysGoOn = c.turn !== "Thinking" && saysOnlyGoOn(words)
-      if (!onlySaysGoOn) return
-      const goOn = { taskWaits: try walkthrough.value.taskWaits(), tapped: false, onlySaysGoOn, answersWait: c.question && c.answers.length > 0 }
+      const taskWaits = try walkthrough.value.taskWaits()
+      const goOn = { taskWaits, tapped: false, onlySaysGoOn: c.turn !== "Thinking" && saysOnlyGoOn(words), answersWait: c.question && c.answers.length > 0 }
       if (putsTheTaskToWork(goOn)) try walkthrough.value.goOn()
+      return taskWaits
     },
   }
 }
@@ -1309,7 +1316,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
   }
 
   effect function answer(access: ChatAccess, token: number) {
-    if (try health.answersQuestion(token)) return
+    if (try health.answersQuestion(token)) return try openingOffers.end()
     const scene = try look()
     const w = scene.workspace
     if (privateSurfaceActive(w)) return
@@ -1323,7 +1330,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     if (!stillThinking(try workspace.get(), token)) return
     const lastWords = w.assistant.conversation.origin === "HerRequest" ? w.assistant.conversation.messages.findLast((said) => !toldByTablet(said.text)) : undefined
     const herWords = lastWords?.author === "HumanMessage" ? requestWords(w.assistant.conversation) : undefined
-    if (try settlingReply(reminderAnswers(herWords, token, source.origin))) return
+    if (try settlingReply(reminderAnswers(herWords, token, source))) return try openingOffers.end()
     if (try settlingReply(openingOffers.answer(herWords, token, source.origin, authority))) return
     const notes = try contextNotes()
     const help = source.origin === "AskedForHelp" || source.origin === "FromPage" ? "\n" + source.context : ""
@@ -1502,8 +1509,8 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     },
     hear: effect (input, after) => {
       const since = try sinceFirst()
-      try continuing.said(input.text)
-      return try take(input, { origin: "Spoken" }, "Host", (state) => {
+      const websiteWaits = try continuing.said(input.text)
+      return try take(input, { origin: "Spoken", websiteWaits }, "Host", (state) => {
         const { turn, messages } = state.assistant.conversation
         return (after === undefined || messages.length === after) && (turn !== "Thinking" || stillJoins(state, since))
       })

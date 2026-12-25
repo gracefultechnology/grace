@@ -209,8 +209,8 @@ pure def lawSecretGuardAlwaysActive(on: bool): bool =
 
 Before a turn leaves the tablet, native code removes the passwords, codes and
 card numbers she saved from her words, the screen, the page and the earlier
-exchange. The check answers with what happened, so a failed check never passes
-for a clean one:
+exchange. One check covers all of them, and its answer alone decides. It says
+what happened, so a failed check never passes for a clean one:
 
 - `VaultChecked`: the saved ones, if any, were removed.
 - `VaultCannotOpen`: the saved ones cannot be read, and asking again would not

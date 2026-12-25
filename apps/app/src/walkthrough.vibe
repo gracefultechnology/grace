@@ -7,7 +7,7 @@ import { anotherDueDay, pageOutcome, thanksWithoutANumber, validBill, type BillF
 import { validVisit, type ValidVisit, type VisitFacts } from "../gen/app__bookingKind.effect.vibe"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import { couldNotTell, graceMayOperate, mayTakeAgain, type OperationKind, type UnclearStep } from "../gen/app__execution.effect.vibe"
-import { type GraceAccount, householdCaller, Machine as Setup } from "../gen/app__setup.effect.vibe"
+import { type GraceAccount, householdCaller, listOwner, Machine as Setup, nobodysList } from "../gen/app__setup.effect.vibe"
 import {
   Machine as Preparations,
   type Access,
@@ -2023,7 +2023,11 @@ function findCommitTargetElement(elements: readonly ObservedElement[], targetRef
 
 // spec/app/setup.md, "Household requests belong to the account signed in when they were asked"
 export function walkthroughOwner(account: GraceAccount): string {
-  return householdCaller(account) || "person"
+  return householdCaller(account) || nobodysList
+}
+
+export function listOwners(setup: Setup.Shape): Stream.Stream<string> {
+  return Stream.changes(Stream.filter(Stream.map(setup.changes, ({ graceAccount }) => listOwner(graceAccount, "")), (owner) => owner !== ""))
 }
 
 const ownerOf = (setup: { readonly graceAccount: GraceAccount }) => walkthroughOwner(setup.graceAccount)

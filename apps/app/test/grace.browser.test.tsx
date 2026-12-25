@@ -2024,7 +2024,8 @@ it.each(["said", "tapped"] as const)("On the tablet a paused website task goes o
 });
 
 // spec/app/billCues.md, "Continue, said or tapped, puts the task back to work and gets the one next step"
-it("On the tablet a Continue tapped while Grace is speaking gets its next step when she has finished, and none once Margaret has typed", async () => {
+// spec/app/conversation.md, "A speech failure while she talks, Grace speaks, speech is paused or Grace is idle tells her and leaves Type usable"
+it("On the tablet a Continue tapped while Grace speaks waits for her to finish or her voice to fail, and Margaret's own words end it", async () => {
   let voice = Promise.withResolvers<unknown>();
   const { guided, index } = await askedWhatToTap();
   const startSpeech = vi.fn(() => voice.promise);
@@ -2064,6 +2065,17 @@ it("On the tablet a Continue tapped while Grace is speaking gets its next step w
   expect(sentTurn(requests[index + 4].body).said).toBe("Wait, what is this page?");
   await reply(index + 4, "This is the sign-in page.");
   expect(requests.length).toBe(index + 5);
+
+  await tapWhileSheSpeaks(index + 5, "Certainly.");
+  const { generation: token, messages } = workspace().assistant.conversation;
+  await act(() => guided.runtime.runPromise(Effect.flatMap(Workspaces, (desk) => desk.send({ type: "interact", input: { tag: "SpeechFailure", token, failure: "ServiceBusy" } }, sentBy("Host")))));
+  await expect.poll(() => requests.length).toBe(index + 7);
+  const afterFailure = sentTurn(requests[index + 6].body);
+  expect({ said: afterFailure.said, told: afterFailure.text.includes(taskGoesOn) }).toEqual({ said: undefined, told: true });
+  expect(workspace().assistant.conversation.messages.length).toBe(messages.length + 1);
+  voice.reject(new Error("Her voice stopped"));
+  await reply(index + 6, "Tap Sign in below.");
+  expect(requests.length).toBe(index + 7);
   expect(guided.pressed).toEqual([]);
 });
 

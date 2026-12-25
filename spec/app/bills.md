@@ -58,12 +58,19 @@ bill?" keeps it as hers; her Not now keeps that answer for that one email, so
 Grace does not ask about it again. A second mention of the same bill joins the
 one already kept. If the two show different amounts, neither is kept, because
 the website has the right one, and no later mention brings an amount back. The list belongs to the person signed in when she
-answered; another account on the tablet sees its own.
+answered; another account on the tablet sees its own, and an account the tablet
+[could not read](./setup.md) leaves the open list as it is.
+
+Until the tablet has read the list, no question about a bill is asked and nothing
+is kept. A saved list that cannot be read whole is left as it is, and nothing is
+kept in its place. The tablet reads it again when she opens Grace or goes to
+another place on the tablet.
 
 ```quint
 type BillActor = BillPerson | BillHost
 type BillList = { owner: str, bills: List[KeptBill] }
 pure val initial: BillList = { owner: "", bills: List() }
+pure def billsAreRead(list: BillList): bool = list.owner != ""
 pure val unreadAmount: BK::Balance = { known: false, amount: 0 }
 pure val noBill: KeptBill = {
   key: "", sources: List(), payee: "", site: "", account: "", dueDay: 0, amount: unreadAmount, amountsDiffer: false, paysItself: false,
@@ -161,12 +168,18 @@ pure def lawOnlySheSaysSheHasPaid(list: BillList, billKey: str): bool = not(canS
 Grace is told the bills of hers that matter for the answer first: those of a
 company she just named, then those not paid yet, then the latest. When some are
 left out, Grace is told so. She then never says there is no record of a bill, and
-asks which company and which month it was.
+asks which company and which month it was. While the list is not read, Grace is
+told that she could not look at the bills, so she says that, and not that there
+is no record.
 
 ```quint
 pure def tellsEveryBill(billsKept: int, billsTold: int): bool = billsTold >= billsKept
+pure def mayDenyABill(list: BillList, billsKept: int, billsTold: int): bool =
+  billsAreRead(list) and tellsEveryBill(billsKept, billsTold)
 pure def lawALeftOutBillIsNeverDenied(billsKept: int, billsTold: int): bool =
   billsTold < billsKept implies not(tellsEveryBill(billsKept, billsTold))
+pure def lawNoBillIsDeniedBeforeTheListIsRead(list: BillList, billsKept: int, billsTold: int): bool =
+  mayDenyABill(list, billsKept, billsTold) implies list.owner != ""
 pure val billsKeptValues = Set(0, 12, 13, 40)
 pure val billsToldValues = Set(0, 12, 30)
 ```
@@ -228,6 +241,7 @@ pure def billOffered(list: BillList, mail: BillEmail): BillOffered =
   else if (mail.spam or mail.sender == SenderFailed or mail.lookalike) CautionOnly
   else if (mail.saysPaid) NothingOffered
   else if (mail.mention.paysItself or kept.paysItself) PaysItself
+  else if (not(billsAreRead(list))) NothingOffered
   else if (kept.key != "") {
     if (mayBePaid(kept) or (kept.hers and alikeIsPaid)) LookFirst
     else if (kept.hers) HerBill
@@ -240,6 +254,8 @@ pure def shownAmount(list: BillList, mention: BillFound): BK::Balance = agreedAm
 pure def lawADoubtfulEmailOnlyWarns(list: BillList, mail: BillEmail): bool =
   (mail.isBill and mail.mention.site != "" and (mail.spam or mail.sender == SenderFailed or mail.lookalike)) implies
     billOffered(list, mail) == CautionOnly
+pure def lawNoBillIsAskedAboutBeforeTheListIsRead(list: BillList, mail: BillEmail): bool =
+  list.owner == "" implies Set(NothingOffered, CautionOnly, PaysItself).contains(billOffered(list, mail))
 pure def lawAnEmailAloneNeverMakesABillHers(list: BillList, mail: BillEmail): bool =
   billOffered(list, mail) == HerBill implies sameBillAs(list, mail.mention).hers
 ```

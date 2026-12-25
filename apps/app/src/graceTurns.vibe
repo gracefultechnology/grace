@@ -397,12 +397,12 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     // spec/app/conversation.md, "A turn may start without her words, marked with where it came from"
     const page = transcript.origin === "PageEvent" && source.origin === "FromPage" ? source.context : undefined
     if (transcript.generation !== token || (words === undefined && help === undefined && page === undefined)) return
-    if (try health.answersQuestion(token)) return
+    if (try health.answersQuestion(token)) return try openingOffers.end()
     if (words !== undefined && (try Effect.orDie(Effect.try(() => sendable(transcript)))) === undefined) {
       try purgePrivateMessages(workspace, token)
       return
     }
-    if (try turns.settlingReply(reminderAnswers(words, token, source.origin))) return
+    if (try turns.settlingReply(reminderAnswers(words, token, source))) return try openingOffers.end()
     // spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"
     if (try turns.settlingReply(openingOffers.answer(words, token, source.origin, authority))) return
     const piiSession = try pii.createSession()

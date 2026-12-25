@@ -13,6 +13,7 @@ import setupPrompts from "../src/setupPrompts.json" with { type: "json" };
 import type { WakePort } from "../src/graceSpeechPlatform.ts";
 import type { LocalPiiPort } from "../src/localPii.vibe";
 import { createKnownSecretRedactor, KNOWN_SECRET_PLACEHOLDER } from "../src/localPiiSession.ts";
+import type { PasswordVaultClient } from "../src/surfacePlugin.ts";
 import { deviceAgent, sentTurn } from "./appBrowserHelpers.tsx";
 import { liveCallWithAnna } from "./liveCall.ts";
 import { actOnScreen, mockNetworkReach, mount, tabletView, wakeBoundary } from "./screen.tsx";
@@ -427,10 +428,28 @@ it('Enable or disable local PII redaction and load or unload its model', async (
   const knownVaultRedactor = createKnownSecretRedactor(["Sunburst!42", "884422119900"]);
   const vaultFailures: ("unavailable" | "closed" | "rejected")[] = [];
   let vaultChecks = 0;
+  let accountVaultChecks = 0;
+  const vault: PasswordVaultClient = {
+    status: () => Promise.reject(new Error("not-admitted")),
+    unlock: () => Promise.reject(new Error("not-admitted")),
+    lock: () => Promise.reject(new Error("not-admitted")),
+    list: () => Promise.reject(new Error("not-admitted")),
+    anySaved: () => Promise.reject(new Error("not-admitted")),
+    openEditor: () => Promise.reject(new Error("not-admitted")),
+    remove: () => Promise.reject(new Error("not-admitted")),
+    reveal: () => Promise.reject(new Error("not-admitted")),
+    copy: () => Promise.reject(new Error("not-admitted")),
+    openAutofillSettings: () => Promise.reject(new Error("not-admitted")),
+    redactKnownSecrets: () => {
+      accountVaultChecks += 1;
+      return Promise.reject(new Error("not-admitted"));
+    },
+  };
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
     agent: device.agent,
     localPii: piiPort,
+    vault,
     privateView: {
       protect: () => Promise.resolve(),
       redactKnownSecrets: ({ text }) => {
@@ -520,6 +539,7 @@ it('Enable or disable local PII redaction and load or unload its model', async (
   await ask("What day is it?");
   await expect.poll(() => device.requests.length).toBe(5);
   vaultFailures.length = 0;
+  expect(accountVaultChecks).toBe(0);
 
   await click("Close Grace");
   await click("Settings");

@@ -3010,13 +3010,13 @@ it('Approve the website’s exact label for one step (spec/app/workspace.md, "St
   }
 });
 
+const savedShortcuts = "grace:home:shortcuts:v1";
 const startWithDefaultShortcuts = () => {
-  const key = "grace:home:shortcuts:v1";
-  const old = localStorage.getItem(key);
-  localStorage.removeItem(key);
+  const old = localStorage.getItem(savedShortcuts);
+  localStorage.removeItem(savedShortcuts);
   onTestFinished(() => {
-    if (old === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, old);
+    if (old === null) localStorage.removeItem(savedShortcuts);
+    else localStorage.setItem(savedShortcuts, old);
   });
 };
 
@@ -3062,7 +3062,7 @@ it("adds a site once across subdomains, edits and restores shortcuts, and opens 
     const addHeight = Number.parseFloat(getComputedStyle(save.element()).height);
     expect(addHeight).toBeGreaterThanOrEqual(48);
     await act(() => userEvent.click(save));
-    await expect.poll(() => localStorage.getItem(key)).toContain("My news");
+    await expect.poll(() => localStorage.getItem(savedShortcuts)).toContain("My news");
     await expect.element(add).not.toBeInTheDocument();
     await native.started("tab-1", "https://www.example.org/news");
     await native.report("tab-1", "https://www.example.org/news", 100, { pageError: null, securityBlocked: false });
@@ -3085,7 +3085,7 @@ it("adds a site once across subdomains, edits and restores shortcuts, and opens 
     await act(() => page.getByRole("textbox", { name: "Name", exact: true }).fill("My newspaper"));
     expect(actionHeight("Save changes")).toBe(addHeight);
     await press("Save changes", "editShortcut");
-    await expect.poll(() => localStorage.getItem(key)).toContain("My newspaper");
+    await expect.poll(() => localStorage.getItem(savedShortcuts)).toContain("My newspaper");
     await press("Remove Wikipedia");
     await expect.element(button("Remove")).toBeVisible();
     expect(actionHeight("Remove")).toBe(addHeight);
@@ -3094,13 +3094,13 @@ it("adds a site once across subdomains, edits and restores shortcuts, and opens 
     await expect.element(button("Edit Wikipedia")).toBeVisible();
     await press("Remove Wikipedia");
     await press("Remove", "removeShortcut");
-    await expect.poll(() => localStorage.getItem(key)).not.toContain("wikipedia.org");
+    await expect.poll(() => localStorage.getItem(savedShortcuts)).not.toContain("wikipedia.org");
     const restore = button("Restore default shortcuts");
     await expect.element(restore).toBeInTheDocument();
     restore.element().closest("section")?.scrollIntoView({ block: "end" });
     await expect.poll(() => window.innerHeight - restore.element().getBoundingClientRect().bottom).toBeGreaterThanOrEqual(112);
     await press("Restore default shortcuts", "restoreDefaultShortcuts");
-    await expect.poll(() => localStorage.getItem(key)).toContain("wikipedia.org");
+    await expect.poll(() => localStorage.getItem(savedShortcuts)).toContain("wikipedia.org");
     await expect.element(button("Edit My newspaper")).toBeVisible();
   } finally {
     await first.dispose();
@@ -3184,7 +3184,7 @@ it("The Spotify tile asks about Spotify's own app only where the real one can op
   expect(new Set(asked)).toEqual(new Set(["spotify"]));
 
   await first.dispose();
-  localStorage.setItem(key, JSON.stringify({ items: [
+  localStorage.setItem(savedShortcuts, JSON.stringify({ items: [
     { id: "spotify-web-player", title: "My music", subtitle: "Music", url: "https://open.spotify.com/", kind: "CustomShortcut" },
     { id: "spotify-2", title: "Spotify", subtitle: "Songs", url: "https://example.org/", kind: "CustomShortcut" },
   ] }));

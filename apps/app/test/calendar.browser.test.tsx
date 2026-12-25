@@ -13,6 +13,7 @@ import { lifetimeMs, type Offer } from "../gen/app__notices.ts";
 import { type Ask, type Event as ProposalEvent, Machine as Proposal } from "../gen/app__proposal.effect.vibe";
 import { proposalOf } from "../gen/app__proposal.ts";
 import { consent, type Request } from "../gen/app__request.ts";
+import { Machine as Setup } from "../gen/app__setup.effect.vibe";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { CalendarNews, day, dayOf, hour, longDate, midnight, timeLabel } from "../src/calendar.vibe";
 import { instant } from "../src/calendarWindow.vibe";
@@ -906,6 +907,8 @@ it("A bill kept for later waits in Reminders, and its due sheet names the websit
   const bill = list.getByRole("group", { name: "Pay the water bill" });
   const later = await runtime.runPromise(Effect.service(LaterThings));
   const care = await runtime.runPromise(Effect.service(CarePlatform));
+  await runtime.runPromise(Effect.flatMap(Setup, (setup) => setup.send({ type: "reportGraceService",
+    report: { tag: "GraceSignedOut", google: false, emailCode: false, smsCode: false }, link: { tag: "GoogleLinkUnknown" } })));
   await runtime.runPromise(Effect.flatMap(Intentions, (machine) => Stream.runHead(Stream.filter(machine.changes, (n) => n.owner !== ""))));
   const put = await act(() => runtime.runPromise(Effect.all([
     later.keep({ task: "PayBill", title: "Pay the water bill", site: "https://water.example", timeLabel: "8:01 am" }),

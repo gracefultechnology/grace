@@ -627,9 +627,12 @@ She presses nothing for it, and one Continue gets one answer. A tap starts a
 turn of Grace's that is not in Margaret's name. While Grace is still speaking,
 the tap waits, and the turn starts as soon as she has finished. It is
 forgotten only when Margaret has spoken, typed or stopped Grace since, because
-her own turn is then the answer, or when she has closed the chat. Her words are a turn of hers as always. With more in them, such as
-"Continue to the payment", with an offered answer still waiting, or with no
-task waiting, they are an ordinary request and the task stays as it was. A
+her own turn is then the answer, or when she has closed the chat. When only the
+voice service fails while Grace speaks, the tap still counts, and the next step
+comes in writing. Her words are a turn of hers as always. When a reminder is on
+the screen too, "I'm done" is [about the task, not the reminder](./calendar.md).
+With more in them, such as "Continue to the payment", with an offered answer
+still waiting, or with no task waiting, they are an ordinary request and the task stays as it was. A
 task that may not go on now, such as with no internet, stays paused.
 
 ```quint

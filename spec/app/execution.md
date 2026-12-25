@@ -154,8 +154,9 @@ Grace's list of [well-known websites](#a-name-that-fits-two-well-known-websites-
 else Grace asks "What's the website for Chase? It's on your bill." and she
 says or types it. The offer names the address it will open ("Shall I open
 chase.com?"), and only her yes opens it, also when the internet is already
-open on another website. While she stays on the internet, Grace does not ask
-again to open the website she last said yes to.
+open on another website. Her next words answer the offer or end it: after she has
+answered a reminder instead, a later "Okay" opens nothing. While she stays on
+the internet, Grace does not ask again to open the website she last said yes to.
 
 An address in Grace's own reply only says which website is meant. It picks
 one of those sources when both are the same website, meaning the same

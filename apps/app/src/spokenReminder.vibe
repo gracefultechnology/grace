@@ -1,5 +1,5 @@
 // spec/app/calendar.md, "Her voice counts only while Grace is listening"
-import { type VoiceOutcome, voiceOutcome } from "../gen/app__calendar.effect.vibe"
+import { reminderAnswer, type VoiceOutcome } from "../gen/app__calendar.effect.vibe"
 import { Machine as Notices } from "../gen/app__notices.effect.vibe"
 import { audible } from "../gen/app__preferences.effect.vibe"
 import type { Origin } from "../gen/app__request.effect.vibe"
@@ -16,14 +16,14 @@ export effect function spokenReminders(workspace: Workspaces.Shape) {
   const care = try Effect.serviceOption(CarePlatform)
   const notices = try Effect.serviceOption(Notices)
 
-  effect function answered(heard: string): (string | undefined)!! {
+  effect function answered(heard: string, websiteWaits: boolean): (string | undefined)!! {
     if (Option.isNone(care) || Option.isNone(notices)) return undefined
     const snapshot = try care.value.snapshot()
     const state = try notices.value.get()
     const due = try sync(() => reminderOnSheet(snapshot, state))
     if (due === undefined) return undefined
     const sinceAsked = (try Clock.currentTimeMillis) - (due.saidAt ?? 0)
-    const next: VoiceOutcome = voiceOutcome(plainWords(heard), true, sinceAsked, due.snoozes)
+    const next: VoiceOutcome = reminderAnswer(plainWords(heard), true, websiteWaits, sinceAsked, due.snoozes)
     const later = try sync(() => reminderCanSnooze(due))
     const tapNow = later ? "Please tap I did it, Later or Not today." : "Please tap I did it or Not today."
     if (next === "LeavesItToGrace") return undefined
@@ -34,12 +34,12 @@ export effect function spokenReminders(workspace: Workspaces.Shape) {
     return next === "RecordsDone" ? `I wrote down “${due.title}” as done.` : until ? `I’ll ask you again at ${until}.` : "I’ll ask you again in 15 minutes."
   }
 
-  return effect (words: string | undefined, token: number, origin: Origin) => {
+  return effect (words: string | undefined, token: number, { origin, websiteWaits = false }: { readonly origin: Origin; readonly websiteWaits?: boolean }) => {
     if (origin !== "Spoken" || words === undefined) return false
     return try Effect.uninterruptible(effect {
       const before = try workspace.get()
       if (privateSurfaceActive(before) || before.assistant.conversation.generation !== token || before.assistant.conversation.turn !== "Thinking") return false
-      const text = try answered(words)
+      const text = try answered(words, websiteWaits)
       if (text === undefined) return false
       workspace.send({ type: "interact", input: { tag: "Respond", token, text, isQuestion: false, answers: [], audible: audible(before.preferences.session) } }, sentBy("Host")) catch () => undefined
       return true

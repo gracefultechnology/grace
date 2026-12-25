@@ -631,10 +631,10 @@ pure def lawReadsOnlyThePageOnScreen(f: Files, quarantined: bool, susanOnly: boo
 
 The tablet makes no speech of its own, so reading aloud needs the internet.
 It ends at the last word, on Stop, when she turns the page or leaves the
-paper, when the connection drops, and when she or Grace talks or a call
-comes in; the button is then Read it to me again. When it cannot be done one
-plain line says why: the page has no words, this tablet cannot read the words
-in such a paper, it may be about her health, the sound is off, there is no
+paper, when the connection drops, and when she or Grace talks, a reminder is
+said out loud or a call comes in; the button is then Read it to me again. When
+it cannot be done one plain line says why: the page has no words, this tablet
+cannot read the words in such a paper, it may be about her health, the sound is off, there is no
 internet, or the voice did not answer. A page without words is offered to
 Grace instead. One reading goes on at a time: a second tap begins it again,
 and Stop ends it even before the first word. The voice is a cloud service

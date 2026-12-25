@@ -34,6 +34,7 @@ import type { AccountBridge } from "../src/accountPlugin.ts"
 import type { EmbeddedAgent } from "../src/agentPlugin.ts"
 import { createEnclaveClient, householdEnclave } from "../src/enclaveClient.vibe"
 import { startLoopbackEnclave } from "./loopbackEnclave.ts"
+import { cloudModel, plainAnswer, scriptedModel, type ScriptedModel } from "./scriptedModel.ts"
 import { signedOutTablet } from "./tabletAccount.ts"
 import { accounts } from "../src/accounts.vibe"
 import { sentBy } from "../src/actors.auth.vibe"
@@ -434,6 +435,18 @@ effect function openGraceOnInternet() {
   try Stream.runHead(Stream.filter(desk.changes, ({ assistant }) => assistant.conversation.messages.length > 0))
   try desk.send({ type: "visit", destination: "Browser" }, sentBy("Person"))
   return desk
+}
+
+// spec/app/setup.md, "Household requests belong to the account signed in when they were asked"
+effect function accountRead(report: Setup.GraceAccount) {
+  const setup = try Setup.Machine
+  try setup.send({ type: "reportGraceService", report, link: { tag: "GoogleLinkUnknown" } })
+}
+const nobodySignedIn = accountRead({ tag: "GraceSignedOut", google: false, emailCode: false, smsCode: false })
+const billsOpened = effect () => {
+  const bills = try Bills
+  try nobodySignedIn
+  try Stream.runHead(Stream.filter(bills.changes, ({ owner }) => owner !== ""))
 }
 
 effect function loadSite(desk: Workspace.Machine.Shape, url: string) {
@@ -1027,7 +1040,7 @@ describe("Grace story-driven QA coverage", () => {
       const water = { ref: "acct-1/bill-1", from: "Utility Water Billing <billing@mail.utility.example>", fromAddress: "billing@mail.utility.example", subject: "Your water bill is ready",
         body: "Account ending in 4471. Amount due: $64.20. Due date: July 24, 2026. Pay at https://pay.elsewhere.example now.", spam: false, authentication: passed }
       const read = (change: Partial<typeof water>, herSites: readonly string[] = []) => billEmailOf({ ...water, ...change }, today, herSites)
-      const offered = (change: Partial<typeof water>, herSites: readonly string[] = []) => billOffered(noBills, read(change, herSites))
+      const offered = (change: Partial<typeof water>, herSites: readonly string[] = []) => billOffered({ ...noBills, owner: "margaret" }, read(change, herSites))
       const seen = read({})
       assert.deepEqual(seen.mention, { ref: "acct-1/bill-1", payee: "Utility Water", site: "utility.example", account: "4471", dueDay: today + 10, amount: { known: true, amount: 6420 }, paysItself: false })
       assert.equal(seen.sender, "SenderPassed")
@@ -1070,6 +1083,7 @@ describe("Grace story-driven QA coverage", () => {
       const care = try CarePlatform
       const shortcuts = try HomeShortcuts
       const desk = try Workspace.Machine
+      try billsOpened()
       const today = dayOf(at)
       const mention = { ref: "acct-1/bill-1", payee: "Utility Water", site: "utility.example", account: "4471", dueDay: today + 10, amount: { known: true, amount: 6420 }, paysItself: false }
       const notHers = { ...mention, ref: "acct-1/other", site: "other.example", payee: "Other" }
@@ -1134,6 +1148,66 @@ describe("Grace story-driven QA coverage", () => {
     }
   })
 
+  // spec/app/bills.md, "A bill is kept only on her own answer, and each bill once"
+  // spec/app/bills.md, "Grace says she has no record of a bill only when she was told every bill"
+  // spec/app/setup.md, "Household requests belong to the account signed in when they were asked"
+  it.effect("Her bills stay open while the account cannot be read, and a saved list the tablet cannot read is left alone until it can", () => effect {
+    const at = Date.UTC(2026, 6, 14, 12)
+    try TestClock.setTime(at)
+    const saved = () => Object.entries(webView.window.localStorage).filter(([key]) => key.includes("grace:bills")).map(([, value]) => value)
+    const record = "you have no record of it"
+    const water = { ref: "acct-1/bill-1", payee: "Utility Water", site: "utility.example", account: "4471", dueDay: dayOf(at) + 10, amount: { known: true, amount: 6420 }, paysItself: false }
+    const mail = { isBill: true, saysPaid: false, spam: false, sender: "SenderPassed" as const, lookalike: false, mention: water }
+    const gas = { ...water, ref: "acct-1/gas", payee: "City Gas", site: "gas.example" }
+    const settle = effect () => { for (let turn = 0; turn < 200; turn += 1) try Effect.yieldNow }
+    const told = (list: BillList) => billsTold(list, (text) => text).join(" ")
+    try sync(() => { webView.window.localStorage.clear() })
+    provide application(undefined) {
+      const bills = try Bills
+      try accountRead({ tag: "AccountUnavailable" })
+      try settle()
+      const unread = try bills.get()
+      const refused = try bills.answer(water, true)
+      const nothingSaved = try sync(saved)
+      try billsOpened()
+      const kept = try bills.answer(water, true)
+      const paid = try bills.sayPaid((sameBillAs(try bills.get(), water)).key)
+      try accountRead({ tag: "AccountUnavailable" })
+      try settle()
+      const still = try bills.get()
+      const more = try bills.answer(gas, true)
+      try Effect.try(() => {
+        assert.deepEqual([unread, refused, nothingSaved], [noBills, false, []])
+        assert.equal(billOffered(unread, mail), "NothingOffered")
+        assert.include(told(unread), "You could not look at the person’s bills yet.")
+        assert.notInclude(told(unread), "You have no record of any bill")
+        assert.include(told(unread), `never say ${record}`)
+        assert.deepEqual([kept, paid, more], [true, true, true])
+        assert.equal(still.owner, "person")
+        assert.equal(payAnswer(sameBillAs(still, water)), "PaidInHerWords")
+      })
+    }
+    const whole = try sync(() => saved()[0] ?? "")
+    const storedKey = try sync(() => Object.keys(webView.window.localStorage).find((key) => key.includes("grace:bills")) ?? "")
+    try sync(() => { webView.window.localStorage.setItem(storedKey, "{half") })
+    provide application(undefined) {
+      const bills = try Bills
+      const desk = try Workspace.Machine
+      try nobodySignedIn
+      try settle()
+      const refused = try bills.answer(water, true)
+      const unread = try bills.get()
+      const left = try sync(saved)
+      try sync(() => { webView.window.localStorage.setItem(storedKey, whole) })
+      try desk.send({ type: "visit", destination: "Email" }, sentBy("Person"))
+      const read = Option.getOrThrow(try Stream.runHead(Stream.filter(bills.changes, ({ owner }) => owner !== "")))
+      try Effect.try(() => {
+        assert.deepEqual([refused, unread, left], [false, noBills, ["{half"]])
+        assert.deepEqual(read.bills.map(({ payee }) => payee).toSorted(), ["City Gas", "Utility Water"])
+      })
+    }
+  })
+
   // spec/app/bills.md, "A bill she checked on the company's website is kept too, so its payment is remembered"
   // spec/app/bills.md, "Help me pay opens an address from her own Home shortcuts, never one from the email"
   it.effect("a bill she checked on its website is kept once its due day was shown, and an email that may be it offers no second payment", () => effect {
@@ -1144,6 +1218,7 @@ describe("Grace story-driven QA coverage", () => {
       const guide = try Walkthrough
       const shortcuts = try HomeShortcuts
       const desk = try Workspace.Machine
+      try billsOpened()
       const today = dayOf(at)
       const { owner } = try bills.get()
       const kept = (seen: BillList) => seen.bills.filter(({ site }) => site === "power.example")
@@ -2640,6 +2715,7 @@ describe("Grace story-driven QA coverage", () => {
       const list = try LaterList.Machine
       const kept = try LaterThings
       const care = try CarePlatform
+      try nobodySignedIn
       try Stream.runHead(Stream.filter(list.changes, (n) => n.owner !== ""))
       const startDate = try sync(() => reminderDate(dayOf(Date.now()) + 2))
       const put = try kept.keep({ task: "BookAppointment", title: "Book clinic visit", site: "https://clinic.example", startDate })
@@ -3077,15 +3153,15 @@ describe("Grace story-driven QA coverage", () => {
     }
   })
 
-  const tabletAgent = (asked: string[]): EmbeddedAgent => {
+  const tabletAgent = (model: ScriptedModel): EmbeddedAgent => {
     const listeners = new Map<string, (input: unknown) => void>()
     const emptyRoom = { status: 201, data: { conversation: { id: "conversation-1", roomId: "room-1" } } }
     return {
       getStatus: () => Promise.resolve({ state: "running" }),
       request: ({ path }) => Promise.resolve(path === "/api/conversations" ? emptyRoom : { status: 200, data: { enabled: false, loaded: false } }),
       requestStream: ({ id, body }) => {
-        asked.push(JSON.stringify(body))
-        const fullText = JSON.stringify({ text: "The model answered.", actions: [], isQuestion: false, answers: [] })
+        model.asked.push(JSON.stringify(body))
+        const fullText = JSON.stringify(model.reply)
         listeners.get("streamData")?.({ id, data: JSON.stringify({ type: "done", fullText }) })
         listeners.get("streamEnd")?.({ id, status: 200 })
         return Promise.resolve({ id })
@@ -3104,9 +3180,9 @@ describe("Grace story-driven QA coverage", () => {
       const at = (minutes: number) => instant(5000, minutes)
       try TestClock.setTime(try sync(() => at(8 * 60)))
       try sync(() => { webView.window.localStorage.clear() })
-      const sentToModel: string[] = []
-      const host = answers === "the cloud" ? { url: "http://127.0.0.1:9", key: "unused" } : { native: false, agent: tabletAgent(sentToModel) }
-      provide application(undefined, undefined, host) {
+      const model = scriptedModel()
+      const host = answers === "the cloud" ? { url: "http://127.0.0.1:9", key: "unused" } : { native: false, agent: tabletAgent(model) }
+      provide Layer.provide(application(undefined, undefined, host), Layer.succeed(FetchHttpClient.Fetch, cloudModel(model))) {
         const care = try CarePlatform
         const desk = try Workspace.Machine
         const heard = try Conversation
@@ -3149,6 +3225,36 @@ describe("Grace story-driven QA coverage", () => {
         try TestClock.adjust("15 minutes")
         const again = try asked("Water the orchids")
         const afterLater = try say("I did it")
+        const askedForReminders = [...model.asked]
+
+        // spec/app/execution.md, "The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it"
+        const reminderNamed = (title: string) => Effect.map(care.snapshot(), ({ reminders }) => reminders.find((r) => r.title === title))
+        try care.markReminderDone((try reminderNamed("Water the orchids"))?.id ?? "")
+        for (const [title, timeLabel] of [["Check the mail", "8:40 am"], ["Close the window", "8:45 am"]])
+          try care.addTabletReminder({ title, timeLabel, recurrence: "Once", tellFamily: false })
+        model.reply = { ...plainAnswer, text: "I can open it.", actions: [{ kind: "beginTask", task: "WebWalkthrough", goal: "Pay the bill", site: "https://www.example.com", name: "Example" }] }
+        const offered = try say("I want to pay my bill at example dot com")
+        model.reply = plainAnswer
+        try TestClock.setTime(at(8 * 60 + 40))
+        try asked("Check the mail")
+        const didIt = try say("I did it")
+        const askedBefore = model.asked.length
+        const okay = try say("Okay")
+        const afterOkay = { surface: (try desk.get()).device.surface, asked: model.asked.length - askedBefore }
+
+        // spec/app/billCues.md, "Continue, said or tapped, puts the task back to work and gets the one next step"
+        const guide = try Walkthrough
+        try desk.send({ type: "visit", destination: "Browser" }, sentBy("Person"))
+        try loadSite(desk, "https://water.example/bill")
+        const begun = try guide.begin({ kind: "WebWalkthrough", goal: "Sign in to Water", owner: "person", account: "acct-1" })
+        try desk.send({ type: "stop" }, sentBy("Person"))
+        try TestClock.setTime(at(8 * 60 + 45))
+        try asked("Close the window")
+        const waiting = (try desk.get()).assistant.activity
+        const imDone = try say("I’m done.")
+        const afterImDone = { activity: (try desk.get()).assistant.activity, reminder: (try reminderNamed("Close the window"))?.outcome, asked: model.asked.length - askedBefore }
+        const windowDone = try say("I did it")
+        const windowOutcome = (try reminderNamed("Close the window"))?.outcome
         const tapNow = "Please tap I did it, Later or Not today."
         const outcomes = (cat: string, orchids: string) => [["Take a walk", "Done"], ["Feed the cat", cat], ["Water the orchids", orchids]]
         try Effect.try(() => {
@@ -3161,7 +3267,13 @@ describe("Grace story-driven QA coverage", () => {
           assert.match(later.reply ?? "", /^I’ll ask you again at 8:2\d am\.$/)
           assert.deepStrictEqual(later.outcomes, outcomes("Done", "Snoozed"))
           assert.deepStrictEqual(afterLater, { reply: tapNow, outcomes: outcomes("Done", "Reminded") })
-          assert.deepStrictEqual(sentToModel, [])
+          assert.deepStrictEqual(askedForReminders, [])
+          assert.deepStrictEqual([offered.reply, didIt.reply], ["Shall I open example.com?", "I wrote down “Check the mail” as done."])
+          assert.deepStrictEqual([okay.reply, afterOkay], ["The model answered.", { surface: "Home", asked: 1 }])
+          assert.deepStrictEqual([begun, waiting], [true, "Paused"])
+          assert.equal(imDone.reply, "The model answered.")
+          assert.deepStrictEqual(afterImDone, { activity: "Rechecking", reminder: "Reminded", asked: 2 })
+          assert.deepStrictEqual([windowDone.reply, windowOutcome], ["I wrote down “Close the window” as done.", "Done"])
         })
       }
     })
@@ -3193,6 +3305,7 @@ describe("Grace story-driven QA coverage", () => {
       const desk = try Workspace.Machine
       const list = try LaterList.Machine
       try desk.send({ type: "openGrace" }, sentBy("Person"))
+      try nobodySignedIn
       try Stream.runHead(Stream.filter(list.changes, (n) => n.owner !== ""))
       const emailed = try offeredAfter("Pay the water bill at nine", [{ ...water, site: "https://water-billing-pay.example", timeLabel: "9:00 am" }],
         "The email says to pay at https://water-billing-pay.example.")
@@ -3230,6 +3343,7 @@ describe("Grace story-driven QA coverage", () => {
       const list = try LaterList.Machine
       const later = try LaterThings
       const notices = try Notices.Machine
+      try nobodySignedIn
       const [bill, food] = Option.getOrThrow(try Stream.runHead(Stream.filter(list.changes, (n) => n.things.length === 2))).things
       try TestClock.adjust("4 minutes")
       try Stream.runHead(Stream.filter(notices.changes, (n) => Notices.sheetShows(n).tag === "ReminderSheet"))
@@ -3269,6 +3383,8 @@ describe("Grace story-driven QA coverage", () => {
     })
     provide application(undefined, undefined, { url: "http://127.0.0.1:9", key: "unused" }) {
       const later = try LaterThings
+      try nobodySignedIn
+      for (let turn = 0; turn < 200; turn += 1) try Effect.yieldNow
       const kept = try later.keep({ task: "PayBill", title: "Pay the water bill", site: "https://water.example", timeLabel: "9:00 am" })
       const { reminders } = try (try CarePlatform).snapshot()
       const saved = try sync(() => Object.entries(webView.window.localStorage).filter(([key]) => key.includes("grace.later")).map(([, value]) => value))

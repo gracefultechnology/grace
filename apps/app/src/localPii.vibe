@@ -226,8 +226,8 @@ export const localPii = (
     effect redactKnownSecrets(text: string) {
       if (text === "") return text
       const fromPort = port?.redactKnownSecrets
-      const fromVault = vault?.redactKnownSecrets
       const fromPrivateView = privateView?.redactKnownSecrets
+      const fromVault = fromPrivateView === undefined ? vault?.redactKnownSecrets : undefined
       const checks: ((text: string) => Promise<KnownSecretRedactionResult>)[] = [
         ...(fromPort === undefined ? [] : [(value: string) => fromPort(value)]),
         ...(fromVault === undefined ? [] : [(value: string) => fromVault(value)]),

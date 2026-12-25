@@ -5,6 +5,7 @@ import { Effect, Latch, ManagedRuntime, SubscriptionRef } from "effect";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { joinLimitMs, speechFailureText, unfinishedWaitMs } from "../gen/app__conversation.ts";
 import { aloudLine } from "../gen/app__files.ts";
+import { Machine as Notices } from "../gen/app__notices.effect.vibe";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { canStartReadReview } from "../gen/app__workspace.ts";
 import { sentBy } from "../src/actors.auth.vibe";
@@ -858,7 +859,10 @@ it('Read it to me says the words of the page on screen in the cloud voice, stops
   waiting.resolve(undefined);
   await soon(() => relay.finishes).toBe(3);
   expect(relay.sockets.length).toBe(3);
-  await runtime.runPromise(reader.stop());
+  await runtime.runPromise(Effect.flatMap(Notices, (notices) =>
+    Effect.andThen(notices.send({ type: "remindDue", subject: "Take a walk" }, sentBy("App")), notices.send({ type: "speakDueReminder" }, sentBy("App")))));
+  await soon(() => paper().aloud.page).toBe(0);
+  expect(paper().line).toBe("");
   await soon(() => relay.sockets.map(({ readyState }) => readyState)).toEqual([3, 3, 3]);
   expect(paper().aloud.page).toBe(0);
 

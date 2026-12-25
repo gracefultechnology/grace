@@ -11,7 +11,7 @@ import { CarePlatform } from "./carePlatform.vibe"
 import { dispatchAgentAction } from "./kinds/agentAction.vibe"
 import { withhold } from "./private.ts"
 import type { WalkthroughTaskKind } from "./reply.schema.ts"
-import { Walkthrough, walkthroughOwner } from "./walkthrough.vibe"
+import { listOwners, Walkthrough } from "./walkthrough.vibe"
 
 const prefix = "grace.later.v1:"
 const Saved = Schema.fromJsonString(Schema.Struct({ things: Schema.Array(Schemas.KeptThing), nextId: Schema.Int }))
@@ -103,8 +103,7 @@ const actions = Layer.effect(LaterThings, effect {
 
   const named = (id: number) => Effect.map(list.get(), (n) => n.things.find((t) => t.id === id))
 
-  const owners = Stream.changes(Stream.map(setup.changes, ({ graceAccount }) => walkthroughOwner(graceAccount)))
-  try fork.scoped Stream.runForEach(owners, (owner) => gate.withPermit(load(owner)))
+  try fork.scoped Stream.runForEach(listOwners(setup), (owner) => gate.withPermit(load(owner)))
   const settled = Stream.changesWith(Stream.map(workspace.changes, (w) => ({ task: w.assistant.taskId, own: w.commitmentTask !== "" && w.commitmentTask === w.assistant.taskId, result: w.commitment })),
     (a, b) => a.task === b.task && a.own === b.own && a.result === b.result)
   const reminders = Stream.changesWith(Stream.map(care.changes, (s) => s.reminders), Object.is)

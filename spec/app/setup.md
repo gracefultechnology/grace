@@ -1384,7 +1384,11 @@ shown, or nobody is signed in on a configured build, no further household
 request beyond the health check leaves the tablet for that session. An account
 the tablet is still checking, or could not read, is not a sign-out: the tablet
 does not know whose household it is, so nothing that depends on a household is
-settled from it.
+settled from it. The lists kept on the tablet for each account, [her
+bills](./bills.md) and the [things for later](./intents.md), follow the same
+account. While it is not read, the list that is open stays open, and none opens
+if none was. Only a tablet nobody is signed in on opens the list kept without an
+account.
 
 ```quint
 type HouseholdReachStatus = HouseholdLocal | HouseholdUnchecked | HouseholdConnected | HouseholdDenied
@@ -1402,6 +1406,16 @@ pure def lawAnAccountNotReadIsNotASignOut(account: GraceAccount): bool =
   ((account == CheckingAccount or account == AccountUnavailable) implies householdAccountUnread(account)) and
   (householdAccountUnread(account) implies isSetUp(account)) and
   ((householdCaller(account) == "" and not(householdAccountUnread(account))) implies not(isSetUp(account)))
+pure val nobodysList: str = "person"
+pure def listOwner(account: GraceAccount, openFor: str): str =
+  if (householdAccountUnread(account)) openFor
+  else if (householdCaller(account) == "") nobodysList
+  else householdCaller(account)
+pure def lawAnAccountNotReadKeepsTheOpenList(account: GraceAccount, openFor: str): bool =
+  householdAccountUnread(account) implies listOwner(account, openFor) == openFor
+pure def lawOnlyASignedOutTabletOpensTheListWithoutAnAccount(account: GraceAccount, openFor: str): bool =
+  (listOwner(account, openFor) == nobodysList and openFor != nobodysList and householdCaller(account) != nobodysList) implies
+    not(isSetUp(account))
 pure def householdReplyApplies(issuedFor: str, activeCaller: str): bool =
   issuedFor != "" and issuedFor == activeCaller
 pure def householdReachFor(caller: str, configured: bool): HouseholdReach = {
@@ -1438,6 +1452,7 @@ pure def lawAnAnswerForAnotherAccountChangesNothing(reach: HouseholdReach, calle
 pure def lawOnlyTheHealthCheckLeavesARefusedTablet(reach: HouseholdReach, caller: str, path: str): bool =
   (reach.status == HouseholdDenied and householdRequestAllowed(reach, caller, path)) implies path == householdHealthRoute
 pure val issuedForValues: Set[str] = Set("", "known", "other")
+pure val openForValues: Set[str] = Set("", "known", nobodysList)
 pure val activeCallerValues: Set[str] = Set("", "known", "other")
 pure val callerValues: Set[str] = Set("", "known", "other")
 pure val configuredValues: Set[bool] = Set(false, true)
@@ -2254,6 +2269,8 @@ pure val graceAccountSpeechDisclosureCall: NativeCall = { plugin: "GraceAccount"
 pure val graceAccountPrepareSpeechCall: NativeCall = { plugin: "GraceAccount", method: "prepareSpeech", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountPasswordRecoveryStatusCall: NativeCall = { plugin: "GraceAccount", method: "passwordRecoveryStatus", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
 pure val graceAccountShowPasswordRecoveryCall: NativeCall = { plugin: "GraceAccount", method: "showPasswordRecovery", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
+pure val graceAccountPasswordLinkStatusCall: NativeCall = { plugin: "GraceAccount", method: "passwordLinkStatus", does: "", as: "", platforms: Set(Android), permissions: Set(Keychain), machine: reflected }
+pure val graceAccountLinkPasswordsCall: NativeCall = { plugin: "GraceAccount", method: "linkPasswords", does: "", as: "", platforms: Set(Android), permissions: Set(Keychain), machine: reflected }
 pure val graceAccountDismissPasswordRecoveryCall: NativeCall = { plugin: "GraceAccount", method: "dismissPasswordRecovery", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
 pure val matchingLoginCall: NativeCall = { plugin: "GracePrivateView", method: "matchingLogin", does: "", as: "", platforms: Set(Android), permissions: Set(Keychain), machine: reflected }
 pure val managePaymentCardsCall: NativeCall = { plugin: "GracePrivateView", method: "managePaymentCards", does: "", as: "", platforms: Set(Android), permissions: Set(Keychain), machine: reflected }

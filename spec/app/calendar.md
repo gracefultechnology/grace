@@ -865,6 +865,12 @@ already said as often as it may be, Grace asks for a tap as well. Any other
 words are an ordinary request to Grace and leave the reminder as it is. A
 spoken answer never opens the microphone by itself.
 
+"I'm done", "Done", "It's done" and "All done" do not say what is done. While
+Grace also waits for a step of Margaret's on a website, they are about the
+website: "I'm done" [goes on with the task](./billCues.md) and nothing is
+recorded for the reminder, which stays on the screen. "I did it" and a tap
+still answer it.
+
 ```quint
 pure val listenFor: int = 20000
 type SpokenAnswer = SaysDidIt | SaysLater | SaysNotToday | SaysSomethingElse
@@ -880,7 +886,10 @@ pure def voiceOutcome(heard: str, sheetUp: bool, sinceAsked: int, laters: int): 
   else if (spokenAnswer(heard) == SaysDidIt) RecordsDone
   else if (spokenAnswer(heard) == SaysLater and laters < maxSnoozes) RecordsLater
   else AsksForHerTap
-pure val heardValues = Set("i did it", "later", "not today", "i did it yesterday", "")
+pure def saysOnlyDone(heard: str): bool = Set("done", "it's done", "all done", "i'm done").contains(heard)
+pure def reminderAnswer(heard: str, sheetUp: bool, websiteWaits: bool, sinceAsked: int, laters: int): VoiceOutcome =
+  if (websiteWaits and saysOnlyDone(heard)) LeavesItToGrace else voiceOutcome(heard, sheetUp, sinceAsked, laters)
+pure val heardValues = Set("i did it", "i'm done", "done", "later", "not today", "i did it yesterday", "")
 pure val sheetUpValues = Set(true, false)
 pure val sinceAskedValues = Set(-1, 0, 20000, 20001)
 pure val latersValues = Set(0, 1, 2)
@@ -891,6 +900,10 @@ pure def lawNotTodayAloudAsksForHerTap(heard: str, sinceAsked: int, laters: int)
   spokenAnswer(heard) == SaysNotToday implies voiceOutcome(heard, true, sinceAsked, laters) == AsksForHerTap
 pure def lawUnclearWordsRecordNothing(heard: str, sheetUp: bool, sinceAsked: int, laters: int): bool =
   spokenAnswer(heard) == SaysSomethingElse implies voiceOutcome(heard, sheetUp, sinceAsked, laters) == LeavesItToGrace
+pure def lawDoneIsAboutTheWebsiteThatWaits(heard: str, sheetUp: bool, sinceAsked: int, laters: int): bool =
+  (saysOnlyDone(heard) implies reminderAnswer(heard, sheetUp, true, sinceAsked, laters) == LeavesItToGrace) and
+  (not(saysOnlyDone(heard)) implies reminderAnswer(heard, sheetUp, true, sinceAsked, laters) == voiceOutcome(heard, sheetUp, sinceAsked, laters)) and
+  reminderAnswer(heard, sheetUp, false, sinceAsked, laters) == voiceOutcome(heard, sheetUp, sinceAsked, laters)
 pure def alwaysVoiceOnlyWhileListening(c: Calendar): bool =
   (c.outcome.how == ByVoice implies (c.outcome.at <= c.outcome.saidAt + listenFor and c.outcome.saidAt <= c.outcome.at)) and
   c.outcome.saidAt <= c.clock and c.outcome.at <= c.clock

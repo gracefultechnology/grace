@@ -1026,7 +1026,8 @@ pure def lawOfflineFailuresSpeakOfTheConnection(online: bool, onWifi: bool, fail
 
 The failure ends capture and any spoken reply, and writes its explanation in
 the transcript. The written reply, the draft and the current question stay, and
-words she was saying join the draft.
+words she was saying join the draft. It is no act of hers, so a Continue she
+tapped before it still counts.
 Nothing reopens the microphone by itself. A failure while Grace is thinking is
 a response failure, not a speech failure. If the voice service fails then with
 words of hers on screen, nothing is written about it: the Mic switch shows off, her
@@ -1057,6 +1058,15 @@ pure def speechFailure(c: Conversation, token: int, failure: SpeechFailure, by: 
 pure def stepSpeechFailureStopsVoice(before: Conversation, via: str, after: Conversation): bool =
   via == "speechFailure" implies
     not(after.voice) and after.turn == Ready and after.generation > before.generation and after.question == before.question
+pure def onlySpeechFailedSince(c: Conversation, now: Conversation): bool =
+  now.generation == c.generation + 1 and now.exchange == c.exchange and now.origin == c.origin and
+  now.turn == Ready and not(now.voice) and now.messages.length() > c.messages.length()
+pure def lawAToldSpeechFailureIsNoActOfHers(c: Conversation, token: int, failure: SpeechFailure, by: ConversationActor): bool =
+  (canSpeechFailure(c, token, failure, by) and not(toldByTablet(speechFailureText(failure)))) implies
+    onlySpeechFailedSince(c, speechFailure(c, token, failure, by))
+pure def lawStopTalkAndHerWordsAreNoSpeechFailure(c: Conversation, text: str, by: ConversationActor): bool =
+  not(onlySpeechFailedSince(c, quiet(c, by))) and not(onlySpeechFailedSince(c, talk(c, by))) and
+    not(onlySpeechFailedSince(c, submitted(text, c)))
 pure def turnsMicOff(c: Conversation, replacedBefore: bool, fellBehind: bool, wordsShown: bool): bool =
   c.voice and c.turn == Thinking and (wordsShown or (thinksAboutWhatSheSaid(c) and (replacedBefore or fellBehind)))
 pure def replacesSession(c: Conversation, replacedBefore: bool, fellBehind: bool, wordsShown: bool): bool =
