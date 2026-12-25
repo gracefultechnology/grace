@@ -384,6 +384,7 @@ export effect function applyScreenControl(
   pointerRef: Ref.Ref<RemotePointer | null>,
   control: LiveCallControl,
   doc: Document | undefined,
+  scope: Scope.Scope,
   options?: {
     readonly remoteControlEnabled?: boolean
     readonly liveCall?: LiveCall
@@ -457,6 +458,13 @@ export effect function applyScreenControl(
     return recorded
   }
   try Ref.set(pointerRef, { who: parsed.who, x: parsed.x, y: parsed.y, kind: parsed.msg.kind })
+  const settle = (applied: boolean, error = "target_not_actionable") => effect {
+    const after = try remote.state()
+    try publishAck(applied ? "Applied" : "Rejected", applied ? undefined : error)
+    if (parsed.msg.kind !== "Point") {
+      try publishViewport(after.videoRedacted, after.viewportEpoch)
+    }
+  }
   let applied = parsed.msg.kind === "Point"
   if (verdict === "AcceptedCommand") {
     const accepted = { ...parsed, msg }
@@ -473,21 +481,21 @@ export effect function applyScreenControl(
     } else if (screenCapture !== undefined && session?.active === true) {
       const typable = msg.kind !== "TypeText" || doc === undefined || focusForNativeText(doc, accepted)
       const nativeInput = typable ? toNativeRemoteAction(accepted, doc) : undefined
-      const injected = nativeInput === undefined
-        ? undefined
-        : (tryPromise(() => screenCapture.injectRemoteAction(nativeInput)) catch () => undefined)
-      applied = injected?.accepted === true
+      if (nativeInput !== undefined) {
+        const answer = Effect.try(() => screenCapture.injectRemoteAction(nativeInput)) catch () => undefined
+        try fork.in(scope) effect {
+          const injected = tryPromise(() => Promise.resolve(answer)) catch () => undefined
+          try settle(injected?.accepted === true, injected?.reason)
+        }
+        return true
+      }
     } else if (doc !== undefined) {
       applied = dispatchScreenControl(doc, accepted, {
         onNavigate: (nav) => dispatchWorkspaceNavigate(nav, doc),
       })
     }
   }
-  const after = try remote.state()
-  try publishAck(applied ? "Applied" : "Rejected", applied ? undefined : "target_not_actionable")
-  if (parsed.msg.kind !== "Point") {
-    try publishViewport(after.videoRedacted, after.viewportEpoch)
-  }
+  try settle(applied)
   return true
 }
 

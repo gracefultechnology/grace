@@ -1618,7 +1618,7 @@ export const carePlatform = (
       (control) => gate.withPermits(1)(effect {
         const d = try Ref.get(domainRef)
         const remoteOn = try isRemoteControlEnabled()
-        if (try applyScreenControl(d.remote, remotePointerRef, control, currentDocument(), {
+        if (try applyScreenControl(d.remote, remotePointerRef, control, currentDocument(), scope, {
           remoteControlEnabled: remoteOn,
           liveCall,
           screenCapture,

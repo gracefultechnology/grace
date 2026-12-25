@@ -101,7 +101,7 @@ export type ScreenCapturePlugin = {
     readonly dpi?: number;
   }): Promise<RemoteSessionStatus & { readonly sessionToken?: string; readonly width?: number; readonly height?: number }>;
   stopRemoteSession(input?: { readonly trigger?: string }): Promise<{ readonly stopped: boolean; readonly trigger: string; readonly teardownMs: number; readonly slaMet: boolean }>;
-  injectRemoteAction(input: NativeRemoteActionInput): Promise<{ readonly accepted: boolean; readonly actionId: string; readonly kind: string }>;
+  injectRemoteAction(input: NativeRemoteActionInput): Promise<{ readonly accepted: boolean; readonly actionId: string; readonly kind: string; readonly reason?: string }>;
   getRemoteSessionStatus(): Promise<RemoteSessionStatus>;
   pauseForProtectedScreen(input: { readonly paused: boolean; readonly reason?: string }): Promise<RemoteSessionStatus>;
   addListener?(event: "remoteSessionTerminated", listener: (event: RemoteSessionTerminatedEvent) => void): Promise<PluginListenerHandle>;
