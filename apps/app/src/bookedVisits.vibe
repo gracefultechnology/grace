@@ -1,0 +1,34 @@
+// spec/app/taskCalendar.md, "Story: My booked visit goes on my calendar"
+import type { Machine as CalendarMachine } from "../gen/app__calendarView.effect.vibe"
+import { savedVisit, visitAdds, visitIn, visitTakenBack } from "../gen/app__taskCalendar.effect.vibe"
+import { commitmentRecords, type Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
+import { sentBy } from "./actors.auth.vibe"
+import { savedSubject } from "./commitmentJournal.vibe"
+import type { NoticeHost } from "./notices.vibe"
+
+export effect function addBookedVisits(calendar: CalendarMachine.Shape, workspace: Workspaces.Shape, host: NoticeHost.Shape) {
+  const offered = new Map<number, string>()
+  try fork.scoped Stream.runForEach(host.replies, effect (reply) => {
+    if (reply._tag !== "Undo") return
+    const id = offered.get(reply.notice.id)
+    if (id === undefined) return
+    offered.delete(reply.notice.id)
+    const deletionRequest = visitTakenBack(try calendar.get(), id)
+    const undone = Effect.as(calendar.send({ type: "confirmDeletion", deletionRequest }, sentBy("ViewConsent")), true) catch () => false
+    if (!undone) host.raise({ source: "Calendar", offer: "NoOffer", subject: "Couldn’t undo. You can delete the visit in Calendar.", told: "WentWrong" }, true) catch () => undefined
+  })
+  const booked = Stream.changesWith(workspace.changes, (a, b) => a.commitment === b.commitment && a.otherCommitments === b.otherCommitments)
+  try Stream.runForEach(Stream.merge(Stream.as(booked, undefined), Stream.as(calendar.changes, undefined)), effect () => {
+    const now = try Clock.currentTimeMillis
+    for (const record of commitmentRecords(try workspace.get())) {
+      const visit = { ...record, key: savedSubject(record.key) }
+      const view = try calendar.get()
+      if (!visitAdds(visit, view, now)) continue
+      const incoming = savedVisit(visitIn(visit, view))
+      const added = Effect.as(calendar.send({ type: "publishOccurrence", incoming, seriesVersion: 0, scheduleVerified: true }, sentBy("ViewStore")), true) catch () => false
+      if (!added) continue
+      const notice = host.raise({ source: "Calendar", offer: "Undo", subject: "Added to your calendar", told: "Happened" }, true) catch () => undefined
+      if (notice !== undefined) offered.set(notice, incoming.identity.occurrenceId)
+    }
+  })
+}

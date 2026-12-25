@@ -1,6 +1,6 @@
 # The calendar entry a booked visit adds
 
-When a [commitment](./commitment.md) to book a visit ends confirmed by its provider after her own tap, and its outcome is saved, the visit goes into her calendar at once, with the notice "Added to your calendar · Undo" ([Notices](./notices.md)); she is not asked a second time. Undo deletes that one occurrence through the [calendar view](./calendarView.md)'s ordinary deletion. This library is that entry: whether a commitment adds one, and the entry it adds. It reads the booked terms of the commitment, never the facts the visit was read from, and names no kind library. The calendar's store adds the entry as a saved appointment through the calendar view's own publishing, so every rule of the calendar holds of it; nothing here writes to the calendar.
+When a [commitment](./commitment.md) to book a visit ends confirmed by its provider after her own tap, and its outcome is saved, the visit goes into her calendar at once, with the notice "Added to your calendar · Undo" ([Notices](./notices.md)); she is not asked a second time. Undo deletes that one occurrence through the [calendar view](./calendarView.md)'s ordinary deletion. This library is that entry: whether a commitment adds one, and the entry it adds. It reads the booked terms of the commitment, never the facts the visit was read from, and names no kind library. The calendar's store adds the entry as a saved appointment through the calendar view's own publishing, so every rule of the calendar holds of it; nothing here writes to the calendar. The entry stays on this tablet: it is not sent to an email account's calendar or to the family.
 
 ## Story: My booked visit goes on my calendar
 
@@ -80,4 +80,49 @@ pure def lawRecordCarriesTheBookedTime(booked: CM::Commitment, calendarId: str, 
     entry.details.endAt == bookedSlot(booked).start + bookedSlot(booked).minutes * minuteLength and
     entry.details.title == bookedService(booked) and entry.details.timezone == timezone and
     ((calendarId != "" and timezone != "") implies (C::validIdentity(entry.identity) and C::validDetails(entry.details)))
+```
+
+### The visit goes into the tablet's own calendar once, and one she takes back never returns
+
+The tablet's own calendar has one owner, the tablet, and its own time zone, so there the entry takes both from the calendar. It is added only while the visit isn't over and that calendar has never held it: a visit already there, changed there, deleted there or taken back with Undo is not added again, after a restart as well. While an appointment is being edited or a deletion is being stored the calendar takes nothing in, so the visit waits and is added when that ends.
+
+Her tap on Undo takes back that one visit at the revision she was shown. If the calendar cannot take it back at that moment, Grace says so and the visit stays.
+
+```quint
+pure def visitIn(booked: CM::Commitment, tabletCalendar: CV::CalendarView): CV::EntrySeed =
+  val entry = appointmentFor(booked, tabletCalendar.calendarId, tabletCalendar.timezone)
+  { ...entry, identity: { ...entry.identity, owner: tabletCalendar.owner } }
+pure def visitAdds(booked: CM::Commitment, tabletCalendar: CV::CalendarView, at: int): bool =
+  recordAllowed(booked) and tabletCalendar.owner != "" and tabletCalendar.timezone != "" and
+  tabletCalendar.calendarId == CV::tabletCalendarId and
+  bookedSlot(booked).start + bookedSlot(booked).minutes * minuteLength > at and
+  not(tabletCalendar.cancelledIds.contains(booked.key.ref)) and
+  tabletCalendar.entries.every(c => c.identity.occurrenceId != booked.key.ref)
+pure def savedVisit(entry: CV::EntrySeed): C::Calendar =
+  C::save(C::approveSave(C::create(C::initial, entry.identity, entry.details, C::CalendarUser), 1, C::CalendarUser), 1, true, C::CalendarStore)
+pure def visitTakenBack(tabletCalendar: CV::CalendarView, id: str): CV::ConfirmedDeletion = {
+  id: id, scope: CV::ThisOccurrence,
+  review: { id: id, scope: CV::ThisOccurrence, committedRevision: CV::entryAt(tabletCalendar, id).revision,
+    calendarGeneration: tabletCalendar.generation }
+}
+pure val emptyTablet: CV::CalendarView =
+  CV::bindCalendar(CV::initial, CV::tabletCalendarId, CV::tabletCalendarId, "America/New_York", CV::ViewStore)
+pure val visitOnTablet: C::Calendar = savedVisit(visitIn(bookedVisit, emptyTablet))
+pure val tabletCalendarValues: Set[CV::CalendarView] = Set(CV::initial, emptyTablet,
+  { ...emptyTablet, entries: List(visitOnTablet) },
+  { ...emptyTablet, entries: List({ ...visitOnTablet, phase: C::Deleted }) },
+  { ...emptyTablet, cancelledIds: Set(bookedVisit.key.ref) })
+pure val atValues = Set(0, 100000000000000)
+pure def lawAnAddedVisitFitsTheTabletCalendar(booked: CM::Commitment, tabletCalendar: CV::CalendarView, at: int): bool =
+  val entry = visitIn(booked, tabletCalendar)
+  visitAdds(booked, tabletCalendar, at) implies
+    (entry.identity.owner == tabletCalendar.owner and entry.identity.calendarId == tabletCalendar.calendarId and
+      entry.details.endAt > at and C::validIdentity(entry.identity) and C::validDetails(entry.details))
+pure def lawAVisitTheCalendarHasHeldIsNotAddedAgain(booked: CM::Commitment, tabletCalendar: CV::CalendarView, at: int): bool =
+  tabletCalendar.entries.some(c => c.identity.occurrenceId == booked.key.ref) implies not(visitAdds(booked, tabletCalendar, at))
+pure def lawUndoTakesBackOnlyTheVisitShown(tabletCalendar: CV::CalendarView, id: str): bool =
+  val request = visitTakenBack(tabletCalendar, id)
+  CV::canConfirmDeletion(tabletCalendar, request, CV::ViewConsent) implies
+    (request.id == id and request.scope == CV::ThisOccurrence and
+      CV::entryAt(tabletCalendar, id).phase == C::Saved and CV::entryAt(tabletCalendar, id).identity.kind == C::Appointment)
 ```
