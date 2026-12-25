@@ -7,9 +7,6 @@ import { dollars, dayWords } from "./billFacts.ts";
 import type { EmailShown } from "./billMail.ts";
 import { type useBills, useCarePlatform, useEmailBill, useGraceHand } from "./useApp.ts";
 
-const offerStory = 'spec/app/bills.md, "Story: See a bill that came by email, and say if it is mine"';
-const listStory = 'spec/app/bills.md, "Story: Grace keeps one record of each of my bills"';
-const reminderStory = 'spec/app/bills.md, "Story: Remind me before my bill is due"';
 const confirmed = ({ reference }: KeptBill) => reference === "" ? "" : ` Confirmation ${reference}.`;
 const paidWords: Record<PayAnswer, (kept: KeptBill) => string> = {
   PaidOnRecord: (kept) => `${kept.payee} said this was paid.${confirmed(kept)}`,
@@ -31,9 +28,9 @@ export function KeptBillActions({ kept, bills, today }: { kept: KeptBill; bills:
     startTransition(() => setFailed(!worked));
   });
   return <>
-    {offersBillReminder({ ...kept, reminder: reminder?.id ?? "" }, today) && <Button variant="tinted" size="pill" disabled={pending} data-story={reminderStory} data-quint="keepReminder"
+    {offersBillReminder({ ...kept, reminder: reminder?.id ?? "" }, today) && <Button variant="tinted" size="pill" disabled={pending} data-story='spec/app/bills.md, "Story: Remind me before my bill is due"' data-quint="keepReminder"
       onClick={() => act(bills.remind(kept.key))}>{billReminderDay(kept.dueDay, today) === kept.dueDay ? "Remind me on the day" : "Remind me 3 days before"}</Button>}
-    {!mayBePaid(kept) && !kept.paysItself && <Button variant="tinted" size="pill" disabled={pending} data-story={listStory} data-quint="sayPaid"
+    {!mayBePaid(kept) && !kept.paysItself && <Button variant="tinted" size="pill" disabled={pending} data-story='spec/app/bills.md, "Story: Grace keeps one record of each of my bills"' data-quint="sayPaid"
       onClick={() => act(bills.sayPaid(kept.key))}>I paid it</Button>}
     {reminder && <PageText role="status">I’ll remind you {reminder.startDate ? `on ${dayWords(Math.floor(Date.parse(`${reminder.startDate}T00:00:00Z`) / 86_400_000))}` : ""} at {reminder.timeLabel}.</PageText>}
     {failed && <PageText role="alert">Grace couldn’t save that. Try again.</PageText>}
@@ -48,7 +45,7 @@ export function EmailBill({ shown, onYes }: { shown: EmailShown; onYes?: () => v
   const { mail, bills, today, offered, herAddress } = seen;
   const { mention } = mail;
   if (offered === "CautionOnly") {
-    return <Alert variant="caution" data-story={offerStory} data-quint="billOffered">This may not be a real bill. Don’t pay it from this email. It was sent by {shown.fromAddress}.</Alert>;
+    return <Alert variant="caution" data-story='spec/app/bills.md, "Story: See a bill that came by email, and say if it is mine"' data-quint="billOffered">This may not be a real bill. Don’t pay it from this email. It was sent by {shown.fromAddress}.</Alert>;
   }
   const kept = sameBillAs(bills.list, mention);
   const alike = alikeBills(bills.list, mention);
@@ -75,10 +72,10 @@ export function EmailBill({ shown, onYes }: { shown: EmailShown; onYes?: () => v
   return <div className="flex w-full flex-col gap-3">
     <BillOffer company={mention.payee} site={mention.site} labels={{ payLink: (site) => `This email came from ${site}` }}
       amount={amount.known ? dollars(amount.amount) : undefined} due={mention.dueDay > 0 ? dayWords(mention.dueDay) : undefined}
-      confirmed={offered !== "AskIfHers"} note={note} data-story={offerStory} data-quint="billOffered"
-      answerBinding={{ "data-story": listStory, "data-quint": "answerBill" }}
+      confirmed={offered !== "AskIfHers"} note={note} data-story='spec/app/bills.md, "Story: See a bill that came by email, and say if it is mine"' data-quint="billOffered"
+      answerBinding={{ "data-story": 'spec/app/bills.md, "Story: Grace keeps one record of each of my bills"', "data-quint": "answerBill" }}
       onConfirm={offered === "AskIfHers" ? () => answer(true) : undefined} onDismiss={offered === "AskIfHers" ? () => answer(false) : undefined}
-      openAction={helps ? <Button variant="prominent" size="pill" data-story={offerStory} data-quint="offersHelpWithBill" disabled={opening} onClick={help}>
+      openAction={helps ? <Button variant="prominent" size="pill" data-story='spec/app/bills.md, "Story: See a bill that came by email, and say if it is mine"' data-quint="offersHelpWithBill" disabled={opening} onClick={help}>
         <ExternalLink size={22} strokeWidth={2.2} aria-hidden />
         Help me pay this bill
       </Button> : undefined}
