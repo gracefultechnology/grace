@@ -1326,7 +1326,9 @@ open on another website, also while a task is under way there. Her yes starts th
 which shows the internet and opens it, while a page already open at that
 address stays open. An address Grace's reply asks to go to, outside a task, is
 offered the same way. Manual tab changes, navigation and page interactions pause
-the task. One typed dispatcher covers address editing, empty Go, back/forward,
+the task; tapping into or out of a password or code box does not, while Grace only waits
+([below](#her-own-tap-that-opens-the-next-page-of-the-tasks-website-keeps-the-task-going)).
+One typed dispatcher covers address editing, empty Go, back/forward,
 reload, tabs, layout capacity, scroll, zoom, page panels and recent shortcuts.
 The resulting browser is stored here. Recent-list edits leave website work
 alone; changes to the actual page or keyboard geometry interrupt it. Current
@@ -1361,8 +1363,9 @@ pure def canChangePage(w: Workspace, browserInput: BC::BrowserInput, by: Workspa
   BC::canControl(w.browser, browserInput, if (by == Person) BC::BrowserControlUser else BC::BrowserControlHost)
 pure def changePage(w: Workspace, browserInput: BC::BrowserInput, by: WorkspaceActor): Workspace =
   val browser = BC::control(w.browser, browserInput, if (by == Person) BC::BrowserControlUser else BC::BrowserControlHost)
-  val updated = if (browser.revision != w.browser.revision) interrupted(w.device, browser, w)
-    else { ...w, browser: browser, wake: W::cancel(w.wake, W::WakeHost) }
+  val updated = if (browser.revision == w.browser.revision) { ...w, browser: browser, wake: W::cancel(w.wake, W::WakeHost) }
+    else if (reportsFieldFocus(browserInput) and followsHerOnThePage(w)) aroundHerPrivateBox(browser, w)
+    else interrupted(w.device, browser, w)
   val assistant = if (browser.editingAddress and A::canFocusWebsite(updated.assistant, C::ConversationUser))
       A::focusWebsite(updated.assistant, C::ConversationUser)
     else if (w.browser.editingAddress and not(browser.editingAddress) and updated.assistant.keyboard == A::WebsiteKeyboard)
@@ -1545,6 +1548,12 @@ The host sees that the page changed, not whose finger did it, so following a
 page is never consent and never a step of the task: it sends nothing,
 approves nothing and records no result.
 
+Moving into or out of a password or code box does not pause her task either.
+The old observation ends, whatever Grace was saying stops, a request that
+waits for her stays waiting, and Grace looks at the page again only after she
+leaves the box. Signing in with the keyboard's Enter key, while the box still
+has focus, is followed like a tap: the page that opens has no box focused.
+
 It holds only for the page in view, on the task's own website, while Grace
 waits: with no step of hers queued or running, no guided plan, no website
 question open and no payment, booking or order of this task under review. An
@@ -1561,9 +1570,26 @@ pure def graceIsWaiting(w: Workspace): bool =
   X::canInvalidate(w.execution, X::BrowserBridge) and w.execution.phase != X::Queued and w.execution.phase != X::InFlight
 pure def thisTaskHasAReview(w: Workspace): bool =
   w.commitment.stage != CM::Empty and w.commitmentTask == w.assistant.taskId
-pure def canFollowHerPage(w: Workspace, herMove: HerPageMove, by: WorkspaceActor): bool =
-  canUnexpectedPage(w, herMove.unexpected, by) and mayAssist(w) and herMove.sameWebsite and
+pure def followsHerOnThePage(w: Workspace): bool =
   graceIsWaiting(w) and not(hasNext(w.plan)) and not(thisTaskHasAReview(w)) and not(heldByWebsite(w))
+pure def reportsFieldFocus(browserInput: BC::BrowserInput): bool = match browserInput {
+  | FocusField(data) => true
+  | _ => false
+}
+pure def aroundHerPrivateBox(browser: B::Browser, w: Workspace): Workspace = {
+  ...w, browser: browser,
+  assistant: A::supersede(true, A::quiet(w.assistant, C::ConversationRuntime)),
+  execution: X::invalidate(w.execution, X::BrowserBridge),
+  commitment: quietCommitment(w.commitment), wake: W::cancel(w.wake, W::WakeHost)
+}
+pure def lawAPasswordBoxKeepsHerWaitingTask(w: Workspace, browserInput: BC::BrowserInput, by: WorkspaceActor): bool =
+  val after = changePage(w, browserInput, by)
+  (canChangePage(w, browserInput, by) and reportsFieldFocus(browserInput) and followsHerOnThePage(w)) implies
+    (after.assistant.activity == (if (w.assistant.activity == A::UserWait) A::UserWait else A::Rechecking) and
+      after.assistant.taskId == w.assistant.taskId and after.execution.phase == X::NeedObservation)
+pure def canFollowHerPage(w: Workspace, herMove: HerPageMove, by: WorkspaceActor): bool =
+  canUnexpectedPage(w, herMove.unexpected, by) and herMove.sameWebsite and
+  mayAssist({ ...w, browser: B::pageMoved(w.browser, herMove.unexpected.destination) }) and followsHerOnThePage(w)
 pure def followHerPage(w: Workspace, herMove: HerPageMove, by: WorkspaceActor): Workspace = {
   ...w, browser: B::pageMoved(w.browser, herMove.unexpected.destination),
   assistant: A::supersede(false, w.assistant),

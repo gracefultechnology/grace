@@ -941,4 +941,6 @@ pure def lawOnlySupportUnpinsAManagedTablet(tablet: Tablet): bool =
 ```quint
 pure val gracePrivateViewProtectCall: NativeCall = { plugin: "GracePrivateView", method: "protect", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(None), machine: reflected }
 pure val gracePrivateViewVerificationCall: NativeCall = { plugin: "GracePrivateView", method: "openVerificationApp", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(None), machine: reflected }
+pure val gracePrivateViewExpectWebsiteCall: NativeCall = { plugin: "GracePrivateView", method: "expectWebsite", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val gracePrivateViewWebsiteFieldCall: NativeCall = { plugin: "GracePrivateView", method: "websiteField", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
 ```

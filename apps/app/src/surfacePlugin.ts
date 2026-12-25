@@ -7,6 +7,7 @@ import { Effect, Schema } from "effect";
 import type { PluginListenerHandle } from "@capacitor/core";
 import { type AccountClient, accountPlugin } from "./accountPlugin.ts";
 import type { FilesClient } from "./filesPlugin.ts";
+import type { WebsiteFieldChanged } from "./nativePage.schema.ts";
 import type { KnownSecretRedactionResult, LocalPiiPort } from "./localPiiSession.ts";
 import { createPasswordsClient, type ElizaPasswordsPlugin, type ElizaSurfaceManagerPlugin, type PasswordsClient, type WiFiPlugin } from "@elizaos/os-bridges";
 
@@ -46,6 +47,12 @@ export type PrivateViewPlugin = {
   setHostSurface?(input: { transparent: boolean }): Promise<void>;
   terminateRemoteSession?(input: { trigger: RemoteKillTrigger }): Promise<{ teardownMs: number }>;
   addListener?(event: "remoteKillSwitch", listener: (event: RemoteKillSwitchEvent) => void): Promise<PluginListenerHandle>;
+};
+
+export type WebsiteFieldPlugin = {
+  expectWebsite(input: { owner: string; session: string; epoch: number; id: string }): Promise<void>;
+  websiteField(input: { id: string }): Promise<unknown>;
+  addListener(event: "websiteFieldChanged", listener: (event: typeof WebsiteFieldChanged.Encoded) => void): Promise<PluginListenerHandle>;
 };
 
 export type PrivateViewClient = PrivateViewPlugin & {
@@ -185,7 +192,7 @@ export const passwordClient = Capacitor.isPluginAvailable("ElizaPasswords")
 
 export const androidHost = Capacitor.isNativePlatform();
 export const paymentCardsAvailable = Capacitor.getPlatform() === "android" && Capacitor.isPluginAvailable("GracePrivateView");
-export const privateViewPlugin = androidHost ? registerPlugin<PrivateViewClient>("GracePrivateView") : undefined;
+export const privateViewPlugin = androidHost ? registerPlugin<PrivateViewClient & WebsiteFieldPlugin>("GracePrivateView") : undefined;
 
 /** @throws {never} */
 export function activePrivateView(): PrivateViewClient | undefined {

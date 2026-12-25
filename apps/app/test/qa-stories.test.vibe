@@ -89,6 +89,7 @@ function makeBaseNativePage(
     visibleMenuChild: () => Effect.succeed(false),
     pointAt: () => Effect.succeed(false),
     clearGuide: noop,
+    privateField: () => false,
     claim: noop,
     create: noop,
     place: noop,
@@ -2906,6 +2907,50 @@ describe("Grace story-driven QA coverage", () => {
         assert.isFalse(observedOnActiveTab(fresh, other))
         assert.isFalse(observedOnActiveTab(fresh, revoked.state))
         assert.isUndefined(refused)
+      })
+    }
+  })
+
+  // spec/app/workspace.md, "Her own tap that opens the next page of the task's website keeps the task going"
+  it.effect("Typing in a password box never pauses her waiting task, and signing in from that box is followed", () => effect {
+    const url = "https://library.example/login"
+    provide walkthroughLayer(url, "Sign in", "e-login", "Sign in") {
+      const { desk, guide } = try websiteHelp(url)
+      try guide.begin({ kind: "WebWalkthrough", goal: "See my loans", owner: "person", account: "acct-1" })
+      try guide.observe()
+      const waiting = try desk.get()
+      const focused = (w: Workspace.Workspace, focus: boolean) => {
+        const input = { tag: "FocusField" as const, id: w.browser.selected, revision: w.browser.revision, focused: focus }
+        assert.isTrue(Workspace.canChangePage(w, input, "Host"))
+        return Workspace.changePage(w, input, "Host")
+      }
+      const activityIn = (w: Workspace.Workspace) => focused(w, true).assistant.activity
+      const inBox = try desk.send({ type: "changePage", browserInput: { tag: "FocusField", id: waiting.browser.selected, revision: waiting.browser.revision, focused: true } }, sentBy("Host"))
+      const signingIn = inBox.state
+      const move = (destination: string, sameWebsite: boolean) => ({
+        unexpected: { id: signingIn.browser.selected, revision: signingIn.browser.revision, loadVersion: Browser.activeTab(signingIn.browser).loadVersion, destination }, sameWebsite,
+      })
+      const next = move("https://library.example/loans", true)
+      const followed = try desk.send({ type: "followHerPage", herMove: next }, sentBy("Host"))
+      try Effect.try(() => {
+        assert.include(["ReadyForStep", "Rechecking"], waiting.assistant.activity)
+        assert.deepStrictEqual([signingIn.assistant.activity, signingIn.execution.phase], ["Rechecking", "NeedObservation"])
+        assert.isFalse(Workspace.mayAssist(signingIn))
+        const left = focused(signingIn, false)
+        assert.deepStrictEqual([left.assistant.activity, left.execution.phase], ["Rechecking", "NeedObservation"])
+        assert.isTrue(Workspace.mayAssist(left))
+        const asked = { ...waiting, assistant: { ...waiting.assistant, activity: "UserWait" as const } }
+        assert.equal(activityIn(asked), "UserWait")
+        assert.equal(focused(focused(asked, true), false).assistant.activity, "UserWait")
+        assert.deepStrictEqual([followed.state.assistant.activity, Browser.privateFieldFocused(followed.state.browser)], ["Rechecking", false])
+        assert.isTrue(Workspace.canFollowHerPage(signingIn, move("", true), "Host"))
+        assert.isFalse(Workspace.canFollowHerPage(signingIn, move("https://credit.example", false), "Host"))
+        const review = { ...Commitment.initial, key: Commitment.walkthroughKey, stage: "Reviewed" as const, live: true, revision: 1 }
+        const reviewing = { ...waiting, commitment: review, commitmentTask: waiting.assistant.taskId }
+        assert.equal(activityIn(reviewing), "Paused")
+        assert.equal(activityIn({ ...waiting, website: WebsiteRequests.exampleAsking }), "Paused")
+        const unsettled = focused({ ...waiting, commitment: { ...review, stage: "Checking" as const, attempt: 1, result: "Unknown" as const } }, true)
+        assert.deepStrictEqual([unsettled.assistant.activity, unsettled.commitment.live, unsettled.commitment.attempt, unsettled.commitment.result], ["Rechecking", false, 1, "Unknown"])
       })
     }
   })

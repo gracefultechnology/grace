@@ -50,6 +50,17 @@ lemma InterruptedInvariant(device: app__shell_Shell, browser: app__browser_Brows
   }
 }
 
+lemma AroundHerPrivateBoxInvariant(browser: app__browser_Browser, w: Workspace)
+  requires inv(w)
+  requires followsHerOnThePage(w)
+  requires app__browser_inv(browser)
+  ensures inv(aroundHerPrivateBox(browser, w))
+{
+  ComponentInvariants(w);
+  QuietComponents(w);
+  app__wake_cancel_ensures(w.wake, app__wake_WakeActor.WakeHost);
+}
+
 lemma KeyboardInvariant(w: Workspace, keyboard: app__assistant_KeyboardOwner)
   requires inv(w)
   ensures inv(w.(assistant := w.assistant.(keyboard := keyboard)))
@@ -2089,12 +2100,16 @@ lemma ChangePageInvariant(w: Workspace, browserInput: app__browserControls_Brows
   app__browserControls_lawControlsPreserveBrowser_ensures(w.browser, browserInput, actor);
   app__browserControls_lawRecentEditsKeepPage_ensures(w.browser, browserInput, actor);
   var browser := app__browserControls_control(w.browser, browserInput, actor);
-  if browser.revision != w.browser.revision {
-    InterruptedInvariant(w.device, browser, w);
-  } else {
+  if browser.revision == w.browser.revision {
     BrowserControlKeepsPage(w.browser, browserInput, actor);
+  } else if reportsFieldFocus(browserInput) && followsHerOnThePage(w) {
+    AroundHerPrivateBoxInvariant(browser, w);
+  } else {
+    InterruptedInvariant(w.device, browser, w);
   }
-  var updated := if browser.revision != w.browser.revision then interrupted(w.device, browser, w) else w.(browser := browser, wake := app__wake_cancel(w.wake, app__wake_WakeActor.WakeHost));
+  var updated := if browser.revision == w.browser.revision then w.(browser := browser, wake := app__wake_cancel(w.wake, app__wake_WakeActor.WakeHost))
+    else if reportsFieldFocus(browserInput) && followsHerOnThePage(w) then aroundHerPrivateBox(browser, w)
+    else interrupted(w.device, browser, w);
   app__wake_cancel_ensures(w.wake, app__wake_WakeActor.WakeHost);
   assert inv(updated);
   var keyboard := if browser.editingAddress && app__assistant_canFocusWebsite(updated.assistant, app__conversation_ConversationActor.ConversationUser)

@@ -20,6 +20,9 @@ import { FileCatalog, FileLease, FileStorage } from "../src/files.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
 import { ManagedReads } from "../src/managedReads.vibe";
+import { NativePage, type PagePointer } from "../src/nativePage.vibe";
+import { PageId } from "../src/nativePage.schema.ts";
+import type { GraceDesktopHost, WebsiteFieldPlugin } from "../src/surfacePlugin.ts";
 import { approveSave, create, initial as newEntry, noReminder, save } from "../gen/app__calendar.ts";
 import type { PasswordVault } from "../src/passwords.vibe";
 import type { GraceAction } from "../src/agent.vibe";
@@ -419,6 +422,102 @@ it("Use the website under Grace's controls", async () => {
   expect(native.calls("createSurface").at(-1)).toMatchObject({ id: "tab-2", url: "https://example.net/next" });
   expect(native.calls("setOcclusionRects")).toHaveLength(routing.length + 1);
 }, 120_000);
+
+// spec/app/browser.md, "Story: Sign in on the website I am on"; spec/app/browser.md, "The browser knows when a password or code box has focus, and each change of focus changes the page"
+it("Grace reads and points at nothing while a password box has focus", async () => {
+  const listeners = new Map<string, (event: unknown) => void>();
+  const field = { supported: true, focused: false, changes: 0 };
+  const expected: unknown[] = [];
+  const protects: { view: string; active: boolean }[] = [];
+  let during = () => {};
+  const snapshot = { documentId: "bank", frameScope: "main", result: {
+    snapshotId: "seen", domRevision: 1, url: "https://example.org/", title: "Bank", text: "Welcome", complete: true, readyState: "complete", blockers: [],
+    viewport: { width: 800, height: 600, offsetLeft: 0, offsetTop: 0, scale: 1 }, elements: [],
+  } };
+  const native = fakePlugin(({ command }) => {
+    during();
+    return Schema.is(Schema.Struct({ subaction: Schema.Literal("snapshot") }))(command) ? snapshot : { documentId: "bank", frameScope: "main", result: { accepted: true, completed: true } };
+  }, true, () => ({ url: "https://example.org/", title: "Bank", text: "Welcome", truncated: false }));
+  const tell = (focused: boolean) => {
+    if (field.focused !== focused) field.changes++;
+    field.focused = focused;
+    const { owner, session, epoch, id } = native.calls("createSurface")[0];
+    listeners.get("websiteFieldChanged")!({ owner, session, epoch, id, focused });
+  };
+  const focus = (focused: boolean) => act(() => { tell(focused); return Promise.resolve(); });
+  const websiteField: WebsiteFieldPlugin = {
+    expectWebsite: (website) => { expected.push([website.id, native.calls("createSurface").length]); return Promise.resolve(); },
+    websiteField: ({ id }) => Promise.resolve(id === "tab-1" ? { ...field } : { supported: false, focused: true, changes: 0 }),
+    addListener: (event, listener) => {
+      listeners.set(event, listener as (event: unknown) => void);
+      return Promise.resolve({ remove: () => Promise.resolve() });
+    },
+  };
+  const host: GraceDesktopHost = { surface: native.plugin, cloud: { url: inject("cloud"), key: "test-key" }, privateView: {
+    protect: (input) => { protects.push(input); return Promise.resolve(); },
+    openVerificationApp: () => Promise.resolve(),
+  } };
+  Reflect.set(window, "__graceDesktopHost", host);
+  onTestFinished(() => { Reflect.deleteProperty(window, "__graceDesktopHost"); });
+  const runtime = ManagedRuntime.make(application(native.plugin, undefined, { native: false, websiteField }));
+  await mount(runtime);
+  Reflect.deleteProperty(window, "__graceDesktopHost");
+  const tab = () => activeTab(runtime.runSync(Effect.flatMap(Workspaces, (m) => m.get())).browser);
+  const website = <A,>(run: (page: NativePage.Shape) => Effect.Effect<A, unknown>) => runtime.runPromise(Effect.result(Effect.flatMap(NativePage, run)));
+  const id = PageId.make("tab-1");
+  const reads = () => native.calls("controlPage").length - guidance().filter((kind) => kind === "hide").length + native.calls("readPage").length;
+  const observes = async () => Result.isSuccess(await website((page) => page.observePage(id)));
+  const hiddenFromScreenshots = () => protects.findLast(({ view }) => view === "browser")?.active ?? false;
+  const guidance = () => native.calls("controlPage").flatMap(({ command }) => Schema.is(Schema.Struct({ guidance: Schema.Struct({ kind: Schema.String }) }))(command) ? [command.guidance.kind] : []);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Internet" })));
+  await visitExampleSite(native);
+  expect(expected).toEqual([["tab-1", 0]]);
+  expect(await observes()).toBe(true);
+  expect(Result.getOrThrow(await website((page) => page.pointAt(id, "bank", { kind: "show", snapshotId: "seen", nodeId: "help" } as PagePointer)))).toBe(true);
+
+  during = () => { tell(true); tell(false); };
+  expect(await observes()).toBe(false);
+  during = () => tell(true);
+  expect(Result.getOrThrow(await website((page) => page.executePage(id, "bank", { subaction: "click", snapshotId: "seen", nodeId: "sign-in" }))).result.completed).toBe(true);
+  during = () => {};
+  await focus(false);
+  expect(await observes()).toBe(true);
+  during = () => tell(true);
+  expect(Result.getOrThrow(await website((page) => page.pointAt(id, "bank", { kind: "show", snapshotId: "seen", nodeId: "help" } as PagePointer)))).toBe(false);
+  during = () => {};
+  expect(guidance().at(-1)).toBe("hide");
+  await focus(false);
+  await expect.poll(() => [tab().privateField, hiddenFromScreenshots()]).toEqual([false, false]);
+
+  const hidden = guidance().length;
+  await focus(true);
+  await expect.poll(() => [tab().privateField, hiddenFromScreenshots()]).toEqual([true, true]);
+  await expect.poll(() => guidance().slice(hidden)).toContain("hide");
+  const before = reads();
+  expect(await Promise.all([
+    observes(),
+    ...[
+      (page: NativePage.Shape) => page.observeLinks(id), (page: NativePage.Shape) => page.observeStatement(id, "bank"),
+      (page: NativePage.Shape) => page.readRecordText(id, "h1"), (page: NativePage.Shape) => page.readPrimaryHeading(id),
+      (page: NativePage.Shape) => page.executePage(id, "bank", { subaction: "click", snapshotId: "seen", nodeId: "sign-in" }),
+      (page: NativePage.Shape) => page.pointAt(id, "bank", { kind: "show", snapshotId: "seen", nodeId: "help" } as PagePointer),
+    ].map(async (run) => Result.isSuccess(await website<unknown>(run))),
+  ])).toEqual(Array.from({ length: 7 }, () => false));
+  expect(Result.getOrThrow(await website((page) => page.hasNavigationMenu(id, "a", "https://example.org/")))).toBe(false);
+  expect(reads()).toBe(before);
+
+  await focus(false);
+  await expect.poll(() => [tab().privateField, hiddenFromScreenshots()]).toEqual([false, false]);
+  expect(await observes()).toBe(true);
+  field.supported = false;
+  expect(await observes()).toBe(false);
+  field.supported = true;
+
+  await focus(true);
+  await expect.poll(hiddenFromScreenshots).toBe(true);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Home", exact: true })));
+  await expect.poll(hiddenFromScreenshots).toBe(false);
+}, 60_000);
 
 it('Use Home and Settings above Grace (spec/app/shell.md, "Story: Reach everyday tasks from Home")', async () => {
   // spec/app/assistant.md, "Story: Keep control of one task across windows and pauses"; spec/app/conversation.md, "A turn may start without her words, marked with where it came from"
