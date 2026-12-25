@@ -64,7 +64,11 @@ import {
   auditLogLive,
   callingLive,
   careCircleLive,
+  initialCareCircle,
+  personOf,
+  roleOf,
   sentBy as sharedSentBy,
+  statusOf,
 } from "@repo/shared"
 import type { FactProposal } from "../gen/app__memory.effect.vibe"
 import { Machine as MusicMachine, machine as musicMachine, type Music, type Station } from "../gen/app__music.effect.vibe"
@@ -435,6 +439,15 @@ type CareDomain = {
   readonly deviceHardening: DeviceHardeningService.Shape
 }
 
+// spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"
+const onlyHerCircle: CareCircle = {
+  ...initialCareCircle,
+  knownIds: ["senior"],
+  roles: { senior: roleOf(initialCareCircle, "senior") },
+  statuses: { senior: statusOf(initialCareCircle, "senior") },
+  people: { senior: personOf(initialCareCircle, "senior") },
+}
+
 function buildCareDomainLayer(
   enclave: EnclaveSyncClient,
   dispatchContext: ConciergeDispatchContext,
@@ -469,7 +482,7 @@ function buildCareDomainLayer(
   )
   return Layer.mergeAll(
     callingLive(boundary.call),
-    careCircleLive(boundary.circle),
+    careCircleLive(boundary.circle ?? (enclave.configured ? onlyHerCircle : undefined)),
     musicMachine(boundary.music),
     videosMachine(boundary.videos),
     conciergeLayer,

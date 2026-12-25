@@ -1,6 +1,6 @@
 // spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/emailItem.md, "Story: Find and open the email I intend"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"; spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendar.md, "Story: Add and correct an appointment or bill reminder"; spec/app/email.md, "A scam warning needs current evidence and holds that message's links"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"; spec/kinds/nativeBridge.md, "Every native call targets one of Grace's 17 registered Capacitor plugins"
 import { homeServicesInitial, ridePlanningInitial, type Ride, type Services } from "@repo/concierge"
-import { alertLine, alertOf, initialCareCircle, managedCountdownSec, type AlertConcern, type AlertLine, type Call, type CareCircle, type Delivery, type LiveKitSessionState } from "@repo/shared"
+import { alertLine, alertOf, initialCareCircle, managedCountdownSec, personOf, type AlertConcern, type AlertLine, type Call, type CareCircle, type Delivery, type LiveKitSessionState } from "@repo/shared"
 import { sentBy } from "../src/actors.auth.vibe"
 import { assert, it } from "@effect/vitest"
 import { Digest } from "effect/crypto"
@@ -21,7 +21,7 @@ import { type AccountBridge, type TabletEnclaveRequest } from "../src/accountPlu
 import { signedOutTablet } from "./tabletAccount.ts"
 import { accounts, signIns } from "../src/accounts.vibe"
 import { createLiveCall } from "../src/care/liveCall.ts"
-import { CarePlatform, carePlatform, type CarePlatformSnapshot, type RemoteHelpRequest } from "../src/carePlatform.vibe"
+import { CarePlatform, carePlatform, primaryHelperNameOf, type CarePlatformSnapshot, type RemoteHelpRequest } from "../src/carePlatform.vibe"
 import { activeCallNameOf } from "../src/homeCards.ts"
 import { createEnclaveClient, householdEnclave, resolveTabletEnclaveOrigin } from "../src/enclaveClient.vibe"
 import { managePaymentCardsCall } from "../gen/app__setup.effect.vibe"
@@ -1452,6 +1452,35 @@ it.effect('Grace says Susan has the message only once her phone confirms it, say
         back: { help: "SusanHasYourMessage", home: "LeaveNowTellingSusan" },
         unansweredAgain: { help: "SusanHasYourMessage", home: "CouldNotReachSusan" },
         reports: [{ action: "askSusanForHelp" }, { action: "reportHomeHazard", kind: "GasSmell" }, { action: "reportHomeHazard", kind: "WaterWontStop" }],
+      }))
+    }
+  }, Effect.promise(() => server.close()))
+})
+
+it.live('The tablet names only the people her own household has, and nobody before the household answers or while no one was added (spec/shared/careCircle.md, "Story: Invite and verify members of the senior\'s care circle")', () => effect {
+  let answers = false
+  let members: readonly unknown[] = []
+  const server = try tryPromise(() => startLoopbackEnclave((entry) => entry.url !== "/api/product/enclave/circle" ? undefined
+    : answers ? { payload: { householdId: 1, members } } : { status: 503, payload: { error: "enclave_unavailable" } }))
+  const enclave = createEnclaveClient(server.origin, "test-enclave-token")
+  const named = ({ circle }: CarePlatformSnapshot) => ({ helper: primaryHelperNameOf(circle), people: circle.knownIds.filter((id) => id !== "senior").map((id) => personOf(circle, id).name) })
+  try Effect.ensuring(effect {
+    provide Layer.provide(carePlatform(undefined, { enclave, pollIntervalMs: 50 }), workspacesMachine()) {
+      const care = try CarePlatform
+      const looks = effect (n: number) => {
+        const seen = server.requests.length
+        while (server.requests.filter((r, i) => i >= seen && r.url === "/api/product/enclave/circle").length < n) try sleep("20 millis")
+        return named(try care.snapshot())
+      }
+      const before = try looks(1)
+      answers = true
+      const alone = try looks(3)
+      members = [{ memberId: "beth", role: "PrimaryCaregiver", status: "ActiveMember", person: { name: "Beth", hasCompanion: true } }]
+      const withBeth = try looks(3)
+      try Effect.try(() => assert.deepStrictEqual({ before, alone, withBeth }, {
+        before: { helper: "your family", people: [] },
+        alone: { helper: "your family", people: [] },
+        withBeth: { helper: "Beth", people: ["Beth"] },
       }))
     }
   }, Effect.promise(() => server.close()))
