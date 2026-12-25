@@ -206,13 +206,17 @@ exchange. The check answers with what happened, so a failed check never passes
 for a clean one:
 
 - `VaultChecked`: the saved ones, if any, were removed.
-- `VaultCannotOpen`: the vault cannot be opened now, for example because it
-  belongs to another account or its key is lost. Asking again would not help,
-  so Grace goes on with [the detection by phrase](./conversation.md), and
-  Passwords says why the vault is closed.
-- `VaultCheckFailed`: the check did not finish or failed for a passing reason.
-  Grace asks once more. If that fails too, the turn is not sent. Her words stay
-  in the conversation, and Grace asks her to try again.
+- `VaultCannotOpen`: the saved ones cannot be read, and asking again would not
+  help: they belong to another account or are not linked to this one yet, their
+  key is lost, they are damaged, or they wait for the unlock an older vault
+  needs. Grace goes on with [the detection by phrase](./conversation.md), and
+  Passwords says why the vault is closed. Where only her saved cards cannot be
+  read, her passwords and codes are still removed.
+- `VaultCheckFailed`: the check did not finish or failed for a passing reason:
+  Grace is not in front, the tablet is locked, somebody is signing in or out,
+  or the tablet's storage did not answer. A failed read of her saved cards
+  counts too. Grace asks once more. If that fails too, the turn is not sent. Her
+  words stay in the conversation, and Grace asks her to try again.
 
 ```quint
 type VaultCheck = VaultChecked | VaultCannotOpen | VaultCheckFailed

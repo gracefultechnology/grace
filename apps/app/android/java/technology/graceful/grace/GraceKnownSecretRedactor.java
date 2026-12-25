@@ -2,7 +2,6 @@ package technology.graceful.grace;
 
 import ai.eliza.plugins.passwords.PasswordVaultAccess;
 import android.content.Context;
-import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -38,7 +37,7 @@ final class GraceKnownSecretRedactor {
    this.outcome = outcome;
   }
 
-  static Result checked(String redacted, int replacementCount) { return new Result(redacted, replacementCount, "checked"); }
+  static Result checked(String text) { return new Result(text, 0, "checked"); }
   static Result closed(String text) { return new Result(text, 0, "closed"); }
   static Result unavailable(String text) { return new Result(text, 0, "unavailable"); }
  }
@@ -61,14 +60,16 @@ final class GraceKnownSecretRedactor {
   final Set<String> digitSecrets;
   final int minDigitLen;
   final int maxDigitLen;
+  final String outcome;
 
-  Compiled(long generation, long fingerprint, List<Node> nodes, Set<String> digitSecrets, int minDigitLen, int maxDigitLen) {
+  Compiled(long generation, long fingerprint, List<Node> nodes, Set<String> digitSecrets, int minDigitLen, int maxDigitLen, String outcome) {
    this.generation = generation;
    this.fingerprint = fingerprint;
    this.nodes = nodes;
    this.digitSecrets = digitSecrets;
    this.minDigitLen = minDigitLen;
    this.maxDigitLen = maxDigitLen;
+   this.outcome = outcome;
   }
  }
 
@@ -84,39 +85,30 @@ final class GraceKnownSecretRedactor {
  }
 
  static Result redact(Context context, String text) {
-  if (text == null || text.isEmpty()) return Result.checked("", 0);
+  if (text == null || text.isEmpty()) return Result.checked("");
   if (context == null) return Result.unavailable(text);
   long generation = GracePasswordsOwner.generation();
-  if (!GracePasswordsOwner.admitted(context)) {
-   invalidate();
-   return GracePasswordsOwner.accountChanging() ? Result.unavailable(text) : Result.closed(text);
-  }
-  final PasswordVaultAccess vault;
-  final Compiled matcher;
+  Result unread = Result.unavailable(text);
   try {
-   vault = PasswordVaultAccess.get(context);
-   if (!vault.unlocked()) {
+   PasswordVaultAccess vault = PasswordVaultAccess.get(context);
+   if (!vault.exists() && !PaymentCards.saved(context)) {
     invalidate();
-    return Result.closed(text);
+    return Result.checked(text);
    }
-   matcher = loadOrCompile(context, vault, generation);
-  } catch (PasswordVaultAccess.Locked | PasswordVaultAccess.KeyInvalidated | IOException | AEADBadTagException | JSONException closed) {
-   invalidate();
-   return Result.closed(text);
-  } catch (Exception unavailable) {
-   invalidate();
-   return GracePasswordsOwner.admitted(context) ? Result.unavailable(text) : Result.closed(text);
+   var admission = GracePasswordsOwner.admission(context);
+   if (admission == GracePasswordsOwner.Admission.REFUSED
+       || admission == GracePasswordsOwner.Admission.ADMITTED && vault.needsLegacyAuthorization()) unread = Result.closed(text);
+   else if (admission == GracePasswordsOwner.Admission.ADMITTED) {
+    Compiled matcher = loadOrCompile(context, vault, generation);
+    if (generation == GracePasswordsOwner.generation() && vault.unlocked() && GracePasswordsOwner.admitted(context)) return apply(matcher, text);
+   }
+  } catch (PasswordVaultAccess.KeyInvalidated | AEADBadTagException | JSONException lasting) {
+   unread = Result.closed(text);
+  } catch (Exception passing) {
+   unread = Result.unavailable(text);
   }
-  if (generation != GracePasswordsOwner.generation()) {
-   invalidate();
-   return Result.unavailable(text);
-  }
-  if (!vault.unlocked() || !GracePasswordsOwner.admitted(context)) {
-   invalidate();
-   return Result.closed(text);
-  }
-  if (matcher.nodes.size() <= 1 && matcher.digitSecrets.isEmpty()) return Result.checked(text, 0);
-  return apply(matcher, text);
+  invalidate();
+  return unread;
  }
 
  private static Compiled loadOrCompile(Context context, PasswordVaultAccess vault, long generation) throws Exception {
@@ -138,7 +130,14 @@ final class GraceKnownSecretRedactor {
    }
    return null;
   });
-  List<String> cards = PaymentCards.cardNumbersForOwner(context);
+  List<String> cards;
+  String outcome = "checked";
+  try { cards = PaymentCards.cardNumbersForOwner(context); }
+  catch (PaymentCards.CannotOpen lasting) {
+   cards = List.of();
+   outcome = "closed";
+  }
+  fingerprintBox[0] = mix(fingerprintBox[0], outcome.hashCode());
   fingerprintBox[0] = mix(fingerprintBox[0], cards.size());
   for (String number : cards) {
    collectSecret(secrets, number);
@@ -149,7 +148,7 @@ final class GraceKnownSecretRedactor {
   if (current != null && current.generation == generation && current.fingerprint == fingerprint) {
    return current;
   }
-  Compiled built = compile(generation, fingerprint, secrets);
+  Compiled built = compile(generation, fingerprint, secrets, outcome);
   synchronized (LOCK) {
    if (generation == GracePasswordsOwner.generation()) {
     cached = built;
@@ -179,7 +178,7 @@ final class GraceKnownSecretRedactor {
   return hash;
  }
 
- private static Compiled compile(long generation, long fingerprint, List<String> rawSecrets) {
+ private static Compiled compile(long generation, long fingerprint, List<String> rawSecrets, String outcome) {
   List<Node> nodes = new ArrayList<>();
   nodes.add(new Node());
   Set<String> seen = new HashSet<>();
@@ -249,7 +248,7 @@ final class GraceKnownSecretRedactor {
    }
   }
 
-  return new Compiled(generation, fingerprint, nodes, digitSecrets, minDigitLen, maxDigitLen);
+  return new Compiled(generation, fingerprint, nodes, digitSecrets, minDigitLen, maxDigitLen, outcome);
  }
 
  private static void insert(List<Node> nodes, String secret) {
@@ -318,7 +317,7 @@ final class GraceKnownSecretRedactor {
    collectDigitSpans(compiled, text, protectedRanges, spans);
   }
   if (spans.isEmpty()) {
-   return Result.checked(text, 0);
+   return new Result(text, 0, compiled.outcome);
   }
   spans.sort(Comparator.<int[]>comparingInt(span -> span[0]).thenComparingInt(span -> -(span[1] - span[0])));
   StringBuilder out = new StringBuilder(text.length());
@@ -332,7 +331,7 @@ final class GraceKnownSecretRedactor {
    replacements += 1;
   }
   out.append(text, cursor, text.length());
-  return Result.checked(out.toString(), replacements);
+  return new Result(out.toString(), replacements, compiled.outcome);
  }
 
  private static List<int[]> findProtectedRanges(String text) {
