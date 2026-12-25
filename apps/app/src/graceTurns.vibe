@@ -414,6 +414,10 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
       return safe
     }
     const safely = effect (value: string) => redactLocal(try known(value))
+    const scrubbed = effect (value: string) => {
+      const text = try known(value)
+      return redactLocal(try Effect.orDie(Effect.try(() => withhold({ text, passwords: [] }))))
+    }
     const notes = try turns.contextNotes()
     const shown = render(try look(), try Clock.currentTimeMillis, notes.last, notes.news, try managed.guidedSelection(), "WebsitesOnly")
     const asks = words === undefined ? messages.length : fromPerson(source.origin) ? messages.length - Math.max(1, transcript.pieces) : before + 1
@@ -431,18 +435,11 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     // spec/app/localPii.md, "A turn that could not be checked for her saved passwords is not sent"
     effect {
       const shownText = try safely(shown.text)
-      const knownSafeWords = words === undefined ? undefined : try known(words)
-      const safeWords = knownSafeWords === undefined ? undefined : redactLocal(try Effect.orDie(Effect.try(() => withhold({ text: knownSafeWords, passwords: [] }))))
-      const redactedEarlier: string[] = []
-      for (const item of earlier) {
-        redactedEarlier.push(try safely(item))
-      }
+      const safeWords = words === undefined ? undefined : try scrubbed(words)
+      const redactedEarlier = try Effect.forEach(earlier, safely)
       // spec/app/files.md, "Only what she attached and can still see in Grace's window is sent, and removing it takes it out"
       const given = try attachments.outgoing(words !== undefined)
-      const givenLines = try attachedLines(given, effect (value) => {
-        const kept = try known(value)
-        return redactLocal(try Effect.orDie(Effect.try(() => withhold({ text: kept, passwords: [] }))))
-      })
+      const givenLines = try attachedLines(given, scrubbed)
       const safePage = page === undefined ? undefined : try safely(page)
       const safeHelp = help === undefined ? undefined : try safely(help)
       const prompt = safeWords !== undefined ? `${personSays} ${JSON.stringify([...redactedEarlier, safeWords].join("\n"))}` : safePage !== undefined ? `${safePage}\n${hostStarted}` : `${safeHelp}\n${helpAsked}`

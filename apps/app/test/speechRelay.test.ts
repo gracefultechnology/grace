@@ -798,7 +798,7 @@ it("The test relay hears audio only after connected, in the chunks and the one m
 
 it('Read it to me says the words of the page on screen in the cloud voice, stops when she turns the page, and says why a page is not read (spec/app/files.md, "Story: Look at my photos and have my papers read to me")', async () => {
   const id = "11111111-1111-4111-8111-111111111111";
-  const hides = { gate: Promise.resolve(), asked: 0 };
+  const hides: { gate: Promise<void>; asked: number; outcome: "checked" | "unavailable" } = { gate: Promise.resolve(), asked: 0, outcome: "checked" };
   const pages: Record<number, string> = { 1: "Riverside Electric. Account number 4400 1234 5678 Amount due $68.40. Due December 28. Write to 14 Elm Street or call 800-555-0142.", 2: "How to read your meter.", 3: "", 4: "Your diagnosis is type 2 diabetes.", 5: "HIV test result: positive", 6: "" };
   const unused = () => Promise.reject(new Error("unused"));
   let opened = 0;
@@ -814,7 +814,7 @@ it('Read it to me says the words of the page on screen in the cloud voice, stops
     redactKnownSecrets: async (text) => {
       hides.asked += 1;
       await hides.gate;
-      return { redacted: text, replacementCount: 0 };
+      return { redacted: text, replacementCount: 0, outcome: hides.outcome };
     },
   });
   relay.sendAudio = true;
@@ -888,6 +888,13 @@ it('Read it to me says the words of the page on screen in the cloud voice, stops
   await soon(shown).toBe(3);
   await runtime.runPromise(files.run({ kind: "page", direction: -1 }));
   await soon(shown).toBe(2);
+  // spec/app/localPii.md, "A turn that could not be checked for her saved passwords is not sent"
+  hides.outcome = "unavailable";
+  const checks = hides.asked;
+  await runtime.runPromise(reader.readAloud());
+  await says("AloudFailed");
+  expect(hides.asked).toBe(checks + 2);
+  hides.outcome = "checked";
   await connect("Offline");
   await runtime.runPromise(reader.readAloud());
   await says("AloudNoInternet");

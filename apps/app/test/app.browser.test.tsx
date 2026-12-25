@@ -3156,6 +3156,8 @@ it("The Spotify tile asks about Spotify's own app only where the real one can op
   const choose = button("Open the Spotify app");
   await expect.element(choose).toHaveAttribute("data-story", 'spec/app/shortcuts.md, "Story: Choose the Spotify app where my tablet has it"');
   await expect.element(choose).toHaveAttribute("data-quint", "opensTheApp");
+  // spec/shared/calling.md, "A helper's tap on a button only Margaret may press shows as a point and is never dispatched"
+  await expect.element(choose).toHaveAttribute("data-tablet-only", "true");
   await press("Not now");
   await expect.element(question).not.toBeInTheDocument();
   expect(opened).toEqual([]);

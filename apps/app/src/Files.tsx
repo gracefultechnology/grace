@@ -503,21 +503,6 @@ function SelectedDocumentView(props: SelectedItemProps) {
                   </Button>
                 ) : null}
                 <Button
-                    variant="tinted"
-                    size="pill"
-                    data-story='spec/app/handoffs.md, "Story: Start paying a bill from the bill itself"'
-                    data-quint="offersHelpToPay"
-                    onClick={() => {
-                      void send({ type: "openGrace" }).then(() =>
-                        send({ type: "interact", input: { tag: "EditDraft", text: `Help me pay ${selected.name}` } }),
-                      );
-                    }}
-                  >
-                    <Receipt size={20} aria-hidden />
-                    Help me pay this bill
-                  </Button>
-                ) : null}
-                <Button
                   variant="tinted"
                   size="pill"
                   data-story='spec/app/files.md, "Story: Find and open something I saved"'

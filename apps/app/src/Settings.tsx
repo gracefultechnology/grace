@@ -672,7 +672,7 @@ function RememberedSettingsPage({ preferences, preview }: { preferences: Display
                 {fact.status === "Stored" ? <div className="text-body text-muted-foreground">{`Saved now: ${fact.value}`}</div> : null}
               </div>
               <div className="flex gap-2.5">
-                <Button data-story='spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"' data-quint="rememberDetail" variant="tinted" size="pill" onClick={() => void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.remember(fact.factKey, fact.revision)))}>
+                <Button data-story='spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"' data-quint="rememberDetail" data-tablet-only="true" variant="tinted" size="pill" onClick={() => void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.remember(fact.factKey, fact.revision)))}>
                   Keep
                 </Button>
                 <Button data-story='spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"' data-quint="declineDetail" variant="tinted" size="pill" onClick={() => void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.decline(fact.factKey, fact.revision)))}>

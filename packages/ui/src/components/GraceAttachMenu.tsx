@@ -46,7 +46,7 @@ export function GraceAttachMenu({ options, onChoose, label = "Attach", side = "t
       {...props}
     >
       {options.map((option) => (
-        <MenuOption key={option.id} icon={option.icon} data-story='spec/app/files.md, "Story: Show Grace a photo or a paper"' data-quint="leavingAs" className="min-w-[280px]" onSelect={() => onChoose?.(option.id)}>
+        <MenuOption key={option.id} icon={option.icon} data-story='spec/app/files.md, "Story: Show Grace a photo or a paper"' data-quint="leavingAs" data-tablet-only="true" className="min-w-[280px]" onSelect={() => onChoose?.(option.id)}>
           {option.label}
         </MenuOption>
       ))}

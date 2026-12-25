@@ -91,7 +91,7 @@ export function BillOffer({ company, amount, due, site, confirmed = false, statu
       ) : onConfirm && (
         <div className="mt-5 flex flex-wrap items-center gap-3">
           <span className="mr-2 text-body-lg leading-[30px] font-bold text-chrome">{l.question}</span>
-          <Button variant="prominent" size="pill" {...answerBinding} onClick={onConfirm}>
+          <Button variant="prominent" size="pill" {...answerBinding} data-tablet-only="true" onClick={onConfirm}>
             {l.yes}
           </Button>
           {onDismiss && <Button variant="tinted" size="pill" {...answerBinding} onClick={onDismiss}>

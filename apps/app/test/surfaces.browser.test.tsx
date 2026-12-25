@@ -594,6 +594,8 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   const choosePhoto = page.getByRole("menuitem", { name: "Choose a photo" });
   await expect.element(choosePhoto).toHaveAttribute("data-story", showStory);
   await expect.element(choosePhoto).toHaveAttribute("data-quint", "leavingAs");
+  // spec/shared/calling.md, "A helper's tap on a button only Margaret may press shows as a point and is never dispatched"
+  await expect.element(choosePhoto).toHaveAttribute("data-tablet-only", "true");
   await act(() => userEvent.click(choosePhoto));
   await expect.element(page.getByText("I can’t look at pictures yet. Your photos stay on your tablet.")).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Grace" })));
@@ -839,6 +841,8 @@ it("Rides booking, Delivery item edit/checkout, Services visit-day, HazardSheet,
   await ask("Ellie");
   const keep = waiting.getByRole("button", { name: "Keep" });
   await expect.element(keep).toHaveAttribute("data-quint", "rememberDetail");
+  // spec/shared/calling.md, "A helper's tap on a button only Margaret may press shows as a point and is never dispatched"
+  await expect.element(keep).toHaveAttribute("data-tablet-only", "true");
   await act(() => userEvent.click(keep));
   await expect.element(page.getByRole("region", { name: "Saved details" }).getByText("Ellie")).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Settings" })));

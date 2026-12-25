@@ -16,7 +16,7 @@ export function useShortcutTile() {
   const app = asked && ownAppName(asked.domain);
   const question = asked && <BrowserDialog title={`Open the ${app} app or the website?`} onEscape={close}
     actions={<>
-      <Button variant="prominent" size="pill" data-story='spec/app/shortcuts.md, "Story: Choose the Spotify app where my tablet has it"' data-quint="opensTheApp"
+      <Button variant="prominent" size="pill" data-story='spec/app/shortcuts.md, "Story: Choose the Spotify app where my tablet has it"' data-quint="opensTheApp" data-tablet-only="true"
         onClick={() => void answerForApp(asked.domain, "UseTheApp").then((opened) => setAsked(opened ? undefined : { ...asked, failed: true }))}>Open the {app} app</Button>
       <Button variant="tinted" size="pill" data-story='spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"' data-quint="openShortcut"
         onClick={() => { close(); void openShortcut(asked.id); }}>Use the website</Button>

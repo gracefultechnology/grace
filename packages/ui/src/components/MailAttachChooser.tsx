@@ -48,7 +48,7 @@ export function MailAttachChooser({ source, items, failed, refused, none, onChoo
   const l = words[source];
   return (
     <Dialog {...props}>
-      <DialogContent className={cn("gap-0", className)}>
+      <DialogContent className={cn("gap-0", className)} data-tablet-only="true">
         <DialogTitle>{l.title}</DialogTitle>
         {refused && <PageText role="status" className="mt-3.5">{l.refused}</PageText>}
         <div className="mt-3.5">

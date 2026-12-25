@@ -1038,6 +1038,8 @@ it("A bill in the signed-in mail asks if it is hers, reminds on her tap and keep
   await expect.element(page.getByText("This may be the same as another bill of yours.", { exact: true })).toBeVisible();
   await binding("Not now", list, "answerBill");
   await binding("Yes", list, "answerBill");
+  // spec/shared/calling.md, "A helper's tap on a button only Margaret may press shows as a point and is never dispatched"
+  await expect.element(button("Yes")).toHaveAttribute("data-tablet-only", "true");
   await click("Yes");
   await expect.element(page.getByText("To pay, ask me to open Utility Water by its name.", { exact: true })).toBeVisible();
   await expect.element(button("Help me pay this bill")).not.toBeInTheDocument();
