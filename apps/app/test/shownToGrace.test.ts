@@ -2,7 +2,7 @@
 // spec/app/files.md, "Story: Show Grace a photo or a paper"
 import { Effect, ManagedRuntime, SubscriptionRef } from "effect";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { attachedFullLine, type SavedFile, stayLine } from "../gen/app__files.ts";
+import { attachedFullLine, emptyFile, type SavedFile, stayLine } from "../gen/app__files.ts";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
 import type { EmbeddedAgent } from "../src/agentPlugin.ts";
@@ -22,7 +22,7 @@ const words: Record<string, string> = {
   [`${bill.id}:2`]: "How to read your meter.",
   [`${letter.id}:1`]: "Your diagnosis is type 2 diabetes. Start metformin 500 mg twice daily.",
 };
-const at = ({ id, name, kind, pages }: typeof bill): SavedFile => ({ id, name, kind: kind === "photo" ? "Photo" : "Pdf", pages });
+const at = ({ id, name, kind, pages }: typeof bill): SavedFile => ({ ...emptyFile, id, name, kind: kind === "photo" ? "Photo" : "Pdf", pages });
 const soon = <T>(read: () => T) => expect.poll(read, { timeout: 20_000, interval: 10 });
 
 async function tablet(readsPictures?: boolean) {
