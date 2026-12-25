@@ -258,6 +258,20 @@ export const dollars = (cents: number) => `$${Math.floor(cents / 100).toLocaleSt
 /** @throws {never} */
 export const dayWords = (day: number) => new Date(day * 86_400_000).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric" });
 
+// spec/app/commitment.md, "Grace reads back the website's own review of the current terms"
+/** @throws {never} */
+export function payTerms(pay: Proposal, today: number, feeShown: boolean) {
+  const day = dayWords(pay.day);
+  return { amount: dollars(pay.amount), fee: feeShown || pay.fee > 0 ? dollars(pay.fee) : "No fee shown", date: pay.day === today ? `Today, ${day}` : day, from: pay.funding };
+}
+
+/** @throws {never} */
+export function payWords(pay: Proposal, today: number, feeShown: boolean): string {
+  const { amount, from } = payTerms(pay, today, feeShown);
+  const fee = pay.fee > 0 ? `with a fee of ${dollars(pay.fee)}` : feeShown ? "with no fee" : "no fee shown";
+  return `${amount}, ${fee}, ${pay.day === today ? "today," : "on"} ${dayWords(pay.day)}, from ${from}`;
+}
+
 // spec/app/prep.md, "The person checks the bill facts before any payment question, and saying they look wrong reads them again"
 /** @throws {never} */
 export function billWords(prep: Prep): string | undefined {

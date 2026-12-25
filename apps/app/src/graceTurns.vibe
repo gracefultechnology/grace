@@ -11,7 +11,7 @@ import { Agent } from "./agent.vibe"
 import type { EmbeddedAgent } from "./agentPlugin.ts"
 import { agentTextLimit, firstToldAgain, personSays, saidEarlier, tabletShows, turnText } from "./agentTurn.ts"
 import { divertedWords, looker, render, requestWords, sendable } from "./context.vibe"
-import { answersNow, Conversation, helpAsked, hostStarted, makeOpeningOffers, noInternetText, purgePrivateMessages } from "./conversation.vibe"
+import { answersNow, Conversation, helpAsked, hostStarted, makeOpeningOffers, noInternetText, purgePrivateMessages, stillThinking } from "./conversation.vibe"
 import { HealthGuard, healthBoundary } from "./healthGuard.vibe"
 import { SpeechActions } from "./graceSpeech.vibe"
 import { LocalPii } from "./localPii.vibe"
@@ -378,6 +378,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     const { messages } = transcript
     const index = messages.length - 1
     const source = try turns.turnSource(token)
+    if (!stillThinking(try workspace.get(), token)) return
     const message = messages[index]
     const words = transcript.origin === "HerRequest" && message?.author === "HumanMessage" ? requestWords(transcript) : undefined
     const before = messages.findLastIndex((said) => said.author !== "HumanMessage" || said.text === privateNotice)

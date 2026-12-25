@@ -14,7 +14,7 @@ import { type Commitment, mayPointAtSubmit } from "../gen/app__commitment.ts";
 import { commitmentStatuses } from "./commitmentStatus.ts";
 import { micSwitch, showsOutage } from "../gen/app__conversation.ts";
 import type { Pace } from "../gen/app__preferences.ts";
-import { billUnderWay, type Prep } from "../gen/app__prep.ts";
+import { billUnderWay } from "../gen/app__prep.ts";
 import { validProposal, type Proposal } from "../gen/app__task.ts";
 import type { Connectivity } from "../gen/app__shell.ts";
 import { networkStepEvent, networkStepWords } from "./noInternet.ts";
@@ -23,7 +23,7 @@ import { useAccountNeed } from "./needs.ts";
 import { activeTab, tabUrl } from "../gen/app__browser.ts";
 import { mailAccounts } from "../gen/app__accounts.ts";
 import { safeLocation, websiteCodeHelp } from "./walkthrough.schema.ts";
-import { billChoices, billWords, dayWords, fillOffer } from "./billFacts.ts";
+import { billChoices, billWords, fillOffer, payTerms } from "./billFacts.ts";
 import { observedOnActiveTab, type ObservedPage } from "./walkthrough.vibe";
 import { canConfirmCommitment, canObserveCommitmentTap, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, lookFirstWords, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, resumeAvailable, reviewIsOpen, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
 import type { Interaction } from "../gen/app__interaction.ts";
@@ -36,7 +36,7 @@ import { OverPage } from "./PageLayer.tsx";
 import { passwordDirection } from "./passwords.vibe";
 import { VoiceNoticeDialog } from "./VoiceNoticeDialog.tsx";
 import { mayOfferTalk, talkNeedsInternet, SpeechActions, type VoiceNotice } from "./graceSpeech.vibe";
-import { useAccountsSelector, useAgentStarting, usePageObservation, useDraft, useHeard, useKeyboardHeight, useMicOpening, useNoNumber, useOkCheck, useSpoken, useStreaming, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWalkthroughPrep, useWorkspace, useWorkspaceSelector, useEarlierAttempts, useToday } from "./useApp.ts";
+import { useAccountsSelector, useAgentStarting, usePageObservation, useDraft, useFeeShown, useHeard, useKeyboardHeight, useMicOpening, useNoNumber, useOkCheck, useSpoken, useStreaming, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWalkthroughPrep, useWorkspace, useWorkspaceSelector, useEarlierAttempts, useToday } from "./useApp.ts";
 import type { StreamingReply } from "./streamText.ts";
 import { privateFormRecovery } from "./nativePage.vibe";
 import { guidedAuthority, guidedOwner, openWebsiteEmail, findWebsiteCode, type CodeLook, surfaceOwner } from "./managedReads.vibe";
@@ -308,7 +308,7 @@ function formatMoney(minor: number, currency: string): string {
   }
 }
 
-function reviewRowsFor(proposal: Workspace["commitment"]["proposal"], today = 0, feeShown = true): TaskReviewRow[] {
+function reviewRowsFor(proposal: Workspace["commitment"]["proposal"], today = 0, feeShown = false): TaskReviewRow[] {
   switch (proposal.tag) {
     case "WalkthroughTerms": {
       const wt = proposal.walkthrough;
@@ -320,12 +320,12 @@ function reviewRowsFor(proposal: Workspace["commitment"]["proposal"], today = 0,
       ];
     }
     case "PayTerms": {
-      const pay = proposal.pay;
+      const { amount, fee, date, from } = payTerms(proposal.pay, today, feeShown);
       return [
-        { label: "Amount", value: formatMoney(pay.amount, pay.currency) },
-        { label: "Fee", value: feeShown ? formatMoney(pay.fee, pay.currency) : "No fee shown" },
-        { label: "Date", value: `${pay.day === today ? "Today, " : ""}${dayWords(pay.day)}` },
-        { label: "From", value: pay.funding },
+        { label: "Amount", value: amount },
+        { label: "Fee", value: fee },
+        { label: "Date", value: date },
+        { label: "From", value: from },
       ];
     }
     case "BookTerms": {
@@ -399,7 +399,6 @@ function EarlierAttemptNotice({ onLook, onLooked }: { onLook: (attempt: Commitme
 
 type CommitmentSectionProps = {
   workspace: Workspace;
-  prep: Prep;
   compact: boolean;
   onApprove: () => Promise<boolean>;
   onCheckApproval: () => Promise<boolean>;
@@ -427,12 +426,12 @@ function compactCardHeight(workspace: Workspace, hasPlan: boolean, resolvedSuper
 // spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
 // spec/app/workspace.md, "Story: Tap the website's button myself, and keep what may have happened"; spec/app/workspace.md, "Story: Leave and return without hidden work"
 // spec/app/commitment.md, "Story: A bill that needs Susan's OK waits at the review"
-function CommitmentSection({ workspace, prep, compact, onApprove, onCheckApproval, onDecline, onObserveTap, onCheckOutcome, onRetrySave }: CommitmentSectionProps) {
+function CommitmentSection({ workspace, compact, onApprove, onCheckApproval, onDecline, onObserveTap, onCheckOutcome, onRetrySave }: CommitmentSectionProps) {
   const [approval, setApproval] = useState<{ key: string; failed?: boolean }>();
   const okCheck = useOkCheck();
   const noNumber = useNoNumber();
   const today = useToday();
-  const feeShown = prep.facts.tag !== "BillRead" || prep.facts.bill.fee.known;
+  const feeShown = useFeeShown();
   const { commitment, device, browser, assistant } = workspace;
   if (commitment.stage === "Reviewed" && commitment.saveError) {
     return (
@@ -965,7 +964,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
 
   const busy = conversation.turn === "Thinking" || assistant.activity === "DoingWork";
   const commitmentCard = (
-    <CommitmentSection workspace={workspace} prep={prep} compact={!expanded} onApprove={approveWalkthroughCommitment} onCheckApproval={checkBillApproval} onDecline={() => void declineWalkthroughCommitment()}
+    <CommitmentSection workspace={workspace} compact={!expanded} onApprove={approveWalkthroughCommitment} onCheckApproval={checkBillApproval} onDecline={() => void declineWalkthroughCommitment()}
       onObserveTap={() => void observeCommitmentTap()} onCheckOutcome={checkCommitmentOutcome} onRetrySave={() => void retryCommitmentSave()} />
   );
   const resolvedInserted = resolvedSuperseded && resolvedAt !== undefined && resolvedAt.messages > 0

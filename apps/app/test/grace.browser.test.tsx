@@ -1764,6 +1764,11 @@ it("On the tablet the website's review of what she chose is read back, only her 
   await expect.element(card).toHaveAttribute("data-story", 'spec/app/commitment.md, "Story: Hear the website\'s review and tap its button myself"');
   await expect.poll(() => card.element().textContent).toMatch(/Amount\$84\.12FeeNo fee shownDateToday, .*FromChecking …0042/);
   expect(bill.cue()?.at).not.toBe("Pay now");
+  const today = new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
+  const terms = `$84.12, no fee shown, today, ${today}, from Checking …0042`;
+  await expect.element(ui.getByText(`This pays riverside.example ${terms}. Does this all look right?`, { exact: true })).toBeVisible();
+  await expect.poll(() => workspace().commitment.readBack).toBe(true);
+  const beforePaying = bill.requests.length;
   const right = answer("Yes, that's right");
   await expect.element(right).toHaveAttribute("data-quint", "confirmCommitment");
   await tap(right);
@@ -1775,6 +1780,8 @@ it("On the tablet the website's review of what she chose is read back, only her 
   await expect.poll(() => workspace().commitment, { timeout: 20_000 }).toMatchObject({ stage: "Resolved", dispatched: true, reference: "RP-20419" });
   await expect.poll(async () => (await bill.runtime.runPromise(Effect.flatMap(Bills, (bills) => bills.get()))).bills.map(({ site, hers, amount, result, reference }) => ({ site, hers, amount, result, reference })))
     .toEqual([{ site: "riverside.example", hers: true, amount: { known: true, amount: 8412 }, result: "Completed", reference: "RP-20419" }]);
+  await expect.poll(() => bill.requests.length).toBe(beforePaying + 1);
+  expect(sentTurn(bill.requests[beforePaying]?.body).text).toContain(`payment of ${terms}`);
   expect(bill.pressed).toEqual([]);
 });
 

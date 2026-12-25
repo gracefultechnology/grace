@@ -45,7 +45,8 @@ import { CalendarNews } from "../src/calendar.vibe"
 import { dayOf, instant, shownDays, startDay } from "../src/calendarWindow.vibe"
 import { CarePlatform } from "../src/carePlatform.vibe"
 import { commitmentJournal } from "../src/commitmentJournal.vibe"
-import { Conversation } from "../src/conversation.vibe"
+import type { Interaction } from "../gen/app__interaction.effect.vibe"
+import { Conversation, followReadBacks } from "../src/conversation.vibe"
 import { APP_ENCLAVE_ENDPOINTS } from "../src/enclaveClient.vibe"
 import { SpeechActions } from "../src/graceSpeech.vibe"
 import { Handoffs, handoffs } from "../src/handoffs.vibe"
@@ -2251,6 +2252,22 @@ describe("Grace story-driven QA coverage", () => {
       try guide.choosePrepTerms({ tag: "PayTerms", pay })
       try settle()
       const secondReview = (try desk.get()).commitment.stage
+      const yesBeforeItIsRead = try guide.approveCommitment()
+      const readBack = try guide.readBack()
+      const turn = effect () => {
+        const { assistant, commitment: { readBack: heard } } = try desk.get()
+        return { turn: assistant.conversation.turn, heard, last: assistant.conversation.messages.at(-1)?.text }
+      }
+      const tap = effect (input: Interaction) => { try desk.send({ type: "interact", input }, sentBy(input.tag === "FinishSpeech" || input.tag === "Silence" ? "Host" : "Person")); try settle(); return try turn() }
+      try fork.scoped followReadBacks(Option.some(guide), desk)
+      try settle()
+      const reading = try turn()
+      const paused = try tap({ tag: "PauseSpeech" })
+      try desk.send({ type: "talk" }, sentBy("Person"))
+      try settle()
+      const cutShort = try turn()
+      const again = try tap({ tag: "Silence", token: (try desk.get()).assistant.conversation.generation })
+      const readOnce = try tap({ tag: "FinishSpeech", token: (try desk.get()).assistant.conversation.generation, played: true })
       page.text = matching.replace("$84.20", "$99.00")
       const yesToAChangedPage = try guide.approveCommitment()
       const ringOnAChangedPage = try guide.confirmedTarget()
@@ -2277,6 +2294,12 @@ describe("Grace story-driven QA coverage", () => {
         assert.equal(billAgain.stage, "Draft")
         assert.deepEqual({ phase: readAgain.phase, confirmed: readAgain.factsConfirmed, choice: readAgain.choice.tag }, { phase: "Choosing", confirmed: false, choice: "NoTerms" })
         assert.deepEqual([notYet.stage, secondReview], ["Draft", "Guarded"])
+        assert.isFalse(yesBeforeItIsRead)
+        assert.equal(readBack?.words, "This pays utility.example $84.20, no fee shown, today, Tuesday, December 22, from Checking …9012. Does this all look right?")
+        assert.deepEqual([reading, paused, cutShort, again, readOnce].map((said) => ({ turn: said.turn, heard: said.heard })), [
+          { turn: "Speaking", heard: false }, { turn: "Paused", heard: false }, { turn: "Listening", heard: false }, { turn: "Speaking", heard: false }, { turn: "Ready", heard: true },
+        ])
+        assert.deepEqual([reading.last, again.last], [readBack?.words, readBack?.words])
         assert.isFalse(yesToAChangedPage)
         assert.isUndefined(ringOnAChangedPage)
         assert.isTrue(yes)

@@ -97,6 +97,8 @@ const walkthroughActionKinds: ReadonlySet<GraceAction["kind"]> = new Set([
   "beginTask", "walkthroughStep", "dismissBlocker", "fill", "stageCommitment", "approveCommitment", "declineCommitment",
 ])
 
+export const stillThinking = ({ assistant: { conversation } }: Workspace, token: number) => conversation.generation === token && conversation.turn === "Thinking"
+
 function conversationResponse(
   unavailableSave: boolean,
   offeredRead: boolean,
@@ -897,6 +899,32 @@ effect function followBillPages(
   try fork.scoped Stream.runForEach(Stream.merge(changes, steps), ({ w, step }) => follow(w, step))
 }
 
+effect function sayAtOnce(workspace: Workspaces.Shape, words: string): (number | undefined)!! {
+  if (privateSurfaceActive(try workspace.get())) return undefined
+  const taken = workspace.send({ type: "interact", input: pageLoaded }, sentBy("Host")) catch () => undefined
+  if (taken === undefined) return undefined
+  const { conversation } = taken.state.assistant
+  const said = workspace.send({ type: "interact", input: { tag: "Respond", token: conversation.generation, text: words, isQuestion: false, answers: [], audible: audible(taken.state.preferences.session) } }, sentBy("Host")) catch () => undefined
+  return said === undefined ? undefined : conversation.generation
+}
+
+// spec/app/commitment.md, "Grace reads back the website's own review of the current terms"
+export effect function followReadBacks(walkthrough: Option.Option<Walkthrough.Shape>, workspace: Workspaces.Shape, tell: (words: string) => (number | undefined)!! = (words) => sayAtOnce(workspace, words)) {
+  if (!Option.isSome(walkthrough)) return
+  const guide = walkthrough.value
+  try fork.scoped Stream.runForEach(Stream.zipLatest(workspace.changes, guide.readBackChanges), effect () => {
+    const readBack = try guide.readBack()
+    const { presentation, conversation: c } = (try workspace.get()).assistant
+    if (readBack === undefined || presentation === "Closed" || c.turn !== "Ready" || c.voice) return
+    const token = try tell(readBack.words)
+    if (token === undefined) return
+    const ended = try Stream.runHead(Stream.filter(workspace.changes, ({ assistant: { conversation: { generation, turn } } }) => generation !== token || (turn !== "Speaking" && turn !== "Paused")))
+    if (Option.isNone(ended)) return
+    const { assistant } = ended.value
+    if (assistant.conversation.generation === token && assistant.presentation !== "Closed" && heardLastReply(assistant.conversation)) try guide.readBackSaid(readBack)
+  })
+}
+
 effect function unappliedAfterReplyCue(
   cues: Option.Option<PageCues.Shape>,
   text: string,
@@ -1257,6 +1285,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     }
     const authority = guidedAuthority(try setup.get(), webView.window.location.hash)
     const source = try turnSource(token)
+    if (!stillThinking(try workspace.get(), token)) return
     const lastWords = w.assistant.conversation.origin === "HerRequest" ? w.assistant.conversation.messages.findLast((said) => !toldByTablet(said.text)) : undefined
     const herWords = lastWords?.author === "HumanMessage" ? requestWords(w.assistant.conversation) : undefined
     if (try settlingReply(openingOffers.answer(herWords, token, source.origin, authority))) return
@@ -1367,6 +1396,14 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     }))
   }
 
+  function tell(words: string) {
+    return accepting.withPermit(Effect.uninterruptible(effect {
+      const token = try sayAtOnce(workspace, words)
+      if (token !== undefined) try Ref.set(asked, { generation: token, source: { origin: "FromPage", context: words }, since: try Clock.currentTimeMillis })
+      return token
+    }))
+  }
+
   try followChatAccess(link, setup, workspace, answer, effect {
     try Ref.set(asked, undefined)
     try Ref.set(last, { notDone: [], unread: [] })
@@ -1377,6 +1414,8 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
 
   // spec/app/billCues.md, "Grace says the next step when the person's tap opens a new page"
   try followBillPages(walkthrough, try Effect.serviceOption(ReplyControls), workspace, noteStep, (context) => take(pageLoaded, { origin: "FromPage", context }, "Host"))
+
+  try followReadBacks(walkthrough, workspace, tell)
 
   return {
     streaming,
