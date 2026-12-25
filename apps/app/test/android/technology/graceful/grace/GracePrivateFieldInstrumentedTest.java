@@ -1,7 +1,6 @@
 package technology.graceful.grace;
 
 import ai.eliza.plugins.browsersurface.ElizaSurfaceManagerPlugin;
-import android.content.Intent;
 import android.view.KeyCharacterMap;
 import android.view.View;
 import android.view.ViewGroup;
@@ -77,8 +76,7 @@ public final class GracePrivateFieldInstrumentedTest {
 
  @BeforeClass public static void openGrace() {
   var instrumentation = InstrumentationRegistry.getInstrumentation();
-  activity = (MainActivity) instrumentation.startActivitySync(
-   new Intent(instrumentation.getTargetContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+  activity = GraceOnScreen.open();
  }
 
  @AfterClass public static void closeGrace() {

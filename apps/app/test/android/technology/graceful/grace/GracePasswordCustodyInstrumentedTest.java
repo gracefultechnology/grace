@@ -187,8 +187,7 @@ public final class GracePasswordCustodyInstrumentedTest {
  // spec/app/setup.md, "A grant can be used once for the current request"
  @Test public void recoveryKeyIsWrittenDownBeforeApprovalIsAskedFor() throws Exception {
   var instrumentation = InstrumentationRegistry.getInstrumentation();
-  var activity = (MainActivity) instrumentation.startActivitySync(
-   new Intent(target, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+  var activity = GraceOnScreen.open();
   var asked = java.util.Collections.synchronizedList(new ArrayList<byte[]>());
   var recovery = new AtomicReference<GracePasswordRecovery>();
   instrumentation.runOnMainSync(() -> recovery.set(new GracePasswordRecovery(activity,
