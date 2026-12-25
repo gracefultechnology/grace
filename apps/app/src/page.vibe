@@ -678,6 +678,14 @@ effect function reportKeyboard(layer: PageLayers.Shape, height: number) {
   if (canReportKeyboard(try layer.get(), height)) try Effect.orDie(layer.send({ type: "reportKeyboard", height }))
 }
 
+effect function replied(native: NativePage.Shape, request: Request, reply: WebsiteReply) {
+  const done = Effect.as(native.reply({ id: request.page, key: request.key, ask: reply.ask, answer: reply.answer, text: reply.text }), true) catch effect (cause) => {
+    if (reply.answer === "SaveDownload" || opensElsewhere(reply.answer) || reply.answer === "Allowed") try warn("reply", request.page, cause)
+    return false
+  }
+  return done
+}
+
 effect function makePageHost() {
   const workspace = try Workspaces
   const layer = try PageLayers
@@ -726,10 +734,7 @@ effect function makePageHost() {
       return
     }
     const since = Date.now()
-    const done = Effect.as(native.reply({ id: request.page, key: request.key, ask: reply.ask, answer: reply.answer, text: reply.text }), true) catch effect (cause) => {
-      if (reply.answer === "SaveDownload" || opensElsewhere(reply.answer) || reply.answer === "Allowed") try warn("reply", request.page, cause)
-      return false
-    }
+    const done = try replied(native, request, reply)
     if (reply.answer === "SaveDownload") {
       if (done) saving.set(reply.request, { ...request, website: websiteOf(pages.get(request.page)), since })
       else try website({ type: "finishDownload", id: reply.request, ended: "SaveFailed" }, "WebsiteHost")
