@@ -107,6 +107,13 @@ jobs:
           GRADLE_OPTS: -Dorg.gradle.caching=true
           GRACE_ENCLAVE_ORIGIN: ${{ vars.GRACE_ENCLAVE_ORIGIN || 'https://enclave.invalid' }}
           GRACE_MICROSOFT_CLIENT_ID: ${{ vars.GRACE_MICROSOFT_CLIENT_ID }}
+      - name: Build the shared Eliza Cloud profile
+        if: matrix.abi == 'arm64-v8a'
+        run: pnpm --filter @repo/app android --abi arm64-v8a --cloud-profile shared-staging
+        env:
+          GRADLE_OPTS: -Dorg.gradle.caching=true
+          GRACE_ENCLAVE_ORIGIN: ${{ vars.GRACE_ENCLAVE_ORIGIN || 'https://enclave.invalid' }}
+          GRACE_MICROSOFT_CLIENT_ID: ${{ vars.GRACE_MICROSOFT_CLIENT_ID }}
       - name: Check affected local website practice on an isolated Android device
         if: github.event_name == 'pull_request' && matrix.abi == 'x86_64'
         timeout-minutes: 45

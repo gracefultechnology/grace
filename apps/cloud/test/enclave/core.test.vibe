@@ -1284,6 +1284,17 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
       }
       try expectDeep(heldByTablet, { eliza: 200, key: [401, 401], lease: 401 })
 
+      // spec/cloud/index.md, "Grace Android completes email sign-in and manages its device credential"
+      const importedKeys = [`eliza_mobile_${"1".repeat(64)}`, `eliza_mobile_${"2".repeat(64)}`]
+      try promise(() => eliza.importedDeviceKey("acc_alpha_senior", importedKeys[0] ?? "", "LegacyActive"))
+      try promise(() => eliza.importedDeviceKey("acc_alpha_editor", importedKeys[1] ?? "", "Active"))
+      const importedStatuses = () => Effect.forEach(importedKeys, (key) => promise(() => eliza.statusOf(key)))
+      try expectDeep(try importedStatuses(), [503, 503])
+      try expectDeep([
+        try promise(() => eliza.carryImportedDeviceGrants()), try importedStatuses(),
+        try promise(() => eliza.carryImportedDeviceGrants()), try promise(() => eliza.statusOf(deviceKey)),
+      ], [2, [200, 200], 0, 200])
+
       const pilotEnv: EnclaveEnv = { ...defaultEnclaveEnv, ENCLAVE_ZONE_MODE: "synthetic-pilot", ZONE1_BAA_EXECUTED: "false" }
       const pilotHealth = effect (token: string) => {
         const { status, body } = try callEnclave("GET", "/api/product/enclave/health", undefined, { env: pilotEnv, token })

@@ -13259,6 +13259,29 @@ LAYER.canned((lower) => {
   return null;
 });
 
+let phoneAllowsGoogle = false;
+let googleSignInFor = null;
+const connectedGmail = () => X.acc.list.find((account) => account.prov === 'Gmail' && account.ok) || null;
+addEventListener('click', (event) => {
+  const control = event.target.closest('[data-ax]');
+  if (!control || !X.acc) return;
+  const action = control.dataset.ax;
+  phoneAllowsGoogle = action === 'phone:allow' && !!X.acc.link && !X.acc.link.resign;
+  if (/^(aclink|acadd|acrmyes|acresign|phone)/.test(action) || (googleSignInFor && X.acc.page !== googleSignInFor)) googleSignInFor = null;
+}, true);
+
+LAYER.hook('setView', (original) => () => {
+  if (phoneAllowsGoogle && !X.acc.link && connectedGmail()) {
+    phoneAllowsGoogle = false;
+    googleSignInFor = connectedGmail().id;
+  }
+  const html = original();
+  if (!googleSignInFor || X.set.page !== 'Email & calendar' || X.acc.page !== googleSignInFor) return html;
+  return html.replace('<div class="a-h2" style="margin:24px 0 10px">Use on this tablet', `<div class="a-s" role="status" data-t="google-sign-in" data-story='spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"' data-quint="googleSignInTold" style="margin:18px 0 0">You can now also sign in to Grace with Google.</div>$&`);
+});
+
+LAYER.rule('settings', 'Email & calendar: when connecting Gmail also added Google as a way to sign in to Grace, the page says “You can now also sign in to Grace with Google.” (target google-sign-in). Say it once and plainly. When it is not there, do not say she can sign in with Google.');
+
 LAYER.rule('email', 'In an email about an appointment, a row under the subject says “On your calendar · …” (target incal), or there is an “Add to calendar” button (target addcal) that makes a draft for her yes. Never add it without her yes. A bill email shows “Help me pay this bill” (target paybill); point at it, never pay. Saving photos goes to Photos and saving a paper goes to Documents.');
 })(window.LAYER,window.GraceCore);}catch(error){window.LAYER.problems.push("module email-additions: "+error.message);console.error(error);}}
 if(window.LAYER){try{(function(LAYER,G){

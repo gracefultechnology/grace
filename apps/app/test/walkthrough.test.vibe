@@ -325,6 +325,7 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
     try guide.begin({ kind: "WebWalkthrough", goal: "Compare prices", owner: "owner-1", account: "acct-1" })
     const summary = try guide.currentSummary()
     const before = executed.length
+    const unreachable = try guide.step({ operation: "click", target: "e-navigate" })
     const request = try guide.step({ operation: "click", target: "Request ride" })
     const preview = try guide.step({ operation: "click", target: "See prices" })
     const after = try desk.get()
@@ -332,9 +333,10 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
       personal: summary?.controls.filter(item => item.consequence === "PersonOnly").map(item => item.label),
       guarded: summary?.controls.filter(item => item.consequence === "Commit").map(item => item.label),
       navigation: summary?.targets.find(item => item.id === "e-navigate")?.consequence,
-      request: request.kind, preview: preview.kind, dispatched: executed.length - before, stage: after.commitment.stage,
+      unreachable, request: request.kind, preview: preview.kind, dispatched: executed.length - before, stage: after.commitment.stage,
     }, {
       personal: previews, guarded: commitments, navigation: "Routine",
+      unreachable: { kind: "Refused", reason: "Grace can’t use this control on the website. Ask the person to tap it themselves." },
       request: "NeedsCommitApproval", preview: "NeedsPerson", dispatched: 0, stage: "Empty",
     }))
   }

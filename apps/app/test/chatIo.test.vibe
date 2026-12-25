@@ -80,6 +80,8 @@ it.live("Path E product plugin configures core tools and searchable appGuideSect
     await initPromise
     await Promise.resolve()
     expect(plannerProfileOf(runtime).coreTools).toEqual(["IGNORE", "NONE", "REPLY"])
+    expect(plannerProfileOf(runtime).streamCleanRepliesImmediately).toBe(true)
+    expect(plannerProfileOf(runtime).useHostCues).toBeUndefined()
     expect(runtime.character.system).toBe(`${character.system}\n\n${tabletVocabulary}`)
 
     const browserSearch = executeToolSearch(runtime, emptySearchMessage, [], {

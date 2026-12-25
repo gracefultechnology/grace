@@ -772,6 +772,7 @@ effect function makePageHost() {
     const page: Page = { tab, held: { from: tab.cursor, to: tab.cursor }, url: "", load: undefined, adrift: false, asked: [{ version: tab.loadVersion, url: tabUrl(tab) }] }
     pages.set(id, page)
     presented = undefined
+    if (appliedZoom !== zoomForTextSize.StandardText) native.zoom(id, appliedZoom) catch () => undefined
     try place(id)
     const l = try layer.get()
     if (!canRecreate(l)) return
