@@ -374,7 +374,7 @@ effect function beginPreparedWalkthrough(
 }
 
 const rememberedDetails = (account?: AccountBridge) =>
-  Layer.provideMerge(Layer.provide(savedDetails(account), KeyValueStore.layerMemory), Setup.machine())
+  Layer.provideMerge(Layer.provideMerge(savedDetails(account), KeyValueStore.layerMemory), Setup.machine())
 
 effect function queueAdaNameFill(svc: SavedDetailsService.Shape) {
   try svc.saveName("Ada")
@@ -1725,7 +1725,7 @@ describe("Grace story-driven QA coverage", () => {
         const svc = try SavedDetailsService
         const setup = try Setup.Machine
         try svc.saveName("Margaret")
-        try readyWorkspaceWithLoadedSite(url)
+        try loadSite(try openGraceOnInternet(), url)
         provide Layer.provide(Layer.fresh(walkthrough), Layer.merge(typingPage(url, { text: "Book a visit", elements: [stubField("e-name", "Full name")] }, typed), KeyValueStore.layerMemory)) {
           const guide = try Walkthrough
           const look = try looker()
@@ -1738,7 +1738,7 @@ describe("Grace story-driven QA coverage", () => {
             assert.include(text, "Saved details on this tablet, told to you by kind only: Name.")
             assert.notInclude(text, "Margaret")
             assert.equal(unsaved.kind, "Refused")
-            assert.equal(filled.kind, sameAccount ? "Applied" : "NeedsPerson")
+            assert.equal(filled.kind, sameAccount ? "Applied" : "Refused")
             assert.deepStrictEqual(typed, sameAccount ? ["e-name=Margaret"] : [])
           })
         }
@@ -1759,13 +1759,17 @@ describe("Grace story-driven QA coverage", () => {
         report: tag === "In" ? Setup.signedInTablet : { tag: "GraceDeviceSignedOut", emailCode: true },
         link,
       })
+      const kv = try KeyValueStore.KeyValueStore
+      const opensFor = (whose: string) => Effect.repeat(kv.get("grace:saved-details:owner:v1"), { until: (held) => held === `device/${whose}`, schedule: Schedule.spaced("5 millis") })
       const greets = (name: string) => Stream.runHead(Stream.filter(svc.changes, (details) => SavedDetailsModel.greetingName(details) === name))
       try svc.saveName("Ada")
       try report("In")
+      try opensFor(scope)
       try report("Out")
       try greets("")
       scope = "b".repeat(64)
       try report("In")
+      try opensFor(scope)
       try svc.saveName("Rose")
       const sent = try svc.storedFacts()
       const refused = try svc.queueFill(SavedDetailsModel.nameKey, {

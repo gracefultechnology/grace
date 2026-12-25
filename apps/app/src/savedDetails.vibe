@@ -105,7 +105,11 @@ const savedDetailsImpl = (account: AccountBridge | undefined) => Layer.effect(Sa
     const { facts } = try machine.get()
     return Effect.as(kv.value.set(factsKey(try Ref.get(owner)), JSON.stringify(facts.filter((fact) => fact.status === "Stored" && validFact(fact)))), true) catch () => false
   }
-  const persist = () => serial.withPermits(1)(write())
+  const saving = (change: () => boolean!!) => serial.withPermits(1)(effect {
+    if (!(try change())) return false
+    try write()
+    return true
+  })
 
   effect function keptBy(whose: string): SavedDetails!! {
     if (Option.isNone(kv)) return initial
@@ -140,7 +144,7 @@ const savedDetailsImpl = (account: AccountBridge | undefined) => Layer.effect(Sa
     Stream.mapEffect(accountRefreshes(account), () => Effect.map(setup.get(), ({ graceAccount }) => graceAccount)),
   ), followAccount)
 
-  effect function saveName(rawName: string) {
+  const saveName = (rawName: string) => saving(effect () => {
     const trimmed = rawName.trim()
     if (!trimmed) return false
     const current = detailAt(try machine.get(), nameKey)
@@ -158,10 +162,8 @@ const savedDetailsImpl = (account: AccountBridge | undefined) => Layer.effect(Sa
     if (proposed === undefined) return false
     const nextRev = detailAt(proposed.state, nameKey).revision
     const remembered = machine.send({ type: "rememberDetail", factKey: nameKey, version: nextRev }, sentBy("MemoryUser")) catch () => undefined
-    if (remembered === undefined) return false
-    try persist()
-    return true
-  }
+    return remembered !== undefined
+  })
 
   return {
     changes: machine.changes,
@@ -172,34 +174,26 @@ const savedDetailsImpl = (account: AccountBridge | undefined) => Layer.effect(Sa
       const next = machine.send({ type: "proposeDetail", proposedFact }, sentBy("MemoryUser")) catch () => undefined
       return next !== undefined
     },
-    remember: effect (factKey, version) => {
+    remember: (factKey, version) => saving(effect () => {
       const next = machine.send({ type: "rememberDetail", factKey, version }, sentBy("MemoryUser")) catch () => undefined
-      if (next === undefined) return false
-      try persist()
-      return true
-    },
+      return next !== undefined
+    }),
     decline: effect (factKey, version) => {
       const next = machine.send({ type: "declineDetail", factKey, version }, sentBy("MemoryUser")) catch () => undefined
       return next !== undefined
     },
-    forget: effect (factKey, version) => {
+    forget: (factKey, version) => saving(effect () => {
       const next = machine.send({ type: "forgetDetail", factKey, version }, sentBy("MemoryUser")) catch () => undefined
-      if (next === undefined) return false
-      try persist()
-      return true
-    },
-    forgetAll: effect () => {
+      return next !== undefined
+    }),
+    forgetAll: () => saving(effect () => {
       const next = machine.send({ type: "forgetAll", answer: "ForgetEverything" }, sentBy("MemoryUser")) catch () => undefined
-      if (next === undefined) return false
-      try persist()
-      return true
-    },
-    verifyScope: effect (factKey, scopeCheck) => {
+      return next !== undefined
+    }),
+    verifyScope: (factKey, scopeCheck) => saving(effect () => {
       const next = machine.send({ type: "verifyDetailScope", factKey, scopeCheck }, sentBy("MemoryRuntime")) catch () => undefined
-      if (next === undefined) return false
-      try persist()
-      return true
-    },
+      return next !== undefined
+    }),
     // spec/app/memory.md, "Story: Reuse only a relevant current approved fact"
     queueFill: effect (factKey, fillRequest) => {
       const next = machine.send({ type: "queueDetailFill", factKey, fillRequest }, sentBy("MemoryRuntime")) catch () => undefined
