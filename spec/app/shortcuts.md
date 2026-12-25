@@ -496,22 +496,38 @@ starts no app but Grace and the web browser, so there the question never
 shows. An app that only calls itself Spotify is never offered or opened.
 Grace never installs an app and never says one is missing.
 
+The Spotify tile is the one whose website is Spotify's own, `spotify.com`. It
+asks when she took it away and added it again under another name, and a tile
+for any other website never asks, even one she named "Spotify". The words
+always say Spotify, whatever she calls the tile.
+
 ```quint
-type OfficialApp = { shortcutId: str, installed: bool, genuine: bool, lockTaskActive: bool }
+type OfficialApp = { domain: str, installed: bool, genuine: bool, lockTaskActive: bool }
 type TileOpening = AsksAppOrWebsite | OpensItsWebsite
-pure def hasItsOwnApp(shortcutId: str): bool = shortcutId == spotifyShortcut.id
+pure def hasItsOwnApp(domain: str): bool = domain == spotifyShortcut.domain
+pure def ownAppKey(domain: str): str = if (hasItsOwnApp(domain)) "spotify" else ""
+pure def ownAppName(domain: str): str = if (hasItsOwnApp(domain)) "Spotify" else ""
 pure def tileOpening(officialApp: OfficialApp): TileOpening =
-  if (hasItsOwnApp(officialApp.shortcutId) and officialApp.installed and officialApp.genuine and not(officialApp.lockTaskActive)) AsksAppOrWebsite
+  if (hasItsOwnApp(officialApp.domain) and officialApp.installed and officialApp.genuine and not(officialApp.lockTaskActive)) AsksAppOrWebsite
   else OpensItsWebsite
 pure def lawAPinnedTabletAsksAboutNoOtherApp(officialApp: OfficialApp): bool =
   officialApp.lockTaskActive implies tileOpening(officialApp) == OpensItsWebsite
 pure def lawOnlySpotifysOwnAppIsOffered(officialApp: OfficialApp): bool =
   tileOpening(officialApp) == AsksAppOrWebsite implies
-    (officialApp.shortcutId == spotifyShortcut.id and officialApp.installed and officialApp.genuine)
-pure val spotifyAppHere: OfficialApp = { shortcutId: "spotify", installed: true, genuine: true, lockTaskActive: false }
+    (officialApp.domain == spotifyShortcut.domain and officialApp.installed and officialApp.genuine)
+pure def lawATilesNameNeverDecidesWhoseAppItOffers(entry: Shortcut, title: str): bool = {
+  val renamed = { ...entry, title: title }
+  ownAppName(renamed.domain) == ownAppName(entry.domain) and
+  (ownAppName(entry.domain) != "" implies entry.domain == spotifyShortcut.domain)
+}
+pure val entryValues = Set(
+  spotifyShortcut, { ...spotifyShortcut, id: "spotify-web-player", title: "Spotify Web Player", kind: CustomShortcut },
+  { ...customWeatherShortcut, title: "Spotify" }
+)
+pure val spotifyAppHere: OfficialApp = { domain: "spotify.com", installed: true, genuine: true, lockTaskActive: false }
 pure val officialAppValues: Set[OfficialApp] = Set(
   spotifyAppHere, { ...spotifyAppHere, installed: false }, { ...spotifyAppHere, genuine: false },
-  { ...spotifyAppHere, lockTaskActive: true }, { ...spotifyAppHere, shortcutId: "youtube" }
+  { ...spotifyAppHere, lockTaskActive: true }, { ...spotifyAppHere, domain: "youtube.com" }
 )
 ```
 

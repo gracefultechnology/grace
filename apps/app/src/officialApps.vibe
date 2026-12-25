@@ -1,33 +1,33 @@
 // spec/app/shortcuts.md, "Story: Choose the Spotify app where my tablet has it"
 import { graceDeviceOfficialAppCall, graceDeviceOpenOfficialAppCall } from "../gen/app__shell.effect.vibe"
-import { hasItsOwnApp, opensTheApp, tileOpening, type AppAnswer, type OfficialApp } from "../gen/app__shortcuts.ts"
+import { hasItsOwnApp, opensTheApp, ownAppKey, tileOpening, type AppAnswer, type OfficialApp } from "../gen/app__shortcuts.ts"
 import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
 import type { PreferenceDevice } from "./preferencesPlugin.ts"
 
 schema OfficialAppStatus { installed: boolean; genuine: boolean; lockTaskActive: boolean }
 
 export service OfficialApps {
-  asks(shortcutId: string): boolean!!
-  answer(shortcutId: string, appAnswer: AppAnswer): boolean!!
+  asks(domain: string): boolean!!
+  answer(domain: string, appAnswer: AppAnswer): boolean!!
 }
 
 export const officialApps = (device: PreferenceDevice | undefined) => {
   const report = device?.officialApp?.bind(device)
   const launch = device?.openOfficialApp?.bind(device)
-  const none = (shortcutId: string): OfficialApp => ({ shortcutId, installed: false, genuine: false, lockTaskActive: false })
-  effect function look(shortcutId: string): OfficialApp!! {
-    if (report === undefined || launch === undefined || !hasItsOwnApp(shortcutId)) return none(shortcutId)
+  const none = (domain: string): OfficialApp => ({ domain, installed: false, genuine: false, lockTaskActive: false })
+  effect function look(domain: string): OfficialApp!! {
+    if (report === undefined || launch === undefined || !hasItsOwnApp(domain)) return none(domain)
     const call = graceDeviceOfficialAppCall.instance
-    const raw = queryNativeCall(call, nativePlatformFor(call), () => tryPromise(() => report({ app: shortcutId }))) catch () => undefined
+    const raw = queryNativeCall(call, nativePlatformFor(call), () => tryPromise(() => report({ app: ownAppKey(domain) }))) catch () => undefined
     const status = Schema.decodeUnknownEffect(OfficialAppStatus)(raw) catch () => undefined
-    return status === undefined ? none(shortcutId) : { shortcutId, ...status }
+    return status === undefined ? none(domain) : { domain, ...status }
   }
   return Layer.succeed(OfficialApps, {
-    asks: (shortcutId) => Effect.map(look(shortcutId), (app) => tileOpening(app) === "AsksAppOrWebsite"),
-    answer: effect (shortcutId, appAnswer) => {
-      if (launch === undefined || !opensTheApp(try look(shortcutId), appAnswer)) return false
+    asks: (domain) => Effect.map(look(domain), (app) => tileOpening(app) === "AsksAppOrWebsite"),
+    answer: effect (domain, appAnswer) => {
+      if (launch === undefined || !opensTheApp(try look(domain), appAnswer)) return false
       const call = graceDeviceOpenOfficialAppCall.instance
-      return Effect.as(runNativeCall(call, nativePlatformFor(call), () => tryPromise(() => launch({ app: shortcutId }))), true) catch () => false
+      return Effect.as(runNativeCall(call, nativePlatformFor(call), () => tryPromise(() => launch({ app: ownAppKey(domain) }))), true) catch () => false
     },
   })
 }

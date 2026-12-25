@@ -792,7 +792,7 @@ function closeShortcutDialog() {
 }
 
 LAYER.act('shortcut-open', (id) => {
-  if (id === 'spotify' && spotifyApp.onTablet) {
+  if (shortcutDomain(findShortcutById(id)?.host || '') === 'spotify.com' && spotifyApp.onTablet) {
     Object.assign(dialogState, { kind: 'app', siteId: id, error: '' });
     return;
   }
@@ -849,7 +849,7 @@ LAYER.act('shortcut-app-open', () => {
 });
 LAYER.act('shortcut-app-website', () => {
   closeShortcutDialog();
-  openShortcutSite('spotify');
+  openShortcutSite(dialogState.siteId);
   return false;
 });
 LAYER.states('Spotify', () => [

@@ -3103,7 +3103,14 @@ it("The Spotify tile asks about Spotify's own app only where the real one can op
   const opened: string[] = [];
   const asked: string[] = [];
   let starts = false;
-  await mount(ManagedRuntime.make(application(native.plugin, undefined, {
+  const key = "grace:home:shortcuts:v1";
+  const old = localStorage.getItem(key);
+  localStorage.removeItem(key);
+  onTestFinished(() => {
+    if (old === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, old);
+  });
+  const tablet = () => ManagedRuntime.make(application(native.plugin, undefined, {
     native: false,
     display: {
       getDevice: () => Promise.resolve({ lockTaskActive: android.lockTaskActive }),
@@ -3112,7 +3119,8 @@ it("The Spotify tile asks about Spotify's own app only where the real one can op
       officialApp: ({ app }) => { asked.push(app); return Promise.resolve({ ...android }); },
       openOfficialApp: ({ app }) => { opened.push(app); return starts ? Promise.resolve() : Promise.reject(new Error("The app did not open")); },
     },
-  })));
+  }));
+  const first = await mount(tablet());
   const button = (name: string | RegExp) => page.getByRole("button", { name, exact: true });
   const press = (name: string | RegExp) => act(() => userEvent.click(button(name)));
   const question = page.getByRole("dialog", { name: "Open the Spotify app or the website?" });
@@ -3162,4 +3170,31 @@ it("The Spotify tile asks about Spotify's own app only where the real one can op
   await press(/^YouTube/);
   await expect.element(page.getByRole("textbox", { name: "Address" })).toHaveValue("https://www.youtube.com/");
   expect(new Set(asked)).toEqual(new Set(["spotify"]));
+
+  await first.dispose();
+  localStorage.setItem(key, JSON.stringify({ items: [
+    { id: "spotify-web-player", title: "My music", subtitle: "Music", url: "https://open.spotify.com/", kind: "CustomShortcut" },
+    { id: "spotify-2", title: "Spotify", subtitle: "Songs", url: "https://example.org/", kind: "CustomShortcut" },
+  ] }));
+  android.lockTaskActive = false;
+  asked.length = 0;
+  opened.length = 0;
+  await mount(tablet());
+  await press("Page 4");
+  await press(/^My music/);
+  await expect.element(question).toBeVisible();
+  starts = false;
+  await press("Open the Spotify app");
+  await expect.element(page.getByRole("alert").filter({ hasText: "The Spotify app did not open." })).toBeVisible();
+  await press("Use the website");
+  await expect.element(page.getByRole("textbox", { name: "Address" })).toHaveValue("https://open.spotify.com/");
+  expect(opened).toEqual(["spotify"]);
+
+  asked.length = 0;
+  await press("Home");
+  await press("Page 4");
+  await press(/^Spotify/);
+  await expect.element(page.getByRole("textbox", { name: "Address" })).toHaveValue("https://example.org/");
+  await expect.element(question).not.toBeInTheDocument();
+  expect(asked).toEqual([]);
 });

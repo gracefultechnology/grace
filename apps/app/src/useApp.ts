@@ -475,8 +475,8 @@ export function useHomeShortcuts() {
     removeShortcut: (id: string) => runtime.runPromise(service.removeShortcut(id)),
     restoreDefaultShortcuts: () => runtime.runPromise(service.restoreDefaultShortcuts()),
     openShortcut: (id: string) => runtime.runPromise(service.openShortcut(id)),
-    asksForApp: (id: string) => runtime.runPromise(Effect.flatMap(Effect.service(OfficialApps), (apps) => apps.asks(id))),
-    answerForApp: (id: string, appAnswer: AppAnswer) => runtime.runPromise(Effect.flatMap(Effect.service(OfficialApps), (apps) => apps.answer(id, appAnswer))),
+    asksForApp: (domain: string) => runtime.runPromise(Effect.flatMap(Effect.service(OfficialApps), (apps) => apps.asks(domain))),
+    answerForApp: (domain: string, appAnswer: AppAnswer) => runtime.runPromise(Effect.flatMap(Effect.service(OfficialApps), (apps) => apps.answer(domain, appAnswer))),
     setHomePage: (page: number) => runtime.runPromise(service.setHomePage(page)),
     setHasPasswords: (hasPasswords: boolean) => runtime.runPromise(service.setHasPasswords(hasPasswords)),
   }), [shortcuts, runtime, service]);
