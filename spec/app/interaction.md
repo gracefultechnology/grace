@@ -38,6 +38,7 @@ type Interaction = TypeIntoChat | StopVoice | ReadLatest | ShowChat | DismissKey
   | BargeIn({ token: int, spoken: int, owner: C::AudioOwner })
   | Respond({ token: int, text: str, isQuestion: bool, answers: List[str], audible: bool }) | FinishSpeech({ token: int, played: bool })
   | ServiceFailure({ token: int, text: str }) | SpeechFailure({ token: int, failure: C::SpeechFailure }) | Silence({ token: int })
+  | TellLostWords({ token: int, lostIn: int, failure: C::SpeechFailure })
   | UnusableSpeech({ token: int, text: str, owner: C::AudioOwner, audible: bool })
   | DismissGuidance({ revision: int }) | ShowGuidance({ revision: int })
   | HostTurn({ turnOrigin: C::TurnOrigin })
@@ -67,6 +68,7 @@ pure def canInteract(a: A::Assistant, input: Interaction, by: C::ConversationAct
   | FinishSpeech(data) => A::canFinishSpeech(a, data.token, data.played, by)
   | ServiceFailure(data) => A::canServiceFailure(a, data.token, data.text, by)
   | SpeechFailure(data) => A::canSpeechFailure(a, data.token, data.failure, by)
+  | TellLostWords(data) => A::canTellLostWords(a, data.token, data.lostIn, data.failure, by)
   | Silence(data) => A::canSilence(a, data.token, by)
   | UnusableSpeech(data) => A::canUnusableSpeech(a, data.token, data.text, data.owner, by)
   | HostTurn(data) => A::canHostTurn(a, data.turnOrigin, by)
@@ -99,6 +101,7 @@ pure def interact(a: A::Assistant, input: Interaction, by: C::ConversationActor)
   | FinishSpeech(data) => A::finishSpeech(a, data.token, data.played, by)
   | ServiceFailure(data) => A::serviceFailure(a, data.token, data.text, by)
   | SpeechFailure(data) => A::speechFailure(a, data.token, data.failure, by)
+  | TellLostWords(data) => A::tellLostWords(a, data.token, data.lostIn, data.failure, by)
   | Silence(data) => A::silence(a, data.token, by)
   | UnusableSpeech(data) => A::unusableSpeech(a, data.token, data.text, data.owner, data.audible, by)
   | HostTurn(data) => A::hostTurn(a, data.turnOrigin, by)
@@ -118,7 +121,8 @@ Submitting human content supersedes prior conversational intent. Layout and
 keyboard ownership alter the observed browser geometry. Draft editing and
 reading alone do not submit a new request. A turn the host starts submits
 nothing but, like a request, needs Grace's reasoning. A voice ending stops or repeats Grace's
-speech, or ends listening, without a turn of hers. Type and stopping voice must preserve an already
+speech, ends listening, or tells her that listening ended while Grace was
+thinking, without a turn of hers. Type and stopping voice must preserve an already
 submitted response while muting it; stopping voice is distinct from stopping
 the entire website task. Whether a reply is spoken follows the person's voice
 output setting, never the host's word: `withAudible` puts that setting into a
@@ -154,6 +158,7 @@ pure def isVoiceEnding(input: Interaction): bool = match input {
   | FinishSpeech(data) => true
   | ServiceFailure(data) => true
   | SpeechFailure(data) => true
+  | TellLostWords(data) => true
   | Silence(data) => true
   | UnusableSpeech(data) => true
   | _ => false
@@ -200,6 +205,7 @@ pure val inputValues = Set(DismissGuidance({ revision: 1 }), ShowGuidance({ revi
   FinishSpeech({ token: 1, played: true }), FinishSpeech({ token: 2, played: false }),
   ServiceFailure({ token: 1, text: "Voice is unavailable." }), SpeechFailure({ token: 1, failure: C::ServiceBusy }),
   SpeechFailure({ token: 0, failure: C::MicrophoneProblem }), Silence({ token: 1 }),
+  TellLostWords({ token: 0, lostIn: 0, failure: C::ServiceBusy }),
   UnusableSpeech({ token: 1, text: "Maybe", owner: C::HumanAudio, audible: true }), UnusableSpeech({ token: 2, text: "Call Anne", owner: C::HumanAudio, audible: false }),
   HostTurn({ turnOrigin: C::PageEvent }), HostTurn({ turnOrigin: C::HerRequest }),
   KeepHeard({ token: 0, text: "And remind me" }), AnswerAgain({ token: 0 }),

@@ -1089,7 +1089,7 @@
       "Story: Talk or type without losing the conversation / A current speech or response failure leaves a usable typed fallback": [
         "79807a95e201",
         "76b1fa36dfd4",
-        "678dd80d8e9f"
+        "c8aaf9ec996d"
       ],
       "Story: Talk or type without losing the conversation / Silence ends listening without creating an answer": [
         "1729a9e28fef",
@@ -1161,34 +1161,34 @@
         "a73878527b5e"
       ],
       "Story: Talk with Grace through her cloud voice / Each speech failure has its own written explanation": [
-        "85e4faee2b0f",
+        "71b77d9e84bf",
         "e3213e0b1499",
-        "8faf79e10243"
+        "2fc402b31270"
       ],
       "Story: Talk with Grace through her cloud voice / Offline, the no-internet message offers the tablet's one step": [
         "183c09c665ca",
         "dcaa32f939d9",
-        "4a278ddd1885"
+        "68516821b3bd"
       ],
       "Story: Talk with Grace through her cloud voice / Without the internet, only something blocked shows the no-internet message, and typed messages wait": [
         "fdca1d95598f",
         "9d1e68f2132b",
-        "c08da71f38b3"
+        "fcc6e0df84bc"
       ],
       "Story: Talk with Grace through her cloud voice / Back online, waiting messages and a missed question get one answer, or Grace says her cut-off reply again": [
-        "fb53b680690c",
+        "87739f1b206b",
         "99041127144f",
         "a73878527b5e"
       ],
       "Story: Talk with Grace through her cloud voice / Offline, every failure is told as no internet": [
         "85d46e4bcb5d",
         "c5673acd5bd1",
-        "418cbc1d506a"
+        "fcc6e0df84bc"
       ],
       "Story: Talk with Grace through her cloud voice / A speech failure while she talks, Grace speaks, speech is paused or Grace is idle tells her and leaves Type usable": [
-        "94b95d9830b7",
-        "cd9ce90da856",
-        "44fcbb23ddd8"
+        "d5afd025df84",
+        "a90b5368c267",
+        "84ea57aff54a"
       ],
       "Story: Talk with Grace through her cloud voice / A streamed reply arrives in order and ends the turn once": [
         "1b877d0c32c7",

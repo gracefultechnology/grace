@@ -78,6 +78,7 @@ lemma removeWaiting_ensures(c: Conversation, position: int, text: string, by_: C
   ensures (inv(c) ==> canRemoveWaiting(c, position, text, by_) ==> stepWaitingMessagesStayUntilSentOrRemoved(c, "removeWaiting", removeWaiting(c, position, text, by_)))
   ensures (inv(c) ==> canRemoveWaiting(c, position, text, by_) ==> stepAnsweringAgainSendsWhatWaited(c, "removeWaiting", removeWaiting(c, position, text, by_)))
   ensures (inv(c) ==> canRemoveWaiting(c, position, text, by_) ==> stepSpeechFailureStopsVoice(c, "removeWaiting", removeWaiting(c, position, text, by_)))
+  ensures (inv(c) ==> canRemoveWaiting(c, position, text, by_) ==> stepTellingOfLostWordsChangesNothingElse(c, "removeWaiting", removeWaiting(c, position, text, by_)))
   ensures (inv(c) ==> canRemoveWaiting(c, position, text, by_) ==> stepReplyPartsWaitForTheWholeReply(c, "removeWaiting", removeWaiting(c, position, text, by_)))
   ensures (inv(c) ==> canRemoveWaiting(c, position, text, by_) ==> stepHostTurnsNeverSpeakForHer(c, "removeWaiting", removeWaiting(c, position, text, by_)))
 {
@@ -115,6 +116,7 @@ lemma answerAgain_ensures(c: Conversation, token: int, by_: ConversationActor)
   ensures (inv(c) ==> canAnswerAgain(c, token, by_) ==> stepWaitingMessagesStayUntilSentOrRemoved(c, "answerAgain", answerAgain(c, token, by_)))
   ensures (inv(c) ==> canAnswerAgain(c, token, by_) ==> stepAnsweringAgainSendsWhatWaited(c, "answerAgain", answerAgain(c, token, by_)))
   ensures (inv(c) ==> canAnswerAgain(c, token, by_) ==> stepSpeechFailureStopsVoice(c, "answerAgain", answerAgain(c, token, by_)))
+  ensures (inv(c) ==> canAnswerAgain(c, token, by_) ==> stepTellingOfLostWordsChangesNothingElse(c, "answerAgain", answerAgain(c, token, by_)))
   ensures (inv(c) ==> canAnswerAgain(c, token, by_) ==> stepReplyPartsWaitForTheWholeReply(c, "answerAgain", answerAgain(c, token, by_)))
   ensures (inv(c) ==> canAnswerAgain(c, token, by_) ==> stepHostTurnsNeverSpeakForHer(c, "answerAgain", answerAgain(c, token, by_)))
 {
