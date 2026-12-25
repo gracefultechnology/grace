@@ -373,10 +373,11 @@ pure val commitmentValues = Set(CM::initial,
 Help me pay this bill opens the company's website, and the payment made there
 is the website request's own commitment. When that payment is staged, it is
 kept with the bill it was begun from, and so is its saved record
-([workspace](./workspace.md)). The bill's email and its calendar entry then
-show that payment's result and reference as the bill's own, also after a
-restart, and offer no more help once it went through, is under way or is
-unsure. Another bill from the same company never shows it. A payment she
+([workspace](./workspace.md)). The bill then shows that payment's result and
+reference as its own, also after a restart, and offers no more help once it
+went through, is under way or is unsure. Its calendar entry shows them from
+that payment, and its email from the record she keeps of the bill
+([my bills](./bills.md)). Another bill from the same company never shows it. A payment she
 starts on the website herself, or a different request on that website, is not
 begun from the bill.
 
