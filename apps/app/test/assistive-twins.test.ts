@@ -1183,7 +1183,7 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.page.reload();
       await finishSong();
       await expect.poll(player).toMatchObject({ trackId: "tr-1", playing: true, positionSec: 0 });
-      expect(await position()).toBeLessThan(5);
+      await expect.poll(position).toBeLessThan(5);
       await s.page.goto(`${twin.url}/logout`);
       await s.assertCleanEnd({ guided: false });
     } finally {
