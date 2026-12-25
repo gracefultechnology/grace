@@ -1174,6 +1174,7 @@ it("offers the saved login only on the exact origin and leaves account choice an
   await act(() => userEvent.click(saved));
   await expect.poll(async () => (await runtime.runPromise(desk.get())).device.surface).toBe("Passwords");
   await expect.element(page.getByText("Choose a sign-in first.", { exact: true })).toBeVisible();
+  await tap("Home");
   await tap("Internet");
   expect(surface.calls("controlPage").length).toBeGreaterThan(0);
   expect(surface.calls("controlPage").every(({ command }) => typeof command === "object" && command !== null && "subaction" in command && command.subaction === "snapshot")).toBe(true);
