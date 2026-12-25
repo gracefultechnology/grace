@@ -18,7 +18,8 @@ import { type Event as WorkspaceEvent, Machine as Workspaces } from "../gen/app_
 import { Email } from "../src/Email.tsx";
 import { RuntimeContext } from "../src/useApp.ts";
 import { application } from "../src/app.vibe";
-import { browserCalendarLocks, Connector, connector, SignInPage } from "../src/connector.vibe";
+import { connector } from "../src/cloudConnector.vibe";
+import { browserCalendarLocks, Connector, SignInPage } from "../src/connector.vibe";
 import { FileEntry } from "../src/files.vibe";
 import { Instances } from "../src/instances.vibe";
 import { chooseMailLink } from "../src/mailLink.vibe";

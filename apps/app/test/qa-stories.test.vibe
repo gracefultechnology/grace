@@ -46,7 +46,7 @@ import { dayOf, instant, shownDays, startDay } from "../src/calendarWindow.vibe"
 import { CarePlatform } from "../src/carePlatform.vibe"
 import { commitmentForSource } from "../src/commitmentStatus.ts"
 import { commitmentJournal } from "../src/commitmentJournal.vibe"
-import { Conversation } from "../src/conversation.vibe"
+import { Conversation, makeOpeningOffers } from "../src/conversation.vibe"
 import { APP_ENCLAVE_ENDPOINTS } from "../src/enclaveClient.vibe"
 import { SpeechActions } from "../src/graceSpeech.vibe"
 import { Handoffs, handoffs } from "../src/handoffs.vibe"
@@ -1369,6 +1369,20 @@ describe("Grace story-driven QA coverage", () => {
     return { begun, told: Option.getOrElse(told, () => "") }
   }
 
+  effect function askGraceToOpen(desk: Workspace.Machine.Shape, address: string) {
+    provide application(undefined) {
+      const openings = try makeOpeningOffers(desk, try Agent, try Setup.Machine, effect () => ({
+        workspace: try desk.get(), registry: Accounts.initial, emailAccess: { setUp: false }, mail: [], choices: Mailboxes.initial, calendars: [],
+        pending: ProposalModel.initial, content: () => undefined, savedDetails: [],
+      }))
+      try desk.send({ type: "interact", input: { tag: "TypeIntoChat" } }, sentBy("Person"))
+      const draft = try desk.send({ type: "interact", input: { tag: "EditDraft", text: `Open ${address}` } }, sentBy("Person"))
+      const { state } = try desk.send({ type: "interact", input: { tag: "SendDraft", revision: draft.state.assistant.conversation.draftRevision } }, sentBy("Person"))
+      try openings.offer({ kind: "navigate", url: `https://${address}/` }, state.assistant.conversation.generation, "Typed", { device: "", connected: undefined }, false)
+    }
+    return try desk.get()
+  }
+
   // spec/app/workspace.md, "Starting a task on the already-loaded page keeps that page open"
   it.live("Asking to pay a bill sets an unsent review aside, and waits while her tap has no known result", () => effect {
     const url = "https://shop.example/checkout"
@@ -1396,7 +1410,10 @@ describe("Grace story-driven QA coverage", () => {
       const tapped = try guide.observeCommitmentTap()
       const toldUnsettled = try askForAnotherWebsite()
       const { paying, onBill, after } = try askToPayBill()
+      const asked = try askGraceToOpen(desk, "medicare.gov")
       try Effect.try(() => {
+        assert.match(asked.assistant.conversation.messages.at(-1)?.text ?? "", /haven’t opened it.*still open.*Check again/u)
+        assert.deepEqual(Browser.activeTab(asked.browser), page)
         for (const { told } of [toldUnsent, toldUnsettled]) assert.match(told, /did not open City Water’s website.*still open/u)
         assert.match(toldUnsettled.told, /Check again/u)
         assert.deepStrictEqual([toldUnsent.begun, toldUnsettled.begun], [false, false])
@@ -2249,7 +2266,7 @@ describe("Grace story-driven QA coverage", () => {
       if (!first || !second || !validProposal(first) || !validProposal(second)) return assert.fail("Two amounts are offered")
       try guide.choosePrepTerms({ tag: "PayTerms", pay: first })
       try guide.decidePrepFill("GraceFills")
-      const filled = try guide.step({ operation: "fill", target: "e-amount", value: "84.20" })
+      const filled = try stepped(guide, "e-amount", "84.20")
       try guide.choosePrepTerms({ tag: "PayTerms", pay: second })
       page.elements = paymentForm.map((element) => ({ ...element, edited: element.id === "e-amount", hasInput: element.id === "e-amount" }))
       try guide.observe()
