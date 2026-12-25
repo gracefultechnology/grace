@@ -1,12 +1,13 @@
 // spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendarView.md, "Story: Delete this occurrence or the whole repeating event"; spec/app/calendars.md, "Story: See every calendar together and know where each appointment lives"
 import { sentBy } from "../src/actors.auth.vibe";
-import { Effect, Layer, ManagedRuntime, Schema } from "effect";
+import { Effect, Layer, ManagedRuntime, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { act } from "react";
 import { expect, inject, it, onTestFinished, vi } from "vitest";
 import { commands, page, userEvent } from "vitest/browser";
 import type { Machine as AccountsMachine } from "../gen/app__accounts.effect.vibe";
 import { approveSave, create, initial as newEntry, noDetails, noIdentity, noReminder, save } from "../gen/app__calendar.ts";
+import { Machine as Intentions } from "../gen/app__intents.effect.vibe";
 import { Machine as Notices } from "../gen/app__notices.effect.vibe";
 import { lifetimeMs, type Offer } from "../gen/app__notices.ts";
 import { type Ask, type Event as ProposalEvent, Machine as Proposal } from "../gen/app__proposal.effect.vibe";
@@ -20,6 +21,7 @@ import { Instances } from "../src/instances.vibe";
 import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
 import { Agent } from "../src/agent.vibe";
+import { LaterThings } from "../src/laterThings.vibe";
 import { Reply as GraceReply } from "../src/reply.schema.ts";
 import { advertiseReminderOverrides, client, expire, modelTurns, offsetAt, outage, script, signIn } from "./cloud.vibe";
 import { actOnScreen, homeCalendarLauncher, isolateTabletStorage, mockNetworkReach, mount, mountGmail, tabletView, tapHomeCalendar } from "./screen.tsx";
@@ -892,6 +894,50 @@ it("Grace offers a dated reminder for review and keeps only a confirmed weekday 
   });
   await expect.element(page.getByRole("region", { name: "Other reminders" }).getByText("Bring library books")).toBeVisible();
 }, 30_000);
+
+// spec/app/intents.md, "Story: Come back to something I asked for"
+it("A bill kept for later waits in Reminders, and its due sheet offers Open it, which opens the website and answers nothing", async () => {
+  const { open } = localReminderClock();
+  const runtime = open();
+  const view = tabletView(runtime);
+  onTestFinished(view.dispose);
+  await view.render();
+  const list = page.getByRole("region", { name: "Things for later" });
+  const bill = list.getByRole("group", { name: "Pay the water bill" });
+  const later = await runtime.runPromise(Effect.service(LaterThings));
+  const care = await runtime.runPromise(Effect.service(CarePlatform));
+  await runtime.runPromise(Effect.flatMap(Intentions, (machine) => Stream.runHead(Stream.filter(machine.changes, (n) => n.owner !== ""))));
+  const put = await act(() => runtime.runPromise(Effect.all([
+    later.keep({ task: "PayBill", title: "Pay the water bill", site: "https://water.example", timeLabel: "8:01 am" }),
+    later.keep({ task: "WebWalkthrough", title: "Order the cat food", site: "https://shop.example" }),
+  ])));
+  expect(put).toEqual([true, true]);
+  await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (w) => w.send({ type: "visit", destination: "Reminders" }, sentBy("Person")))));
+  await expect.element(bill.getByText(/^water\.example · .* at 8:01 am$/)).toBeVisible();
+  const catFood = list.getByRole("group", { name: "Order the cat food" });
+  await expect.element(catFood.getByText("shop.example · No reminder", { exact: true })).toBeVisible();
+  const remove = catFood.getByRole("button", { name: "Remove" });
+  await expect.element(remove).toHaveAttribute("data-story", 'spec/app/intents.md, "Story: Come back to something I asked for"');
+  await expect.element(remove).toHaveAttribute("data-quint", "removeThing");
+  await act(() => userEvent.click(remove));
+  await expect.element(catFood).not.toBeInTheDocument();
+  await click("Close Reminders");
+  await act(() => runtime.runPromise(TestClock.adjust("1 minute")));
+  const due = page.getByRole("dialog", { name: "Pay the water bill" });
+  const openIt = due.getByRole("button", { name: "Open it" });
+  await expect.element(openIt).toHaveAttribute("data-story", 'spec/app/intents.md, "Story: Come back to something I asked for"');
+  await expect.element(openIt).toHaveAttribute("data-quint", "openThing");
+  await act(() => userEvent.click(openIt));
+  await expect.element(due.getByText("Grace couldn’t open that website now. It stays on your list.")).toBeVisible();
+  await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (w) => w.send({
+    type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: false, observation: false },
+  }, sentBy("Host")))));
+  await act(() => userEvent.click(openIt));
+  await expect.element(due).not.toBeInTheDocument();
+  await expect.poll(() => runtime.runPromise(Effect.map(Effect.flatMap(Workspaces, (w) => w.get()), (w) => [w.device.surface, w.assistant.goal]))).toEqual(["Browser", "Pay the water bill"]);
+  expect((await runtime.runPromise(care.snapshot())).reminders).toMatchObject([{ title: "Pay the water bill", outcome: "Reminded" }]);
+  expect((await runtime.runPromise(Effect.flatMap(Intentions, (machine) => machine.get()))).things).toMatchObject([{ title: "Pay the water bill", opened: true }]);
+}, 60_000);
 
 // spec/app/calendars.md, "Week and Month follow the tablet’s calendar, and every shown calendar fills the chosen days"
 // spec/app/setup.md, "Story: Read the Google mail and calendar I connected"
