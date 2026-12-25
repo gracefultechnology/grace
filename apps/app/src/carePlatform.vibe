@@ -1497,6 +1497,9 @@ export const carePlatform = (
       return remoteState.videoCallingEnabled && remoteState.remoteControlEnabled && (try Ref.get(remoteControlEnabledRef))
     }
 
+    const mayReach = (path: string) => Effect.map(Ref.get(householdReachRef), (reach) =>
+      (!enclave.accountBound || reach.status === "HouseholdConnected") && householdRequestAllowed(reach, reach.caller, path))
+
     const run: RunCareEffect = (action, refusalNotice = "That action isn’t available right now") =>
       gate.withPermits(1)(effect {
         const ok = Effect.as(action(), true) catch () => false
@@ -1595,19 +1598,10 @@ export const carePlatform = (
       pollIntervalMs,
       isVideoCallingEnabled,
       isRemoteControlEnabled,
-      () => effect {
-        if (!(try isVideoCallingEnabled())) return false
-        const reach = try Ref.get(householdReachRef)
-        return (!enclave.accountBound || reach.status === "HouseholdConnected")
-          && householdRequestAllowed(reach, reach.caller, "/api/product/enclave/calling")
-      },
+      () => effect { return (try isVideoCallingEnabled()) && (try mayReach("/api/product/enclave/calling")) },
       recordSyncDegraded,
       () => Effect.flatMap(Ref.get(domainRef), (d) => syncSavedStations(enclave, d.music, stationStore)),
-      () => effect {
-        const reach = try Ref.get(householdReachRef)
-        return (!enclave.accountBound || reach.status === "HouseholdConnected")
-          && householdRequestAllowed(reach, reach.caller, "/api/product/enclave/companion/stations")
-      },
+      () => mayReach("/api/product/enclave/companion/stations"),
     )
     try fork.scoped Stream.runForEach(
       Stream.callback<void>((queue) => acquireRelease(
