@@ -185,6 +185,7 @@ export const pageCues = Layer.effect(PageCues, effect {
     const mayPay = try walkthrough.mayGuideToPay()
     const onBillSite = try walkthrough.onBillSite()
     const finalButtons = onBillSite ? try Effect.orDie(Effect.try(() => finalPaymentButtons(seen))) : []
+    const pageDiffers = (try walkthrough.billReview()) === "ReviewDiffers"
     let caregiver: HouseholdCaregiver | undefined
     effect function mayRing(nodeId: string): boolean!! {
       const reviewed = confirmed?.id === nodeId
@@ -193,7 +194,7 @@ export const pageCues = Layer.effect(PageCues, effect {
       if (!reviewed && (try walkthrough.mustLookFirst())) return false
       if (!reviewed && !reviewOpen && sendsTheBill && caregiver === undefined) caregiver = try walkthrough.caregiver()
       const nobody = caregiver !== undefined && nobodyToAsk(caregiver.check)
-      return try Effect.orDie(Effect.try(() => mayRingFinalButton(reviewed, sendsTheBill, reviewOpen, nobody)))
+      return try Effect.orDie(Effect.try(() => mayRingFinalButton(reviewed, sendsTheBill, reviewOpen, nobody, pageDiffers)))
     }
     const request: GuideAction | undefined = confirmed && !fillingControl && guide === undefined
       ? { kind: "guide", target: confirmed.id, emphasis: "instruction", title: "Tap here" } : guide

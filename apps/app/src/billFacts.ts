@@ -1,8 +1,8 @@
 // spec/app/billKind.md, "Story: Read a bill and judge a payment against it"; spec/app/prep.md, "Current bill facts distinguish payment choices, no payment due and an existing payment"
-import { nothingDue, owed, payable, payChoices, underWay, type Balance, type BillFacts } from "../gen/app__billKind.ts";
+import { nothingDue, owed, payable, payChoices, reviewMatch, underWay, type Balance, type BillFacts, type ReviewMatch, type ReviewShown } from "../gen/app__billKind.ts";
 import { billUnderWay, type BillField, type Prep } from "../gen/app__prep.ts";
 import type { Proposal } from "../gen/app__task.ts";
-import { billTargets } from "./billPage.ts";
+import { billTargets, finalPaymentButtons } from "./billPage.ts";
 import type { LinkObservation } from "./nativePage.schema.ts";
 import { civilOf, dayNumber, monthLength } from "./schedule.ts";
 
@@ -143,6 +143,42 @@ function joined(earlier: BillFacts, now: BillFacts): BillFacts {
   };
 }
 
+const paying = labelled(String.raw`payment\s+amount|(?:you(?:['’]re|\s+are)\s+)?paying|payment\s+of|(?:payment\s+)?total(?:\s+(?:payment|to\s+pay))?|(?<!(?:minimum|statement|other|past)\s+)amount(?:\s+to\s+pay)?|pay`);
+const payDay = new RegExp(String.raw`(?:\bpay(?:ment)?\s+on|\bpaid(?:\s+on)?|(?<!\b(?:due|statement|closing|end|start)\s+)\bdate)\s*:?\s*(today|${dateWords})(?!\d)`, "giu");
+const payFrom = /\bfrom\b([^$]{0,60}?(?:\bending(?:\s+(?:in|with))?|\bends\s+in|[•*·…]+|\.{2,}|\bx+)\s*(\d{4})(?!\d)|[^$.\n]{0,60})/giu;
+const pastPayment = /\b(?:last|previous|past|history|received|posted)\b/iu;
+const lastDigits = (name: string) => /(\d{4})\D*$/u.exec(name)?.[1];
+
+// spec/app/billKind.md, "Grace reads back a payment only when the website's own review shows exactly what she chose"
+export function reviewShown(observation: LinkObservation, pay: Proposal, today: number): ReviewShown {
+  const { elements } = observation.result;
+  const finals = finalPaymentButtons(observation);
+  const text = linesOf(observation).lines.filter((line) => !pastPayment.test(line)).join("\n");
+  const entered = elements.filter((element) => element.disabled !== true && (element.type !== "radio" || element.checked === true));
+  const typed = (field: BillField) => entered.filter((element) => element.tag === "input" && billFieldOf(element) === field)
+    .map((element) => typedOnBill(element, undefined, today)).filter((value) => value > 0);
+  const ending = lastDigits(pay.funding);
+  const named = (words: string, digits = lastDigits(words)) => (ending === undefined ? words.toLowerCase().includes(pay.funding.toLowerCase()) : digits === ending) ? pay.funding : words;
+  const offered = elements.flatMap((element) => element.disabled !== true && element.tag === "select" && offersAccount.test(wordsOf(element))
+    ? (element.options ?? []).filter((option) => option.selected).map((option) => oneLine(option.label ?? ""))
+    : element.type === "radio" && element.checked === true && offersAccount.test(`${wordsOf(element)} ${element.group ?? ""}`) ? [wordsOf(element)] : []);
+  const written = [...text.matchAll(payFrom)].filter((match) => match[2] !== undefined || offersAccount.test(match[1]) || match[1].toLowerCase().includes(pay.funding.toLowerCase()));
+  const fee = onlyAmount(text, paymentFee);
+  return {
+    finalButtons: finals.length,
+    amounts: [...new Set([...[...text.matchAll(paying)].map((match) => centsOf(match[1])).filter((cents) => cents >= 0), ...typed("AmountField")])],
+    fee: !fee.known && noFee.test(text) ? { known: true, amount: 0 } : fee,
+    days: [...new Set([...[...text.matchAll(payDay)].map((match) => match[1].toLowerCase() === "today" ? today : dayWritten(match[1], today)).filter((day) => day > 0), ...typed("DayField")])],
+    accounts: [...new Set([...written.map((match) => named(oneLine(match[1]), match[2])), ...offered.map((name) => named(name))])],
+  };
+}
+
+/** @throws {never} */
+export function reviewOf(observation: LinkObservation, prep: Prep, today: number): ReviewMatch {
+  return prep.phase === "Preparing" && prep.choice.tag === "PayTerms"
+    ? reviewMatch(prep.choice.pay, reviewShown(observation, prep.choice.pay, today)) : "NoReviewShown";
+}
+
 // spec/app/prep.md, "The person's answer to the fill offer decides whether Grace may fill the task's form"
 /** @throws {never} */
 export function picksAValue(element: PageElement): boolean {
@@ -221,7 +257,7 @@ export function fillOffer(prep: Prep, today: number): string | undefined {
 
 // spec/app/prep.md, "Story: Understand the bill before deciding how to pay"
 /** @throws {never} */
-export function billLines(prep: Prep, today: number): string[] {
+export function billLines(prep: Prep, today: number, review: ReviewMatch = "NoReviewShown"): string[] {
   if (!billUnderWay(prep)) return [];
   const shown = billWords(prep);
   const offer = fillOffer(prep, today);
@@ -229,6 +265,7 @@ export function billLines(prep: Prep, today: number): string[] {
   return [
     ...said === undefined ? [] : [`About this bill, the tablet shows the person with its own answers to tap: “${said}” Say the same in your own words and add no answers of your own to it.`],
     ...prep.phase === "AlreadyUnderWay" || prep.phase === "NothingNeeded" ? ["Do not guide to a new payment on this bill or point at what starts one."] : [],
+    ...review === "ReviewDiffers" ? ["This page would send a payment that is not what the person chose. Say what the page shows and what they chose, ask which one they want, and do not point at the button that sends it."] : [],
     prep.phase === "Preparing" && prep.fillBy === "GraceFills"
       ? "The person said yes to you filling in the amount and day they chose. Fill in only those."
       : "Type nothing on this bill's website. The person types it.",

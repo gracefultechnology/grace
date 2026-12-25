@@ -416,6 +416,7 @@ effect function readyWorkspaceWithLoadedSite(url: string) {
 
 effect function openGraceOnInternet() {
   const desk = try Workspace.Machine
+  for (let turn = 0; turn < 200; turn += 1) try Effect.yieldNow
   try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: false, observation: false } }, sentBy("Host"))
   try desk.send({ type: "openGrace" }, sentBy("Person"))
   try Stream.runHead(Stream.filter(desk.changes, ({ assistant }) => assistant.conversation.messages.length > 0))
@@ -2128,6 +2129,84 @@ describe("Grace story-driven QA coverage", () => {
         assert.isTrue(prefilled.tag === "PayTerms" && prefilled.pay.amount === 8420)
         assert.isTrue(choice.tag === "PayTerms" && choice.pay.amount === 6000)
         assert.equal(phase, "Preparing")
+      })
+    }
+  })
+
+  // spec/app/billKind.md, "Grace reads back a payment only when the website's own review shows exactly what she chose"
+  // spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+  // spec/app/commitment.md, "Leaving the review through Edit before any submit tap returns the commitment to a draft"
+  it.effect("The website's last page is read back only when it shows the amount, day and account she chose, and her yes counts for that page alone", () => effect {
+    const url = "https://utility.example/pay"
+    try TestClock.setTime(Date.UTC(2026, 11, 22, 18))
+    const today = dayOf(Date.UTC(2026, 11, 22, 18))
+    const payNow = stubField("e-pay", "Pay now", { tag: "button", type: "submit", role: "button", consequence: "commit", actionTier: "commit" })
+    const page: { text: string; elements: readonly StubElement[] } = { text: "Statement balance $84.20\nMinimum payment due $35.00\nDue date December 24, 2026", elements: [...paymentForm] }
+    provide billWebsite(url, page, []) {
+      const guide = try readingBill(url)
+      const desk = try Workspace.Machine
+      const read = try prepReaches(guide, "Choosing")
+      const settle = effect () => { for (let turn = 0; turn < 60; turn += 1) try Effect.yieldNow }
+      const showing = effect (text: string, elements: readonly StubElement[] = [payNow]) => {
+        page.text = text
+        page.elements = elements
+        try guide.observe()
+        try settle()
+        return { match: try guide.billReview(), stage: (try desk.get()).commitment.stage }
+      }
+      const matching = "Review your payment\nFrom your checking account ending in 9012, paid today.\nAmount $84.20"
+      const beforeHerYes = try showing(matching)
+      try guide.confirmPrepFacts()
+      const pay = billChoices(try guide.prepState(), today)[0]?.pay ?? billChoices({ ...read, factsConfirmed: true }, today)[0]?.pay
+      assert.isDefined(pay)
+      if (!pay || !validProposal(pay)) return
+      try guide.choosePrepTerms({ tag: "PayTerms", pay })
+      const refused = [
+        try showing(matching.replace("$84.20", "$90.00")),
+        try showing(matching.replace("9012", "3456")),
+        try showing(matching.replace("today", "December 24, 2026")),
+        try showing(`${matching}\nConvenience fee $2.00`),
+      ]
+      const chosenStill = (try guide.prepState()).phase
+      const told = billLines(try guide.prepState(), today, "ReviewDiffers").join(" ")
+      const missing = [
+        try showing(matching.replace(", paid today", "")),
+        try showing(matching, [payNow, { ...payNow, id: "e-other", label: "Submit payment" }]),
+      ]
+      const matched = try showing(matching)
+      const { commitment } = try desk.get()
+      const wentBack = try guide.checkCommitmentOutcome()
+      const billAgain = try showing("Statement balance $84.20\nMinimum payment due $35.00\nDue date December 24, 2026", paymentForm)
+      const readAgain = try guide.prepState()
+      const notYet = try showing(matching)
+      try guide.confirmPrepFacts()
+      try guide.choosePrepTerms({ tag: "PayTerms", pay })
+      const secondReview = try showing(matching)
+      page.text = matching.replace("$84.20", "$99.00")
+      const yesToAChangedPage = try guide.approveCommitment()
+      const ringOnAChangedPage = try guide.confirmedTarget()
+      page.text = matching
+      const yes = try guide.approveCommitment()
+      const ring = try guide.confirmedTarget()
+      const after = (try desk.get()).commitment
+      try Effect.try(() => {
+        assert.deepEqual(beforeHerYes, { match: "NoReviewShown", stage: "Empty" })
+        assert.deepEqual(refused.map(({ stage }) => stage), ["Empty", "Empty", "Empty", "Empty"])
+        assert.deepEqual(refused.map(({ match }) => match), ["ReviewDiffers", "ReviewDiffers", "ReviewDiffers", "ReviewDiffers"])
+        assert.equal(chosenStill, "Preparing")
+        assert.include(told, "do not point at the button that sends it")
+        assert.deepEqual(missing.map(({ stage }) => stage), ["Empty", "Empty"])
+        assert.equal(matched.stage, "Guarded")
+        assert.deepEqual(commitment.proposal, { tag: "PayTerms", pay })
+        assert.isTrue(wentBack)
+        assert.equal(billAgain.stage, "Draft")
+        assert.deepEqual({ phase: readAgain.phase, confirmed: readAgain.factsConfirmed, choice: readAgain.choice.tag }, { phase: "Choosing", confirmed: false, choice: "NoTerms" })
+        assert.deepEqual([notYet.stage, secondReview.stage], ["Draft", "Guarded"])
+        assert.isFalse(yesToAChangedPage)
+        assert.isUndefined(ringOnAChangedPage)
+        assert.isTrue(yes)
+        assert.deepEqual(ring, { id: "e-pay", label: "Pay now" })
+        assert.isFalse(after.dispatched)
       })
     }
   })

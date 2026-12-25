@@ -3,7 +3,7 @@ import { billPayInitial, decodeBillPayState, nobodyToAsk, requiresCoSign, type C
 import { EnclaveRequestError, HouseholdEnclave, type EnclavePayload, type EnclaveSyncClient } from "./enclaveClient.vibe"
 import { sentBy } from "./actors.auth.vibe"
 import { currentEffect } from "../gen/app__actuation.effect.vibe"
-import { pageOutcome, thanksWithoutANumber, validBill, type BillFacts, type PageProof, type ValidBill } from "../gen/app__billKind.effect.vibe"
+import { pageOutcome, thanksWithoutANumber, validBill, type BillFacts, type PageProof, type ReviewMatch, type ValidBill } from "../gen/app__billKind.effect.vibe"
 import { validVisit, type ValidVisit, type VisitFacts } from "../gen/app__bookingKind.effect.vibe"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import type { EntrySeed } from "../gen/app__calendarView.effect.vibe"
@@ -33,8 +33,8 @@ import {
   startsAnotherTask,
 } from "../gen/app__prep.effect.vibe"
 import { siteGraceMayFill, siteGraceMayTap } from "../gen/app__billCues.ts"
-import { billFieldOf, payShown, picksAValue, readBill, typedOnBill } from "./billFacts.ts"
-import { personOnlyPress, siteElementsOf } from "./billPage.ts"
+import { billFieldOf, payShown, picksAValue, readBill, reviewOf, typedOnBill } from "./billFacts.ts"
+import { finalPaymentButtons, personOnlyPress, siteElementsOf } from "./billPage.ts"
 import { dayOf } from "./calendarWindow.vibe"
 import {
   validBooking,
@@ -250,6 +250,7 @@ export service Walkthrough {
   billTask(): boolean!!
   stagingRefusal(): (string | undefined)!!
   mayGuideToPay(): boolean!!
+  billReview(): ReviewMatch!!
   asksForAnotherTask(kind: WalkthroughTaskKind): boolean!!
   onBillSite(): boolean!!
   caregiver(): HouseholdCaregiver!!
@@ -306,6 +307,7 @@ type WalkthroughDeps = {
   readonly opened: PubSub.PubSub<string>
   readonly held: Ref.Ref<string | undefined>
   readonly extraOrigins: Ref.Ref<readonly string[]>
+  readonly reviewTried: Ref.Ref<string | undefined>
   readonly billRead: Ref.Ref<{ readonly task: string; readonly facts: BillFacts } | undefined>
 }
 
@@ -936,11 +938,22 @@ effect function taskAsked(deps: WalkthroughDeps, requested: WalkthroughTaskKind)
   return { kind: kindAfterAsking(held.key.kind, asked), another: startsAnotherTask(held.key.kind, asked) }
 }
 
+// spec/app/commitment.md, "Leaving the review through Edit before any submit tap returns the commitment to a draft"
+effect function reopenBill(deps: WalkthroughDeps) {
+  const prep = try deps.prep.get()
+  if (!billUnderWay(prep) || prep.phase !== "HandedOff") return
+  try retirePrep(deps)
+  try Ref.set(deps.billRead, undefined)
+  deps.prep.send({ type: "begin", key: prep.key, evidence: prep.evidence }, sentBy("Person")) catch () => undefined
+}
+
 // spec/app/prep.md, "Current bill facts distinguish payment choices, no payment due and an existing payment"
 effect function followBill(deps: WalkthroughDeps, seen: ObservedPage | undefined) {
   const w = try deps.workspace.get()
+  const drafted = thisTaskHasAReview(w) && w.commitment.stage === "Draft"
+  if (drafted) try reopenBill(deps)
   const prep = try deps.prep.get()
-  if (seen === undefined || !billUnderWay(prep) || !observedOnActiveTab(seen, w) || thisTaskHasAReview(w) ||
+  if (seen === undefined || !billUnderWay(prep) || !observedOnActiveTab(seen, w) || (thisTaskHasAReview(w) && !drafted) ||
       !originPermitted(seen.result.url, prep.key.origin, try extraOriginsOf(deps))) return
   const today = dayOf(try Clock.currentTimeMillis)
   const held = try Ref.get(deps.billRead)
@@ -973,6 +986,27 @@ effect function followBill(deps: WalkthroughDeps, seen: ObservedPage | undefined
   if (canLearnFunding(signedIn, factReport, "Host")) deps.prep.send({ type: "learnFunding", factReport }, sentBy("Host")) catch () => undefined
   const news = JSON.stringify(signedIn.facts) !== JSON.stringify(factReport.facts)
   if (reading.whole && news && canReadFacts(signedIn, factReport, "Host")) deps.prep.send({ type: "readFacts", factReport }, sentBy("Host")) catch () => undefined
+}
+
+effect function reviewSeen(deps: WalkthroughDeps, seen: ObservedPage): ReviewMatch!! {
+  const prep = try deps.prep.get()
+  if (!billUnderWay(prep) || !originPermitted(seen.result.url, prep.key.origin, try extraOriginsOf(deps))) return "NoReviewShown"
+  const today = dayOf(try Clock.currentTimeMillis)
+  return try Effect.orDie(Effect.try(() => reviewOf(seen, prep, today)))
+}
+
+// spec/app/billKind.md, "Grace reads back a payment only when the website's own review shows exactly what she chose"
+effect function offerReview(deps: WalkthroughDeps, seen: ObservedPage | undefined) {
+  if (seen === undefined) return
+  const w = try deps.workspace.get()
+  const prep = try deps.prep.get()
+  if (!observedOnActiveTab(seen, w) || w.assistant.presentation !== "Compact" || w.execution.phase !== "Observed" ||
+      prep.choice.tag !== "PayTerms" || prep.facts.tag !== "BillRead" || (try reviewSeen(deps, seen)) !== "ReviewMatches") return
+  const page = JSON.stringify([seen.documentId, seen.result.url, seen.result.domRevision, prep.version, w.assistant.taskId])
+  if ((try Ref.getAndSet(deps.reviewTried, page)) === page) return
+  const { key, facts, choice } = prep
+  const review = try Effect.orDie(Effect.try(() => buildBillReview({ ...key, facts: facts.bill, proposal: choice.pay, evidence: seen.result.url, targetRef: finalPaymentButtons(seen)[0] })))
+  if (review !== undefined) try Effect.ensuring(stageTaskCommitment(deps, review), settleOkCheck(deps))
 }
 
 effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughRequest, site: URL | undefined): boolean!! {
@@ -2396,6 +2430,7 @@ export const walkthrough = Layer.provide(
       opened: try PubSub.unbounded<string>(),
       held: try Ref.make<string | undefined>(undefined),
       extraOrigins: try Ref.make<readonly string[]>([]),
+      reviewTried: try Ref.make<string | undefined>(undefined),
       billRead: try Ref.make<{ readonly task: string; readonly facts: BillFacts } | undefined>(undefined),
     }
     try fork.scoped Stream.runForEach(Stream.changes(Stream.map(deps.workspace.changes,
@@ -2407,7 +2442,10 @@ export const walkthrough = Layer.provide(
     })
     try fork.scoped Stream.runForEach(Stream.fromQueue(deps.opens), (request) => openSite(deps, request))
     try fork.scoped Stream.runForEach(ownerChanges(deps), (owner) => restoreAttempts(deps, owner))
-    try fork.scoped Stream.runForEach(SubscriptionRef.changes(deps.lastObservation), (seen) => followBill(deps, seen))
+    try fork.scoped Stream.runForEach(SubscriptionRef.changes(deps.lastObservation), effect (seen) => {
+      try followBill(deps, seen)
+      try offerReview(deps, seen)
+    })
     try fork.scoped Stream.runForEach(Stream.changes(Stream.map(deps.workspace.changes, awaitedOutcome)), (awaited) => lookForOutcome(deps, awaited))
     try fork.scoped Stream.runForEach(Stream.changes(Stream.map(deps.workspace.changes, pointedReview)), (pointed) => lookForResultInPlace(deps, pointed))
     const reopened = Stream.filter(Stream.changes(Stream.map(deps.workspace.changes, (w) => w.assistant.presentation !== "Closed")), (open) => open)
@@ -2574,6 +2612,11 @@ export const walkthrough = Layer.provide(
       mayGuideToPay: effect () => {
         try followBill(deps, try SubscriptionRef.get(deps.lastObservation))
         return mayGuideToPay(try deps.prep.get())
+      },
+      billReview: effect () => {
+        const seen = try SubscriptionRef.get(deps.lastObservation)
+        const w = try deps.workspace.get()
+        return seen === undefined || !observedOnActiveTab(seen, w) ? "NoReviewShown" : try reviewSeen(deps, seen)
       },
       asksForAnotherTask: (kind) => Effect.map(taskAsked(deps, kind), ({ another }) => another),
       // spec/app/billCues.md, "Only the person presses the bill page's buttons"

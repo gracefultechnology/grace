@@ -132,7 +132,8 @@ export effect function looker() {
     // spec/app/prep.md, "Story: Understand the bill before deciding how to pay"
     const prep = Option.isSome(walkthrough) ? try walkthrough.value.prepState() : undefined
     const today = dayOf(try Clock.currentTimeMillis)
-    const bill = prep === undefined ? [] : try Effect.orDie(Effect.try(() => billLines(prep, today)))
+    const review = Option.isSome(walkthrough) ? try walkthrough.value.billReview() : "NoReviewShown"
+    const bill = prep === undefined ? [] : try Effect.orDie(Effect.try(() => billLines(prep, today, review)))
     const walkthroughHistory = Option.isSome(walkthrough) && mayReadBrowser(current) && !privateSurfaceActive(current) && current.execution.phase !== "Idle"
       ? (try walkthrough.value.trajectory())
       : undefined
