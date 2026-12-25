@@ -157,6 +157,8 @@ export function reviewShown(observation: LinkObservation, pay: Proposal, today: 
   const entered = elements.filter((element) => element.disabled !== true && (element.type !== "radio" || element.checked === true));
   const typed = (field: BillField) => entered.filter((element) => element.tag === "input" && billFieldOf(element) === field)
     .map((element) => typedOnBill(element, undefined, today)).filter((value) => value > 0);
+  const hidden = (field: BillField) => entered.some((element) => element.tag === "input" && element.type !== "radio" && billFieldOf(element) === field && !element.value);
+  const known = (field: BillField, values: readonly number[]) => hidden(field) ? [] : [...new Set(values)];
   const ending = lastDigits(pay.funding);
   const named = (words: string, digits = lastDigits(words)) => (ending === undefined ? words.toLowerCase().includes(pay.funding.toLowerCase()) : digits === ending) ? pay.funding : words;
   const offered = elements.flatMap((element) => element.disabled !== true && element.tag === "select" && offersAccount.test(wordsOf(element))
@@ -166,9 +168,9 @@ export function reviewShown(observation: LinkObservation, pay: Proposal, today: 
   const fee = onlyAmount(text, paymentFee);
   return {
     finalButtons: finals.length,
-    amounts: [...new Set([...[...text.matchAll(paying)].map((match) => centsOf(match[1])).filter((cents) => cents >= 0), ...typed("AmountField")])],
+    amounts: known("AmountField", [...[...text.matchAll(paying)].map((match) => centsOf(match[1])).filter((cents) => cents >= 0), ...typed("AmountField")]),
     fee: !fee.known && noFee.test(text) ? { known: true, amount: 0 } : fee,
-    days: [...new Set([...[...text.matchAll(payDay)].map((match) => match[1].toLowerCase() === "today" ? today : dayWritten(match[1], today)).filter((day) => day > 0), ...typed("DayField")])],
+    days: known("DayField", [...[...text.matchAll(payDay)].map((match) => match[1].toLowerCase() === "today" ? today : dayWritten(match[1], today)).filter((day) => day > 0), ...typed("DayField")]),
     accounts: [...new Set([...written.map((match) => named(oneLine(match[1]), match[2])), ...offered.map((name) => named(name))])],
   };
 }

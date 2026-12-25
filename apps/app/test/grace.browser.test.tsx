@@ -1,4 +1,5 @@
 // spec/app/billCues.md, "Story: See on the page what to look at or tap next"; spec/app/billCues.md, "Story: Pay my bill with my own taps while Grace keeps pace"; spec/app/agentActions.md, "Story: Ask Grace to help with my email"; spec/app/agentActions.md, "Story: Ask Grace about my calendar"; spec/app/calendars.md, "Story: Ask Grace to put an email’s appointment in my calendar"; spec/app/proposal.md, "Story: Say yes to exactly what Grace proposes for my calendar"; spec/app/workspace.md, "Starting a task on the already-loaded page keeps that page open"; spec/app/workspace.md, "Her yes to the read-back lets Grace point at the website's own button, and submits nothing"
+import { Bills } from "../src/bills.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
 import { Effect, ManagedRuntime, Stream } from "effect";
 import { act } from "react";
@@ -1715,6 +1716,65 @@ it("On the tablet Grace shows what the bill page says, waits for her yes, and fi
   await tap(herself);
   await expect.poll(async () => (await prepared()).fillBy).toBe("PersonFills");
   expect(bill.workspace().commitment.stage).toBe("Empty");
+  expect(bill.pressed).toEqual([]);
+});
+
+// spec/app/billKind.md, "Grace reads back a payment only when the website's own review shows exactly what she chose"
+// spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+// spec/app/bills.md, "A bill she checked on the company's website is kept too, so its payment is remembered"
+it("On the tablet the website's review of what she chose is read back, only her own tap pays, and her bill keeps the website's number", async () => {
+  localStorage.clear();
+  onTestFinished(() => localStorage.clear());
+  const bank = "https://riverside.example/bill/";
+  const bill = await payBillOnTablet(bank, {
+    ...signedInTablet("bill-owner", "bill-lease"),
+    enclaveRequest: ({ path }) => {
+      const { status, body } = path.endsWith("/concierge/bill-pay") ? billCaregiver("NoCaregiver", "") : { status: 503, body: {} };
+      return Promise.resolve({ status, body: JSON.stringify(body) });
+    },
+  });
+  const { ui, workspace } = bill;
+  const answer = (name: string) => ui.getByRole("button", { name, exact: true });
+  const due = new Date(Date.now() + 10 * 86_400_000).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+  await graceSaysNextStep(bill, "amount", bank + "amount.html", "Here is your bill.", (website) => {
+    const from = website.createElement("label");
+    from.textContent = "Pay from ";
+    const accounts = website.createElement("select");
+    accounts.append(new Option("Checking 123456780042", "checking"));
+    from.append(accounts);
+    const day = website.createElement("p");
+    day.textContent = `Due date ${due}`;
+    website.querySelector("form")!.prepend(from, day);
+  });
+  await tap(answer("Yes, that's right"));
+  await tap(answer("Pay $84.12 today"));
+  await tap(answer("No, I'll do it"));
+
+  const review = (amount: string) => (website: Document) => { website.querySelector("label")!.textContent = `Amount ${amount}`; };
+  await graceSaysNextStep(bill, "review", bank + "review.html?amount=84.12", "Please read this page with me.");
+  expect(workspace().commitment.stage).toBe("Empty");
+  await graceSaysNextStep(bill, "review", bank + "review.html?amount=25.00", "This page shows $25.00, not the $84.12 you chose.", review("$25.00"));
+  expect(sentTurn(bill.requests.at(-1)?.body).text).toContain("This page would send a payment that is not what the person chose.");
+  expect(workspace().commitment.stage).toBe("Empty");
+  expect(bill.cue()?.at).not.toBe("Pay now");
+
+  await graceSaysNextStep(bill, "review", bank + "review.html?amount=84.12", "Please check these details.", review("$84.12"));
+  await expect.poll(() => workspace().commitment.stage).toBe("Guarded");
+  const card = ui.getByRole("group", { name: "Pay riverside.example", exact: true });
+  await expect.element(card).toHaveAttribute("data-story", 'spec/app/commitment.md, "Story: Hear the website\'s review and tap its button myself"');
+  await expect.poll(() => card.element().textContent).toMatch(/Amount\$84\.12FeeNo fee shownDateToday, .*FromChecking …0042/);
+  expect(bill.cue()?.at).not.toBe("Pay now");
+  const right = answer("Yes, that's right");
+  await expect.element(right).toHaveAttribute("data-quint", "confirmCommitment");
+  await tap(right);
+  await expect.poll(() => bill.cue()).toMatchObject({ at: "Pay now", drawn: true });
+  expect(bill.pressed).toEqual([]);
+  expect(workspace().commitment.dispatched).toBe(false);
+
+  await bill.visit("confirmation", bank + "confirmation.html");
+  await expect.poll(() => workspace().commitment, { timeout: 20_000 }).toMatchObject({ stage: "Resolved", dispatched: true, reference: "RP-20419" });
+  await expect.poll(async () => (await bill.runtime.runPromise(Effect.flatMap(Bills, (bills) => bills.get()))).bills.map(({ site, hers, amount, result, reference }) => ({ site, hers, amount, result, reference })))
+    .toEqual([{ site: "riverside.example", hers: true, amount: { known: true, amount: 8412 }, result: "Completed", reference: "RP-20419" }]);
   expect(bill.pressed).toEqual([]);
 });
 

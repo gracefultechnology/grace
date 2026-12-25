@@ -77,6 +77,7 @@ import {
   commitmentRecords,
   commitmentTokensNow,
   enabled,
+  graceIsBetweenTurns,
   fillAction,
   lookFirstWords,
   mayLeaveForAnotherTask,
@@ -1000,10 +1001,16 @@ effect function offerReview(deps: WalkthroughDeps, seen: ObservedPage | undefine
   if (seen === undefined) return
   const w = try deps.workspace.get()
   const prep = try deps.prep.get()
-  if (!observedOnActiveTab(seen, w) || w.assistant.presentation !== "Compact" || w.execution.phase !== "Observed" ||
+  if (!observedOnActiveTab(seen, w) || w.assistant.presentation !== "Compact" || !graceIsBetweenTurns(w) ||
       prep.choice.tag !== "PayTerms" || prep.facts.tag !== "BillRead" || (try reviewSeen(deps, seen)) !== "ReviewMatches") return
-  const page = JSON.stringify([seen.documentId, seen.result.url, seen.result.domRevision, prep.version, w.assistant.taskId])
+  const observes = w.execution.phase === "NeedObservation"
+  if (!observes && w.commitmentTask !== w.assistant.taskId && !enabled(w, { type: "bindCommitment", key: prep.key }, "Person")) return
+  const page = JSON.stringify([seen.documentId, seen.result.url, seen.result.domRevision, prep.version, w.assistant.taskId, observes, w.execution.generation])
   if ((try Ref.getAndSet(deps.reviewTried, page)) === page) return
+  if (observes) {
+    try observeCurrent(deps)
+    return
+  }
   const { key, facts, choice } = prep
   const review = try Effect.orDie(Effect.try(() => buildBillReview({ ...key, facts: facts.bill, proposal: choice.pay, evidence: seen.result.url, targetRef: finalPaymentButtons(seen)[0] })))
   if (review !== undefined) try Effect.ensuring(stageTaskCommitment(deps, review), settleOkCheck(deps))
@@ -2444,8 +2451,13 @@ export const walkthrough = Layer.provide(
     try fork.scoped Stream.runForEach(ownerChanges(deps), (owner) => restoreAttempts(deps, owner))
     try fork.scoped Stream.runForEach(SubscriptionRef.changes(deps.lastObservation), effect (seen) => {
       try followBill(deps, seen)
-      try offerReview(deps, seen)
     })
+    try fork.scoped Stream.runForEach(Stream.zipLatestAll(
+      SubscriptionRef.changes(deps.lastObservation),
+      Stream.changes(Stream.map(deps.prep.changes, ({ version }) => version)),
+      Stream.changes(Stream.map(deps.workspace.changes, (w) => w.assistant.presentation === "Compact" && graceIsBetweenTurns(w))),
+      Stream.changes(Stream.map(deps.workspace.changes, ({ execution }) => execution.phase)),
+    ), effect ([seen]) => { try offerReview(deps, seen) })
     try fork.scoped Stream.runForEach(Stream.changes(Stream.map(deps.workspace.changes, awaitedOutcome)), (awaited) => lookForOutcome(deps, awaited))
     try fork.scoped Stream.runForEach(Stream.changes(Stream.map(deps.workspace.changes, pointedReview)), (pointed) => lookForResultInPlace(deps, pointed))
     const reopened = Stream.filter(Stream.changes(Stream.map(deps.workspace.changes, (w) => w.assistant.presentation !== "Closed")), (open) => open)

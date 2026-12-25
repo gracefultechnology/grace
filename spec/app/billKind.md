@@ -143,7 +143,7 @@ pure val fundingValues = Set("bank-ref", "other-bank", "")
 
 ### Grace reads back a payment only when the website's own review shows exactly what she chose
 
-The website's last page before a payment says how much, on which day and from which account, beside one button that sends it. When all three are there and each is what she chose, the tablet itself prepares the read-back from that page; Grace's agent cannot. When the page shows another amount, day, account or fee, it is not what she chose: there is no read-back, Grace points at no button that sends it, and she says what differs. When the page leaves one of the three out, or has two such buttons, nothing is guessed and there is no read-back.
+The website's last page before a payment says how much, on which day and from which account, beside one button that sends it. When all three are there and each is what she chose, the tablet itself prepares the read-back from that page; Grace's agent cannot. When the page shows another amount, day, account or fee, it is not what she chose: there is no read-back, Grace points at no button that sends it, and she says what differs. When the page leaves one of the three out, keeps it in a box whose words the tablet is not given, or has two such buttons, nothing is guessed and there is no read-back.
 
 ```quint
 type ReviewShown = { finalButtons: int, amounts: List[int], fee: Balance, days: List[int], accounts: List[str] }

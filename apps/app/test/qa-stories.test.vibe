@@ -2156,6 +2156,8 @@ describe("Grace story-driven QA coverage", () => {
       }
       const matching = "Review your payment\nFrom your checking account ending in 9012, paid today.\nAmount $84.20"
       const beforeHerYes = try showing(matching)
+      const billText = "Statement balance $84.20\nMinimum payment due $35.00\nDue date December 24, 2026"
+      try showing(billText, paymentForm)
       try guide.confirmPrepFacts()
       const pay = billChoices(try guide.prepState(), today)[0]?.pay ?? billChoices({ ...read, factsConfirmed: true }, today)[0]?.pay
       assert.isDefined(pay)
@@ -2172,16 +2174,18 @@ describe("Grace story-driven QA coverage", () => {
       const missing = [
         try showing(matching.replace(", paid today", "")),
         try showing(matching, [payNow, { ...payNow, id: "e-other", label: "Submit payment" }]),
+        try showing(matching, [payNow, stubField("e-amount", "Payment amount", { hasInput: true })]),
       ]
       const matched = try showing(matching)
       const { commitment } = try desk.get()
       const wentBack = try guide.checkCommitmentOutcome()
-      const billAgain = try showing("Statement balance $84.20\nMinimum payment due $35.00\nDue date December 24, 2026", paymentForm)
+      const billAgain = try showing(billText, paymentForm)
       const readAgain = try guide.prepState()
       const notYet = try showing(matching)
       try guide.confirmPrepFacts()
       try guide.choosePrepTerms({ tag: "PayTerms", pay })
-      const secondReview = try showing(matching)
+      try settle()
+      const secondReview = (try desk.get()).commitment.stage
       page.text = matching.replace("$84.20", "$99.00")
       const yesToAChangedPage = try guide.approveCommitment()
       const ringOnAChangedPage = try guide.confirmedTarget()
@@ -2189,19 +2193,23 @@ describe("Grace story-driven QA coverage", () => {
       const yes = try guide.approveCommitment()
       const ring = try guide.confirmedTarget()
       const after = (try desk.get()).commitment
+      page.text = matching.replace("$84.20", "$99.00")
+      try guide.observe()
+      const ringAfterThePageChanged = try guide.confirmedTarget()
       try Effect.try(() => {
+        assert.isUndefined(ringAfterThePageChanged)
         assert.deepEqual(beforeHerYes, { match: "NoReviewShown", stage: "Empty" })
         assert.deepEqual(refused.map(({ stage }) => stage), ["Empty", "Empty", "Empty", "Empty"])
         assert.deepEqual(refused.map(({ match }) => match), ["ReviewDiffers", "ReviewDiffers", "ReviewDiffers", "ReviewDiffers"])
         assert.equal(chosenStill, "Preparing")
         assert.include(told, "do not point at the button that sends it")
-        assert.deepEqual(missing.map(({ stage }) => stage), ["Empty", "Empty"])
+        assert.deepEqual(missing.map(({ stage }) => stage), ["Empty", "Empty", "Empty"])
         assert.equal(matched.stage, "Guarded")
         assert.deepEqual(commitment.proposal, { tag: "PayTerms", pay })
         assert.isTrue(wentBack)
         assert.equal(billAgain.stage, "Draft")
         assert.deepEqual({ phase: readAgain.phase, confirmed: readAgain.factsConfirmed, choice: readAgain.choice.tag }, { phase: "Choosing", confirmed: false, choice: "NoTerms" })
-        assert.deepEqual([notYet.stage, secondReview.stage], ["Draft", "Guarded"])
+        assert.deepEqual([notYet.stage, secondReview], ["Draft", "Guarded"])
         assert.isFalse(yesToAChangedPage)
         assert.isUndefined(ringOnAChangedPage)
         assert.isTrue(yes)
