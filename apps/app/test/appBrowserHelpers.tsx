@@ -124,7 +124,7 @@ const routeBody = Schema.decodeUnknownOption(Schema.Struct({ text: Schema.Trimme
 
 type Said = { role: "user" | "assistant"; content: string };
 
-export const deviceAgent = (model?: (history: readonly Said[], text: string) => Promise<string>) => {
+export const deviceAgent = (model?: (history: readonly Said[], text: string) => Promise<string>, recognizer = true) => {
   const listeners = new Map<string, (input: unknown) => void>();
   const requests: Parameters<EmbeddedAgent["requestStream"]>[0][] = [];
   const stopped: string[] = [];
@@ -142,7 +142,7 @@ export const deviceAgent = (model?: (history: readonly Said[], text: string) => 
       if (path === "/api/privacy/local-pii") {
         const enabled = typeof body === "object" && body !== null && "enabled" in body && body.enabled === true;
         piiToggles.push(enabled);
-        return Promise.resolve({ status: 200, data: { enabled, loaded: enabled } });
+        return Promise.resolve({ status: enabled && !recognizer ? 503 : 200, data: { enabled, loaded: enabled && recognizer, available: recognizer } });
       }
       if (path === "/api/turns/warm") {
         warmed.push(path);

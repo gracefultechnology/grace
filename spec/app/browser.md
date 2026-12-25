@@ -572,13 +572,14 @@ it, and every new load, Back, Forward and reload takes it away until that
 load ends. While the person types an address the bar shows her draft, not
 the page's address, so the padlock is hidden until she submits or dismisses
 it. A page that loads at an `http://` address is reported as not secure and
-has no padlock. The tablet allows no unencrypted connection. There an
-`http://` address, typed or followed from a page, is tried once at its
-`https://` address. When that loads, the bar shows the `https://` address
-and the padlock. A website with no secure version does not open, and Grace
-shows that the page failed. On the tablet the surface refuses every
-certificate error and all mixed content, so the adapter reports a page that
-loaded at an `https://` address as secure. Decision: the prototype draws the padlock in every address bar,
+has no padlock. An `http://` address, typed or followed from a page, opens as
+it is written, because some websites and the sign-in page of some Wi-Fi
+networks have no secure version. Only Grace's own domains never open
+unencrypted: there an `http://` address is tried once at its `https://`
+address, the bar shows the `https://` address and the padlock when that
+loads, and when it does not Grace shows that the page failed. On the tablet
+the surface refuses every certificate error and all mixed content, so the
+adapter reports a page that loaded at an `https://` address as secure. Decision: the prototype draws the padlock in every address bar,
 even on an empty new tab (`prototype/grace.js` `drawTabs`); that is
 a drawing shortcut, not product behavior, since an origin is never itself
 proof that a website is safe.

@@ -67,23 +67,11 @@
   }
 
   const SEND_KINDS = [
-    { id: "photos", label: "Photos", icon: "camera" },
-    { id: "videos", label: "Videos", icon: "video" },
     { id: "radio", label: "Radio stations", icon: "radio" },
     { id: "shows", label: "Shows", icon: "film" },
   ];
 
   const SEND_CHOICES = {
-    photos: [
-      { id: "garden", kind: "photos", label: "Garden roses", sub: "Photo · Today", icon: "sun" },
-      { id: "dinner", kind: "photos", label: "Sunday roast", sub: "Photo · Nov 29", icon: "utensils" },
-      { id: "recital-pic", kind: "photos", label: "Lily’s recital", sub: "Photo · Yesterday", icon: "heart" },
-      { id: "card", kind: "photos", label: "Dr. Patel card", sub: "Photo · Nov 24", icon: "file" },
-    ],
-    videos: [
-      { id: "leo-soccer", kind: "videos", label: "Leo at soccer", sub: "14s clip · Yesterday", icon: "video" },
-      { id: "lily-piano", kind: "videos", label: "Lily’s piano piece", sub: "38s clip · Today", icon: "video" },
-    ],
     radio: [
       { id: "oldies", kind: "radio", label: "Oldies 101", sub: "Radio station · Classics", icon: "radio" },
       { id: "classical", kind: "radio", label: "Classical 89.5", sub: "Radio station · Calm", icon: "radio" },
@@ -121,8 +109,6 @@
       pairing: { active: false, step: "InviteOpened", photoSaved: false, notificationsOn: true, paired: true },
       quietHours: false,
       tabletSettings: {
-        textSize: "Normal",
-        volume: 70,
         homeAddress: "48 Elm Street, Springfield",
       },
       tablet: {
@@ -137,7 +123,7 @@
         { id: "r4", kind: "heart", title: "Morning check-in · Feeling good", time: "9:15 AM", tone: "lavender" },
       ],
       sentToHer: [
-        { id: "s1", kind: "photos", label: "Lily’s piano recital", caption: "Thought you’d love this!", time: "Yesterday" },
+        { id: "s1", kind: "shows", label: "Classic Movies", caption: "Thought you’d love this!", time: "Yesterday" },
       ],
       calSearch: "",
       events: [
@@ -325,7 +311,7 @@
         { seq: 101, category: "Auth", actor: "Susan", summary: "Shared calendar opened", hash: "3c19b4...8810", time: "8:55 AM" },
       ],
       sheet: null,
-      sendDraft: { kind: "photos", pick: "garden", caption: "", sent: false },
+      sendDraft: { kind: "radio", pick: "oldies", caption: "", sent: false },
       toast: null,
     };
   }
@@ -356,12 +342,24 @@
     });
   }
 
+  function toastHtml() {
+    return S.toast ? `<div class="c-toast" role="status" data-proto-id="companion-toast">${esc(S.toast)}</div>` : "";
+  }
+
+  function paintToast() {
+    const screen = document.getElementById("phoneScreen");
+    if (!screen) return;
+    screen.querySelector(".c-toast")?.remove();
+    screen.insertAdjacentHTML("beforeend", toastHtml());
+  }
+
   function showToast(message) {
     S.toast = message;
+    paintToast();
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       S.toast = null;
-      render();
+      paintToast();
     }, 3200);
   }
 
@@ -498,7 +496,7 @@
         <section class="p-card" aria-label="Send to ${esc(her())}" data-proto-id="card-send-to-her" data-story='spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"' data-quint="sendWords">
           <div class="p-card-hdr">
             <h2 class="p-card-title">${ico("send", 17)} Send to ${esc(her())}</h2>
-            <button type="button" class="p-btn sm primary" data-act="open-sheet" data-sheet="send-to-her" data-proto-id="btn-open-send-to-her" data-story='spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"' data-quint="sendWords">${ico("camera", 14)} Send</button>
+            <button type="button" class="p-btn sm primary" data-act="open-sheet" data-sheet="send-to-her" data-proto-id="btn-open-send-to-her" data-story='spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"' data-quint="sendWords">${ico("send", 14)} Send</button>
           </div>
           <div class="c-actions-row">
             ${SEND_KINDS.map((k) => `<button type="button" class="p-btn sm" data-act="open-send-kind" data-kind="${k.id}" data-proto-id="btn-send-kind-${k.id}" data-story='spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"' data-quint="sendWords">${ico(k.icon, 13)} ${esc(k.label)}</button>`).join("")}
@@ -674,22 +672,11 @@
       </section>
 
       <section class="p-card" data-proto-id="card-tablet-settings">
-        <h2 class="p-card-title">${ico("shield", 17)} Tablet Settings &amp; Saved Details</h2>
-        <div class="p-seg" role="group" aria-label="Tablet text size">
-          ${["Normal", "Larger", "Largest"].map((sz) => `
-            <button type="button" class="p-seg-btn ${S.tabletSettings.textSize === sz ? "active" : ""}" aria-pressed="${S.tabletSettings.textSize === sz}" data-act="set-tablet-text" data-size="${sz}">${sz}</button>
-          `).join("")}
-        </div>
-        <div class="c-row">
-          <div><strong>Tablet volume</strong><div class="p-muted">${S.tabletSettings.volume}%</div></div>
-          <div style="display:flex;gap:6px;">
-            <button type="button" class="p-btn sm" data-act="tablet-vol" data-delta="-10">-</button>
-            <button type="button" class="p-btn sm" data-act="tablet-vol" data-delta="10">+</button>
-          </div>
-        </div>
+        <h2 class="p-card-title">${ico("shield", 17)} Saved Details</h2>
         <div class="p-field">
           <label for="tabletHomeAddr">Saved home address</label>
           <input class="p-input" id="tabletHomeAddr" value="${esc(S.tabletSettings.homeAddress)}" placeholder="Home address">
+          <span class="p-muted">Kept for the family. Grace on her tablet does not use it yet.</span>
         </div>
         <div class="p-switch-row" data-act="toggle-quiet" data-proto-id="switch-quiet-hours">
           <span><strong>Quiet hours</strong> · Hold non-urgent nudges</span>
@@ -1066,8 +1053,8 @@
     let body = "";
 
     if (S.sheet.type === "send-to-her") {
-      const kind = S.sendDraft.kind || "photos";
-      const choices = SEND_CHOICES[kind] || SEND_CHOICES.photos;
+      const kind = S.sendDraft.kind;
+      const choices = SEND_CHOICES[kind] || SEND_CHOICES.radio;
       body = `
         <div class="p-card-hdr">
           <h2 class="p-card-title">${ico("send", 17)} Send to ${esc(her())}</h2>
@@ -1232,6 +1219,8 @@
     }).join("");
   }
 
+  let renderedPage = "";
+
   function render() {
     const htmlEl = document.documentElement;
     htmlEl.classList.toggle("dark", S.dark);
@@ -1255,6 +1244,10 @@
       : S.tab === "home" ? renderHomeTab()
       : S.tab === "calendar" ? renderCalendarTab()
       : renderVaultTab();
+
+    const page = [S.tab, S.homeSub, S.servicesSub, S.vaultSub].join();
+    const scrollTop = page === renderedPage ? document.getElementById("phoneScroll")?.scrollTop ?? 0 : 0;
+    renderedPage = page;
 
     screen.innerHTML = `
       <div class="c-status-bar" aria-hidden="true">
@@ -1286,8 +1279,9 @@
       ${renderSafeZone()}
       ${renderTabBar()}
       ${renderSheet()}
-      ${S.toast ? `<div class="c-toast" role="status" data-proto-id="companion-toast">${esc(S.toast)}</div>` : ""}
+      ${toastHtml()}
     `;
+    document.getElementById("phoneScroll").scrollTop = scrollTop;
   }
 
   function handleAction(target, event) {
@@ -1455,8 +1449,8 @@
     }
 
     if (act === "open-send-kind") {
-      const kind = target.dataset.kind || "photos";
-      const list = SEND_CHOICES[kind] || SEND_CHOICES.photos;
+      const kind = target.dataset.kind || "radio";
+      const list = SEND_CHOICES[kind] || SEND_CHOICES.radio;
       S.sendDraft.kind = kind;
       S.sendDraft.pick = list[0].id;
       S.sheet = { type: "send-to-her", id: null };
@@ -1465,8 +1459,8 @@
     }
 
     if (act === "send-kind") {
-      const kind = target.dataset.kind || "photos";
-      const list = SEND_CHOICES[kind] || SEND_CHOICES.photos;
+      const kind = target.dataset.kind || "radio";
+      const list = SEND_CHOICES[kind] || SEND_CHOICES.radio;
       S.sendDraft.kind = kind;
       S.sendDraft.pick = list[0].id;
       render();
@@ -1482,7 +1476,7 @@
     if (act === "send-to-her-submit") {
       const captionInput = document.getElementById("sendCaptionInput");
       const caption = captionInput ? captionInput.value.trim() : S.sendDraft.caption;
-      const list = SEND_CHOICES[S.sendDraft.kind || "photos"] || SEND_CHOICES.photos;
+      const list = SEND_CHOICES[S.sendDraft.kind] || SEND_CHOICES.radio;
       const picked = list.find((p) => p.id === S.sendDraft.pick) || list[0];
       S.sentToHer.unshift({ id: `s${Date.now()}`, kind: picked.kind, label: picked.label, caption, time: "Just now" });
       S.sendDraft.caption = "";
@@ -1573,21 +1567,6 @@
       const r = S.reminders.find((x) => x.id === target.dataset.id);
       S.reminders = S.reminders.filter((x) => x.id !== target.dataset.id);
       if (r) showToast(`Deleted "${r.title}"`);
-      render();
-      return;
-    }
-
-    if (act === "set-tablet-text") {
-      S.tabletSettings.textSize = target.dataset.size || "Normal";
-      showToast(`Tablet text size: ${S.tabletSettings.textSize}`);
-      render();
-      return;
-    }
-
-    if (act === "tablet-vol") {
-      const delta = Number(target.dataset.delta || 0);
-      S.tabletSettings.volume = Math.max(0, Math.min(100, S.tabletSettings.volume + delta));
-      showToast(`Tablet volume: ${S.tabletSettings.volume}%`);
       render();
       return;
     }
@@ -1939,11 +1918,8 @@
     if (el.id === "calSearchInput") {
       const selStart = el.selectionStart ?? el.value.length;
       const selEnd = el.selectionEnd ?? el.value.length;
-      const scrollTop = document.getElementById("phoneScroll")?.scrollTop ?? 0;
       S.calSearch = el.value;
       render();
-      const restoredScroll = document.getElementById("phoneScroll");
-      if (restoredScroll) restoredScroll.scrollTop = scrollTop;
       const restored = document.getElementById("calSearchInput");
       if (restored) {
         restored.focus();

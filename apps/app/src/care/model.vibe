@@ -11,6 +11,7 @@ import type { LiveCallView } from "./liveCall.ts"
 import type { CompanionCalendarEvent } from "./companionCalendar.ts"
 import type { TabletReminder } from "./reminders.ts"
 import type { RemotePointer } from "./screenControl.ts"
+import { dayOf, minutesInZone } from "../calendarWindow.vibe"
 
 export type LiveKitConnection = {
   readonly url: string
@@ -28,11 +29,23 @@ export type VideoClipInfo = {
   readonly captionsUrl?: string
 }
 
+// spec/concierge/ridePlanning.md, "Story: See my ride on Home and on my calendar"
+export function ridesAt(rides: Rides, at: number): Rides {
+  return { ...rides, clock: Math.max(rides.clock, dayOf(at) * 1440 + minutesInZone(at)) }
+}
+
 // spec/concierge/ridePlanning.md, "Story: Book a ride"
 export function pendingRideFor(rides: Rides, destination: string, calendarRef: string) {
   const place = destination.trim().toLowerCase()
   return rides.rides.some((r) => r.phase === "Requested" && r.vendorRef === "" &&
     ((calendarRef !== "" && r.calendarRef === calendarRef) || r.destination.trim().toLowerCase() === place))
+}
+
+export effect function noteRidesNotReceived(ref: Ref.Ref<readonly string[]>, payload: Record<string, unknown>) {
+  const ids = Array.isArray(payload.notReceived) ? payload.notReceived.filter((id): id is string => typeof id === "string") : []
+  if (Equal.equals(ids, try Ref.get(ref))) return false
+  try Ref.set(ref, ids)
+  return true
 }
 
 export type RideBookingDraft = {
@@ -41,6 +54,8 @@ export type RideBookingDraft = {
   readonly purpose: TripPurpose
   readonly whenMin?: number
 }
+export type PendingInvite = { readonly memberId: string; readonly name: string; readonly code: string }
+
 export type CarePlatformSnapshot = {
   readonly remote: Call
   readonly remoteControlEnabled: boolean
@@ -53,9 +68,11 @@ export type CarePlatformSnapshot = {
   readonly stationUrls: Readonly<Record<string, string>>
   readonly videos: Videos
   readonly clipsMeta: Readonly<Record<string, VideoClipInfo>>
+  readonly showLinks: Readonly<Record<string, string>>
   readonly savedDetails: SavedDetails
   readonly rides: Rides
   readonly rideDraft: RideBookingDraft | null
+  readonly ridesNotReceived: readonly string[]
   readonly deliveries: Deliveries
   readonly medicines: Medicines
   readonly refillChannel: boolean
@@ -75,10 +92,14 @@ export type CarePlatformSnapshot = {
   readonly syncError: string | null
   readonly householdReach: HouseholdReach
   readonly pendingPairing: PendingCompanionJoin | null
+  readonly pendingInvite: PendingInvite | null
 }
 
 export type RefreshCare = (notice?: string | null) => CarePlatformSnapshot!!
-export type RunCareEffect = (action: () => void!unknown, refusalNotice?: string) => CarePlatformSnapshot!!
+
+export error ReminderTooLate {}
+
+export type RunCareEffect = (action: () => void!unknown, refusalNotice?: string | ((error: unknown) => string)) => CarePlatformSnapshot!!
 
 export function primaryHelperNameOf(circle: CareCircle): string {
   const primaryId = circle.knownIds.find(
@@ -88,14 +109,16 @@ export function primaryHelperNameOf(circle: CareCircle): string {
   return name !== "" ? name : "your family"
 }
 
+const nameWords = (text: string) => text.toLowerCase().split(/[^\p{L}\p{M}\p{N}-]+/u).filter((word) => word !== "").join(" ")
+
 export function resolveCircleMemberId(circle: CareCircle, nameOrId: string): string | undefined {
   const clean = nameOrId.trim().toLowerCase()
   if (clean === "") return undefined
   for (const id of circle.knownIds) {
     if (id === "senior" || statusOf(circle, id) !== "ActiveMember") continue
     if (id.toLowerCase() === clean) return id
-    const display = personOf(circle, id).name.trim().toLowerCase()
-    if (display !== "" && (display === clean || clean.startsWith(display + " ") || clean.includes(display))) {
+    const display = nameWords(personOf(circle, id).name)
+    if (display !== "" && ` ${nameWords(clean)} `.includes(` ${display} `)) {
       return id
     }
   }

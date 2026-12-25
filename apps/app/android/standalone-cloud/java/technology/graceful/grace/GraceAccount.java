@@ -42,7 +42,7 @@ public final class GraceAccount extends Plugin {
   speech = new GraceCloudSpeech(getContext());
   guide = new GraceBrowserGuide(getContext());
   passwordBackup = new CloudPasswordBackup(account(getContext()), BuildConfig.APPLICATION_ID, MOBILE_ENVIRONMENT);
-  recovery = new GracePasswordRecovery(getActivity(), this);
+  recovery = new GracePasswordRecovery(getActivity(), this::authorizePasswordBackup, this::cancelPasswordBackup, RECOVERY, this::passwordsLinked);
   stopLeaseUpdates = GraceDeviceLeaseJob.listen(getContext(), () -> ACCOUNT.execute(() -> {
    try { publishStatus(account(getContext())); }
    catch (Exception unavailable) { }
@@ -119,9 +119,7 @@ public final class GraceAccount extends Plugin {
   });
  }
 
- void recoveryWork(Runnable work) { RECOVERY.execute(work); }
-
- void passwordsLinked() {
+ private void passwordsLinked() {
   ACCOUNT.execute(() -> {
    try { publishStatus(account(getContext())); }
    catch (Exception unavailable) { }

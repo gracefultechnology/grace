@@ -1533,9 +1533,16 @@ pure val pathValues: Set[str] = Set("/api/product/enclave/health", "/api/product
 When a household member accepts an invitation on their phone, the tablet asks
 the person whether that member may join with Yes or Not now, and records the
 answer on the household pairing channel (`seniorAnswerJoin`) for that member
-only. The tablet never prompts for the senior herself, for someone who is not
-an active member, for someone whose Companion is already paired, or again for
-an answer already recorded at the current pairing revision.
+only. Yes makes the waiting member an active one; until then, and after Not
+now, that phone reads nothing of hers. The tablet never prompts for the senior
+herself, for someone who is not waiting for her yes, or again for an answer
+already recorded at the current pairing revision.
+
+The household has one pairing revision, and each answer raises it. Answering
+one member leaves every other answer standing: an answer that was current just
+before moves to the new revision with it, so two members who join at once are
+each asked about once. An answer from before something else raised the revision,
+such as a phone asking again, does not move.
 
 ```quint
 type PendingCompanionJoin = { memberId: str, name: str, revision: int }
@@ -1545,36 +1552,49 @@ pure def hasPendingCompanionJoin(joinRequest: PendingCompanionJoin): bool =
 pure def shouldPromptCompanionJoin(
   memberId: str,
   memberName: str,
-  memberActive: bool,
-  hasCompanion: bool,
+  memberWaiting: bool,
   answeredMemberId: str,
   answeredRevision: int,
   pairingRevision: int,
 ): bool =
-  memberId != "" and memberId != "senior" and memberName != "" and memberActive and not(hasCompanion) and
+  memberId != "" and memberId != "senior" and memberName != "" and memberWaiting and
   not(answeredMemberId == memberId and answeredRevision >= pairingRevision)
+type CompanionJoinAnswer = { memberId: str, revision: int }
+pure def keptJoinAnswer(joinAnswer: CompanionJoinAnswer, pairingRevision: int): CompanionJoinAnswer =
+  { ...joinAnswer, revision: if (joinAnswer.revision == pairingRevision - 1) pairingRevision else joinAnswer.revision }
+pure def joinAnswersAfter(joinAnswers: List[CompanionJoinAnswer], memberId: str, pairingRevision: int): List[CompanionJoinAnswer] =
+  if (joinAnswers.some(a => a.memberId == memberId and a.revision >= pairingRevision)) joinAnswers
+  else joinAnswers.select(a => a.memberId != memberId).listMap(a => keptJoinAnswer(a, pairingRevision))
+    .append({ memberId: memberId, revision: pairingRevision })
 pure def mayAnswerCompanionJoin(joinRequest: PendingCompanionJoin, memberId: str): bool =
   hasPendingCompanionJoin(joinRequest) and joinRequest.memberId == memberId
 pure def lawSeniorOrAlreadyPairedMemberNeverPrompts(
   memberId: str,
   memberName: str,
-  memberActive: bool,
-  hasCompanion: bool,
+  memberWaiting: bool,
   answeredMemberId: str,
   answeredRevision: int,
   pairingRevision: int,
 ): bool =
-  (memberId == "senior" or not(memberActive) or hasCompanion) implies
-    not(shouldPromptCompanionJoin(memberId, memberName, memberActive, hasCompanion, answeredMemberId, answeredRevision, pairingRevision))
+  (memberId == "senior" or not(memberWaiting)) implies
+    not(shouldPromptCompanionJoin(memberId, memberName, memberWaiting, answeredMemberId, answeredRevision, pairingRevision))
+pure def lawAnsweringOneMemberKeepsEveryOtherAnswer(joinAnswer: CompanionJoinAnswer, memberName: str, pairingRevision: int): bool =
+  val kept = keptJoinAnswer(joinAnswer, pairingRevision)
+  joinAnswer.revision >= pairingRevision - 1 implies
+    not(shouldPromptCompanionJoin(joinAnswer.memberId, memberName, true, kept.memberId, kept.revision, pairingRevision))
 pure def lawOnlyTheShownPendingMemberCanBeAnswered(joinRequest: PendingCompanionJoin, memberId: str): bool =
   mayAnswerCompanionJoin(joinRequest, memberId) implies (joinRequest.memberId == memberId and joinRequest.memberId != "")
 pure val memberIdValues: Set[str] = Set("", "senior", "susan", "david")
 pure val memberNameValues: Set[str] = Set("", "Susan", "David")
-pure val memberActiveValues: Set[bool] = Set(false, true)
-pure val hasCompanionValues: Set[bool] = Set(false, true)
+pure val memberWaitingValues: Set[bool] = Set(false, true)
 pure val answeredMemberIdValues: Set[str] = Set("", "susan", "david")
 pure val answeredRevisionValues: Set[int] = Set(0, 1, 2)
 pure val pairingRevisionValues: Set[int] = Set(0, 1, 2)
+pure val joinAnswerValues: Set[CompanionJoinAnswer] = Set(
+  { memberId: "susan", revision: 0 },
+  { memberId: "susan", revision: 1 },
+  { memberId: "david", revision: 2 }
+)
 pure val joinRequestValues: Set[PendingCompanionJoin] = Set(
   noPendingCompanionJoin,
   { memberId: "susan", name: "Susan", revision: 1 },
@@ -1711,6 +1731,11 @@ come from the selected message and stay fixed through review.
 Send requires a separate opt-in. Grace submits the confirmed draft only for the
 current account and grant. A stale or uncertain attempt cannot be submitted again
 as a new draft automatically.
+A refusal that proves nothing was sent returns the same words for editing, says
+the email wasn't sent, and the next send is a new operation. Any other failure
+leaves the result unknown. Grace never sends that email again by itself, and she
+can check its status. Once she has checked Sent herself, she can clear that
+draft and write another email.
 
 ```quint
 pure def maySendManagedMail(account: GraceAccount, link: GoogleLink, accountId: str, grant: str): bool =
@@ -1723,6 +1748,15 @@ pure def maySendManagedMail(account: GraceAccount, link: GoogleLink, accountId: 
   }
 pure def lawADeviceSessionAloneDoesNotSendGoogle(link: GoogleLink, accountId: str, grant: str): bool =
   not(maySendManagedMail(signedInTablet, link, accountId, grant))
+pure def provesNothingSent(answerCode: int, refusal: str): bool =
+  answerCode == 400 or answerCode == 401 or answerCode == 403 or answerCode == 404 or answerCode == 413 or answerCode == 429 or
+  (answerCode == 409 and (refusal == "google_item_changed" or refusal == "google_reconnect_required" or
+    refusal == "google_connection_unavailable"))
+pure def lawAnUnconfirmedSendIsNotCalledUnsent(answerCode: int, refusal: str): bool =
+  (answerCode >= 500 or (answerCode == 409 and refusal == "google_action_outcome_unknown")) implies
+    not(provesNothingSent(answerCode, refusal))
+pure val answerCodeValues: Set[int] = Set(200, 400, 401, 403, 404, 409, 413, 429, 502, 503)
+pure val refusalValues: Set[str] = Set("", "google_item_changed", "google_reconnect_required", "google_connection_unavailable", "google_action_outcome_unknown")
 ```
 
 ### Trash and Calendar changes use the exact selected version
@@ -1881,7 +1915,9 @@ pure def lawAManagedChangeNeedsItsAccountItsGrantAndItsOwnPermission(account: Gr
 
 Standalone Grace Cloud opens its own registered approval page in a
 browser. The page shows one requested action and the account that will
-approve it. Approve sends that account and action together. If the browser
+approve it. Approve sends that account and action together. The page knows no
+organization and asks for none: the service binds the approval to the
+organization of the browser's own signed-in account. If the browser
 account changes or needs fresh sign-in, the person uses one of that
 deployment's available sign-in methods and chooses again. Cancel closes
 the approval. The tablet exchanges the single-use return code for the
@@ -2115,6 +2151,8 @@ pure def lawStandaloneConsentCannotApproveShared(binding: PasswordBackupBinding)
 
 ### A grant can be used once for the current request
 
+Before Grace asks for approval to back up or restore, she writes down or enters
+her recovery key, with no time limit.
 Grace captures the current verified account and the selected deployment's
 registered app when it opens a unique native request. The approval must
 match that deployment and canonical issuer, named app registration,

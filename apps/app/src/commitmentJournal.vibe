@@ -1,6 +1,7 @@
 // spec/app/workspace.md, "After a restart her saved attempts come back, and one that may have been sent is looked at before another"; spec/app/commitment.md, "A durable unresolved window is saved before Grace points at the website's button"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { initial, validCommitment, type Commitment } from "../gen/app__commitment.effect.vibe"
+import type { BillPayment } from "../gen/app__handoffs.effect.vibe"
 import { Schemas as TaskSchemas, type Subject, type Terms } from "../gen/app__task.effect.vibe"
 import { mayHaveBeenSent } from "../gen/app__workspace.effect.vibe"
 import { withhold } from "./private.ts"
@@ -19,6 +20,7 @@ const StoredAttempt = Schema.Struct({
   evidence: Schema.String,
   reference: Schema.String,
   lookedAt: Schema.Boolean,
+  bill: Schema.optional(TaskSchemas.Subject),
 })
 type SavedAttempt = typeof StoredAttempt.Type
 
@@ -65,11 +67,11 @@ function savedTerms(terms: Terms): Terms {
   }
 }
 
-function savedAttempt(p: Commitment, lookedAt: boolean): SavedAttempt | undefined {
+function savedAttempt(p: Commitment, lookedAt: boolean, bill: Subject | undefined): SavedAttempt | undefined {
   if (p.result === "NotSubmitted") return undefined
   return {
     key: savedSubject(p.key), proposal: savedTerms(p.proposal), revision: p.revision, attempt: p.attempt, dispatched: p.dispatched,
-    result: p.result, evidence: storedWords(p.evidence, "Shown on the website"), reference: p.reference, lookedAt,
+    result: p.result, evidence: storedWords(p.evidence, "Shown on the website"), reference: p.reference, lookedAt, bill,
   }
 }
 
@@ -108,16 +110,16 @@ function kept(entries: readonly unknown[]): readonly unknown[] {
 }
 
 export type CommitmentJournal = {
-  readonly save: (p: Commitment) => Effect.Effect<boolean>
+  readonly save: (p: Commitment, bill?: Subject) => Effect.Effect<boolean>
   readonly looked: (keys: readonly Subject[]) => Effect.Effect<boolean>
-  readonly restore: (owner: string) => Effect.Effect<{ readonly records: readonly Commitment[]; readonly lookedAt: readonly Subject[] }>
+  readonly restore: (owner: string) => Effect.Effect<{ readonly records: readonly Commitment[]; readonly lookedAt: readonly Subject[]; readonly payments: readonly BillPayment[] }>
 }
 
 export effect function commitmentJournal(): CommitmentJournal!! {
   const store = try Effect.serviceOption(KeyValueStore.KeyValueStore)
   const turn = try Semaphore.make(1)
   if (Option.isNone(store)) {
-    return { save: () => Effect.succeed(false), looked: () => Effect.succeed(false), restore: () => Effect.succeed({ records: [], lookedAt: [] }) }
+    return { save: () => Effect.succeed(false), looked: () => Effect.succeed(false), restore: () => Effect.succeed({ records: [], lookedAt: [], payments: [] }) }
   }
   const kv = store.value
 
@@ -157,7 +159,7 @@ export effect function commitmentJournal(): CommitmentJournal!! {
   }
 
   return {
-    save: (p) => turn.withPermits(1)(put(p.key.owner, savedSubject(p.key), (before) => savedAttempt(p, before?.attempt === p.attempt && before.lookedAt))),
+    save: (p, bill) => turn.withPermits(1)(put(p.key.owner, savedSubject(p.key), (before) => savedAttempt(p, before?.attempt === p.attempt && before.lookedAt, bill ?? before?.bill))),
     looked: (keys) => turn.withPermits(1)(Effect.map(
       Effect.forEach(keys, (key) => put(key.owner, savedSubject(key), (before) => before && { ...before, lookedAt: true })),
       (saved) => saved.every(Boolean))),
@@ -167,7 +169,11 @@ export effect function commitmentJournal(): CommitmentJournal!! {
         const attempt = readAttempt(entry)
         return attempt !== undefined && attempt.key.owner === owner && validCommitment(heldAttempt(attempt)) ? [attempt] : []
       })
-      return { records: saved.map(heldAttempt), lookedAt: saved.filter((attempt) => attempt.lookedAt).map((attempt) => attempt.key) }
+      return {
+        records: saved.map(heldAttempt),
+        lookedAt: saved.filter((attempt) => attempt.lookedAt).map((attempt) => attempt.key),
+        payments: saved.flatMap(({ bill, key }) => bill === undefined ? [] : [{ bill, payment: key }]),
+      }
     }),
   }
 }

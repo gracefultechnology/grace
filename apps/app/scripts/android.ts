@@ -611,12 +611,16 @@ function writeAgentData(directory: string, agentOrigin: string) {
   });
 }
 
+const httpsOnlyDomains = ["graceforseniors.com", "eliza.app"];
+
 function optionalEnclaveOrigin(value: string | undefined, release: boolean) {
   const trimmed = value?.trim() ?? "";
   if (trimmed === "") return "";
   const url = URL.parse(trimmed);
   if (!url || url.protocol !== "https:" || url.href !== `${url.origin}/` || (release && url.hostname.endsWith(".invalid")))
     throw new Error("GRACE_ENCLAVE_ORIGIN must be an https origin without path, query, or fragment (and non-.invalid for release builds)");
+  if (release && !httpsOnlyDomains.some((domain) => url.hostname === domain || url.hostname.endsWith(`.${domain}`)))
+    throw new Error(`GRACE_ENCLAVE_ORIGIN must be on ${httpsOnlyDomains.join(" or ")} in a release build, or res/xml/network_security.xml must list its domain too`);
   return url.origin;
 }
 
@@ -857,8 +861,12 @@ function checkNetworkSecurity({ file, aapt, aapt2, manifestReference, issuer }: 
     ].join("\n")) throw new Error("Expected only the local simulator CA for 127.0.0.1");
     return;
   }
-  const valid = !xml.includes("cleartextTrafficPermitted=(type 0x12)0xffffffff")
-    && (issuer === "billworld" ? xml.startsWith(`${base}0x0\n`) : xml === `${base}0x0`);
+  const valid = issuer === "billworld"
+    ? xml.startsWith(`${base}0x0\n`) && !xml.includes("cleartextTrafficPermitted=(type 0x12)0xffffffff")
+    : xml === [
+      base + "0xffffffff", "  E: domain-config", "    A: cleartextTrafficPermitted=(type 0x12)0x0",
+      ...httpsOnlyDomains.flatMap((domain) => ["    E: domain", "      A: includeSubdomains=(type 0x12)0xffffffff", `      C: "${domain}"`]),
+    ].join("\n");
   if (!valid) throw new Error(`${path.basename(file)} has an unexpected network security configuration`);
 }
 

@@ -1,0 +1,36 @@
+// spec/shared/careCircle.md, "Story: Keep my phone quiet between the hours I choose"
+import { quietFromDefaultMin, quietNow, quietToDefaultMin } from "../gen/shared__careCircle.effect.vibe"
+import { clockMinutes, type EnclaveDbQueryable } from "./enclaveSchemas.ts"
+import { loadCompanionSync, loadTimeZone } from "./enclaveStore.vibe"
+
+const minute = 60_000
+const day = 1440 * minute
+
+export function planMinutes(text: string, timeZone: string): number | undefined {
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(text)) return clockMinutes(text)
+  const instant = Option.getOrUndefined(DateTime.makeZoned(text, { timeZone }))
+  if (instant === undefined) return undefined
+  const parts = DateTime.toParts(instant)
+  return parts.hour * 60 + parts.minute
+}
+
+// spec/shared/careCircle.md, "Quiet hours run from the start time up to the end time, across midnight when they start later than they end"
+export effect function quietUntil(tx: EnclaveDbQueryable, householdId: string, now: number) {
+  const { data } = try loadCompanionSync(tx, householdId, "notifications")
+  if (data.quiet !== true) return undefined
+  const zoneOf = (timeZone: unknown) =>
+    typeof timeZone === "string" && DateTime.makeZoned(now, { timeZone })._tag === "Some" ? timeZone : undefined
+  const timeZone = zoneOf(data.quietZone) ?? (try loadTimeZone(tx, householdId))
+  const local = timeZone === undefined ? undefined : Option.getOrUndefined(DateTime.makeZoned(now, { timeZone }))
+  if (timeZone === undefined || local === undefined) return undefined
+  const from = typeof data.quietFrom === "string" ? planMinutes(data.quietFrom, timeZone) : undefined
+  const to = (typeof data.quietTo === "string" ? planMinutes(data.quietTo, timeZone) : undefined) ?? quietToDefaultMin
+  const parts = DateTime.toParts(local)
+  if (!quietNow(true, from ?? quietFromDefaultMin, to, parts.hour * 60 + parts.minute)) return undefined
+  const today = Date.parse(DateTime.formatIsoDate(local))
+  for (const date of [today, today + day]) {
+    const end = Option.getOrUndefined(DateTime.makeZoned(date + to * minute, { timeZone, adjustForTimeZone: true }))
+    if (end !== undefined && DateTime.toEpochMillis(end) > now) return DateTime.toEpochMillis(end)
+  }
+  return now + 60 * minute
+}

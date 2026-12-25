@@ -367,9 +367,10 @@ pure def answersNeed(savedAs: SavedFile, fileText: FileText, fileNeed: FileNeed)
   fileNeed.person.every(w => fileText.sender.includes(w)) and
   (fileNeed.kinds.length() == 0 or fileNeed.kinds.includes(savedAs.kind)) and
   savedAs.savedAt >= fileNeed.since and (fileNeed.until == 0 or savedAs.savedAt < fileNeed.until)
+pure def placedByDate(sorted: List[SavedFile], e: SavedFile): List[SavedFile] =
+  sorted.select(s => s.savedAt >= e.savedAt).append(e).concat(sorted.select(s => s.savedAt < e.savedAt))
 pure def newestFirst(files: List[SavedFile]): List[SavedFile] =
-  files.foldl(List(), (sorted, e) =>
-    sorted.select(s => s.savedAt >= e.savedAt).append(e).concat(sorted.select(s => s.savedAt < e.savedAt)))
+  files.foldl(List(), (sorted, e) => placedByDate(sorted, e))
 pure def foundFiles(files: List[SavedFile], fileTexts: List[FileText], fileNeed: FileNeed): List[str] =
   if (fileNeed == anyFile) List()
   else newestFirst(files.select(e => fileTexts.some(t => answersNeed(e, t, fileNeed)))).listMap(e => e.id)
@@ -613,7 +614,8 @@ pure def lawZeroIsNotAnAmountToPay(f: Files, gist: Gist, reading: PageReading): 
 ### Read it to me reads the page on screen, never a paper set aside or kept for Susan only
 
 Read it to me, the paper viewer's prominent button, reads aloud the words of
-the page she is looking at, in Grace's own cloud voice, and Stop ends it.
+the page she is looking at, in Grace's own cloud voice, and Stop ends it. The
+line beside it says which page is being read, only while that reading goes on.
 Grace never reads aloud a paper set aside as suspicious, nor one Susan keeps
 for herself; Margaret can still open and look at every paper of her own. No
 saved paper carries either mark yet, so this half of the rule takes effect
@@ -841,7 +843,8 @@ pure def canWriteResult(f: Files, fileReceipt: FileReceipt, by: FileActor): bool
 pure def writeResult(f: Files, fileReceipt: FileReceipt, by: FileActor): Files =
   val deleting = f.pending == DeletingFile and fileReceipt.succeeded
   val restoring = f.pending == RestoringFile and fileReceipt.succeeded
-  { ...f, entries: if (not(fileReceipt.succeeded)) f.entries else if (deleting) f.entries.select(e => e.id != f.pendingId) else mergeFiles(f.entries, f.pendingFiles),
+  { ...f, entries: if (not(fileReceipt.succeeded)) f.entries else if (deleting) f.entries.select(e => e.id != f.pendingId)
+      else if (restoring) newestFirst(mergeFiles(f.entries, f.pendingFiles)) else mergeFiles(f.entries, f.pendingFiles),
     selected: if (deleting) "" else f.selected, contentReady: if (deleting) false else f.contentReady,
     page: if (deleting) 0 else f.page,
     removed: if (deleting) fileAt(f, f.pendingId) else if (restoring) emptyFile else f.removed,
@@ -1040,7 +1043,8 @@ removal; then the notice says "Photo deleted · Undo" or "Document deleted ·
 Undo". Behind that notice the store holds the file's own bytes, out of every
 list, search, preview and card. Undo asks the store to put those same bytes
 back, under the same identity, name and saved time, and only the store's
-answer brings the file back. When the store cannot, the notice says "This
+answer brings the file back. It returns to its place by date among the
+others, newest first. When the store cannot, the notice says "This
 photo couldn’t be brought back" or "This document couldn’t be brought back",
 never that it is back, and still offers Undo. Deleting and undoing copy no
 file bytes and a held file keeps its place in the library's limit, so both
@@ -1093,6 +1097,8 @@ pure def stepOnlyAcknowledgedWritesChangeLibrary(before: Files, via: str, after:
   (via != "loadCatalog" and via != "writeResult" and via != "restartFiles") implies after.entries == before.entries
 pure def stepUndoBringsBackWhatWasDeleted(before: Files, via: str, after: Files): bool =
   (via == "writeResult" and after.feedback == DeleteUndone) implies before.pendingFiles.every(p => hasFile(after, p.id))
+pure def stepUndoPutsItBackInDateOrder(before: Files, via: str, after: Files): bool =
+  (via == "writeResult" and after.feedback == DeleteUndone) implies after.entries == newestFirst(after.entries)
 pure def stepAFailedUndoKeepsTheHeldFile(before: Files, via: str, after: Files): bool =
   (via == "writeResult" and after.feedback == UndoFailed) implies after.removed == before.removed
 pure def stepAForgottenFileCannotComeBack(before: Files, via: str, after: Files): bool =
@@ -1141,6 +1147,10 @@ that file reaches the tablet, then "Sent to Susan", or "Couldn't send to
 Susan · Try again" when it failed. Sending a paper to Susan is the only way
 a tablet paper reaches the family vault; from then on its row says "Susan can
 see this", as a paper from the vault says "From Susan".
+
+A family phone cannot yet fetch a file or report that it has one. Until it
+can, Share says "Grace can’t send photos or papers to a family phone yet." and
+offers no family member, nothing is uploaded, and no send counts as Sent.
 
 ```quint
 type FamilyReceipt = { owner: str, generation: int, id: str, member: str, succeeded: bool, evidence: str }

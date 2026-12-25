@@ -49,6 +49,7 @@ export interface PreferenceDevice {
   setVolume(input: { step: number; muted: boolean }): Promise<unknown>;
   officialApp?(input: { app: string }): Promise<unknown>;
   openOfficialApp?(input: { app: string }): Promise<void>;
+  setWebsiteTextZoom?(input: { percent: number }): Promise<void>;
   addListener?(event: "volume", listener: () => void): Promise<{ remove(): Promise<void> }>;
 }
 

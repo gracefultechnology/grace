@@ -12,7 +12,7 @@ import { OverPage, PageArea } from "./PageLayer.tsx";
 import { useWatch } from "./pageWatch.ts";
 import { Part } from "./page.vibe";
 import { computeBrowserToolbarState, hasObservedLoginForm } from "./shortcuts.vibe";
-import { useDraft, useGraceHand, useHomeShortcuts, usePageObservation, usePasswordGuide, useLoginOrigin, useWorkspace } from "./useApp.ts";
+import { useDraft, useGraceHand, useHomeShortcuts, useLeaveAfterLifetime, usePageObservation, usePasswordGuide, useLoginOrigin, useWorkspace } from "./useApp.ts";
 import { site } from "./origin.ts";
 import { WebsiteRequests } from "./WebsiteRequests.tsx";
 import { observedOnActiveTab } from "./walkthrough.vibe";
@@ -150,6 +150,7 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
   const [shortcutLabel, setShortcutLabel] = useState("");
   const [shortcutError, setShortcutError] = useState("");
   const [notice, setNotice] = useState<{ page: string; text: string } | null>(null);
+  const leaveAfterLifetime = useLeaveAfterLifetime();
 
   const visible = useMemo(() => (browser ? visibleTabs(browser).map(tabItem) : []), [browser]);
   const overflow = useMemo(() => (browser ? overflowTabs(browser).map(tabItem) : []), [browser]);
@@ -164,7 +165,11 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
   const activeUrl = tabUrl(active);
   const pageKey = `${active.id}:${active.loadVersion}:${activeUrl}`;
   const shortcutNotice = notice?.page === pageKey ? notice.text : null;
-  const setShortcutNotice = (text: string | null) => setNotice(text === null ? null : { page: pageKey, text });
+  const setShortcutNotice = (text: string) => {
+    const told = { page: pageKey, text };
+    setNotice(told);
+    leaveAfterLifetime("NoOffer", () => setNotice((shown) => shown === told ? null : shown));
+  };
   const going: BrowserInput = url === undefined ? { tag: "ExplainEmptyAddress" } : url === activeUrl ? { tag: "Reload" } : { tag: "Navigate", url };
   const go = () => {
     edit(going);
@@ -347,7 +352,7 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
         onClose={() => setShortcutDialog("none")}
         onSave={saveShortcut}
       />
-      {shortcutNotice !== null ? <WindowNotice onClose={() => setShortcutNotice(null)}>{shortcutNotice}</WindowNotice> : null}
+      {shortcutNotice !== null ? <WindowNotice onClose={() => setNotice(null)}>{shortcutNotice}</WindowNotice> : null}
     </BrowserWindow>
   );
 }

@@ -239,6 +239,14 @@ it("Instacart refuses a stale delivery checkout, then shows only the reviewed pi
     await page.getByRole("heading", { name: "Order not found" }).waitFor();
     expect(await page.locator('[aria-label="Order confirmed"]').count()).toBe(0);
     expect(await state()).toMatchObject({ cartItemCount: 0, orders: [{ serviceType: "pickup", totalCents: 1162 }] });
+    for (const productId of ["ic-milk-ov", "co-milk", "ic-eggs-vital", "al-milk"]) await prepare("cart/add", { productId });
+    await page.goto("/store/checkout");
+    expect(await page.getByRole("region", { name: "Pickup location" }).innerText()).toContain("Pickup at Wegmans, Costco, and ALDI");
+    await page.locator("#ic-place-order-btn").click();
+    await page.locator('[aria-label="Order confirmed"]').waitFor();
+    const shared = await page.locator(".ic-confirm-card").innerText();
+    expect(shared).toContain("from Wegmans, Costco, and ALDI");
+    expect(shared).toContain("Pickup at Wegmans, Costco, and ALDI.");
   }), 30_000);
 
 const Quote = Schema.Struct({ id: Schema.String, name: Schema.String, fareCents: Schema.Int });

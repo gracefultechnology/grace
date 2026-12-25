@@ -153,7 +153,8 @@ Grace never reads, says or types the code itself, and the person types it
 into the website's box. With no mailbox on the tablet, or when the page does
 not say where the code went, Grace offers nothing and says nothing about
 codes. There is no sign-in help panel, no watch for new mail before her tap and
-no button that opens another app.
+no button that opens another app. Her tap lists each inbox again, also when
+Email was left on another folder, before it opens an email.
 
 ```quint
 type CodeSentBy = CodeByEmail | CodeByText | CodeUnknown

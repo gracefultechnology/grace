@@ -60,6 +60,10 @@ const plainKinds = {
   call: (values: number[]) => `Call ${dialled(values)} to verify your account`,
   texted: (values: number[]) => `We texted a code to ${dialled(values)}`,
   callback: (values: number[]) => `Please enter ${dialled(values)} as the callback number`,
+  office: (values: number[]) => `Social Security office at ${1200 + pick(values, 0, 9)} Main`,
+  officePhone: (values: number[]) => `Call 1${dialled(values)} about my Social Security`,
+  benefit: (values: number[]) => `Ask why my Social Security check is ${1450 + pick(values, 0, 9)}`,
+  worker: (values: number[]) => `My social worker is on case 20${dialled(values)}`,
   meeting: (values: number[]) => `Meeting ID ${phone(values, 0).replaceAll("-", " ")}\nPasscode garden\nAmount: ${amount(values, 3).split(".")[0]}`,
 };
 
@@ -82,6 +86,17 @@ const placements = {
   promo: (cue: string) => `ok use promo ${cue} # at checkout`,
   product: () => "ok the product key is #",
   tenths: (cue: string) => `ok ${cue} #.2 minutes`,
+  social: () => "ok my social is #.",
+  socialSecurity: () => "ok social security #.",
+  socialAfter: () => "ok # is my social.",
+};
+
+const socialNumbers = {
+  six: (digits: string) => digits,
+  four: (digits: string) => `${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6)}`,
+  seven: (digits: string) => [...digits].join(" "),
+  ten: (digits: string) => `${digits.slice(0, 3)}-${digits.slice(3, 5)}-${digits.slice(5)}`,
+  lettered: (digits: string) => digits,
 };
 
 const groupings = { "4-4-4-4": [4, 4, 4, 4], "4-6-5": [4, 6, 5], "8-8": [8, 8], "8-4-4": [8, 4, 4], "5-5-6": [5, 5, 6], "3-4-4-5": [3, 4, 4, 5] };
@@ -108,11 +123,11 @@ const outgoing = Arbitrary.schema(
     named: Schema.Literals(["", "card ", "Visa ", " is my card"]),
     extra: Schema.Literals(["", " 12 27", " 12 2027 123", ",123", "/12/27", " 415 555 0123", " next"]),
     cue: Schema.Literals(["code", "PIN", "otp", "Passcode", "verification codes:", "codice"]),
-    placement: Schema.Literals(["before", "after", "colon", "below", "verb", "earlier", "bold", "list", "row", "spaced", "far", "next", "entered", "copula", "es", "promo", "product", "tenths"]),
+    placement: Schema.Literals(["before", "after", "colon", "below", "verb", "earlier", "bold", "list", "row", "spaced", "far", "next", "entered", "copula", "es", "promo", "product", "tenths", "social", "socialSecurity", "socialAfter"]),
     grouping: Schema.Literals(["4-4-4-4", "4-6-5", "8-8", "8-4-4", "5-5-6", "3-4-4-5"]),
     form: Schema.Literals(["six", "four", "seven", "ten", "lettered"]),
     code: Schema.Array(Schema.Int),
-    kind: Schema.Literals(["grid", "range", "amounts", "statement", "phones", "years", "answers", "fraction", "call", "texted", "callback", "meeting", "talk"]),
+    kind: Schema.Literals(["grid", "range", "amounts", "statement", "phones", "years", "answers", "fraction", "call", "texted", "callback", "meeting", "talk", "office", "officePhone", "benefit", "worker"]),
     gap: Schema.Literals([" ", "\t", "\n", "  "]),
     numbers: Schema.Array(Schema.Int),
     saying: Schema.Literals(told),
@@ -122,8 +137,11 @@ const outgoing = Arbitrary.schema(
     const shape = extra === " next" && named !== " is my card" && !printed(grouping) ? "4-4-4-4" : grouping;
     const isolated = named === "" && !printed(shape);
     const card = cardNumber(Array.from({ length: groupings[shape].reduce((sum, size) => sum + size, -1) }, (_, k) => (k === 0 ? 3 + digit(body[0] ?? 1) % 4 : digit(body[k] ?? k))), isolated || gaps.includes("x") ? gaps.slice(0, 1) : [...gaps], groupings[shape]);
-    const kept = form === "lettered" || (form === "four" && placement === "tenths") ? "before" : (form === "four" || form === "ten") && placement === "verb" ? "entered" : placement;
-    const secret = codes[form]([...code]).join(kept === "spaced" ? " " : "");
+    const asksSocial = placement === "social" || placement === "socialSecurity" || placement === "socialAfter";
+    const kept = asksSocial ? placement : form === "lettered" || (form === "four" && placement === "tenths") ? "before" : (form === "four" || form === "ten") && placement === "verb" ? "entered" : placement;
+    const secret = asksSocial
+      ? socialNumbers[placement === "socialAfter" ? "six" : form](Array.from({ length: 9 }, (_, k) => digit(code[k] ?? k)).join(""))
+      : codes[form]([...code]).join(kept === "spaced" ? " " : "");
     const plain = plainKinds[kind]([...numbers], gap);
     const head = [`${plain}.`, "ok", before, ...passwords, ...passwords.map((word) => word.toUpperCase()), "ok", named === " is my card" ? "" : named].join(" ");
     const parts = [card, named === " is my card" ? named : "", ...(extra === " next" ? [" ", card] : [extra]), " ", ...placements[kept](cue).split("#").flatMap((part, k) => (k === 0 ? [part] : [secret, part])), ` ${after}`];

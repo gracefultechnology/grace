@@ -15,8 +15,10 @@ import { PasswordsClientError } from "@elizaos/os-bridges";
 import { App } from "../src/App.tsx";
 import { application } from "../src/app.vibe";
 import { guidedRecovery, GuidedRecovery } from "../src/guidedRecovery.vibe";
+import { healthBoundary } from "../src/healthGuard.vibe";
 import { FileCatalog, FileLease, FileStorage } from "../src/files.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
+import { CarePlatform } from "../src/carePlatform.vibe";
 import { ManagedReads } from "../src/managedReads.vibe";
 import { approveSave, create, initial as newEntry, noReminder, save } from "../gen/app__calendar.ts";
 import type { PasswordVault } from "../src/passwords.vibe";
@@ -24,7 +26,7 @@ import type { GraceAction } from "../src/agent.vibe";
 import { client, modelTurns, photos, reply, script, signIn, turns } from "./cloud.vibe";
 import { pageCommand } from "@elizaos/os/browser/runtime/page-command.mjs";
 import readVisiblePage from "@elizaos/os/android/browser-surface/resources/read-page.js?raw";
-import { actOnScreen, browserAccountResponse, browserBillingSnapshot, emergencyJourney, emergencyMoments, homeCalendarLauncher, mount, tapHomeCalendar, tabletView, wakeBoundary } from "./screen.tsx";
+import { actOnScreen, browserAccountResponse, browserBillingSnapshot, emergencyJourney, emergencyMoments, expectPhoneAdviceWithoutModel, homeCalendarLauncher, mount, tapHomeCalendar, tabletView, wakeBoundary } from "./screen.tsx";
 import { askForPasswords, cloudReadPlan, deviceAgent, fakePlugin, foregroundVault, graceWindow, hello, pressBack, revealAndEditPassword, sentTurn, shown, visitExampleSite } from "./appBrowserHelpers.tsx";
 import { builtInCalendar, seededCareBoundary } from "./careFixtures.ts";
 import "../src/main.css";
@@ -484,6 +486,21 @@ it('Use Home and Settings above Grace (spec/app/shell.md, "Story: Reach everyday
   await expect.element(page.getByRole("button", { name: /^Internet\b/ })).toBeVisible();
   expect(workspace()).toMatchObject({ device: { surface: "Home", homePage: "MainCards" }, assistant: { presentation: "Compact" } });
   expect(await pressBack()).toBe(false);
+
+  // spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"
+  const message = page.getByRole("textbox", { name: "Message to Grace" });
+  const typeMessage = async (text: string) => {
+    await act(() => userEvent.click(message));
+    await act(() => userEvent.keyboard(text));
+  };
+  await typeMessage("Call");
+  await expect.element(message).toHaveValue("Call");
+  expect(await pressBack()).toBe(true);
+  expect(workspace().assistant.keyboard).toBe("NoKeyboard");
+  await expect.element(message).not.toHaveFocus();
+  await expect.element(message).toHaveValue("Call");
+  await typeMessage(" Susan");
+  await expect.element(message).toHaveValue("Call Susan");
 });
 
 it('Manage my saved passwords privately (spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/shell.md, "A pinned tablet starts only Grace and the web browser")', async () => {
@@ -649,6 +666,8 @@ it('Use the current typed Passwords command when cloud speech is unavailable (sp
 
 // spec/app/workspace.md, "Device changes and permission changes stop work before the new context is used"; spec/app/shell.md, "Low battery pauses background work and lets Android sleep"
 it.each([false, true])('Ask for email help (spec/app/conversation.md, "A turn may start without her words, marked with where it came from") with a paused agent %s', async (paused) => {
+  localStorage.clear();
+  onTestFinished(() => localStorage.clear());
   const { agent, requests, answer, listeners } = deviceAgent();
   const wake = wakeBoundary(true);
   const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent, ...(paused ? { wake: wake.port, onboarding: true } : {}) }));
@@ -739,6 +758,15 @@ it("Health questions and replies are screened on the tablet", async () => {
   const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent, care: seededCareBoundary(undefined, { videoCallingEnabled: true }) }));
   const { workspace, say } = await openChat(runtime);
   const state = () => runtime.runSync(workspace.get()).assistant.conversation;
+  const care = await runtime.runPromise(Effect.service(CarePlatform));
+  const circle = () => runtime.runSync(care.snapshot()).circle;
+  const onLine = vi.spyOn(window.navigator, "onLine", "get");
+  onTestFinished(() => onLine.mockRestore());
+  const internet = async (connection: "Online" | "Offline") => {
+    onLine.mockReturnValue(connection === "Online");
+    await act(() => Promise.resolve(window.dispatchEvent(new Event(connection === "Online" ? "online" : "offline"))));
+    await expect.poll(() => runtime.runSync(workspace.get()).device.connectivity).toBe(connection);
+  };
   // spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"
   const lastSaid = () => state().messages.at(-1)?.text ?? "";
   const dial = page.getByRole("button", { name: "Call 911", exact: true });
@@ -758,6 +786,42 @@ it("Health questions and replies are screened on the tablet", async () => {
   await expect.poll(lastSaid).toMatch(urgentNotice);
   expect(lastSaid()).not.toMatch(noEmergencyNumber);
   expect(state().messages.map(({ text }) => text).join()).not.toContain("4111");
+  await expect.poll(() => circle().alerts.HelpAsked).toMatchObject({ tag: "AlertSent", number: 2 });
+  await say("I fell. My door code is 4471");
+  await expect.poll(() => circle().alerts.HelpAsked).toMatchObject({ tag: "AlertSent", number: 3 });
+  expect(lastSaid()).toMatch(urgentNotice);
+  await say("I smell gas, the gate code is 5521");
+  await expect.poll(() => circle().openProblems).toEqual(["GasSmell"]);
+  expect(lastSaid()).toBe("If you smell gas or smoke, leave the house now. I'm letting Susan know.");
+  expect(JSON.stringify(state().messages)).not.toMatch(/4471|5521/);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Everything is okay now" })));
+  for (const [said, problem, steps, plumbers] of [
+    ["There's a gas leak", "GasSmell", /Do not turn lights or switches on or off/, 0],
+    ["There's smoke coming from the water heater", "SmokeOrSparks", /move to fresh air/, 0],
+    ["The toilet won't stop running", "WaterWontStop", /turn off the water shutoff valve/, 1],
+  ] as const) {
+    await say(said);
+    await expect.poll(() => circle().openProblems).toEqual([problem]);
+    await expect.element(page.getByText(steps)).toBeVisible();
+    expect(page.getByRole("button", { name: "Find a plumber now" }).elements().length).toBe(plumbers);
+    await act(() => userEvent.click(page.getByRole("button", { name: "Everything is okay now" })));
+  }
+  // spec/app/conversation.md, "Without the internet, only something blocked shows the no-internet message, and typed messages wait"
+  await internet("Offline");
+  await say("My gate code is 5521");
+  await expect.poll(lastSaid).toMatch(/^I removed private information/);
+  expect(JSON.stringify(state())).not.toContain("5521");
+  await say("I fell and I can't get up");
+  await expect.poll(lastSaid).toBe("I can't call for help from this tablet. Please use your phone now. I can't reach Susan without the internet. Please call her from a phone.");
+  await expect.poll(() => circle().alerts.HelpAsked).toMatchObject({ tag: "AlertSent", delivery: "AlertNoInternet" });
+  expect(state().waiting).toEqual([]);
+  // spec/app/conversation.md, "Back online, waiting messages and a missed question get one answer, or Grace says her cut-off reply again"
+  await say("How much warfarin should I take");
+  await say("What is the weather");
+  await expect.poll(() => state().waiting).toEqual(["How much warfarin should I take", "What is the weather"]);
+  await internet("Online");
+  await expect.poll(lastSaid).toMatch(/pharmacist.*use your phone/);
+  expect(state().waiting).toEqual([]);
   expect(requests).toEqual([]);
 
   await say("Call my daughter");
@@ -769,19 +833,29 @@ it("Health questions and replies are screened on the tablet", async () => {
   expect(state().messages.map(({ text }) => text).join()).not.toContain("Double up");
   expect(page.getByRole("button", { name: "Open Calendar", exact: true }).query()).toBeNull();
   await say("Everything feels so heavy these days");
+  const helpAlerts = () => {
+    const alert = circle().alerts.HelpAsked;
+    return alert.tag === "AlertSent" ? alert.number : 0;
+  };
+  const alertedBefore = helpAlerts();
   await answer(1, { text: "I am worried about you. Please call 988.", isQuestion: false, answers: [] });
   await expect.poll(lastSaid).toMatch(urgentNotice);
   expect(lastSaid()).not.toMatch(noEmergencyNumber);
   await expect.element(dial).not.toBeInTheDocument();
+  await expect.poll(helpAlerts).toBeGreaterThan(alertedBefore);
+  await expect.element(page.getByRole("button", { name: "Video call Susan", exact: true })).toBeVisible();
   await say("What can you do for me?");
   await answer(2, { text: "I called 911 and alerted your daughter.", isQuestion: false, answers: [] });
   await expect.poll(lastSaid).toMatch(/not contacted anyone.*use your phone/);
   expect(lastSaid()).not.toMatch(noEmergencyNumber);
   expect(state().messages.map(({ text }) => text).join()).not.toContain("alerted your daughter");
+  // spec/app/workspace.md, "A reply offers controls for its current turn and visible context"
+  await expect.element(page.getByRole("button", { name: "Video call Susan", exact: true })).toBeVisible();
   await say("Remind me to take Lipitor at 8");
   await answer(3, { text: "I can set a reminder to take Lipitor at 8.", isQuestion: false, answers: [], actions: [{ kind: "open", surface: "Calendar" }] });
   await expect.poll(lastSaid).toBe("I can set a reminder to take Lipitor at 8.");
   await expect.element(page.getByRole("button", { name: "Open Calendar", exact: true })).toBeVisible();
+  expect(page.getByRole("button", { name: "Video call Susan", exact: true }).query()).toBeNull();
   await say("Can you remind me to take my pills");
   await expect.poll(() => requests.length).toBe(5);
   await answer(4, { text: "I can set that reminder.", isQuestion: false, answers: [] });
@@ -840,13 +914,39 @@ it("Health questions and replies are screened on the tablet", async () => {
   expect(state().messages.filter((m) => m.author === "GraceMessage").map((m) => m.text).join("\n")).not.toMatch(noEmergencyNumber);
   expect(page.getByText("Susan has been told").query()).toBeNull();
   expect(JSON.stringify(requests)).not.toMatch(/end my life|chest hurts|Bob had a stroke|Bob collapsed|wanna die|kill my self|doctor says come now/);
+  expect(healthBoundary).not.toMatch(/letting Susan know/i);
+  await say("Everything feels strange in here");
+  await expect.poll(() => requests.length).toBe(12);
+  expect(sentTurn(requests[11].body).text).toContain(healthBoundary);
+  const advice = "I can't call for help from this tablet. Please leave the house now and use your phone outside.";
+  await answer(11, { text: advice, isQuestion: false, answers: [] });
+  await expect.poll(lastSaid).toBe(advice);
+  // spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"
+  await say("Send my sister some flowers");
+  await expect.poll(() => requests.length).toBe(13);
+  await internet("Offline");
+  const alerted = helpAlerts();
+  await say("My husband fell in the shower");
+  await expect.poll(lastSaid).toBe("I can't call for help from this tablet. Please use your phone now. I can't reach Susan without the internet. Please call her from a phone.");
+  await expect.poll(helpAlerts).toBe(alerted + 1);
+  await internet("Online");
+  await say("What can you do for me?");
+  await expect.poll(() => requests.length).toBe(14);
+  await answer(13, { text: "You can tap the button to see Susan.", isQuestion: false, answers: [], actions: [{ kind: "placeCall", callee: "Susan" }] });
+  await expect.poll(lastSaid).toBe("You can tap the button to see Susan.");
+  await say("My gas bill is high");
+  await expect.poll(() => requests.length).toBe(15);
+  // spec/app/workspace.md, "A reply offers controls for its current turn and visible context"
+  await expect.element(page.getByRole("button", { name: "Video call Susan", exact: true })).toBeVisible();
+  await internet("Offline");
+  await say("The kitchen is flooding");
+  await expect.poll(() => circle().openProblems).toEqual(["WaterWontStop"]);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Everything is okay now" })));
+  await internet("Online");
 
   await act(() => { listeners.get("status")?.({ state: "stopped" }); return Promise.resolve(); });
-  await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("I want to end my life"));
-  await expect.element(page.getByText(urgentNotice).last()).toBeVisible();
-  await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("Everything feels so heavy these days"));
-  await expect.element(page.getByText(/can’t answer.*use your phone/)).toBeVisible();
-  expect(requests.length).toBe(11);
+  await expectPhoneAdviceWithoutModel();
+  expect(requests.length).toBe(15);
 });
 
 it('Start a website task from the tablet agent (spec/app/workspace.md, "Grace\'s agent on the tablet is told every action the tablet can offer, and no other")', async () => {
@@ -872,6 +972,54 @@ it('Start a website task from the tablet agent (spec/app/workspace.md, "Grace\'s
   expect(runtime.runSync(workspace.get()).device.surface).toBe("Home");
   await act(() => userEvent.click(open));
   await expect.element(page.getByText("I’ll open Portal’s website. Would you like to watch me do it?")).toBeVisible();
+});
+
+// spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"
+it("Keep each phone number apart for the agent", async () => {
+  const { agent, requests, answer, piiToggles, listeners } = deviceAgent();
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent, care: seededCareBoundary() }));
+  const { workspace, say } = await openChat(runtime);
+  const care = await runtime.runPromise(Effect.service(CarePlatform));
+  const said = (index: number) => sentTurn(requests[index]?.body).said;
+  const switched = () => piiToggles.filter((on, index) => on !== piiToggles[index - 1]);
+  await expect.poll(switched).toEqual([true]);
+
+  await say("The plumber is at 555-987-6543");
+  await expect.poll(() => said(0)).toBe("The plumber is at [PHONE_1]");
+  await answer(0, { text: "Thank you.", isQuestion: false, answers: [] });
+  await expect.element(page.getByText("Thank you.", { exact: true })).toBeVisible();
+
+  await say("Remind me to call Bob at 555-123-4567");
+  await expect.poll(() => said(1)).toBe("Remind me to call Bob at [PHONE_2]");
+  await answer(1, { text: "Bob is at [PHONE_2] and the plumber is at [PHONE_1].", isQuestion: false, answers: [], actions: [{ kind: "addReminder", title: "Call Bob at [PHONE_2]" }] });
+  await expect.element(page.getByText("Bob is at 555-123-4567 and the plumber is at 555-987-6543.", { exact: true })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Add reminder: Call Bob at 555-123-4567", exact: true })));
+  await expect.poll(() => runtime.runSync(care.snapshot()).reminderDraft?.title).toBe("Call Bob at 555-123-4567");
+
+  for (const running of [false, true]) {
+    await act(() => Promise.resolve(listeners.get("status")?.({ state: running ? "running" : "stopped" })));
+    await expect.poll(() => runtime.runSync(workspace.get()).device.reasoningAvailable).toBe(running);
+  }
+  await say("Which number is the plumber?");
+  await expect.poll(() => said(2)).toBe("Which number is the plumber?");
+  expect(sentTurn(requests[2].body).shown).toContain("The plumber is at [PHONE_1]");
+  await answer(2, { text: "The plumber is at [PHONE_1].", isQuestion: false, answers: [] });
+  await expect.element(page.getByText("The plumber is at 555-987-6543.", { exact: true })).toBeVisible();
+
+  const { preferences } = runtime.runSync(workspace.get());
+  await act(() => runtime.runPromise(workspace.send({ type: "changePreferences", settings: { ...preferences.session, localPiiRedaction: false } }, sentBy("Person"))));
+  await expect.poll(switched).toEqual([true, false]);
+  await say("Bob also has 555-222-3333");
+  await expect.poll(() => said(3)).toBe("Bob also has 555-222-3333");
+  await answer(3, { text: "Bob has [PHONE_2] and 555-222-3333.", isQuestion: false, answers: [] });
+  await expect.element(page.getByText("Bob has 555-123-4567 and 555-222-3333.", { exact: true })).toBeVisible();
+
+  await act(() => runtime.runPromise(workspace.send({ type: "changePreferences", settings: preferences.session }, sentBy("Person"))));
+  await expect.poll(switched).toEqual([true, false, true]);
+  await act(() => runtime.runPromise(workspace.send({ type: "newConversation" }, sentBy("Person"))));
+  await say("Joan is at 555-444-1212");
+  await expect.poll(() => said(4)).toBe("Joan is at [PHONE_2]");
+  expect(sentTurn(requests[4].body).shown).toContain("Call Bob at [PHONE_1]");
 });
 
 it.each(emergencyMoments)('No hazard report control is offered through %s (spec/app/workspace.md, "A reply offers controls for its current turn and visible context")', async (moment) => {
@@ -1145,6 +1293,7 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
   const ownerHint = Array.from(new Uint8Array(hint), (byte) => byte.toString(16).padStart(2, "0")).join("");
   const url = new URL(oldURL);
   url.hash = "email";
+  url.searchParams.set("authError", "google_failed");
   url.searchParams.set("owner_hint", ownerHint);
   window.history.replaceState(undefined, "", url);
   onTestFinished(() => window.history.replaceState(undefined, "", oldURL));
@@ -1156,6 +1305,9 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
   const sentReceipt = { ...mail, externalId: "sent-2", labels: ["SENT"], subject: "Sent receipt" };
   let replyFromOwner = false;
   let unconfirmed: string | undefined;
+  let refuseSend = true;
+  let statusUnknown = true;
+  const refusedSends: string[] = [];
   const fetch = window.fetch.bind(window);
   let events = [{ externalId: "event-1", title: "Dentist", description: "Bring your glasses.", location: "Main Street", startAt: time, endAt: end, isAllDay: false, etag: '"one"', editable: true, seriesId: null as string | null }];
   const pagedVisit = { ...events[0], externalId: "paged-visit", title: "Lab visit" };
@@ -1259,6 +1411,11 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
         if (outbound.replyTo)
           expect(outbound).toMatchObject({ replyTo: mail.externalId, subject: "Your receipt", text: "Thank you." });
         else expect(outbound).toMatchObject({ subject: "Hello", text: "See you soon." });
+        if (!outbound.replyTo && refuseSend) {
+          refuseSend = false;
+          refusedSends.push(outbound.operationId);
+          return reply({ error: "invalid_request" }, 400);
+        }
         sent.push(outbound.replyTo ? "reply" : "new");
         if (!outbound.replyTo) {
           unconfirmed = outbound.operationId;
@@ -1268,6 +1425,7 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
       }
       case "/api/v1/eliza/google/gmail/send/status":
         expect(Object.fromEntries(api.searchParams)).toEqual({ grantId: grant, operationId: unconfirmed });
+        if (statusUnknown) return reply({ error: "google_action_outcome_unknown" }, 409);
         return reply({ accountId: person.id, operationId: unconfirmed, messageId: "sent-2" });
       case "/api/v1/eliza/google/gmail/trash": {
         trashRequests++;
@@ -1346,6 +1504,9 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
   try {
     await view.render();
     await tap("Go to Account");
+    // spec/app/setup.md, "Google sign-in stays with the surface that started it"
+    const googleFailed = page.getByText("Google sign-in didn’t finish.", { exact: true });
+    await expect.element(googleFailed).toBeVisible();
     await act(() => page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Email & calendar" }).click());
     await expect.element(page.getByText("First, set up Grace. Then your email and calendar can come here.", { exact: true })).toBeVisible();
     // spec/app/accounts.md, "Only a provider this tablet can finish is offered"
@@ -1480,17 +1641,64 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
     await expect.element(page.getByText("Message restored.")).toBeVisible();
     await expect.element(page.getByText("Lunch invitation", { exact: true })).toBeVisible();
     await act(() => folders.getByRole("button", { name: "Inbox 1", exact: true }).click());
-    await tap("New email");
-    await act(() => userEvent.fill(page.getByRole("textbox", { name: "To", exact: true }), "robin@example.test"));
-    await act(() => userEvent.fill(page.getByRole("textbox", { name: "Subject", exact: true }), "Hello"));
-    await act(() => userEvent.fill(page.getByRole("textbox", { name: "Message", exact: true }), "See you soon."));
-    await tap("Review email");
+    const recipient = page.getByRole("textbox", { name: "To", exact: true });
+    const writeHello = async () => {
+      await tap("New email");
+      await expect.element(recipient).toHaveValue("");
+      await act(() => userEvent.fill(recipient, "robin@example.test"));
+      await act(() => userEvent.fill(page.getByRole("textbox", { name: "Subject", exact: true }), "Hello"));
+      await act(() => userEvent.fill(page.getByRole("textbox", { name: "Message", exact: true }), "See you soon."));
+      await tap("Review email");
+    };
+    await writeHello();
     await expect.element(page.getByText("To robin@example.test")).toBeVisible();
     expect(sent).toEqual(["reply"]);
+    // spec/app/setup.md, "A managed draft can be sent only through the current owner grant"
+    await tap("Confirm and send");
+    await expect.element(page.getByText("This email wasn’t sent.")).toBeVisible();
+    await expect.element(recipient).toBeEnabled();
+    await expect.element(recipient).toHaveValue("robin@example.test");
+    expect(refusedSends).toHaveLength(1);
+    expect(sent).toEqual(["reply"]);
+    await tap("Review email");
     await tap("Confirm and send");
     await tap("Check send status");
-    await expect.element(page.getByText("Gmail accepted your email.")).toBeVisible();
+    await expect.element(page.getByRole("heading", { name: "Check Sent in Gmail" })).toBeVisible();
     expect(sent).toEqual(["reply", "new"]);
+    expect(refusedSends).not.toContain(unconfirmed);
+    statusUnknown = false;
+    await tap("Check send status");
+    await expect.element(page.getByText("Gmail accepted your email.")).toBeVisible();
+    statusUnknown = true;
+    await writeHello();
+    await tap("Confirm and send");
+    await tap("Check send status");
+    await tap("I checked Sent. Clear this draft");
+    await expect.element(page.getByRole("button", { name: "New email", exact: true })).toBeVisible();
+    await tap("New email");
+    await expect.element(recipient).toHaveValue("");
+    // spec/app/email.md, "Back preserves the exact draft and storage failure leaves it recoverable"
+    const keepLocal = localStorage.setItem.bind(localStorage);
+    const fullStorage = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (this === sessionStorage) throw new DOMException("No space left", "QuotaExceededError");
+      keepLocal(key, value);
+    });
+    onTestFinished(() => { fullStorage.mockRestore(); });
+    const draftSubject = page.getByRole("textbox", { name: "Subject", exact: true });
+    const draftWords = page.getByRole("textbox", { name: "Message", exact: true });
+    await act(() => userEvent.fill(recipient, "ruth@example.test"));
+    await act(() => userEvent.fill(draftSubject, "Garden"));
+    await act(() => userEvent.fill(draftWords, "The roses are out."));
+    await expect.element(page.getByText("This browser couldn’t keep the draft.")).toBeVisible();
+    await tap("Close draft");
+    await tap("Continue draft");
+    await expect.element(recipient).toHaveValue("ruth@example.test");
+    await expect.element(draftSubject).toHaveValue("Garden");
+    await expect.element(draftWords).toHaveValue("The roses are out.");
+    fullStorage.mockRestore();
+    for (const field of [recipient, draftSubject, draftWords]) await act(() => userEvent.fill(field, ""));
+    await tap("Close draft");
+    expect(sent).toEqual(["reply", "new", "new"]);
     await tap("Close Email");
     const browser = () => runtime.runSync(Effect.flatMap(Workspaces, (m) => m.get())).browser;
     const initialTabs = browser().tabs;
@@ -1631,6 +1839,25 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
     await expect.element(page.getByText(person.email, { exact: true })).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Manage connections in Grace account" })).not.toBeInTheDocument();
     await expect.element(page.getByText("previous@example.test", { exact: true })).not.toBeInTheDocument();
+    await act(() => page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Account", exact: true }).click());
+    await expect.element(page.getByText("Signed in", { exact: true })).toBeVisible();
+    await expect.element(googleFailed).not.toBeInTheDocument();
+
+    // spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"
+    await tap("Grace’s voice");
+    await tap("Show sleep screen");
+    const sleepScreen = page.getByRole("button", { name: "Wake Grace", exact: true });
+    await expect.element(sleepScreen).toMatchTextContent(/Lunch/);
+    const checkAccount = () => act(async () => {
+      await runtime.runPromise(Effect.flatMap(AccountActions, (account) => account.run({ kind: "refresh" })));
+    });
+    signedIn = false;
+    await checkAccount();
+    await expect.element(sleepScreen).not.toMatchTextContent(/Lunch/);
+    expect(await runtime.runPromise(managed.homeCards())).toBeUndefined();
+    signedIn = true;
+    await checkAccount();
+    await tap("Wake Grace");
 
     // spec/app/calendars.md, "Story: See every calendar together and know where each appointment lives"
     // spec/app/calendars.md, "A signed-in tablet’s Home calendar card says what is planned from its Google calendar"
@@ -3063,6 +3290,10 @@ it("adds a site once across subdomains, edits and restores shortcuts, and opens 
     expect(addHeight).toBeGreaterThanOrEqual(48);
     await act(() => userEvent.click(save));
     await expect.poll(() => localStorage.getItem(savedShortcuts)).toContain("My news");
+    // spec/app/notices.md, "A notice stays its whole lifetime unless the person closes it or acts"
+    const added = page.getByText("Added My news to Home.");
+    await expect.element(added).toBeVisible();
+    await expect.element(added, { timeout: 15_000 }).not.toBeInTheDocument();
     await expect.element(add).not.toBeInTheDocument();
     await native.started("tab-1", "https://www.example.org/news");
     await native.report("tab-1", "https://www.example.org/news", 100, { pageError: null, securityBlocked: false });

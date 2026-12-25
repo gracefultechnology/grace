@@ -211,7 +211,6 @@ export const ZoneTwoDispatchBodySchema = Schema.Struct({
   payload: Schema.Unknown,
   attachedPhi: Schema.optionalKey(Schema.String),
   zoneOnePhi: Schema.optionalKey(Schema.String),
-  targetPath: Schema.optionalKey(NonBlankText),
   pushToken: Schema.optionalKey(NonBlankText),
   pushPlatform: Schema.optionalKey(PushPlatformSchema),
 })
@@ -245,7 +244,7 @@ export const CareCircleBodySchema = Schema.Union([
   Schema.Struct({ action: Schema.Literals(["revoke", "revokeMember"]), memberId: NonBlankText }),
   Schema.Struct({
     action: Schema.Literal("editHouseholdParity"),
-    section: Schema.Literals(["ManageSavedDetails", "ManageTabletAccessibility", "ManagePhotos"]),
+    section: Schema.Literals(["ManageSavedDetails", "ManageTabletAccessibility", "ManagePhotos", "ManageAboutHer"]),
     data: Schema.Record(Schema.String, Schema.Unknown),
   }),
   Schema.Struct({ action: Schema.Literal("changeCarePlan"), targetPlan: CarePlanModeSchema }),
@@ -800,6 +799,13 @@ export const CompanionStationsDataSchema = Schema.Struct({
   onTablet: Schema.optionalKey(Schema.Array(NonBlankText)),
 })
 
+export const CompanionShowSchema = Schema.Struct({
+  id: NonBlankText,
+  title: NonBlankText,
+  url: StationStreamUrl,
+  addedBy: Schema.optionalKey(Schema.String),
+})
+
 export const CompanionPairingBodySchema = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("lookupInvite"),
@@ -832,6 +838,7 @@ export const ReminderItemSchema = Schema.Struct({
   title: NonBlankText,
   timeIso: NonBlankText,
   startDate: Schema.optionalKey(ReminderDay),
+  countsFrom: Schema.optionalKey(NonNegativeInt),
   outcomeDate: Schema.optionalKey(ReminderDay),
   recurrence: Schema.optionalKey(Schema.Literals(["Daily", "OnDays", "Once"])),
   notes: Schema.optionalKey(Schema.String),
@@ -1118,6 +1125,7 @@ export const decodeConciergeOperationsBody = Schema.decodeUnknownOption(Concierg
 export const decodeProviderEventBody = Schema.decodeUnknownOption(ProviderEventBodySchema)
 export const decodeCompanionSyncBody = Schema.decodeUnknownOption(CompanionSyncBodySchema)
 export const decodeCompanionStationsData = Schema.decodeUnknownOption(CompanionStationsDataSchema)
+export const decodeCompanionShow = Schema.decodeUnknownOption(CompanionShowSchema)
 export const decodeCompanionPairingBody = Schema.decodeUnknownOption(CompanionPairingBodySchema)
 export const decodeCompanionPushTokenBody = Schema.decodeUnknownOption(CompanionPushTokenBodySchema)
 export const decodeRemindersBody = Schema.decodeUnknownOption(RemindersBodySchema)

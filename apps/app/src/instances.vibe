@@ -3,7 +3,7 @@ import type { SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
 import { Machine as Accounts, type Account, type Accounts as Registry } from "../gen/app__accounts.effect.vibe"
 import { machine as calendarMachine, Machine as CalendarMachine, parseState as parseCalendar, stored as storedCalendar } from "../gen/app__calendarView.effect.vibe"
-import { type admits as mailAdmits, decodeEvent as decodeMailEvent, encodeStoredState as encodeStoredMail, type Event as MailEvent, hasMessage, initial as initialMail, listingScope, machine as mailMachine, Machine as MailMachine, messageRecord, parseState as parseMail, parseStoredState as parseStoredMail, Rejected as MailRejected, retainedOnly, stored as storedMail, type Mailbox, type ReadReceipt } from "../gen/app__email.effect.vibe"
+import { type admits as mailAdmits, currentMessages, decodeEvent as decodeMailEvent, encodeStoredState as encodeStoredMail, type Event as MailEvent, hasMessage, initial as initialMail, listingScope, machine as mailMachine, Machine as MailMachine, messageRecord, parseState as parseMail, parseStoredState as parseStoredMail, Rejected as MailRejected, retainedOnly, stored as storedMail, type Mailbox, type ReadReceipt } from "../gen/app__email.effect.vibe"
 import { validIdentity as validMessageIdentity, validMessageRecord, type ChangeReceipt, type ValidMessageRecord } from "../gen/app__emailItem.effect.vibe"
 import type { SavedFile } from "../gen/app__files.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
@@ -82,6 +82,7 @@ const decodeHeld = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array
 schema ChangeVersions = Readonly<Record<string, string>>
 const decodeChanges = Schema.decodeUnknownEffect(Schema.fromJsonString(ChangeVersions))
 const decodeMailRecord = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
+const decodeTaggedMail = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.Record(Schema.String, Schema.Unknown)])))
 
 function currentMailRecord(text: string) {
   try {
@@ -89,6 +90,11 @@ function currentMailRecord(text: string) {
     if (parseStoredMail(parsed) !== undefined) return JSON.stringify(parsed)
   } catch {
     return undefined
+  }
+  const tagged = Option.getOrUndefined(decodeTaggedMail(text))
+  if (tagged !== undefined) {
+    const saved = [tagged[0], { goneFromInbox: initialMail.goneFromInbox, ...tagged[1] }]
+    return parseStoredMail(saved) === undefined ? undefined : JSON.stringify(saved)
   }
   const box = Option.getOrUndefined(decodeMailRecord(text))
   if (box === undefined) return undefined
@@ -436,7 +442,7 @@ export const reading = (hidden: () => boolean) => Layer.effectDiscard(effect {
       when "Search": effect {
         const words = m.query.toLowerCase().split(/\s+/).filter((w) => w !== "")
         const scope = listingScope(m)
-        for (const record of m.messages) {
+        for (const record of currentMessages(m)) {
           const c = shelf.content(id, record.identity.ref)
           const text = c === undefined ? "" : [c.from, c.fromAddress, c.subject, c.snippet, c.body].join(" ").toLowerCase()
           if (record.folder !== m.folder || !words.every((w) => text.includes(w))) continue

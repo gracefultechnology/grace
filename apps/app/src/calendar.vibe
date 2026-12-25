@@ -6,7 +6,7 @@ import { recordCalendarReceipt } from "./receipts.vibe"
 import { WebsiteTask } from "./websiteTask.vibe"
 import { Machine as Accounts, type Account, type Accounts as Registry } from "../gen/app__accounts.effect.vibe"
 import { approveSave, create, initial as noEntry, laterStop, noReminder, save, withCurrent, type Calendar, type EntryDetails } from "../gen/app__calendar.effect.vibe"
-import { askedDay, calendarFree, type CalendarSource, type CalRow, changeOf, confirmationOf, confirmRing, type DayToShow, deletionOf, preservesCreatedEmailDetail, savedDay, shownReminders, showsDay, told, toldCreated, type CalendarTold } from "../gen/app__calendars.effect.vibe"
+import { askedDay, calendarFree, type CalendarSource, type CalRow, changeOf, confirmationOf, confirmRing, type DayToShow, deletionOf, dueReminders, preservesCreatedEmailDetail, savedDay, showsDay, told, toldCreated, type CalendarTold } from "../gen/app__calendars.effect.vibe"
 import { type admits as calendarAdmits, confirmAppointmentAction, type Machine as CalendarMachine, enabled, entryAt, keepsRepetition, step, seriesAt, type CalendarView, type DeleteScope, type Event as CalendarEvent, type SeriesReceipt, type ViewWindow } from "../gen/app__calendarView.effect.vibe"
 import { dispatchAgentAction } from "./kinds/agentAction.vibe"
 import { planned, repetitions as repeatsOf, shifted } from "./schedule.ts"
@@ -640,7 +640,8 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
     }
   })
 
-  try fork.scoped Stream.runForEach(Stream.filter(Stream.tick("30 seconds"), () => !webView.hidden()), effect () => {
+  const ticks = Stream.filter(Stream.tick("30 seconds"), () => !webView.hidden())
+  try fork.scoped Stream.runForEach(ticks, effect () => {
     for (const key of shownKeys(try registry.get())) {
       const box = try boxOf(key)
       if (box !== undefined) try remind(box)
@@ -708,7 +709,8 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
     const a = try registry.get()
     const sources = try sourcesOf(a)
     const ours = surfaceOwner(try setup.get(), webView.window.location.hash) === "Ours"
-    const due = shownReminders(a, sources).filter((r) => ours || r.key === tablet).sort((x, y) => x.details.startAt - y.details.startAt)
+    // spec/app/calendar.md, "Story: See a reminder and choose what to do"
+    const due = dueReminders(a, sources, try Clock.currentTimeMillis).filter((r) => ours || r.key === tablet).sort((x, y) => x.details.startAt - y.details.startAt)
     try reconcileAppointments(due, sources, known, digest, notices, host)
   })
 
@@ -722,7 +724,7 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
     if (shown.show || p.ask.tag !== "AddAsk" || !(try lead.get()).opened || calendarFree(sources)) try Ref.set(earlier, p)
   })
   try fork.scoped followAccounts(Stream.map(registry.changes, ({ accounts }) => accounts), effect (account) => try fork.scoped Stream.runForEach((try shelf.calendar(account.id)).changes, () => Effect.andThen(noticeReminders, turnToAsk)))
-  try fork.scoped Stream.runForEach(Stream.merge(Stream.merge(registry.changes, lead.changes), setup.changes), () => noticeReminders)
+  try fork.scoped Stream.runForEach(Stream.merge(Stream.merge(Stream.merge(registry.changes, lead.changes), setup.changes), ticks), () => noticeReminders)
   try fork.scoped Stream.runForEach(lead.changes, () => turnToAsk)
 
   const arrival = { type: "visit", destination: "Calendar" } as const

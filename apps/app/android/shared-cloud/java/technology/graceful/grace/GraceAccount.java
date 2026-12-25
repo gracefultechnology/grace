@@ -121,7 +121,7 @@ public final class GraceAccount extends ElizaSignInPlugin {
  }
 
  @Override public void load() {
-  recovery = new GracePasswordRecovery(getActivity(), this);
+  recovery = new GracePasswordRecovery(getActivity(), this::authorizePasswordBackup, this::cancelPasswordBackup, RECOVERY, this::passwordsLinked);
   guide = new GraceBrowserGuide(getContext());
   speech = new GraceCloudSpeech(getContext());
   mailReads = CloudRequests.forMailReads(getContext().getCacheDir());
@@ -697,9 +697,7 @@ public final class GraceAccount extends ElizaSignInPlugin {
   });
  }
 
- void recoveryWork(Runnable work) { RECOVERY.execute(work); }
-
- void passwordsLinked() {
+ private void passwordsLinked() {
   ACCOUNT.execute(this::publishSession);
  }
 

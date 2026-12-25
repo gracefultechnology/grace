@@ -4,7 +4,9 @@ import { Machine as Accounts } from "../gen/app__accounts.effect.vibe"
 import {
   Machine as Setup,
   type Setup as SetupState,
+  Schemas,
   type SetupStage,
+  allSetupSteps,
   canAccountChanged,
   canAnswer,
   canCloudChanged,
@@ -19,11 +21,59 @@ import {
   canSkip,
   canSpeechChanged,
   hasActiveSubscription,
+  initial,
+  inv,
+  machineOver,
+  nextStep,
+  noFacts,
+  skipCost,
+  withFacts,
+  withOutcome,
 } from "../gen/app__setup.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { SavedDetailsService } from "./savedDetails.vibe"
 
 const setupDoneKey = "grace:setup:completed:v1"
+const setupRecordKey = "grace:setup:record:v1"
+
+const SetupRecord = Schema.Struct({ phase: Schemas.SetupPhase, progress: Schemas.SetupProgress, wentAway: Schema.Boolean, endToken: Schema.Int })
+const StoredSetup = Schema.fromJsonString(SetupRecord)
+
+const endedBefore: SetupState = {
+  ...initial,
+  phase: "Ended",
+  progress: allSetupSteps.filter((st) => st !== "HandOverStep").reduce(
+    (progress, st) => ({ step: nextStep(st), outcomes: withOutcome(progress, st, skipCost(st) === "NotSkippable") }), initial.progress),
+}
+
+effect function restoredSetup(store: KeyValueStore.KeyValueStore) {
+  const raw = store.get(setupRecordKey) catch () => undefined
+  const record = raw === undefined ? undefined : (Schema.decodeUnknownEffect(StoredSetup)(raw) catch () => undefined)
+  if (record !== undefined) {
+    const kept = withFacts(noFacts, { ...initial, ...record })
+    if (inv(kept)) return kept
+  }
+  return (store.get(setupDoneKey) catch () => undefined) === "1" ? endedBefore : initial
+}
+
+// spec/app/setup.md, "The host's report starts set-up, and a restart keeps the step"
+export const storedSetup = Layer.effect(Setup, effect {
+  const store = try KeyValueStore.KeyValueStore
+  const kept = try Ref.make(try restoredSetup(store))
+  let saved = ""
+  return try machineOver(() => Ref.get(kept), effect (next) => {
+    const { phase, progress, wentAway, endToken } = next
+    const encoded = try Effect.orDie(Schema.encodeEffect(StoredSetup)({ phase, progress, wentAway, endToken }))
+    if (phase !== "Unstarted" && encoded !== saved) {
+      const written = Effect.as(store.set(setupRecordKey, encoded), true) catch effect (cause) => {
+        try logWarning("Set-up progress not saved; a restart may repeat a step", cause)
+        return false
+      }
+      if (written) saved = encoded
+    }
+    try Ref.set(kept, next)
+  })
+})
 
 export service SetupOnboarding {
   start(): boolean!!
@@ -104,9 +154,6 @@ export const setupOnboarding = Layer.effect(SetupOnboarding, effect {
   return {
     start: effect () => {
       const current = try setup.get()
-      if (current.phase !== "Unstarted") return false
-      const alreadyDone = Option.isSome(kv) && ((kv.value.get(setupDoneKey) catch () => undefined) === "1")
-      if (alreadyDone) return false
       const w = try workspace.get()
       const a = try accounts.get()
       const online = w.device.connectivity === "Online"

@@ -1,11 +1,11 @@
 // spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/ridePlanning.md, "Story: Ride day"; spec/concierge/ridePlanning.md, "Story: The ride home"
-import type { ReturnMode, Ride, TripPurpose, WhenMode } from "@repo/concierge";
+import { type ReturnMode, type Ride, type TripPurpose, type WhenMode, awaitsAnswer, tapMayBook } from "@repo/concierge";
 import { Alert, AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, Input, ListRow, PageHeading, PageText, Panel, SignalBadge } from "@repo/ui";
 import { Car, Check, MapPin, X } from "lucide-react";
 import { useState } from "react";
 import { OfflineSurfaceBanner } from "./NoInternet.tsx";
-import { pendingRideFor } from "./care/model.vibe";
-import { type Covered, useCareSurface } from "./useApp.ts";
+import { pendingRideFor, ridesAt } from "./care/model.vibe";
+import { type Covered, useCareSurface, useMinute } from "./useApp.ts";
 
 const savedPlaces = [
   { id: "clinic", name: "Main St Clinic", address: "214 Main Street", purpose: "MedicalAppointment" as const, fareCents: 1850 },
@@ -76,7 +76,8 @@ function ridePhaseBadge(ride: Ride, helperName: string): { readonly label: strin
 
 export function Rides({ onClose, ...cover }: Covered & { onClose: () => void }) {
   const { snapshot, run, online, helperName } = useCareSurface();
-  const { rides, rideDraft } = snapshot;
+  const { rideDraft } = snapshot;
+  const rides = ridesAt(snapshot.rides, useMinute().getTime());
 
   const draftKey = rideDraft ? `${rideDraft.destination}|${rideDraft.calendarRef}|${rideDraft.purpose}|${rideDraft.whenMin ?? ""}` : "";
   const [syncedDraftKey, setSyncedDraftKey] = useState(draftKey);
@@ -165,8 +166,11 @@ export function Rides({ onClose, ...cover }: Covered & { onClose: () => void }) 
         {bookedRides.length > 0 ? (
           <BookedRidesSection
             rides={bookedRides}
+            notReceived={snapshot.ridesNotReceived}
+            clock={rides.clock}
             online={online}
             helperName={helperName}
+            onBook={(id) => void run((care) => care.bookRide(id))}
             onReadyHome={(id, homeId) => void run((care) => care.triggerReadyToGoHome(id, homeId))}
             onCancel={(ride) => setCancelTarget(ride)}
           />
@@ -346,14 +350,20 @@ function QuotedRideCard({
 
 function BookedRidesSection({
   rides,
+  notReceived,
+  clock,
   online,
   helperName,
+  onBook,
   onReadyHome,
   onCancel,
 }: {
   rides: readonly Ride[];
+  notReceived: readonly string[];
+  clock: number;
   online: boolean;
   helperName: string;
+  onBook: (id: string) => void;
   onReadyHome: (id: string, homeId: string) => void;
   onCancel: (ride: Ride) => void;
 }) {
@@ -362,7 +372,8 @@ function BookedRidesSection({
       <PageHeading level="title">Your rides</PageHeading>
       <div className="flex flex-col gap-3">
         {rides.map((ride) => {
-          const badge = ridePhaseBadge(ride, helperName);
+          const lost = awaitsAnswer(ride) && notReceived.includes(ride.id);
+          const badge = lost ? { label: "Not booked", tone: "warn" as const } : ridePhaseBadge(ride, helperName);
           return (
             <Panel key={ride.id} variant="white" className="flex flex-col gap-3 p-5 shadow-tile">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -375,10 +386,16 @@ function BookedRidesSection({
                   Driver: {ride.driver.firstName} · {ride.driver.carModel} · Plate {ride.driver.plate}
                 </PageText>
               ) : ride.phase === "Requested" ? (
-                <PageText tone="secondary">{ride.vendorRef ? "Looking for a driver…" : "Waiting for the ride service to confirm."}</PageText>
+                <PageText tone="secondary">{lost ? "The ride service didn’t get this request. No car is booked." : ride.vendorRef ? "Looking for a driver…" : "Waiting for the ride service to confirm."}</PageText>
               ) : null}
               {ride.quote.fareCents > 0 && <PageText tone="secondary">Estimated price: {money(ride.quote.fareCents)}</PageText>}
               <div className="flex flex-wrap gap-3">
+                {lost && tapMayBook({ ...ride, phase: "Quoted" }, clock, "SeniorOwner") ? (
+                  <Button variant="prominent" size="pill" disabled={!online} onClick={() => onBook(ride.id)}
+                    data-story='spec/concierge/ridePlanning.md, "Story: Book a ride"' data-quint="bookRide" data-tablet-only="true">
+                    Book ride
+                  </Button>
+                ) : null}
                 {ride.leg === "RideHome" && ride.phase === "Quoting" ? (
                   <Button variant="tinted" size="pill" disabled={!online || ride.noLongerFits}
                     data-story='spec/concierge/ridePlanning.md, "Story: Book a ride"' data-quint="quoteRide"

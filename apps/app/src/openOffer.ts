@@ -108,6 +108,8 @@ export const watchAnswers = ["Yes, show me", "No, go ahead"] as const;
 const cancelOffer = /\b(?:not now|cancel|never ?mind|stop)\b/iu;
 const negativeOffer = /\b(?:no|nope|not|don[’']?t|cancel|never ?mind|stop)\b/iu;
 const openYes = /\b(?:yes|yeah|yep|sure|ok|okay|please|go ahead)\b/iu;
+const unsure = /\?|^\W*(?:are you|is (?:it|that|this))\b|\b(?:wait|hold on|hang on|changed my mind)\b/iu;
+const refusesToOpen = /\b(?:don[’']?t|do not) (?:want (?:you )?to )?(?:open|go|do)\b/iu;
 const thatIsRight = /^\W*(?:right|correct|that(?:[’']?s| is) (?:right|correct|it))\W*(?:(?:thanks|thank you|please|grace)\W*)*$/iu;
 const watchNo = /\b(?:no|nope|go ahead|just do it|don[’']?t need|no need|not necessary)\b/iu;
 const watchYes = /\b(?:yes|yeah|yep|sure|ok|okay|please|show|watch)\b/iu;
@@ -155,17 +157,18 @@ const openNow = (action: OpeningAction, watch: boolean, skipWatch: boolean): Off
   kind: "open", text: `Okay, I’m opening ${companyOf(action)}’s website.`, action: { ...action, watch }, skipWatch,
 });
 
+// spec/app/execution.md, "The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it"
 /** @throws {never} */
 export function answerOffer(held: HeldOffer, words: string, screen: OfferScreen): OfferStep | undefined {
   const agrees = thatIsRight.test(words);
   if (held.stage === "open") {
-    return words === openAnswers(held.action)[0] || agrees || (openYes.test(words) && !negativeOffer.test(words))
+    return words === openAnswers(held.action)[0] || (!unsure.test(words) && (agrees || (openYes.test(words) && !negativeOffer.test(words))))
       ? afterYes(held.action, screen)
       : undefined;
   }
   if (words === watchAnswers[0]) return openNow(held.action, true, screen.skipWatch);
   if (words === watchAnswers[1]) return openNow(held.action, false, true);
-  if (cancelOffer.test(words)) return undefined;
+  if (cancelOffer.test(words) || unsure.test(words) || refusesToOpen.test(words)) return undefined;
   if (watchNo.test(words)) return openNow(held.action, false, true);
   if (agrees || (watchYes.test(words) && !negativeOffer.test(words))) return openNow(held.action, true, screen.skipWatch);
   return undefined;

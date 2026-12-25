@@ -15,6 +15,7 @@ import { Effect } from "effect";
 import * as Redacted from "effect/Redacted";
 import { describe, expect, test, vi } from "vitest";
 import { buildTokenProject } from "vibestack/design/project";
+import { auditExternalServices } from "vibestack/emulate";
 import {
   BILLWORLD_SITE_CATALOG,
   FLEET_SHOWCASE_CATALOG,
@@ -82,15 +83,21 @@ import {
   type UnsignedDrRestoreManifest,
 } from "../src/index.ts";
 import { CAMILLA_CHANGED, buildPrototype, checkBytes, firstDifference, layerStyle, protoPaths, readCamilla, readLayerSources } from "../src/commands/proto.ts";
-import { shouldIncludeWebArenaSuite } from "../src/commands/benchmark.ts";
+import { resolveGraceCloudLlmUpstream } from "../src/lib/app-sim-emulators.ts";
+import { readGraceUiSnapshot, respondToVisibleGracePrompt, runAppSimWalkthrough } from "../src/lib/app-sim-runner.ts";
+import { assertElizaWalkthroughAvailable, isWalkthroughOutcomeOk, loadPlaywright, sanitizeVideoBasename } from "../src/lib/walkthrough-runner.ts";
+import { buildGalleryFromReports, runEntryId, shouldIncludeWebArenaSuite } from "../src/commands/benchmark.ts";
+import { showCapacitor } from "../src/commands/device.ts";
+import { executeLiveEnclaveShred } from "../src/commands/privacy.ts";
 import { resolveTourAppsConnected } from "../src/commands/tour.ts";
 import { parseVerifyLiveStage } from "../src/commands/verify-live.ts";
 import { assertElizaBrowserSourcesAvailable, createDesktopPrivateViewController } from "../src/lib/app-sim-host.ts";
-import { assertElizaWalkthroughAvailable, isWalkthroughOutcomeOk } from "../src/lib/walkthrough-runner.ts";
 import { readSource, serve } from "../src/tour/apps.ts";
 import { playVideo, stillProblem } from "../src/tour/footage.ts";
 import { launchBrowser, morningZone, recordTake } from "../src/tour/recorder.ts";
-import { scenes as tourScenes, type Expectation, type Step, type Steps, type Target } from "../src/tour/scenes.ts";
+import { devices, scenes, type Expectation, type Scene, type Step, type Steps, type Target } from "../src/tour/scenes.ts";
+
+type BenchmarkPage = Parameters<typeof readGraceUiSnapshot>[0];
 
 const templateRoot = path.resolve(import.meta.dirname, "../../..");
 const TAKES_AT_ONCE = 8;
@@ -144,7 +151,7 @@ async function tourProject(dir: string): Promise<void> {
   write("packages/design-system/generated/tokens.css", "");
   for (const [name, body] of [
     ["app", '<nav aria-label="Rail"><button aria-current="page">Page 1</button></nav>'],
-    ["companion", '<nav aria-label="Companion navigation"><button aria-current="page">Today</button></nav><p>Margaret paused on a website prompt</p>'],
+    ["companion", '<nav aria-label="Companion navigation"><button aria-current="page">Home</button></nav><p>Not connected to a household yet.</p>'],
   ] as const) {
     write(`apps/${name}/index.html`, `<!doctype html><meta name="viewport" content="width=device-width">${body}`);
     write(`apps/${name}/gen/model.ts`, "export {}");
@@ -977,6 +984,25 @@ describe("project CLI", () => {
       });
     }
 
+    for (const sendHeaders of [false, true]) {
+      const stalled = http.createServer((_req, res) => {
+        if (!sendHeaders) return;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.write("{");
+      });
+      stalled.listen(0, "127.0.0.1");
+      await once(stalled, "listening");
+      try {
+        const { port } = stalled.address() as AddressInfo;
+        const unanswered = await executeLiveEnclaveShred(new URL(`http://127.0.0.1:${String(port)}`), "eliza_session_test_token", 42, "hh_42", 200);
+        expect(unanswered).toMatchObject({ ok: false, message: expect.stringContaining("outcome unknown") as unknown });
+        expect(unanswered).not.toMatchObject({ message: expect.stringContaining("Failed to reach") as unknown });
+      } finally {
+        stalled.closeAllConnections();
+        stalled.close();
+      }
+    }
+
     let destructiveCalledDuringDryRun = false;
     let dryRunHealthCalled = false;
     const dryRunServer = http.createServer((req, res) => {
@@ -1183,6 +1209,23 @@ describe("project CLI", () => {
       fs.cpSync(path.join(templateRoot, "infra/hipaa-enclave"), path.join(warnRoot, "infra/hipaa-enclave"), { recursive: true });
       fs.mkdirSync(path.join(warnRoot, "apps/cloud"), { recursive: true });
       fs.writeFileSync(path.join(warnRoot, "apps/cloud/wrangler.jsonc"), JSON.stringify({ workers_dev: true }));
+
+      const policy = path.join(warnRoot, "apps/app/android/res/xml/network_security.xml");
+      const kept = fs.readFileSync(policy, "utf8");
+      const tls = async () => (parseJson((await runRecorded(["enclave", "check", "--json"], warnRoot, warnRoot)).out) as typeof parsed)
+        .data.checks.find((check) => check.area === "android-tls")?.passed;
+      for (const loosened of [
+        kept.replace('<domain includeSubdomains="true">graceforseniors.com</domain>', ""),
+        kept.replace('<domain includeSubdomains="true">eliza.app', '<domain includeSubdomains="false">eliza.app'),
+        kept.replace('<domain-config cleartextTrafficPermitted="false">', '<domain-config cleartextTrafficPermitted="true">'),
+        kept.replace("</network-security-config>", '<domain-config cleartextTrafficPermitted="true"><domain>enclave.graceforseniors.com</domain></domain-config></network-security-config>'),
+      ]) {
+        expect(loosened).not.toBe(kept);
+        fs.writeFileSync(policy, loosened);
+        expect(await tls(), loosened).toBe(false);
+      }
+      fs.writeFileSync(policy, kept);
+      expect(await tls()).toBe(true);
 
       const nonStrict = await runRecorded(["enclave", "check", "--json"], warnRoot, warnRoot);
       expect(nonStrict.exitCode).toBe(0);
@@ -1654,6 +1697,28 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     });
   }, 900_000);
 
+  test("tour asks only for tabs and controls the apps still have", () => {
+    const read = (dir: string) => fs.readdirSync(path.join(templateRoot, dir), { recursive: true, encoding: "utf8" })
+      .filter((file) => /\.tsx?$/u.test(file))
+      .map((file) => readFileSync(path.join(templateRoot, dir, file), "utf8"));
+    const source = ["apps/app/src", "apps/companion/src", "packages/ui/src"].flatMap(read).join("\n");
+    const tabs = [...readFileSync(path.join(templateRoot, "packages/ui/src/components/CompanionTabBar.tsx"), "utf8").matchAll(/label: "([^"]+)"/gu)].map(([, name]) => name);
+    const words = (name: string | RegExp | undefined) => (typeof name === "string" ? name : name?.source.replace(/^\^|\\b/gu, "") ?? "");
+    const named = (target: Target): readonly string[] => [words(target.by === "text" ? target.text : target.by === "label" ? target.label : target.name), ...(target.in ? named(target.in) : [])];
+    const targets = (step: Step): readonly Target[] => [
+      ...("target" in step ? [step.target] : []),
+      ..."then" in step && "target" in step.then ? [step.then.target] : [],
+      ..."that" in step && "target" in step.that ? [step.that.target] : [],
+    ];
+    const taken = (Object.values(scenes) as readonly Scene[]).flatMap(({ takes }) => [takes?.tablet, takes?.companion].flatMap((steps) => steps ?? [])).flatMap(targets);
+    const opened = Object.values(devices).flatMap(({ opens }) => targets({ kind: "verify", that: opens }));
+    const asked = [...opened, ...taken];
+    expect(tabs).toEqual(["Home", "Calendar", "People"]);
+    const visited = asked.map(named).filter(([, bar]) => bar === "Companion navigation").map(([name]) => name);
+    expect([...new Set(visited)].sort()).toEqual([...tabs].sort());
+    expect([...new Set(asked.flatMap(named))].filter((name) => !/^Page \d$/u.test(name) && !source.includes(name))).toEqual([]);
+  });
+
   test("tour records only the commit it built and reports every run it could not", async () => {
     await withTempDir(async (dir) => {
       const project = path.join(dir, "project");
@@ -1720,7 +1785,7 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       expect([moved.exitCode, moved.manifest.ok, moved.manifest.sourceChangedWhileRecording]).toEqual([1, false, true]);
       expect(moved.manifest.failures).toEqual([expect.stringContaining("The checkout changed while recording")]);
 
-      writeFileSync(at("apps/companion/index.html"), readFileSync(at("apps/companion/index.html"), "utf8").replace("Margaret paused", "Margaret resumed"));
+      writeFileSync(at("apps/companion/index.html"), readFileSync(at("apps/companion/index.html"), "utf8").replace("Not connected", "Connected"));
       const changed = await tour("changed");
       expect([changed.exitCode, changed.manifest.ok, changed.scene]).toEqual([1, false, "failed"]);
       expect(changed.manifest.failures.join("\n")).toContain("Scene 1.1 (companion) step 1");
@@ -1860,6 +1925,21 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     expect(await runCli({ argv: ["deploy", "--url", "", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: emptyUrl.io })).toBe(2);
     expect(parseJson(emptyUrl.out())).toMatchObject({ ok: false, command: "deploy", error: "Flag --url requires a non-empty URL." });
 
+    const project = mkdtempSync(path.join(tmpdir(), "cli-deploy-"));
+    try {
+      const cloud = path.join(project, "apps/cloud");
+      const calls = path.join(project, "calls.txt");
+      mkdirSync(path.join(cloud, "node_modules/.bin"), { recursive: true });
+      writeFileSync(path.join(cloud, "alchemy.run.ts"), "export default {};\n", "utf8");
+      writeFileSync(path.join(cloud, "node_modules/.bin/alchemy"), `#!/bin/sh\necho "$@" > "${calls}"\n`, { mode: 0o755 });
+      const planned = createRecorder();
+      expect(await runCli({ argv: ["deploy", "--dry-run", "--stage", "staging", "--json"], commands, rootDir: project, cwd: project, io: planned.io }), planned.out()).toBe(0);
+      expect(parseJson(planned.out())).toMatchObject({ ok: true, command: "deploy", data: { action: "plan", stage: "staging" } });
+      expect(readFileSync(calls, "utf8")).toContain("plan --stage staging");
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+    }
+
     const invalidStage = createRecorder();
     expect(await runCli({ argv: ["verify-live", "--stage", "bogus", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: invalidStage.io })).toBe(2);
     expect(parseJson(invalidStage.out())).toMatchObject({ ok: false, command: "verify-live" });
@@ -1868,9 +1948,11 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     expect(parseVerifyLiveStage("typo")).toBeUndefined();
 
     let includeApproveHeaders = true;
+    let probes = 0;
     let serveHealth = true;
     let emitEnclaveCfRay = false;
     const server = http.createServer((req, res) => {
+      probes += 1;
       if (req.url === "/") {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
         res.end("<!doctype html><html><body>Companion</body></html>");
@@ -1935,6 +2017,11 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     try {
       const { port } = server.address() as AddressInfo;
       const base = `http://127.0.0.1:${String(port)}`;
+      for (const stage of [["production"], ["--stage", "prodution"], ["--stage", "staging", "production"]]) {
+        const refused = await runRecorded(["verify-live", ...stage, "--api-url", base, "--web-url", base, "--json"]);
+        expect([refused.exitCode, probes], stage.join(" ")).toEqual([2, 0]);
+        expect(parseJson(refused.out)).toMatchObject({ ok: false, command: "verify-live" });
+      }
       const deployVerifyOk = createRecorder();
       expect(await runCli({
         argv: ["deploy", "--verify", "--url", base, "--json"],
@@ -2246,6 +2333,10 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       expect(manifest.entries[0]?.goalSummary).toBe("Pay bill with SSN [REDACTED-SSN]");
       const html = renderShowcaseGalleryHtml(manifest);
       expect(html).toContain("Grace Test Showcase");
+      expect(html).toContain("100% Verified Pass Rate");
+      const ungraded = renderShowcaseGalleryHtml(buildShowcaseManifest({ entries: [], redact: (text) => redactPii(text) }));
+      expect(ungraded).not.toContain("Verified Pass Rate");
+      expect(ungraded).toContain("No graded runs");
       expect(html).not.toContain("123-45-6789");
       const written = writeShowcaseGallery({ outputDir: scratch, manifest });
       expect(existsSync(written.manifestPath)).toBe(true);
@@ -2526,6 +2617,24 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       cancelButton: "Cancel",
     });
 
+    const reviewShown = { hasCommitmentCard: true, commitmentText: "Pay 127.0.0.1\nAction\nSubmit payment\nAmount\n$1.00" };
+    expect(
+      classifyVisibleGracePrompt(makeUiSnapshot({ ...reviewShown, answerChips: ["Yes, that's right", "I already tapped submit", "Cancel"] })),
+    ).toMatchObject({ kind: "commitment_review", approveButton: "Yes, that's right", cancelButton: "Cancel" });
+    expect(
+      classifyVisibleGracePrompt(makeUiSnapshot({
+        ...reviewShown,
+        messages: [{ role: "grace", text: "Now tap “Submit payment” on the website." }],
+        answerChips: ["I tapped it on the website", "Cancel"],
+      })),
+    ).toMatchObject({ kind: "commitment_tap", targetLabel: "Submit payment" });
+    const askedToTap = makeUiSnapshot({ messages: [{ role: "grace", text: "Please tap “Submit payment” on the website." }] });
+    expect(classifyVisibleGracePrompt(askedToTap)).toMatchObject({ kind: "conversational_reply" });
+    expect(classifyVisibleGracePrompt(askedToTap, false, false, true)).toMatchObject({ kind: "commitment_tap", targetLabel: "Submit payment" });
+    const ended = { hasOutcomeCard: true, messages: [{ role: "grace" as const, text: "The website answered." }] };
+    expect(classifyVisibleGracePrompt(makeUiSnapshot({ ...ended, outcomeText: "Website result\nPayment scheduled\nScheduled" })).kind).toBe("completed");
+    expect(classifyVisibleGracePrompt(makeUiSnapshot({ ...ended, outcomeText: "Not submitted\nNothing was paid.\nNot checked yet" })).kind).not.toBe("completed");
+
     expect(
       classifyVisibleGracePrompt(
         makeUiSnapshot({
@@ -2620,6 +2729,164 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     expect(rewritten.find((h) => h.name.toLowerCase() === "content-security-policy")?.value).toBe(
       "default-src 'self'; frame-ancestors 'self' https://127.0.0.1:54321",
     );
+  });
+
+  // spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+  test("the benchmark's person says yes to the review, taps the website's own button, then says so", async () => {
+    const browser = await loadPlaywright<BenchmarkPage>(mkdtempSync(path.join(tmpdir(), "grace-no-playwright-"))).chromium.launch({ headless: true });
+    try {
+      const page = await (await browser.newContext()).newPage();
+      await page.evaluate((site: string) => {
+        document.body.innerHTML = `
+          <section aria-label="Grace">
+            <div role="group" aria-label="Pay clearwater.test"><p>Pay clearwater.test</p><dl><dt>Amount</dt><dd>$1.00</dd></dl></div>
+            <div data-answers><button data-quint="confirmCommitment">Yes, that's right</button><button>Cancel</button></div>
+          </section>
+          <section aria-label="Internet"><iframe data-page="1" width="600" height="300"></iframe></section>`;
+        const pressed: string[] = [];
+        Object.assign(window, { pressed });
+        document.querySelector("iframe")!.srcdoc = site;
+        const yes = document.querySelector<HTMLButtonElement>('[data-quint="confirmCommitment"]')!;
+        yes.onclick = () => {
+          pressed.push("yes");
+          yes.outerHTML = '<button data-quint="observeCommitmentTap" aria-label="I already tapped Submit payment">I tapped it on the website</button>';
+          document.querySelector<HTMLButtonElement>('[data-quint="observeCommitmentTap"]')!.onclick = () => {
+            pressed.push("tapped it");
+            document.querySelector('[role="group"]')!.outerHTML = '<div role="group" aria-label="Website result"><p>Website result</p><p>Payment scheduled</p></div>';
+            document.querySelector("[data-answers]")!.remove();
+          };
+        };
+      }, `<button>Edit</button><button onclick="parent.pressed.push('Submit payment')">Submit payment</button>`);
+      await expect.poll(() => page.frames().length).toBe(2);
+      const answer = async () => {
+        const prompt = classifyVisibleGracePrompt(await readGraceUiSnapshot(page));
+        if (prompt.kind !== "commitment_review" && prompt.kind !== "commitment_tap") return prompt.kind;
+        return respondToVisibleGracePrompt({
+          page,
+          host: undefined as never,
+          prompt,
+          dwellMs: 0,
+          humanMode: false,
+          goal: "Schedule a one-time $1.00 bill payment.",
+          onUserMutatedPage: () => undefined,
+          onEmailOtpRead: () => undefined,
+        });
+      };
+      expect(await answer()).toEqual({ approvalsDelta: 1, commitsDelta: 0, handoffsDelta: 0 });
+      expect(await answer()).toEqual({ approvalsDelta: 0, commitsDelta: 1, handoffsDelta: 1 });
+      expect(await page.evaluate(() => (window as unknown as { pressed: string[] }).pressed)).toEqual(["yes", "Submit payment", "tapped it"]);
+      expect(await answer()).toBe("completed");
+    } finally {
+      await browser.close();
+    }
+  }, 60_000);
+
+  test("a benchmark whose browser cannot start ends with an error and leaves no proxy open", async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), "grace-broken-browser-"));
+    mkdirSync(path.join(rootDir, "node_modules/playwright"), { recursive: true });
+    writeFileSync(path.join(rootDir, "node_modules/playwright/index.js"), 'module.exports = { chromium: { launch: () => Promise.reject(new Error("no browser here")) } };\n');
+    const scratch = mkdtempSync(path.join(tmpdir(), "grace-broken-browser-app-"));
+    writeFileSync(path.join(scratch, "index.html"), "<!doctype html><title>Grace Sim</title>", "utf8");
+    const llm = resolveLlmConfig({ provider: "ollama" });
+    const started = await startAppSimHost({ rootDir: templateRoot, appDistDir: scratch, llm, allowedOrigins: ["https://127.0.0.1:1"] });
+    const proxies: string[] = [];
+    try {
+      const result = await runAppSimWalkthrough({
+        rootDir,
+        appDistDir: scratch,
+        url: "https://127.0.0.1:1/",
+        goal: "Look at the bill.",
+        llm,
+        maxTurns: 1,
+        existingHost: { ...started, registerOriginProxy: (upstream, proxy) => { proxies.push(proxy); started.registerOriginProxy(upstream, proxy); } },
+      });
+      expect(result).toMatchObject({ ok: false, status: "error", error: "no browser here" });
+      expect(proxies).toHaveLength(1);
+      await expect(fetch(proxies[0])).rejects.toMatchObject({ cause: { code: "ECONNREFUSED" } });
+    } finally {
+      await started.close();
+    }
+  }, 60_000);
+
+  test("a failed benchmark or walkthrough says what failed and where the report is", async () => {
+    await withTempDir(async (dir) => {
+      const fleet = path.join(dir, "billworld/fleet");
+      mkdirSync(fleet, { recursive: true });
+      writeFileSync(path.join(fleet, "server.mjs"), 'export const start = () => Promise.reject(new Error("the fleet is down"));\n');
+      const outputDir = path.join(dir, "out");
+      const benchmark = ["benchmark", "--suite", "fleet", "--limit", "1", "--provider", "ollama", "--billworld-dir", dir, "--output-dir", outputDir];
+      const failed = await runRecorded(benchmark);
+      expect(failed.exitCode).toBe(1);
+      expect(failed.out).toMatch(/^ {2}FAIL chase-credit-cards-0fab3b .* — the fleet is down$/mu);
+      expect(failed.out).toContain(`Report: ${path.join(outputDir, "report.json")}`);
+      const json = await runRecorded([...benchmark, "--json"]);
+      expect(parseJson(json.out)).toMatchObject({ ok: false, command: "benchmark" });
+
+      mkdirSync(path.join(dir, "node_modules/playwright"), { recursive: true });
+      writeFileSync(path.join(dir, "node_modules/playwright/index.js"), 'module.exports = { chromium: { launch: async () => ({ newContext: () => Promise.reject(new Error("the page is down")), close: async () => {} }) } };\n');
+      const engine = path.join(dir, "vendor/eliza/packages/os/browser/src");
+      mkdirSync(engine, { recursive: true });
+      writeFileSync(path.join(engine, "walkthrough-engine.mjs"), ["createOpenAICompatiblePlanner", "createClefWalkthroughPlanner", "createPlaywrightWalkthroughTransport", "createWalkthroughEngine"].map((name) => `export const ${name} = () => ({});\n`).join(""));
+      const trajectory = path.join(dir, "walk.jsonl");
+      const walk = await runRecorded(["walkthrough", "--url", "http://127.0.0.1:1/", "--goal", "Read the bill", "--provider", "ollama", "--trajectory", trajectory], dir);
+      expect(walk.exitCode).toBe(1);
+      expect(walk.out).toContain("Walkthrough error (0 steps");
+      expect(walk.out).toContain("Error: the page is down");
+    });
+  }, 60_000);
+
+  test("each provider and seed keeps its own video in a shared gallery", async () => {
+    await withTempDir((dir) => {
+      const task = "xcel-energy-colorado-public-service-company-of-c-0e5158";
+      const runs = [["cerebras", undefined], ["cloudflare-clef", undefined], ["cloudflare-clef", 7], ["cloudflare-clef", 8]] as const;
+      const names = runs.map(([provider, seed]) => sanitizeVideoBasename(runEntryId(provider, task, seed)));
+      expect(new Set(names).size).toBe(runs.length);
+      const llm = resolveLlmConfig({ provider: "ollama" });
+      const build = (perturbSeed: number) => {
+        const videoPath = path.join(dir, `${sanitizeVideoBasename(runEntryId(llm.provider, "task_chs1", perturbSeed))}.mp4`);
+        writeFileSync(videoPath, "");
+        return buildGalleryFromReports({
+          recordVideoDir: dir,
+          llm,
+          perturbSeed,
+          reports: [{
+            suite: "chase", mode: "engine", taskId: "task_chs1", siteId: "chase-cards", siteName: "Chase", goalSummary: "Pay the card", passed: perturbSeed === 1,
+            walkthroughStatus: "completed", steps: 1, commitsApproved: 0, handoffs: 0, piiLeakDetected: false, darkPatternWarnings: [], checks: {}, answer: "",
+            usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, plannerCalls: 0, avgPromptPerCall: 0, avgCompletionPerCall: 0 },
+            trajectoryPath: path.join(dir, "walk.jsonl"), trace: [], latencyMs: 1,
+            video: { videoPath, posterPath: path.join(dir, "poster.png"), valid: true, errors: [], codec: "h264", pixelFormat: "yuv420p", width: 1280, height: 800, durationSec: 1, sizeBytes: 1 },
+          }],
+        });
+      };
+      build(1);
+      const manifest = parseJson(readFileSync(build(2).manifestPath, "utf8")) as { readonly entries: readonly { readonly id: string; readonly videoFile: string }[] };
+      expect(manifest.entries.map(({ id, videoFile }) => [id, videoFile])).toEqual([1, 2].map((seed) => {
+        const id = runEntryId(llm.provider, "task_chs1", seed);
+        return [id, `${id}.mp4`];
+      }));
+      return Promise.resolve();
+    });
+  });
+
+  test("a Cloudflare model run asks the address given by --base-url", async () => {
+    vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "");
+    vi.stubEnv("CLOUDFLARE_API_TOKEN", "tok_env_only");
+    vi.stubEnv("CLOUDFLARE_API_BASE_URL", undefined);
+    const asked: string[] = [];
+    try {
+      const upstream = await resolveGraceCloudLlmUpstream({
+        rootDir: mkdtempSync(path.join(tmpdir(), "grace-base-url-")),
+        llm: resolveLlmConfig({ provider: "cloudflare-qwen", baseUrl: "http://127.0.0.1:9/client/v4" }),
+        fetchImpl: (input) => {
+          asked.push(input instanceof Request ? input.url : String(input));
+          return Promise.resolve(Response.json({ success: true, result: [{ id: "0123456789abcdef0123456789abcdef", name: "Test" }] }));
+        },
+      });
+      expect(upstream.baseUrl).toMatch(/^http:\/\/127\.0\.0\.1:9\/client\/v4\//u);
+      expect(asked.filter((url) => !url.startsWith("http://127.0.0.1:9/"))).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   test("loopback HTTPS simulation host authenticates API routes, redacts PII, and proxies local HTTP", async () => {
@@ -3604,6 +3871,8 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       },
     });
 
+    expect(auditExternalServices(templateRoot).uncovered.map(({ service }) => service)).toEqual([]);
+
     const scratch = mkdtempSync(path.join(tmpdir(), "cli-qa-summary-"));
     try {
       mkdirSync(path.join(scratch, "spec"), { recursive: true });
@@ -3900,6 +4169,27 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       }
       rmSync(scratch, { recursive: true, force: true });
     }
+  });
+
+  test("device --capacitor runs the Capacitor installed in the app itself", async () => {
+    await withTempDir(async (dir) => {
+      const appDir = path.join(dir, "apps/app");
+      const calls = path.join(dir, "calls.txt");
+      const bin = path.join(appDir, "node_modules/.bin");
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(path.join(appDir, "package.json"), "{}");
+      writeFileSync(path.join(appDir, "capacitor.config.ts"), "export default {};\n");
+      writeFileSync(path.join(bin, "cap"), `#!/bin/sh\necho "cap $@" >> "${calls}"\n`, { mode: 0o755 });
+      const adb = path.join(dir, "adb");
+      writeFileSync(adb, `#!/bin/sh\necho "adb $@" >> "${calls}"\n`, { mode: 0o755 });
+      const opened = await showCapacitor({ platform: "android", sdk: { adb, emulator: adb }, device: "emulator-5554", name: "Pixel", booted: false }, [5173], "http://localhost:5173/", appDir, undefined);
+      expect(opened).toMatchObject({ platform: "android", device: "emulator-5554" });
+      expect(readFileSync(calls, "utf8").trim().split("\n")).toEqual([
+        "adb -s emulator-5554 reverse tcp:5173 tcp:5173",
+        "cap sync android",
+        "cap run android --no-sync --target emulator-5554",
+      ]);
+    });
   });
 
   test("benchmark --suite webarena-senior flags, filtering, credentials, audit grading, and contact submission counter", async () => {
@@ -4710,7 +5000,7 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     expect(styled).toContain('.dark,[data-theme="dark"]{--gx-background:oklch(0.197 0.016 296.4)}');
     expect(styled).toContain("@media (prefers-color-scheme:dark)");
 
-    const serializedScenes = JSON.stringify(tourScenes, (_key, value: unknown) => (value instanceof RegExp ? value.source : value));
+    const serializedScenes = JSON.stringify(scenes, (_key, value: unknown) => (value instanceof RegExp ? value.source : value));
     expect(serializedScenes).not.toContain("Drop-In");
     expect(serializedScenes).not.toContain("has no iOS or Android project");
     expect(serializedScenes).toContain("YouTube");

@@ -2,7 +2,7 @@
 import { buttonForTheStep, goOnWords, personPresses, type BillTarget, type CueKind, type GraceGuide, type SiteControlKind, type NamedButton, type SiteElement, type SiteGuideRequest } from "../gen/app__billCues.ts"
 import type { FillBy } from "../gen/app__prep.ts"
 import type { LinkObservation } from "./nativePage.schema.ts"
-import { classifyControl, collectPrivateFormContext, hasLoginIdentifier, isAuthOrOtpInput, isEditableControl } from "./walkthrough.schema.ts"
+import { classifyControl, collectPrivateFormContext, hasLoginIdentifier, isAuthOrOtpInput, isEditableControl, loginIdentifiers } from "./walkthrough.schema.ts"
 import { foldApostrophes } from "./words.ts"
 
 type PageElement = LinkObservation["result"]["elements"][number]
@@ -61,7 +61,7 @@ const pressed: readonly (readonly [BillTarget, RegExp])[] = [
   ["SubmitPayment", sendsPaymentWords],
 ]
 
-function targetOf(element: PageElement, hasPassword: boolean, submits: boolean): BillTarget | undefined {
+function targetOf(element: PageElement, signsIn: boolean, submits: boolean): BillTarget | undefined {
   if (secret(element)) return "PasswordBox"
   const words = wordsOf(element)
   if (pressable(element)) return pressed.find(([, pattern]) => pattern.test(words))?.[0]
@@ -73,7 +73,7 @@ function targetOf(element: PageElement, hasPassword: boolean, submits: boolean):
     return undefined
   }
   if (typedField(element) && amountWords.test(words)) return submits ? "Summary" : "AmountChoice"
-  if (typedField(element) && hasPassword && element.form != null) return "UsernameBox"
+  if (typedField(element) && signsIn) return "UsernameBox"
   return undefined
 }
 
@@ -82,9 +82,10 @@ type ShownTarget = { readonly target: BillTarget; readonly element: PageElement;
 function targetsShown(observation: LinkObservation): readonly ShownTarget[] {
   const elements = observation.result.elements.filter((element) => element.disabled !== true)
   const passwordForms = new Set(elements.filter(secret).map((element) => element.form?.index))
+  const nameAlone = passwordForms.size === 0 ? loginIdentifiers(observation.result) : []
   const submits = hasSubmitButton(elements)
   return elements.flatMap((element) => {
-    const target = targetOf(element, element.form != null && passwordForms.has(element.form.index), submits)
+    const target = targetOf(element, nameAlone.includes(element) || (element.form != null && passwordForms.has(element.form.index)), submits)
     if (target === undefined) return []
     return [{ target, element, done: target === "AmountChoice" || target === "PayFrom" ? element.checked === true || entered(element) : entered(element) }]
   })

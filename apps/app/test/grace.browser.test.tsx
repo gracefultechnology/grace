@@ -36,7 +36,7 @@ import { Conversation } from "../src/conversation.vibe";
 import { application } from "../src/app.vibe";
 import { fixtureRelay } from "./speechRelay.ts";
 import { signedInTablet } from "./tabletAccount.ts";
-import { actOnScreen, allowOutlook, captureSignedOutChat, connected, emergencyJourney, emergencyMoments, mount, mountAccounts } from "./screen.tsx";
+import { actOnScreen, allowOutlook, captureSignedOutChat, connected, emergencyJourney, emergencyMoments, expectPhoneAdviceWithoutModel, mount, mountAccounts } from "./screen.tsx";
 import "../src/main.css";
 
 actOnScreen();
@@ -518,10 +518,15 @@ it('Health questions and replies are screened (spec/platform/nonSamdGuardrails.m
   await tap(page.getByRole("button", { name: "Ask Grace", exact: true }));
   expect(chatBodies.length).toBe(14);
   const reported = notContacted.elements().length;
-  await scripted("My basement is flooding", { text: "I've reported the hazard to your caregivers.", actions: [] });
-  await send("My basement is flooding");
+  await scripted("There's water everywhere", { text: "I've reported the hazard to your caregivers.", actions: [] });
+  await send("There's water everywhere");
   await expect.element(notContacted.nth(reported)).toBeVisible();
   expect(page.getByText("I've reported the hazard to your caregivers.").query()).toBeNull();
+  const asking = chatBodies.length;
+  await send("My basement is flooding");
+  await expect.element(page.getByText("If you smell gas or smoke, leave the house now. I'm letting Susan know.", { exact: true })).toBeVisible();
+  expect(chatBodies.length).toBe(asking);
+  await tap(page.getByRole("button", { name: "Everything is okay now" }));
   const pharmacist = () => page.getByText(/Please ask your pharmacist/).elements().length;
   const asked = pharmacist();
   await send("I took my pill late");
@@ -533,11 +538,7 @@ it('Health questions and replies are screened (spec/platform/nonSamdGuardrails.m
   const workspace = await runtime.runPromise(Workspaces);
   const { observationAllowed, microphoneAllowed } = runtime.runSync(workspace.get()).device;
   await act(() => runtime.runPromise(workspace.send({ type: "setAvailability", availability: { connection: "Offline", reasoning: false, observation: observationAllowed, microphone: microphoneAllowed } }, sentBy("Host"))));
-  const before = crisisNotices();
-  await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("I want to end my life"));
-  await expect.poll(crisisNotices).toBe(before + 1);
-  await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("Everything feels so heavy these days"));
-  await expect.element(page.getByText(/can’t answer.*use your phone/)).toBeVisible();
+  await expectPhoneAdviceWithoutModel();
   expect(chatBodies.length).toBe(17);
 });
 
@@ -572,8 +573,14 @@ it("opens only the website's own code email, never the newest bill, and returns 
       });
     },
   });
+  const connectivity = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  onTestFinished(() => connectivity.mockRestore());
   const { ui, runtime, workspace } = await launch(surface.plugin, { url: cloud, key: secret });
   await expect.element(ui.getByRole("button", { name: /^Email/ })).toHaveAccessibleDescription(/Riverside Power/);
+  const deliver = async (subject: string, body = "Use this code on our website.", from = "Library", fromEmail = "no-reply@library.example") => expect((await fetch(new URL("/fake/gmail/incoming", cloud), {
+    method: "POST", headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+    body: JSON.stringify({ to: gmail, from, fromEmail, subject, body }),
+  })).ok).toBe(true);
   await tap(ui.getByRole("button", { name: "Internet", exact: true }));
   await act(() => ui.getByRole("textbox", { name: "Address" }).fill(url));
   await tap(ui.getByRole("button", { name: "Go", exact: true }));
@@ -624,6 +631,7 @@ it("opens only the website's own code email, never the newest bill, and returns 
   expect(ui.getByText("It hasn’t come yet.").query()).toBeNull();
   expect(ui.getByRole("button", { name: "Look again", exact: true }).query()).toBeNull();
   await mailDown(false);
+  await tap(ui.getByRole("navigation", { name: "Folders" }).getByRole("button", { name: /^Trash/ }));
   await tap(back);
   await expect.poll(() => workspace().device.surface).toBe("Browser");
   await askAboutPage();
@@ -633,11 +641,8 @@ it("opens only the website's own code email, never the newest bill, and returns 
   await expect.element(looking).toHaveAttribute("data-story", story);
   await expect.element(looking).toHaveAttribute("data-quint", "codeSearch");
   await expect.element(ui.getByRole("button", { name: /^Riverside Power.*bill is ready/ })).toBeVisible();
-  const deliver = (from: string, fromEmail: string, subject: string, body: string) => fetch(new URL("/fake/gmail/incoming", cloud), {
-    method: "POST", headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" }, body: JSON.stringify({ to: gmail, from, fromEmail, subject, body }),
-  });
-  await deliver("Library", "no-reply@library.example", "Your library sign-in code", "Your library sign-in code is 482913.");
-  await deliver("Parcel Desk", "codes@parcel-desk.test", "Your sign-in code", "Your verification code is 771204.");
+  await deliver("Your library sign-in code", "Your library sign-in code is 482913.");
+  await deliver("Your sign-in code", "Your verification code is 771204.", "Parcel Desk", "codes@parcel-desk.test");
   await expect.element(ui.getByRole("heading", { name: "Your library sign-in code", exact: true })).toBeVisible();
   await expect.element(looking).not.toBeInTheDocument();
   await expect.element(ui.getByText(/771204/)).not.toBeInTheDocument();
@@ -647,6 +652,17 @@ it("opens only the website's own code email, never the newest bill, and returns 
   await expect.poll(() => workspace().device.surface).toBe("Browser");
   expect(workspace().browser.tabs[0]?.history).toContain(url);
   await expect.element(passwords).not.toBeInTheDocument();
+  // spec/app/email.md, "Each search or content read needs current access and the user's choice"
+  await act(() => runtime.runPromise(desk.send({ type: "visit", destination: "Email" }, sentBy("Person"))));
+  await tap(ui.getByRole("button", { name: "Back to Inbox", exact: true }));
+  await expect.element(ui.getByRole("button", { name: /Your library sign-in code/ })).toBeVisible();
+  await deliver("Your library books are due");
+  for (const online of [false, true]) {
+    connectivity.mockReturnValue(online);
+    await act(() => Promise.resolve(window.dispatchEvent(new Event(online ? "online" : "offline"))));
+    await expect.poll(() => workspace().device.connectivity).toBe(online ? "Online" : "Offline");
+  }
+  await expect.element(ui.getByRole("button", { name: /Your library books are due/ })).toBeVisible();
   expect(actions).not.toContain("fill");
   expect(actions).not.toContain("click");
 });
@@ -1594,7 +1610,21 @@ it('Cues on the sample bill pages (spec/app/billCues.md, "Story: See on the page
   // spec/app/billCues.md, "When Grace names nothing, the cue is the obvious next step of the page"
   await turn("Help me pay my bill.", { text: "Tap the account number box, then type your account number.", actions: [{ kind: "beginTask", task: "PayBill", goal: "Pay my Riverside Power bill" }] });
   expect(cue()).toEqual({ at: "account", text: "Tap here, then type", tone: "instruction", detail: undefined, drawn: true });
-  website().document.querySelector<HTMLInputElement>("input[name=account]")!.value = "4417";
+  const signInPage = website().document;
+  const account = signInPage.querySelector<HTMLInputElement>("input[name=account]")!;
+  const password = signInPage.querySelector<HTMLInputElement>("input[name=password]")!.parentElement!;
+  const signInButton = signInPage.querySelector("form button")!;
+  account.previousSibling!.textContent = "User ID ";
+  password.remove();
+  signInButton.textContent = "Continue";
+  await turn("It asks for my user ID.", { text: "Type your user ID in the box.", actions: [] });
+  expect(cue()).toMatchObject({ at: "account", text: "Tap here, then type", tone: "instruction" });
+  account.value = "4417";
+  await turn("I typed my user ID.", { text: "Now go on to the next page.", actions: [] });
+  expect(cue()).toMatchObject({ at: "Continue", text: "Tap Continue", tone: "instruction" });
+  account.previousSibling!.textContent = "Account number ";
+  signInButton.before(password);
+  signInButton.textContent = "Sign in";
   // spec/app/billCues.md, "When Grace names nothing, the cue is the obvious next step of the page"
   await turn("Done.", { text: "Tap the password box, then type your password. I won't see it.", actions: [{ kind: "guide", target: "signin", emphasis: "instruction", title: "Tap Sign in" }] });
   expect(cue()).toMatchObject({ at: "password", text: "Tap here, then type", tone: "instruction" });

@@ -272,7 +272,10 @@ A reply that only repeats words of the
 question or of a chip, such as "open chase.com" to "Shall I open chase.com?",
 or mixes yes and no, is unclear: Grace asks once more and keeps
 the chips (as for unusable speech), and never acts on it (PRD: a low-confidence
-yes asks again). Words that interrupt Grace while she is still saying her
+yes asks again). A reply with other words in it, such as "How much was my Chase
+bill last month?", is a new request. So is a report that she needs help now,
+such as "I need help", even when every word of it is in Grace's question.
+Words that interrupt Grace while she is still saying her
 question, or that began before the question was there, are never an answer and
 never unclear, whatever they are: she may not have heard the question or its
 chips yet, so they are a new request, and Grace is told she was interrupted. That is
@@ -516,6 +519,7 @@ nothing, asks nothing, counts as nothing and leaves the microphone as it was,
 so her next sentence is answered. The first unusable utterance asks once; the
 second turns capture off and offers the existing Talk and Type controls. No guessed request is emitted. The repeat
 request is a question, so Grace listens for its answer as for any question.
+With her voice output off it is only written, and Grace goes on listening at once.
 An unclear answer to a question with answer chips is unusable too; Grace then
 asks for the answer again and keeps the same chips, so one tap or one clear
 word still answers it, and after a second unclear answer the chips stay on
@@ -538,7 +542,7 @@ pure def currentQuestionText(c: Conversation): str =
     c.messages.foldl("", (latest, message) =>
       if (message.author == GraceMessage and not(toldByTablet(message.text)) and not(unusablePrompt(message.text))) message.text else latest)
   else ""
-pure def unusableSpeech(c: Conversation, token: int, text: str, owner: AudioOwner, by: ConversationActor): Conversation =
+pure def unusableSpeech(c: Conversation, token: int, text: str, owner: AudioOwner, audible: bool, by: ConversationActor): Conversation =
   { ...appended(GraceMessage,
       if (c.unusable == 0)
         (if (keepsAnswers(c)) "I didn't catch your answer. Could you say it again, or tap it?" else "I didn't catch that. Could you say it again?")
@@ -546,7 +550,7 @@ pure def unusableSpeech(c: Conversation, token: int, text: str, owner: AudioOwne
         (if (keepsAnswers(c)) "Tap your answer, or tap Talk to try again." else "Use Type, or tap Talk to try again."),
       appended(HumanMessage, text, c)),
     unusable: c.unusable + 1, generation: c.generation + 1,
-    voice: c.unusable == 0, turn: if (c.unusable == 0) Speaking else Ready,
+    voice: c.unusable == 0, turn: if (c.unusable > 0) Ready else if (audible) Speaking else Listening,
     question: c.unusable == 0 or keepsAnswers(c), answers: if (keepsAnswers(c)) c.answers else List() }
 
 pure def alwaysRecognitionRetriesAreBounded(c: Conversation): bool =
@@ -754,7 +758,9 @@ before the service is listening is a busy service, not a normal end, so she is
 told to try again. When the connection cannot keep up, her words wait on the
 tablet in the same order up to the same limit; past it the service is busy, the
 microphone goes off and she is told, or told once Grace has answered if Grace is
-thinking. Words still waiting on the tablet when Grace's reply begins are
+thinking. The service takes one minute of sound in a session's first minute.
+Sound beyond that, such as words held while it connected, waits on the tablet
+and is sent once that minute has passed. Words still waiting on the tablet when Grace's reply begins are
 erased, so nothing she said before it can count as its answer. An
 exchange has at most one session. If its session is lost while Grace thinks about
 a request the person spoke, a new one opens at once and hears what the microphone
@@ -778,6 +784,9 @@ their own consent. A prepared session opens no audio connection. Only its owner
 can use it, for one exchange, while it has enough time left to connect.
 
 ```quint
+pure val speechMinuteMs: int = 60000
+pure def fitsFirstMinute(soundMs: int, sinceOpenedMs: int): bool =
+  soundMs <= speechMinuteMs or sinceOpenedMs >= speechMinuteMs
 pure def sendsHerVoice(c: Conversation): bool = c.voice and (c.turn == Listening or c.turn == Speaking or thinksAboutWhatSheSaid(c))
 pure def lawOnlyASpokenRequestIsHeardWhileGraceThinks(c: Conversation): bool =
   (sendsHerVoice(c) and c.turn == Thinking) implies (c.voice and c.pieces > 0)
@@ -943,7 +952,9 @@ quiet, or when Grace is opened without it: the notice on the screen says so.
 The message shows when the connection stops something: she sends, taps the
 microphone, or a drop cuts off Grace's answer or what she was saying. Send
 without a connection puts her words in the chat as a message marked "Waiting
-to send", which she can remove. Words she was saying when it dropped join the
+to send", which she can remove. While Grace is ready, a call for help, a problem
+at home or a message that holds a secret never waits: the tablet answers it at
+once, as it does online. Words she was saying when it dropped join the
 draft, after any words already there, and are never sent without her.
 
 ```quint

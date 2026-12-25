@@ -63,15 +63,16 @@ import type { Commitment, PriorReport } from "../gen/app__commitment.ts";
 import type { ClashConsent, FillBy, Prep } from "../gen/app__prep.ts";
 import { PageCues } from "./pageCues.vibe";
 import { type GraceHand, type ObservedPage, type OkCheck, type ValidatedTerms, Walkthrough } from "./walkthrough.vibe";
-import type { NoticeServices } from "./notices.vibe";
+import type { Offer } from "../gen/app__notices.ts";
+import { NoticeHost, type NoticeServices } from "./notices.vibe";
 import { Bills } from "./bills.vibe";
 import { type BillFound, type BillList, billOffered } from "../gen/app__bills.ts";
 import { billEmailOf, type EmailShown } from "./billMail.ts";
 import { SavedDetailsService } from "./savedDetails.vibe";
 import type { SavedDetails } from "../gen/app__savedDetails.ts";
 import type { SetupOnboarding } from "./setupOnboarding.vibe";
-import type { Handoffs } from "./handoffs.vibe";
-import type { EventRow } from "../gen/app__handoffs.ts";
+import { Handoffs } from "./handoffs.vibe";
+import type { BillPayment, EventRow } from "../gen/app__handoffs.ts";
 import type { EntryDetails } from "../gen/app__calendar.ts";
 import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarSays, homeCalendarSignIn, homeCalendarStatus, type HomeCalendarStatus, type ManagedCalendar, plannedStatus, shownReminders, sleepLine, tabletKey, upcoming } from "../gen/app__calendars.ts";
 import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeSignIn, homeStatus, type ManagedInbox, managedHomeEmails, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
@@ -289,6 +290,7 @@ const graceHandChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => 
 const okCheckChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.okChecks));
 const earlierAttemptChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.earlierAttemptChanges));
 const feeShownChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.feeShownChanges));
+const billPaymentChanges = Stream.unwrap(Effect.map(Handoffs, (handoffs) => SubscriptionRef.changes(handoffs.payments)));
 const noNumberChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.noNumberChanges));
 const walkthroughPrepChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.prepChanges));
 const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.wakeStatus)));
@@ -321,6 +323,7 @@ const graceHandStores = new WeakMap<Runtime, ValueStore<GraceHand | undefined>>(
 const okCheckStores = new WeakMap<Runtime, ValueStore<OkCheck>>();
 const feeShownStores = new WeakMap<Runtime, ValueStore<boolean>>();
 const noNumberStores = new WeakMap<Runtime, ValueStore<boolean>>();
+const billPaymentStores = new WeakMap<Runtime, ValueStore<readonly BillPayment[]>>();
 const earlierAttemptStores = new WeakMap<Runtime, ValueStore<readonly Commitment[]>>();
 const walkthroughPrepStores = new WeakMap<Runtime, ValueStore<Prep>>();
 const wakeStatusStores = new WeakMap<Runtime, ValueStore<WakeStatus>>();
@@ -440,6 +443,10 @@ export function currentPageLayer(runtime: Runtime): PageLayer {
   return runtime.runSync(Effect.flatMap(Effect.service(PageLayers), (m) => m.get()));
 }
 
+export function currentSetup(runtime: Runtime): SetupState {
+  return runtime.runSync(Effect.flatMap(Effect.service(Setup), (m) => m.get()));
+}
+
 export function leaveFullscreenPage(runtime: Runtime): Promise<unknown> {
   return runtime.runPromiseExit(Effect.flatMap(Effect.service(PageLayers), (m) => m.send({ type: "leaveFullscreen" })));
 }
@@ -487,6 +494,10 @@ function noNumberStoreFor(runtime: Runtime) {
 
 function earlierAttemptStoreFor(runtime: Runtime) {
   return createReadStreamStore(earlierAttemptStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.earlierAttempts())), earlierAttemptChanges);
+}
+
+function billPaymentStoreFor(runtime: Runtime) {
+  return createReadStreamStore(billPaymentStores, runtime, () => runtime.runSync(Effect.flatMap(Handoffs, (handoffs) => SubscriptionRef.get(handoffs.payments))), billPaymentChanges);
 }
 
 function walkthroughPrepStoreFor(runtime: Runtime) {
@@ -929,6 +940,7 @@ type WebsiteRequestActions = {
   readonly send: (event: WebsiteEvent) => Promise<void>;
   readonly current: () => ReturnType<WebsiteRequests["Service"]["get"]> extends Effect.Effect<infer A, unknown, unknown> ? A : never;
   readonly said: (id: number) => string;
+  readonly suggested: (id: number) => string | undefined;
 };
 
 const websiteActionCache = new WeakMap<Runtime, WebsiteRequestActions>();
@@ -941,6 +953,7 @@ export function websiteRequestActionsFor(runtime: Runtime): WebsiteRequestAction
     send: (event: WebsiteEvent) => runtime.runPromise(host.website(event)),
     current: () => runtime.runSync(Effect.flatMap(Effect.service(WebsiteRequests), (m) => m.get())),
     said: (id: number) => host.said.get(id) ?? "",
+    suggested: (id: number) => host.suggested.get(id),
   };
   websiteActionCache.set(runtime, actions);
   return actions;
@@ -956,6 +969,7 @@ export function useWebsiteRequests() {
     send: actions.send,
     current: actions.current,
     said: actions.said,
+    suggested: actions.suggested,
   }), [requests, can, actions]);
 }
 
@@ -1144,6 +1158,12 @@ export function useFeeShown(): boolean {
 
 export function useNoNumber(): boolean {
   const store = noNumberStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+// spec/app/handoffs.md, "A bill shows the result of the payment begun from it, and no other bill does"
+export function useBillPayments(): readonly BillPayment[] {
+  const store = billPaymentStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
@@ -1394,6 +1414,12 @@ export function useDraft(value: string, typing: boolean, resetKey?: string | num
     if (typed !== null) setTyped(null);
   }
   return [typed ?? value, setTyped];
+}
+
+// spec/app/notices.md, "A notice stays its whole lifetime unless the person closes it or acts"
+export function useLeaveAfterLifetime() {
+  const runtime = useRuntime();
+  return (offer: Offer, leave: () => void) => void runtime.runPromise(Effect.flatMap(Effect.service(NoticeHost), (host) => host.leaveAfterLifetime(offer, leave)));
 }
 
 export function useKeyboardHeight(): number {

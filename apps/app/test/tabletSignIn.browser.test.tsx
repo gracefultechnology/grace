@@ -1599,7 +1599,7 @@ it("Answers given offline survive a restart, reach the household once and in ord
     { id: "book", title: "Read the new book", outcome: "Skipped", history: { [date]: "Skipped" } },
   ]);
   const shown = (await restarted.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).reminders;
-  expect(shown.map(({ title, outcome }) => [title, outcome])).toEqual([["Walk to the park", "Done"], ["Read the new book", "Skipped"]]);
+  expect(shown.map(({ title, outcome, doneAtLabel }) => [title, outcome, doneAtLabel])).toEqual([["Walk to the park", "Done", "8:05 am"], ["Read the new book", "Skipped", ""]]);
   expect(Object.keys(localStorage).some((key) => key.includes("waiting-reminders"))).toBe(false);
 });
 
@@ -2304,11 +2304,12 @@ it("Hosted browser tablet reaches the household API via session credentials with
 it.each([true, false] as const)("Tablet confirms a pending Companion join with Yes or Not now using seniorAnswerJoin (yes=%s)", async (yes) => {
   const pairingPosts: unknown[] = [];
   let pairingRevision = 1;
-  const memberRequests = (hasCompanion: boolean) => ({
+  const memberRequests = () => ({
     householdId: "hh-join-1",
     members: [
       { memberId: "senior", role: "SeniorOwner", status: "ActiveMember", person: { name: "Margaret", hasCompanion: false } },
-      { memberId: "susan", role: "PrimaryCaregiver", status: "ActiveMember", person: { name: "Susan", hasCompanion } },
+      { memberId: "ann", role: "FamilyMember", status: "ActiveMember", person: { name: "Ann", hasCompanion: false } },
+      { memberId: "susan", role: "PrimaryCaregiver", status: "WaitingForHerYes", person: { name: "Susan", hasCompanion: false } },
     ],
   });
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
@@ -2330,7 +2331,7 @@ it.each([true, false] as const)("Tablet confirms a pending Companion join with Y
           });
         }
         if (req.path === "/api/product/enclave/circle") {
-          return Promise.resolve({ status: 200, body: JSON.stringify(memberRequests(false)) });
+          return Promise.resolve({ status: 200, body: JSON.stringify(memberRequests()) });
         }
         if (req.path === "/api/product/enclave/companion/pairing" && req.method === "GET") {
           return Promise.resolve({ status: 200, body: JSON.stringify({ area: "pairing", revision: pairingRevision, data: { inviteCode: "123456" } }) });
@@ -2360,4 +2361,58 @@ it.each([true, false] as const)("Tablet confirms a pending Companion join with Y
       },
     },
   ]);
+});
+
+// spec/app/setup.md, "Confirming a family member's Companion join answers only the pending member"
+it("Two members who join at once are each asked about once", async () => {
+  const answered: unknown[] = [];
+  let revision = 1;
+  let reads = 0;
+  let data: unknown = { inviteCode: "123456" };
+  const reply = (body: unknown) => Promise.resolve({ status: 200, body: JSON.stringify(body) });
+  const member = (memberId: string, name: string) => ({ memberId, role: "FamilyMember", status: "WaitingForHerYes", person: { name, hasCompanion: false } });
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    enclaveOrigin: "https://enclave.grace.test",
+    care: { pollIntervalMs: 50 },
+    account: {
+      ...signedInTablet("joiners-owner", "joiners-lease-1"),
+      enclaveRequest: (req) => {
+        if (req.path === "/api/product/enclave/health") return reply({ status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb", householdId: "hh-join-2" });
+        if (req.path === "/api/product/enclave/circle") return reply({ householdId: "hh-join-2", members: [member("susan", "Susan"), member("david", "David")] });
+        if (req.path !== "/api/product/enclave/companion/pairing") return reply({ ok: true });
+        if (req.method === "POST") {
+          const { data: sent } = Schema.decodeUnknownSync(Schema.Struct({ data: Schema.Struct({ memberId: Schema.String, yes: Schema.Boolean, action: Schema.String }) }))(req.body);
+          answered.push([sent.memberId, sent.yes]);
+          revision += 1;
+          data = sent;
+        } else reads += 1;
+        return reply({ area: "pairing", revision, data });
+      },
+    },
+  }));
+  const view = tabletView(runtime);
+  onTestFinished(() => view.dispose());
+  await view.render();
+  const asks = (name: string) => page.getByRole("heading", { name: `${name} wants to join`, exact: true });
+  const notNow = () => act(() => userEvent.click(page.getByRole("button", { name: "Not now", exact: true })));
+  const polledTwice = async () => {
+    const before = reads;
+    await expect.poll(() => reads).toBeGreaterThan(before + 2);
+  };
+  const declineBoth = async () => {
+    await expect.element(asks("Susan")).toBeVisible();
+    await notNow();
+    await expect.element(asks("David")).toBeVisible();
+    await notNow();
+    await polledTwice();
+    await expect.element(page.getByRole("heading", { name: /wants to join/ })).not.toBeInTheDocument();
+  };
+  await declineBoth();
+  expect(answered).toEqual([["susan", false], ["david", false]]);
+
+  revision += 1;
+  data = { action: "askAgain", inviteCode: "123456" };
+  await declineBoth();
+  expect(answered).toHaveLength(4);
 });

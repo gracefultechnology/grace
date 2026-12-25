@@ -2,8 +2,14 @@ package technology.graceful.grace;
 
 import ai.eliza.plugins.passwords.PasswordVaultAccess;
 import ai.eliza.plugins.securestore.nativeonly.JsonCredentialSlots;
+import ai.eliza.plugins.securestore.nativeonly.PasswordBackupApproval;
+import android.app.Instrumentation;
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.content.Intent;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.view.accessibility.AccessibilityNodeInfo;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PluginCall;
@@ -17,7 +23,9 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Rule;
@@ -26,6 +34,7 @@ import org.junit.rules.TemporaryFolder;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertThrows;
 
@@ -71,10 +80,12 @@ public final class GracePasswordCustodyInstrumentedTest {
  }
 
  @Test public void replacingTheDeviceCredentialKeepsItsPreviouslyBoundVaultLocked() throws Exception {
-  Context context = new ContextWrapper(target) {
+  var application = new AtomicReference<Context>();
+  Context context = Instrumentation.newApplication(GraceApplication.class, new ContextWrapper(target) {
    @Override public File getNoBackupFilesDir() { return files.getRoot(); }
-   @Override public Context getApplicationContext() { return this; }
-  };
+   @Override public Context getApplicationContext() { return application.get(); }
+  });
+  application.set(context);
   var sessions = new JsonCredentialSlots(new File(files.getRoot(), "eliza-cloud-device-account"),
     "eliza-cloud-device-account.v1", slot -> slot != null ? 1024 : 0);
   var owners = new JsonCredentialSlots(new File(files.getRoot(), "standalone-password-account"),
@@ -229,6 +240,94 @@ public final class GracePasswordCustodyInstrumentedTest {
   new JsonCredentialSlots(new File(files.getRoot(), "standalone-password-account"), "technology.graceful.grace.password.standalone-owner.v1",
    slot -> slot != null ? 1024 : 0).write("password-owner", new JSONObject().put("accountId", "a").put("organizationId", "b").toString());
   assertEquals("closed", GraceKnownSecretRedactor.redact(context, "my card").outcome);
+ }
+
+ // spec/app/setup.md, "A grant can be used once for the current request"
+ @Test public void recoveryKeyIsWrittenDownBeforeApprovalIsAskedFor() throws Exception {
+  var instrumentation = InstrumentationRegistry.getInstrumentation();
+  var activity = (MainActivity) instrumentation.startActivitySync(
+   new Intent(target, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+  var asked = java.util.Collections.synchronizedList(new ArrayList<byte[]>());
+  var recovery = new AtomicReference<GracePasswordRecovery>();
+  instrumentation.runOnMainSync(() -> recovery.set(new GracePasswordRecovery(activity,
+   (controller, operation) -> {
+    byte[] held = operation.recoveryKey.get();
+    asked.add(held == null ? null : held.clone());
+   }, () -> {}, Runnable::run, () -> {})));
+  try {
+   instrumentation.runOnMainSync(() -> recovery.get().begin(PasswordBackupApproval.Purpose.SAVE));
+   var first = recovery.get().pending();
+   assertTrue(shown("Your recovery key").isVisibleToUser());
+   assertTrue(asked.isEmpty());
+   press("Cancel");
+   instrumentation.waitForIdleSync();
+   assertTrue(asked.isEmpty());
+   assertFalse(recovery.get().isCurrent(first));
+
+   instrumentation.runOnMainSync(() -> recovery.get().begin(PasswordBackupApproval.Purpose.SAVE));
+   var written = java.util.regex.Pattern.compile("(?:[A-Za-z0-9_-]{5} ){8}[A-Za-z0-9_-]{3}");
+   String key = found(node -> node.getText() != null && written.matcher(node.getText()).matches()).getText().toString().replace(" ", "");
+   assertTrue(asked.isEmpty());
+   press("I wrote it down");
+   instrumentation.waitForIdleSync();
+   assertEquals(1, asked.size());
+   assertEquals(key, java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(asked.get(0)));
+
+   var second = recovery.get().pending();
+   assertTrue(recovery.get().isCurrent(second));
+   instrumentation.runOnMainSync(() -> recovery.get().accountChanged());
+   assertNull(second.recoveryKey.get());
+
+   instrumentation.runOnMainSync(() -> recovery.get().begin(PasswordBackupApproval.Purpose.READ));
+   found(node -> node.isEditable()).performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, text(key));
+   assertEquals(1, asked.size());
+   press("Continue");
+   instrumentation.waitForIdleSync();
+   assertEquals(2, asked.size());
+   assertEquals(key, java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(asked.get(1)));
+  } finally {
+   instrumentation.runOnMainSync(() -> recovery.get().accountChanged());
+   GraceDeviceOwner.holdForSupport(target);
+   awaitFalse(() -> GraceDeviceOwner.pinned(target));
+   target.startActivity(new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+   instrumentation.runOnMainSync(activity::finish);
+   awaitFalse(() -> GraceRemindersPlugin.isForeground(target));
+  }
+ }
+
+ private static void awaitFalse(BooleanSupplier state) throws Exception {
+  long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+  while (state.getAsBoolean() && System.nanoTime() < until) Thread.sleep(100);
+  assertFalse(state.getAsBoolean());
+ }
+
+ private static Bundle text(String value) {
+  var words = new Bundle();
+  words.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value);
+  return words;
+ }
+
+ private static void press(String label) throws Exception { assertTrue(shown(label).performAction(AccessibilityNodeInfo.ACTION_CLICK)); }
+
+ private static AccessibilityNodeInfo shown(String label) throws Exception {
+  return found(node -> node.getText() != null && label.equalsIgnoreCase(node.getText().toString()));
+ }
+
+ private static AccessibilityNodeInfo found(Predicate<AccessibilityNodeInfo> wanted) throws Exception {
+  var screen = InstrumentationRegistry.getInstrumentation().getUiAutomation();
+  long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+  while (System.nanoTime() < until) {
+   var nodes = new java.util.ArrayDeque<AccessibilityNodeInfo>();
+   var root = screen.getRootInActiveWindow();
+   if (root != null) nodes.add(root);
+   while (!nodes.isEmpty()) {
+    var node = nodes.remove();
+    if (wanted.test(node)) return node;
+    for (int at = 0; at < node.getChildCount(); at++) if (node.getChild(at) != null) nodes.add(node.getChild(at));
+   }
+   Thread.sleep(100);
+  }
+  throw new AssertionError("The recovery key screen did not show what was expected");
  }
 
  private static JSObject call(Consumer<PluginCall> method, JSObject input) throws Exception {

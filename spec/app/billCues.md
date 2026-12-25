@@ -174,14 +174,16 @@ pure def lawGreenOnlyAfterAVerifiedOutcome(v: PageView, guide: GraceGuide): bool
 
 ### When Grace names nothing, the cue is the obvious next step of the page
 
-Grace's reply may name a target on the page. When it names none, or names one the page does not show, the cue is the page's next step (`prototype/grace.js` `nextStep`): on the sign-in page the first empty box, then Sign in; on the card page the balance, or Pay card once Grace speaks of paying it and not of the bill; on the payment form the amount until one is chosen, then the date until it is typed, then Continue; on the review page the summary, or Submit payment once Grace speaks of it; after the payment the confirmation number. A box or a button gets its tap label; a figure gets the ring alone. While Grace's window is expanded the page is hidden, and while she is helping with no task, or on another company's website she opened during the bill, the page is not a step of the bill, so in those cases only a target she names is marked. Sign in is never marked while the password box is empty: Grace points at the password box instead.
+Grace's reply may name a target on the page. When it names none, or names one the page does not show, the cue is the page's next step (`prototype/grace.js` `nextStep`): on the sign-in page the first empty box, then Sign in, or Continue where the page asks for the user name alone and the password comes on the next page; on the card page the balance, or Pay card once Grace speaks of paying it and not of the bill; on the payment form the amount until one is chosen, then the date until it is typed, then Continue; on the review page the summary, or Submit payment once Grace speaks of it; after the payment the confirmation number. A box or a button gets its tap label; a figure gets the ring alone. While Grace's window is expanded the page is hidden, and while she is helping with no task, or on another company's website she opened during the bill, the page is not a step of the bill, so in those cases only a target she names is marked. Sign in is never marked while the password box is empty: Grace points at the password box instead.
 
 ```quint
+pure def asksForHerNameFirst(v: PageView): bool =
+  onPage(v, UsernameBox) and not(v.usernameTyped) and not(onPage(v, AmountChoice))
 pure def pageNext(v: PageView): List[BillTarget] =
   if (onPage(v, ConfirmationNumber)) List(ConfirmationNumber)
   else if (onPage(v, SubmitPayment))
     (if (v.mentions.includes(SubmitPayment)) List(SubmitPayment) else List(Summary))
-  else if (onPage(v, PasswordBox) or onPage(v, SignInButton))
+  else if (onPage(v, PasswordBox) or onPage(v, SignInButton) or asksForHerNameFirst(v))
     (if (onPage(v, UsernameBox) and not(v.usernameTyped)) List(UsernameBox)
      else if (onPage(v, PasswordBox) and not(v.passwordTyped)) List(PasswordBox)
      else List(SignInButton))
@@ -206,6 +208,8 @@ pure def lawNeverSignInBeforeThePassword(v: PageView, guide: GraceGuide): bool =
   | NoCue => true
   | ShowCue(c) => not(signInTooEarly(v, c.target))
 }
+pure def lawAnEmptyUserNameIsMarkedBeforeContinue(v: PageView): bool =
+  asksForHerNameFirst(v) implies pickCue(v, NoGuide) != cueAt(ContinueButton, Instruction, titleOf(ContinueButton), "")
 pure def lawAnExpandedWindowOrNoTaskMarksOnlyWhatGraceNamed(v: PageView): bool =
   ((v.expanded or not(v.helping)) and v.filling == NotFilling) implies pickCue(v, NoGuide) == NoCue
 ```
@@ -253,6 +257,7 @@ pure val formView: PageView = {
 }
 pure val vValues = Set(
   signInView, { ...signInView, passwordTyped: true }, { ...signInView, usernameTyped: false }, { ...signInView, helping: false },
+  { ...signInView, shown: List(UsernameBox, ContinueButton) }, { ...signInView, shown: List(UsernameBox, ContinueButton), usernameTyped: false },
   { ...signInView, shown: List(Balance, PayCard), mentions: List(PayCard) },
   { ...signInView, shown: List(Balance, PayCard), mentions: List(PayCard, Balance), expanded: true },
   formView, { ...formView, amountChosen: true }, { ...formView, amountChosen: true, dateTyped: true },
