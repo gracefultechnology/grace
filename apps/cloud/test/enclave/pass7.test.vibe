@@ -1361,7 +1361,6 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       const reminders = () => invokeRoute({ method: "GET", path: "/api/product/enclave/reminders", account: "acc_p7_senior" })
       const stands = (try reminders()).body
       try expectDeep([stands.revision, (stands.reminders as ReadonlyArray<Record<string, unknown>>)[0]?.timeIso], [10, "7:40 am"])
-      const store = try Store
       const stored = "SELECT state_json, revision FROM grace_reminders_state WHERE household_id = 'hh_pass7'"
       const unreadableList = JSON.stringify({ reminders: [plan, { id: "rem-3", title: "Call Dan" }] })
       try store.transaction(effect (tx) => try tx.query(
