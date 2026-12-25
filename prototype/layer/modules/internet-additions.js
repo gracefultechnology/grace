@@ -448,7 +448,7 @@ function chaseStep() {
   const site = S.site;
   if (S.paid && ['signin', 'account', 'pay', 'review'].includes(S.page)) return [null, `${scheduledWords()} ${leaveWords() || (S.page === 'review' ? 'Tap Back.' : '')}`.trim()];
   switch (S.page) {
-    case 'signin': return site.password ? ['signin', 'Tap Sign in.'] : fillsChase() ? ['pwfill', 'Tap Fill my saved password.'] : ['password', 'Tap the password box, then type your password.'];
+    case 'signin': return site.password ? ['signin', 'Tap Sign in.'] : savedChaseNext() ? ['ws-pwsaved', 'Tap Saved Chase login to see your password.'] : ['password', 'Tap the password box, then type your password.'];
     case 'account': return ['paycard', 'You’re signed in. Tap Pay card.'];
     case 'pay':
       if (!site.amount) return ['amount', `Tap Statement balance, ${AMOUNTS.statement}.`];
@@ -462,7 +462,7 @@ function chaseStep() {
 }
 
 const PAY_AGAIN_TARGETS = ['password', 'signin', 'paycard', 'amount', 'date', 'continue', 'submit'];
-const fillsChase = () => !!(LAYER.need('passwords') && LAYER.need('passwords').fillsChase());
+const savedChaseNext = () => !!(LAYER.need('passwords') && LAYER.need('passwords').chaseLoginNext());
 
 function spokenDate(typed) {
   const [month, day, year] = String(typed || '').split('/').map(Number);
@@ -482,9 +482,9 @@ function guideChase(target, text) {
 
 const onChase = () => S.view === 'browser' && !S.browserClosed && !activePage() && S.page !== 'newtab';
 const pointAtPassword = () => {
-  S.guide = fillsChase() ? { target: 'pwfill', kind: 'instruction', title: 'Tap Fill my saved password', detail: '', scrollUntil: Date.now() + 20000 } : { target: 'password', kind: 'instruction', title: 'Tap the password box', detail: '', scrollUntil: Date.now() + 20000 };
+  S.guide = savedChaseNext() ? { target: 'ws-pwsaved', kind: 'instruction', title: 'Tap Saved Chase login', detail: '', scrollUntil: Date.now() + 20000 } : { target: 'password', kind: 'instruction', title: 'Tap the password box', detail: '', scrollUntil: Date.now() + 20000 };
 };
-const signInWords = () => (fillsChase() ? 'Tap Fill my saved password.' : 'Tap the password box to sign in.');
+const signInWords = () => (savedChaseNext() ? 'Tap Saved Chase login to see your password.' : 'Tap the password box to sign in.');
 const billOwed = () => {
   const bill = LAYER.need('chaseBill');
   return bill && !S.paid && bill.bill.submittedAt === null ? bill.bill : null;

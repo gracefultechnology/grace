@@ -204,9 +204,9 @@ function helpPayBill(source) {
   S.task = true;
   S.history.push({ role: 'user', content: `[Event] Margaret tapped “Help me pay this bill” on her Chase statement (${BILL.amount}, due ${BILL.due}) in ${source}. The tablet opened Chase’s sign-in page.` });
   const passwords = LAYER.need('passwords');
-  const fills = passwords && passwords.fillsChase();
-  graceBeside(fills ? 'Here’s Chase’s sign-in page. Tap Fill my saved password.' : 'Here’s Chase’s sign-in page. Tap the password box, then type your password.');
-  S.guide = fills ? { target: 'pwfill', kind: 'instruction', title: 'Tap Fill my saved password', detail: '', scrollUntil: Date.now() + 20000 } : { target: 'password', kind: 'instruction', title: 'Tap the password box', detail: '', scrollUntil: Date.now() + 20000 };
+  const saved = passwords && passwords.chaseLoginNext();
+  graceBeside(saved ? 'Here’s Chase’s sign-in page. Tap Saved Chase login to see your password.' : 'Here’s Chase’s sign-in page. Tap the password box, then type your password.');
+  S.guide = saved ? { target: 'ws-pwsaved', kind: 'instruction', title: 'Tap Saved Chase login', detail: '', scrollUntil: Date.now() + 20000 } : { target: 'password', kind: 'instruction', title: 'Tap the password box', detail: '', scrollUntil: Date.now() + 20000 };
 }
 
 function billRow(source) {

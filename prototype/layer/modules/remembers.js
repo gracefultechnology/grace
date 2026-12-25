@@ -34,8 +34,13 @@ function detailRow(detail) {
   return `<div class="a-row gx-rem-row" role="button" tabindex="0" data-ax="gx-remember-open:${esc(detail.id)}" data-t="remember-${esc(detail.id)}"><div><div class="a-ttl">${esc(detail.label)}</div><div class="a-sub">${esc(detail.value)}</div></div><span class="chev">${axi('chevR', 26, 2.4)}</span></div>`;
 }
 
+const savedNow = (draft) => {
+  const saved = memory.details.find((detail) => detail.label.toLowerCase() === draft.label.toLowerCase() && detail.value !== draft.value);
+  return saved ? `<div class="a-sub">${esc(`Saved now: ${saved.value}`)}</div>` : '';
+};
+
 function draftRow(draft) {
-  return `<div class="a-row a-new gx-remember-draft" data-t="remember-draft"><div><div class="a-ttl">${esc(draft.label)}</div><div class="a-sub">${esc(draft.value)}</div></div><span class="a-btns"><button class="a-btn" data-ax="gx-remember-draft-no">Not now</button><button class="a-btn prom" data-ax="gx-remember-keep" data-t="remember-keep">Keep</button></span></div>`;
+  return `<div class="a-row a-new gx-remember-draft" data-t="remember-draft"><div><div class="a-ttl">${esc(draft.label)}</div><div class="a-sub">${esc(draft.value)}</div>${savedNow(draft)}</div><span class="a-btns"><button class="a-btn" data-ax="gx-remember-draft-no">Not now</button><button class="a-btn prom" data-ax="gx-remember-keep" data-t="remember-keep">Keep</button></span></div>`;
 }
 
 function siteRow(site) {

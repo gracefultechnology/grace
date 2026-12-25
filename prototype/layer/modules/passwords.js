@@ -37,7 +37,7 @@ const CLOSED_ANSWERS = {
 const SITE_COLORS = ['--gx-avatar-2', '--gx-avatar-1', '--gx-avatar-3', '--gx-avatar-6', '--gx-avatar-5', '--gx-avatar-4'];
 
 const paymentCards = [{ last: '4242', expires: '09/30' }];
-const vault = { phase: 'ready', problem: null, items: SAVED.map((item) => ({ ...item })), page: { kind: 'list' }, confirmDelete: null, confirmLink: false, fill: true, backedUp: true, backupDown: false, active: false, nextId: 1 };
+const vault = { phase: 'ready', problem: null, items: SAVED.map((item) => ({ ...item })), page: { kind: 'list' }, confirmDelete: null, confirmLink: false, backedUp: true, backupDown: false, active: false, nextId: 1 };
 let openTimer = null;
 
 const itemById = (id) => vault.items.find((item) => item.id === id) || null;
@@ -72,7 +72,6 @@ moduleStyle.textContent = `
 #awin .gx-pw .gx-pw-actions .a-btn{margin:0}
 .gx-pw-facts .a-row.gx-pw-reveal{cursor:pointer}
 .gx-pw-tap{display:inline-flex;align-items:center;gap:10px}
-#pg .sbtn2.gx-pw-fill-inline{display:flex;align-items:center;gap:8px;margin-top:12px;background:transparent;color:var(--gx-site-brand);box-shadow:inset 0 0 0 1px var(--gx-site-brand)}
 .gx-pw-faded{opacity:.45;display:block}
 .gx-pw-home-lock{display:grid;place-items:center;flex:1;min-height:0}
 .gx-pw-home-lock svg{width:min(52%,200px);height:auto;max-height:100%}
@@ -204,7 +203,7 @@ function footRows() {
   const backup = vault.backupDown
     ? `<p class="a-s" ${BACKUP_STORY}>Grace can’t back up these passwords right now. They are saved on this tablet.</p>`
     : `<div class="a-row" role="button" tabindex="0" ${BACKUP_STORY} data-ax="gx-pw-page:backup" data-t="pw-backup"><span class="gx-pw-mark">${axi('cloud', 28, 2)}</span><div style="min-width:0"><div class="a-ttl">${esc(backupTitle())}</div><div class="a-sub">${esc(backupWords())}</div></div><span class="chev">${axi('chevR', 28, 2.2)}</span></div>`;
-  return `<div class="gx-pw-foot gx-pw"><div class="a-row" role="button" tabindex="0" data-ax="gx-pw-page:autofill" data-t="pw-autofill"><span class="gx-pw-mark">${axi('key', 28, 2)}</span><div class="a-ttl">Let Grace fill passwords</div><span class="chev">${axi('chevR', 28, 2.2)}</span></div>${backup}</div>`;
+  return `<div class="gx-pw-foot gx-pw">${backup}</div>`;
 }
 
 function detailPage(item, shown) {
@@ -214,7 +213,7 @@ function detailPage(item, shown) {
     <div class="a-row"><div class="a-sub">Username</div><span class="gx-pw-value">${esc(item.user)}</span></div>
     <div class="a-row gx-pw-reveal" role="button" tabindex="0" aria-label="${shown ? 'Password shown. Tap to hide' : 'Password. Tap to show'}" data-ax="gx-pw-show" data-t="pw-show"><div class="a-sub">Password</div>${secret}</div>
   </div>
-  <div class="gx-pw-actions a-btns"><button class="a-btn" data-ax="gx-pw-change" data-t="pw-change">${axi('pencil', 22, 2.2)}Change</button><button class="a-btn warn" data-ax="gx-pw-delete" data-t="pw-delete">${axi('trash', 22, 2.2)}Delete</button></div></div>`;
+  <div class="gx-pw-actions a-btns"><button class="a-btn" data-ax="gx-pw-copy" data-t="pw-copy">Copy password</button><button class="a-btn" data-ax="gx-pw-change" data-t="pw-change">${axi('pencil', 22, 2.2)}Change</button><button class="a-btn warn" data-ax="gx-pw-delete" data-t="pw-delete">${axi('trash', 22, 2.2)}Delete</button></div></div>`;
 }
 
 function field(label, key, value, { secret, placeholder, last }) {
@@ -230,10 +229,6 @@ function formPage() {
     return `<div class="gx-pw fcol"><p class="a-s" style="margin:0 0 18px">Change it on ${esc(item.site)}’s website first, then type the new one here.</p><div class="fgrp">${field('New password', 'secret', draft.secret, { secret: true, placeholder: 'Type the new password', last: true })}</div></div>`;
   }
   return `<div class="gx-pw fcol"><div class="fgrp">${field('Website', 'site', draft.site, { placeholder: 'For example: chase.com' })}${field('Username', 'user', draft.user, { placeholder: 'Your username or email' })}${field('Password', 'secret', draft.secret, { secret: true, placeholder: 'Type the password', last: true })}</div></div>`;
-}
-
-function autofillPage() {
-  return `<div class="gx-pw"><div class="a-row" role="switch" aria-checked="${vault.fill}" aria-label="Let Grace fill passwords" tabindex="0" data-ax="gx-pw-fill" data-t="pw-fill"><div class="a-b" style="min-width:0">Grace fills your saved password when a website asks. You still tap Sign in yourself.</div><span class="a-sw${vault.fill ? '' : ' off'}"></span></div></div>`;
 }
 
 const BACKED_UP_AT = 362;
@@ -264,7 +259,6 @@ LAYER.view('passwords', {
     if (page.kind === 'add') return { title: 'Add a password', back: ['Passwords', 'gx-pw-back'], actions: [{ t: 'Save', k: 'gx-pw-save', prom: true, dis: !formReady() }] };
     if (page.kind === 'change') return { title: `Change ${itemById(page.id).site} password`, back: [itemById(page.id).site, 'gx-pw-back:detail'], actions: [{ t: 'Save', k: 'gx-pw-save', prom: true, dis: !formReady() }] };
     if (page.kind === 'cards') return { title: 'Payment cards', back: ['Passwords', 'gx-pw-back'] };
-    if (page.kind === 'autofill') return { title: 'Let Grace fill passwords', back: ['Passwords', 'gx-pw-back'] };
     if (page.kind === 'backup') return { title: backupTitle(), back: ['Passwords', 'gx-pw-back'] };
     return vault.items.length ? { ...from, actions: [{ t: 'Add a password', ic: 'plus', prom: 1, k: 'gx-pw-add' }] } : from;
   },
@@ -280,14 +274,13 @@ LAYER.view('passwords', {
     if (page.kind === 'detail') return detailPage(itemById(page.id), page.shown);
     if (page.kind === 'add' || page.kind === 'change') return formPage();
     if (page.kind === 'cards') return cardPage();
-    if (page.kind === 'autofill') return autofillPage();
     if (page.kind === 'backup') return backupPage();
     return listPage();
   },
   state: () => {
     const page = vault.page;
     if (vault.phase !== 'ready') return 'Passwords: a private screen. Grace cannot see what is on it.';
-    if (page.kind === 'detail') return 'Passwords: a private screen showing one saved password. Tap the password row to show it (pw-show). Buttons: Change (pw-change), Delete (pw-delete).';
+    if (page.kind === 'detail') return 'Passwords: a private screen showing one saved password. Tap the password row to show it (pw-show). Buttons: Copy password (pw-copy), Change (pw-change), Delete (pw-delete).';
     if (page.kind === 'add' || page.kind === 'change') return 'Passwords: a private form. Margaret types here herself; Save is at the top right.';
     return `Passwords: a private screen. ${vault.items.length ? 'Add a password is at the top right.' : 'No passwords yet; Add a password (pw-add).'}`;
   },
@@ -328,7 +321,7 @@ document.addEventListener('keydown', (event) => {
 });
 
 document.addEventListener('keydown', (event) => {
-  if ((event.key === 'Enter' || event.key === ' ') && event.target.matches && event.target.matches('.gx-pw [role="button"], .gx-pw [role="switch"]')) {
+  if ((event.key === 'Enter' || event.key === ' ') && event.target.matches && event.target.matches('.gx-pw [role="button"]')) {
     event.preventDefault();
     event.target.click();
   }
@@ -402,8 +395,8 @@ LAYER.act('pw-delete-yes', () => {
   X._key = null;
   LAYER.tell({ t: `${item.site} password deleted` });
 });
-LAYER.act('pw-fill', () => {
-  vault.fill = !vault.fill;
+LAYER.act('pw-copy', () => {
+  LAYER.tell({ t: `${itemById(vault.page.id).site} password copied` });
 });
 LAYER.act('pw-ask-grace', () => {
   LAYER.grace('Tell me which website it’s for, and I’ll help you reset that password there.');
@@ -445,6 +438,7 @@ function localAnswer(text) {
   if (/\b(add|new|save)\b/.test(lower)) return { say: 'Tap Add a password at the top. Then type the website, your username and the password.', guide: page.kind === 'list' && vault.items.length ? null : { target: 'pw-add', kind: 'instruction', title: 'Tap Add a password' } };
   if (/\b(change|reset|update)\b/.test(lower)) return page.kind === 'detail' ? { say: 'Tap Change. Change it on the website first, then type the new one here.', guide: { target: 'pw-change', kind: 'instruction', title: 'Tap Change' } } : { say: 'Tap the website’s name, then Change.' };
   if (/\b(delete|remove|forget)\b/.test(lower)) return page.kind === 'detail' ? { say: 'Tap Delete. Passwords asks you before it deletes anything.', guide: { target: 'pw-delete', kind: 'point' } } : { say: 'Tap the website’s name, then Delete.' };
+  if (/\bcopy\b/.test(lower) && page.kind === 'detail') return { say: 'Tap Copy password, then paste it on the website.', guide: { target: 'pw-copy', kind: 'instruction', title: 'Tap Copy password' } };
   if (/\b(show|see|what|forgot|forget|copy)\b/.test(lower)) return page.kind === 'detail' ? { say: 'Tap the password to see it. I can’t see it myself.', guide: { target: 'pw-show', kind: 'instruction', title: 'Tap the password' } } : { say: 'Tap the website’s name, then tap the password. I can’t see your passwords.' };
   return { say: 'Tap a website to see its password. Only you can see them; I never do.' };
 }
@@ -525,29 +519,23 @@ LAYER.canned((text) => {
   return vault.items.length ? 'Here are your passwords. Only you can see them; I never do.' : 'You have no saved passwords yet. When you sign in to a website, I can save the password for you.';
 });
 
-const chaseFill = () => (vault.fill && vault.phase === 'ready' && !vault.problem ? itemById('chase') : null);
-const fillOffered = () => !!chaseFill() && X.online && S.view === 'browser' && !S.browserClosed && S.page === 'signin' && !S.site.password && !(LAYER.need('browserPages') && LAYER.need('browserPages').active());
+const savedChase = () => vault.phase === 'ready' && !vault.problem && !!itemById('chase');
+const chaseSignIn = () => X.online && S.view === 'browser' && !S.browserClosed && S.page === 'signin' && !S.site.password && !(LAYER.need('browserPages') && LAYER.need('browserPages').active());
+let openedFromChase = false;
 
-function paintFillButton() {
-  const box = fillOffered() && $('pg').querySelector('[data-t="password"]');
-  if (box && !$('pg').querySelector('[data-gx-pw-fill]')) box.insertAdjacentHTML('afterend', `<button class="sbtn2 gx-pw-fill-inline" data-gx-pw-fill data-t="pwfill">${axi('key', 22, 2.2)}Fill my saved password</button>`);
-}
+LAYER.act('pw-from-chase', () => {
+  openedFromChase = true;
+  S.guide = null;
+  X.guide = null;
+  LAYER.need('passwords').openFrom(['Chase', 'gx-pw-to-chase']);
+});
+LAYER.act('pw-to-chase', () => {
+  S.view = 'browser';
+  X._key = null;
+  S.guide = { target: 'password', kind: 'instruction', title: 'Tap the password box', detail: '', scrollUntil: Date.now() + 20000 };
+});
 
-new MutationObserver(paintFillButton).observe($('pg'), { childList: true });
-
-addEventListener('pointerdown', (event) => {
-  if (!event.target.closest || !event.target.closest('[data-gx-pw-fill]') || !fillOffered()) return;
-  event.preventDefault();
-  event.stopPropagation();
-  S.site.password = chaseFill().secret;
-  G.closeKb();
-  S.offer = null;
-  S.guide = { target: 'signin', kind: 'instruction', title: 'Tap Sign in', detail: '', scrollUntil: Date.now() + 20000 };
-  LAYER.need('browserPages').reply('[What Margaret just did on the page] Margaret tapped Fill my saved password. Passwords filled Chase’s password box; you can’t see it.', 'Your saved password is in. Tap Sign in.');
-  G.render();
-}, true);
-
-LAYER.rule('browser', 'Chase sign-in: when Passwords has Chase and “Let Grace fill passwords” is on, a “Fill my saved password” button (target pwfill) sits under the password box: say “Here’s Chase’s sign-in page. Tap Fill my saved password.”, then “Tap Sign in.”: one step at a time. Only when Passwords has nothing for Chase or filling is off, say “Tap the password box, then type your password.”');
+LAYER.rule('browser', 'Chase sign-in: when Passwords has Chase, a “Saved Chase login” button (target ws-pwsaved) is in the browser’s top bar. It opens Passwords, where Margaret shows or copies her password; nothing is filled in for her. Say “Here’s Chase’s sign-in page. Tap Saved Chase login to see your password.”, then “Tap the password box, then type your password.”, then “Tap Sign in.”: one step at a time. When Passwords has nothing for Chase, say “Tap the password box, then type your password.”');
 
 LAYER.states('Passwords', () => [
   ...(vault.items.length ? [{ label: 'No passwords yet', run: () => { vault.items = []; } }] : []),
@@ -568,13 +556,13 @@ LAYER.provide('passwords', {
   },
   hasAny: () => vault.items.length > 0,
   siteIn: (text) => (vault.items.find((item) => text.includes(item.site.toLowerCase())) || {}).id || null,
-  fillsChase: () => !!chaseFill(),
+  chaseLoginOffered: () => savedChase() && chaseSignIn(),
+  chaseLoginNext: () => savedChase() && !openedFromChase,
   lookupByHost: (host) => {
-    if (!vault.fill || vault.phase !== 'ready' || vault.problem) return null;
+    if (vault.phase !== 'ready' || vault.problem) return null;
     const item = vault.items.find((entry) => entry.address === String(host).toLowerCase());
     return item ? { user: item.user } : null;
   },
-  autofillEnabled: () => vault.fill && vault.phase === 'ready' && !vault.problem,
   setProblem: (problem) => {
     vault.problem = VAULT_WORDS[problem] ? problem : null;
     vault.active = false;

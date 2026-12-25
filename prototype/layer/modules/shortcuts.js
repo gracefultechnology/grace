@@ -617,15 +617,18 @@ function paintToolbar() {
   if (!bar) return;
   const existing = bar.querySelector('.gx-bz-ctx');
   const site = S.view === 'browser' && !S.browserClosed && X.online ? activeBrowserSite() : null;
-  if (!site) {
+  const pw = LAYER.need('passwords');
+  const chase = !site && pw && pw.chaseLoginOffered();
+  if (!site && !chase) {
     if (existing) existing.remove();
     return;
   }
-  const st = webState[site.id];
-  const pw = LAYER.need('passwords');
+  const st = site && webState[site.id];
   const savedLogin = st && st.showLogin && !st.signedIn && !(st.user && st.pass) && pw && pw.lookupByHost ? pw.lookupByHost(site.host) : null;
   let html = '';
-  if (savedLogin) {
+  if (chase) {
+    html = `<button class="gx-bz-ctx gx-bz-login" data-t="ws-pwsaved" data-story='spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"' data-quint="browserToolbarAction" data-ax="gx-pw-from-chase">${axi('key', 18, 2.2)}Saved Chase login</button>`;
+  } else if (savedLogin) {
     html = `<button class="gx-bz-ctx gx-bz-login" data-t="ws-pwsaved" data-story='spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"' data-quint="browserToolbarAction" data-ax="gx-shortcut-passwords">${axi('key', 18, 2.2)}Saved ${esc(site.title)} login</button>`;
   } else if (st && st.showLogin && !st.signedIn && !(st.user && st.pass)) {
     html = `<button class="gx-bz-ctx gx-bz-login" data-story='spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"' data-quint="browserToolbarAction" data-ax="gx-shortcut-passwords">Open Passwords</button>`;
