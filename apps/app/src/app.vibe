@@ -54,6 +54,7 @@ import { reminderPlugin, type AccountBridge, type ReminderPlugin } from "./accou
 import { updaterPlugin, type GraceUpdaterPlugin } from "./updaterPlugin.ts"
 import { updates } from "./updates.vibe"
 import { notices } from "./notices.vibe"
+import { bills } from "./bills.vibe"
 import { savedDetails } from "./savedDetails.vibe"
 import { setupOnboarding, SetupOnboarding } from "./setupOnboarding.vibe"
 import { homeShortcuts } from "./shortcuts.vibe"
@@ -203,7 +204,8 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   )
   const walked = Layer.provideMerge(pageCues, Layer.provideMerge(Layer.provide(walkthrough, tabletStorage), enclaved))
   const cared = Layer.provideMerge(Layer.provide(carePlatform(platform.privateView ?? privateViewPlugin, platform.care, activeReminders, platform.native ? platform.waitingReminders ?? reminderRecords : undefined, platform.native ? platform.keptReminders ?? keptReminderRecords : undefined), Layer.merge(tabletStorage, Layer.provide(websiteTouch, walked))), walked)
-  const noticed = Layer.provideMerge(Layer.provide(notices(wifi, activeReminders, platform.native ? platform.display ?? preferenceDevice : undefined), tabletStorage), cared)
+  const billed = Layer.provideMerge(Layer.provide(bills, tabletStorage), cared)
+  const noticed = Layer.provideMerge(Layer.provide(notices(wifi, activeReminders, platform.native ? platform.display ?? preferenceDevice : undefined), tabletStorage), billed)
   const deviceAccount = platform.native || platform.account !== undefined
   const shell = Layer.provideMerge(Layer.mergeAll(pageHost, started(platform.onboarding === true), persistPreferences(records), connectivity(wifi), keyboard(plugin), services(cloud, platform.native ? platform.microsoft : undefined), browserGuide(platform.native, host.guideDecision), graceAccount(deviceAccount, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup, platform.display ?? preferenceDevice, platform.native ? platform.privateView : undefined)), noticed)
   const managed = Layer.provideMerge(Layer.mergeAll(managedReads(deviceAccount, platform.native ? platform.keptAppointments ?? keptAppointmentRecords : undefined), applyDeviceChoices(platform.native ? platform.display ?? preferenceDevice : undefined), fileLibrary(activeAccount), localPii(platform.agent, platform.localPii, platform.privateView ?? privateViewPlugin, platform.vault ?? vault)), shell)

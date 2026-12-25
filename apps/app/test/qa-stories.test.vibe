@@ -22,6 +22,7 @@ import * as SavedDetailsModel from "../gen/app__savedDetails.effect.vibe"
 import * as Setup from "../gen/app__setup.effect.vibe"
 import * as Shell from "../gen/app__shell.effect.vibe"
 import * as Surface from "../gen/app__surface.effect.vibe"
+import { codeLook, codeSearch } from "../gen/app__browserControls.effect.vibe"
 import { validKey, validProposal, validWalkthrough } from "../gen/app__task.effect.vibe"
 import * as TaskCalendar from "../gen/app__taskCalendar.effect.vibe"
 import { validWalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
@@ -39,11 +40,13 @@ import { Agent, settingSteps, visitSteps } from "../src/agent.vibe"
 import { application } from "../src/app.vibe"
 import { billChoices, billLines, billWords, fillOffer, readBill } from "../src/billFacts.ts"
 import { detectBillInMessage } from "../src/mail.vibe"
+import { codeLetterFor } from "../src/managedReads.vibe"
 import { CalendarNews } from "../src/calendar.vibe"
 import { dayOf, instant, shownDays, startDay } from "../src/calendarWindow.vibe"
 import { CarePlatform } from "../src/carePlatform.vibe"
 import { commitmentJournal } from "../src/commitmentJournal.vibe"
-import { Conversation } from "../src/conversation.vibe"
+import type { Interaction } from "../gen/app__interaction.effect.vibe"
+import { Conversation, followReadBacks } from "../src/conversation.vibe"
 import { APP_ENCLAVE_ENDPOINTS } from "../src/enclaveClient.vibe"
 import { SpeechActions } from "../src/graceSpeech.vibe"
 import { Handoffs, handoffs } from "../src/handoffs.vibe"
@@ -61,6 +64,10 @@ import { seededCareBoundary, testRemindersFixture } from "./careFixtures.ts"
 import { confirmPasswordApproval } from "../src/passwordBackupConsent.vibe"
 import { Passwords } from "../src/passwords.vibe"
 import { withhold } from "../src/private.ts"
+import { answerBill, type BillFound, billFrom, type BillList, billOffered, canRecordResult, initial as noBills, type KeptBill, noBill, payAnswer, sameBillAs } from "../gen/app__bills.effect.vibe"
+import { billEmailOf } from "../src/billMail.ts"
+import { Bills, billsTold, resultsOf, websiteBillOf } from "../src/bills.vibe"
+import { HomeShortcuts } from "../src/shortcuts.vibe"
 import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
 import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
 import { webView } from "../src/surfacePlugin.ts"
@@ -410,8 +417,10 @@ effect function readyWorkspaceWithLoadedSite(url: string) {
 
 effect function openGraceOnInternet() {
   const desk = try Workspace.Machine
+  for (let turn = 0; turn < 200; turn += 1) try Effect.yieldNow
   try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: false, observation: false } }, sentBy("Host"))
   try desk.send({ type: "openGrace" }, sentBy("Person"))
+  try Stream.runHead(Stream.filter(desk.changes, ({ assistant }) => assistant.conversation.messages.length > 0))
   try desk.send({ type: "visit", destination: "Browser" }, sentBy("Person"))
   return desk
 }
@@ -981,13 +990,218 @@ describe("Grace story-driven QA coverage", () => {
       const withBill = try box.get()
       try box.send({ type: "confirmBill", selection: Email.billSelection(withBill), confirmed: true }, sentBy("MailUser"))
       const handoffService = try Handoffs
-      const opened = try handoffService.openFromEmail(try box.get())
+      const elsewhere = try handoffService.openFromEmail(try box.get(), "https://utility.example.unrelated.example")
+      const beforeOpening = try desk.get()
+      const opened = try handoffService.openFromEmail(try box.get(), "https://my.utility.example/")
       const reg = try handoffService.get()
       const afterDesk = try desk.get()
       try Effect.try(() => {
+        assert.isFalse(elsewhere)
+        assert.notEqual(beforeOpening.device.surface, "Browser")
         assert.isTrue(opened)
         assert.isAbove(reg.bindings.length, 0)
         assert.equal(afterDesk.device.surface, "Browser")
+        assert.include(JSON.stringify(afterDesk.browser), "https://my.utility.example")
+      })
+    }
+  })
+
+  // spec/app/bills.md, "Story: See a bill that came by email, and say if it is mine"
+  // spec/app/bills.md, "An email is only read, never obeyed: what it says cannot choose where, whom or how much she pays"
+  it.effect("a bill email is read for its facts, and a forged, look-alike, spam or paid one never asks if it is hers", () => effect {
+    try Effect.try(() => {
+      const today = dayOf(Date.UTC(2026, 6, 14, 12))
+      const passed = "mx.google.com; dkim=pass header.i=@utility.example; dmarc=pass header.from=utility.example"
+      const water = { ref: "acct-1/bill-1", from: "Utility Water Billing <billing@mail.utility.example>", fromAddress: "billing@mail.utility.example", subject: "Your water bill is ready",
+        body: "Account ending in 4471. Amount due: $64.20. Due date: July 24, 2026. Pay at https://pay.elsewhere.example now.", spam: false, authentication: passed }
+      const read = (change: Partial<typeof water>, herSites: readonly string[] = []) => billEmailOf({ ...water, ...change }, today, herSites)
+      const offered = (change: Partial<typeof water>, herSites: readonly string[] = []) => billOffered(noBills, read(change, herSites))
+      const seen = read({})
+      assert.deepEqual(seen.mention, { ref: "acct-1/bill-1", payee: "Utility Water", site: "utility.example", account: "4471", dueDay: today + 10, amount: { known: true, amount: 6420 }, paysItself: false })
+      assert.equal(seen.sender, "SenderPassed")
+      assert.notInclude(JSON.stringify(seen), "elsewhere")
+      assert.equal(offered({}), "AskIfHers")
+      assert.equal(offered({ authentication: "" }), "AskIfHers")
+      assert.equal(read({ authentication: "" }).sender, "SenderNotChecked")
+      assert.equal(offered({ authentication: "mx.google.com; dmarc=fail header.from=utility.example" }), "CautionOnly")
+      assert.equal(offered({ authentication: "mx.google.com; dmarc=pass header.from=other.example" }), "CautionOnly")
+      const forged = `mx.google.com; spf=pass (google.com: domain of dmarc=pass@evil.example designates 203.0.113.4 as permitted sender) smtp.mailfrom="dmarc=pass@evil.example"; dmarc=fail (p=NONE sp=NONE dis=NONE) header.from=utility.example`
+      assert.equal(read({ authentication: forged }).sender, "SenderFailed")
+      assert.equal(offered({ authentication: forged }), "CautionOnly")
+      assert.deepEqual([
+        `mx.google.com; spf=pass (google.com: domain of dmarc=pass@evil.example designates 203.0.113.4 as permitted sender) smtp.mailfrom="dmarc=pass header.from=utility.example"`,
+        `mx.google.com; spf=pass smtp.mailfrom="a; dmarc=pass header.from=utility.example"`,
+        `mx.google.com; spf=pass (google.com: domain of "a) ; dmarc=pass header.from=utility.example ("@evil.example designates 203.0.113.4)`,
+        "mx.google.com; dmarc=pass header.from=utility.example; dmarc=pass header.from=utility.example",
+        "mx.google.com; dkim=pass header.i=@evil.example; spf=pass smtp.mailfrom=header.i=@utility.example",
+      ].map((authentication) => read({ authentication }).sender), Array.from({ length: 5 }, () => "SenderNotChecked"))
+      assert.equal(read({ authentication: "mx.google.com; dkim=pass header.i=@utility.example header.s=s1; dkim=pass header.i=@sender.example; spf=pass (google.com: domain of a@sender.example designates 203.0.113.4) smtp.mailfrom=a@sender.example; dmarc=pass (p=REJECT) header.from=utility.example" }).sender, "SenderPassed")
+      assert.equal(offered({ spam: true }), "CautionOnly")
+      assert.equal(offered({ fromAddress: "billing@paypa1.com", authentication: "mx.google.com; dmarc=pass header.from=paypa1.com" }, ["paypal.com"]), "CautionOnly")
+      assert.equal(offered({ fromAddress: "someone@gmail.com", authentication: "" }), "NothingOffered")
+      assert.equal(offered({ subject: "Thank you for your payment", body: "We received your payment of $64.20." }), "NothingOffered")
+      assert.equal(offered({ subject: "Lunch on Sunday?", body: "Would you like to come?" }), "NothingOffered")
+      assert.equal(offered({ body: "Amount due: $64.20. Due date: July 24, 2026. It will be paid automatically on the 24th." }), "PaysItself")
+      assert.isFalse(read({ body: "Amount due: $64.20. Due date: July 24, 2026. Sign up and it will be paid automatically." }).mention.paysItself)
+      assert.isFalse(read({ body: "Amount due: $64.20. Amount due: $12.00. Due date: July 24, 2026." }).mention.amount.known)
+    })
+  })
+
+  // spec/app/bills.md, "Story: Grace keeps one record of each of my bills"
+  // spec/app/bills.md, "Story: Remind me before my bill is due"
+  // spec/app/bills.md, "Help me pay opens an address from her own Home shortcuts, never one from the email"
+  it.effect("Bills keeps one record on her own answer, one reminder on her tap, and her own word that she paid it", () => effect {
+    const at = Date.UTC(2026, 6, 14, 12)
+    try TestClock.setTime(at)
+    provide application(undefined) {
+      const bills = try Bills
+      const care = try CarePlatform
+      const shortcuts = try HomeShortcuts
+      const desk = try Workspace.Machine
+      const today = dayOf(at)
+      const mention = { ref: "acct-1/bill-1", payee: "Utility Water", site: "utility.example", account: "4471", dueDay: today + 10, amount: { known: true, amount: 6420 }, paysItself: false }
+      const notHers = { ...mention, ref: "acct-1/other", site: "other.example", payee: "Other" }
+      const count = effect () => (try care.snapshot()).reminders.length
+      const start = try count()
+      const refused = try bills.answer(notHers, false)
+      const kept = try bills.answer(mention, true)
+      const again = try bills.answer({ ...mention, ref: "acct-1/bill-2" }, true)
+      const list = try bills.get()
+      const water = sameBillAs(list, mention)
+      const later = { ...mention, ref: "acct-1/later", dueDay: today + 40 }
+      for (const [index, amount] of [6420, 7000, 6420].entries()) try bills.answer({ ...later, ref: `acct-1/later-${index}`, amount: { known: true, amount } }, true)
+      const disagreed = sameBillAs(try bills.get(), later)
+      const w = try desk.get()
+      const attempted = (change: Partial<Commitment.Commitment>) => resultsOf({ ...w, commitment: { ...w.commitment, attempt: 1, dispatched: true, result: "Completed", reference: "A-771",
+        key: { kind: "BillPay", owner: list.owner, origin: "https://my.utility.example", account: "4471", ref: water.key }, ...change } }, list)
+      const reminded = try bills.remind(water.key)
+      const twice = try bills.remind(water.key)
+      const afterReminder = try care.snapshot()
+      const reminder = afterReminder.reminders.find((r) => r.title === "Utility Water bill, $64.20")
+      const noAddress = try bills.help(water.key)
+      const notOpened = (try desk.get()).device.surface
+      try shortcuts.addShortcut({ title: "Water", url: "https://my.utility.example/home" })
+      const othersHelp = try bills.help(sameBillAs(list, notHers).key)
+      const said = try bills.sayPaid(water.key)
+      const paid = sameBillAs(try bills.get(), mention)
+      const lateReminder = try bills.remind(water.key)
+      const paidHelp = try bills.help(water.key)
+      const end = try count()
+      const told = billsTold(try bills.get(), (text) => text).join(" ")
+      const paidBills = Array.from({ length: 40 }, (_, index): KeptBill => ({ ...water, key: `old-${index}`, payee: index === 39 ? "City Gas" : "City Power", dueDay: today - 30 * index, result: "Completed", reference: `P-${index}` }))
+      const old = { owner: "margaret", bills: [...paidBills, { ...water, key: "due", payee: "Oak Dental", dueDay: today - 2000 }] }
+      const toldSome = billsTold(old, (text) => text, "Did I pay the gas bill?").join(" ")
+      try Effect.try(() => {
+        assert.deepEqual([refused, kept, again], [true, true, true])
+        assert.equal(list.bills.filter((bill) => bill.hers).length, 1)
+        assert.deepEqual(water.sources, ["acct-1/bill-1", "acct-1/bill-2"])
+        assert.isFalse(sameBillAs(list, notHers).hers)
+        assert.deepEqual(attempted({}), [{ billKey: water.key, dueDay: 0, result: "Completed", reference: "A-771" }])
+        assert.deepEqual([attempted({ dispatched: false }), attempted({ attempt: 0 }), attempted({ result: "NotSubmitted" }), attempted({ key: { ...w.commitment.key, kind: "BillPay", owner: "someone-else", ref: water.key } })], [[], [], [], []])
+        assert.deepEqual([reminded, twice], [true, false])
+        assert.equal(afterReminder.reminders.length, start + 1)
+        assert.equal(reminder?.startDate, "2026-07-21")
+        assert.isFalse(noAddress)
+        assert.notEqual(notOpened, "Browser")
+        assert.isFalse(othersHelp)
+        assert.isTrue(said)
+        assert.equal(paid.result, "NotSubmitted")
+        assert.equal(payAnswer(paid), "PaidInHerWords")
+        assert.equal(paid.reminder, "")
+        assert.equal(end, start)
+        assert.deepEqual([lateReminder, paidHelp], [false, false])
+        assert.include(told, "you have not seen the website say so")
+        assert.notInclude(told, "Other")
+        assert.include(told, "For any other bill, say you don’t have a record of it.")
+        assert.deepEqual({ sources: disagreed.sources.length, amount: disagreed.amount, differ: disagreed.amountsDiffer }, { sources: 3, amount: { known: false, amount: 0 }, differ: true })
+        assert.include(toldSome, "City Gas")
+        assert.include(toldSome, "Oak Dental")
+        assert.include(toldSome, "never say you have no record of it")
+        assert.notInclude(toldSome, "say you don’t have a record of it")
+      })
+    }
+  })
+
+  // spec/app/bills.md, "A bill she checked on the company's website is kept too, so its payment is remembered"
+  // spec/app/bills.md, "Help me pay opens an address from her own Home shortcuts, never one from the email"
+  it.effect("a bill she checked on its website is kept once its due day was shown, and an email that may be it offers no second payment", () => effect {
+    const at = Date.UTC(2026, 6, 14, 12)
+    try TestClock.setTime(at)
+    provide application(undefined) {
+      const bills = try Bills
+      const guide = try Walkthrough
+      const shortcuts = try HomeShortcuts
+      const desk = try Workspace.Machine
+      const today = dayOf(at)
+      const { owner } = try bills.get()
+      const kept = (seen: BillList) => seen.bills.filter(({ site }) => site === "power.example")
+      const url = "https://my.power.example/bill"
+      const readBill = effect (dueDay: number) => {
+        const review = buildBillReview({ owner, origin: "https://my.power.example", account: "active-session", ref: "power-task",
+          facts: { ...BillKind.sampleBill, dueDay }, proposal: BillKind.suggestedPay(BillKind.sampleBill, today + 1), evidence: url, targetRef: "e-pay" })
+        if (!review) return
+        try guide.beginPrep(review.subject, url)
+        try guide.inspectPrepAccess("SignedIn")
+        try guide.readPrepFacts(review.facts, url)
+      }
+      const settle = effect () => { for (let turn = 0; turn < 40; turn += 1) try Effect.yieldNow }
+      try shortcuts.addShortcut({ title: "City Power", url: "https://my.power.example/home" })
+      try readBill(0)
+      try guide.confirmPrepFacts()
+      try settle()
+      const withoutADay = kept(try bills.get()).length
+      try readBill(today + 10)
+      try settle()
+      const beforeHerYes = kept(try bills.get()).length
+      try guide.confirmPrepFacts()
+      const list = try Stream.runHead(Stream.filter(bills.changes, (seen) => kept(seen).length > 0))
+      const letter = { ref: "acct-1/power-letter", payee: "City Power & Light", site: "power.example", account: "4471", dueDay: today + 10, amount: { known: true, amount: 8420 }, paysItself: false }
+      const mail = { isBill: true, saysPaid: false, spam: false, sender: "SenderPassed" as const, lookalike: false, mention: letter }
+      const offeredFirst = billOffered(try bills.get(), mail)
+      try bills.answer(letter, true)
+      const offeredHers = billOffered(try bills.get(), mail)
+      const said = try bills.sayPaid("power-task")
+      const offeredAfter = billOffered(try bills.get(), mail)
+      const helped = try bills.help(letter.ref)
+      const surface = (try desk.get()).device.surface
+      try Effect.try(() => {
+        assert.deepEqual([withoutADay, beforeHerYes], [0, 0])
+        assert.deepEqual(kept(Option.getOrElse(list, () => noBills)).map(({ key, payee, site, account, dueDay, amount, hers }) => ({ key, payee, site, account, dueDay, amount, hers })),
+          [{ key: "power-task", payee: "City Power", site: "power.example", account: "", dueDay: today + 10, amount: { known: true, amount: 8420 }, hers: true }])
+        assert.deepEqual([offeredFirst, offeredHers, offeredAfter], ["AskIfHers", "HerBill", "LookFirst"])
+        assert.isTrue(said)
+        assert.isFalse(helped)
+        assert.notEqual(surface, "Browser")
+      })
+    }
+    const site = "https://utility.example/pay"
+    const day = dayOf(at)
+    const page: { text: string; elements: readonly StubElement[] } = { text: "Statement balance $84.20\nDue date August 23, 2026", elements: [...paymentForm] }
+    const july: BillFound = { ref: "acct-1/july", payee: "City Water", site: "utility.example", account: "4471", dueDay: day + 10, amount: { known: true, amount: 6420 }, paysItself: false }
+    provide billWebsite(site, page, []) {
+      try readyWorkspaceWithLoadedSite(site)
+      const guide = try Walkthrough
+      const desk = try Workspace.Machine
+      try guide.begin({ kind: "PayBill", goal: "Pay the City Water bill", owner: "owner-1", ref: july.ref, account: july.account, dueDay: july.dueDay })
+      try guide.observe()
+      const august = try prepReaches(guide, "Choosing")
+      page.text = "Statement balance $84.20\nDue date July 24, 2026"
+      try guide.observe()
+      try Stream.runHead(Stream.filter(guide.prepChanges, (prep) => prep.key.ref === july.ref && prep.phase === "Choosing"))
+      const back = try guide.prepState()
+      const checked = websiteBillOf({ ...august, factsConfirmed: true }, () => "City Water")
+      assert.isDefined(checked)
+      if (!checked) return
+      const list = answerBill({ owner: "owner-1", bills: [billFrom(noBill, july, true)] }, checked, true, "BillPerson")
+      const w = try desk.get()
+      const paid = (ref: string, days = {}) => resultsOf({ ...w, commitment: { ...w.commitment, attempt: 1, dispatched: true, result: "Completed", reference: "A-771",
+        key: { ...august.key, ref } } }, list, days)
+      try Effect.try(() => {
+        assert.deepEqual([august.key.ref, back.key.ref], [`${july.ref}/${day + 40}`, july.ref])
+        assert.deepEqual(list.bills.map(({ key, dueDay }) => ({ key, dueDay })), [{ key: july.ref, dueDay: day + 10 }, { key: august.key.ref, dueDay: day + 40 }])
+        assert.deepEqual(paid(august.key.ref).map(({ billKey }) => billKey), [august.key.ref])
+        assert.deepEqual(paid(july.ref, { [july.ref]: day + 40 }), [])
+        assert.isFalse(canRecordResult(list, july.ref, day + 40, "Completed", "A-771", "BillHost"))
       })
     }
   })
@@ -1973,6 +2187,128 @@ describe("Grace story-driven QA coverage", () => {
     }
   })
 
+  // spec/app/billKind.md, "Grace reads back a payment only when the website's own review shows exactly what she chose"
+  // spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+  // spec/app/commitment.md, "Leaving the review through Edit before any submit tap returns the commitment to a draft"
+  it.effect("The website's last page is read back only when it shows the amount, day and account she chose, and her yes counts for that page alone", () => effect {
+    const url = "https://utility.example/pay"
+    try TestClock.setTime(Date.UTC(2026, 11, 22, 18))
+    const today = dayOf(Date.UTC(2026, 11, 22, 18))
+    const payNow = stubField("e-pay", "Pay now", { tag: "button", type: "submit", role: "button", consequence: "commit", actionTier: "commit" })
+    const page: { text: string; elements: readonly StubElement[] } = { text: "Statement balance $84.20\nMinimum payment due $35.00\nDue date December 24, 2026", elements: [...paymentForm] }
+    provide billWebsite(url, page, []) {
+      const guide = try readingBill(url)
+      const desk = try Workspace.Machine
+      const read = try prepReaches(guide, "Choosing")
+      const settle = effect () => { for (let turn = 0; turn < 60; turn += 1) try Effect.yieldNow }
+      const showing = effect (text: string, elements: readonly StubElement[] = [payNow]) => {
+        page.text = text
+        page.elements = elements
+        try guide.observe()
+        try settle()
+        return { match: try guide.billReview(), stage: (try desk.get()).commitment.stage }
+      }
+      const matching = "Review your payment\nFrom your checking account ending in 9012, paid today.\nAmount $84.20"
+      const beforeHerYes = try showing(matching)
+      const billText = "Statement balance $84.20\nMinimum payment due $35.00\nDue date December 24, 2026"
+      try showing(billText, paymentForm)
+      try guide.confirmPrepFacts()
+      const pay = billChoices(try guide.prepState(), today)[0]?.pay ?? billChoices({ ...read, factsConfirmed: true }, today)[0]?.pay
+      assert.isDefined(pay)
+      if (!pay || !validProposal(pay)) return
+      try guide.choosePrepTerms({ tag: "PayTerms", pay })
+      const refused = [
+        try showing(matching.replace("$84.20", "$90.00")),
+        try showing(matching.replace("9012", "3456")),
+        try showing(matching.replace("today", "December 24, 2026")),
+        try showing(`${matching}\nConvenience fee $2.00`),
+        try showing(`${matching}\nTransaction fee $3.95`),
+        try showing(`${matching}\nFee: $2.50`),
+        try showing(`${matching}\nExpress charge $15.00`),
+        try showing(`${matching}\nYou will be charged $94.20`),
+        try showing(`${matching}\nTotal $94.20 with your last balance`),
+        try showing(`${matching}\nA $3.95 fee applies.`),
+      ]
+      const unclear = [
+        try showing(`${matching}\nPriority handling $10.00`),
+        try showing(`${matching}\n94.20`),
+        try showing(`${matching}\nTotal due now $94.20`),
+      ]
+      const chosenStill = (try guide.prepState()).phase
+      const told = billLines(try guide.prepState(), today, "ReviewDiffers").join(" ")
+      const toldUnclear = billLines(try guide.prepState(), today, "ReviewUnclear").join(" ")
+      const missing = [
+        try showing(matching.replace(", paid today", "")),
+        try showing(matching, [payNow, { ...payNow, id: "e-other", label: "Submit payment" }]),
+        try showing(matching, [payNow, stubField("e-amount", "Payment amount", { hasInput: true })]),
+      ]
+      const matched = try showing(`${matching}\nStatement balance $84.20\nLast payment $50.00 received November 3, 2026\nA late fee of $29.00 may apply if your payment is late.`)
+      const { commitment } = try desk.get()
+      const wentBack = try guide.checkCommitmentOutcome()
+      const billAgain = try showing(billText, paymentForm)
+      const readAgain = try guide.prepState()
+      const notYet = try showing(matching)
+      try guide.confirmPrepFacts()
+      try guide.choosePrepTerms({ tag: "PayTerms", pay })
+      try settle()
+      const secondReview = (try desk.get()).commitment.stage
+      const yesBeforeItIsRead = try guide.approveCommitment()
+      const readBack = try guide.readBack()
+      const turn = effect () => {
+        const { assistant, commitment: { readBack: heard } } = try desk.get()
+        return { turn: assistant.conversation.turn, heard, last: assistant.conversation.messages.at(-1)?.text }
+      }
+      const tap = effect (input: Interaction) => { try desk.send({ type: "interact", input }, sentBy(input.tag === "FinishSpeech" || input.tag === "Silence" ? "Host" : "Person")); try settle(); return try turn() }
+      try fork.scoped followReadBacks(Option.some(guide), desk)
+      try settle()
+      const reading = try turn()
+      const paused = try tap({ tag: "PauseSpeech" })
+      try desk.send({ type: "talk" }, sentBy("Person"))
+      try settle()
+      const cutShort = try turn()
+      const again = try tap({ tag: "Silence", token: (try desk.get()).assistant.conversation.generation })
+      const readOnce = try tap({ tag: "FinishSpeech", token: (try desk.get()).assistant.conversation.generation, played: true })
+      page.text = matching.replace("$84.20", "$99.00")
+      const yesToAChangedPage = try guide.approveCommitment()
+      const ringOnAChangedPage = try guide.confirmedTarget()
+      page.text = matching
+      const yes = try guide.approveCommitment()
+      const ring = try guide.confirmedTarget()
+      const after = (try desk.get()).commitment
+      page.text = matching.replace("$84.20", "$99.00")
+      try guide.observe()
+      const ringAfterThePageChanged = try guide.confirmedTarget()
+      try Effect.try(() => {
+        assert.isUndefined(ringAfterThePageChanged)
+        assert.deepEqual(beforeHerYes, { match: "NoReviewShown", stage: "Empty" })
+        assert.deepEqual(refused, refused.map(() => ({ match: "ReviewDiffers", stage: "Empty" })))
+        assert.equal(refused.length, 10)
+        assert.deepEqual(unclear, unclear.map(() => ({ match: "ReviewUnclear", stage: "Empty" })))
+        assert.include(toldUnclear, "check every amount on the page")
+        assert.equal(chosenStill, "Preparing")
+        assert.include(told, "do not point at the button that sends it")
+        assert.deepEqual(missing.map(({ stage }) => stage), ["Empty", "Empty", "Empty"])
+        assert.equal(matched.stage, "Guarded")
+        assert.deepEqual(commitment.proposal, { tag: "PayTerms", pay })
+        assert.isTrue(wentBack)
+        assert.equal(billAgain.stage, "Draft")
+        assert.deepEqual({ phase: readAgain.phase, confirmed: readAgain.factsConfirmed, choice: readAgain.choice.tag }, { phase: "Choosing", confirmed: false, choice: "NoTerms" })
+        assert.deepEqual([notYet.stage, secondReview], ["Draft", "Guarded"])
+        assert.isFalse(yesBeforeItIsRead)
+        assert.equal(readBack?.words, "This pays utility.example $84.20, no fee shown, today, Tuesday, December 22, from Checking …9012. Does this all look right?")
+        assert.deepEqual([reading, paused, cutShort, again, readOnce].map((said) => ({ turn: said.turn, heard: said.heard })), [
+          { turn: "Speaking", heard: false }, { turn: "Paused", heard: false }, { turn: "Listening", heard: false }, { turn: "Speaking", heard: false }, { turn: "Ready", heard: true },
+        ])
+        assert.deepEqual([reading.last, again.last], [readBack?.words, readBack?.words])
+        assert.isFalse(yesToAChangedPage)
+        assert.isUndefined(ringOnAChangedPage)
+        assert.isTrue(yes)
+        assert.deepEqual(ring, { id: "e-pay", label: "Pay now" })
+        assert.isFalse(after.dispatched)
+      })
+    }
+  })
+
   // spec/app/prep.md, "Grace guides to no new payment while the bill is already being paid or nothing is due"
   it.effect("A bill already set to be paid offers no payment, and saying it looks wrong reads it again", () => effect {
     const url = "https://utility.example/pay"
@@ -2012,6 +2348,24 @@ describe("Grace story-driven QA coverage", () => {
     assert.deepStrictEqual(offers.filter((text) => reading(text)), [])
     assert.deepStrictEqual(statements.filter((text) => !reading(text)), [])
     assert.isFalse(reading("AutoPay on", [stubField("e-auto", "AutoPay on", { type: "checkbox" })]))
+  })
+
+  // spec/app/browserControls.md, "Grace opens only the website's own new code email, and says so when it has not come"
+  it("Check my email opens the website's own code, never a shop's that only sounds like it, and says when none has come", () => {
+    const askedAt = 2_000_000_000
+    const letter = codeLetterFor("chase.com")
+    const shop = letter("shop", "Corner Shop", "orders@shop.example", "Your purchase code", "Your verification code is 104233.", askedAt + 3000)
+    const namesIt = letter("names", "Alerts", "alerts@mailer.example", "Chase sign-in code", "Your Chase verification code is 551020.", askedAt + 2000)
+    const own = letter("own", "Chase", "no-reply@alerts.chase.com", "Your code", "Your verification code is 482913.", askedAt + 1000)
+    const old = { ...own, ref: "old", receivedAt: askedAt - 3_600_000 }
+    const opened = (letters: Parameters<typeof codeSearch>[0], seconds = 0) => codeSearch(letters, askedAt, seconds, true)
+    assert.deepStrictEqual(opened([shop, namesIt, own, old]), { tag: "OpenCodeLetter", ref: "own" })
+    assert.deepStrictEqual(opened([shop, namesIt, old]), { tag: "OpenCodeLetter", ref: "names" })
+    assert.deepStrictEqual(opened([shop, old], 30), { tag: "KeepLooking" })
+    assert.deepStrictEqual(opened([shop, old], 60), { tag: "CodeNotHere" })
+    assert.deepStrictEqual(codeSearch([own], askedAt, 0, false), { tag: "LookEnded" })
+    assert.deepStrictEqual((["InboxChecked", "InboxOpening", "InboxUnreadable"] as const).map((check) => codeLook([shop, old], askedAt, 60, true, check).tag), ["CodeNotHere", "LookEnded", "LookEnded"])
+    assert.deepStrictEqual((["InboxChecked", "InboxOpening", "InboxUnreadable"] as const).map((check) => codeLook([shop, old], askedAt, 30, true, check).tag), ["KeepLooking", "KeepLooking", "LookEnded"])
   })
 
   // spec/app/prep.md, "A later page that moves the bill on takes her choice away and is read again, and an account shown later keeps her yes"

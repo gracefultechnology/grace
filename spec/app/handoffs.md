@@ -312,7 +312,10 @@ pure def lawCanceledNavigationIsRejected(r: Registry, resolved: HandoffEffect, l
 
 The pill is offered on a usable bill source: a confirmed bill email never
 flagged as a scam, a saved bill in Documents or a saved bill occurrence in
-Calendar. It opens the bill's own verified address. It is withheld while the
+Calendar. It opens the bill's own verified address. On an email the row, its pill
+and what Grace says of a payment come from the record she keeps of the bill, and
+the pill opens her own Home shortcut for that company
+([my bills](./bills.md)). It is withheld while the
 bill's commitment holds a payment that went through, one the company is
 still processing, or an attempt whose result is not known yet, so it never
 stands beside a result line that says the bill is paid, waiting for Susan,

@@ -141,7 +141,8 @@ pure val revisionValues = Set(0, 1, 2, 3)
 ## Story: Find a sign-in code
 
 > When a website sends me a sign-in code by email, Grace offers one chip,
-> "Check my email": it opens my newest email in Grace's Email, and Back
+> "Check my email": it finds the email that website sent and opens it in
+> Grace's Email, or tells me it hasn't come yet, and Back
 > brings me back to the same page. When the code went to my phone, Grace
 > says "Look on your phone for a text with a code." and offers no button.
 
@@ -151,8 +152,8 @@ What the page says about where it sent the code is read like any page fact;
 Grace never reads, says or types the code itself, and the person types it
 into the website's box. With no mailbox on the tablet, or when the page does
 not say where the code went, Grace offers nothing and says nothing about
-codes. There is no sign-in help panel, no watch for new mail and no button
-that opens another app.
+codes. There is no sign-in help panel, no watch for new mail before her tap and
+no button that opens another app.
 
 ```quint
 type CodeSentBy = CodeByEmail | CodeByText | CodeUnknown
@@ -163,6 +164,76 @@ pure def codeHelp(sentBy: CodeSentBy, mailboxOnTablet: bool): CodeHelp =
   else NoCodeHelp
 pure def lawCheckMyEmailNeedsACodeByEmailAndAMailbox(sentBy: CodeSentBy, mailboxOnTablet: bool): bool =
   (codeHelp(sentBy, mailboxOnTablet) == CheckMyEmail) iff (sentBy == CodeByEmail and mailboxOnTablet)
+```
+
+### Grace opens only the website's own new code email, and says so when it has not come
+
+Her tap on Check my email opens Email and looks at the newest messages there.
+Grace opens a message only when it comes from the website she was on, or names
+that website as a word of its own, says it carries a code, and arrived in the last
+quarter of an hour. The newest one the website itself sent opens; one that only
+names the website opens when the website sent none. An older code, a code for
+another website and a message that names no code never open. While none is there,
+Grace checks for new mail for about a minute and says "I'm looking for the email
+with your code. It can take a minute." Then she says "It hasn't come yet." with
+"Look again" and "Back to website". Leaving Email, opening another message or
+saying something to Grace ends the look at once, and so does an inbox that cannot
+be read, which says so itself with "Try again". Grace never says a code hasn't
+come unless she has read the inbox since she was asked: a refused check for new
+mail, a mailbox that is signed out and one still opening after the minute all end
+the look without it.
+
+```quint
+type CodeLetter = { ref: str, fromSite: bool, forSite: bool, namesCode: bool, receivedAt: int }
+type CodeSearch = OpenCodeLetter({ ref: str }) | KeepLooking | CodeNotHere | LookEnded
+pure val codeLetterAge: int = 900000
+pure val codeLookSeconds: int = 60
+pure def fitsTheSite(letter: CodeLetter, askedAt: int): bool =
+  letter.ref != "" and (letter.fromSite or letter.forSite) and letter.namesCode and letter.receivedAt >= askedAt - codeLetterAge
+pure def codeSearch(letters: List[CodeLetter], askedAt: int, secondsLooked: int, stillHere: bool): CodeSearch =
+  val fits = letters.select(c => fitsTheSite(c, askedAt))
+  val sent = fits.select(c => c.fromSite)
+  val fitting = if (sent.length() > 0) sent else fits
+  val newest = fitting.select(c => fitting.every(other => other.receivedAt <= c.receivedAt)).nthOr(0, noCodeLetter)
+  if (not(stillHere)) LookEnded
+  else if (newest.ref != "") OpenCodeLetter({ ref: newest.ref })
+  else if (secondsLooked < codeLookSeconds) KeepLooking
+  else CodeNotHere
+pure val noCodeLetter: CodeLetter = { ref: "", fromSite: false, forSite: false, namesCode: false, receivedAt: 0 }
+pure def lawOnlyTheWebsitesOwnNewCodeOpens(letters: List[CodeLetter], askedAt: int, secondsLooked: int, stillHere: bool): bool =
+  val found = codeSearch(letters, askedAt, secondsLooked, stillHere)
+  match found {
+    | OpenCodeLetter(opened) => letters.some(c => c.ref == opened.ref and fitsTheSite(c, askedAt))
+    | _ => true
+  }
+pure def lawTheWebsitesOwnMessageComesFirst(letters: List[CodeLetter], askedAt: int, secondsLooked: int, stillHere: bool): bool =
+  val found = codeSearch(letters, askedAt, secondsLooked, stillHere)
+  match found {
+    | OpenCodeLetter(opened) => letters.some(c => c.fromSite and fitsTheSite(c, askedAt)) implies
+        letters.some(c => c.ref == opened.ref and c.fromSite and fitsTheSite(c, askedAt))
+    | _ => true
+  }
+pure def lawLeavingEndsTheLook(letters: List[CodeLetter], askedAt: int, secondsLooked: int): bool =
+  codeSearch(letters, askedAt, secondsLooked, false) == LookEnded
+pure def lawTheLookEndsWithinAMinute(letters: List[CodeLetter], askedAt: int, secondsLooked: int, stillHere: bool): bool =
+  secondsLooked >= codeLookSeconds implies codeSearch(letters, askedAt, secondsLooked, stillHere) != KeepLooking
+type InboxCheck = InboxOpening | InboxChecked | InboxUnreadable
+pure def codeLook(letters: List[CodeLetter], askedAt: int, secondsLooked: int, stillHere: bool, inboxCheck: InboxCheck): CodeSearch =
+  val found = codeSearch(letters, askedAt, secondsLooked, stillHere)
+  if (inboxCheck == InboxUnreadable or (found == CodeNotHere and inboxCheck != InboxChecked)) LookEnded else found
+pure def lawNotHereIsSaidOnlyOfACheckedInbox(letters: List[CodeLetter], askedAt: int, secondsLooked: int, stillHere: bool, inboxCheck: InboxCheck): bool =
+  codeLook(letters, askedAt, secondsLooked, stillHere, inboxCheck) == CodeNotHere implies inboxCheck == InboxChecked
+pure def lawAnUnreadableInboxEndsTheLook(letters: List[CodeLetter], askedAt: int, secondsLooked: int, stillHere: bool): bool =
+  codeLook(letters, askedAt, secondsLooked, stillHere, InboxUnreadable) == LookEnded
+pure val lettersValues = {
+  val fits = { ref: "code-1", fromSite: true, forSite: false, namesCode: true, receivedAt: 1000000 }
+  Set(List(), List(fits), List(fits, { ...fits, ref: "code-2", receivedAt: 1200000 }),
+    List(fits, { ...fits, ref: "code-3", fromSite: false, forSite: true, receivedAt: 1200000 }),
+    List({ ...fits, fromSite: false, forSite: true }), List({ ...fits, fromSite: false }),
+    List({ ...fits, namesCode: false }), List({ ...fits, receivedAt: 1 }))
+}
+pure val askedAtValues = Set(1000000, 1300000)
+pure val secondsLookedValues = Set(0, 30, 60, 70)
 ```
 
 ## Story: Offer one clear contextual toolbar action for login assist or Home shortcuts

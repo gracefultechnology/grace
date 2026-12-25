@@ -1167,7 +1167,7 @@ it('Review an unsent reply (spec/app/email.md, "Only the current approved draft 
 
 it('Open a link from the email I chose (spec/app/handoffs.md, "A link Email released opens in a new Browser tab, and no other link does")', async () => {
   // spec/app/email.md, "A scam warning needs current evidence and holds that message's links"
-  const { person, company, browserTabs, pendingLink, workspaceEvent } = await start();
+  const { person, company, browserTabs, pendingLink, workspaceEvent, secret, restart } = await start();
   const before = await browserTabs();
   const sent = async () => (await company()).boxes.flatMap((box) => box.mail.filter((message) => message.labels.includes("SENT")).map((message) => message.externalId));
   const priorMail = await sent();
@@ -1221,6 +1221,39 @@ it('Open a link from the email I chose (spec/app/handoffs.md, "A link Email rele
   expect(after.slice(0, -1)).toEqual(first);
   expect(after.at(-1)).toEqual([expect.any(Number), destination, false]);
   expect(await sent()).toEqual(priorMail);
+
+  // spec/app/email.md, "A confirmed bill never flagged as a scam shows one bill row with Help me pay this bill"
+  // spec/app/bills.md, "Story: See a bill that came by email, and say if it is mine"
+  const deliver = (subject: string, body: string) => fetch(new URL("/fake/gmail/incoming", cloud), {
+    method: "POST", headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+    body: JSON.stringify({ to: gmail, from: "Utility Water", fromEmail: "billing@utility.example", subject, body }),
+  });
+  const due = new Date(Date.now() + 10 * 86_400_000).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+  await deliver("Your water bill payment receipt", "Thank you for your payment of $64.20. View your bill at https://utility.example/bill");
+  await deliver("Your water bill is ready", `Account ending in 4471. Amount due: $64.20. Due date: ${due}. Pay your bill at https://utility.example/pay`);
+  await restart(() => undefined);
+  const saved = () => parseMail(JSON.parse(localStorage.getItem("mail/1") ?? "null"))?.bill;
+  const offered = page.getByRole("group", { name: "This looks like a bill from Utility Water", exact: true });
+  await openEmail();
+  await opened(/water bill payment receipt/, "Your water bill payment receipt");
+  await expect.poll(() => saved()?.origin).toBe("https://utility.example");
+  await expect.element(offered).not.toBeInTheDocument();
+  await click(page.getByRole("button", { name: "Back to Inbox" }));
+  await opened(/water bill is ready/, "Your water bill is ready");
+  await expect.element(offered).toHaveAttribute("data-quint", "billOffered");
+  await expect.element(offered.getByText(/\$64\.20/)).toBeVisible();
+  await expect.element(offered.getByText("Grace couldn’t check who sent this.")).toBeVisible();
+  const full = refusing((key) => key.startsWith("grace:bills:"));
+  const yes = offered.getByRole("button", { name: "Yes", exact: true });
+  await click(yes);
+  await expect.element(page.getByText("Grace couldn’t save that. Try again.", { exact: true })).toBeVisible();
+  await expect.element(yes).toBeVisible();
+  expect(saved()?.confirmed).toBe(false);
+  full.mockRestore();
+  await click(yes);
+  await expect.element(offered.getByText("To pay, ask me to open Utility Water by its name.")).toBeVisible();
+  await expect.element(yes).not.toBeInTheDocument();
+  await expect.poll(() => saved()?.confirmed).toBe(true);
 });
 
 it("Delete a message and recover it safely", async () => {

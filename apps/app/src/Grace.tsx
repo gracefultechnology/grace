@@ -24,23 +24,24 @@ import { useAccountNeed } from "./needs.ts";
 import { activeTab, tabUrl } from "../gen/app__browser.ts";
 import { mailAccounts } from "../gen/app__accounts.ts";
 import { safeLocation, websiteCodeHelp } from "./walkthrough.schema.ts";
-import { billChoices, billWords, fillOffer } from "./billFacts.ts";
-import { observedOnActiveTab } from "./walkthrough.vibe";
+import { billChoices, billWords, fillOffer, payTerms } from "./billFacts.ts";
+import { observedOnActiveTab, type ObservedPage } from "./walkthrough.vibe";
 import { canConfirmCommitment, canObserveCommitmentTap, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, lookFirstWords, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, resumeAvailable, reviewIsOpen, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
 import type { Interaction } from "../gen/app__interaction.ts";
 import { ReplyControls, replyControlIsVisible } from "./replyControls.vibe";
 import { CalendarNews } from "./calendar.vibe";
 import { FileLibrary } from "./fileLibrary.vibe";
 import type { BrowserGuidance } from "./browserGuide.vibe";
+import { Bills } from "./bills.vibe";
 import type { GuidedCheck } from "./conversation.vibe";
 import { OverPage } from "./PageLayer.tsx";
 import { passwordDirection } from "./passwords.vibe";
 import { VoiceNoticeDialog } from "./VoiceNoticeDialog.tsx";
 import { mayOfferTalk, talkNeedsInternet, SpeechActions, type VoiceNotice } from "./graceSpeech.vibe";
-import { useAccountsSelector, useAgentStarting, usePageObservation, useDraft, useHeard, useKeyboardHeight, useMicOpening, useNoNumber, useOkCheck, useSpoken, useStreaming, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWalkthroughPrep, useWorkspace, useWorkspaceSelector, useEarlierAttempts, useToday } from "./useApp.ts";
+import { useAccountsSelector, useAgentStarting, usePageObservation, useDraft, useFeeShown, useHeard, useKeyboardHeight, useMicOpening, useNoNumber, useOkCheck, useSpoken, useStreaming, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWalkthroughPrep, useWorkspace, useWorkspaceSelector, useEarlierAttempts, useToday } from "./useApp.ts";
 import type { StreamingReply } from "./streamText.ts";
 import { privateFormRecovery } from "./nativePage.vibe";
-import { guidedAuthority, guidedOwner, openWebsiteEmail, surfaceOwner } from "./managedReads.vibe";
+import { guidedAuthority, guidedOwner, openWebsiteEmail, findWebsiteCode, type CodeLook, surfaceOwner } from "./managedReads.vibe";
 
 const Said = memo(UserBubble);
 const Answered = memo(GraceBubble);
@@ -326,7 +327,7 @@ function formatMoney(minor: number, currency: string): string {
   }
 }
 
-function reviewRowsFor(proposal: Workspace["commitment"]["proposal"]): TaskReviewRow[] {
+function reviewRowsFor(proposal: Workspace["commitment"]["proposal"], today = 0, feeShown = false): TaskReviewRow[] {
   switch (proposal.tag) {
     case "WalkthroughTerms": {
       const wt = proposal.walkthrough;
@@ -338,11 +339,12 @@ function reviewRowsFor(proposal: Workspace["commitment"]["proposal"]): TaskRevie
       ];
     }
     case "PayTerms": {
-      const pay = proposal.pay;
+      const { amount, fee, date, from } = payTerms(proposal.pay, today, feeShown);
       return [
-        { label: "Amount", value: formatMoney(pay.amount, pay.currency) },
-        { label: "Fee", value: formatMoney(pay.fee, pay.currency) },
-        { label: "From", value: pay.funding },
+        { label: "Amount", value: amount },
+        { label: "Fee", value: fee },
+        { label: "Date", value: date },
+        { label: "From", value: from },
       ];
     }
     case "BookTerms": {
@@ -447,6 +449,8 @@ function CommitmentSection({ workspace, compact, onApprove, onCheckApproval, onD
   const [approval, setApproval] = useState<{ key: string; failed?: boolean }>();
   const okCheck = useOkCheck();
   const noNumber = useNoNumber();
+  const today = useToday();
+  const feeShown = useFeeShown();
   const { commitment, device, browser, assistant } = workspace;
   if (commitment.stage === "Reviewed" && commitment.saveError) {
     return (
@@ -495,7 +499,7 @@ function CommitmentSection({ workspace, compact, onApprove, onCheckApproval, onD
         <TaskReviewCard
           data-story={'spec/app/commitment.md, "Story: Hear the website\'s review and tap its button myself"'} data-quint="review"
           who={host}
-          rows={reviewRowsFor(commitment.proposal)}
+          rows={reviewRowsFor(commitment.proposal, today, feeShown)}
           stale={!commitment.fresh}
           labels={labels}
           className={compact ? "gap-3 py-4" : undefined}
@@ -746,12 +750,24 @@ function WebsiteCodeHelp({ workspace }: { workspace: Workspace }) {
   const seen = usePageObservation();
   const setup = useSetupSelector((state) => state);
   const local = useAccountsSelector((state) => !!state && mailAccounts(state).length > 0);
-  const [from, setFrom] = useState<{ version: number; tab: number; load: number }>();
+  const [from, setFrom] = useState<{ version: number; tab: number; load: number; page: ObservedPage }>();
+  const [look, setLook] = useState<CodeLook | "Looking">("Looking");
   const tab = activeTab(workspace.browser);
   const device = workspace.device;
+  const find = (page: ObservedPage, version: number) => {
+    setLook("Looking");
+    void runtime.runPromise(findWebsiteCode(page, version)).then(setLook);
+  };
   if (device.surface === "Email" && from?.version === device.contextVersion && tab.id === from.tab && tab.loadVersion === from.load) {
-    return <AnswerChips><AnswerChip data-story='spec/app/workspace.md, "Story: Leave and return without hidden work"' data-quint="visit"
-      onClick={() => void send({ type: "visit", destination: "Browser" })}>Back to website</AnswerChip></AnswerChips>;
+    return <>
+      {look === "Looking" && <PageText role="status" data-story='spec/app/browserControls.md, "Story: Find a sign-in code"' data-quint="codeSearch">I’m looking for the email with your code. It can take a minute.</PageText>}
+      {look === "NotHere" && <PageText role="status" data-story='spec/app/browserControls.md, "Story: Find a sign-in code"' data-quint="codeSearch">It hasn’t come yet.</PageText>}
+      <AnswerChips>
+        {look === "NotHere" && <AnswerChip data-story='spec/app/browserControls.md, "Story: Find a sign-in code"' data-quint="codeSearch" onClick={() => find(from.page, from.version)}>Look again</AnswerChip>}
+        <AnswerChip data-story='spec/app/workspace.md, "Story: Leave and return without hidden work"' data-quint="visit"
+          onClick={() => void send({ type: "visit", destination: "Browser" })}>Back to website</AnswerChip>
+      </AnswerChips>
+    </>;
   }
   if (device.surface !== "Browser" || !seen || !observedOnActiveTab(seen, workspace) || !tab.secure || safeLocation(tabUrl(tab)) !== seen.result.url) return null;
   const owner = surfaceOwner(setup, window.location.hash);
@@ -762,7 +778,9 @@ function WebsiteCodeHelp({ workspace }: { workspace: Workspace }) {
   return <AnswerChips><AnswerChip data-story='spec/app/browserControls.md, "Story: Find a sign-in code"' data-quint="codeHelp"
     onClick={() => {
       void runtime.runPromise(openWebsiteEmail(seen)).then((version) => {
-        if (version !== undefined) setFrom({ version, tab: tab.id, load: tab.loadVersion });
+        if (version === undefined) return;
+        setFrom({ version, tab: tab.id, load: tab.loadVersion, page: seen });
+        find(seen, version);
       });
     }}>Check my email</AnswerChip></AnswerChips>;
 }
@@ -931,6 +949,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
     forgetUnsentAnswer();
     const finish = async () => {
       if (!(await closeInterruptedDraft()) || Exit.isFailure(await send(abandon))) return setEndFailure(scopeKey);
+      if (words === billAnswerWords("ShePaidIt")) await runtime.runPromise(Effect.flatMap(Bills, (bills) => bills.sayPaid(prep.key.ref)));
       if (words !== "") await sayHerAnswer(words);
     };
     void finish().catch(() => setEndFailure(scopeKey));

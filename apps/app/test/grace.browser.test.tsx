@@ -1,4 +1,5 @@
 // spec/app/billCues.md, "Story: See on the page what to look at or tap next"; spec/app/billCues.md, "Story: Pay my bill with my own taps while Grace keeps pace"; spec/app/agentActions.md, "Story: Ask Grace to help with my email"; spec/app/agentActions.md, "Story: Ask Grace about my calendar"; spec/app/calendars.md, "Story: Ask Grace to put an email’s appointment in my calendar"; spec/app/proposal.md, "Story: Say yes to exactly what Grace proposes for my calendar"; spec/app/workspace.md, "Starting a task on the already-loaded page keeps that page open"; spec/app/workspace.md, "Her yes to the read-back lets Grace point at the website's own button, and submits nothing"
+import { Bills } from "../src/bills.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
 import { Effect, ManagedRuntime, Stream } from "effect";
 import { act } from "react";
@@ -23,7 +24,7 @@ import type { GraceDesktopHost, PasswordVaultClient, PrivateViewClient } from ".
 import { billPayInitial } from "@repo/concierge";
 import { fakeEnclave } from "./fakeEnclave.ts";
 import { seededCareBoundary } from "./careFixtures.ts";
-import { client, modelTurns, otherPassword, script, signIn } from "./cloud.vibe";
+import { client, modelTurns, otherPassword, outage, script, signIn } from "./cloud.vibe";
 import { pageCommand } from "@elizaos/os/browser/runtime/page-command.mjs";
 import { pageGuidance } from "@elizaos/os/browser/runtime/page-guidance.mjs";
 import { androidPagePluginAtItsBoundary, launch, launchTablet } from "./journey.tsx";
@@ -549,7 +550,7 @@ it.each(emergencyMoments)('No emergency control is offered in chat through %s (s
 
 // spec/app/browserControls.md, "Story: Find a sign-in code"
 // spec/app/workspace.md, "Story: Leave and return without hidden work"
-it("opens the latest inbox message only for email delivery and returns to the same code page", async () => {
+it("opens only the website's own code email, never the newest bill, and returns to the same code page", async () => {
   const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
   localStorage.clear();
   localStorage.setItem("accounts", JSON.stringify(kept(false)));
@@ -585,8 +586,9 @@ it("opens the latest inbox message only for email delivery and returns to the sa
   await expect.element(panel).not.toHaveAttribute("data-moving");
   const desk = await runtime.runPromise(Workspaces);
   const guide = await runtime.runPromise(Walkthrough);
-  const w = workspace();
-  await act(() => runtime.runPromise(desk.send({ type: "askAboutPage", pageQuestion: { deviceVersion: w.device.contextVersion, browserRevision: w.browser.revision } }, sentBy("Person"))));
+  const askAboutPage = () => act(() => runtime.runPromise(desk.send({ type: "askAboutPage",
+    pageQuestion: { deviceVersion: workspace().device.contextVersion, browserRevision: workspace().browser.revision } }, sentBy("Person"))));
+  await askAboutPage();
   const refresh = () => act(() => runtime.runPromise(guide.observe()));
   await refresh();
   const check = ui.getByRole("button", { name: "Check my email", exact: true });
@@ -611,10 +613,34 @@ it("opens the latest inbox message only for email delivery and returns to the sa
   await tap(check);
   await expect.poll(() => runtime.runPromise(guide.pageObservation()).then((seen) => seen?.documentId)).toBe("verify-2");
   expect(workspace().device.surface).toBe("Browser");
+  const looking = ui.getByText("I’m looking for the email with your code. It can take a minute.", { exact: true });
+  const back = ui.getByRole("button", { name: "Back to website", exact: true });
+  const mailDown = (down: boolean) => Effect.runPromise(Effect.provide(outage(cloud, secret, down), client));
+  await mailDown(true);
   await tap(check);
   await expect.poll(() => workspace().device.surface).toBe("Email");
-  await expect.element(ui.getByText("Your Riverside Power bill is ready", { exact: true })).toBeVisible();
-  const back = ui.getByRole("button", { name: "Back to website", exact: true });
+  await expect.element(ui.getByRole("button", { name: "Try again", exact: true })).toBeVisible();
+  await expect.element(looking).not.toBeInTheDocument();
+  expect(ui.getByText("It hasn’t come yet.").query()).toBeNull();
+  expect(ui.getByRole("button", { name: "Look again", exact: true }).query()).toBeNull();
+  await mailDown(false);
+  await tap(back);
+  await expect.poll(() => workspace().device.surface).toBe("Browser");
+  await askAboutPage();
+  await refresh();
+  await tap(check);
+  await expect.poll(() => workspace().device.surface).toBe("Email");
+  await expect.element(looking).toHaveAttribute("data-story", story);
+  await expect.element(looking).toHaveAttribute("data-quint", "codeSearch");
+  await expect.element(ui.getByRole("button", { name: /^Riverside Power.*bill is ready/ })).toBeVisible();
+  const deliver = (from: string, fromEmail: string, subject: string, body: string) => fetch(new URL("/fake/gmail/incoming", cloud), {
+    method: "POST", headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" }, body: JSON.stringify({ to: gmail, from, fromEmail, subject, body }),
+  });
+  await deliver("Library", "no-reply@library.example", "Your library sign-in code", "Your library sign-in code is 482913.");
+  await deliver("Parcel Desk", "codes@parcel-desk.test", "Your sign-in code", "Your verification code is 771204.");
+  await expect.element(ui.getByRole("heading", { name: "Your library sign-in code", exact: true })).toBeVisible();
+  await expect.element(looking).not.toBeInTheDocument();
+  await expect.element(ui.getByText(/771204/)).not.toBeInTheDocument();
   await expect.element(back).toHaveAttribute("data-story", 'spec/app/workspace.md, "Story: Leave and return without hidden work"');
   await expect.element(back).toHaveAttribute("data-quint", "visit");
   await tap(back);
@@ -1784,6 +1810,72 @@ it("A helper in control only points at Grace's questions about a bill, and Marga
   await helperOnlyPoints("Yes, fill it in");
   await press(await helperOnlyPoints("No, I'll do it"));
   await expect.poll(async () => (await prepared()).fillBy).toBe("PersonFills");
+});
+
+// spec/app/billKind.md, "Grace reads back a payment only when the website's own review shows exactly what she chose"
+// spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+// spec/app/bills.md, "A bill she checked on the company's website is kept too, so its payment is remembered"
+it("On the tablet the website's review of what she chose is read back, only her own tap pays, and her bill keeps the website's number", async () => {
+  localStorage.clear();
+  onTestFinished(() => localStorage.clear());
+  const bank = "https://riverside.example/bill/";
+  const bill = await payBillOnTablet(bank, {
+    ...signedInTablet("bill-owner", "bill-lease"),
+    enclaveRequest: ({ path }) => {
+      const { status, body } = path.endsWith("/concierge/bill-pay") ? billCaregiver("NoCaregiver", "") : { status: 503, body: {} };
+      return Promise.resolve({ status, body: JSON.stringify(body) });
+    },
+  });
+  const { ui, workspace } = bill;
+  const answer = (name: string) => ui.getByRole("button", { name, exact: true });
+  const due = new Date(Date.now() + 10 * 86_400_000).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+  await graceSaysNextStep(bill, "amount", bank + "amount.html", "Here is your bill.", (website) => {
+    const from = website.createElement("label");
+    from.textContent = "Pay from ";
+    const accounts = website.createElement("select");
+    accounts.append(new Option("Checking 123456780042", "checking"));
+    from.append(accounts);
+    const day = website.createElement("p");
+    day.textContent = `Due date ${due}`;
+    website.querySelector("form")!.prepend(from, day);
+  });
+  await tap(answer("Yes, that's right"));
+  await tap(answer("Pay $84.12 today"));
+  await tap(answer("No, I'll do it"));
+
+  const review = (amount: string) => (website: Document) => { website.querySelector("label")!.textContent = `Amount ${amount}`; };
+  await graceSaysNextStep(bill, "review", bank + "review.html?amount=84.12", "Please read this page with me.");
+  expect(workspace().commitment.stage).toBe("Empty");
+  await graceSaysNextStep(bill, "review", bank + "review.html?amount=25.00", "This page shows $25.00, not the $84.12 you chose.", review("$25.00"));
+  expect(sentTurn(bill.requests.at(-1)?.body).text).toContain("This page would send a payment that is not what the person chose.");
+  expect(workspace().commitment.stage).toBe("Empty");
+  expect(bill.cue()?.at).not.toBe("Pay now");
+
+  await graceSaysNextStep(bill, "review", bank + "review.html?amount=84.12", "Please check these details.", review("$84.12"));
+  await expect.poll(() => workspace().commitment.stage).toBe("Guarded");
+  const card = ui.getByRole("group", { name: "Pay riverside.example", exact: true });
+  await expect.element(card).toHaveAttribute("data-story", 'spec/app/commitment.md, "Story: Hear the website\'s review and tap its button myself"');
+  await expect.poll(() => card.element().textContent).toMatch(/Amount\$84\.12FeeNo fee shownDateToday, .*FromChecking …0042/);
+  expect(bill.cue()?.at).not.toBe("Pay now");
+  const today = new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
+  const terms = `$84.12, no fee shown, today, ${today}, from Checking …0042`;
+  await expect.element(ui.getByText(`This pays riverside.example ${terms}. Does this all look right?`, { exact: true })).toBeVisible();
+  await expect.poll(() => workspace().commitment.readBack).toBe(true);
+  const beforePaying = bill.requests.length;
+  const right = answer("Yes, that's right");
+  await expect.element(right).toHaveAttribute("data-quint", "confirmCommitment");
+  await tap(right);
+  await expect.poll(() => bill.cue()).toMatchObject({ at: "Pay now", drawn: true });
+  expect(bill.pressed).toEqual([]);
+  expect(workspace().commitment.dispatched).toBe(false);
+
+  await bill.visit("confirmation", bank + "confirmation.html");
+  await expect.poll(() => workspace().commitment, { timeout: 20_000 }).toMatchObject({ stage: "Resolved", dispatched: true, reference: "RP-20419" });
+  await expect.poll(async () => (await bill.runtime.runPromise(Effect.flatMap(Bills, (bills) => bills.get()))).bills.map(({ site, hers, amount, result, reference }) => ({ site, hers, amount, result, reference })))
+    .toEqual([{ site: "riverside.example", hers: true, amount: { known: true, amount: 8412 }, result: "Completed", reference: "RP-20419" }]);
+  await expect.poll(() => bill.requests.length).toBe(beforePaying + 1);
+  expect(sentTurn(bill.requests[beforePaying]?.body).text).toContain(`payment of ${terms}`);
+  expect(bill.pressed).toEqual([]);
 });
 
 const couldNotPoint = ({ runtime }: TabletBill) =>
