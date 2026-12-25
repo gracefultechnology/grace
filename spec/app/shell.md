@@ -648,6 +648,8 @@ work prevents a forced sleep. Android can always sleep sooner on its own.
 
 ```quint
 import nativeBridge.* from "../kinds/nativeBridge"
+pure val graceDeviceOfficialAppCall: NativeCall = { plugin: "GraceDevice", method: "officialApp", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val graceDeviceOpenOfficialAppCall: NativeCall = { plugin: "GraceDevice", method: "openOfficialApp", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
 pure val graceDevicePowerDemandCall: NativeCall = { plugin: "GraceDevice", method: "setPowerDemand", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
 pure val lowBatteryPercent: int = 15
 pure val recoveredBatteryPercent: int = 20
@@ -783,7 +785,8 @@ person manually pinning the screen. The option returns when support unpins the
 managed tablet. A website's link to another app, or a reminder's link to the
 calendar app, does not open it, and a website's Open email app or Open
 messages app [says the app could not open](./browserControls.md), while Open
-Grace Email still shows the connected inbox.
+Grace Email still shows the connected inbox. The Spotify tile opens the
+website and [does not ask about Spotify's own app](./shortcuts.md).
 
 ```quint
 type AndroidApp = GraceApp | WebBrowser | AppStore | AndroidSettings | OtherApps

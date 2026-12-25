@@ -40,6 +40,7 @@ const billSite = { id: 'chase', title: 'Chase', subtitle: 'Banking', url: 'https
 const shortcuts = DEFAULT_SHORTCUTS.map((entry) => ({ ...entry }));
 const dialogState = { kind: null, siteId: null, title: '', subtitle: '', url: '', host: '', error: '' };
 const settingsState = { confirmRemoveId: null };
+const spotifyApp = { onTablet: false, opens: true };
 
 const YT_VIDEOS = [
   { id: 'yt-1', title: 'Peaceful Piano & Strings Concert', channel: 'Symphony Hall Live', duration: '42:18', topic: 'piano' },
@@ -733,6 +734,11 @@ LAYER.dialog('shortcut-add', () => {
       ${dialogState.error ? `<div class="gx-ws-err" role="alert">${esc(dialogState.error)}</div>` : ''}
       <div class="a-btns" style="margin-top:20px"><button class="a-btn prom" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="${editing ? 'editShortcut' : 'addShortcut'}" data-ax="gx-shortcut-add-save">${editing ? 'Save changes' : 'Add to Home'}</button><button class="a-btn" data-ax="gx-shortcut-dlg-close">Cancel</button></div>`;
   }
+  if (dialogState.kind === 'app') {
+    return `<div class="a-h">Open the Spotify app or the website?</div>
+      ${dialogState.error ? `<div class="gx-ws-err" role="alert">${esc(dialogState.error)}</div>` : '<div class="a-b" style="margin-top:8px">Grace can’t see or help inside the Spotify app. When you finish there, open Grace again to come back.</div>'}
+      <div class="a-btns" style="margin-top:20px"><button class="a-btn prom" data-story='spec/app/shortcuts.md, "Story: Choose the Spotify app where my tablet has it"' data-quint="opensTheApp" data-ax="gx-shortcut-app-open">Open the Spotify app</button><button class="a-btn" data-story='spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"' data-quint="openShortcut" data-ax="gx-shortcut-app-website">Use the website</button><button class="a-btn" data-ax="gx-shortcut-dlg-close">Not now</button></div>`;
+  }
   return '';
 });
 
@@ -779,7 +785,17 @@ document.addEventListener('input', (event) => {
   }
 });
 
+function closeShortcutDialog() {
+  dialogState.kind = null;
+  dialogState.error = '';
+  $('axScrim').innerHTML = '';
+}
+
 LAYER.act('shortcut-open', (id) => {
+  if (id === 'spotify' && spotifyApp.onTablet) {
+    Object.assign(dialogState, { kind: 'app', siteId: id, error: '' });
+    return;
+  }
   openShortcutSite(id);
   return false;
 });
@@ -822,11 +838,24 @@ LAYER.act('shortcut-rename', (id) => {
   settingsState.confirmRemoveId = null;
   Object.assign(dialogState, { kind: 'edit', siteId: id, title: site.title, subtitle: site.subtitle, url: site.url, host: site.host, error: '' });
 });
-LAYER.act('shortcut-dlg-close', () => {
-  dialogState.kind = null;
-  dialogState.error = '';
-  $('axScrim').innerHTML = '';
+LAYER.act('shortcut-dlg-close', closeShortcutDialog);
+LAYER.act('shortcut-app-open', () => {
+  if (!spotifyApp.opens) {
+    dialogState.error = 'The Spotify app did not open. You can use the website instead.';
+    return;
+  }
+  closeShortcutDialog();
+  LAYER.tell({ t: 'The Spotify app opened', l: 'Margaret is in Spotify’s own app' });
 });
+LAYER.act('shortcut-app-website', () => {
+  closeShortcutDialog();
+  openShortcutSite('spotify');
+  return false;
+});
+LAYER.states('Spotify', () => [
+  { label: spotifyApp.onTablet ? 'Spotify’s own app is not here' : 'Spotify’s own app is here', run: () => { spotifyApp.onTablet = !spotifyApp.onTablet; } },
+  { label: spotifyApp.opens ? 'Spotify’s own app fails to open' : 'Spotify’s own app opens', run: () => { spotifyApp.opens = !spotifyApp.opens; } },
+]);
 LAYER.act('shortcut-set-confirm', (id) => {
   settingsState.confirmRemoveId = id;
 });

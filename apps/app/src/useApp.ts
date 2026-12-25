@@ -39,6 +39,7 @@ import { Machine as PasswordView } from "../gen/app.effect.vibe";
 import type { PasswordGuide, PasswordView as PasswordViewState } from "../gen/app.ts";
 import { Passwords } from "./passwords.vibe";
 import type { SavedPasswords } from "../gen/app__shell.ts";
+import type { AppAnswer } from "../gen/app__shortcuts.ts";
 import { type MailServers, type OtherDetails, SignIns } from "./accounts.vibe";
 import type { Agent } from "./agent.vibe";
 import { Keyboard } from "./app.vibe";
@@ -51,6 +52,7 @@ import type { MailContent } from "./connector.vibe";
 import { Instances, type Updated } from "./instances.vibe";
 import { type Board, Mail } from "./mail.vibe";
 import { CarePlatform, type CarePlatformSnapshot, primaryHelperNameOf } from "./carePlatform.vibe";
+import { OfficialApps } from "./officialApps.vibe";
 import { HomeShortcuts, type AddShortcutInput, type Shortcuts } from "./shortcuts.vibe";
 import { PageHost } from "./page.vibe";
 import type { Commitment, PriorReport } from "../gen/app__commitment.ts";
@@ -67,7 +69,7 @@ import type { EntryDetails } from "../gen/app__calendar.ts";
 import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarSays, homeCalendarSignIn, homeCalendarStatus, type HomeCalendarStatus, type ManagedCalendar, plannedStatus, shownReminders, sleepLine, tabletKey, upcoming } from "../gen/app__calendars.ts";
 import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeSignIn, homeStatus, type ManagedInbox, managedHomeEmails, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
 
-export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | SetupOnboarding | SavedDetailsService | Handoffs | AccountActions | ManagedReads | FileLibrary | SpeechActions | LocalPii | Updates | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | PageCues | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices | CarePlatform | HomeShortcuts | ShortcutsMachine, never>;
+export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | SetupOnboarding | SavedDetailsService | Handoffs | AccountActions | ManagedReads | FileLibrary | SpeechActions | LocalPii | Updates | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | PageCues | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices | CarePlatform | HomeShortcuts | OfficialApps | ShortcutsMachine, never>;
 type RuntimeEnv = Runtime extends ManagedRuntime.ManagedRuntime<infer Env, never> ? Env : never;
 
 export const RuntimeContext = createContext<Runtime | null>(null);
@@ -473,6 +475,8 @@ export function useHomeShortcuts() {
     removeShortcut: (id: string) => runtime.runPromise(service.removeShortcut(id)),
     restoreDefaultShortcuts: () => runtime.runPromise(service.restoreDefaultShortcuts()),
     openShortcut: (id: string) => runtime.runPromise(service.openShortcut(id)),
+    asksForApp: (id: string) => runtime.runPromise(Effect.flatMap(Effect.service(OfficialApps), (apps) => apps.asks(id))),
+    answerForApp: (id: string, appAnswer: AppAnswer) => runtime.runPromise(Effect.flatMap(Effect.service(OfficialApps), (apps) => apps.answer(id, appAnswer))),
     setHomePage: (page: number) => runtime.runPromise(service.setHomePage(page)),
     setHasPasswords: (hasPasswords: boolean) => runtime.runPromise(service.setHasPasswords(hasPasswords)),
   }), [shortcuts, runtime, service]);

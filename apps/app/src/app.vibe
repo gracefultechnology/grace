@@ -56,6 +56,7 @@ import { notices } from "./notices.vibe"
 import { savedDetails } from "./savedDetails.vibe"
 import { setupOnboarding, SetupOnboarding } from "./setupOnboarding.vibe"
 import { homeShortcuts } from "./shortcuts.vibe"
+import { officialApps } from "./officialApps.vibe"
 import { handoffs } from "./handoffs.vibe"
 import { elizaWifiStateCall } from "../gen/app__network.effect.vibe"
 import { nativePlatformFor, runNativeCall } from "./kinds/nativeBridge.vibe"
@@ -177,7 +178,7 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const records = platform.native ? platform.preferences ?? preferenceRecords : undefined
   const workspaceAndRequests = Layer.provide(websiteTask, Layer.merge(preferenceWorkspace(records, videoCallingFlag(platform.care?.videoCallingEnabled)), websiteRequests()))
   const machines = Layer.provideMerge(library, Layer.mergeAll(storage, workspaceAndRequests, pageLayers(), nativePage(plugin, platform.display ?? preferenceDevice), kept, setup(), localPiiMachine(), updatesMachine(), passwordViews(), mailChoices(), Layer.provide(savedDetails, tabletStorage)))
-  const withShortcuts = Layer.provideMerge(Layer.provide(homeShortcuts, tabletStorage), machines)
+  const withShortcuts = Layer.provideMerge(Layer.merge(Layer.provide(homeShortcuts, tabletStorage), officialApps(platform.display ?? preferenceDevice)), machines)
   const onboarded = Layer.provideMerge(Layer.mergeAll(Layer.provide(setupOnboarding, tabletStorage), handoffs), withShortcuts)
   const recoverable = Layer.provideMerge(guidedRecovery(platform.native, host.guidedTasks ?? (platform.native ? guidedTaskRecords : undefined)), onboarded)
   const activeReminders = platform.native ? platform.reminders ?? reminderPlugin : undefined

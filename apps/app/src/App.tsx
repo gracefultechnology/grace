@@ -21,6 +21,7 @@ import { canChangeLifecycle, enabled, privateSurfaceActive, type Event as Worksp
 import { Browser } from "./Browser.tsx";
 import { Calendar } from "./Calendar.tsx";
 import { useFamilyCalendar } from "./useFamilyCalendar.tsx";
+import { useShortcutTile } from "./useShortcutTile.tsx";
 import { appointmentWeekday, hostedAppointmentDate, hostedAppointmentDisplay } from "./calendarDisplay.ts";
 import { dayOf, horizon, relative, timeLabel } from "./calendar.vibe";
 import { remindersOn } from "./care/reminders.ts";
@@ -652,7 +653,8 @@ function HomeScreenConnected({
 }) {
   // spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"
   // spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
-  const { shortcuts, openShortcut, setHomePage } = useHomeShortcuts();
+  const { shortcuts, setHomePage } = useHomeShortcuts();
+  const { open: openTile, question } = useShortcutTile();
   const { send: navigate } = useWorkspaceActions();
   const hasPasswords = passwords !== undefined;
   const hasVideo = videoCalling !== undefined;
@@ -726,7 +728,7 @@ function HomeScreenConnected({
       panels={panels}
       pager={{ step: homeStep }}
       slideMillis={homeSlideMillis}
-      onOpenShortcut={(item) => void openShortcut(item.id)}
+      onOpenShortcut={(item) => void openTile(item)}
       onEditShortcuts={() => void navigate(visitSettings).then(() => navigate({ type: "chooseSettingsPage", page: "ShortcutsSettings" }))}
       page={clampShellHomePage(slice.homePage, shortcuts.items, hasPasswords, hasVideo)}
       onPageChange={(page) => {
@@ -735,6 +737,7 @@ function HomeScreenConnected({
         return true;
       }} />
     {dialog}
+    {question}
     </>
   );
 }
