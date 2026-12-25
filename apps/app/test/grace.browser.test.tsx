@@ -31,6 +31,7 @@ import { agentTextLimit, saidEarlier, tabletShows } from "../src/agentTurn.ts";
 import { healthBoundary } from "../src/healthGuard.vibe";
 import { Conversation } from "../src/conversation.vibe";
 import { application } from "../src/app.vibe";
+import { fixtureRelay } from "./speechRelay.ts";
 import { signedInTablet } from "./tabletAccount.ts";
 import { actOnScreen, allowOutlook, captureSignedOutChat, connected, emergencyJourney, emergencyMoments, mount, mountAccounts } from "./screen.tsx";
 import "../src/main.css";
@@ -54,6 +55,26 @@ const dateOf = (n: number) => new Date(midnight(n)).toLocaleDateString("en-CA");
 const tile = (n: number) => new RegExp(`^(Today|${new Date(midnight(n)).toLocaleDateString("en-US", { weekday: "short" })})\\s*${new Date(midnight(n)).getDate()}(\\s*has plans)?$`);
 const mondayOf = (n: number) => n - ((new Date(n * day).getUTCDay() + 6) % 7);
 const row = (title: string, tag: string) => page.getByRole("button", { name: new RegExp(`${title}.*${tag}`) });
+
+const speechService = () => {
+  const path = "/api/v1/voice/speech";
+  const lease = { version: 1, sessionId: crypto.randomUUID(), token: "8".repeat(42) + "A" };
+  const originalFetch = window.fetch.bind(window);
+  const minted = vi.spyOn(window, "fetch").mockImplementation((input, options) => {
+    const { pathname } = new URL(input instanceof Request ? input.url : input, location.href);
+    if (!pathname.startsWith(path)) return originalFetch(input, options);
+    return Promise.resolve(Response.json(pathname.endsWith("/session")
+      ? { ...lease, expiresAt: new Date(Date.now() + 60_000).toISOString(), wsUrl: `ws://localhost:8787${path}/ws?sessionId=${lease.sessionId}` }
+      : { revoked: true }));
+  });
+  const relay = fixtureRelay({ token: lease.token, path: path + "/ws" });
+  vi.stubGlobal("WebSocket", relay.Socket);
+  onTestFinished(() => {
+    minted.mockRestore();
+    vi.unstubAllGlobals();
+  });
+  return relay;
+};
 
 const kept = (withOutlook: boolean) => {
   const first = connected(initial, "Gmail", gmail, "Gmail");
@@ -1278,7 +1299,8 @@ it("Path A keeps messages[0] byte-identical across turns and surfaces, injects v
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "A streamed reply arrives in order and ends the turn once"
 it("Path B warms on open, ignores provisional tokens, streams settled reply text, and reports barge-in via /heard", async () => {
   const { agent, requests, listeners, warmed, heardReports, created } = deviceAgent();
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent }));
+  const relay = speechService();
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, agent }));
   await mount(runtime);
   await expect.poll(() => runtime.runSync(Effect.flatMap(Workspaces, (machine) => machine.get())).device.reasoningAvailable).toBe(true);
 
@@ -1287,6 +1309,7 @@ it("Path B warms on open, ignores provisional tokens, streams settled reply text
 
   const workspace = await runtime.runPromise(Workspaces);
   await expect.poll(() => runtime.runSync(workspace.get()).assistant.conversation.turn).toBe("Ready");
+  relay.holdComplete = true;
   await act(() => runtime.runPromise(Effect.gen(function* () {
     const current = yield* workspace.get();
     const { connectivity, reasoningAvailable, observationAllowed } = current.device;
