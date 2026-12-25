@@ -765,6 +765,17 @@ effect function respondedOrThrow<E>(denied: Response | undefined, err: E): { rea
   throw err
 }
 
+effect function denyMovedGrocery<E>(
+  tx: Parameters<typeof auditedDeny>[0],
+  householdId: string,
+  action: string,
+  err: E,
+  denyMoved: () => ReturnType<typeof denyMovedOrShowSettled>,
+) {
+  if (err instanceof GroceryRejected) return try denyMoved()
+  return (try respondedOrThrow(try denyGroceryBoundaryOrCommon(tx, householdId, action, err), err)).response
+}
+
 effect function finishCoSignVertical<S>(
   committed:
     | { readonly kind: "responded"; readonly response: Response }
@@ -1630,10 +1641,7 @@ effect function handleGroceryShoppingListLinkPost(
           correlationId: admitted.operation.correlationId,
         })
       } catch effect (err) => {
-        if (err instanceof GroceryRejected) return try denyMoved()
-        const denied = try denyGroceryBoundaryOrCommon(tx, caller.householdId, "createShoppingListLink", err)
-        if (denied !== undefined) return denied
-        throw err
+        return try denyMovedGrocery(tx, caller.householdId, "createShoppingListLink", err, denyMoved)
       }
     }
   })
@@ -1715,10 +1723,7 @@ effect function handleGroceryCartSubmitPost(
           correlationId: admitted.operation.correlationId,
         })
       } catch effect (err) => {
-        if (err instanceof GroceryRejected) return try denyMoved()
-        const denied = try denyGroceryBoundaryOrCommon(tx, caller.householdId, "submitGroceryCart", err)
-        if (denied !== undefined) return denied
-        throw err
+        return try denyMovedGrocery(tx, caller.householdId, "submitGroceryCart", err, denyMoved)
       }
     }
   })
