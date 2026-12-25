@@ -1746,7 +1746,7 @@ it("On the tablet Grace's reply rings the one control it names on any website, a
 });
 
 // spec/app/billCues.md, "Of two buttons with the same name, the ring goes to the one in the form she is filling in, or to neither"
-it("On a page that is hard to point at Grace rings the Sign in of the form, and neither of two equal Continue buttons", async () => {
+it("On a page that is hard to point at Grace rings the Sign in of the form, neither of two equal buttons and nothing in their place, and the one of two names she says", async () => {
   const bank = "https://lakeside.example/bill/";
   const bill = await payBillOnTablet(bank, signedInTablet("tricky-owner", "tricky-lease"), "PayBill", "tricky");
   const { cue, ringed, website, requests, say, reply, pressed, shown } = bill;
@@ -1780,6 +1780,29 @@ it("On a page that is hard to point at Grace rings the Sign in of the form, and 
   await expect.poll(() => requests.length).toBe(chosen + 2);
   await reply(chosen + 1, "The total is $61.40. Check the card shown under it.");
   expect(cue()?.at).not.toBe("Continue");
+
+  const rings = () => shown.filter(({ guidance }) => guidance.kind === "show").length;
+  const ringedBefore = rings();
+  await graceSaysNextStep(bill, "review", `${bank}review.html`, "Tap Pay now.");
+  const asked = requests.length;
+  await say("Which one?");
+  await expect.poll(() => requests.length).toBe(asked + 1);
+  await reply(asked, "Tap Pay now. It is at the bottom of the page.", [{ kind: "guide", target: "submit", emphasis: "instruction", title: "Tap Pay now" }]);
+  await expect.poll(() => couldNotPoint(bill)).toMatchObject([{ action: { target: "submit" }, outcome: "OwnerRefused" }]);
+  expect(rings()).toBe(ringedBefore);
+
+  website().document.querySelector("main")!.innerHTML = "<h1>Your account</h1><p>Balance due $61.40</p><button type='button'>Make a payment</button>";
+  for (const [index, { words, at }] of [
+    { words: "Tap Make a payment.", at: "Make a payment" },
+    { words: "Tap Pay bill in the menu.", at: "Pay bill" },
+    { words: "Here is where you start.", at: "Pay bill" },
+  ].entries()) {
+    await say(`Where do I tap, time ${index + 1}?`);
+    await expect.poll(() => requests.length).toBe(asked + 2 + index);
+    await reply(asked + 1 + index, words, [{ kind: "guide", target: "paycard", emphasis: "instruction", title: "Tap here" }]);
+    await expect.poll(cue).toMatchObject({ at, text: "Tap here", drawn: true });
+    expect(rings()).toBe(ringedBefore + 1 + index);
+  }
   expect(pressed).toEqual([]);
 });
 

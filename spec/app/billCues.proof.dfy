@@ -58,21 +58,60 @@ lemma NearestOfTwo(a: NamedButton, c: NamedButton)
   }
 }
 
+lemma RungOfOne(a: NamedButton)
+  ensures buttonToRing([a]) == a.nodeId
+{
+  NearestOfOne(a);
+  FilterOne((b: NamedButton) => b.name == a.name, a);
+}
+
+lemma RungOfTwo(a: NamedButton, c: NamedButton)
+  ensures a.inHerForm && !c.inHerForm ==> buttonToRing([a, c]) == a.nodeId
+  ensures !a.inHerForm && c.inHerForm ==> buttonToRing([a, c]) == c.nodeId
+  ensures a.inHerForm == c.inHerForm && a.onScreen == c.onScreen ==> buttonToRing([a, c]) == if a.name == c.name then "" else a.nodeId
+{
+  NearestOfTwo(a, c);
+  FilterOne((b: NamedButton) => b.name == a.name, a);
+  FilterOne((b: NamedButton) => b.name == c.name, c);
+  FilterTwo((b: NamedButton) => b.name == a.name, a, c);
+}
+
+lemma ToldOfTwo(a: NamedButton, c: NamedButton)
+  ensures a.toldToTap && !c.toldToTap ==> buttonsSheIsTold([a, c]) == [a]
+  ensures !a.toldToTap && c.toldToTap ==> buttonsSheIsTold([a, c]) == [c]
+{
+  FilterTwo((b: NamedButton) => b.toldToTap, a, c);
+}
+
 lemma lawTheButtonInHerFormIsTheOneRung_ensures(formButton: NamedButton, otherButton: NamedButton)
   ensures (lawTheButtonInHerFormIsTheOneRung(formButton, otherButton) == true)
 {
-  NearestOfTwo(formButton, otherButton);
-  NearestOfTwo(otherButton, formButton);
+  RungOfTwo(formButton, otherButton);
+  RungOfTwo(otherButton, formButton);
 }
 
 lemma lawTwoEqualButtonsAreNeverRung_ensures(formButton: NamedButton, otherButton: NamedButton)
   ensures (lawTwoEqualButtonsAreNeverRung(formButton, otherButton) == true)
 {
-  NearestOfTwo(formButton, otherButton);
+  RungOfTwo(formButton, otherButton);
+}
+
+lemma lawOfTwoNamesForOneStepTheFirstIsRung_ensures(formButton: NamedButton, otherButton: NamedButton)
+  ensures (lawOfTwoNamesForOneStepTheFirstIsRung(formButton, otherButton) == true)
+{
+  RungOfTwo(formButton, otherButton);
+}
+
+lemma lawTheButtonGraceTellsHerToTapIsTheOneRung_ensures(formButton: NamedButton, otherButton: NamedButton)
+  ensures (lawTheButtonGraceTellsHerToTapIsTheOneRung(formButton, otherButton) == true)
+{
+  ToldOfTwo(formButton, otherButton);
+  ToldOfTwo(otherButton, formButton);
+  RungOfOne(formButton);
 }
 
 lemma lawAButtonAloneIsRung_ensures(formButton: NamedButton)
   ensures (lawAButtonAloneIsRung(formButton) == true)
 {
-  NearestOfOne(formButton);
+  RungOfOne(formButton);
 }

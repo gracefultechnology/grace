@@ -90,11 +90,17 @@ pure def lawOnlyATapTargetIsLabelledToTap(v: PageView, guide: GraceGuide): bool 
 
 ### Of two buttons with the same name, the ring goes to the one in the form she is filling in, or to neither
 
-A page may carry the same button twice, such as a Sign in at the top of the page and another under the password box. Grace rings the one in the form that holds the boxes and choices Margaret is filling in. When the form does not decide it, she rings the one that is on the screen. When two are still equal she rings neither: Grace is told before her next answer that she could not mark it, and says in words where the button is. Two links with the same words that lead to the same address count as one button. A second button never changes whose tap it is: each of them is Margaret's, and a bill the page lets her pay stays one she can pay.
+A page may carry the same button twice, such as a Sign in at the top of the page and another under the password box. Grace rings the one in the form that holds the boxes and choices Margaret is filling in. When the form does not decide it, she rings the one that is on the screen. When two with the same words are still equal she rings neither: Grace is told before her next answer that she could not mark it, and says in words where the button is. Nothing else is ringed in its place: the page still shows that step, so a "Pay bill" link in the menu is never ringed because two "Pay now" buttons cannot be told apart.
+
+One step may also have two buttons with different words, such as "Pay bill" in the menu and "Make a payment" on the page, or "Next" beside "Review payment". Grace rings the one she tells Margaret by its own words to tap. When she names neither, the form decides, then the screen, then the one that comes first on the page. Two links with the same words that lead to the same address count as one button. A second button never changes whose tap it is: each of them is Margaret's, and a bill the page lets her pay stays one she can pay.
 
 ```quint
-type NamedButton = { nodeId: str, inHerForm: bool, onScreen: bool }
-pure val noButton: NamedButton = { nodeId: "", inHerForm: false, onScreen: false }
+type NamedButton = { nodeId: str, name: str, toldToTap: bool, inHerForm: bool, onScreen: bool }
+pure val noButton: NamedButton = { nodeId: "", name: "", toldToTap: false, inHerForm: false, onScreen: false }
+pure def buttonsSheIsTold(namedButtons: List[NamedButton]): List[NamedButton] = {
+  val told = namedButtons.select(b => b.toldToTap)
+  if (told.length() > 0) told else namedButtons
+}
 pure def nearestButtons(namedButtons: List[NamedButton]): List[NamedButton] = {
   val inForm = namedButtons.select(b => b.inHerForm)
   val near = if (inForm.length() > 0) inForm else namedButtons
@@ -103,20 +109,47 @@ pure def nearestButtons(namedButtons: List[NamedButton]): List[NamedButton] = {
 }
 pure def buttonToRing(namedButtons: List[NamedButton]): str = {
   val nearest = nearestButtons(namedButtons)
-  if (nearest.length() == 1) nearest.nthOr(0, noButton).nodeId else ""
+  val chosen = nearest.nthOr(0, noButton)
+  if (nearest.select(b => b.name == chosen.name).length() == 1) chosen.nodeId else ""
+}
+pure def buttonForTheStep(namedButtons: List[NamedButton]): str = buttonToRing(buttonsSheIsTold(namedButtons))
+pure def ringedCue(v: PageView, guide: GraceGuide, unclearButtons: List[BillTarget]): Cue =
+  val cue = pickCue(v, guide)
+  match cue {
+  | NoCue => NoCue
+  | ShowCue(c) => if (unclearButtons.includes(c.target)) NoCue else cue
 }
 pure def lawTheButtonInHerFormIsTheOneRung(formButton: NamedButton, otherButton: NamedButton): bool =
   (formButton.inHerForm and not(otherButton.inHerForm)) implies
     (buttonToRing(List(otherButton, formButton)) == formButton.nodeId and buttonToRing(List(formButton, otherButton)) == formButton.nodeId)
 pure def lawTwoEqualButtonsAreNeverRung(formButton: NamedButton, otherButton: NamedButton): bool =
-  (formButton.inHerForm == otherButton.inHerForm and formButton.onScreen == otherButton.onScreen) implies
+  (formButton.name == otherButton.name and formButton.inHerForm == otherButton.inHerForm and formButton.onScreen == otherButton.onScreen) implies
     buttonToRing(List(formButton, otherButton)) == ""
+pure def lawOfTwoNamesForOneStepTheFirstIsRung(formButton: NamedButton, otherButton: NamedButton): bool =
+  (formButton.name != otherButton.name and formButton.inHerForm == otherButton.inHerForm and formButton.onScreen == otherButton.onScreen) implies
+    buttonToRing(List(formButton, otherButton)) == formButton.nodeId
+pure def lawTheButtonGraceTellsHerToTapIsTheOneRung(formButton: NamedButton, otherButton: NamedButton): bool =
+  (formButton.toldToTap and not(otherButton.toldToTap)) implies
+    (buttonForTheStep(List(otherButton, formButton)) == formButton.nodeId and buttonForTheStep(List(formButton, otherButton)) == formButton.nodeId)
 pure def lawAButtonAloneIsRung(formButton: NamedButton): bool = buttonToRing(List(formButton)) == formButton.nodeId
-pure val headerButton: NamedButton = { nodeId: "header-sign-in", inHerForm: false, onScreen: true }
+pure def lawAButtonThatCannotBeToldApartIsNotRung(v: PageView, guide: GraceGuide, unclearButtons: List[BillTarget]): bool =
+  val cue = ringedCue(v, guide, unclearButtons)
+  match cue {
+  | NoCue => true
+  | ShowCue(c) => not(unclearButtons.includes(c.target))
+}
+pure def lawNothingIsRungInPlaceOfAnUnclearButton(v: PageView, guide: GraceGuide, unclearButtons: List[BillTarget]): bool = {
+  val cue = ringedCue(v, guide, unclearButtons)
+  cue == NoCue or cue == pickCue(v, guide)
+}
+pure val headerButton: NamedButton = { nodeId: "header-sign-in", name: "sign in", toldToTap: false, inHerForm: false, onScreen: true }
+pure val signInOfTheForm: NamedButton = { ...headerButton, nodeId: "form-sign-in", inHerForm: true }
 pure val formButtonValues = Set(
-  headerButton, { nodeId: "form-sign-in", inHerForm: true, onScreen: true }, { nodeId: "form-sign-in", inHerForm: true, onScreen: false }
+  headerButton, signInOfTheForm, { ...signInOfTheForm, onScreen: false }, { ...headerButton, nodeId: "menu", name: "log in" },
+  { ...headerButton, nodeId: "menu", name: "log in", toldToTap: true }
 )
-pure val otherButtonValues = Set(headerButton, { ...headerButton, onScreen: false }, { nodeId: "next", inHerForm: true, onScreen: true })
+pure val otherButtonValues = Set(headerButton, { ...headerButton, onScreen: false }, { ...signInOfTheForm, nodeId: "next", name: "next" })
+pure val unclearButtonsValues: Set[List[BillTarget]] = Set(List(), List(SubmitPayment), List(SignInButton, ContinueButton))
 ```
 
 ### Green means the payment is done, and nothing else turns green

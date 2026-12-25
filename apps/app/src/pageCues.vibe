@@ -1,7 +1,7 @@
 // spec/app/billCues.md, "Only the person presses the bill page's buttons"; spec/app/billCues.md, "Story: See on the page what to look at or tap next"; spec/app/billCues.md, "Green means the payment is done, and nothing else turns green"; spec/app/billCues.md, "Grace's working ring follows only the person's yes to the fill offer"; spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"
 import { nobodyToAsk } from "@repo/concierge"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
-import { doneOutcome, mayRingFinalButton, pickCue, pickSiteCue, replyMayMark, ringComesBack, ringIsRemembered, ringMayComeBack, titleOf, type BillTarget, type Cue, type CueKind, type Filling, type PageView, type RingReturn, type SiteCue, type SitePageView } from "../gen/app__billCues.ts"
+import { doneOutcome, mayRingFinalButton, pickSiteCue, replyMayMark, ringComesBack, ringedCue, ringIsRemembered, ringMayComeBack, titleOf, type BillTarget, type Cue, type CueKind, type Filling, type PageView, type RingReturn, type SiteCue, type SitePageView } from "../gen/app__billCues.ts"
 import { Machine as Workspaces, mayReadBrowser, privateSurfaceActive, reviewIsOpen, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { billTargets, boxIsFilled, controlIdentity, finalPaymentButtons, graceGuide, mentionedTargets, sameControl, shownBillTargets, siteElementsOf, siteGuideRequest, siteNodeIdFor, type FoundTargets } from "./billPage.ts"
 import { NativePage, type PagePointer } from "./nativePage.vibe"
@@ -248,7 +248,8 @@ export const pageCues = Layer.effect(PageCues, effect {
     if (!onBill) {
       return try showUniversal(id, seen, origin, expanded, outcomeVerified, request, fillingControl, pointing)
     }
-    const found = try Effect.orDie(Effect.try(() => billTargets(seen)))
+    const found = try Effect.orDie(Effect.try(() => billTargets(seen, `${request?.title ?? ""}. ${words}`)))
+    const shown = [...(try Effect.orDie(Effect.try(() => shownBillTargets(seen))))]
     // spec/app/prep.md, "Grace guides to no new payment while the bill is already being paid or nothing is due"
     const asksFor = try Effect.orDie(Effect.try(() => shownBillTargets(seen, requested)))
     const paysNode = startsPayment.some((target) => asksFor.has(target))
@@ -263,12 +264,12 @@ export const pageCues = Layer.effect(PageCues, effect {
     }
     const done = (target: BillTarget) => found.get(target)?.done === true
     const view: PageView = {
-      shown: [...found.keys()], mentions: try Effect.orDie(Effect.try(() => mentionedTargets(words))),
+      shown, mentions: try Effect.orDie(Effect.try(() => mentionedTargets(words))),
       usernameTyped: done("UsernameBox"), passwordTyped: done("PasswordBox"), amountChosen: done("AmountChoice"), dateTyped: done("PayDate"),
       filling: fillingNow ?? { tag: "NotFilling" }, fillBy: try walkthrough.fillAnswer(), outcomeVerified,
       expanded, helping: onBillSite && w.assistant.activity !== "NoTask",
     }
-    const cue = fillingNow === undefined ? noCue : try Effect.orDie(Effect.try(() => pickCue(view, billGuide)))
+    const cue = fillingNow === undefined ? noCue : try Effect.orDie(Effect.try(() => ringedCue(view, billGuide, shown.filter((target) => !found.has(target)))))
     const node = cue.tag === "ShowCue" ? found.get(cue.target) : undefined
     if (cue.tag === "NoCue" || node === undefined || (!mayPay && startsPayment.includes(cue.target)) || (cue.target === "SubmitPayment" && !(try mayRing(node.nodeId)))) {
       try clearDrawn()
