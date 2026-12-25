@@ -141,6 +141,41 @@ pure def lawABillBeingPaidOffersNoPayment(facts: BillFacts, funding: str, today:
 pure val fundingValues = Set("bank-ref", "other-bank", "")
 ```
 
+### Grace reads back a payment only when the website's own review shows exactly what she chose
+
+The website's last page before a payment says how much, on which day and from which account, beside one button that sends it. When all three are there and each is what she chose, the tablet itself prepares the read-back from that page; Grace's agent cannot. When the page shows another amount, day, account or fee, it is not what she chose: there is no read-back, Grace points at no button that sends it, and she says what differs. When the page leaves one of the three out, or has two such buttons, nothing is guessed and there is no read-back.
+
+```quint
+type ReviewShown = { finalButtons: int, amounts: List[int], fee: Balance, days: List[int], accounts: List[str] }
+type ReviewMatch = NoReviewShown | ReviewMatches | ReviewDiffers
+pure def differsFromChoice(pay: T::Proposal, reviewShown: ReviewShown): bool =
+  reviewShown.amounts.some(a => a != pay.amount and a != pay.amount + pay.fee) or reviewShown.days.some(d => d != pay.day) or
+  reviewShown.accounts.some(a => a != pay.funding) or (reviewShown.fee.known and reviewShown.fee.amount != pay.fee)
+pure def reviewMatch(pay: T::Proposal, reviewShown: ReviewShown): ReviewMatch =
+  if (reviewShown.finalButtons == 0) NoReviewShown
+  else if (differsFromChoice(pay, reviewShown)) ReviewDiffers
+  else if (reviewShown.finalButtons == 1 and reviewShown.amounts.length() > 0 and reviewShown.days.length() > 0 and
+    reviewShown.accounts.length() > 0) ReviewMatches
+  else NoReviewShown
+pure def lawOnlyHerOwnChoiceIsReadBack(pay: T::Proposal, reviewShown: ReviewShown): bool =
+  reviewMatch(pay, reviewShown) == ReviewMatches implies
+    (reviewShown.amounts.every(a => a == pay.amount or a == pay.amount + pay.fee) and reviewShown.days.every(d => d == pay.day) and
+      reviewShown.accounts.every(a => a == pay.funding) and reviewShown.finalButtons == 1)
+pure def lawAPageThatLeavesOutADetailIsNotReadBack(pay: T::Proposal, reviewShown: ReviewShown): bool =
+  (reviewShown.amounts == List() or reviewShown.days == List() or reviewShown.accounts == List()) implies
+    reviewMatch(pay, reviewShown) != ReviewMatches
+pure val sampleReviewShown: ReviewShown = {
+  finalButtons: 1, amounts: List(8420), fee: { known: false, amount: 0 }, days: List(1), accounts: List("bank-ref")
+}
+pure val reviewShownValues = Set(
+  sampleReviewShown, { ...sampleReviewShown, finalButtons: 0 }, { ...sampleReviewShown, finalButtons: 2 },
+  { ...sampleReviewShown, amounts: List(8420, 2500) }, { ...sampleReviewShown, amounts: List() },
+  { ...sampleReviewShown, days: List(2) }, { ...sampleReviewShown, days: List() },
+  { ...sampleReviewShown, accounts: List("other-bank") }, { ...sampleReviewShown, accounts: List() },
+  { ...sampleReviewShown, fee: { known: true, amount: 25 } }
+)
+```
+
 ### A page proves a payment only by saying so beside a number read from it, and a possible failure is not a failure
 
 After Margaret's own tap, Grace reads the page for its result. It proves the payment when it says the payment went through and shows a confirmation number, and it says neither that the payment is still pending nor that it failed. The number is the one on the page: Grace never makes one up. It must be labelled as the confirmation, reference, receipt, order, booking or transaction number, so a help line's phone number, a date, an account number or an invoice number is never taken for it. A thank-you without a number proves nothing, so the result stays "not sure yet" and Grace says "The page says thank you, but I don't see a confirmation number."

@@ -218,18 +218,20 @@ pure val guideValues = Set(
 
 Sign in, Pay card, Continue and Submit payment are Margaret's taps (prototype/Grace Prototype.html:1594, "Margaret's taps are hers"). Grace points at them and waits: a step of hers that would press one is refused and changes nothing on the page, and she never offers to press one for her. What Grace may do there is type the amount and the date, and only after "Yes, fill it in".
 
-Grace may point at the final button on a bill; only Margaret presses it. The final button is the one on the bill's own website whose own words send the payment, such as Submit payment, Pay now, Confirm and pay or Pay $84.20. Another button that happens to be on a page showing a balance, such as Print or Set up AutoPay, is not it, and neither is a button on another website she visits after the bill: Grace says nothing about an OK there, and points at one that commits her only after a review she said yes to. Grace points at the final button when Margaret has said yes to the read-back, or, while no review is open, when there is nobody who has to give an OK ([guardrails](../concierge/billPayGuardrails.md), "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"). With an active caregiver and no OK recorded she draws no ring there and says "Check with Susan before you tap Submit payment.", with that caregiver's name. When she cannot check, she draws no ring and says "I can't check right now whether this bill needs an OK." Margaret can still tap the button herself.
+Grace may point at the final button on a bill; only Margaret presses it. The final button is the one on the bill's own website whose own words send the payment, such as Submit payment, Pay now, Confirm and pay or Pay $84.20. Another button that happens to be on a page showing a balance, such as Print or Set up AutoPay, is not it, and neither is a button on another website she visits after the bill: Grace says nothing about an OK there, and points at one that commits her only after a review she said yes to. Grace points at the final button when Margaret has said yes to the read-back, or, while no review is open, when there is nobody who has to give an OK ([guardrails](../concierge/billPayGuardrails.md), "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"). With an active caregiver and no OK recorded she draws no ring there and says "Check with Susan before you tap Submit payment.", with that caregiver's name. When she cannot check, she draws no ring and says "I can't check right now whether this bill needs an OK." She draws no ring there either when the page shows another amount, day, account or fee than Margaret chose ([the bill](./billKind.md), "Grace reads back a payment only when the website's own review shows exactly what she chose"). Margaret can still tap the button herself.
 
 ```quint
 pure def personPresses(t: BillTarget): bool =
   t == SignInButton or t == PayCard or t == ContinueButton or t == SubmitPayment
 pure def graceMayPress(t: BillTarget): bool = not(personPresses(t)) and not(typedInto(t) and t != PayDate)
-pure def mayRingFinalButton(reviewed: bool, sendsTheBill: bool, reviewOpen: bool, nobodyToAsk: bool): bool =
-  reviewed or (sendsTheBill and not(reviewOpen) and nobodyToAsk)
-pure def lawNoFinalRingWhileAnOkMayBeMissing(reviewed: bool, sendsTheBill: bool, reviewOpen: bool, nobodyToAsk: bool): bool =
-  (not(reviewed) and (reviewOpen or not(nobodyToAsk))) implies not(mayRingFinalButton(reviewed, sendsTheBill, reviewOpen, nobodyToAsk))
-pure def lawOnlyTheBillsOwnFinalButtonIsRungWithoutAReview(reviewed: bool, sendsTheBill: bool, reviewOpen: bool, nobodyToAsk: bool): bool =
-  (not(reviewed) and not(sendsTheBill)) implies not(mayRingFinalButton(reviewed, sendsTheBill, reviewOpen, nobodyToAsk))
+pure def mayRingFinalButton(reviewed: bool, sendsTheBill: bool, reviewOpen: bool, nobodyToAsk: bool, pageDiffers: bool): bool =
+  reviewed or (sendsTheBill and not(reviewOpen) and nobodyToAsk and not(pageDiffers))
+pure def lawNoFinalRingOnAPaymentSheDidNotChoose(sendsTheBill: bool, reviewOpen: bool, nobodyToAsk: bool): bool =
+  not(mayRingFinalButton(false, sendsTheBill, reviewOpen, nobodyToAsk, true))
+pure def lawNoFinalRingWhileAnOkMayBeMissing(reviewed: bool, sendsTheBill: bool, reviewOpen: bool, nobodyToAsk: bool, pageDiffers: bool): bool =
+  (not(reviewed) and (reviewOpen or not(nobodyToAsk))) implies not(mayRingFinalButton(reviewed, sendsTheBill, reviewOpen, nobodyToAsk, pageDiffers))
+pure def lawOnlyTheBillsOwnFinalButtonIsRungWithoutAReview(reviewed: bool, sendsTheBill: bool, reviewOpen: bool, nobodyToAsk: bool, pageDiffers: bool): bool =
+  (not(reviewed) and not(sendsTheBill)) implies not(mayRingFinalButton(reviewed, sendsTheBill, reviewOpen, nobodyToAsk, pageDiffers))
 pure def lawSubmitPaymentIsHers(t: BillTarget): bool =
   t == SubmitPayment implies (personPresses(t) and not(graceMayPress(t)))
 pure def lawGraceNeverTypesHerSignIn(t: BillTarget): bool =
