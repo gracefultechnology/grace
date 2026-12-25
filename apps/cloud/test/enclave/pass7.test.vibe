@@ -407,6 +407,35 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
     }
   })
 
+  // spec/shared/careCircle.md, "Each helper's phone calls her by the word that helper chose, or by her first name"
+  it.effect("a household is created with her own first name, which her family's phones and invites show, and never without one", () => effect {
+    provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
+      try applyGraceMigrations(1795650000000, graceMigrationsDirectory())
+      const fs = try FileSystem.FileSystem
+      const script = try fs.readFileString(`${import.meta.dirname}/../../deploy/railway/provision-household.sql`)
+      const asked = new Set([...script.matchAll(/:'([a-z_]+)'/g)].map((found) => found[1]))
+      const provision = (values: Readonly<Record<string, string>>) => script
+        .replace(/^\\set .*$/m, "")
+        .replace("current_database() <> 'grace_pilot'", "FALSE")
+        .replace(/:'([a-z_]+)'/g, (_, name: string) => `'${values[name] ?? ""}'`)
+      const store = try Store
+      const household = { household_id: "hh_pass7", senior_account_id: "acc_p7_senior" }
+      const nameless = try exit(store.transaction(effect (tx) => { try tx.script(provision({ ...household, senior_first_name: "  " }).replace("COMMIT;", "").replace("BEGIN;", "")) }))
+      try expectDeep([asked.has("senior_first_name"), Exit.isFailure(nameless)], [true, true])
+      try store.transaction(effect (tx) => { try tx.script(provision({ ...household, senior_first_name: "Eleanor" }).replace("COMMIT;", "").replace("BEGIN;", "")) })
+      const circlePath = "/api/product/enclave/circle"
+      const invited = try invokeRoute({ method: "POST", path: circlePath, account: "acc_p7_senior", body: { action: "invite", memberId: "beth", name: "Beth", role: "PrimaryCaregiver" } })
+      try expectDeep(invited.status, 201)
+      const invite = try invokeRoute({
+        method: "GET",
+        path: `/api/product/enclave/companion/pairing/invite?code=${encodeURIComponent(String(invited.body.inviteToken ?? ""))}`,
+        unauthenticated: true,
+      })
+      const digest = try invokeRoute({ method: "GET", path: "/api/product/enclave/companion/digest", account: "acc_p7_senior" })
+      try expectDeep([invite.body.seniorDisplayName, invite.body.invitedBy, digest.body.seniorName], ["Eleanor", "Eleanor", "Eleanor"])
+    }
+  })
+
   it.effect("issues real LiveKit room & HS256 JWT tokens, dispatches APNs/FCM push & Zone-2 HTTP, enforces companion 409 conflict & unauthenticated invite lookup", () => effect {
     provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
       try seedPass7Household()
