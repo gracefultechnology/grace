@@ -51,7 +51,7 @@ import type { Action, CareAction } from "./reply.schema.ts"
 import { CarePlatform, type CarePlatformSnapshot, isRemoteSessionStoppable, primaryHelperNameOf, resolveCircleMemberId } from "./carePlatform.vibe"
 import { type FileFind, FileLibrary, sameWord, wordsOf } from "./fileLibrary.vibe"
 import type { Applied } from "./agent.vibe"
-import { changedPlan, reminderPlanWords, remindersNamed } from "./care/reminders.ts"
+import { buttonStillTrue, changedPlan, reminderPlanWords, remindersNamed } from "./care/reminders.ts"
 import { type AskedLater, keptThing, LaterThings, laterReminder } from "./laterThings.vibe"
 import { type GuideAction, handoffGuide, PageCues } from "./pageCues.vibe"
 import { Walkthrough } from "./walkthrough.vibe"
@@ -67,7 +67,7 @@ type Control =
   | { kind: "dismissReminder"; title: string; entry: string }
   | { kind: "managed"; title: string; proposed: ProposedWork }
   | { kind: "read"; title: string; accountId: string; grant: string; id: string }
-  | { kind: "care"; title: string; action: CareAction }
+  | { kind: "care"; title: string; action: CareAction; named?: CareStep }
   | { kind: "keepForLater"; title: string; asked: AskedLater }
   | { kind: "walkthrough"; title: string; action: WebsiteAction }
   | { kind: "approveCommitment"; title: string; token: number; text: string }
@@ -145,6 +145,7 @@ export type CareStep = {
 }
 
 function makeVisitSurface(
+  readonly stillTrue?: (s: CarePlatformSnapshot, now: number) => boolean
   bound: BoundAction<VisitActionInstance, undefined, Event, "app__workspace">,
   destination: Surface,
 ): CareStep["visitSurface"] {
@@ -292,22 +293,22 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot, now: numbe
     when { kind: "changeReminder", let reminder }: (() => {
       const fitting = remindersNamed(s.reminders, reminder)
       const changed = reminderAsk(fitting.length) === "OffersTheChange" ? changedPlan(fitting[0], action, now) : undefined
-      return careActionStep(
+      return { ...careActionStep(
         "Reminders",
         changed ? `Change ${changed.title}: ${reminderPlanWords(changed)}` : "Change reminder",
         (care) => changed ? care.editTabletReminder(fitting[0].id, changed) : care.snapshot(),
         { available: changed !== undefined, workspaceAction: changeReminderAction },
-      )
+      ), stillTrue: (current: CarePlatformSnapshot, tappedAt: number) => buttonStillTrue(fitting[0], current.reminders, tappedAt, changed) }
     })();
     when { kind: "deleteReminder", let reminder }: (() => {
       const fitting = remindersNamed(s.reminders, reminder)
       const offered = reminderAsk(fitting.length) === "OffersTheChange"
-      return careActionStep(
+      return { ...careActionStep(
         "Reminders",
         offered ? "Delete " + fitting[0].title : "Delete reminder",
         (care) => offered ? care.deleteTabletReminder(fitting[0].id) : care.snapshot(),
         { available: offered, workspaceAction: deleteReminderAction },
-      )
+      ), stillTrue: (current: CarePlatformSnapshot, tappedAt: number) => buttonStillTrue(fitting[0], current.reminders, tappedAt) }
     })();
   }
 }
@@ -334,7 +335,7 @@ const withoutControl = (_kind: KindWithoutTabletControl) => undefined
 function plan(action: Suggested, w: Workspace, { managed, fileSearch, care, hasProposal, reminders, now, later }: RequestScene): Control | undefined {
   if (isCareAction(action)) {
     const planned = careStep(action, care, now)
-    return planned.available ? { kind: "care", title: planned.title, action } : undefined
+    return planned.available ? { kind: "care", title: planned.title, action, ...(planned.stillTrue ? { named: planned } : {}) } : undefined
   }
   const settings = w.preferences.session
   const selected = managed.kind === "calendar" ? managed.selected : undefined
@@ -634,8 +635,11 @@ export const replyControls = Layer.effect(ReplyControls, effect {
       }
       case "managed": return try managed.stage(choice.proposed)
       case "care": {
-        const planned = careStep(choice.action, try care.snapshot(), try Clock.currentTimeMillis)
-        if (!planned.available) return false
+        const current = try care.snapshot()
+        const now = try Clock.currentTimeMillis
+        const planned = choice.named ?? careStep(choice.action, current, now)
+        // spec/app/calendar.md, "A reminder she asks Grace to change or delete is named on a button she taps"
+        if (!planned.available || planned.stillTrue?.(current, now) === false) return false
         if (planned.urgent) {
           const urgent = try planned.run(care)
           Effect.asVoid(showCareSurface(planned)) catch () => undefined

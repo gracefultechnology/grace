@@ -2798,12 +2798,29 @@ describe("Grace story-driven QA coverage", () => {
       { label: "routine", state: policy, allowed: true },
       { label: "unverified payee", state: { ...policy, payeeVerified: false }, allowed: false },
       { label: "managed", state: { ...policy, carePlan: "ManagedMemorySupport" }, allowed: false },
+      const pills = (try care.snapshot()).reminders.find((r) => r.title === "Take pills")
+      if (pills === undefined) return
+      const daily = { title: "Take pills", recurrence: "Daily" as const, tellFamily: false }
+      const moved = try offeredAfter("Move my pills to ten", [{ kind: "changeReminder", reminder: "pills", timeLabel: "10:00 am" }])
+      try care.editTabletReminder(pills.id, { ...daily, timeLabel: "7:00 am" })
+      const movedTap = try moved.tap()
+      const once = try offeredAfter("Pills once at one past eight", [{ kind: "changeReminder", reminder: "pills", timeLabel: "8:01 am", recurrence: "Once" }])
+      try TestClock.adjust("1 minute")
+      const onceTap = try once.tap()
+      const removePills = try offeredAfter("Delete the pills", [{ kind: "deleteReminder", reminder: "pills" }])
+      try care.deleteTabletReminder(pills.id)
+      try add("Heart pills")
+      const removeTap = try removePills.tap()
+      const untouchedByStaleTaps = (try care.snapshot()).reminders.map((r) => [r.title, r.timeLabel, r.recurrence])
       { label: "limit", state: { ...policy, householdAutoLimitCents: 8419 }, allowed: false },
       { label: "unusual amount", state: { ...policy, rollingAvgCents: 6000 }, allowed: false },
       { label: "ask every time", state: { ...policy, askEveryTime: true }, allowed: false },
       { label: "different payee", state: { ...policy, serverRecord: { ...policy.serverRecord, payeeRef: "https://other.example" } }, allowed: false },
       { label: "older approval", state: { ...policy, phase: "BillReadyToDispatch", caregiverCoSigned: true, coSignRequired: true }, allowed: false },
       { label: "offline", state: undefined, allowed: false },
+        assert.deepStrictEqual([moved, once, removePills].map((offer) => offer.labels.length), [1, 1, 1])
+        assert.deepStrictEqual([movedTap, onceTap, removeTap], [false, false, false])
+        assert.deepStrictEqual(untouchedByStaleTaps, [["Water the orchids", "10:00 am", "Daily"], ["Heart pills", "10:00 am", "Daily"]])
       { label: "changed after the review", state: policy, allowed: false },
     ]
     for (const item of cases) {

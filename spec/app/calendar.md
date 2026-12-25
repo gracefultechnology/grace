@@ -404,13 +404,27 @@ asks which one she means, unless her words are one reminder's whole name, and
 when none fits she says she didn't find it. A new time that has already passed
 is not offered.
 
+The button does only what it says. When that reminder was changed, replaced or
+deleted before her tap, or its new time has passed by then, the tap changes
+nothing and Grace says she can't do that.
+
 ```quint
+type NamedReminder = { reminder: str, title: str, plan: str }
+type OfferTap = DoesWhatTheButtonSays | ChangesNothing
 type ReminderAsk = OffersTheChange | AsksWhichReminder | SaysNoReminderFits
 pure def reminderAsk(fitting: int): ReminderAsk =
   if (fitting == 1) OffersTheChange else if (fitting > 1) AsksWhichReminder else SaysNoReminderFits
 pure val fittingValues = Set(0, 1, 2, 3)
 pure def lawOnlyOneFittingReminderIsOffered(fitting: int): bool =
   reminderAsk(fitting) == OffersTheChange iff fitting == 1
+pure def offerTap(onTheButton: NamedReminder, asItIsNow: NamedReminder, newTimePassed: bool): OfferTap =
+  if (onTheButton == asItIsNow and not(newTimePassed)) DoesWhatTheButtonSays else ChangesNothing
+pure val takePills: NamedReminder = { reminder: "rem-1", title: "Take pills", plan: "Every day at 9:00 am" }
+pure val onTheButtonValues: Set[NamedReminder] = Set(takePills)
+pure val asItIsNowValues: Set[NamedReminder] = Set(takePills, { ...takePills, title: "Heart pills" }, { ...takePills, reminder: "rem-2" },
+  { ...takePills, plan: "Every day at 8:00 am" }, { reminder: "", title: "", plan: "" })
+pure def lawAButtonNeverTouchesAnotherReminder(onTheButton: NamedReminder, asItIsNow: NamedReminder, newTimePassed: bool): bool =
+  (onTheButton != asItIsNow or newTimePassed) implies offerTap(onTheButton, asItIsNow, newTimePassed) == ChangesNothing
 ```
 
 ### A bill handoff names the saved occurrence and carries no approval
