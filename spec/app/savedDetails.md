@@ -98,6 +98,36 @@ pure def forgetAll(d: SavedDetails, answer: ForgetAnswer, by: M::MemoryActor): S
 pure def lawCancelForgetsNothing(d: SavedDetails): bool = not(canForgetAll(d, KeepEverything, M::MemoryUser))
 ```
 
+### Her saved details belong to her account and close with it
+
+The tablet keeps one list for each account. When an account signs in, its own
+list opens in place of the one before; when it signs out, its list closes and
+stays with it, so the next person neither sees her details nor has them sent
+or filled, and she finds them again when she signs in. Only the tablet opens a
+list, and it opens with no question waiting for a yes and no queued fill.
+
+Details saved while nobody was signed in, those kept before the tablet knew
+accounts included, wait in a list of their own. The next account to sign in
+takes them, except where it already has that detail. While the tablet cannot
+tell who is signed in, for example offline, the open list stays.
+
+```quint
+pure def adoptedFacts(owned: SavedDetails, waiting: SavedDetails): List[M::PersonalFact] =
+  owned.facts.concat(waiting.facts.select(f => not(owned.facts.some(o => o.factKey == f.factKey))))
+pure def canOpenDetails(d: SavedDetails, owned: SavedDetails, by: M::MemoryActor): bool =
+  by == M::MemoryRuntime and alwaysEveryDetailIsValid(owned) and alwaysOneFactPerKey(owned) and
+  alwaysNameUsesTheNameKey(owned) and owned.facts.every(f => f.status == M::Stored and not(f.proposed) and not(f.queued))
+pure def openDetails(d: SavedDetails, owned: SavedDetails, by: M::MemoryActor): SavedDetails = owned
+pure def lawAnotherAccountSeesNoneOfHerDetails(d: SavedDetails, factKey: str): bool =
+  detailAt(openDetails(d, initial, M::MemoryRuntime), factKey) == M::initial and
+  greetingName(openDetails(d, initial, M::MemoryRuntime)) == ""
+pure def lawSigningInKeepsHerOwnDetails(owned: SavedDetails, waiting: SavedDetails): bool =
+  owned.facts.every(f => adoptedFacts(owned, waiting).includes(f))
+pure def lawAWaitingListOpensWithHers(owned: SavedDetails, waiting: SavedDetails): bool =
+  (canOpenDetails(initial, owned, M::MemoryRuntime) and canOpenDetails(initial, waiting, M::MemoryRuntime)) implies
+    canOpenDetails(initial, { facts: adoptedFacts(owned, waiting) }, M::MemoryRuntime)
+```
+
 ### Deleting a detail changes only that detail and never cancels a commitment
 
 Deleting one detail, or forgetting everything, changes nothing but the list: it emits no
@@ -206,6 +236,9 @@ pure val savedName: M::PersonalFact = M::exampleSavedFact
 pure val dValues = Set(initial, { facts: List(savedName) }, { facts: List(savedName, M::exampleProposedFact) },
   { facts: List(M::exampleQueuedFact, M::exampleProposedFact) }, { facts: List(M::forget(savedName, 2, M::MemoryUser)) },
   { facts: List({ ...M::exampleProposedFact, factKey: "name", kind: M::Name, proposal: "Grace" }) })
+pure val ownedValues = Set(initial, { facts: List(savedName) }, { facts: List(savedName, M::exampleProposedFact) },
+  { facts: List({ ...savedName, value: "Rose" }) })
+pure val waitingValues = Set(initial, { facts: List({ ...savedName, value: "Rose" }) })
 pure val versionValues = Set(0, 1, 2, 3, 4)
 pure val answerValues = Set(ForgetEverything, KeepEverything)
 ```

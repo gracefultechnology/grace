@@ -369,6 +369,9 @@ effect function beginPreparedWalkthrough(
   }
 }
 
+const rememberedDetails = (account?: AccountBridge) =>
+  Layer.provideMerge(Layer.provide(savedDetails(account), KeyValueStore.layerMemory), Setup.machine())
+
 effect function queueAdaNameFill(svc: SavedDetailsService.Shape) {
   try svc.saveName("Ada")
   const rev = SavedDetailsModel.detailAt(try svc.get(), SavedDetailsModel.nameKey).revision
@@ -1099,7 +1102,7 @@ describe("Grace story-driven QA coverage", () => {
 
   // spec/app/memory.md, "Story: Choose what Grace remembers and correct or forget it"
   it.effect("SavedDetailsService proposes, remembers, corrects, and forgets personal facts", () => effect {
-    provide Layer.provide(savedDetails, KeyValueStore.layerMemory) {
+    provide rememberedDetails() {
       const svc = try SavedDetailsService
       const proposed = try svc.propose({ factKey: SavedDetailsModel.nameKey, kind: "Name", scope: "", value: "Margaret", source: "FreshUserChoice", version: 0 })
       const remembered = try svc.remember(SavedDetailsModel.nameKey, 1)
@@ -1123,7 +1126,7 @@ describe("Grace story-driven QA coverage", () => {
 
   // spec/app/memory.md, "Story: Reuse only a relevant current approved fact"
   it.effect("SavedDetailsService approves reuse only for stored facts matching scope and destination", () => effect {
-    provide Layer.provide(savedDetails, KeyValueStore.layerMemory) {
+    provide rememberedDetails() {
       const svc = try SavedDetailsService
       const { rev, queued } = try queueAdaNameFill(svc)
       const dispatched = try svc.dispatchFill(SavedDetailsModel.nameKey, { version: rev, task: "task-1", destination: "https://clinic.example" })
@@ -1137,7 +1140,7 @@ describe("Grace story-driven QA coverage", () => {
 
   // spec/app/memoryActuation.md, "Story: Forget or correct a detail before a queued fill reaches the website"
   it.effect("SavedDetailsService blocks a queued fill after the detail is corrected or forgotten", () => effect {
-    provide Layer.provide(savedDetails, KeyValueStore.layerMemory) {
+    provide rememberedDetails() {
       const svc = try SavedDetailsService
       const { rev, queued } = try queueAdaNameFill(svc)
       try svc.saveName("Margaret")
@@ -1151,7 +1154,7 @@ describe("Grace story-driven QA coverage", () => {
 
   // spec/app/memoryActuation.md, "Story: Fill a booking or sign-up form for me"
   it.effect("SavedDetailsService permits a fresh fill receipt matching the current stored revision", () => effect {
-    provide Layer.provide(savedDetails, KeyValueStore.layerMemory) {
+    provide rememberedDetails() {
       const svc = try SavedDetailsService
       try svc.saveName("Ada")
       const facts = try svc.storedFacts()
@@ -1695,7 +1698,7 @@ describe("Grace story-driven QA coverage", () => {
 
   // spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
   it.effect("SavedDetailsService clears all saved details and updates greetingName", () => effect {
-    provide Layer.provide(savedDetails, KeyValueStore.layerMemory) {
+    provide rememberedDetails() {
       const svc = try SavedDetailsService
       try svc.saveName("Margaret")
       const before = try svc.get()
@@ -1709,11 +1712,50 @@ describe("Grace story-driven QA coverage", () => {
     }
   })
 
+  // spec/app/savedDetails.md, "Her saved details belong to her account and close with it"
+  it.live("her details close when her account signs out, the next account sees and fills none of them, and they return with her", () => effect {
+    let scope = "a".repeat(64)
+    const bridge: AccountBridge = { ...signedOutTablet, status: () => Promise.resolve({ kind: "signedIn", voiceDisclosureScope: scope }) }
+    const link = { tag: "GoogleLinkUnknown" } as const
+    provide rememberedDetails(bridge) {
+      const svc = try SavedDetailsService
+      const setup = try Setup.Machine
+      const report = (tag: "In" | "Out") => setup.send({
+        type: "reportGraceAccount",
+        report: tag === "In" ? Setup.signedInTablet : { tag: "GraceDeviceSignedOut", emailCode: true },
+        link,
+      })
+      const greets = (name: string) => Stream.runHead(Stream.filter(svc.changes, (details) => SavedDetailsModel.greetingName(details) === name))
+      try svc.saveName("Ada")
+      try report("In")
+      try report("Out")
+      try greets("")
+      scope = "b".repeat(64)
+      try report("In")
+      try svc.saveName("Rose")
+      const sent = try svc.storedFacts()
+      const refused = try svc.queueFill(SavedDetailsModel.nameKey, {
+        version: 7, task: "task-1", destination: "https://clinic.example", requestedKind: "Name", verified: true, relevant: true,
+      })
+      try report("Out")
+      try greets("")
+      scope = "a".repeat(64)
+      try report("In")
+      try greets("Ada")
+      const back = try svc.storedFacts()
+      try Effect.try(() => {
+        assert.deepEqual(sent.map(({ value }) => value), ["Rose"])
+        assert.isFalse(refused)
+        assert.deepEqual(back.map(({ value }) => value), ["Ada"])
+      })
+    }
+  })
+
   // spec/app/setup.md, "Story: Set up my tablet"
   it.effect("SetupOnboarding drives new-tablet onboarding through answer, skip, leave, resume, and runAgain", () => effect {
     const layer = Layer.provideMerge(
       Layer.provide(setupOnboarding, KeyValueStore.layerMemory),
-      Layer.mergeAll(Setup.machine(), Workspace.machine(), Accounts.machine(), Layer.provide(savedDetails, KeyValueStore.layerMemory)),
+      Layer.mergeAll(Workspace.machine(), Accounts.machine(), rememberedDetails()),
     )
     provide layer {
       const desk = try Workspace.Machine

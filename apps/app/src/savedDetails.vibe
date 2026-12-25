@@ -1,7 +1,6 @@
-// spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/app/savedDetails.md, "Home and Grace greet her by her saved name and by nothing else"; spec/app/memory.md, "Story: Choose what Grace remembers and correct or forget it"; spec/app/memoryActuation.md, "Story: Forget or correct a detail before a queued fill reaches the website"
+// spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/app/savedDetails.md, "Her saved details belong to her account and close with it"; spec/app/savedDetails.md, "Home and Grace greet her by her saved name and by nothing else"; spec/app/memory.md, "Story: Choose what Grace remembers and correct or forget it"; spec/app/memoryActuation.md, "Story: Forget or correct a detail before a queued fill reaches the website"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
-  type FactKind,
   type FactProposal,
   type FillRequest,
   type FillTicket,
@@ -14,15 +13,21 @@ import { fillAllowed, type FillSource, type SavedFill } from "../gen/app__memory
 import {
   Machine as SavedDetailsMachine,
   type SavedDetails,
+  adoptedFacts,
   detailAt,
   greetingName,
+  initial,
   machine as savedDetailsMachine,
   nameKey,
 } from "../gen/app__savedDetails.effect.vibe"
 import type { Workspace, WorkspaceEffect } from "../gen/app__workspace.effect.vibe"
+import { type GraceAccount, Machine as Setup } from "../gen/app__setup.effect.vibe"
+import type { AccountBridge } from "./accountPlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
+import { accountRefreshes, signedInOwner } from "./files.vibe"
 
 const storageKey = "grace:saved-details:v1"
+const ownerKey = "grace:saved-details:owner:v1"
 
 const StoredFact = Schema.Struct({
   factKey: Schema.String,
@@ -81,42 +86,59 @@ function checkedStoredFacts(state: SavedDetails): readonly ValidFact[] {
   return valid
 }
 
-const savedDetailsImpl = Layer.effect(SavedDetailsService, effect {
+const factsKey = (owner: string) => owner === "" ? storageKey : `${storageKey}:${owner}`
+
+function settledFact(fact: typeof StoredFact.Type): typeof StoredFact.Type {
+  return { ...fact, proposed: false, proposal: "", queued: false, queuedRevision: 0, queuedTask: "", queuedDestination: "" }
+}
+
+const savedDetailsImpl = (account: AccountBridge | undefined) => Layer.effect(SavedDetailsService, effect {
   const machine = try SavedDetailsMachine
+  const setup = try Setup
   const kv = try Effect.serviceOption(KeyValueStore.KeyValueStore)
+  const serial = try Semaphore.make(1)
+  const lastOwner = Option.isNone(kv) ? undefined : kv.value.get(ownerKey) catch () => undefined
+  const owner = try Ref.make(lastOwner ?? "")
 
-  effect function persist() {
-    if (Option.isNone(kv)) return
-    const state = try machine.get()
-    const stored = state.facts.filter((fact) => fact.status === "Stored" && validFact(fact))
-    kv.value.set(storageKey, JSON.stringify(stored)) catch () => undefined
+  effect function write() {
+    if (Option.isNone(kv)) return true
+    const { facts } = try machine.get()
+    return Effect.as(kv.value.set(factsKey(try Ref.get(owner)), JSON.stringify(facts.filter((fact) => fact.status === "Stored" && validFact(fact)))), true) catch () => false
+  }
+  const persist = () => serial.withPermits(1)(write())
+
+  effect function keptBy(whose: string): SavedDetails!! {
+    if (Option.isNone(kv)) return initial
+    const raw = kv.value.get(factsKey(whose)) catch () => undefined
+    if (raw === undefined) return initial
+    const facts = Schema.decodeUnknownEffect(Schema.fromJsonString(StoredFacts))(raw) catch () => []
+    return { facts: facts.map(settledFact).filter((fact) => fact.status === "Stored" && validFact(fact)) }
   }
 
-  effect function hydrate() {
-    if (Option.isNone(kv)) return
-    const raw = (kv.value.get(storageKey) catch () => undefined)
-    if (raw === undefined) return
-    const decoded = Schema.decodeUnknownEffect(Schema.fromJsonString(StoredFacts))(raw) catch () => undefined
-    if (decoded === undefined) return
-    for (const fact of decoded) {
-      if (fact.status !== "Stored" || !fact.value) continue
-      const current = detailAt(try machine.get(), fact.factKey)
-      const proposal: FactProposal = {
-        factKey: fact.factKey,
-        kind: fact.kind as FactKind,
-        scope: fact.scope,
-        value: fact.value,
-        source: "FreshUserChoice",
-        version: current.revision,
-      }
-      const proposed = machine.send({ type: "proposeDetail", proposedFact: proposal }, sentBy("MemoryUser")) catch () => undefined
-      if (proposed === undefined) continue
-      const nextRev = detailAt(proposed.state, fact.factKey).revision
-      machine.send({ type: "rememberDetail", factKey: fact.factKey, version: nextRev }, sentBy("MemoryUser")) catch () => undefined
-    }
+  effect function open(details: SavedDetails) {
+    return (machine.send({ type: "openDetails", owned: details }, sentBy("MemoryRuntime")) catch () => undefined) !== undefined
   }
 
-  try hydrate()
+  effect function openFor(whose: string) {
+    if (Option.isNone(kv) || (try Ref.get(owner)) === whose) return
+    const waiting = try keptBy("")
+    const opened = try open(whose === "" ? waiting : { facts: adoptedFacts(try keptBy(whose), waiting) })
+    if (!opened) try open(initial)
+    try Ref.set(owner, whose)
+    try Effect.ignore(kv.value.set(ownerKey, whose))
+    if (opened && whose !== "" && waiting.facts.length > 0 && (try write())) try Effect.ignore(kv.value.remove(factsKey("")))
+  }
+
+  effect function followAccount(signedIn: GraceAccount) {
+    const whose = signedIn.tag === "GraceSignedOut" || signedIn.tag === "GraceDeviceSignedOut" ? "" : try signedInOwner(signedIn, account)
+    if (whose !== undefined) try serial.withPermits(1)(openFor(whose))
+  }
+
+  try open(try keptBy(try Ref.get(owner)))
+  try fork.scoped Stream.runForEach(Stream.merge(
+    Stream.changes(Stream.map(setup.changes, ({ graceAccount }) => graceAccount)),
+    Stream.mapEffect(accountRefreshes(account), () => Effect.map(setup.get(), ({ graceAccount }) => graceAccount)),
+  ), followAccount)
 
   effect function saveName(rawName: string) {
     const trimmed = rawName.trim()
@@ -199,4 +221,4 @@ const savedDetailsImpl = Layer.effect(SavedDetailsService, effect {
   }
 })
 
-export const savedDetails = Layer.provideMerge(savedDetailsImpl, savedDetailsMachine())
+export const savedDetails = (account?: AccountBridge) => Layer.provideMerge(savedDetailsImpl(account), savedDetailsMachine())

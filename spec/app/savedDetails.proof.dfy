@@ -307,3 +307,67 @@ lemma lawClearedNameIsNotGreeted_ensures(d: SavedDetails)
   }
   DetailAtIsMember(after, nameKey);
 }
+
+lemma openDetails_ensures(d: SavedDetails, owned: SavedDetails, by_: app__memory_MemoryActor)
+  ensures (inv(d) ==> canOpenDetails(d, owned, by_) ==> alwaysEveryDetailIsValid(openDetails(d, owned, by_)))
+  ensures (inv(d) ==> canOpenDetails(d, owned, by_) ==> alwaysOneFactPerKey(openDetails(d, owned, by_)))
+  ensures (inv(d) ==> canOpenDetails(d, owned, by_) ==> alwaysNameUsesTheNameKey(openDetails(d, owned, by_)))
+  ensures (inv(d) ==> canOpenDetails(d, owned, by_) ==> stepDetailFillUsesCurrentApproval(d, openDetails(d, owned, by_), []))
+{
+}
+
+lemma FilterKeepsDistinctKeys(p: app__memory_PersonalFact -> bool, xs: seq<app__memory_PersonalFact>)
+  requires forall i, j :: 0 <= i < |xs| && 0 <= j < |xs| && i != j ==> xs[i].factKey != xs[j].factKey
+  ensures forall i, j :: 0 <= i < |ProofLib.Filter(p, xs)| && 0 <= j < |ProofLib.Filter(p, xs)| && i != j ==>
+    ProofLib.Filter(p, xs)[i].factKey != ProofLib.Filter(p, xs)[j].factKey
+  decreases |xs|
+{
+  if |xs| == 0 {
+    ProofLib.FilterNil(p, xs);
+  } else {
+    ProofLib.FilterCons(p, xs);
+    FilterKeepsDistinctKeys(p, xs[1..]);
+    var rest := ProofLib.Filter(p, xs[1..]);
+    forall k | 0 <= k < |rest| ensures rest[k].factKey != xs[0].factKey {
+      ProofLib.FilterMember(p, xs[1..], rest[k]);
+      var at :| 0 <= at < |xs[1..]| && xs[1..][at] == rest[k];
+      assert xs[at + 1] == rest[k];
+    }
+  }
+}
+
+lemma AdoptedForm(owned: SavedDetails, waiting: SavedDetails)
+  ensures adoptedFacts(owned, waiting) == owned.facts + ProofLib.Filter((f: app__memory_PersonalFact) => !((exists o :: o in owned.facts && (o.factKey == f.factKey))), waiting.facts)
+{
+}
+
+lemma lawAWaitingListOpensWithHers_ensures(owned: SavedDetails, waiting: SavedDetails)
+  ensures (lawAWaitingListOpensWithHers(owned, waiting) == true)
+{
+  if canOpenDetails(initial, owned, app__memory_MemoryActor.MemoryRuntime) && canOpenDetails(initial, waiting, app__memory_MemoryActor.MemoryRuntime) {
+    AdoptedForm(owned, waiting);
+    var p := (f: app__memory_PersonalFact) => !((exists o :: o in owned.facts && (o.factKey == f.factKey)));
+    var added := ProofLib.Filter(p, waiting.facts);
+    var both := SavedDetails(adoptedFacts(owned, waiting));
+    OneKeyMeansDistinct(owned);
+    OneKeyMeansDistinct(waiting);
+    FilterKeepsDistinctKeys(p, waiting.facts);
+    forall f | f in added ensures f in waiting.facts && p(f) {
+      ProofLib.FilterMember(p, waiting.facts, f);
+    }
+    assert both.facts == owned.facts + added;
+    forall i, j | 0 <= i < |both.facts| && 0 <= j < |both.facts| && i != j
+      ensures both.facts[i].factKey != both.facts[j].factKey
+    {
+      if i < |owned.facts| && j >= |owned.facts| {
+        assert both.facts[j] in added;
+        assert both.facts[i] in owned.facts;
+      }
+      if j < |owned.facts| && i >= |owned.facts| {
+        assert both.facts[i] in added;
+        assert both.facts[j] in owned.facts;
+      }
+    }
+    DistinctMeansOneKey(both);
+  }
+}

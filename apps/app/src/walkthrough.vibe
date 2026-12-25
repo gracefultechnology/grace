@@ -1196,13 +1196,13 @@ effect function prepareAndDispatchStep(input: {
     const matchedFact = stored.find((fact) => fact.value === safeValue)
     if (matchedFact !== undefined) {
       const task = dispatched.state.assistant.taskId
-      const destination = dispatched.state.execution.origin
+      const { origin: destination, originVerified, owner } = dispatched.state.execution
       const queued = try detailsSvc.queueFill(matchedFact.factKey, {
         task,
         destination,
         version: matchedFact.revision,
         requestedKind: matchedFact.kind,
-        verified: true,
+        verified: originVerified && owner === (try currentOwner(input.deps)),
         relevant: true,
       })
       const effects = queued ? (try detailsSvc.dispatchFill(matchedFact.factKey, { task, destination, version: matchedFact.revision })) : undefined
