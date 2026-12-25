@@ -268,8 +268,8 @@ exactly one chip begins that way. "Right", "that's right", "correct" and
 "that's not right" is not. A no with more in it, such as "No, five not nine" or "No, ring Bob", is a
 correction: it is a new request that carries every word of it, never only a no.
 A reply that only repeats words of the
-question or of a chip, such as "open Chase" to "Shall I open the internet and
-go to Chase?", or mixes yes and no, is unclear: Grace asks once more and keeps
+question or of a chip, such as "open chase.com" to "Shall I open chase.com?",
+or mixes yes and no, is unclear: Grace asks once more and keeps
 the chips (as for unusable speech), and never acts on it (PRD: a low-confidence
 yes asks again). A reply with other words in it, such as "How much was my Chase
 bill last month?", is a new request. So is a report that she needs help now,
@@ -849,9 +849,18 @@ pure def stepKeptWordsAreNeverSent(before: Conversation, via: str, after: Conver
 
 ### Each speech failure has its own written explanation
 
-No internet, signed out, the daily allowance reached, the service busy, a
+No internet, signed out, talking that nothing pays for now, the service busy, a
 microphone problem, a website using the microphone and sound that cannot play
-each have their own sentence. Only no internet speaks of the connection; a busy
+each have their own sentence. Talking is refused either because today's
+talking time is used up, when typing still works, or because the plan does
+not pay, when typing does not work either. The voice service does not say
+which, so the sentence names no reason and no day, and says that she can try
+typing. When the service refuses a reply for the
+account or its plan, Grace says only that she could not answer, never the
+service's own words. After any of these refusals the tablet reads the account
+again, and if the plan is the reason, its own message below the chat
+[names it](./setup.md).
+Only no internet speaks of the connection; a busy
 service never blames hers. Once the service is listening, a session that
 expires or is cancelled is a normal end, not a failure, and tells her nothing.
 A website using the microphone, such as a video visit, ends Grace's listening,
@@ -865,12 +874,20 @@ pure def speechFailureText(failure: SpeechFailure): str = match failure {
   | WordsKept => "Grace lost the internet. Your words are kept below. Connect to Wi-Fi and she'll be right back."
   | WordsKeptOnWifi => "Grace lost the internet. Your words are kept below. She'll be right back when the internet is."
   | SignedOut => "I can't talk until you sign in to your Grace account again."
-  | NoAllowance => "I can't talk any more today. You can still type."
+  | NoAllowance => "I can't talk out loud right now. You can try typing."
   | ServiceBusy => "My voice service is busy right now. Tap Talk to try again, or type."
   | MicrophoneProblem => "I can't use the microphone. Allow it in Settings, or type."
   | WebsiteMicrophone => "A website is using the microphone, so I've stopped listening. You can still type."
   | CannotPlay => "I can't play sound right now, so my replies stay written here."
 }
+pure val replyRefused = "I couldn't answer just now."
+pure def refusedForAccount(c: Conversation): bool =
+  val newest = c.messages.nthOr(c.messages.length() - 1, emptyHumanMessage)
+  newest.author == GraceMessage and
+    (newest.text == replyRefused or newest.text == speechFailureText(SignedOut) or newest.text == speechFailureText(NoAllowance))
+pure def lawARefusedVoiceReadsTheAccountAgain(c: Conversation): bool =
+  refusedForAccount(speechFailure(c, c.generation, SignedOut, ConversationRuntime)) and
+  refusedForAccount(speechFailure(c, c.generation, NoAllowance, ConversationRuntime))
 pure def lawSpeechFailuresAreExplainedDistinctly(failure: SpeechFailure, other: SpeechFailure): bool =
   speechFailureText(failure) != "" and (failure != other implies speechFailureText(failure) != speechFailureText(other))
 ```
@@ -1076,6 +1093,45 @@ pure def greet(c: Conversation, token: int, hour: int, audible: bool, by: Conver
 pure def sometimesOpeningLine(c: Conversation): bool =
   c.origin == OpeningLine and c.messages.length() == 1 and c.turn != Thinking
 pure def sometimesAskedForHelp(c: Conversation): bool = c.origin == AskedForHelp and c.turn == Thinking
+```
+
+### A website step she tapped starts one turn when it ends, unless she has moved on
+
+When a step she tapped under Grace's reply ends, the tablet starts one page
+event turn that tells Grace how it ended, so Grace says what happened and the
+one next step without being asked. Grace is told it was done only when the page
+showed it. The turn starts only while Grace's chat is open and she is quiet.
+If the person has spoken, typed or tapped something else since her tap, or a
+page the step opened has already started its own turn, the step starts none, so
+one tap gives one answer. Talk, Type, Stop, a changed draft, leaving the
+website and ending the task are all her moving on, even while the step is still
+running, and so is her listening coming to an end. A task that Grace pauses
+herself, because a step did not work or to look at the page afresh, is not.
+When the step turns out to be the person's own, the ring on
+that control is the answer and no turn starts. Whatever is not told this way
+and was not done is told with her next turn. This turn is not hers: it asks for
+no action and gives no consent, and the next step waits for her tap.
+
+```quint
+type StepTap = { generation: int, draftRevision: int }
+pure def movedOnSince(c: Conversation, stepTap: StepTap): bool =
+  c.generation != stepTap.generation or c.draftRevision != stepTap.draftRevision
+pure def lawStopTalkTypeAndADraftMoveHerOn(c: Conversation, by: ConversationActor): bool =
+  val stepTap = { generation: c.generation, draftRevision: c.draftRevision }
+  not(movedOnSince(c, stepTap)) and movedOnSince(quiet(c, by), stepTap) and movedOnSince(talk(c, by), stepTap) and
+    movedOnSince(editDraft(c, "", by), stepTap) and (c.turn != Thinking implies movedOnSince(chooseType(c, by), stepTap))
+type StepMoment = { ringed: bool, chatOpen: bool, graceQuiet: bool, movedOn: bool }
+pure def tappedStepStartsTurn(stepMoment: StepMoment): bool =
+  not(stepMoment.ringed) and stepMoment.chatOpen and stepMoment.graceQuiet and not(stepMoment.movedOn)
+pure def lawHerNextTurnComesBeforeAStep(stepMoment: StepMoment): bool =
+  stepMoment.movedOn implies not(tappedStepStartsTurn(stepMoment))
+pure def lawAClosedChatStartsNoStepTurn(stepMoment: StepMoment): bool =
+  not(stepMoment.chatOpen) implies not(tappedStepStartsTurn(stepMoment))
+pure def lawAStepTurnWaitsForQuiet(stepMoment: StepMoment): bool =
+  not(stepMoment.graceQuiet) implies not(tappedStepStartsTurn(stepMoment))
+pure val endedStep: StepMoment = { ringed: false, chatOpen: true, graceQuiet: true, movedOn: false }
+pure val stepMomentValues = Set(endedStep, { ...endedStep, ringed: true }, { ...endedStep, chatOpen: false },
+  { ...endedStep, graceQuiet: false }, { ...endedStep, movedOn: true })
 ```
 
 ### What Grace did is written in the transcript, wherever it was done

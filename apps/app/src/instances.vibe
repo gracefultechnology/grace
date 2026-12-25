@@ -421,7 +421,8 @@ export const reading = (hidden: () => boolean) => Layer.effectDiscard(effect {
     effect {
       try box.send({ type: "connect", owner, provider: account.provider, account: account.address }, sentBy("MailUser"))
       const { generation } = try box.get()
-      try box.send({ type: "authorize", generation, verified: true, readGranted: account.use.mail, sendGranted: account.use.mail }, sentBy("MailConnector"))
+      const { read, send } = try connector.can({ provider: account.provider, address: account.address })
+      try box.send({ type: "authorize", generation, verified: true, readGranted: account.use.mail && read, sendGranted: account.use.mail && send }, sentBy("MailConnector"))
       try box.send({ type: "readMail", kind: "Search", ref: "", approved: true }, sentBy("MailUser"))
     } catch () => undefined
   }

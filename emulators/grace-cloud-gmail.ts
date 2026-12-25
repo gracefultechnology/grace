@@ -300,6 +300,11 @@ async function handleGoogleConnectionRoutes(
       jsonReply(req, res, 401, { error: "unauthorized" });
       return true;
     }
+    const endedGrant = asString(body?.grantId);
+    if (endedGrant !== undefined && state.googleGrantId !== endedGrant) {
+      jsonReply(req, res, 404, { error: "Connection not found" });
+      return true;
+    }
     if (options.googleOrigin && state.googleAccessToken) {
       const fetchImpl = options.fetchImpl ?? globalThis.fetch;
       await fetchImpl(`${options.googleOrigin}/revoke`, {

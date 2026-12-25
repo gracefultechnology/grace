@@ -132,6 +132,8 @@ export const pageCues = Layer.effect(PageCues, effect {
       const pointed = try drawPointer(id, seen, origin, `${seen.result.snapshotId}:${siteCue.nodeId}:Scroll`, siteCue.nodeId, label, "", "instruction", stands)
       return pointed ? siteCue : noCue
     }
+    const named = elements.find((item) => item.nodeId === siteCue.nodeId)?.label.trim().slice(0, 120)
+    const words = siteCue.words || named || "Look here"
     const detailText = siteCue.kind === "Point" || siteCue.kind === "Working" ? "" : (guide?.detail ?? "")
     const pointed = try drawPointer(
       id,
@@ -139,7 +141,7 @@ export const pageCues = Layer.effect(PageCues, effect {
       origin,
       `${seen.result.snapshotId}:${siteCue.nodeId}:${siteCue.kind}`,
       siteCue.nodeId,
-      siteCue.words,
+      words,
       detailText,
       tones[siteCue.kind],
       stands,

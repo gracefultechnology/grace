@@ -6,6 +6,7 @@ type ReviewedSite = {
   readonly kind: "Health" | "Benefits" | "Pharmacy" | "Bank" | "Utility" | "Shopping" | "Mail" | "News" | "Travel" | "Streaming" | "Social";
   readonly checked: string;
   readonly evidence: string;
+  readonly barsAutomation?: { readonly terms: string; readonly read: string };
 };
 
 export const reviewedSites: readonly ReviewedSite[] = [
@@ -95,8 +96,8 @@ export const reviewedSites: readonly ReviewedSite[] = [
   { title: "Costco", also: [], address: "https://www.costco.com/", kind: "Shopping", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q715583" },
   { title: "Sam's Club", also: [], address: "https://www.samsclub.com/", kind: "Shopping", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q1972120" },
   { title: "Kroger", also: [], address: "https://www.kroger.com/", kind: "Shopping", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q153417" },
-  { title: "Instacart", also: [], address: "https://www.instacart.com/", kind: "Shopping", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q22909236" },
-  { title: "DoorDash", also: ["Door Dash"], address: "https://www.doordash.com/", kind: "Shopping", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q20714323" },
+  { title: "Instacart", also: [], address: "https://www.instacart.com/", kind: "Shopping", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q22909236", barsAutomation: { terms: "https://www.instacart.com/terms", read: "2026-12-22" } },
+  { title: "DoorDash", also: ["Door Dash"], address: "https://www.doordash.com/", kind: "Shopping", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q20714323", barsAutomation: { terms: "https://help.doordash.com/legal/document?type=cx-terms-and-conditions&region=US&locale=en-US", read: "2026-12-22" } },
   { title: "eBay", also: [], address: "https://www.ebay.com/", kind: "Shopping", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q58024" },
   { title: "Home Depot", also: [], address: "https://www.homedepot.com/", kind: "Shopping", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q864407" },
   { title: "Lowe's", also: [], address: "https://www.lowes.com/", kind: "Shopping", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q1373493" },
@@ -105,7 +106,7 @@ export const reviewedSites: readonly ReviewedSite[] = [
   { title: "Kohl's", also: [], address: "https://www.kohls.com/", kind: "Shopping", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q967265" },
   { title: "QVC", also: [], address: "https://www.qvc.com/", kind: "Shopping", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q440774" },
   { title: "Chewy", also: [], address: "https://www.chewy.com/", kind: "Shopping", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q28130158" },
-  { title: "TaskRabbit", also: ["Task Rabbit"], address: "https://www.taskrabbit.com/", kind: "Shopping", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q7687267" },
+  { title: "TaskRabbit", also: ["Task Rabbit"], address: "https://www.taskrabbit.com/", kind: "Shopping", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q7687267", barsAutomation: { terms: "https://support.taskrabbit.com/hc/en-us/articles/22213002089613-Taskrabbit-Platform-Acceptable-Use-Policy", read: "2026-12-22" } },
   { title: "USPS", also: ["Post Office", "Postal Service"], address: "https://www.usps.com/", kind: "Mail", checked: "2026-12-21", evidence: "https://www.usa.gov/agencies/u-s-postal-service" },
   { title: "UPS", also: [], address: "https://www.ups.com/", kind: "Mail", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q155026" },
   { title: "FedEx", also: ["Fed Ex", "Federal Express"], address: "https://www.fedex.com/", kind: "Mail", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q459477" },
@@ -126,8 +127,8 @@ export const reviewedSites: readonly ReviewedSite[] = [
   { title: "National Weather Service", also: ["Weather"], address: "https://www.weather.gov/", kind: "News", checked: "2026-12-21", evidence: "https://www.usa.gov/agencies/national-weather-service" },
   { title: "Wikipedia", also: [], address: "https://en.wikipedia.org/", kind: "News", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q328" },
   { title: "Google", also: [], address: "https://www.google.com/", kind: "News", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q9366" },
-  { title: "Uber", also: [], address: "https://m.uber.com/", kind: "Travel", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q780442" },
-  { title: "Lyft", also: [], address: "https://www.lyft.com/", kind: "Travel", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q17077936" },
+  { title: "Uber", also: [], address: "https://m.uber.com/", kind: "Travel", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q780442", barsAutomation: { terms: "https://www.uber.com/legal/en/document/?name=general-terms-of-use&country=united-states&lang=en", read: "2026-12-22" } },
+  { title: "Lyft", also: [], address: "https://www.lyft.com/", kind: "Travel", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q17077936", barsAutomation: { terms: "https://www.lyft.com/terms", read: "2026-12-22" } },
   { title: "Amtrak", also: [], address: "https://www.amtrak.com/", kind: "Travel", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q23239" },
   { title: "Delta Air Lines", also: ["Delta Airlines", "Delta"], address: "https://www.delta.com/", kind: "Travel", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q188920" },
   { title: "United Airlines", also: ["United"], address: "https://www.united.com/", kind: "Travel", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q174769" },
@@ -135,17 +136,17 @@ export const reviewedSites: readonly ReviewedSite[] = [
   { title: "Southwest", also: ["Southwest Airlines"], address: "https://www.southwest.com/", kind: "Travel", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q503308" },
   { title: "JetBlue", also: ["Jet Blue"], address: "https://www.jetblue.com/", kind: "Travel", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q161086" },
   { title: "Expedia", also: [], address: "https://www.expedia.com/", kind: "Travel", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q1418432" },
-  { title: "YouTube", also: ["You Tube"], address: "https://www.youtube.com/", kind: "Streaming", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q866" },
-  { title: "Netflix", also: [], address: "https://www.netflix.com/", kind: "Streaming", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q907311" },
-  { title: "Spotify", also: [], address: "https://open.spotify.com/", kind: "Streaming", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q689141" },
+  { title: "YouTube", also: ["You Tube"], address: "https://www.youtube.com/", kind: "Streaming", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q866", barsAutomation: { terms: "https://www.youtube.com/t/terms", read: "2026-12-22" } },
+  { title: "Netflix", also: [], address: "https://www.netflix.com/", kind: "Streaming", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q907311", barsAutomation: { terms: "https://help.netflix.com/legal/termsofuse", read: "2026-12-22" } },
+  { title: "Spotify", also: [], address: "https://open.spotify.com/", kind: "Streaming", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q689141", barsAutomation: { terms: "https://developer.spotify.com/policy", read: "2026-12-22" } },
   { title: "Hulu", also: [], address: "https://www.hulu.com/", kind: "Streaming", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q1630304" },
   { title: "Disney Plus", also: ["Disney+"], address: "https://www.disneyplus.com/", kind: "Streaming", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q54958752" },
   { title: "Prime Video", also: ["Amazon Prime Video"], address: "https://www.primevideo.com/", kind: "Streaming", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q4740856" },
   { title: "Peacock", also: [], address: "https://www.peacocktv.com/", kind: "Streaming", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q67765302" },
   { title: "Paramount Plus", also: ["Paramount+"], address: "https://www.paramountplus.com/", kind: "Streaming", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q27903045" },
   { title: "Pandora", also: [], address: "https://www.pandora.com/", kind: "Streaming", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q1196431" },
-  { title: "Facebook", also: [], address: "https://www.facebook.com/", kind: "Social", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q355" },
-  { title: "Instagram", also: [], address: "https://www.instagram.com/", kind: "Social", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q209330" },
+  { title: "Facebook", also: [], address: "https://www.facebook.com/", kind: "Social", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q355", barsAutomation: { terms: "https://www.facebook.com/legal/terms", read: "2026-12-22" } },
+  { title: "Instagram", also: [], address: "https://www.instagram.com/", kind: "Social", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q209330", barsAutomation: { terms: "https://www.facebook.com/help/instagram/581066165581870", read: "2026-12-22" } },
   { title: "Pinterest", also: [], address: "https://www.pinterest.com/", kind: "Social", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q255381" },
   { title: "Zoom", also: [], address: "https://www.zoom.com/", kind: "Social", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q17460900" },
 ];

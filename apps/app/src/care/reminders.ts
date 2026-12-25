@@ -6,6 +6,7 @@ import {
   type ReminderRepeatsRecurrence,
   type Calendar,
   approveSave, create, initial, noIdentity, noDetails, save, maxSnoozes, noOutcome, laterFor, missedAfter, reaskAfter, maxAsked,
+  asksAtItsTime, asksOnceMore, repeatsFromNextWeek,
   canMarkMissed, markMissed, canShowReminder, showReminder, canRemindAgain, remindAgain,
   canMarkDone, markDone, canSnooze, snooze, canSkipReminder, skipReminder,
   afterWaitingChange, keepsTodaysAnswer, onceIsTooLate, timeCounts, answeredAs, answerFate, householdAfter,
@@ -339,6 +340,7 @@ export function appointmentTimes(entries: readonly Calendar[]) {
   return [...new Set(times)].sort((a, b) => a - b);
 }
 
+// spec/app/calendar.md, "A sleeping tablet looks for changed reminders about every fifteen minutes"
 export function reminderAlarms(plans: readonly TabletReminder[], now: number, appointments: readonly number[]) {
   const today = dayOf(now);
   const alarms = new Map<number, { at: number; weekly: boolean }>();
@@ -368,12 +370,10 @@ export function reminderAlarms(plans: readonly TabletReminder[], now: number, ap
         continue;
       }
       const time = instant(n, minutes);
-      const repeatFromNextWeek = weekly && (time <= now || occurrence.outcome !== "Upcoming");
-      if (occurrence.outcome === "Upcoming") add(time, weekly);
-      if (["Upcoming", "Reminded", "Snoozed"].includes(occurrence.outcome) && (occurrence.asked ?? 0) < maxAsked) {
-        const snooze = occurrence.snoozedUntilIso ? Date.parse(occurrence.snoozedUntilIso) : 0;
-        if (time + reaskAfter > snooze) add(time + reaskAfter, weekly && !repeatFromNextWeek);
-      }
+      const repeatFromNextWeek = repeatsFromNextWeek(weekly, occurrence.outcome, time, now);
+      const later = Date.parse(occurrence.snoozedUntilIso ?? "") || 0;
+      if (asksAtItsTime(occurrence.outcome, time, now)) add(time, weekly);
+      if (asksOnceMore(occurrence.outcome, occurrence.asked ?? 0, time, later, now)) add(time + reaskAfter, weekly && !repeatFromNextWeek);
       if (repeatFromNextWeek) {
         add(following, true);
         add(following + reaskAfter, true);

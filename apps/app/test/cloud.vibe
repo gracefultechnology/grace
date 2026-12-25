@@ -98,6 +98,7 @@ type Account = {
   expiresAt: string
   acknowledged: boolean
   boxes: Box[]
+  ended: string[]
   sessions: Session[]
   outage: boolean
   mailFault?: Outage["mailFault"]
@@ -172,7 +173,7 @@ schema PageChoice { address: string; choice: "allow" | "cancel" | "unfinished" }
 schema OtherConnect { name?: string; address: string; password: string; incoming?: string; outgoing?: string }
 schema IncomingMail { to: Mailbox; from: Filled; fromEmail: Mailbox; subject: string; body: string }
 schema Expiry { address: string }
-schema Outage { down: boolean; supportsReminderOverrides?: boolean; mailFault?: "dispatch" | "lookupMissing" | "deleteDraft" | "sendResponse" | "garbledSend" | "changeResponse" | "itemChanged"; calendarFault?: "pagedFeed" | "cutFeed" | "repeatedFeed" | "createResponse" | "beforeCreate" | "refuseCreate" | "reauthCreate" | "conflictCreate" }
+schema Outage { down: boolean; supportsReminderOverrides?: boolean; mailFault?: "dispatch" | "lookupMissing" | "deleteDraft" | "sendResponse" | "garbledSend" | "changeResponse" | "itemChanged" | "keepAccess"; calendarFault?: "pagedFeed" | "cutFeed" | "repeatedFeed" | "createResponse" | "beforeCreate" | "refuseCreate" | "reauthCreate" | "conflictCreate" }
 schema ChatContext { includes: string[]; excludes: string[] }
 schema Scripted { said?: string; context?: ChatContext; responseFormat?: "json_object"; answer: string }
 schema ScriptedDecision { goalIncludes: Filled; labels: Filled[] }
@@ -307,6 +308,7 @@ const framable: readonly Slug[] = ["yahoo", "icloud", "aol"]
 const names: Record<Slug, string> = { google: "Google", outlook: "Outlook", yahoo: "Yahoo", icloud: "iCloud", aol: "AOL", other: "Other email" }
 const listed = ["gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "yahoo.com", "icloud.com", "me.com", "mac.com", "aol.com"]
 export const otherPassword = "Riverview-2026"
+export const passwordForWebsite = "Riverview-website-only"
 const otherServers: Record<string, { incoming: string; outgoing: string } | null> = {
   "comcast.net": null, "att.net": null, "verizon.net": null, "cox.net": null, "charter.net": null,
   "riverview.net": { incoming: "mail.riverview.net", outgoing: "smtp.riverview.net" }
@@ -453,7 +455,7 @@ function seed(n: number, grantId: string | null, at: number, site: string, names
   return {
     namespace,
     key: `fake-key-${uuid(n)}`, credentialId: uuid(n), code: `code-${n}`, expiresAt: new Date(at + lifetimes.credential * 1000).toISOString(), acknowledged: false,
-    boxes: grantId === null ? [] : [box("google", owner, grantId, at, site, uuid(n))], sessions: [], outage: false, script: [...scripted],
+    boxes: grantId === null ? [] : [box("google", owner, grantId, at, site, uuid(n))], ended: [], sessions: [], outage: false, script: [...scripted],
     turns: [], changes: [], sendLookups: [], draftDeletes: [], googleRequests: [], speech: [], listening: { connectedAfterMs: 0, silentFramesToEnd: 1 }, calendarCreateRequests: 0
   }
 }
@@ -670,7 +672,7 @@ effect function store(site: string, makeControl?: CloudControlFactory) {
     const account = try signedIn()
     if (account.outage) throw new Unavailable()
     const provider = try slugOf(fixed)
-    const found = account.boxes.find((b) => b.provider === provider && (grantId === undefined || grantId === "" || b.grantId === grantId))
+    const found = account.boxes.find((b) => b.provider === provider && !account.ended.includes(b.grantId) && (grantId === undefined || grantId === "" || b.grantId === grantId))
     if (!found) throw new NoConnection()
     if (found.expired) throw inbox ? new Reconnect() : new Expired()
     return { key: account.key, box: found, account }
@@ -717,7 +719,7 @@ effect function store(site: string, makeControl?: CloudControlFactory) {
     const provider = try slugOf(fixed)
     const { side } = try HttpServerRequest.schemaSearchParams(AccountsQuery)
     if (side !== undefined && !["OWNER", "AGENT", "TEAM"].includes(side.trim().toUpperCase())) return try HttpServerResponse.json({ error: "side must be OWNER, AGENT, or TEAM." }, { status: 400 })
-    const boxes = side === undefined || side.trim().toUpperCase() === "OWNER" ? account.boxes.filter((b) => b.provider === provider) : []
+    const boxes = side === undefined || side.trim().toUpperCase() === "OWNER" ? account.boxes.filter((b) => b.provider === provider && !account.ended.includes(b.grantId)) : []
     return try HttpServerResponse.json(boxes.map((b) => ({
       provider, side: "OWNER", mode: "cloud_managed", configured: true, connected: !b.expired, reason: b.expired ? "needs_reauth" : "connected",
       identity: { id: b.grantId, email: b.address, name: null, avatarUrl: null }, grantedCapabilities: capabilities, grantedScopes: scopes, expiresAt: null,
@@ -1180,11 +1182,23 @@ effect function store(site: string, makeControl?: CloudControlFactory) {
     return try HttpServerResponse.json({ ok: true })
   }
 
+  effect function endConnection(fixed?: Slug) {
+    const account = try signedIn()
+    if (account.outage) throw new Unavailable()
+    if (account.mailFault === "keepAccess") throw new Missing()
+    const provider = try slugOf(fixed)
+    const { grantId } = try HttpServerRequest.schemaBodyJson(Selected, exact)
+    if (!account.boxes.some((b) => b.provider === provider && b.grantId === grantId)) throw new NoConnection()
+    if (!account.ended.includes(grantId)) try change(account.key, (a) => ({ ...a, ended: [...a.ended, grantId] }))
+    return try HttpServerResponse.json({ ok: true })
+  }
+
   effect function connect(account: Account, provider: Slug, address: string, fromName = "") {
     const known = account.boxes.find((b) => b.provider === provider && b.address.toLowerCase() === address.toLowerCase())
     if (known) {
-      try changeBox(account.key, known.grantId, (b) => ({ ...b, expired: false, fromName: fromName || b.fromName }))
-      return known.grantId
+      const grantId = account.ended.includes(known.grantId) ? uuid(try next()) : known.grantId
+      try changeBox(account.key, known.grantId, (b) => ({ ...b, grantId, expired: false, fromName: fromName || b.fromName }))
+      return grantId
     }
     const added = { ...box(provider, address, uuid(try next()), try Clock.currentTimeMillis, site, account.credentialId), fromName }
     try change(account.key, (a) => ({ ...a, boxes: [...a.boxes, added] }))
@@ -1294,7 +1308,7 @@ effect function store(site: string, makeControl?: CloudControlFactory) {
       : servers === null || (incoming === servers.incoming && outgoing === servers.outgoing) ? "allowed"
       : incoming === undefined ? "needsServers" : "refused"
     if (outcome === "allowed") try connect(account, "other", address, name?.trim() ?? "")
-    return try HttpServerResponse.json({ outcome, address })
+    return try HttpServerResponse.json({ outcome, address, ...outcome === "passwordRefused" && password === passwordForWebsite ? { reason: "app_password_required" } : {} })
   }
 
   effect function inboxArrival() {
@@ -1506,8 +1520,9 @@ effect function store(site: string, makeControl?: CloudControlFactory) {
     return try HttpServerResponse.json(found.value)
   }
 
-  const company = (mail: `/${string}`, calendar: `/${string}`, accountsAt: `/${string}`, fixed?: Slug) => [
-    HttpRouter.route("GET", accountsAt, tracked(connected(fixed))),
+  const company = (mail: `/${string}`, calendar: `/${string}`, linkedAt: `/${string}`, fixed?: Slug) => [
+    HttpRouter.route("GET", `${linkedAt}/accounts`, tracked(connected(fixed))),
+    HttpRouter.route("POST", `${linkedAt}/disconnect`, tracked(endConnection(fixed))),
     HttpRouter.route("GET", `${mail}/search`, tracked(search(fixed))),
     HttpRouter.route("GET", `${mail}/read`, tracked(readMail(fixed))),
     HttpRouter.route("GET", `${mail}/inbox-v1/attachment`, tracked(attachment(fixed))),
@@ -1536,8 +1551,8 @@ effect function store(site: string, makeControl?: CloudControlFactory) {
     HttpRouter.route("POST", "/api/v1/app-auth/mobile/google", tracked(signIn(), mobileInvalid)),
     HttpRouter.route("POST", "/api/v1/app-auth/mobile/ack", tracked(acknowledge(), mobileInvalid)),
     HttpRouter.route("GET", "/api/v1/eliza/google/status", tracked(googleStatus())),
-    ...company("/api/v1/eliza/google/gmail", "/api/v1/eliza/google/calendar", "/api/v1/eliza/google/accounts", "google"),
-    ...company("/api/v1/eliza/mail/:provider", "/api/v1/eliza/calendar/:provider", "/api/v1/eliza/mail/:provider/accounts"),
+    ...company("/api/v1/eliza/google/gmail", "/api/v1/eliza/google/calendar", "/api/v1/eliza/google", "google"),
+    ...company("/api/v1/eliza/mail/:provider", "/api/v1/eliza/calendar/:provider", "/api/v1/eliza/mail/:provider"),
     HttpRouter.route("POST", "/api/v1/eliza/connections/other", tracked(connectOther())),
     HttpRouter.route("GET", "/api/auth/session", tracked(session())),
     HttpRouter.route("POST", "/api/v1/eliza/connections/:provider/sessions", tracked(startSession())),
@@ -1641,7 +1656,7 @@ export effect function advertiseReminderOverrides(cloud: string, key: string) {
 }
 
 export effect function outage(cloud: string, key: string, down: boolean, fault?: Outage["mailFault"] | Outage["calendarFault"]) {
-  try post(cloud, "/fake/outage", fault === "dispatch" || fault === "lookupMissing" || fault === "deleteDraft" || fault === "sendResponse" || fault === "garbledSend" || fault === "changeResponse" || fault === "itemChanged" ? { down, mailFault: fault } : { down, calendarFault: fault }, key)
+  try post(cloud, "/fake/outage", fault === "dispatch" || fault === "lookupMissing" || fault === "deleteDraft" || fault === "sendResponse" || fault === "garbledSend" || fault === "changeResponse" || fault === "itemChanged" || fault === "keepAccess" ? { down, mailFault: fault } : { down, calendarFault: fault }, key)
 }
 
 export effect function sendBy(mail: MailConnection, operationId: string, snapshot: DraftSnapshot, held: ReadonlyMap<string, Attached>): SendOutcome!NeedsSignIn {
@@ -1653,6 +1668,14 @@ export effect function sendBy(mail: MailConnection, operationId: string, snapsho
 export effect function sentMail(cloud: string, key: string) {
   const response = try HttpClient.execute(HttpClientRequest.bearerToken(HttpClientRequest.get(`${cloud}/fake/account`), key))
   return (try Schema.decodeUnknownEffect(Boxes)(try response.json)).boxes.flatMap((b) => b.mail)
+}
+
+schema Held { boxes: { address: string; grantId: string }[]; ended: string[] }
+
+export effect function connectedAddresses(cloud: string, key: string) {
+  const response = try HttpClient.execute(HttpClientRequest.bearerToken(HttpClientRequest.get(`${cloud}/fake/account`), key))
+  const { boxes, ended } = try Schema.decodeUnknownEffect(Held)(try response.json)
+  return boxes.filter((b) => !ended.includes(b.grantId)).map((b) => b.address)
 }
 
 schema SessionState { status: string }

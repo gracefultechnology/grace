@@ -25,8 +25,7 @@ import { advertiseReminderOverrides, client, expire, modelTurns, offsetAt, outag
 import { actOnScreen, homeCalendarLauncher, isolateTabletStorage, mockNetworkReach, mount, mountGmail, tabletView, tapHomeCalendar } from "./screen.tsx";
 import { builtInCalendar, seededCareBoundary, setTabletOnline } from "./careFixtures.ts";
 import { fakeEnclave } from "./fakeEnclave.ts";
-import { googleTabletAccount } from "./tabletAccount.ts";
-import type { ReminderPlugin } from "../src/accountPlugin.ts";
+import { alarmReceiver, type AlarmSchedule, googleTabletAccount } from "./tabletAccount.ts";
 import "../src/main.css";
 
 actOnScreen();
@@ -1228,18 +1227,69 @@ it("A quiet snooze survives midnight and restart and answers the original date",
   expect(final.reminders[0]).toMatchObject({ outcome: "Done", outcomeDate: today, history: { [today]: "Done" } });
 }, 30_000);
 
-type AlarmSchedule = Parameters<NonNullable<ReminderPlugin["syncTabletReminders"]>>[0];
-
-function alarmReceiver(schedules: AlarmSchedule[]): ReminderPlugin {
-  return {
-    syncTabletReminders: (input) => { schedules.push(input); return Promise.resolve(); },
-    enableManagedReminders: () => Promise.reject(new Error("No Google account")),
-    managedDue: () => Promise.resolve({ reminders: [] }),
-    openManagedDue: () => Promise.reject(new Error("No appointment")),
-    dismissManagedDue: () => Promise.reject(new Error("No appointment")),
-    addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+// spec/app/notices.md, "A due reminder chimes softly once each time it asks, even on a muted tablet"; spec/app/notices.md, "A due appointment waits in the notice place, and reaches Android only on a tablet Grace does not manage"
+it("A due reminder chimes once each time it asks, on a tablet Android says Grace manages, until she turns the chime off", async () => {
+  const { now } = localReminderClock();
+  const kept: boolean[] = [];
+  let chimes = 0;
+  let answers = false;
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    display: { getDevice: () => answers ? Promise.resolve({ managed: true, lockTaskActive: false }) : Promise.reject(new Error("Android is starting")), setBrightness: () => Promise.resolve(), setVolume: () => Promise.resolve() },
+    reminders: {
+      ...alarmReceiver([]),
+      chimeDue: () => { chimes += 1; return Promise.resolve(); },
+      keepDueChime: ({ on }) => { kept.push(on); return Promise.resolve(); },
+    },
+  }).pipe(Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer())))));
+  await mount(runtime);
+  const care = await runtime.runPromise(Effect.service(CarePlatform));
+  const notices = () => runtime.runPromise(Effect.flatMap(Notices, (m) => m.get()));
+  const pass = async (minutes: number) => {
+    vi.setSystemTime(Date.now() + minutes * 60_000);
+    await act(() => runtime.runPromise(TestClock.adjust(`${minutes} minutes`)));
   };
-}
+  await expect.poll(() => kept).toEqual([true]);
+  expect((await notices()).managed).toBe(false);
+  answers = true;
+  await pass(0.5);
+  await expect.poll(async () => (await notices()).managed).toBe(true);
+  const title = "Water the ferns";
+  await act(() => runtime.runPromise(care.addTabletReminder({ title, timeLabel: "8:01 am", recurrence: "Once", tellFamily: false })));
+  expect(chimes).toBe(0);
+  await pass(1);
+  const sheet = page.getByRole("dialog", { name: title });
+  await expect.element(sheet).toBeVisible();
+  await expect.poll(() => chimes).toBe(1);
+  await pass(1);
+  expect(chimes).toBe(1);
+  await act(() => userEvent.click(sheet.getByRole("button", { name: "Later" })));
+  await expect.element(sheet).not.toBeInTheDocument();
+  expect(chimes).toBe(1);
+  await pass(15);
+  await expect.element(sheet).toBeVisible();
+  await expect.poll(() => chimes).toBe(2);
+  await act(() => userEvent.click(sheet.getByRole("button", { name: "I did it" })));
+
+  await tapHomeCalendar();
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Reminders\b/ })));
+  const chime = page.getByRole("switch", { name: "Play a chime for my reminders" });
+  await expect.element(chime).toBeChecked();
+  await expect.element(chime).toHaveAttribute("data-story", 'spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"');
+  await expect.element(chime).toHaveAttribute("data-quint", "setChimeReminders");
+  const aloud = page.getByRole("switch", { name: "Say my reminders out loud" });
+  await expect.element(aloud).toHaveAttribute("data-story", 'spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"');
+  await expect.element(aloud).toHaveAttribute("data-quint", "setSpeakReminders");
+  await act(() => userEvent.click(chime));
+  await expect.element(chime).not.toBeChecked();
+  await expect.poll(() => kept).toEqual([true, false]);
+  expect(localStorage.getItem("notices/reminder-chime")).toBe("off");
+  const quiet = "Close the shed";
+  await act(() => runtime.runPromise(care.addTabletReminder({ title: quiet, timeLabel: "8:20 am", recurrence: "Once", tellFamily: false })));
+  await pass(3);
+  await expect.element(page.getByRole("dialog", { name: quiet })).toBeVisible();
+  expect(chimes).toBe(2);
+}, 30_000);
 
 // spec/app/calendar.md, "Grace asks at the time, and once more half an hour later"
 // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
@@ -1253,7 +1303,7 @@ it("Android's alarm opens the due sheet, its notice stays until the sheet shows,
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
     reminders: {
-      ...alarmReceiver([]),
+      ...alarmReceiver([], rings),
       clearTabletDue: () => {
         if (unanswered) {
           unanswered = false;
@@ -1261,10 +1311,6 @@ it("Android's alarm opens the due sheet, its notice stays until the sheet shows,
         }
         cleared += 1;
         return Promise.resolve();
-      },
-      addListener: (event, listener) => {
-        if (event === "tabletDue") rings.add(listener);
-        return Promise.resolve({ remove: () => { rings.delete(listener); return Promise.resolve(); } });
       },
     },
   }));
@@ -1313,6 +1359,7 @@ it("A reminder whose timer stood still is found within half a minute while Grace
 
 // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
 // spec/app/setup.md, "Household requests belong to the account signed in when they were asked"
+// spec/app/calendar.md, "A sleeping tablet looks for changed reminders about every fifteen minutes"
 it("An offline household keeps private alarm times during startup and refreshes after reconnecting", async () => {
   const { now } = localReminderClock();
   const schedules: AlarmSchedule[] = [];
@@ -1327,6 +1374,7 @@ it("An offline household keeps private alarm times during startup and refreshes 
   let refused = 0;
   let revision = 1;
   let cleared = 0;
+  const rings = new Set<() => void>();
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
     enclaveOrigin: "https://enclave.grace.test",
@@ -1349,7 +1397,10 @@ it("An offline household keeps private alarm times during startup and refreshes 
         return reply({ householdId });
       },
     },
-    reminders: { ...alarmReceiver(schedules), clearTabletDue: () => { cleared += 1; return Promise.resolve(); } },
+    reminders: {
+      ...alarmReceiver(schedules, rings),
+      clearTabletDue: () => { cleared += 1; return Promise.resolve(); },
+    },
   }).pipe(Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer())))));
   await mount(runtime);
   const owner = await runtime.runPromise(Effect.service(CarePlatform));
@@ -1372,7 +1423,7 @@ it("An offline household keeps private alarm times during startup and refreshes 
   expect((await read()).reminders[0].title).toBe("Walk in the park");
   await expect.poll(() => cleared).toBe(1);
   revision = 2;
-  await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
+  await act(() => { rings.forEach((listener) => { listener(); }); return Promise.resolve(); });
   await expect.poll(latest).toEqual({ account, alarms: [visit] });
   expect((await read()).reminders).toEqual([]);
   await expect.poll(async () => (await read()).companionEvents).toEqual([{ ...sharedVisit, householdId }]);

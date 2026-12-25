@@ -13,7 +13,7 @@ import { approveSave, create, initial as emptyOccurrence, noDetails, noIdentity,
 import { bindCalendar, initial as emptyCalendar, publishOccurrence, type CalendarView } from "../gen/app__calendarView.ts";
 import { parseStoredState as parseMail } from "../gen/app__email.ts";
 import { Schemas as EmailItemSchemas } from "../gen/app__emailItem.effect.vibe";
-import { Machine as Setup } from "../gen/app__setup.effect.vibe";
+import { Machine as Setup, planNotRead } from "../gen/app__setup.effect.vibe";
 import { type Event as WorkspaceEvent, Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { Email } from "../src/Email.tsx";
 import { RuntimeContext } from "../src/useApp.ts";
@@ -1472,7 +1472,7 @@ it('Take a photo for an email on the tablet (spec/app/files.md, "A photo taken o
   await view.render();
   await expect.poll(async () => (await runtime.runPromise(Effect.flatMap(Setup, (setup) => setup.get()))).graceAccount.tag).toBe("AccountUnavailable");
   await act(() => runtime.runPromise(Effect.flatMap(Setup, (setup) => setup.send({ type: "reportGraceService",
-    report: { tag: "GraceSignedIn", accountId: "tablet-owner", email: gmail, plan: "PlanUnknown" }, link: { tag: "GoogleLinkUnknown" } }))));
+    report: { tag: "GraceSignedIn", accountId: "tablet-owner", email: gmail, plan: planNotRead }, link: { tag: "GoogleLinkUnknown" } }))));
   await click(page.getByRole("button", { name: /^Email/ }));
   await expect.element(email(/Main St Clinic/)).toBeVisible();
   await writeTo("Susan");

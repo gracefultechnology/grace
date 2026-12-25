@@ -205,15 +205,15 @@ pure def fillAllowed(w: WS::Workspace, pendingEffect: WS::WorkspaceEffect, d: SD
 pure val savedUseCheckpoint = "I filled this field using a detail you saved."
 pure def afterSavedFillReadback(w: WS::Workspace, pendingEffect: WS::WorkspaceEffect, d: SD::SavedDetails, saved: SavedFill, currentVerification: WS::CurrentVerification, by: WS::WorkspaceActor): WS::Workspace = {
   val report = { ...currentVerification, checkpoint: savedUseCheckpoint }
-  if (currentSavedDetailEffect(w, pendingEffect, d, saved, WS::Actuator) and WS::canVerify(w, report, by))
-    WS::verify(w, report, by)
+  if (currentSavedDetailEffect(w, pendingEffect, d, saved, WS::Actuator) and WS::canVerifyStep(w, report, by))
+    WS::verifyStep(w, report, by)
   else w
 }
 pure def lawOnlyVerifiedSavedUseExplains(w: WS::Workspace, pendingEffect: WS::WorkspaceEffect, d: SD::SavedDetails, saved: SavedFill, currentVerification: WS::CurrentVerification, by: WS::WorkspaceActor): bool = {
   val after = afterSavedFillReadback(w, pendingEffect, d, saved, currentVerification, by)
   val explained = after.execution.phase == X::Verified and after.assistant.workVersion > w.assistant.workVersion and after.assistant.checkpoint == savedUseCheckpoint
   val report = { ...currentVerification, checkpoint: savedUseCheckpoint }
-  explained iff (currentVerification.website.matches and currentSavedDetailEffect(w, pendingEffect, d, saved, WS::Actuator) and WS::canVerify(w, report, by))
+  explained iff (currentVerification.website.matches and currentSavedDetailEffect(w, pendingEffect, d, saved, WS::Actuator) and WS::canVerifyStep(w, report, by))
 }
 pure def lawSavedSourceNeedsTheCurrentDetail(w: WS::Workspace, pendingEffect: WS::WorkspaceEffect, d: SD::SavedDetails, saved: SavedFill, by: WS::WorkspaceActor): bool =
   fillAllowed(w, pendingEffect, d, HerSavedDetail, saved, by) implies

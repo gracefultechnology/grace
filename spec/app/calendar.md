@@ -629,6 +629,65 @@ pure def lawAWaitingChangeAppliesOnce(asSheSawIt: str, hers: str, theirs: str): 
     afterWaitingChange(asSheSawIt, hers, theirs)
 ```
 
+### A tablet that starts without internet keeps the last list the household confirmed
+
+Every time the household answers with the reminders, and every time it takes
+one of hers, the tablet writes that list to its own storage: the native app's
+private records, never the web page's storage. When the tablet starts, it
+reads the kept list before it asks the household, so with no internet Grace
+still shows today's reminders, asks about them at their times and takes her
+answers, which wait as above. A list that has never been read from the
+household is not made up: without a kept list the reminders stay unread.
+
+The kept list belongs to the signed-in account and its household. It is erased
+when she signs out, when another account signs in, when the household refuses
+the tablet and when the account turns out to belong to another household. If the
+tablet cannot erase it at once it tries again and shows it to nobody in the
+meantime. It can be behind: a change the family made since then shows only
+once the household answers, and the household's list then takes the kept
+list's place. Titles and notes are in it, so it never goes into a log, a push
+message or the native alarm store.
+
+A list from the tablet is not the household's word on what is set. While
+nothing of hers waits, Grace leaves the alarms Android holds as they are, and
+a private notification stays, until the household answers. Once she answers or
+changes a reminder without internet, the alarms follow the kept list with her
+change in it.
+
+```quint
+type PlansSource = FromTheHousehold | FromTheTablet | PlansUnread | PlansRefused
+type HouseholdReply = NoReplyYet | ListReply | RefusedReply
+type KeptPlans = { account: str, household: str }
+pure val noKeptPlans: KeptPlans = { account: "", household: "" }
+pure val homeValues = Set("homeA", "homeB")
+pure val signedInValues = Set("", "ownerA", "ownerB")
+pure val replyValues = Set(NoReplyYet, ListReply, RefusedReply)
+pure val keptPlansValues = Set(noKeptPlans, { account: "ownerA", household: "homeA" }, { account: "ownerB", household: "homeA" })
+pure def plansSource(signedIn: str, keptPlans: KeptPlans, reply: HouseholdReply): PlansSource =
+  if (reply == RefusedReply) PlansRefused
+  else if (reply == ListReply) FromTheHousehold
+  else if (signedIn != "" and keptPlans.account == signedIn) FromTheTablet
+  else PlansUnread
+pure def keptPlansAfter(signedIn: str, home: str, keptPlans: KeptPlans, reply: HouseholdReply): KeptPlans =
+  if (signedIn == "" or reply == RefusedReply) noKeptPlans
+  else if (reply == ListReply) { account: signedIn, household: home }
+  else if (keptPlans.account == signedIn) keptPlans
+  else noKeptPlans
+pure def setsReminderAlarms(source: PlansSource, herChangesWait: bool): bool =
+  source == FromTheHousehold or source == PlansRefused or (source == FromTheTablet and herChangesWait)
+pure def lawOnlyTheHouseholdOrHerOwnChangeMovesAnAlarm(signedIn: str, keptPlans: KeptPlans, reply: HouseholdReply, herChangesWait: bool): bool =
+  reply == NoReplyYet and setsReminderAlarms(plansSource(signedIn, keptPlans, reply), herChangesWait) implies
+    (herChangesWait and signedIn != "" and keptPlans.account == signedIn)
+pure def lawKeptPlansShowOnlyToTheirAccount(signedIn: str, keptPlans: KeptPlans, reply: HouseholdReply): bool =
+  plansSource(signedIn, keptPlans, reply) == FromTheTablet implies (signedIn != "" and keptPlans.account == signedIn)
+pure def lawTheHouseholdsListTakesTheKeptOnesPlace(signedIn: str, home: str, keptPlans: KeptPlans): bool =
+  plansSource(signedIn, keptPlans, ListReply) == FromTheHousehold and
+    (signedIn != "" implies keptPlansAfter(signedIn, home, keptPlans, ListReply) == { account: signedIn, household: home })
+pure def lawSigningOutOrARefusalErasesTheKeptList(home: str, keptPlans: KeptPlans, reply: HouseholdReply, signedIn: str): bool =
+  keptPlansAfter("", home, keptPlans, reply) == noKeptPlans and
+    keptPlansAfter(signedIn, home, keptPlans, RefusedReply) == noKeptPlans
+```
+
 ### Grace asks at the time, and once more half an hour later
 
 Grace asks about a reminder at its time, and asks once more 30 minutes
@@ -658,6 +717,73 @@ pure def alwaysAskedAgainOnlyAfterHalfAnHour(c: Calendar): bool =
   c.outcome.asked == maxAsked implies c.clock >= c.committed.startAt + reaskAfter
 pure def sometimesAskedAgain(c: Calendar): bool = c.outcome.asked == maxAsked
 pure def sometimesLaterTwice(c: Calendar): bool = c.outcome.snoozes == maxSnoozes
+```
+
+### A sleeping tablet looks for changed reminders about every fifteen minutes
+
+While Grace is not in front, Android lets her look at the household's
+reminders about every fifteen minutes, whenever the tablet has internet, so a
+reminder Susan adds, moves or removes on her phone changes the alarms of a
+tablet that sleeps. The household works out the times in the tablet's own time
+zone by the same rule Grace uses when she is awake. The alarms hold only
+those times and whether each comes back weekly: no title and no name. The list
+that came with them takes the place of the kept list above in the same look, so
+a tablet that then wakes without internet shows the reminder its alarm rang
+for. Appointments saved on the tablet keep their alarms, and the look also
+brings the alerts for her Google appointments up to date.
+
+A look that finds no answer keeps the alarms as they are, and so does a
+sign-in that has lapsed. A household that refuses this account clears its
+reminders' alarms and the kept list. A reminder that comes due while the look
+is under way is asked at once. While an answer or change of hers is still
+waiting on the tablet, while an alarm is just ringing, when Grace herself
+changed the alarms or the kept list during the look and while Grace saves
+power, a look changes nothing. When an alarm rings or she comes back to the
+front, Grace asks the household at once rather than waiting for her next
+regular look.
+
+Android decides when a sleeping tablet may look, and in a long sleep that can
+be hours apart. So a change made shortly before the reminder's time can come
+too late: the old time may ring and find nothing due, and a new time may be
+asked only at the second asking or when she next opens Grace. Companion never
+says a change has already reached the tablet.
+
+```quint
+pure val lookEveryMs: int = 900000
+type AlarmLook = KeepAlarms | TakeAlarms | ClearAlarms
+pure def alarmsAfterLook(reply: HouseholdReply, answersWait: bool, alarmRinging: bool, changedMeanwhile: bool): AlarmLook =
+  if (answersWait or alarmRinging or changedMeanwhile or reply == NoReplyYet) KeepAlarms
+  else if (reply == RefusedReply) ClearAlarms
+  else TakeAlarms
+pure def keptPlansAfterLook(signedIn: str, home: str, keptPlans: KeptPlans, reply: HouseholdReply, look: AlarmLook): KeptPlans =
+  if (look == KeepAlarms) keptPlans else keptPlansAfter(signedIn, home, keptPlans, reply)
+pure def asksAtItsTime(dayState: OutcomeState, startsAt: int, clockNow: int): bool =
+  dayState == Upcoming and startsAt > clockNow
+pure def asksOnceMore(dayState: OutcomeState, timesAsked: int, startsAt: int, laterUntil: int, clockNow: int): bool =
+  Set(Upcoming, Reminded, Snoozed).contains(dayState) and timesAsked < maxAsked and
+  startsAt + reaskAfter > laterUntil and startsAt + reaskAfter > clockNow
+pure def repeatsFromNextWeek(comesBack: bool, dayState: OutcomeState, startsAt: int, clockNow: int): bool =
+  comesBack and (startsAt <= clockNow or dayState != Upcoming)
+pure val dayStateValues = Set(Upcoming, Reminded, Snoozed, Done, Skipped, Missed)
+pure val timesAskedValues = Set(0, 1, 2)
+pure val startsAtValues = Set(0, 10, 1800000, 3600000)
+pure val laterUntilValues = Set(0, 900010, 1800010, 2700000)
+pure val clockNowValues = Set(0, 9, 10, 1800009, 1800010, 3600000)
+pure def lawALookNeverUndoesHerAnswer(reply: HouseholdReply, answersWait: bool, alarmRinging: bool, changedMeanwhile: bool): bool =
+  (answersWait or alarmRinging or changedMeanwhile) implies alarmsAfterLook(reply, answersWait, alarmRinging, changedMeanwhile) == KeepAlarms
+pure def lawAFailedLookKeepsTheAlarms(answersWait: bool, alarmRinging: bool, changedMeanwhile: bool): bool =
+  alarmsAfterLook(NoReplyYet, answersWait, alarmRinging, changedMeanwhile) == KeepAlarms
+pure def lawALookChangesTheKeptListOnlyWithTheAlarms(signedIn: str, home: str, keptPlans: KeptPlans, reply: HouseholdReply, answersWait: bool, alarmRinging: bool, changedMeanwhile: bool): bool =
+  val look = alarmsAfterLook(reply, answersWait, alarmRinging, changedMeanwhile)
+  val after = keptPlansAfterLook(signedIn, home, keptPlans, reply, look)
+  (look == KeepAlarms implies after == keptPlans) and (look == ClearAlarms implies after == noKeptPlans) and
+    ((look == TakeAlarms and signedIn != "") implies after == { account: signedIn, household: home })
+pure def lawAnAnsweredDaySetsNoAlarm(timesAsked: int, startsAt: int, laterUntil: int, clockNow: int): bool =
+  Set(Done, Skipped, Missed).forall(answered =>
+    not(asksAtItsTime(answered, startsAt, clockNow)) and not(asksOnceMore(answered, timesAsked, startsAt, laterUntil, clockNow)))
+pure def lawNoAlarmIsSetForThePast(dayState: OutcomeState, timesAsked: int, startsAt: int, laterUntil: int, clockNow: int): bool =
+  (asksAtItsTime(dayState, startsAt, clockNow) implies startsAt > clockNow) and
+  (asksOnceMore(dayState, timesAsked, startsAt, laterUntil, clockNow) implies startsAt + reaskAfter > clockNow)
 ```
 
 ### Her voice counts only while Grace is listening

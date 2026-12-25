@@ -3,8 +3,6 @@ package technology.graceful.grace;
 
 import android.content.Context;
 import android.content.Intent;
-import android.media.AudioAttributes;
-import android.media.MediaPlayer;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
@@ -18,7 +16,6 @@ final class GraceDueWake {
  private static final String TAG = "GraceDueWake";
  private static final long LOOK_AGAIN_MS = 100;
  private static PowerManager.WakeLock processor, display;
- private static MediaPlayer sounding;
 
  private GraceDueWake() {}
 
@@ -40,10 +37,11 @@ final class GraceDueWake {
   return dimmed && night >= 0 ? Math.min(chosen, night) : chosen;
  }
 
- static void bringForward(Context context) {
+ static void bringForward(Context context, TabletReminderAlarms.Due due) {
+  if (due == TabletReminderAlarms.Due.NOTHING) return;
   deliver(() -> {
    light(context);
-   chime(context);
+   GraceDueChime.alarm(context, due == TabletReminderAlarms.Due.REMINDER);
    launch(context);
   }, () -> GraceRemindersPlugin.isForeground(context), BuildConfig.DUE_ARRIVAL_MS);
  }
@@ -86,23 +84,5 @@ final class GraceDueWake {
     .putExtra(DUE, true)
     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
   } catch (RuntimeException refused) { Log.w(TAG, "Android refused to bring Grace forward for a due reminder", refused); }
- }
-
- private static synchronized void chime(Context context) {
-  try {
-   finish(sounding);
-   sounding = MediaPlayer.create(context, R.raw.grace_wake_chime, new AudioAttributes.Builder()
-    .setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build(), 0);
-   if (sounding == null) return;
-   sounding.setOnCompletionListener(GraceDueWake::finish);
-   sounding.setOnErrorListener((player, what, extra) -> { finish(player); return true; });
-   sounding.start();
-  } catch (RuntimeException failure) { Log.w(TAG, "The reminder chime could not play", failure); }
- }
-
- private static synchronized void finish(MediaPlayer player) {
-  if (player == null || player != sounding) return;
-  sounding = null;
-  player.release();
  }
 }

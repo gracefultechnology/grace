@@ -11,15 +11,15 @@ import { Client } from "pg"
 import { googleRequest } from "../../../vendor/eliza/packages/cloud-worker/src/google.vibe"
 import { approveSave, beginEdit, create, edit, initial as noEntry, noReminder, save, saveFailed, type Calendar } from "../gen/app__calendar.effect.vibe"
 import { canStoreCreated, initial as noView, storeCreated } from "../gen/app__calendarView.effect.vibe"
-import { Machine as AccountsMachine, machine as accountsMachine } from "../gen/app__accounts.effect.vibe"
+import { Machine as AccountsMachine, machine as accountsMachine, type Accounts as AccountsState } from "../gen/app__accounts.effect.vibe"
 import { initial as musicInitial, type Music } from "../gen/app__music.effect.vibe"
 import { Machine as ProposalMachine } from "../gen/app__proposal.effect.vibe"
-import { Machine as SetupMachine, machine as setupMachine, tabletAccount } from "../gen/app__setup.effect.vibe"
-import { Machine as WorkspacesMachine, machine as workspacesMachine } from "../gen/app__workspace.effect.vibe"
+import { Machine as SetupMachine, machine as setupMachine, tabletAccount, planWith } from "../gen/app__setup.effect.vibe"
+import { Machine as WorkspacesMachine, machine as workspacesMachine, initial as initialWorkspace } from "../gen/app__workspace.effect.vibe"
 import { exampleDetection, graceWakeConfigureCall, graceWakeStatusCall, Machine as WakeMachine, machine as wakeMachine } from "../gen/app__wake.effect.vibe"
 import { type AccountBridge, type TabletEnclaveRequest } from "../src/accountPlugin.ts"
 import { signedOutTablet } from "./tabletAccount.ts"
-import { accounts } from "../src/accounts.vibe"
+import { accounts, signIns } from "../src/accounts.vibe"
 import { createLiveCall } from "../src/care/liveCall.ts"
 import { CarePlatform, carePlatform, type CarePlatformSnapshot, type RemoteHelpRequest } from "../src/carePlatform.vibe"
 import { activeCallNameOf } from "../src/homeCards.ts"
@@ -31,13 +31,14 @@ import type { PrivateViewPlugin, RemoteKillSwitchEvent } from "../src/surfacePlu
 import { instances, Instances, tablet } from "../src/instances.vibe"
 import { Schemas as EmailItemSchemas, type Folder } from "../gen/app__emailItem.effect.vibe"
 import { accountRequests, googleChanges, googleReads, googleRoute } from "../src/cloudRequests.vibe"
-import { type AccountRef, Connector, connector, NeedsSignIn, type Published, secretPassword, SignInPage } from "../src/connector.vibe"
+import { connector } from "../src/cloudConnector.vibe"
+import { type AccountRef, Connector, NeedsSignIn, type Published, secretPassword, SignInPage } from "../src/connector.vibe"
 import { Stored } from "../src/connector.schema.ts"
 import { savedState } from "./fixtures/savedState.ts"
 import { testCircleFixture, testMedicinesFixture } from "./careFixtures.ts"
 import { liveCallWithAnna } from "./liveCall.ts"
 import { startLoopbackEnclave } from "./loopbackEnclave.ts"
-import { client, expire, otherPassword, outage, parts, reply, script, sendBy, sentMail, sessions, signIn, turns, unending, type Visit, visiting } from "./cloud.vibe"
+import { client, connectedAddresses, expire, otherPassword, outage, parts, passwordForWebsite, reply, script, sendBy, sentMail, sessions, signIn, turns, unending, type Visit, visiting } from "./cloud.vibe"
 
 const cloud = inject("cloud")
 const site = inject("site")
@@ -147,6 +148,7 @@ it.live("Connect the email I already use: each company's own page answers with i
       const checks = [
         try connector.connectOther({ attempt: 5, address: "margaret@yahoo.com", password }),
         try connector.connectOther({ attempt: 6, address: riverview.address, password: secretPassword("a guess") }),
+        try connector.connectOther({ attempt: 7, address: riverview.address, password: secretPassword(passwordForWebsite) }),
         try connector.connectOther({ attempt: 7, address: riverview.address, password }),
         try connector.connectServers({ attempt: 8, address: riverview.address, password, incoming: "mail.riverview.net", outgoing: "smtp.riverview.net" })
       ]
@@ -163,10 +165,106 @@ it.live("Connect the email I already use: each company's own page answers with i
         checks: [
           { attempt: 5, outcome: "OtherRefused", address: "margaret@yahoo.com" },
           { attempt: 6, outcome: "OtherPasswordRefused", address: riverview.address },
+          { attempt: 7, outcome: "OtherAppPasswordNeeded", address: riverview.address },
           { attempt: 7, outcome: "OtherNeedsServers", address: riverview.address },
           { attempt: 8, outcome: "OtherAllowed", address: riverview.address }
         ],
         inboxes: { outlook: ["Thanksgiving dinner sign-up"], riverview: ["Your November bill is ready"], yahoo: "NeedsSignIn" }
+      }))
+    }
+  }
+})
+
+it.live("Choose what each email brings and take it off the tablet: ending access works for one address, once the company can be reached", () => effect {
+  provide client {
+    const { secret } = try signIn(cloud)
+    provide connectorAt(secret, [{ choice: "allow", address: outlook.address }]) {
+      const connector = try Connector
+      try connector.signIn({ provider: "Outlook", attempt: 1, renewing: "" })
+      try outage(cloud, secret, true)
+      const unreachable = try connector.disconnect(outlook)
+      try outage(cloud, secret, false)
+      const before = { listed: try listed(outlook, "InboxFolder"), held: try connectedAddresses(cloud, secret) }
+      const ended = try connector.disconnect({ ...outlook, address: "Margaret@Outlook.com" })
+      const again = try connector.disconnect(outlook)
+      const after = { listed: try listed(outlook, "InboxFolder"), held: try connectedAddresses(cloud, secret) }
+      try outage(cloud, secret, false, "keepAccess")
+      const notFound = { ended: try connector.disconnect(gmail), held: try connectedAddresses(cloud, secret) }
+      try outage(cloud, secret, false)
+      const google = { ended: try connector.disconnect(gmail), held: try connectedAddresses(cloud, secret) }
+      try Effect.try(() => assert.deepStrictEqual({ unreachable, before, ended, again, after, notFound, google }, {
+        unreachable: false,
+        before: { listed: ["Thanksgiving dinner sign-up"], held: [gmail.address, outlook.address] },
+        ended: true,
+        again: true,
+        after: { listed: "NeedsSignIn", held: [gmail.address] },
+        notFound: { ended: false, held: [gmail.address] },
+        google: { ended: true, held: [] }
+      }))
+    }
+  }
+})
+
+const emailSettings = { ...initialWorkspace, device: { ...initialWorkspace.device, surface: "DeviceSettings" as const, settingsPage: "EmailCalendarSettings" as const } }
+const emailSettingsWith = (key: string, row: number, address: string, visits: readonly Visit[]) => Layer.unwrap(effect {
+  const storage = try KeyValueStore.KeyValueStore
+  const saved = try Effect.try(() => {
+    const registry = JSON.parse(savedState.accounts)
+    return JSON.stringify({ ...registry, accounts: [{ ...registry.accounts[row], address }], shown: 0, page: "AccountList", inboxFilter: 0, lastFrom: [] })
+  })
+  try storage.set("accounts", saved)
+  return Layer.provideMerge(signIns(() => false), Layer.mergeAll(connectorAt(key, visits), tabletWith(storage), workspacesMachine(emailSettings), setupMachine()))
+})
+
+// spec/app/accounts.md, "Accounts start empty and each address is on the tablet once"; spec/app/accounts.md, "Removing an email also ends Grace’s access to it at its company"
+it.live("Choose what each email brings and take it off the tablet: an address removed while its company was out of reach and added again in other letters keeps its new access", () => effect {
+  const capitals = "Margaret@Outlook.com"
+  const visits = [{ choice: "allow", address: outlook.address }, { choice: "allow", address: outlook.address }] as const
+  provide Layer.merge(client, Layer.fresh(KeyValueStore.layerMemory)) {
+    const { secret } = try signIn(cloud)
+    provide emailSettingsWith(secret, 1, capitals, visits) {
+      const registry = try AccountsMachine
+      const { id } = (try registry.get()).accounts[0]
+      try (try Connector).signIn({ provider: "Outlook", attempt: 1, renewing: "" })
+      try outage(cloud, secret, true)
+      try registry.send({ type: "openAccount", id }, sentBy("AccountPerson"))
+      try registry.send({ type: "requestRemoval", id }, sentBy("AccountPerson"))
+      const { leaving } = try registry.send({ type: "removeAccount", id, waiting: 0 }, sentBy("AccountPerson"))
+      try outage(cloud, secret, false)
+      try registry.send({ type: "chooseProvider", provider: "Outlook" }, sentBy("AccountPerson"))
+      const settled = try Stream.runHead(Stream.filter(registry.changes, (a) => a.accounts.length === 1 && a.leaving.length === 0))
+      const held = try connectedAddresses(cloud, secret)
+      try Effect.try(() => assert.deepStrictEqual({ leaving, added: Option.getOrThrow(settled).accounts.map((a) => a.address), held }, {
+        leaving: [{ provider: "Outlook", address: capitals }], added: [outlook.address], held: [gmail.address, outlook.address]
+      }))
+    }
+  }
+})
+
+// spec/app/accounts.md, "Removing an email also ends Grace’s access to it at its company"
+it.live("Choose what each email brings and take it off the tablet: adding an address at another company still ends the access owed at the first", () => effect {
+  const visits = [{ choice: "allow", address: gmail.address }, { choice: "cancel" }] as const
+  provide Layer.merge(client, Layer.fresh(KeyValueStore.layerMemory)) {
+    const { secret } = try signIn(cloud)
+    provide emailSettingsWith(secret, 0, gmail.address, visits) {
+      const registry = try AccountsMachine
+      const { id } = (try registry.get()).accounts[0]
+      const until = (met: (a: AccountsState) => boolean) => Effect.map(Stream.runHead(Stream.filter(registry.changes, met)), Option.getOrThrow)
+      try outage(cloud, secret, false, "keepAccess")
+      try registry.send({ type: "openAccount", id }, sentBy("AccountPerson"))
+      try registry.send({ type: "requestRemoval", id }, sentBy("AccountPerson"))
+      try registry.send({ type: "removeAccount", id, waiting: 0 }, sentBy("AccountPerson"))
+      try registry.send({ type: "chooseProvider", provider: "Outlook" }, sentBy("AccountPerson"))
+      const added = try until((a) => a.accounts.length === 1)
+      const before = try connectedAddresses(cloud, secret)
+      try outage(cloud, secret, false)
+      try registry.send({ type: "goBack" }, sentBy("AccountPerson"))
+      try registry.send({ type: "addAccount" }, sentBy("AccountPerson"))
+      try registry.send({ type: "chooseProvider", provider: "Outlook" }, sentBy("AccountPerson"))
+      const settled = try until((a) => a.leaving.length === 0)
+      const after = { google: try listed(gmail, "InboxFolder"), held: try connectedAddresses(cloud, secret) }
+      try Effect.try(() => assert.deepStrictEqual({ leaving: added.leaving, before, kept: settled.accounts.map((a) => a.provider), after }, {
+        leaving: [gmail], before: [gmail.address, gmail.address], kept: ["Outlook"], after: { google: "NeedsSignIn", held: [gmail.address] }
       }))
     }
   }
@@ -743,7 +841,7 @@ it.live("Connect the email I already use: a tablet in use keeps its accounts, dr
     const registry = JSON.parse(savedState.accounts)
     const [, mailbox] = JSON.parse(savedState["mail/1"])
     return {
-      accounts: { ...registry, offered: [], page: "AccountList", shown: 0, signIn: { ...registry.signIn, provider: "Gmail", attempt: 4 } },
+      accounts: { ...registry, offered: [], leaving: [], page: "AccountList", shown: 0, signIn: { ...registry.signIn, provider: "Gmail", attempt: 4 } },
       mail: { ...mailbox, goneFromInbox: [], generation: 5, connection: "Disconnected", canRead: false, canSend: false },
       calendar: JSON.parse(savedState["calendar/0"]),
       proposal: JSON.parse(savedState.proposal)
@@ -1777,15 +1875,15 @@ it.live('Account-bound enclave transport isolates account switch, sign-out, cred
   const linkUnknown = { tag: "GoogleLinkUnknown" } as const
   const acctA = tabletAccount(
     { tag: "LeaseMailReady", accountId: "acct-A", leaseVersion: "v1" },
-    { tag: "TabletAccountKnown", accountId: "acct-A", email: "a@grace.test", plan: "PlanActive" },
+    { tag: "TabletAccountKnown", accountId: "acct-A", email: "a@grace.test", plan: planWith("PlanActive", 0, false, true) },
   )
   const acctB = tabletAccount(
     { tag: "LeaseMailReady", accountId: "acct-B", leaseVersion: "v2" },
-    { tag: "TabletAccountKnown", accountId: "acct-B", email: "b@grace.test", plan: "PlanActive" },
+    { tag: "TabletAccountKnown", accountId: "acct-B", email: "b@grace.test", plan: planWith("PlanActive", 0, false, true) },
   )
   const acctStranger = tabletAccount(
     { tag: "LeaseMailReady", accountId: "acct-stranger", leaseVersion: "v3" },
-    { tag: "TabletAccountKnown", accountId: "acct-stranger", email: "stranger@grace.test", plan: "PlanActive" },
+    { tag: "TabletAccountKnown", accountId: "acct-stranger", email: "stranger@grace.test", plan: planWith("PlanActive", 0, false, true) },
   )
 
   provide stack {

@@ -209,9 +209,19 @@ appointments hold: "Today" when one starts today or began earlier and is
 still going, "Nothing today" when the next is on a later day, and "Nothing
 planned", with faded rows and Grace’s offer "Ask Grace to add to your
 calendar.", when none is coming or that account may not read Google
-Calendar. It says nothing and has no offer while the calendar is being read,
-could not be read, or Grace cannot tell whether it may be read, and it never
-says "Last updated". An appointment read from Google has not ended.
+Calendar. It says nothing and has no offer while the calendar has not been
+read yet, or Grace cannot tell whether it may be read. An appointment read
+from Google has not ended, and one that ends leaves the card.
+
+While Home shows, Grace reads the coming thirty days again every five minutes,
+and at once when the internet comes back or the tablet is looked at again.
+The appointments on the card stay while she reads. Only a whole answer, every
+page of it, takes their place. When she cannot read them again, the card keeps
+the appointments it has and says "Last updated" with when it last did, has no
+offer, and tries again within half a minute, until Google answers. It then says
+what is planned again. The tablet keeps that last answer, so a
+return to Home or a start without internet shows it the same way
+([setup](./setup.md), "The tablet keeps one copy of the coming Google appointments, only for the account, sign-in and permission that read it").
 
 Keep the tablet’s upcoming appointments alongside that Google result. An
 appointment today on either source makes the combined card say "Today".
@@ -263,6 +273,24 @@ pure def lawManagedCalendarSaysWhatIsPlanned(managedCalendar: ManagedCalendar, d
     | CalendarSays(said) => said.status != CalendarLastUpdated and said.status != CalendarNeedsSignIn and (homeCalendarHint(said.status) iff noneToShow(managedCalendar))
     | CalendarSaysNothing => true
   })
+pure val homeRefreshMs: int = 300000
+pure val homeSettleMs: int = 10000
+pure def refreshesHome(sinceReadMs: int, lastReadFailed: bool, seenAgain: bool): bool =
+  sinceReadMs >= homeRefreshMs or (sinceReadMs >= homeSettleMs and (lastReadFailed or seenAgain))
+pure def homeCalendarSays(managedCalendar: ManagedCalendar, tabletStarts: List[int], dayEnd: int, cannotRefresh: bool): ManagedCalendarStatus = match managedCalendar {
+  | CalendarRead(_) => if (cannotRefresh) CalendarSays({ status: CalendarLastUpdated }) else combinedHomeCalendarStatus(managedCalendar, tabletStarts, dayEnd)
+  | CalendarNotAllowed => combinedHomeCalendarStatus(managedCalendar, tabletStarts, dayEnd)
+  | CalendarNotRead => combinedHomeCalendarStatus(managedCalendar, tabletStarts, dayEnd)
+}
+pure val sinceReadMsValues = Set(0, 9999, 10000, 299999, 300000)
+pure def lawHomeReadsAgainSoonAfterAFailure(sinceReadMs: int, lastReadFailed: bool, seenAgain: bool): bool =
+  (sinceReadMs >= homeRefreshMs implies refreshesHome(sinceReadMs, lastReadFailed, seenAgain)) and
+  ((lastReadFailed and sinceReadMs >= 30000) implies refreshesHome(sinceReadMs, lastReadFailed, seenAgain)) and
+  (sinceReadMs < homeSettleMs implies not(refreshesHome(sinceReadMs, lastReadFailed, seenAgain)))
+pure def lawOnlyAnOldCopySaysLastUpdated(managedCalendar: ManagedCalendar, tabletStarts: List[int], dayEnd: int, cannotRefresh: bool): bool =
+  val says = homeCalendarSays(managedCalendar, tabletStarts, dayEnd, cannotRefresh)
+  if (cannotRefresh and managedCalendar != CalendarNotAllowed and managedCalendar != CalendarNotRead) says == CalendarSays({ status: CalendarLastUpdated })
+  else says == combinedHomeCalendarStatus(managedCalendar, tabletStarts, dayEnd)
 pure val managedCalendarValues: Set[ManagedCalendar] = Set(CalendarNotAllowed, CalendarNotRead, CalendarRead({ starts: List() }), CalendarRead({ starts: List(-5) }), CalendarRead({ starts: List(10) }), CalendarRead({ starts: List(10, 30) }))
 ```
 

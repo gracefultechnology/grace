@@ -174,6 +174,8 @@ Builds for any profile but the default write their APKs, verification manifest a
 
 `GRACE_ENCLAVE_ORIGIN`, the enclave's https origin, is required and the build fails without it: care circle, calling, and home hazard alerts reach no one otherwise. CI builds that are never installed name `https://enclave.invalid`.
 
+`GRACE_MICROSOFT_CLIENT_ID`, the public client id of Grace's app registration at Microsoft, lets the tablet connect Outlook, Hotmail, Live, MSN and Microsoft 365. The registration is a public client for personal and work accounts, with `<web origin>/android/mail/signed-in` of each cloud profile as a redirect address and no secret. Without the id the build succeeds and Outlook is shown as not ready yet. Leave it unset for now: a tablet signed in to Grace still shows only the Google mail and calendar of that account, so an Outlook account would not be seen there until both share one list.
+
 `--release` adds the release APK: `launcher-release.apk`, signed, when `GRACE_KEYSTORE`
 (absolute, or relative to `apps/app`), `GRACE_KEYSTORE_PASSWORD`,
 `GRACE_KEY_ALIAS` and `GRACE_KEY_PASSWORD` are all set (`signing` in `android/host.json`; Gradle
@@ -181,7 +183,7 @@ refuses a partial set, and the build fails if they are set and a release comes o
 otherwise `launcher-release-unsigned.apk`. The build, its web bundle and `cap copy` steps, Gradle
 and the check get only `PATH`, `HOME`, `TMPDIR`, `LANG`, `GRADLE_OPTS`, `GRADLE_USER_HOME`, these
 signing variables, the Android and Java locations, `ANDROID_USER_HOME`, the Capacitor project and web
-directories, the selected cloud profile's `VITE_GRACE_CLOUD_*` origins and `VITE_ENCLAVE_API_ORIGIN`, never the rest of the
+directories, the selected cloud profile's `VITE_GRACE_CLOUD_*` origins, `VITE_ENCLAVE_API_ORIGIN` and `VITE_GRACE_OUTLOOK_READY`, never the rest of the
 environment, so `CI` and `TURBO_*` do not reach the nested code generation. `artifacts/apk-manifest.json` lists each APK this build
 produced with its processor type, size, SHA-256, requested permissions and the signer verified by `apksigner` from
 Android Build Tools 36.0.0. A debug build removes release APKs left by an earlier `--release` run. Each APK
@@ -278,22 +280,41 @@ before this pin; it passed the release certificate and 16 KiB alignment checks
 ### On the tablet
 
 User QA runs the launcher release APK on the Lenovo TB336FU's own Android, which has Google Play
-services and Chrome: the native Google account picker signs her in, and a website's own Google
-sign-in opens in Chrome. The Grace image (`aosp/README.md`) is staged, not built. The person
-preparing the tablet does this by hand; Grace's scripts refuse any serial that is not an emulator's.
+services and Chrome: the native Google account picker signs her in (untested on a prepared tablet,
+see step 4), and a website's own Google sign-in opens in Chrome. The Grace image (`aosp/README.md`)
+is staged, not built. The person preparing the tablet does this by hand. The build and exercise
+scripts refuse any serial that is not an emulator's; only `tablet:prepare` in step 3 works on a
+tablet.
 
 1. In Android's Settings, About tablet, tap Build number seven times; in System, Developer options,
    turn on USB debugging, connect the tablet and allow the computer.
 2. `adb -s <serial> install -r artifacts/launcher-release.apk`, with the serial `adb devices` lists. A
    tablet holding Grace signed by another key refuses it: `adb -s <serial> uninstall
    technology.graceful.grace` first, which deletes her data.
-3. Make Grace Home: press Home and choose Grace, Always, or Settings, Apps, Default apps, Home app,
-   Grace. A sideloaded launcher never asks to be Home, and only the Grace image makes her Home by
-   itself. The stock launcher stays installed as the way back.
-4. Android asks for the microphone at the first Talk or during “Hey Grace”
-   set-up. Android Settings, Apps, Grace, Permissions, Microphone grants or
-   removes access.
-5. Turn USB debugging off.
+3. Before anyone signs in to an account on the tablet, run `pnpm --filter @repo/app tablet:prepare
+   <serial>`. It lists what will change and changes nothing. Add `--manage` and type the serial when
+   asked to make Grace the device owner, which makes her Home, pins her and grants her the
+   microphone. Only a factory reset takes that away again. The command erases nothing. It stops,
+   having changed nothing, when Grace is missing, another app manages the tablet, someone is signed
+   in to an account on it or it has several users, and afterwards it fails unless Grace is the
+   owner, is Home and is pinned. Android's own managed set-up of a new or reset tablet, which Grace
+   also answers, has not been run at all, by QR code or otherwise: do not hand over a tablet set up
+   that way.
+4. With the cable still connected, sign her in to Google. Nobody has checked that this works on a
+   prepared tablet: with no Google account on it, the picker has to open Google's own add-account
+   screens, and Android may refuse them while Grace is pinned. Try it on a spare or freshly reset
+   tablet before preparing hers. If the screens do not open, run `adb -s <serial> shell am broadcast
+   -a technology.graceful.grace.action.SUPPORT_UNPIN -n technology.graceful.grace/.GraceSupportUnpin`,
+   add the account in Android's Settings and restart the tablet, which pins Grace again.
+5. To try Grace without managing the tablet, skip steps 3 and 4: press Home and choose Grace, Always, or
+   Settings, Apps, Default apps, Home app, Grace. The stock launcher stays the way back, and Android
+   asks for the microphone at the first Talk or during “Hey Grace” set-up.
+6. Turn USB debugging off. On an unmanaged tablet, use Developer options. A prepared tablet cannot
+   open Android's Settings, so do it last from the computer: `adb -s <serial> shell settings put
+   global adb_enabled 0`, after which `adb devices` no longer lists the tablet. `tablet:prepare`
+   leaves debugging on and prints this command. Once it is off, support cannot unpin Grace or install
+   over USB, and only a factory reset, which erases the tablet, brings that back. A release built
+   with `--update-manifest-url` can still update itself; one built without it cannot.
 
 Keyword detection runs on the tablet. Grace Cloud handles conversation
 recognition, voice synthesis and reasoning. The memory observations below
@@ -315,7 +336,7 @@ makes a fresh tablet AVD (2560×1600 at 320 dpi, host graphics, 4 GB) on an Appl
 x86_64 host takes the `x86_64` image, and GNU `sed` takes `-i` without `''`), then builds, attaches
 to the named AVD or boots it without a window and with host graphics (`-gpu host`; its log in
 `artifacts/emulator-<avd>.log`), waits for `sys.boot_completed`, installs the launcher debug APK,
-makes Grace Home (`cmd package set-home-activity`), waits up to 10 minutes for the HOME intent to
+makes Grace the device owner and opens her, which makes her Home (she sets that herself), waits up to 10 minutes for the HOME intent to
 resolve to her (an image's first-boot set-up, such as `google_apis`'s `googlesdksetup`, holds Home
 at a higher priority until it has run), starts Home and fails unless Grace is what Home opens, her
 WebView shows the Home screen (the rail's Home is current) and no `am_anr` event since the install
@@ -371,7 +392,7 @@ another cause; the state is one of upstream's `unavailable`, `stopped`, `startin
 for `dumpsys activity services` to show that service of Grace's in the foreground; `{ "leaveFor":
 "android.settings.<ACTION>" }` opens that Android settings page over Grace, asks Android to kill her
 background processes (`am kill`), fails unless her process is the same one, and opens her again.
-Nine steps reach the host directly: `{ "evaluate": "<expression>", "returns": <JSON> }` awaits the
+Twelve steps reach the host directly: `{ "evaluate": "<expression>", "returns": <JSON> }` awaits the
 expression in Grace's page and fails unless its value is that JSON, and `{ "evaluate": "<expression>",
 "rejects": "<code>" }` unless it rejects with that code; `{ "grant": "android.permission.<NAME>" }`
 grants Grace that permission, as the person's Allow would; `{ "forget": "<SSID>" }` forgets that
@@ -381,8 +402,9 @@ UI (`com.android.systemui`), such as Save in Settings' "Save this network?" dial
 the person would, first acknowledging System UI's first-use "Viewing full screen" notice and
 Android's "Wait" on a slow app, as the BillWorld walk does; `{ "notification": "<title>" }` opens
 Android's settings over Grace, waits up to five minutes for a notification of hers with that title, and
-opens her again; `browse` and `inFront`, described below; `{ "restart": "force-stop" }` force-stops Grace, opens Home and walks on in her new
-process. A
+opens her again; `browse`, `inFront`, `chimed`, `network` and `look`, described below; `{ "restart": "force-stop" }` force-stops Grace, opens Home and walks on in her new
+process; `{ "restart": "reboot" }` restarts the emulator, sends no Home command and fails unless Grace
+opens by herself and is pinned. A
 failed wait or step names the page's address, visibility, current rail item, opening text and the
 agent's status, and fails at once when Grace's WebView has closed its debugging socket. Each feature
 adds its own file; `home.json` walks `spec/app/shell.md`, "Story: Reach everyday tasks from Home",
@@ -390,9 +412,16 @@ adds its own file; `home.json` walks `spec/app/shell.md`, "Story: Reach everyday
 `signin-status.json` sign-in, `wifi.json` the Wi-Fi page forgetting the emulator's open AndroidWifi
 and joining it again through Android's Save dialog, `wifi-password.json` the page joining a WPA2
 network with its password, and `records.json` the record store, reminders and signed-out Files
-refusal. `due-reminder.json` saves a reminder, opens a website in the tablet's browser with
+refusal. `kiosk.json` restarts the emulator and checks that Grace is still managed, pinned and Home. `due-reminder.json` saves a reminder, opens a website in the tablet's browser with
 `{ "browse": "https://…" }`, and waits up to four minutes with `{ "inFront": "Grace" }`, which keeps the
-display on, for the reminder to bring her back, still pinned. It needs an image with a browser. On a disposable emulator signed in to its own QA account, `files.json` saves a PDF, reopens
+display on, for the reminder to bring her back, still pinned. `"withinMinutes": <1-20>` beside `inFront`
+waits that long instead. It needs an image with a browser. `reminders.json` mutes the tablet, saves a
+reminder, runs Grace's background look with `{ "look": "reminders" }` (`cmd jobscheduler run -f`) while the
+browser is in front, and checks with `{ "chimed": 1 }` that `dumpsys audio` shows at least one alarm sound
+from her process; it then taps Later, turns the network off with `{ "network": "off" }` (airplane mode),
+force-stops her, and waits the fifteen minutes for the reminder to ask again. It checks that Android was
+given the sound, not that a person hears it, and it turns airplane mode off when it ends. It runs signed
+out, so the look finds no household. On a disposable emulator signed in to its own QA account, `files.json` saves a PDF, reopens
 it after a process restart, renders its page and removes the file by its returned ID.
 
 `wifi-password.json` needs an emulator whose only access point is that WPA2 network. Boot it first,
@@ -494,7 +523,7 @@ storage (`no backup`, as `res/xml/data_extraction_rules.xml` says), registered b
 
 | Bridge | Class | Keeps |
 |---|---|---|
-| `GraceRecords` | `GraceRecordStorePlugin` | the named durable records: `commitments`, `preferences`, `setup`, `memory` and `calendar`, each one file under `files/records/` |
+| `GraceRecords` | `GraceRecordStorePlugin` | the named durable records: `commitments`, `preferences`, `setup`, `memory`, `calendar`, `reminders`, `reminder-plans` (the last household list) and `google-appointments` (the last Home calendar read), each one file under `files/records/` |
 | `GraceReminders` | `GraceRemindersPlugin` | upstream's reminder engine (`plugin-native-reminders`, the `eliza-reminders` module) |
 | `GraceFiles` | `GraceFiles` | the signed-in account’s library of photos and PDFs under `no_backup/grace-files/` |
 
@@ -512,13 +541,18 @@ G, while her page, or her whole process, is gone. It holds `USE_EXACT_ALARM` (ca
 so Android 13 and later ring it on time; on Android 12 it asks for `SCHEDULE_EXACT_ALARM`, and without
 it the engine falls back to an inexact alarm. Its receiver re-arms every reminder after a boot, an
 update, or a change of time or time zone. On a tablet Grace manages, a reminder due while she is not in
-front posts nothing: `GraceDueWake` lights the display with a wake lock, plays a chime as an alarm and
-opens her with the sheet by the device owner's right to open an activity; `MainActivity` also calls
+front posts nothing: `GraceDueWake` lights the display with a wake lock, has `GraceDueChime` play its soft
+sound file as an alarm and opens her with the sheet by the device owner's right to open an activity; `MainActivity` also calls
 `setTurnScreenOn` for that opening, in case Android refuses the wake lock's wake. The manifest declares
 `TURN_SCREEN_ON`, but that does not grant it: Android gives it to system apps, or through its "Turn
 screen on" special access. If Grace has not appeared after five seconds it lights and chimes once more. A
-PIN, password or pattern keeps the sheet behind the lock screen. On any other tablet it starts no activity.
-An alarm that rings while she is in front, and each return to the front, sends her page `tabletDue`; the
+PIN, password or pattern keeps the sheet behind the lock screen. On any other tablet it starts no activity:
+a due reminder posts to the silent `grace-reminders-due-chimed` channel and chimes, with a full-screen intent
+where Android allows `USE_FULL_SCREEN_INTENT`, and a due appointment keeps the usual channel and its sound.
+While she is not in front, `GraceReminderRefreshJob` asks the household about every fifteen minutes for the
+`tabletAlarms` beside its reminders. It writes only those times to the alarm store, and the list itself to the
+private `reminder-plans` record that an offline start reads; a 403 clears both. Android decides when a job runs,
+so a late change can miss a sleeping tablet. An alarm that rings while she is in front, and each return to the front, sends her page `tabletDue`; the
 page reads the clock again and calls `clearTabletDue` once the sheet shows or no reminder is due.
 Notifications need `POST_NOTIFICATIONS`, which the engine asks for at the first reminder. The engine
 keeps its reminders, with their revisions, in its own preferences file; the routes of notification

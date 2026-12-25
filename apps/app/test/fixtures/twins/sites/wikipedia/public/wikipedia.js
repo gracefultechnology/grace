@@ -566,6 +566,7 @@ function wireEvents(route) {
     link.addEventListener("click", async (e) => {
       e.preventDefault();
       const sectionId = link.getAttribute("data-toc-jump") || "top";
+      history.pushState({}, "", `#${sectionId}`);
       document.getElementById(sectionId)?.scrollIntoView({ behavior: "instant" });
       if (route.kind === "article") {
         const res = await apiPost("/api/wikipedia/toc-jump", {

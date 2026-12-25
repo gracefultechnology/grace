@@ -75,7 +75,7 @@ function pageState(){if(AXREADY){if(APPS.includes(S.view))return axState();axSta
 function pageState0(){
   if(S.view==='home'&&S.paid)return `Home screen is showing. The Chase payment is finished and scheduled, so the task is done: if Margaret closed the browser, that's her wrapping up. Don't offer to open Chase or revisit the bill; just acknowledge briefly (or say nothing more than a short, warm close). Only open it again if she asks. Grace's window is ${S.expanded?'EXPANDED':'compact'}.`;
   if(S.view==='home'&&!S.task)return `Home screen is showing (cards: Calendar, Email, Internet). Nothing has been asked of you yet, so don't bring up the browser or any website; just help with what she says. To go to the bank website, use action open_site. Grace's window is ${S.expanded?'EXPANDED':'compact'}.`;
-  if(S.view==='home')return `Home screen is showing (cards: Calendar, Email, Internet). The browser is ${S.browserClosed?'closed':'hidden; its page is kept as it was'}. ${S.left?'Margaret chose to leave the website, so ASK before opening it again (e.g. "Shall I open the internet and go to Chase?" with chips ["Yes, open Chase","Not now"]) and use action open_site ONLY in the reply right after she says yes to that offer.':'The website isn\'t open yet. If she has already agreed to you opening it (for example she said yes to watching you open it), use action open_site now: never ask again for something she has agreed to.'} Nothing to point at. Grace's window is ${S.expanded?'EXPANDED':'compact'}.`;
+  if(S.view==='home')return `Home screen is showing (cards: Calendar, Email, Internet). The browser is ${S.browserClosed?'closed':'hidden; its page is kept as it was'}. ${S.left?'Margaret chose to leave the website, so ASK before opening it again (e.g. "Shall I open chase.com?" with chips ["Yes, open chase.com","Not now"]) and use action open_site ONLY in the reply right after she says yes to that offer.':'The website isn\'t open yet. If she has already agreed to you opening it (for example she said yes to watching you open it), use action open_site now: never ask again for something she has agreed to.'} Nothing to point at. Grace's window is ${S.expanded?'EXPANDED':'compact'}.`;
   const P=PAGES[S.page];let d=P.desc.replace('EMPTY_OR_FILLED',S.site.password?'filled in by Margaret':'empty').replace(/AMOUNT/g,amtText()).replace(/DATE/g,S.site.date||'not set');
   const t=P.targets?Object.entries(P.targets).map(([k,v])=>k+' = '+v).join('; '):'none';
   const vis=$('pg').clientHeight,where=Object.keys(P.targets||{}).map(k=>{const o=offScreen(rectOf(k),vis);return o==='down'?k+' is below the visible part':(o==='up'?k+' is above the visible part':null);}).filter(Boolean);
@@ -265,6 +265,10 @@ function actLine(t){return `<div class="act">${ICON.check}${esc(t)}</div>`;}
 function noteMsg(n,cut){return gmsg(cut?esc(n.replace(/[.,;:!?…]+$/,''))+'— <span class="stn">Interrupted</span>':esc(n)+(/[.!?…]$/.test(n)?'':'.'));}
 function fitFour(el){const LIM=ROWS_CAP-24;const ws=words(el.dataset.full);let i=0;const put=k=>{const t=ws.slice(k).join(' ');el.innerHTML=(k>0?'<span class="lead">…</span>':'')+esc(k>0?t.charAt(0).toLowerCase()+t.slice(1):t);};put(0);while(el.offsetHeight>LIM&&i<ws.length-1){i++;put(i);}}
 const sysMsg=e=>`<div class="gline"><div class="gb sys" data-proto-id="grace-offline-bubble">${TAIL_L}<span class="gtxt">${esc(e.sys)}</span><button class="a-btn" data-netfix>${netBtn()}</button></div></div>`;
+const NEEDS={out:['SignInNeeded','Sign in to Grace so she can talk with you.','Sign in'],none:['PlanNeeded','Grace needs a plan before she can talk with you.','See my plan'],refused:['SignInAgainNeeded','Your Grace sign-in is no longer accepted. Sign in again to talk with Grace.','Sign in again'],ended:['PlanLapsed','Your Grace plan has ended, so she can’t talk with you.','See my plan'],due:['PaymentFailed','A payment for Grace didn’t go through. She still works for now.','Fix the payment'],unpaid:['PlanNotPaid','Your Grace plan isn’t paid, so she can’t talk with you.','Fix the payment'],used:['AllowanceUsed','Grace has used up her talking and answers for now.','See my plan']};
+NEEDS.giftdue=NEEDS.due;
+const acctNeed=()=>typeof X==='undefined'?null:NEEDS[X.me.refused?'refused':!X.me.signed?'out':!X.me.sub?'none':X.me.plan]||null;
+const needMsg=n=>`<div class="gline"><div class="gb sys" data-proto-id="grace-account-need" role="status">${TAIL_L}<span class="gtxt">${esc(n[1])}</span><button class="a-btn" data-needfix data-story='spec/app/setup.md, "Story: Know when my Grace account needs me"' data-quint="accountNeedAction">${n[2]}</button></div></div>`;
 const sysNow=()=>typeof X!=='undefined'&&!X.online&&S.sys&&S.sys.drop===X.drop?S.sys:null;
 const waitMsg=(t,i)=>`<div class="uline"><div class="ub">${TAIL_R}${esc(t)}</div></div><div class="waitl">Waiting to send<button data-wx="${i}">Remove</button></div>`;
 function pastEntry(e){if(e.act)return actLine(e.act);let p='';if(e.user)p+=umsg(e.user);if(e.note)p+=noteMsg(e.note,e.cut);if(e.partial)return p+gmsg(esc(e.partial.replace(/[.!?]+$/,''))+'— <span class="stn">Interrupted</span>');
@@ -307,7 +311,7 @@ function renderGrace(){
   const chipHtml=chipsOn?`<div class="sugg${S.listening?' fade':''}" data-sugg="1">`+chips.map((c,i)=>ends?endChip(c,i):uchip(c,`data-chip="${i}"`)).join('')+'</div>':'';
   if(chipsOn)h+=chipHtml;
   if(S.starting)h+=`<div role="status" data-story='spec/app/workspace.md, "Story: Leave and return without hidden work"' data-quint="gettingReady">${gmsg('One moment, I’m getting ready.')}</div>`;
-  (S.queue||[]).forEach((t,i)=>{h+=waitMsg(t,i);});{const sy=sysNow();if(sy)h+=sysMsg(sy);}
+  (S.queue||[]).forEach((t,i)=>{h+=waitMsg(t,i);});{const sy=sysNow();if(sy)h+=sysMsg(sy);const an=acctNeed();if(X.online&&an&&an[0]!=='PaymentFailed')h+=needMsg(an);}
   const box=$('msgs'),sz=(S.expanded?'e':'c'),stick=box.scrollHeight-box.scrollTop-box.clientHeight<24||box.dataset.n!==String(h.length)||box.dataset.sz!==sz;box.innerHTML=h;box.dataset.n=String(h.length);box.dataset.sz=sz;sizeCompact();if(!S.expanded&&!S._userScrolled&&!S._touch){S._prog=true;focusMsg();hideAbove();requestAnimationFrame(()=>{S._prog=false;});} /* same frame as the new words: older messages never flash */{const sc=$('scur');sc.style.visibility=S.expanded&&!sc.classList.contains('top')?'hidden':'';}
   const cr=$('crow');cr.hidden=true;cr.innerHTML='';$('gwin').classList.toggle('haschips',!!chipsOn);
   box.querySelectorAll('.gtxt.four[data-full]').forEach(fitFour);drawChips(box);
@@ -716,8 +720,8 @@ async function ask(text,isEvent){
       S.history[S.asstIdx].content=JSON.stringify({working:null,action:'none',fill:null,say:q,guide:null,chips:['Yes, show me','No, go ahead']});
       S.log[S.liveIdx].note=null;S.log[S.liveIdx].text=q;S._result=null;applyGuide(null);say(q,true,['Yes, show me','No, go ahead']);}
     else if(out.action==='open_site'&&S.view==='home'&&!S.openOffered&&!S.paid&&!S._consent){ /* Grace never changes the view on her own: ask first */
-      const q='Shall I open the internet and go to Chase?';S.openOffered=true;S.offer={type:'home',out,spoken};S.history[S.asstIdx].content=JSON.stringify({working:null,action:'none',fill:null,say:q,guide:null,chips:['Yes, open Chase','Not now']});
-      S.log[S.liveIdx].note=null;S.log[S.liveIdx].text=q;S._result=null;applyGuide(null);say(q,true,['Yes, open Chase','Not now']);}
+      const q='Shall I open chase.com?';S.openOffered=true;S.offer={type:'home',out,spoken};S.history[S.asstIdx].content=JSON.stringify({working:null,action:'none',fill:null,say:q,guide:null,chips:['Yes, open chase.com','Not now']});
+      S.log[S.liveIdx].note=null;S.log[S.liveIdx].text=q;S._result=null;applyGuide(null);say(q,true,['Yes, open chase.com','Not now']);}
     else doOut(out,spoken,chips);
   }catch(e){
     if(e&&e.code==='cancelled')return;S.history.pop();const code=e&&e.code;
@@ -726,7 +730,7 @@ async function ask(text,isEvent){
     if(S.g?.state==='thinking')say("Sorry, I didn’t catch that. Could you say it again?",false);
   }
 }
-/* An answered offer ("Would you like to watch?", "Shall I open the internet?") runs the action Grace already decided on,
+/* An answered offer ("Would you like to watch?", "Shall I open chase.com?") runs the action Grace already decided on,
    instead of asking the AI again (which could repeat the question). t is what Margaret said; null when she answered by doing it (collapsing the window). */
 function answerResume(t){if(!S.resumeOffer||!ACT)return false;
   const yes=/\b(yes|yeah|yep|sure|ok|okay|please|carry on|go on|continue|go ahead)\b/i.test(t)&&!/\b(no|nope|not now)\b/i.test(t),no=/\b(no|nope|not now|stop|leave it)\b/i.test(t);
@@ -895,7 +899,7 @@ document.querySelectorAll('[data-receipt]').forEach(b=>b.addEventListener('click
 document.querySelectorAll('[data-chipstyle]').forEach(b=>b.addEventListener('click',()=>{const g=b.dataset.chipstyle==='glass';$('screen').classList.toggle('chips-glass',g);document.querySelectorAll('[data-chipstyle]').forEach(x=>x.setAttribute('aria-checked',String(x===b)));}));
 $('restartB').addEventListener('click',()=>{S.sound=VDEF;dropAct();stopTTS();stopListening();clearTimeout(workTimer);ctl?.abort();
   setTimeout(startPulse,300);Object.assign(S,{closedMid:false,resumeOffer:false,left:false,task:false,mini:false,paid:false,offer:null,watch:null,showOffered:false,openOffered:false,addrTyping:null,view:'home',browserClosed:true,open:false,started:false,g:null,user:null,kb:null,kbField:null,history:[],log:[],liveIdx:0,expanded:false,lastUser:null,page:'newtab',hist:['newtab'],hi:0,site:{username:'margaret.h',password:'',amount:null,date:'',err:''},guide:null,cursor:null,tipGiven:false,pendingEvents:[]});
-  Object.assign(X,{online:true,cause:null,netCheck:null,ntc:null,outX:false,netBan:false,netBanX:false});Object.assign(S,{micNet:false,pend:null,_up:false,queue:[],sys:null,resume:null,_offPage:false,_retry:false});X.wifi.steps=false;pendingAfter=null;field.value='';render();});
+  Object.assign(X,{online:true,cause:null,netCheck:null,ntc:null,outX:false,needX:null,netBan:false,netBanX:false});Object.assign(S,{micNet:false,pend:null,_up:false,queue:[],sys:null,resume:null,_offPage:false,_retry:false});X.wifi.steps=false;pendingAfter=null;field.value='';render();});
 var AXREADY=false;
 const AXP={retry:'<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',folder:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',image:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',back:'<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',x:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',plus:'<path d="M12 5v14"/><path d="M5 12h14"/>',minus:'<path d="M5 12h14"/>',chevR:'<path d="m9 18 6-6-6-6"/>',chevL:'<path d="m15 18-6-6 6-6"/>',
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',pin:'<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',users:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>',
@@ -1003,11 +1007,13 @@ function sendWaiting(){const q=S.queue||[];if(!X.online||!S.open||!q.length)retu
 function resumeGrace(){if((S.queue||[]).length){sendWaiting();return;}const q=S.resume;S.resume=null;if(!q||!X.online||!S.open||S.g||S.user||field.value.trim())return;
  if(q.say){q.say.partial=null;S.liveIdx=S.log.length;S.g={text:q.say.text,words:words(q.say.text),idx:0,state:'speaking',record:false,at:q.say};render();playFrom(0);}
  else if(q.ask){S.lastUser=q.ask;S.liveIdx=S.log.length;S._retry=true;ask(q.ask+'\n\n[The internet dropped before you answered this. Answer it now, in words only.]',true);}}
+function needFix(){X.pop=null;drawPop();S.view='settings';X.set.page='Account';if(S.open){S.expanded=false;hideGrace();}else render();}
 function netFix(){X.pop=null;drawPop();Object.assign(X.wifi,{join:null,detail:null,forgetAsk:null,steps:noInet()});X.netCheck=null;S.view='settings';X.set.page='Wi-Fi';if(S.open){S.expanded=false;hideGrace();}else render();}
-$('msgs').addEventListener('click',e=>{if(e.target.closest('[data-netfix]'))netFix();const w=e.target.closest('[data-wx]');if(w){S.queue.splice(+w.dataset.wx,1);if(!S.queue.length)S.sys=null;render();}});
+$('msgs').addEventListener('click',e=>{if(e.target.closest('[data-netfix]'))netFix();if(e.target.closest('[data-needfix]'))needFix();const w=e.target.closest('[data-wx]');if(w){S.queue.splice(+w.dataset.wx,1);if(!S.queue.length)S.sys=null;render();}});
 $('pg').addEventListener('click',e=>{if(e.target.closest('[data-netfix]'))netFix();});
 function acNeeds(){return !mailAccs().length||X.acc.list.some(a=>(a.mail||a.cal)&&!a.ok);}
-function railWifi(){{const st=document.querySelector('.rail [data-rail="Settings"]');if(st){let d=st.querySelector('.ndot');if(acNeeds()&&!d){d=document.createElement('span');d.className='ndot';d.setAttribute('aria-hidden','true');st.appendChild(d);}else if(!acNeeds()&&d)d.remove();}}const t=document.querySelector('.rail [data-rail="Wi-Fi"]');if(!t)return;const W=X.wifi,cur=X.online&&W&&W.nets.find(x=>x.n===W.cur),sig=['no','weak','good','strong'];
+function setNeeds(){return acNeeds()||!!acctNeed();}
+function railWifi(){{const st=document.querySelector('.rail [data-rail="Settings"]');if(st){let d=st.querySelector('.ndot');if(setNeeds()&&!d){d=document.createElement('span');d.className='ndot';d.setAttribute('aria-hidden','true');st.appendChild(d);}else if(!setNeeds()&&d)d.remove();}}const t=document.querySelector('.rail [data-rail="Wi-Fi"]');if(!t)return;const W=X.wifi,cur=X.online&&W&&W.nets.find(x=>x.n===W.cur),sig=['no','weak','good','strong'];
  const [ic,lab]=W&&W.busy?[railSig(0,'rwc'),'Wi-Fi, connecting to '+W.busy]:W&&W.signin?[wifiSlash(28),'Wi-Fi, sign-in needed']:X.online?[railSig(cur?cur.sig:3),'Wi-Fi, connected'+(cur?', '+sig[cur.sig]+' signal':'')]:noInet()?[noNet(28),'Wi-Fi, connected, but no internet']:[wifiSlash(28),'Wi-Fi, not connected'];
  t.innerHTML=ic+'Wi-Fi';t.setAttribute('aria-label',lab);
  const a=$('askB');if(a){a.classList.toggle('off',!X.online);a.setAttribute('aria-label',X.online?'Ask Grace':'Ask Grace. Grace is offline: she needs the internet to talk.');if(X.online&&X.pop==='Ask'){X.pop=null;drawPop();}}}
@@ -1034,6 +1040,7 @@ function drawBanner(){const b=$('axBan');if(X.sleep){b.innerHTML='';X._nk='';ret
  if(!n){const now=Date.now(),C=[];X.ann=X.ann||{};
   if(X.banner)C.push({stay:1,n:{i:axi('bell',30,2.2),c:'',t:ev?ev.title:'Reminder',l:ev?dRel(ev.day)+' at '+tLab(ev.start)+' · Main St clinic':'',b:[['See details','bandetail',1]],x:'bandismiss'}});
   if(!X.online&&X.netBan&&!X.netBanX&&!told&&!says)C.push({k:'net:'+X.cause,n:{i:netMark(30),c:'',t:noInet()?'Connected, but no internet':'No internet right now',l:'Grace and email need it.',b:[[noInet()?'Get help':'Connect','fixwifi',1]],x:'netbanx'}});
+  {const an=acctNeed();if(an&&X.needX!==an[0]&&X.online&&!S.open&&!(S.view==='settings'&&X.set.page==='Account'))C.push({k:'need:'+an[0],n:{i:axi('alert',30,2.2),c:'err',t:an[1],l:'',b:[[an[2],'needfix',1]],x:'needx'}});}
   if(out&&!X.outX&&X.online)C.push({k:'out:'+out.id,n:{i:axi('alert',30,2.2),c:'err',t:out.name+' needs you to sign in',l:'New email won’t come in until you do.',b:[['Sign in','acresign:'+out.id,1]],x:'outx'}});
   if(!mailAccs().length&&!X.addX&&!S.open&&S.view==='home')C.push({k:'add',n:{i:axi('mail',30,2.2),c:'',t:'Add your email',l:'Then your messages, appointments and photos show up here.',b:[['Add email','addemail',1]],x:'addx'}});
   for(const c of C){if(c.stay){n=c.n;break;}const t=X.ann[c.k]??(X.ann[c.k]=now);if(now-t<10000){n=c.n;clearTimeout(X._annT);X._annT=setTimeout(()=>{X._nk='';drawBanner();},10050-(now-t));break;}}}
@@ -1247,7 +1254,7 @@ function trustDlg(){const n=X.wifi.trust;if(!n)return '';
 /* Joining: the password page and sign-in sheet close at once and the network waits in the top row. A network that needs web sign-in opens its sign-in page by itself; closing it leaves Sign in in the top row. */
 function wifiConnect(n){const W=X.wifi;Object.assign(W,{busy:n,fail:null,signin:null,join:null,portal:null,show:false});render();setTimeout(()=>{const nt=W.nets.find(x=>x.n===n);W.busy=null;if(nt&&nt.fails&&!nt.failed){nt.failed=true;W.fail=n;render();if(!(S.view==='settings'&&X.set.page==='Wi-Fi'))notice({i:axi('alert',30,2.2),c:'err',t:'Couldn’t join '+esc(n),l:'Move closer to the internet box and try again.',b:[['Try again','wretry',1]],x:'ntcx'},0);return;}if(nt&&nt.portal&&!nt.signed){W.signin=n;W.portal=n;W.user='';W.pw='';W.agree=false;render();return;}W.err=0;W.show=false;W.portal=null;W.signin=null;W.cur=n;W.join=null;W.pw='';const k=W.nets.find(x=>x.n===n);if(k)k.known=true;netUp('Connected to '+esc(n)+'. Grace can talk again.');axTell('Margaret joined the Wi-Fi network “'+n+'”. The tablet is online.','You joined '+n+'.');},1600);}
 /* ---------- EMAIL ACCOUNTS (Settings › Email & calendar) ---------- */
-const PROVS=[['G','Gmail','','gmail.com'],['O','Outlook','Also Hotmail, Live and MSN','outlook.com'],['Y','Yahoo','','yahoo.com'],['i','iCloud','Apple’s email','icloud.com'],['A','AOL','','aol.com'],['@','Other email','','']];
+const PROVS=[['G','Gmail','','gmail.com'],['O','Outlook','Also Hotmail, Live, MSN and Microsoft 365','outlook.com'],['Y','Yahoo','','yahoo.com'],['i','iCloud','Apple’s email','icloud.com'],['A','AOL','','aol.com'],['@','Other email','','']];
 const PREADY=['Gmail'],PLATER='Outlook or Hotmail, Yahoo, iCloud, AOL and other email aren’t ready yet, but you can still read them on their own websites.';
 const PURL={Gmail:'accounts.google.com',Outlook:'login.live.com',Yahoo:'login.yahoo.com',iCloud:'appleid.apple.com',AOL:'login.aol.com'};
 const ACOL=['var(--avatar-6)','var(--avatar-2)','var(--avatar-3)','var(--avatar-1)','var(--avatar-5)'];
@@ -1330,10 +1337,19 @@ function cap(s){return s.charAt(0).toUpperCase()+s.slice(1);}
 function meDone(){return X.me.signed&&X.me.sub;}
 function meFmt(d){return d.length>6?`(${d.slice(0,3)}) ${d.slice(3,6)}-${d.slice(6)}`:d.length>3?`(${d.slice(0,3)}) ${d.slice(3)}`:d;}
 function meCheck(){return axi('check',24,3);}
-function mePage(){const M=X.me;
- if(meDone())return `<div class="a-h2">Signed in</div>
+const PLANS={included:['Active','Grace is free. You won’t be charged.'],renews:['Active','Renews on January 15'],ending:['Active','Ends on January 15'],used:['Active','Used up until January 15'],giftdue:['Active','Included until January 15. Your own payment didn’t go through.'],starting:['Payment is being checked',''],due:['Payment didn’t go through','Works until December 28'],unpaid:['Not paid',''],ended:['Ended','Ended on December 15'],none:['Inactive','']};
+function payPart(M){const due=['due','unpaid','giftdue'].includes(M.plan),none=M.plan==='ended'||M.plan==='none',sub=due||['renews','ending','used','ended','starting'].includes(M.plan);
+ const ST=`data-story='spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"' data-quint="mayOpenPaymentPage"`,wait=M.payTold&&(due||none||M.plan==='starting')?'<div class="a-b" role="status" style="margin-top:22px">No payment has reached Grace yet. If you just paid, it can take a minute.</div>':'';
+ const code=M.payCode&&none?`<div class="a-panel" style="margin-top:22px"><h3 class="a-h">Someone else can pay</h3><div class="a-b" style="margin-top:8px">They point their phone’s camera at this code and pay on Stripe’s own page.</div><div role="img" aria-label="Code for the payment page" style="width:220px;height:220px;margin:18px 0;border:3px dashed var(--border);border-radius:18px;display:flex;align-items:center;justify-content:center" class="a-s">Payment code</div><div class="a-s">This code works until tomorrow at 2:15 PM. Your plan changes here once the payment arrives.</div><div class="a-btns" style="margin-top:14px"><button class="a-btn" data-ax="paydone">Done</button></div></div>`:'';
+ return wait+(none?`<div class="a-b" style="margin-top:22px">You pay on Stripe’s own page, in your tablet’s browser. Grace never sees the card.</div><div class="a-btns" style="margin-top:14px"><button class="a-btn prom" data-ax="payhere" ${ST}>Pay here</button><button class="a-btn" data-ax="payother" ${ST}>Someone else will pay</button></div>`:'')+
+  (sub?`<div class="a-b" style="margin-top:22px">This opens Grace’s website. Sign in there with the same account to change your card or cancel.</div><div class="a-btns" style="margin-top:14px"><button class="a-btn${due?' prom':''}" data-ax="paycard" ${ST}>${due?'Fix the payment':'Manage subscription'}</button></div>`:'')+code;}
+function mePage(){const M=X.me,plan=PLANS[M.plan]||PLANS.included;
+ const an=acctNeed(),say=an?`<div class="a-panel" role="status" data-story='spec/app/setup.md, "Story: Know when my Grace account needs me"' data-quint="accountNeedWords" style="margin-bottom:22px"><div class="a-b">${an[1]}</div></div>`:'';
+ if(M.refused)return say+`<div class="a-btns"><button class="a-btn prom" data-ax="meagain">Sign in again</button></div>`;
+ if(meDone())return say+`<div class="a-h2">Signed in</div>
   <div class="me-row"><span style="display:flex;color:var(--primary)">${axi('users',28,2)}</span><div><div class="rt">${esc(M.num)}</div><div class="rs">Your mobile number</div></div></div>
-  <div class="me-row"><span style="display:flex;color:var(--primary)">${axi('check',28,2.4)}</span><div><div class="rt">Subscription</div><div class="rs">Grace is free. You won’t be charged.</div></div><span class="me-ok">Active</span></div>
+  <div class="me-row" data-story='spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"'><span style="display:flex;color:var(--primary)">${axi(plan[0]==='Active'?'check':'alert',28,2.4)}</span><div><div class="rt">Subscription</div>${plan[1]?`<div class="rs">${plan[1]}</div>`:''}</div><span class="me-ok"${plan[0]==='Active'?'':' style="color:var(--muted-foreground)"'}>${plan[0]}</span></div>
+  ${payPart(M)}
   <div class="a-btns" style="margin-top:22px"><button class="a-btn warn" data-ax="meout">Sign out</button></div>`;
  const st=M.step,s1on=st==='num',s2on=st==='code',s3on=st==='sub';
  const c1=s1on?`<div class="stp on"><span class="n">1</span><div class="b"><div class="t">Your mobile number</div><div class="d">We’ll text you a code to check it’s you. No password. New or already using Grace? Use your mobile number either way.</div>
@@ -1349,7 +1365,7 @@ function mePage(){const M=X.me;
    <div class="row"><input class="v axin" style="letter-spacing:.06em" data-axin="mesc" placeholder="XXXX-XXXX-XXXX-XXXX" value="${esc(M.sc)}" autocomplete="off" spellcheck="false"><button class="a-btn prom" data-ax="mescok">Use code</button></div>${M.err?`<div class="me-err" role="alert">${esc(M.err)}</div>`:''}
    <div class="a-btns" style="margin-top:14px"><button class="a-btn" style="height:56px" data-ax="menocode">I don’t have a code</button></div>${M.noCode?'<div class="me-info">Ask the person who gave you this tablet, or call Grace Help. Grace can’t talk with you until the code is in. Everything you’ve done so far is saved.</div>':''}</div></div>`
   :`<div class="stp wait"><span class="n">3</span><div class="b"><div class="t">Your subscription code</div><div class="d">The code on the card that came with your tablet. Skipped if it was bought online.</div></div></div>`;
- return c1+c2+c3;}
+ return say+c1+c2+c3;}
 /* her phone, drawn beside the steps: tap it to play her side of the prototype */
 function acPhone(pr){const b='display:block;width:100%;box-sizing:border-box;margin-top:7px;padding:8px 10px;border:1px solid #C9CFD6;border-radius:8px;background:#fff;text-align:left;font:700 14px Arial,sans-serif;color:#1B2733;cursor:pointer';
  const body=pr===0?`<div style="font:700 13px Arial,sans-serif;color:#4C5966">Messages · Grace</div><button style="${b};background:#E9E9EB;border:0;border-radius:16px;font-weight:400" data-ax="phone:1">Tap to connect your email to Grace: grace.link/K7Q2</button>`
@@ -1362,7 +1378,7 @@ function meDlg(){if(!X.me.dlg)return '';
 /* ---------- SETTINGS ---------- */
 function setView(){const P=X.set.page,PIC={'Account':'users','Text size':'type','Brightness':'sun','Grace’s voice':'spk','Wi-Fi':'wifi','Email & calendar':'mail','About this tablet':'info'};
  if(P==='Account')hdr(meDone()?'Account':'Set up Grace',{icon:'users'});else if(P==='Email & calendar'){const o=acHdr();hdr(o.title||'Email & calendar',o.title?o:{icon:'mail'});}else if(P==='Wi-Fi'&&X.wifi.join)hdr('Join '+X.wifi.join,{back:['Wi-Fi','wcancel']});else if(P==='Wi-Fi'&&X.wifi.steps&&noInet())hdr('No internet',{back:['Wi-Fi','wstepsx']});else if(P==='Wi-Fi'&&X.wifi.detail)hdr(X.wifi.detail,{back:['Wi-Fi','wdetailx']});else hdr(P,{icon:PIC[P]||'gear'});
- const M=X.me,prof=`<div class="a-prof${P==='Account'?' sel':''}" data-ax="spage:Account" data-t="nav-Account"><span class="pav">${M.signed?'M':axi('users',26,2)}</span><div><div class="pn">${M.signed?esc(M.num):'Set up Grace'}</div><div class="ps">${meDone()?'Signed in to Grace':M.signed?'One more step':'So she can talk with you'}</div></div></div>`;
+ const M=X.me,prof=`<div class="a-prof${P==='Account'?' sel':''}" data-ax="spage:Account" data-t="nav-Account"><span class="pav">${M.signed?'M':axi('users',26,2)}</span><div><div class="pn">${M.signed?esc(M.num):'Set up Grace'}</div><div class="ps">${meDone()?'Signed in to Grace':M.signed?'One more step':'So she can talk with you'}</div></div>${acctNeed()?'<span class="ndot" role="img" aria-label="needs you"></span>':''}</div>`;
  const nav=`<div class="a-nav" data-proto-id="settings-nav">${prof}${[['type','Text size'],['sun','Brightness'],['spk','Grace’s voice'],['wifi','Wi-Fi'],['mail','Email & calendar'],['info','About this tablet']].map(([i,t])=>`<div class="a-ni${t===P?' sel':''}" data-ax="spage:${t}" data-t="nav-${t}">${axi(i,26,2)}${t}${t==='Email & calendar'&&acNeeds()?'<span class="ndot" aria-label="needs you"></span>':''}</div>`).join('')}</div>`;
  let r='';
  if(P==='Text size')r=`<div class="a-s">Changes the size of words everywhere on the tablet: Home, every app, websites, the left side and Grace’s messages.</div>
@@ -1547,6 +1563,10 @@ function axClick(e){const t=e.target.closest('[data-ax]');if(!t)return;const [k,
   case 'meok':{const M=X.me,c=M.code;M.err='';if(c.length!==6){M.err='Type all 6 numbers from the text.';break;}if(c==='000000'){M.err=M.resent?'Those numbers don’t match. Use the code in your last text.':'Those numbers don’t match. Check your text and try again.';break;}if(c==='111111'){M.err='That code has expired. Codes only work for 5 minutes.';M.old=true;break;}M.signed=true;M.step='sub';axToast('You’re signed in. One more step.');break;}
   case 'mescok':{const M=X.me,c=M.sc.replace(/-/g,'');M.err='';if(!c.length){M.err='Type the code from your card first.';break;}if(c.length!==16){M.err='That’s '+c.length+' of the 16 letters and numbers. Check the card for the rest.';break;}if(c.startsWith('0000')){M.err='That code didn’t work. Check it against the card and try again.';break;}M.sub=true;M.noCode=false;axToast('Your code worked. Grace is on.');break;}
   case 'menocode':X.me.noCode=!X.me.noCode;break;
+  case 'payhere':case 'paycard':X.me.payTold=true;axToast(k==='payhere'?'Stripe’s page opens in the tablet’s browser':'Grace’s website opens in the tablet’s browser');break;
+  case 'payother':X.me.payCode=true;X.me.payTold=true;break;
+  case 'paydone':X.me.payCode=false;break;
+  case 'meagain':Object.assign(X.me,{signed:false,sub:false,refused:false,step:'num',input:'',code:'',sc:'',err:'',dlg:false});break;
   case 'meout':X.me.dlg=true;break;case 'meoutno':X.me.dlg=false;break;
   case 'meoutyes':Object.assign(X.me,{signed:false,sub:false,step:'num',input:'',code:'',sc:'',err:'',dlg:false});X.acc.link=null;axToast('Signed out');break;
   case 'aclink':X.acc.link={prog:0};X.acc.linkErr='';axToast('Link texted to '+esc(X.me.num));axTell('Margaret asked the tablet to text her a link to connect her email. She finishes on her phone: she taps the link, chooses her email company, signs in there and taps Allow. You never see her password.','You asked for the link.');break;
@@ -1621,12 +1641,14 @@ function axClick(e){const t=e.target.closest('[data-ax]');if(!t)return;const [k,
   case 'toastx':clearTimeout(X._tt);$('axToast').classList.remove('on');X.mail.undo=null;return;
   case 'addemail':S.view='settings';X.set.page='Email & calendar';X.acc.page='add';break;
   case 'addx':X.addX=true;drawBanner();return;
+  case 'needfix':X.needX=(acctNeed()||[])[0];needFix();return;
+  case 'needx':X.needX=(acctNeed()||[])[0];drawBanner();return;
   case 'outx':X.outX=true;drawBanner();return;
   case 'ntcx':X.ntc=null;X.mail.undo=null;clearTimeout(X._tt);drawBanner();return;
   case 'popclose':X.pop=null;drawPop();render();return;
   default:return;}
  e.stopPropagation();render();}
-document.addEventListener('click',e=>{const nb=e.target.closest('#axBan .nb');if(!nb)return;const k=nb.dataset.ax.split(':')[0];if(X.ntc){X.ntc=null;clearTimeout(X._tt);}else if(k==='fixwifi')X.netBanX=true;else if(k==='acresign')X.outX=true;else X.banner=null;X._nk='';setTimeout(drawBanner,0);},true);
+document.addEventListener('click',e=>{const nb=e.target.closest('#axBan .nb');if(!nb)return;const k=nb.dataset.ax.split(':')[0];if(X.ntc){X.ntc=null;clearTimeout(X._tt);}else if(k==='fixwifi')X.netBanX=true;else if(k==='acresign')X.outX=true;else if(k!=='needfix')X.banner=null;X._nk='';setTimeout(drawBanner,0);},true);
 document.addEventListener('click',e=>{if(e.target.closest('#awin,#axPop,#axBan,#axScrim,#axToast'))axClick(e);},true);
 document.addEventListener('input',e=>{const el=e.target.closest('[data-axin]');if(!el)return;const k=el.dataset.axin,v=el.value,M=X.mail;
  if(k==='title'||k==='where'){X.cal.form[k]=v;const s=$('ahdr').querySelector('[data-ax="formsave"]');if(s)s.setAttribute('aria-disabled',String(!X.cal.form.title.trim()));return;}
@@ -1696,7 +1718,7 @@ $('nbInet').addEventListener('click',()=>netDown('inet'));
 {$('ntNoMail').addEventListener('click',()=>{const A=X.acc;if(A.list.length){A.saved=A.list;A.list=[];}else if(A.saved){A.list=A.saved;A.saved=null;}$('ntNoMail').textContent=A.list.length?'No email yet':'Email comes back';render();});$('ntOut').addEventListener('click',()=>{const a=X.acc.list[0];if(a){a.ok=!a.ok;X.outX=false;render();}});$('ntOk').addEventListener('click',()=>axToast('Saved to Files'));$('ntUndo').addEventListener('click',()=>axToast('Moved to Trash',1));$('ntErr').addEventListener('click',()=>notice({i:axi('alert',30,2.2),c:'err',t:'Your email wasn’t sent',l:'Something went wrong. It’s still in Drafts.',b:[['Try again','ntcx',1]],x:'ntcx'}));}
 {let q=0;const Q=['What will the weather be like?','Remind me to bring my glasses to the doctor','How much is my Chase bill?','Thank you, Grace'];$('nbAsk').addEventListener('click',()=>{if(field.value.trim())return send();const t=Q[q++%Q.length];let k=0;clearInterval(X._ty);X._ty=setInterval(()=>{field.value=t.slice(0,++k);dock();if(k>=t.length){clearInterval(X._ty);renderGrace();setTimeout(send,500);}},28);});}
 $('nbRem').addEventListener('click',()=>{X.banner='rem';render();});
-$('nbDay').addEventListener('click',()=>{X.netBanX=false;X.outX=false;X.addX=false;X.ann={};X._nk='';render();});
+$('nbDay').addEventListener('click',()=>{X.netBanX=false;X.outX=false;X.needX=null;X.addX=false;X.ann={};X._nk='';render();});
 $('nbTalk').addEventListener('click',()=>{if(S.kb)closeKb();if(!S.mic)S.mic=true;speakAsMargaret('And remind me to bring my glasses to the eye doctor');});
 $('axRemB').addEventListener('click',()=>{X.banner='rem';if(S.view!=='home'){axToast('Reminder: '+esc(X.cal.events[0].title)+' '+dRel(X.cal.events[0].day).toLowerCase()+' at '+tLab(X.cal.events[0].start));}render();});
 
@@ -1828,7 +1850,7 @@ function applyHashRoute(){
  if(!h)return;
  stopTTS();stopListening();clearTimeout(workTimer);if(S.kb)closeKb();
  clearTimeout(X._nb);clearTimeout(X._nt);clearTimeout(X._tt);
- X.pop=null;X.sleep=false;X.guide=null;X.banner=null;X.online=true;X.cause=null;X.fix=false;X.netBan=false;X.netBanX=false;X.netCheck=null;X.ntc=null;X.outX=false;X.addX=false;X.ann={};X._nk='';
+ X.pop=null;X.sleep=false;X.guide=null;X.banner=null;X.online=true;X.cause=null;X.fix=false;X.netBan=false;X.netBanX=false;X.netCheck=null;X.ntc=null;X.outX=false;X.needX=null;X.addX=false;X.ann={};X._nk='';
  X.cal.detail=null;X.cal.form=null;X.cal.dlg=null;X.cal.pick=null;
  X.mail.read=null;X.mail.compose=null;X.mail.viewer=null;X.mail.pdf=null;
  X.files.view=null;X.files.pdf=null;
@@ -1836,6 +1858,7 @@ function applyHashRoute(){
  Object.assign(X.acc,{page:null,sheet:null,dlg:null,link:null});
  Object.assign(S,{open:false,mini:false,expanded:false,guide:null,cursor:null,view:'home',sys:null,queue:[],resume:null,_offPage:false,_retry:false});
  drawPop();drawSleep();
+ if(h.startsWith('account')){const p=h.slice(8);S.view='settings';X.set.page='Account';Object.assign(X.me,{signed:p!=='out',sub:p!=='out',step:p==='out'?'num':'done',plan:p in PLANS?p:'included',refused:p==='refused',payTold:false,payCode:false});render();return;}
  switch(h){
   case 'home':hmGo(0,true);break;
   case 'grace':openGrace();return;

@@ -643,12 +643,23 @@ revision, occupied ID or repeated receipt cannot replace an entry.
 
 If the create reply is lost, Grace keeps the original request. Under the
 same account grant, approving the same details again or reopening the
-calendar lets Grace ask Google for that request’s receipt. A provider
-without that guarantee leaves the appointment pending. Changed details or
-a replacement grant also leave it pending. Other provider appointments
-can still appear with their own details while recovery is unavailable.
+calendar lets Grace find out what became of it. Google answers the same
+request with the same receipt. Microsoft lets Grace look for the
+appointment that request made; when it is there Grace uses it, and when it
+is not Grace sends the same request again, which Microsoft never saves
+twice. A provider that can do neither leaves the appointment pending.
+Changed details or a replacement grant also leave it pending. Other
+provider appointments can still appear with their own details while
+recovery is unavailable.
 
 ```quint
+type LostCreate = SavedThere | NotThere | CannotTell
+type AfterLostCreate = BindSaved | SendSameRequest | LeaveWaiting
+pure def afterLostCreate(known: LostCreate, repeats: bool): AfterLostCreate =
+  if (known == SavedThere) BindSaved else if (repeats) SendSameRequest else LeaveWaiting
+pure def lawALostCreateIsNeverSavedTwice(known: LostCreate, repeats: bool): bool =
+  (afterLostCreate(known, repeats) == SendSameRequest implies (repeats and known != SavedThere)) and
+  (afterLostCreate(known, repeats) == BindSaved iff known == SavedThere)
 type CreatedReceipt = { owner: str, calendarId: str, localId: str, providerId: str, revision: int }
 pure def withProviderId(localId: str, saved: CalendarView, providerId: str): CalendarView =
   { ...saved,
@@ -1286,6 +1297,10 @@ pure val cancelAppointmentAction: AgentAction = { name: "cancelAppointment", mac
 Android keeps one schedule for general reminders and saved appointments on
 this tablet. It receives only the owner's alarm times, whether each repeats
 weekly and whether it stays at a fixed instant when the time zone changes.
+While Grace is not in front, Android may look for the owner's reminder times
+itself, and this schedule keeps the same three things
+([calendar](./calendar.md), "A sleeping tablet looks for changed reminders
+about every fifteen minutes").
 An appointment uses its committed alert instant. A draft cannot replace it.
 Turning off its alert, changing the saved time or deleting it updates that
 schedule without cancelling other reminders. Google handles its own events
@@ -1297,10 +1312,16 @@ alarm rings while Grace is in front, and each time she comes back to the
 front, Android sends her page `tabletDue` and she works out again what is
 due. The private notification stays until the due sheet is on screen, or
 until Grace is in front and finds no reminder due; then her page asks
-Android to clear it. If the sheet is already up when Android sends
+Android to clear it. When a reminder's sheet comes on screen her page asks
+Android for its chime with `chimeDue`, and `keepDueChime` gives Android her
+choice about it at each start and each change, so an alarm that rings before
+her page is running keeps to it ([notices](./notices.md)). If the sheet is already up when Android sends
 `tabletDue`, her page asks again, and a request Android does not answer is
 made again within 30 seconds. Until the account and the household's plans
-have been read she does not know what is due, so the notification stays.
+have been read she does not know what is due, so the notification stays. The
+list a tablet keeps for a start without internet does not count as read
+([calendar](./calendar.md), "A tablet that starts without internet keeps the
+last list the household confirmed").
 Reminders and appointments share that one notification, so it then stays
 even beside an appointment notice in Grace. A notification never marks a
 task done. Deleting or answering a reminder cancels its pending alert for
@@ -1310,6 +1331,8 @@ that day.
 import nativeBridge as NB from "../kinds/nativeBridge"
 pure val graceRemindersSyncCall: NB::NativeCall = { plugin: "GraceReminders", method: "syncTabletReminders", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
 pure val graceRemindersClearCall: NB::NativeCall = { plugin: "GraceReminders", method: "clearTabletDue", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
+pure val graceRemindersChimeCall: NB::NativeCall = { plugin: "GraceReminders", method: "chimeDue", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
+pure val graceRemindersKeepChimeCall: NB::NativeCall = { plugin: "GraceReminders", method: "keepDueChime", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
 pure val graceRemindersEnableCall: NB::NativeCall = { plugin: "GraceReminders", method: "enableManagedReminders", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
 pure val graceRemindersDueCall: NB::NativeCall = { plugin: "GraceReminders", method: "managedDue", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
 pure val graceRemindersDismissCall: NB::NativeCall = { plugin: "GraceReminders", method: "dismissManagedDue", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }

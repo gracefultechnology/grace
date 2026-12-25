@@ -4,35 +4,72 @@ import { sentBy } from "../src/actors.auth.vibe"
 import { assert, it } from "@effect/vitest"
 import { Schema } from "effect"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { TestClock } from "effect/testing"
+import { movedOnSince } from "../gen/app__conversation.effect.vibe"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
+import { Machine as Setup, machine as setupMachine } from "../gen/app__setup.effect.vibe"
+import { performWebsiteAction, type WebsiteAction } from "../src/walkthroughActions.vibe"
+import { couldNotTell } from "../gen/app__execution.effect.vibe"
 import { validKey, validWalkthrough } from "../gen/app__task.effect.vibe"
 import { validWalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
 import { canConfirmCommitment, machine as workspaceMachine, Machine as Workspaces, type Workspace } from "../gen/app__workspace.effect.vibe"
-import { reportCorrelatedLoad } from "./correlatedLoad.vibe"
+import { reportCorrelatedLoad, reportCorrelatedProgress } from "./correlatedLoad.vibe"
 import { NativePage } from "../src/nativePage.vibe"
 import { LinkObservation, Url, type PageActionCommand } from "../src/nativePage.schema.ts"
-import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
-import { findUncheckedAuthorizationCheckbox, formatAmbiguousTargetReason, formatRedactedPageLines, incompatibleOperationReason, resolveSelectOption, resolveWalkthroughTarget, splitInlineFieldLabels, summarizeRedactedPage } from "../src/walkthrough.schema.ts"
+import { buildWalkthroughReview, Walkthrough, walkthrough, walkthroughOwner } from "../src/walkthrough.vibe"
+import { findUncheckedAuthorizationCheckbox, formatAmbiguousTargetReason, formatRedactedPageLines, incompatibleOperationReason, resolveSelectOption, resolveWalkthroughTarget, splitInlineFieldLabels, summarizeRedactedPage, stepEvidence, type WalkthroughStepOperation } from "../src/walkthrough.schema.ts"
 import { sameSiteOrigin } from "../src/origin.ts"
-import { answerOffer, isBlockedLoopbackNavigation, opensWebsite, resolveOpeningActions } from "../src/openOffer.ts"
+import { answerOffer, isBlockedLoopbackNavigation, opensWebsite, resolveOpeningActions, resolveWorkspaceOpeningActions, websiteToOffer } from "../src/openOffer.ts"
 import { routineWalkthroughGuideDetail } from "../src/actions.vibe"
-import { browserPointTargets, formatEarlierWalkthroughDetails, hasPrivateMessageContent, walkthroughStatusLines } from "../src/context.vibe"
+import { browserPointTargets, formatEarlierWalkthroughDetails, hasPrivateMessageContent, screen, walkthroughStatusLines } from "../src/context.vibe"
+import { initial as initialAccounts } from "../gen/app__accounts.ts"
+import { initial as initialProposal } from "../gen/app__proposal.ts"
+import { noVisit } from "../gen/app__siteGuides.ts"
+import { initial as initialMailChoices } from "../gen/app__mailboxes.ts"
+import { guidedPage, guideElements } from "../src/siteGuides.ts"
 import { withhold } from "../src/private.ts"
 import { apiOrigin, resolveApiOrigin } from "../src/graceAccount.vibe"
 import { activeAccountPlugin, activePrivateView, desktopHost, webView, type GraceDesktopHost } from "../src/surfacePlugin.ts"
 
+type SeenElement = (typeof LinkObservation.Type)["result"]["elements"][number]
+
+function afterCommand(item: SeenElement, command: PageActionCommand): SeenElement {
+  switch (command.subaction) {
+    case "fill": return { ...item, hasInput: command.text !== "" }
+    case "select": return { ...item, options: item.options?.map((option) => ({ ...option, selected: option.label === command.text })) }
+    case "scroll": return { ...item, scroll: { ...(item.scroll ?? { x: 0, y: 0 }), y: (item.scroll?.y ?? 0) + 200 } }
+    default: return item.checked === undefined ? item : { ...item, checked: item.type === "radio" || !item.checked }
+  }
+}
+
 function stubNativePage(
-  observe: () => typeof LinkObservation.Type,
+  site: () => typeof LinkObservation.Type,
   executePage: NativePage.Shape["executePage"],
   textRead: () => { url: typeof Url.Type; text: string; heading: string },
 ) {
+  const done: { readonly documentId: string; readonly command: PageActionCommand }[] = []
+  const observe = () => {
+    const page = site()
+    const here = done.filter((item) => item.documentId === page.documentId).map((item) => item.command)
+    const closed = page.result.blockers.filter((blocker) => here.some((command) => command.nodeId === blocker.ref)).map((blocker) => blocker.ref)
+    return { ...page, result: {
+      ...page.result,
+      blockers: page.result.blockers.filter((blocker) => !closed.includes(blocker.ref)),
+      elements: page.result.elements.filter((item) => !closed.includes(item.id))
+        .map((item) => here.filter((command) => command.nodeId === item.id).reduce(afterCommand, item)),
+    } }
+  }
   return Layer.succeed(NativePage, {
     privateSignIn: false,
     opensWebsites: false,
     observeLinks: () => Effect.succeed(observe()),
     observePage: () => Effect.succeed(observe()),
     observeStatement: () => Effect.succeed(observe()),
-    executePage,
+    executePage: (id, documentId, command) => effect {
+      const reply = try executePage(id, documentId, command)
+      if (reply.result.dispatched === true) done.push({ documentId, command })
+      return reply
+    },
     readRecordText: () => {
       const read = textRead()
       return Effect.succeed({ url: read.url, text: read.text, truncated: false as const })
@@ -173,8 +210,9 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
 
     signedIn = true
     domRevision += 1
+    const summary = try guide.observe()
     const dismiss = try guide.dismissBlocker("e-close")
-    const summary = try guide.currentSummary()
+    const overlaysLeft = (try guide.currentSummary())?.blockers.length
     const scrolled = try guide.step({ operation: "scroll", target: "e-page", direction: "down" })
     const uncheckAutoPay = try guide.step({ operation: "click", target: "e-autopay" })
     const commitBlocked = try guide.step({ operation: "click", target: "e-submit" })
@@ -226,6 +264,7 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
       blockerLabel: summary?.blockers[0]?.label,
       pageHeading: summary?.primaryHeading,
       dismissKind: dismiss.kind,
+      overlaysLeft,
       scrollKind: scrolled.kind,
       uncheckKind: uncheckAutoPay.kind,
       personWallKind: personWall.kind,
@@ -245,6 +284,7 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
       blockerLabel: "Upgrade promo",
       pageHeading: "Review one-time payment",
       dismissKind: "Applied",
+      overlaysLeft: 0,
       scrollKind: "Applied",
       uncheckKind: "Applied",
       personWallKind: "NeedsPerson",
@@ -297,6 +337,58 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
       personal: previews, guarded: commitments, navigation: "Routine",
       request: "NeedsCommitApproval", preview: "NeedsPerson", dispatched: 0, stage: "Empty",
     }))
+  }
+
+  // spec/app/execution.md, "On a website whose terms bar automation, Grace only speaks and points"
+  for (const { url, box, taps, kind, points, step } of [
+    { url: Url.make("https://www.youtube.com/"), box: "Search", taps: 0, kind: "NeedsPerson", points: ["e-page", "e-find", "e-search", "e-go"], step: "on this page: [e-find], the person does this" },
+    { url: Url.make("https://en.wikipedia.org/wiki/Main_Page"), box: "Search Wikipedia", taps: 2, kind: "Applied", points: [], step: "on this page: [e-search])" },
+  ]) {
+    let revision = 1
+    let typed = ""
+    let pictures = false
+    const pressed: PageActionCommand[] = []
+    const searchPage = stubNativePage(
+      () => decodeMainObservation("doc-search", "search", revision, {
+        url, title: "Search", blockers: [],
+        elements: [
+          { id: "e-page", tag: "main", role: "main", label: "Page", href: null, inViewport: true, targetSelector: "main", consequence: "observe", scroll: { x: 0, y: 0, minX: 0, maxX: 0, maxY: 600, width: 1280, height: 800, document: true }, scrollOnly: true },
+          { id: "e-find", tag: "input", type: "search", role: "searchbox", label: box, href: null, value: typed, hasInput: typed !== "", inViewport: true, targetSelector: "#find", consequence: "stage" },
+          { id: "e-search", tag: "button", type: "button", role: "button", label: "Search", href: null, inViewport: true, targetSelector: "#search", consequence: "navigate" },
+          { id: "e-go", tag: "button", type: "button", role: "button", label: "Show pictures", href: null, expanded: pictures, inViewport: true, targetSelector: "#go", consequence: "navigate" },
+        ],
+      }),
+      (_id, _doc, command) => effect {
+        pressed.push(command)
+        if (command.nodeId === "e-find") typed = "tomatoes"
+        if (command.nodeId === "e-go") pictures = true
+        revision += 1
+        return { documentId: "doc-search", frameScope: "main", result: { dispatched: true, completed: true, requiresReadback: true, domRevision: revision } }
+      },
+      () => ({ url, text: "Search", heading: "Search" }),
+    )
+    provide walkthroughLayer(searchPage) {
+      const { desk, guide } = try openWalkthroughTab(url, true, true)
+      try guide.begin({ kind: "WebWalkthrough", goal: "Find tomatoes", owner: "owner-1", account: "acct-1" })
+      const summary = try guide.currentSummary()
+      const targets = summary === undefined ? [] : browserPointTargets(try desk.get(), summary)
+      // spec/app/siteGuides.md, "A guide belongs to one website and never shows on a private page"
+      const observed = try guide.pageObservation()
+      const shown = summary === undefined || observed === undefined ? "" : screen({
+        workspace: try desk.get(), registry: initialAccounts, emailAccess: { setUp: false }, mail: [], choices: initialMailChoices, calendars: [],
+        pending: initialProposal, content: () => undefined, savedDetails: [], pageSummary: summary, pageTargets: [],
+        siteGuide: guidedPage(summary.url, guideElements(observed), false, noVisit).lines,
+      }).lines.join("\n")
+      const pointed = summary === undefined ? "" : routineWalkthroughGuideDetail({ kind: "guide", target: "e-find", emphasis: "instruction", title: "Type here" }, "Browser", summary)
+      const filled = try guide.step({ operation: "fill", target: "e-find", value: "tomatoes" })
+      const clicked = try guide.step({ operation: "click", target: "e-go" })
+      const pressedOnce = pressed.length
+      const scrolled = try guide.step({ operation: "scroll", target: "e-page", direction: "down" })
+      try Effect.try(() => assert.deepStrictEqual(
+        { url, filled: filled.kind, clicked: clicked.kind, taps: pressedOnce, scrolled: scrolled.kind, targets, mayPoint: pointed === undefined, step: shown.includes(step) },
+        { url, filled: kind, clicked: kind, taps, scrolled: "Applied", targets: points, mayPoint: kind === "NeedsPerson", step: true },
+      ))
+    }
   }
 })
 
@@ -537,7 +629,7 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
             : stage === "paybills"
               ? [
                   ...footerLinks,
-                  { id: "e-amount", tag: "input", type: "text", role: "textbox", label: "Payment amount", heading: "Summit Water Utility", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main input#amount", consequence: "stage" },
+                  { id: "e-amount", tag: "input", type: "text", role: "textbox", label: "Payment amount", heading: "Summit Water Utility", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main input#amount", consequence: "stage", hasInput: false },
                   { id: "e-next", tag: "button", role: "button", label: "Next", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main button#next", consequence: "navigate" },
                 ]
               : stage === "verify"
@@ -660,6 +752,7 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
 
 it.live("Generic commit verbs, key detail preservation, allowExtraOrigins, and DesktopHost runtime seams", () => effect {
   let currentUrl = "https://wiki.example/article"
+  let routeShown = false
   let domRevision = 1
   const executed: PageActionCommand[] = []
   const currentObservation = () => Schema.decodeUnknownSync(LinkObservation)({
@@ -697,7 +790,7 @@ it.live("Generic commit verbs, key detail preservation, allowExtraOrigins, and D
         darkPatterns: [],
       },
       elements: currentUrl.includes("maps.example")
-        ? [{ id: "e-route", tag: "button", role: "button", label: "Show walking route", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#route-btn", consequence: "navigate" }]
+        ? [{ id: "e-route", tag: "button", role: "button", label: routeShown ? "Hide walking route" : "Show walking route", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#route-btn", consequence: "navigate" }]
         : [
             { id: "e-save-addr", tag: "button", role: "button", label: "Save Address", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#save-addr", consequence: "navigate" },
             { id: "e-save-chg", tag: "button", role: "button", label: "Save Changes", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#save-chg", consequence: "navigate" },
@@ -715,6 +808,7 @@ it.live("Generic commit verbs, key detail preservation, allowExtraOrigins, and D
     (_id, _doc, command) => effect {
       executed.push(command)
       domRevision += 1
+      if (command.nodeId === "e-route") routeShown = true
       return { documentId: "doc-map", frameScope: "main", result: { dispatched: true, completed: true, requiresReadback: true, domRevision } }
     },
     () => ({ url: Url.make(currentUrl), text: "1.7km", heading: "Walking directions" }),
@@ -1155,6 +1249,24 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     [{ kind: "beginTask", task: "PayBill", goal: "Pay bill", site: "https://www.biller.example", name: "Biller" }],
     "https://encyclopedia.example/article",
   )
+  // spec/app/workspace.md, "Starting and changing pages use the browser's real navigation state"
+  const openDuringTask = effect (loaded: string, site: string) => {
+    const { desk, guide } = try openWalkthroughTab(loaded, true, true)
+    try guide.begin({ kind: "WebWalkthrough", goal: "Look around", owner: "owner-1", account: "acct-1" })
+    const w = try desk.get()
+    const actions = resolveWorkspaceOpeningActions([{ kind: "beginTask", task: "WebWalkthrough", goal: "Get help", site }], w)
+    return [w.execution.phase !== "Idle", websiteToOffer(actions, w) !== undefined]
+  }
+  provide walkthroughLayer(stubNativePage(
+    () => decodeMainObservation("doc-task", "task", 1, { url: Url.make("https://secure.portal.example/home"), title: "Portal", blockers: [], elements: [] }),
+    () => Effect.never,
+    () => ({ url: Url.make("https://secure.portal.example/home"), text: "", heading: "" }),
+  )) {
+    const other = try openDuringTask("https://secure.portal.example/home", "https://www.medicare.gov/")
+    const w = try (try Workspaces).get()
+    const same = websiteToOffer(resolveWorkspaceOpeningActions([{ kind: "beginTask", task: "WebWalkthrough", goal: "Get help", site: "https://pay.portal.example/" }], w), w)
+    try Effect.try(() => assert.deepStrictEqual([other, same], [[true, true], undefined]))
+  }
   const openOtherLocalPort = resolveOpeningActions(
     [{ kind: "beginTask", task: "WebWalkthrough", goal: "Open map", site: "https://127.0.0.1:5002", name: "Map" }],
     "https://127.0.0.1:5001/wiki",
@@ -1700,4 +1812,296 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     finalResult: "Completed",
     finalRef: "CONF-2026-4410",
   }))
+})
+
+// spec/app/execution.md, "Actual readback establishes completion and a mismatch establishes a visible block"
+it("A step is done only on what the page shows: a kept entry, the chosen option, a changed control or a changed page", () => {
+  const seen = (documentId: string, item: Partial<SeenElement>, fields: Record<string, unknown> = {}) => decodeMainObservation(documentId, "orders", 1, {
+    url: "https://shop.example/orders", text: "Your orders", blockers: [],
+    elements: [{ id: "e-1", tag: "input", label: "Quantity", href: null, inViewport: true, targetSelector: "#quantity", ...item }], ...fields,
+  })
+  const judge = (operation: WalkthroughStepOperation, from: Partial<SeenElement>, to: typeof LinkObservation.Type, more: { entered?: string; typed?: boolean } = {}) => {
+    const before = seen("doc-1", from)
+    return stepEvidence({ operation, target: before.result.elements[0], before, after: to, ...more })
+  }
+  const options = (chosen: string) => ["Small", "Large"].map((label) => ({ label, value: label.toLowerCase(), disabled: false, selected: label === chosen }))
+  const link = { tag: "a", label: "Next page", href: "https://shop.example/orders?page=2" }
+  assert.deepStrictEqual({
+    keptEntry: judge("fill", { hasInput: false }, seen("doc-1", { hasInput: true }), { entered: "2" }),
+    droppedEntry: judge("fill", { hasInput: false }, seen("doc-1", { hasInput: false }), { entered: "2" }),
+    reformattedEntry: judge("fill", { hasInput: false }, seen("doc-1", { hasInput: true }), { entered: "ny", typed: false }),
+    refusedEntry: judge("fill", { hasInput: false }, seen("doc-1", { hasInput: false }), { entered: "2", typed: false }),
+    readBackEntry: judge("fill", { hasInput: true }, seen("doc-1", { hasInput: true }), { entered: "2", typed: true }),
+    replacedEntry: judge("fill", { hasInput: true }, seen("doc-1", { hasInput: true }), { entered: "2" }),
+    clearedEntry: judge("fill", { hasInput: true }, seen("doc-1", { hasInput: false }), { entered: "" }),
+    entryOnAnotherPage: judge("fill", { hasInput: false }, seen("doc-2", { hasInput: true }), { entered: "2" }),
+    chosen: judge("select", { tag: "select", options: options("Small") }, seen("doc-1", { tag: "select", options: options("Large") }), { entered: "Large" }),
+    notChosen: judge("select", { tag: "select", options: options("Small") }, seen("doc-1", { tag: "select", options: options("Small") }), { entered: "Large" }),
+    ticked: judge("click", { type: "checkbox", checked: false }, seen("doc-1", { type: "checkbox", checked: true })),
+    notTicked: judge("click", { type: "checkbox", checked: false }, seen("doc-1", { type: "checkbox", checked: false }, { text: "A new offer appeared" })),
+    newPage: judge("follow", link, seen("doc-2", link)),
+    newWords: judge("click", { tag: "button" }, seen("doc-1", { tag: "button" }, { text: "Added to your cart" })),
+    sameWords: judge("click", { tag: "button" }, seen("doc-1", { tag: "button" }, { domRevision: 9 })),
+    scrolled: judge("scroll", { scroll: { x: 0, y: 0 } }, seen("doc-1", { scroll: { x: 0, y: 200 } })),
+    atTheEnd: judge("scroll", { scroll: { x: 0, y: 0 } }, seen("doc-1", { scroll: { x: 0, y: 0 } })),
+    overlayGone: judge("dismissBlocker", { tag: "button" }, seen("doc-1", { targetSelector: "#other" })),
+    overlayStays: judge("dismissBlocker", { tag: "button" }, seen("doc-1", { tag: "button" }, { text: "Your orders are here" })),
+  }, {
+    keptEntry: "Shown", droppedEntry: "NotShown", reformattedEntry: "Unclear", refusedEntry: "NotShown", readBackEntry: "Shown", replacedEntry: "Unclear", clearedEntry: "Shown", entryOnAnotherPage: "Unclear",
+    chosen: "Shown", notChosen: "NotShown", ticked: "Shown", notTicked: "Unclear", newPage: "Shown", newWords: "Shown", sameWords: "Unclear",
+    scrolled: "Shown", atTheEnd: "Unclear", overlayGone: "Shown", overlayStays: "Unclear",
+  })
+})
+
+// spec/app/execution.md, "Actual readback establishes completion and a mismatch establishes a visible block"
+// spec/app/workspace.md, "Dispatch checks the context again and readback establishes the result"
+it.live("A button that does nothing is told as unclear and pressed once, a late change counts, and an entry the site drops is not done", () => effect {
+  const url = Url.make("https://shop.example/product")
+  const pressed: string[] = []
+  let addedAt = Number.POSITIVE_INFINITY
+  const button = (id: string, label: string) => ({ id, tag: "button", role: "button", label, href: null, inViewport: true, targetSelector: `#${id}`, consequence: "navigate" })
+  const page: NativePage.Shape["observePage"] = () => Effect.map(Clock.currentTimeMillis, (now) => decodeMainObservation("doc-shop", "product", pressed.length, {
+    url, title: "Kettle", text: now >= addedAt ? "1 item in your cart" : "Your cart is empty", blockers: [],
+    elements: [button("e-broken", "See more photos"), button("e-add", "Add to cart"),
+      { id: "e-code", tag: "input", type: "text", role: "textbox", label: "Gift note", href: null, inViewport: true, targetSelector: "#e-code", consequence: "stage", hasInput: false }],
+  }))
+  const shop = Layer.effect(NativePage, effect {
+    const stub = try NativePage
+    return { ...stub, observePage: page, executePage: (_id, _doc, command) => effect {
+      pressed.push(command.nodeId)
+      if (command.nodeId === "e-add") addedAt = (try Clock.currentTimeMillis) + 900
+      return { documentId: "doc-shop", frameScope: "main", result: { dispatched: true, requiresReadback: true } }
+    } }
+  })
+  const base = stubNativePage(() => decodeMainObservation("doc-shop", "product", 0, { url, blockers: [], elements: [] }), () => Effect.die("unused"), () => ({ url, text: "Kettle", heading: "Kettle" }))
+  provide Layer.provideMerge(walkthrough, Layer.merge(workspaceMachine(), Layer.provide(shop, base))) {
+    const { desk, guide } = try openWalkthroughTab(url, false, true)
+    try guide.begin({ kind: "WebWalkthrough", goal: "Buy a kettle", owner: "owner-1", account: "acct-1" })
+    const broken = try guide.step({ operation: "click", target: "e-broken" })
+    const afterBroken = try desk.get()
+    const unclearLines = walkthroughStatusLines(afterBroken, try guide.trajectory()).join(" ")
+    const again = try guide.step({ operation: "click", target: "See more photos" })
+    const pressedBeforeAsked = [...pressed]
+    const herTap = try guide.step({ operation: "click", target: "e-broken", tapped: true })
+    const added = try guide.step({ operation: "click", target: "e-add" })
+    const cart = try guide.pageObservation()
+    const dropped = try guide.step({ operation: "fill", target: "e-code", value: "Happy birthday" })
+    const trace = try guide.trajectory()
+    try Effect.try(() => {
+      assert.match(unclearLines, /“See more photos”, was sent, but the page did not show whether it worked/u)
+      assert.notMatch(unclearLines, /See more photos” \(done\)/u)
+      assert.deepStrictEqual({
+        broken: broken.kind, phase: afterBroken.execution.phase, reason: afterBroken.execution.reason, failures: afterBroken.execution.failures,
+        activity: afterBroken.assistant.activity, again, pressedBeforeAsked, herTap: herTap.kind, added: added.kind, cart: cart?.result.text, dropped: dropped.kind, pressed,
+        done: trace.filter((entry) => entry.readbackVerified).map((entry) => entry.targetLabel),
+      }, {
+        broken: "Unclear", phase: "NeedObservation", reason: couldNotTell, failures: 0,
+        activity: "ReadyForStep",
+        again: { kind: "Refused", reason: "You already sent this step, and the page did not show whether it worked. The page still shows the same, so it was not sent again. Tell the person, and wait until they ask for it again." },
+        pressedBeforeAsked: ["e-broken"], herTap: "Unclear", added: "Applied", cart: "1 item in your cart", dropped: "Refused", pressed: ["e-broken", "e-broken", "e-add", "e-code"],
+        done: ["Add to cart"],
+      })
+    })
+  }
+})
+
+const shopUrl = Url.make("https://shop.example/product")
+const shopButton = (id: string, label: string, consequence = "navigate") => ({ id, tag: "button", role: "button", label, href: null, inViewport: true, targetSelector: `#${id}`, consequence })
+const shopBox = (id: string, label: string, checked: boolean) => ({ id, tag: "input", type: "checkbox", role: "checkbox", label, href: null, inViewport: true, targetSelector: `#${id}`, consequence: "stage", checked })
+
+effect function onShopPage<A>(
+  elements: () => readonly Record<string, unknown>[],
+  press: (command: PageActionCommand, desk: Workspaces.Shape) => { readonly ok: boolean; readonly error?: { readonly kind: string; readonly message: string } }!!,
+  body: (desk: Workspaces.Shape, guide: Walkthrough.Shape, setup: Setup.Shape) => A!unknown,
+): A!unknown {
+  let revision = 0
+  let drawn = ""
+  const observe = () => Effect.sync(() => {
+    const now = JSON.stringify(elements())
+    if (now !== drawn) revision += 1
+    drawn = now
+    return decodeMainObservation("doc-shop", "product", revision, { url: shopUrl, title: "Kettle", text: "Blue kettle", blockers: [], elements: elements() })
+  })
+  const base = stubNativePage(() => decodeMainObservation("doc-shop", "product", 0, { url: shopUrl, blockers: [], elements: [] }), () => Effect.die("unused"), () => ({ url: shopUrl, text: "Kettle", heading: "Kettle" }))
+  const shop = Layer.effect(NativePage, effect {
+    const stub = try NativePage
+    const desk = try Workspaces
+    return { ...stub, observePage: observe, executePage: (_id, documentId, command) => effect {
+      const { ok, error } = try press(command, desk)
+      return { documentId, frameScope: "main", result: ok ? { dispatched: true, requiresReadback: true } : { ok, error } }
+    } }
+  })
+  const shopTablet = Layer.merge(Layer.provideMerge(Layer.provide(shop, base), workspaceMachine()), KeyValueStore.layerMemory)
+  provide Layer.merge(Layer.provideMerge(walkthrough, shopTablet), setupMachine()) {
+    const { desk, guide } = try openWalkthroughTab(shopUrl, true, true)
+    const setup = try Setup
+    try guide.begin({ kind: "WebWalkthrough", goal: "Buy a kettle", owner: walkthroughOwner((try setup.get()).graceAccount) })
+    return try body(desk, guide, setup)
+  }
+}
+
+// spec/app/conversation.md, "A website step she tapped starts one turn when it ends, unless she has moved on"
+it.live("Stop, Talk, Type, a draft or leaving the website while a step runs is her moving on, and a pause Grace makes herself is not", () => effect {
+  let meanwhile: ((desk: Workspaces.Shape) => void!!) | undefined
+  const hers = (event: Parameters<Workspaces.Shape["send"]>[0]) => (desk: Workspaces.Shape) => Effect.orDie(Effect.asVoid(desk.send(event, sentBy("Person"))))
+  const seen = try onShopPage(
+    () => [shopButton("e-photos", "See more photos"), { id: "e-note", tag: "input", type: "text", role: "textbox", label: "Gift note", href: null, inViewport: true, targetSelector: "#e-note", consequence: "stage", hasInput: false }],
+    (_command, desk) => effect {
+      if (meanwhile !== undefined) try meanwhile(desk)
+      return { ok: true }
+    },
+    (desk, guide) => effect {
+      effect function during(doing: typeof meanwhile, request: Parameters<Walkthrough.Shape["step"]>[0]) {
+        const { generation, draftRevision } = (try desk.get()).assistant.conversation
+        const pauses = try guide.ownPauses()
+        meanwhile = doing
+        const ended = try guide.step(request)
+        const now = (try desk.get()).assistant.conversation
+        return { ended: ended.kind, movedOn: movedOnSince(now, { generation: generation + (try guide.ownPauses()) - pauses, draftRevision }) }
+      }
+      const photos = { operation: "click", target: "See more photos", tapped: true } as const
+      return {
+        nothing: try during(undefined, photos),
+        dropped: try during(undefined, { operation: "fill", target: "Gift note", value: "Happy birthday", tapped: true }),
+        stop: try during(hers({ type: "stop" }), photos),
+        type: try during(hers({ type: "interact", input: { tag: "TypeIntoChat" } }), photos),
+        draft: try during(hers({ type: "interact", input: { tag: "EditDraft", text: "Never mind" } }), photos),
+        talk: try during(hers({ type: "talk" }), photos),
+        leave: try during(hers({ type: "visit", destination: "Home" }), photos),
+      }
+    },
+  )
+  try Effect.try(() => assert.deepStrictEqual(seen, {
+    nothing: { ended: "Unclear", movedOn: false },
+    dropped: { ended: "Refused", movedOn: false },
+    stop: { ended: "Unclear", movedOn: true },
+    type: { ended: "Unclear", movedOn: true },
+    draft: { ended: "Unclear", movedOn: true },
+    talk: { ended: "Unclear", movedOn: true },
+    leave: { ended: "Unclear", movedOn: true },
+  }))
+})
+
+// spec/app/execution.md, "Actual readback establishes completion and a mismatch establishes a visible block"
+it.effect("A page that takes longer than Grace waits is told as unclear, and Grace does not press again", () => effect {
+  const pressed: string[] = []
+  const seen = try onShopPage(
+    () => [shopButton("e-checkout", "Go to checkout")],
+    (command, desk) => effect {
+      pressed.push(command.nodeId)
+      try reportCorrelatedProgress(desk, "OrdinaryProgress", "https://shop.example/checkout")
+      return { ok: true }
+    },
+    (desk, guide) => effect {
+      const running = try Effect.forkChild(guide.step({ operation: "click", target: "Go to checkout" }))
+      for (let waits = 0; waits < 60; waits += 1) {
+        try Effect.yieldNow
+        try TestClock.adjust("250 millis")
+      }
+      const slow = try Fiber.join(running)
+      const load = activeTab((try desk.get()).browser).load
+      const again = try guide.step({ operation: "click", target: "Go to checkout" })
+      return { slow: slow.kind, load, again: again.kind }
+    },
+  )
+  try Effect.try(() => assert.deepStrictEqual({ ...seen, pressed }, { slow: "Unclear", load: "Loading", again: "Refused", pressed: ["e-checkout"] }))
+})
+
+// spec/app/execution.md, "Actual readback establishes completion and a mismatch establishes a visible block"
+it.live("A box she ticked herself before a stale step was sent again is compared with the page Grace then acted on", () => effect {
+  let checked = false
+  let presses = 0
+  const kind = try onShopPage(
+    () => [shopBox("e-wrap", "Gift wrap", checked)],
+    () => Effect.sync(() => {
+      presses += 1
+      checked = !checked
+      return presses === 1 ? { ok: false, error: { kind: "STALE_REF", message: "The page moved" } } : { ok: true }
+    }),
+    (_desk, guide) => Effect.map(guide.step({ operation: "click", target: "Gift wrap" }), (step) => step.kind),
+  )
+  try Effect.try(() => assert.deepStrictEqual({ kind, presses, checked }, { kind: "Applied", presses: 2, checked: false }))
+})
+
+// spec/app/workspace.md, "Workspace reply actions drive person-admitted workspace steps"
+it.live("A tapped website step begins her task when none is open, and a final button is put up for review and never pressed", () => effect {
+  const url = Url.make("https://shop.example/review")
+  const executed: PageActionCommand[] = []
+  const shop = stubNativePage(() => decodeMainObservation("doc-review", "review", executed.length, {
+    url, title: "Check your order", text: "1 kettle. Total: $34.00", blockers: [], structuredRegions: { complete: true, pageHeading: "Check your order" },
+    elements: [
+      { id: "e-note", tag: "input", type: "text", role: "textbox", label: "Gift note", href: null, inViewport: true, targetSelector: "#note", consequence: "stage", hasInput: false },
+      { id: "e-place", tag: "button", role: "button", label: "Place order", href: null, inViewport: true, targetSelector: "#place", consequence: "commit" },
+    ],
+  }), (_id, documentId, command) => effect {
+    executed.push(command)
+    return { documentId, frameScope: "main", result: { dispatched: true, requiresReadback: true } }
+  }, () => ({ url, text: "$34.00", heading: "Check your order" }))
+  provide Layer.merge(walkthroughLayer(shop), setupMachine()) {
+    const { desk, guide } = try openWalkthroughTab(url, false, true)
+    const setup = try Setup
+    effect function tapped(action: WebsiteAction) {
+      return try performWebsiteAction({
+        workspace: desk, setup, guide, cues: Option.none(), action, at: try desk.get(), pageSummary: try guide.currentSummary(),
+        herRequest: true, tapped: true, hasExplicitStage: false, beginOnly: false, refusalAtStart: undefined,
+      })
+    }
+    const before = (try desk.get()).execution.phase
+    const noted = try tapped({ kind: "walkthroughStep", operation: "fill", target: "Gift note", value: "Happy birthday" })
+    const placed = try tapped({ kind: "walkthroughStep", operation: "click", target: "Place order" })
+    const after = try desk.get()
+    try Effect.try(() => assert.deepStrictEqual({
+      before, noted: noted.outcome, placed: placed.outcome, stage: after.commitment.stage, dispatched: after.commitment.dispatched,
+      executed: executed.map((command) => `${command.subaction}:${command.nodeId}`),
+    }, {
+      before: "Idle", noted: "Applied", placed: "NeedsCommitApproval", stage: "Guarded", dispatched: false, executed: ["fill:e-note"],
+    }))
+  }
+})
+
+// spec/app/workspace.md, "Workspace reply actions drive person-admitted workspace steps"
+// spec/app/billCues.md, "Only the person presses the bill page's buttons"
+it.live("A tapped review is refused with its reason while her agreement box is unticked, on a shared name and on a bill, and puts nothing up", () => effect {
+  let agreed = false
+  const pressed: string[] = []
+  const onOrder = <A>(body: (review: (target: string) => { outcome: string; detail: string | undefined; stage: string }!!, guide: Walkthrough.Shape, owner: string) => A!unknown) => onShopPage(
+    () => [shopBox("e-agree", "I agree to the terms and conditions", agreed), shopButton("e-copy", "Order details"), shopButton("e-copy-2", "Order details"), shopButton("e-place", "Place order", "commit")],
+    (command) => Effect.sync(() => {
+      pressed.push(command.nodeId)
+      return { ok: true }
+    }),
+    (desk, guide, setup) => effect {
+      const review = (target: string) => effect {
+        const { outcome, detail } = try performWebsiteAction({
+          workspace: desk, setup, guide, cues: Option.none(), action: { kind: "stageCommitment", summary: "Order one kettle", target }, at: try desk.get(), pageSummary: try guide.currentSummary(),
+          herRequest: true, tapped: true, hasExplicitStage: false, beginOnly: false, refusalAtStart: undefined,
+        })
+        return { outcome, detail, stage: (try desk.get()).commitment.stage }
+      }
+      return try body(review, guide, walkthroughOwner((try setup.get()).graceAccount))
+    },
+  )
+  const order = try onOrder((review, guide) => effect {
+    const unticked = try review("Place order")
+    const shared = try review("Order details")
+    agreed = true
+    try guide.observe()
+    return { unticked, shared, ticked: try review("Place order") }
+  })
+  const bill = try onOrder((review, guide, owner) => effect {
+    try guide.begin({ kind: "PayBill", goal: "Pay my bill", owner })
+    return try review("Place order")
+  })
+  try Effect.try(() => {
+    assert.match(order.unticked.detail ?? "", /“I agree to the terms and conditions” is still unchecked/u)
+    assert.match(order.shared.detail ?? "", /Multiple controls share the label “Order details”/u)
+    assert.match(bill.detail ?? "", /On a bill the person taps the website's own buttons/u)
+    assert.deepStrictEqual({
+      unticked: [order.unticked.outcome, order.unticked.stage], shared: [order.shared.outcome, order.shared.stage],
+      ticked: order.ticked, bill: [bill.outcome, bill.stage], pressed,
+    }, {
+      unticked: ["OwnerRefused", "Empty"], shared: ["OwnerRefused", "Empty"],
+      ticked: { outcome: "Applied", detail: undefined, stage: "Guarded" }, bill: ["OwnerRefused", "Empty"], pressed: [],
+    })
+  })
 })
