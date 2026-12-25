@@ -356,8 +356,8 @@ function WalkthroughSection({ workspace, canAbandon, onContinue, onAbandon }: Wa
         question="Let me know when you're ready for Grace to continue."
         actions={
           <AnswerChips>
-            <AnswerChip onClick={onContinue}>I'm done — continue</AnswerChip>
-            {canAbandon && <AnswerChip onClick={onAbandon}>End this task</AnswerChip>}
+            <AnswerChip data-story='spec/app/billCues.md, "Story: Say or tap Continue and get the next step"' data-quint="putsTheTaskToWork" onClick={onContinue}>I'm done — continue</AnswerChip>
+            {canAbandon && <AnswerChip data-story='spec/app/workspace.md, "Story: Leave and return without hidden work"' data-quint="abandonTask" onClick={onAbandon}>End this task</AnswerChip>}
           </AnswerChips>
         }
       />
@@ -371,8 +371,8 @@ function WalkthroughSection({ workspace, canAbandon, onContinue, onAbandon }: Wa
       <div data-answers="" className="flex flex-none flex-wrap items-center justify-between gap-3">
         <WorkingLabel paused text={assistant.checkpoint || "Walkthrough"} pausedText="Paused" />
         <div className="flex flex-wrap items-center justify-end gap-3">
-          {resumeAvailable(workspace, "Person") && <AnswerChip onClick={onContinue}>Continue task</AnswerChip>}
-          {canAbandon && <AnswerChip onClick={onAbandon}>End this task</AnswerChip>}
+          {resumeAvailable(workspace, "Person") && <AnswerChip data-story='spec/app/billCues.md, "Story: Say or tap Continue and get the next step"' data-quint="putsTheTaskToWork" onClick={onContinue}>Continue task</AnswerChip>}
+          {canAbandon && <AnswerChip data-story='spec/app/workspace.md, "Story: Leave and return without hidden work"' data-quint="abandonTask" onClick={onAbandon}>End this task</AnswerChip>}
         </div>
       </div>
     );
@@ -574,7 +574,7 @@ function GuidedPlanSection({
       ) : <p aria-current={currentStep ? "step" : undefined}>{recoveryInstruction ?? (stepKind === "SaveMailAppointment" && plan.savedOccurrence ? "Check the appointment saved to your calendar." : currentStep ? stepInstruction(currentStep) : plan.receipts.at(-1)?.evidence)}</p>}
       {recoveredSave && <AnswerChips>
         {showCalendarAction && <AnswerChip onClick={onOpenCalendar}>Open Calendar</AnswerChip>}
-        {canAbandon && <AnswerChip onClick={onAbandon}>End this task</AnswerChip>}
+        {canAbandon && <AnswerChip data-story='spec/app/workspace.md, "Story: Leave and return without hidden work"' data-quint="abandonTask" onClick={onAbandon}>End this task</AnswerChip>}
       </AnswerChips>}
     </section>
   );

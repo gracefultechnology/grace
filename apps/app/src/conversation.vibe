@@ -40,8 +40,8 @@ import { type LinkObservation, PageId } from "./nativePage.schema.ts"
 import { statementRead } from "./statement.vibe"
 import { Walkthrough } from "./walkthrough.vibe"
 import { type GuideAction, handoffGuide, PageCues, stillAnswers } from "./pageCues.vibe"
-import { fillAnswerOf, targetNames } from "./billPage.ts"
-import { pageStartsTurn, universalPageStartsTurn } from "../gen/app__billCues.ts"
+import { fillAnswerOf, saysOnlyGoOn, targetNames } from "./billPage.ts"
+import { continueStartsTurn, pageStartsTurn, putsTheTaskToWork, universalPageStartsTurn } from "../gen/app__billCues.ts"
 import { type EndedStep, ReplyControls } from "./replyControls.vibe"
 import { withInferenceBearer } from "./inference.egress.vibe"
 import { sentBy } from "./actors.auth.vibe"
@@ -77,6 +77,7 @@ export service Conversation {
   help(need: Help, saving?: boolean): void!!
   greet(token: number): (number | undefined)!!
   resume(cut: boolean): boolean!!
+  continueTask(): boolean!!
   startReadReview(revision: number): boolean!!
   resumeReadPlan(): boolean!!
 }
@@ -90,6 +91,7 @@ export const helpAsked = "(The person tapped Ask Grace: what they want help with
 const askedForHelp = { tag: "HostTurn", turnOrigin: "AskedForHelp" } as const
 const pageLoaded = { tag: "HostTurn", turnOrigin: "PageEvent" } as const
 export const pageMoved = "The person has not spoken: with their own tap they just moved the website to the new page described above. Say the one next step for this page."
+export const taskGoesOn = "The person has not spoken: they tapped Continue, and the task goes on from the page described above. Say the one next step for this page."
 export const stepDone = "The person has not spoken: they tapped your button, and the website now shows that step is done. Say the one next step."
 export const stepNotDone = "The person has not spoken: they tapped your button, and the tablet told you above how that step ended. Say plainly what happened, then the one next step."
 const followedSteps: ReadonlySet<GraceAction["kind"]> = new Set(["walkthroughStep", "dismissBlocker", "fill"])
@@ -897,6 +899,34 @@ effect function followBillPages(
   try fork.scoped Stream.runForEach(Stream.merge(changes, steps), ({ w, step }) => follow(w, step))
 }
 
+// spec/app/billCues.md, "Continue, said or tapped, puts the task back to work and gets the one next step"
+function makeContinue(
+  workspace: Workspaces.Shape,
+  walkthrough: Option.Option<Walkthrough.Shape>,
+  nextStep: (current: (w: Workspace) => boolean) => boolean!!,
+) {
+  return {
+    tapped: effect () => {
+      if (!Option.isSome(walkthrough)) return false
+      const before = (try workspace.get()).assistant.conversation.generation
+      if (!putsTheTaskToWork({ taskWaits: try walkthrough.value.taskWaits(), tapped: true, onlySaysGoOn: false, answersWait: false })) return false
+      if (!(try walkthrough.value.continueTask())) return false
+      try nextStep(({ assistant: { conversation: c, presentation } }) => continueStartsTurn({
+        chatOpen: presentation !== "Closed", graceQuiet: (c.turn === "Ready" && !c.voice) || c.turn === "Listening", sheSpokeSince: c.generation !== before,
+      }))
+      return true
+    },
+    said: effect (words: string) => {
+      if (!Option.isSome(walkthrough)) return
+      const { conversation: c } = (try workspace.get()).assistant
+      const onlySaysGoOn = c.turn !== "Thinking" && saysOnlyGoOn(words)
+      if (!onlySaysGoOn) return
+      const goOn = { taskWaits: try walkthrough.value.taskWaits(), tapped: false, onlySaysGoOn, answersWait: c.question && c.answers.length > 0 }
+      if (putsTheTaskToWork(goOn)) try walkthrough.value.goOn()
+    },
+  }
+}
+
 effect function unappliedAfterReplyCue(
   cues: Option.Option<PageCues.Shape>,
   text: string,
@@ -1222,6 +1252,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
   const recovery = try GuidedRecovery
   const walkthrough = try Effect.serviceOption(Walkthrough)
   const cues = try Effect.serviceOption(PageCues)
+  const continuing = makeContinue(workspace, walkthrough, (current) => take(pageLoaded, { origin: "FromPage", context: taskGoesOn }, "Host", current))
   const localPii = try Effect.serviceOption(LocalPii)
   const openingOffers = try makeOpeningOffers(workspace, agent, setup, look)
   const { streaming, setStreaming, clearStreaming, settlingReply } = try makeStreamingState(workspace)
@@ -1415,7 +1446,9 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
       website, workspace, native, guide, managed, news, setup, recovery, look,
       digestHex: (bytes) => Effect.catchDefect(digest.digestHex(Digest.sha256, bytes), () => Effect.succeed("")),
     }),
+    continueTask: continuing.tapped,
     say: effect (input) => {
+      try continuing.said(input.tag === "SendDraft" ? (try workspace.get()).assistant.conversation.draft : "")
       const taken = try sayOnline(workspace, input, take(input, { origin: origins[input.tag] }))
       const fillBy = input.tag === "ChooseAnswer" ? try Effect.orDie(Effect.try(() => fillAnswerOf(input.text))) : undefined
       if (taken && fillBy !== undefined && Option.isSome(walkthrough)) try walkthrough.value.decidePrepFill(fillBy)
@@ -1423,6 +1456,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     },
     hear: effect (input, after) => {
       const since = try sinceFirst()
+      try continuing.said(input.text)
       return try take(input, { origin: "Spoken" }, "Host", (state) => {
         const { turn, messages } = state.assistant.conversation
         return (after === undefined || messages.length === after) && (turn !== "Thinking" || stillJoins(state, since))

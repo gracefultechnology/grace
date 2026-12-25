@@ -82,6 +82,7 @@ import {
   mayLeaveForAnotherTask,
   mayOpenAnotherReview,
   privateSurfaceActive,
+  hasNext,
   resumeAvailable,
   reviewIsOpen,
   stageCommitmentAction,
@@ -215,6 +216,8 @@ export service Walkthrough {
   step(request: StepWalkthroughRequest): WalkthroughStepOutcome!!
   dismissBlocker(target: string, tapped?: boolean): WalkthroughStepOutcome!!
   ownPauses(): number!!
+  taskWaits(): boolean!!
+  goOn(): boolean!!
   continueTask(): boolean!!
   stageCommitment(review: CommitWalkthroughReview): boolean!!
   readonly okChecks: Stream.Stream<OkCheck>
@@ -708,6 +711,16 @@ effect function ensureCompactAndReady(deps: WalkthroughDeps): Workspace!! {
     w = try deps.workspace.get()
   }
   return w
+}
+
+// spec/app/billCues.md, "Continue, said or tapped, puts the task back to work and gets the one next step"
+const taskWaits = (w: Workspace): boolean => !hasNext(w.plan) && (canContinueTask(w, "Person") || resumeAvailable(w, "Person"))
+
+effect function goOn(deps: WalkthroughDeps): boolean!! {
+  if (!taskWaits(try deps.workspace.get())) return false
+  const w = try ensureCompact(deps)
+  deps.workspace.send({ type: canContinueTask(w, "Person") ? "continueTask" : "resume" }, sentBy("Person")) catch () => undefined
+  return !taskWaits(try deps.workspace.get())
 }
 
 effect function waitForNavigationSettle(deps: WalkthroughDeps, mayNavigate: boolean) {
@@ -2444,12 +2457,13 @@ export const walkthrough = Layer.provide(
       step: (request) => executeStep(deps, request),
       dismissBlocker: (target, tapped) => executeStep(deps, { operation: "dismissBlocker", target, tapped }),
       ownPauses: () => Ref.get(deps.ownPauses),
+      taskWaits: () => Effect.map(deps.workspace.get(), taskWaits),
+      goOn: () => goOn(deps),
       continueTask: effect () => {
-        const before = try deps.workspace.get()
-        const ready = try ensureCompactAndReady(deps)
-        const observed = try observeCurrent(deps)
+        const went = try goOn(deps)
+        try observeCurrent(deps)
         try resultFollowedTheReview(deps, false)
-        return observed !== undefined && (ready.execution.phase !== before.execution.phase || ready.assistant.activity !== before.assistant.activity)
+        return went
       },
       stageCommitment: (review) => Effect.ensuring(stageTaskCommitment(deps, review), settleOkCheck(deps)),
       okChecks: SubscriptionRef.changes(deps.okCheck),

@@ -790,7 +790,7 @@ export function workspaceActionsFor(runtime: Runtime): WorkspaceActions {
     confirmGuidedName: (correction: GuidedNameCorrection) => runtime.runPromise(correction.witness.tag === "LocatedSortCategory"
       ? Effect.flatMap(Effect.service(Conversation), (conversation) => conversation.confirmSortName(correction))
       : Effect.flatMap(Effect.service(BrowserGuide), (guide) => guide.confirmName(correction))),
-    continueWalkthrough: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.continueTask())),
+    continueWalkthrough: () => runtime.runPromise(Effect.flatMap(Effect.service(Conversation), (c) => c.continueTask())),
     checkBillApproval: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.checkBillApproval())),
     approveWalkthroughCommitment: () => runtime.runPromise(Effect.flatMap(Effect.service(PageCues), (cues) => cues.approve())),
     declineWalkthroughCommitment: () => runtime.runPromise(Effect.flatMap(Effect.service(PageCues), (cues) => cues.decline())),

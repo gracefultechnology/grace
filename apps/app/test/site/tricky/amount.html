@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lakeside Water: pay your bill</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0; }
+  main { padding: 12px 24px; }
+  label { display: block; margin: 8px 0; }
+  iframe { display: block; border: 1px solid #ccc; width: 320px; height: 60px; }
+</style>
+<main>
+  <h1>Pay your bill</h1>
+  <form id="choose">
+    <button type="button">Continue</button>
+    <label><input type="radio" name="amount" value="61.40"> Statement balance, $61.40</label>
+    <label><input type="radio" name="amount" value="20.00"> Minimum payment, $20.00</label>
+    <button type="button">Continue</button>
+  </form>
+  <section id="check" hidden>
+    <h2>Check your payment</h2>
+    <p>Total to pay today: $61.40 from the card below.</p>
+    <iframe title="Card" sandbox srcdoc="<p>Card ending in 4242</p>"></iframe>
+    <button type="button">Pay now</button>
+  </section>
+</main>
+<script>
+  for (const button of document.querySelectorAll("#choose button")) button.addEventListener("click", () => {
+    document.getElementById("choose").hidden = true;
+    document.getElementById("check").hidden = false;
+  });
+</script>
