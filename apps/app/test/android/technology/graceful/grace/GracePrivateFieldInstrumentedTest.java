@@ -166,6 +166,35 @@ public final class GracePrivateFieldInstrumentedTest {
   assertEquals("tab-1 false", reported.get(11));
  }
 
+ @Test public void aSignInCodeBoxIsPrivateByItsWordingAndOtherCodesAreNot() throws Exception {
+  var codes = List.of("aria-label='Security code'", "aria-label='Enter the security code we sent to your phone'",
+   "aria-label='Enter your login code'", "name=smsCode placeholder='6-digit code'", "aria-label='Temporary identification code'",
+   "aria-label='Enter the code we texted you'", "name=verificationcode", "name=otp1", "aria-label='Authorization code'",
+   "aria-label='Security code digit 1'");
+  var others = List.of("aria-label='Promo code'", "name=promoCode placeholder='Enter code'", "aria-label='5-digit ZIP code'",
+   "name=zip placeholder='5-digit code'", "aria-label='Country code'", "name=cvc aria-label='Security code'");
+  var page = new StringBuilder("<button id=button>Next</button>");
+  for (int at = 0; at < codes.size(); at++) page.append("<form><input id=code").append(at).append(' ').append(codes.get(at)).append("></form>");
+  for (int at = 0; at < others.size(); at++) page.append("<form><input id=other").append(at).append(' ').append(others.get(at)).append("></form>");
+  page.append("<form><input id=first aria-label='Security code digit 1'><input aria-label='Security code digit 2'></form>")
+   .append("<form><input aria-label='Card number'><input aria-label='Expiration date'><input id=back aria-label='3-digit security code'></form>");
+  load(page.toString());
+  waitFor("document.getElementById('back') !== null");
+  var wrong = new ArrayList<String>();
+  for (int at = 0; at < codes.size(); at++) if (!privately("code" + at)) wrong.add(codes.get(at));
+  for (int at = 0; at < others.size(); at++) if (privately("other" + at)) wrong.add(others.get(at));
+  if (!privately("first")) wrong.add("split security code");
+  if (privately("back")) wrong.add("card security code");
+  assertEquals(List.of(), wrong);
+ }
+
+ private boolean privately(String id) throws Exception {
+  focus("button", false);
+  run(website, "document.getElementById('" + id + "').focus()");
+  waitFor("document.activeElement.id === '" + id + "'");
+  return answered().getBoolean("focused");
+ }
+
  @Test public void aBoxStaysPrivateWhileSheTypesShowsHerPasswordOrMovesToTheNextDigit() throws Exception {
   focus("password", true);
   for (int tries = 0; tries < 20 && run(website, "document.getElementById('password').value").equals("\"\""); tries++) {

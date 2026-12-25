@@ -34,9 +34,11 @@ final class GracePrivateField implements ViewGroup.OnHierarchyChangeListener {
    const page = Array.from(crypto.getRandomValues(new Uint8Array(12)), byte => byte.toString(16).padStart(2, '0')).join('');
    const send = message => { try { channel.postMessage(JSON.stringify({ page, ...message })); } catch { } };
    const plain = ['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'range', 'color', 'file', 'hidden'];
-   const cardWords = /\\b(?:card\\s*(?:number|no)|credit\\s+card|debit\\s+card|cvv2?|cvc|csc|security\\s+code|expir(?:y|ation)\\s*(?:date)?|cc\\s*(?:num|number|exp))\\b/i;
+   const cardWords = /\\b(?:card\\s*(?:number|no)|credit\\s+card|debit\\s+card|cvv2?|cvc|csc|expir(?:y|ation)\\s*(?:date)?|cc\\s*(?:num|number|exp))\\b/i;
    const passwordWords = /\\b(?:pass\\s*(?:word|phrase)|pwd|security\\s+answer)\\b/i;
-   const codeWords = /\\b(?:one\\s*time\\s*(?:pass)?code|verification\\s+code|otp|2fa|mfa|passcode|authentication\\s+code)\\b/i;
+   const codeWords = /\\b(?:one\\s*time\\s*(?:pass)?code|t?otp\\d*|2fa|mfa|passcode|(?:verification|security|auth(?:entication|orization)?|identification|log\\s*in|sign\\s*in|sms|text|email)\\s*code)\\b/i;
+   const anyCodeWords = /\\b(?:\\d\\s*digit|enter(?:\\s+(?:your|the))?)\\s+code\\b/i;
+   const shopWords = /\\b(?:promo|coupon|discount|gift|voucher|referral)/i;
    const editable = 'input,textarea,[contenteditable]';
    const passwords = new WeakSet();
    const roots = new WeakSet();
@@ -71,7 +73,7 @@ final class GracePrivateField implements ViewGroup.OnHierarchyChangeListener {
     const postal = marks.includes('postal-code') || /\\b(?:postal|zip|post\\s*code)\\b/i.test(said);
     if (passwordWords.test(said) || (!postal && /\\bpin\\b/i.test(said))) return true;
     if (cardWords.test(said)) return false;
-    if (codeWords.test(said)) return !siblings(box).some(other => other !== box && isCard(other));
+    if (codeWords.test(said) || (!postal && !shopWords.test(said) && anyCodeWords.test(said))) return !siblings(box).some(other => other !== box && isCard(other));
     const digits = isDigit(box) ? siblings(box).filter(isDigit).length : 0;
     return digits >= 4 && digits <= 8;
    };
