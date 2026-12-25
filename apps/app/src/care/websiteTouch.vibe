@@ -17,6 +17,13 @@ function graceHolds(doc: Document, layer: PageLayer, point: Point): boolean {
 
 type Landing = { tab: Tab; points: readonly Point[]; page: Rect; steady: boolean; revision: number }
 
+const touches: readonly string[] = ["Tap", "LongPress", "Drag", "Scroll"]
+
+function overKeyboard(doc: Document, keyboard: number, control: ScreenControl): boolean {
+  const top = (doc.defaultView?.innerHeight ?? doc.documentElement.clientHeight) - keyboard
+  return keyboard > 0 && touches.includes(control.msg.kind) && touchPoints(doc, control).some(({ y }) => y >= top)
+}
+
 const unread = { target: "TabletOnlyControl", mark: "" } as const
 const markOf = ({ tab, points, page, steady, revision }: Landing) => JSON.stringify([tab.id, tab.loadVersion, revision, steady, page, points])
 
@@ -42,6 +49,7 @@ export const websiteTouch = Layer.effect(WebsiteTouch, effect {
   }
 
   const look: WebsiteTouch.Shape["look"] = effect (doc, control) => {
+    if (doc !== undefined && overKeyboard(doc, (try layers.get()).keyboard, control)) return unread
     const at = try landing(doc, control)
     if (at === undefined) return { target: "PlainTarget", mark: "" }
     if (!at.steady) return unread

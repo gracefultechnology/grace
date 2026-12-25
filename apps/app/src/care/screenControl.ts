@@ -284,24 +284,32 @@ function targetOfElement(element: Element | null): ScreenTarget {
   return element.closest(tabletOnlySelector) !== null ? "TabletOnlyControl" : "PlainTarget";
 }
 
-function targetOfFocus(doc: Document, sendsForm: boolean): ScreenTarget {
-  const active = doc.activeElement;
-  const sent = sendsForm && !(active instanceof HTMLTextAreaElement) ? active?.closest("form")?.querySelector("[type=submit][data-tablet-only]") : undefined;
-  return strictestTarget(targetOfElement(active), targetOfElement(sent ?? null));
+function targetOfTyping(element: Element | null, enters: boolean): ScreenTarget {
+  const form = enters && (element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLButtonElement) ? element.form : null;
+  return Array.from(form?.elements ?? [])
+    .filter((sent) => (sent instanceof HTMLButtonElement || sent instanceof HTMLInputElement) && sent.type === "submit")
+    .map(targetOfElement)
+    .reduce(strictestTarget, targetOfElement(element));
+}
+
+/** @throws {never} */
+export function typesKeysOfTheirOwn(text: string): boolean {
+  return /\p{Cc}/u.test(text.replace(/\n$/u, ""));
 }
 
 /** @throws {never} */
 export function classifyScreenTarget(doc: Document, control: ScreenControl): ScreenTarget {
   const kind = control.msg.kind;
   if (kind === "Navigate" || kind === "PressKey") {
-    return strictestTarget(targetOfFocus(doc, control.key === "Enter"), control.msg.target);
+    return strictestTarget(targetOfTyping(doc.activeElement, control.key === "Enter"), control.msg.target);
   }
   const under = touchPoints(doc, control).map(({ x, y }): ScreenTarget =>
     insideSafeZone(doc, x, y) ? "StopPillZone" : targetOfElement(doc.elementFromPoint(x, y)));
   const { x, y } = pointOf(doc, control);
-  const focus = kind === "TypeText" && !doc.elementFromPoint(x, y)?.closest("input, textarea, [contenteditable]")
-    ? targetOfFocus(doc, /[\r\n]/u.test(control.text)) : "PlainTarget";
-  return [...under, focus].reduce(strictestTarget, control.msg.target);
+  const typed = kind !== "TypeText" ? "PlainTarget"
+    : typesKeysOfTheirOwn(control.text) ? "TabletOnlyControl"
+    : targetOfTyping(resolveEditableTarget(doc, doc.elementFromPoint(x, y)) ?? doc.activeElement, control.text.endsWith("\n"));
+  return [...under, typed].reduce(strictestTarget, control.msg.target);
 }
 
 function scrollableFrom(element: Element | null): Element | null {
