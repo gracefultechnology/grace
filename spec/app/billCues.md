@@ -622,9 +622,10 @@ chat shows "I'm done — continue" or "Continue task". When she taps it, or says
 or types "Continue" or "I'm done" and nothing more, the task goes on: Grace
 looks at the page as it is now, then says and rings the one next step there.
 She presses nothing for it, and one Continue gets one answer. A tap starts a
-turn of Grace's that is not in Margaret's name, only while the chat is open
-and Grace is quiet; when Margaret has spoken since, her own turn is the
-answer. Her words are a turn of hers as always. With more in them, such as
+turn of Grace's that is not in Margaret's name. While Grace is still speaking,
+the tap waits, and the turn starts as soon as she has finished. It is
+forgotten only when Margaret has spoken, typed or stopped Grace since, because
+her own turn is then the answer, or when she has closed the chat. Her words are a turn of hers as always. With more in them, such as
 "Continue to the payment", with an offered answer still waiting, or with no
 task waiting, they are an ordinary request and the task stays as it was. A
 task that may not go on now, such as with no internet, stays paused.
@@ -637,12 +638,17 @@ pure val goOnWords: List[str] = List(
 pure def putsTheTaskToWork(goOn: GoOn): bool =
   goOn.taskWaits and (goOn.tapped or (goOn.onlySaysGoOn and not(goOn.answersWait)))
 type GoneOn = { chatOpen: bool, graceQuiet: bool, sheSpokeSince: bool }
-pure def continueStartsTurn(goneOn: GoneOn): bool = goneOn.chatOpen and goneOn.graceQuiet and not(goneOn.sheSpokeSince)
+pure def continueStands(goneOn: GoneOn): bool = goneOn.chatOpen and not(goneOn.sheSpokeSince)
+pure def continueStartsTurn(goneOn: GoneOn): bool = continueStands(goneOn) and goneOn.graceQuiet
+pure def continueWaits(goneOn: GoneOn): bool = continueStands(goneOn) and not(goneOn.graceQuiet)
 pure def lawContinueChangesNothingWithoutATask(goOn: GoOn): bool = not(goOn.taskWaits) implies not(putsTheTaskToWork(goOn))
 pure def lawSayingContinueDoesWhatTheTapDoes(goOn: GoOn): bool =
   (goOn.onlySaysGoOn and not(goOn.answersWait)) implies
     putsTheTaskToWork({ ...goOn, tapped: false }) == putsTheTaskToWork({ ...goOn, tapped: true })
 pure def lawHerOwnTurnAnswersAContinue(goneOn: GoneOn): bool = goneOn.sheSpokeSince implies not(continueStartsTurn(goneOn))
+pure def lawAContinueWaitsUntilGraceIsQuiet(goneOn: GoneOn): bool =
+  (goneOn.chatOpen and not(goneOn.sheSpokeSince) and not(goneOn.graceQuiet)) implies
+    (continueWaits(goneOn) and not(continueStartsTurn(goneOn)) and continueStartsTurn({ ...goneOn, graceQuiet: true }))
 pure val saidContinue: GoOn = { taskWaits: true, tapped: false, onlySaysGoOn: true, answersWait: false }
 pure val goOnValues = Set(
   saidContinue, { ...saidContinue, taskWaits: false }, { ...saidContinue, answersWait: true },

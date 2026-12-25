@@ -1861,6 +1861,50 @@ it.each(["said", "tapped"] as const)("On the tablet a paused website task goes o
   expect(guided.pressed).toEqual([]);
 });
 
+// spec/app/billCues.md, "Continue, said or tapped, puts the task back to work and gets the one next step"
+it("On the tablet a Continue tapped while Grace is speaking gets its next step when she has finished, and none once Margaret has typed", async () => {
+  let voice = Promise.withResolvers<unknown>();
+  const { guided, index } = await askedWhatToTap();
+  const startSpeech = vi.fn(() => voice.promise);
+  const host = { surface: guided.surface.plugin, cloud: { url: cloud, key: "synthetic-key" }, account: { ...signedInTablet("site-owner", "site-lease"), startSpeech } };
+  onTestFinished(() => { Reflect.deleteProperty(window, "__graceDesktopHost"); });
+  const { ui, requests, workspace, say, answered, reply } = guided;
+  const turn = () => workspace().assistant.conversation.turn;
+  const goOn = ui.getByRole("button", { name: "Continue task", exact: true });
+  const tapWhileSheSpeaks = async (at: number, words: string) => {
+    await tap(ui.getByRole("button", { name: "Pause Grace", exact: true }));
+    await expect.poll(() => workspace().assistant.activity).toBe("Paused");
+    await say("Can we stop here?");
+    await expect.poll(() => requests.length).toBe(at + 1);
+    voice = Promise.withResolvers<unknown>();
+    startSpeech.mockClear();
+    Reflect.set(window, "__graceDesktopHost", host);
+    await answered(at, words);
+    await expect.poll(() => startSpeech.mock.calls.length).toBe(1);
+    Reflect.deleteProperty(window, "__graceDesktopHost");
+    expect(turn()).toBe("Speaking");
+    await tap(goOn);
+    await expect.element(goOn).not.toBeInTheDocument();
+    expect([turn(), requests.length]).toEqual(["Speaking", at + 1]);
+  };
+  await reply(index, "Type your password, then tell me.");
+  await tapWhileSheSpeaks(index + 1, "Yes, we can stop here.");
+  voice.reject(new Error("She has finished"));
+  await expect.poll(() => requests.length).toBe(index + 3);
+  const next = sentTurn(requests[index + 2].body);
+  expect({ said: next.said, told: next.text.includes(taskGoesOn) }).toEqual({ said: undefined, told: true });
+  await reply(index + 2, "Tap Sign in.");
+
+  await tapWhileSheSpeaks(index + 3, "Of course.");
+  await say("Wait, what is this page?");
+  await expect.poll(() => requests.length).toBe(index + 5);
+  voice.reject(new Error("She was interrupted"));
+  expect(sentTurn(requests[index + 4].body).said).toBe("Wait, what is this page?");
+  await reply(index + 4, "This is the sign-in page.");
+  expect(requests.length).toBe(index + 5);
+  expect(guided.pressed).toEqual([]);
+});
+
 // spec/app/billCues.md, "Grace points at observed controls and leaves sign-in and consequential actions to me"
 it("On the tablet a step that is hers to do is rung when she taps Continue walkthrough", async () => {
   const guided = await payBillOnTablet("https://riverside.example/bill/", signedInTablet("site-owner", "site-lease"), "WebWalkthrough");

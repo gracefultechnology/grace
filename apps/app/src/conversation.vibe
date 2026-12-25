@@ -41,7 +41,7 @@ import { statementRead } from "./statement.vibe"
 import { Walkthrough } from "./walkthrough.vibe"
 import { type GuideAction, handoffGuide, PageCues, stillAnswers } from "./pageCues.vibe"
 import { fillAnswerOf, saysOnlyGoOn, targetNames } from "./billPage.ts"
-import { continueStartsTurn, pageStartsTurn, putsTheTaskToWork, universalPageStartsTurn } from "../gen/app__billCues.ts"
+import { continueStartsTurn, continueWaits, pageStartsTurn, putsTheTaskToWork, universalPageStartsTurn } from "../gen/app__billCues.ts"
 import { type EndedStep, ReplyControls } from "./replyControls.vibe"
 import { withInferenceBearer } from "./inference.egress.vibe"
 import { sentBy } from "./actors.auth.vibe"
@@ -900,20 +900,30 @@ effect function followBillPages(
 }
 
 // spec/app/billCues.md, "Continue, said or tapped, puts the task back to work and gets the one next step"
-function makeContinue(
+effect function makeContinue(
   workspace: Workspaces.Shape,
   walkthrough: Option.Option<Walkthrough.Shape>,
   nextStep: (current: (w: Workspace) => boolean) => boolean!!,
 ) {
+  const tappedAt = try Ref.make<number | undefined>(undefined)
+  const goneOnSince = ({ assistant: { conversation: c, presentation } }: Workspace, before: number) => ({
+    chatOpen: presentation !== "Closed", graceQuiet: (c.turn === "Ready" && !c.voice) || c.turn === "Listening", sheSpokeSince: c.generation !== before,
+  })
+  effect function answerTheTap() {
+    const before = try Ref.get(tappedAt)
+    if (before === undefined || continueWaits(goneOnSince(try workspace.get(), before))) return
+    if (try Ref.modify(tappedAt, (kept) => [kept === before, kept === before ? undefined : kept] as const))
+      try nextStep((w) => continueStartsTurn(goneOnSince(w, before)))
+  }
+  try fork.scoped Stream.runForEach(workspace.changes, answerTheTap)
   return {
     tapped: effect () => {
       if (!Option.isSome(walkthrough)) return false
       const before = (try workspace.get()).assistant.conversation.generation
       if (!putsTheTaskToWork({ taskWaits: try walkthrough.value.taskWaits(), tapped: true, onlySaysGoOn: false, answersWait: false })) return false
       if (!(try walkthrough.value.continueTask())) return false
-      try nextStep(({ assistant: { conversation: c, presentation } }) => continueStartsTurn({
-        chatOpen: presentation !== "Closed", graceQuiet: (c.turn === "Ready" && !c.voice) || c.turn === "Listening", sheSpokeSince: c.generation !== before,
-      }))
+      try Ref.set(tappedAt, before)
+      try answerTheTap()
       return true
     },
     said: effect (words: string) => {
@@ -1252,7 +1262,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
   const recovery = try GuidedRecovery
   const walkthrough = try Effect.serviceOption(Walkthrough)
   const cues = try Effect.serviceOption(PageCues)
-  const continuing = makeContinue(workspace, walkthrough, (current) => take(pageLoaded, { origin: "FromPage", context: taskGoesOn }, "Host", current))
+  const continuing = try makeContinue(workspace, walkthrough, (current) => take(pageLoaded, { origin: "FromPage", context: taskGoesOn }, "Host", current))
   const localPii = try Effect.serviceOption(LocalPii)
   const openingOffers = try makeOpeningOffers(workspace, agent, setup, look)
   const { streaming, setStreaming, clearStreaming, settlingReply } = try makeStreamingState(workspace)
