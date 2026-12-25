@@ -440,9 +440,9 @@ LAYER.act('doc-unattach', (index) => {
   drawAttached();
 });
 
-for (const [kind, quint] of [['camera', 'leavingAs'], ['photo', 'leavingAs'], ['file', 'attach']]) {
+for (const kind of ['camera', 'photo', 'file']) {
   const option = document.querySelector(`#addPop [data-add="${kind}"]`);
-  if (option) Object.assign(option.dataset, { story: SHOW_STORY, quint });
+  if (option) Object.assign(option.dataset, { story: SHOW_STORY, quint: 'leavingAs' });
 }
 
 const EVERYTHING = { from: '', dates: 'all', kind: '' };

@@ -14,8 +14,6 @@ export type AttachOption = {
   id: string;
   label: string;
   icon?: ReactNode;
-  /** The modeled action this option starts, for its `data-quint`. */
-  action?: string;
 };
 
 export type GraceAttachMenuProps = Omit<MenuProps, "trigger" | "children"> & {
@@ -25,8 +23,6 @@ export type GraceAttachMenuProps = Omit<MenuProps, "trigger" | "children"> & {
   onChoose?: (id: string) => void;
   /** The pill's words. */
   label?: string;
-  /** The story the menu belongs to, for its `data-story`. */
-  story?: string;
 };
 
 /**
@@ -34,7 +30,7 @@ export type GraceAttachMenuProps = Omit<MenuProps, "trigger" | "children"> & {
  * @model spec/app/files.md
  * @design packages/design-system/design.md#grace
  */
-export function GraceAttachMenu({ options, onChoose, label = "Attach", story, side = "top", align = "start", sideOffset = 16, className, ...props }: GraceAttachMenuProps) {
+export function GraceAttachMenu({ options, onChoose, label = "Attach", side = "top", align = "start", sideOffset = 16, className, ...props }: GraceAttachMenuProps) {
   return (
     <Menu
       side={side}
@@ -42,7 +38,7 @@ export function GraceAttachMenu({ options, onChoose, label = "Attach", story, si
       sideOffset={sideOffset}
       className={cn("w-[286px]", className)}
       trigger={
-        <GracePill data-story={story}>
+        <GracePill data-story='spec/app/files.md, "Story: Show Grace a photo or a paper"' data-quint="attach">
           {paperclip}
           {label}
         </GracePill>
@@ -50,7 +46,7 @@ export function GraceAttachMenu({ options, onChoose, label = "Attach", story, si
       {...props}
     >
       {options.map((option) => (
-        <MenuOption key={option.id} icon={option.icon} data-story={story} data-quint={option.action} className="min-w-[280px]" onSelect={() => onChoose?.(option.id)}>
+        <MenuOption key={option.id} icon={option.icon} data-story='spec/app/files.md, "Story: Show Grace a photo or a paper"' data-quint="leavingAs" className="min-w-[280px]" onSelect={() => onChoose?.(option.id)}>
           {option.label}
         </MenuOption>
       ))}

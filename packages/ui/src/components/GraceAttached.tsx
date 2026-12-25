@@ -15,8 +15,6 @@ export type GraceAttachedProps = Omit<ComponentProps<"div">, "children"> & {
   line?: string;
   /** Takes one out, by its `id`. */
   onRemove?: (id: string) => void;
-  /** The story these controls belong to, for their `data-story`. */
-  story?: string;
 };
 
 /**
@@ -24,7 +22,7 @@ export type GraceAttachedProps = Omit<ComponentProps<"div">, "children"> & {
  * @model spec/app/files.md
  * @design packages/design-system/design.md#grace
  */
-export function GraceAttached({ items, busy = false, line, onRemove, story, className, ...props }: GraceAttachedProps) {
+export function GraceAttached({ items, busy = false, line, onRemove, className, ...props }: GraceAttachedProps) {
   if (items.length === 0 && !busy && !line) return null;
   return (
     <div className={cn("flex flex-col gap-2 rounded-row bg-panel p-3 font-sans shadow-tile", className)} {...props}>
@@ -35,7 +33,7 @@ export function GraceAttached({ items, busy = false, line, onRemove, story, clas
               <button
                 type="button"
                 aria-label={`Take out ${name}${detail ? `, ${detail}` : ""}`}
-                data-story={story}
+                data-story='spec/app/files.md, "Story: Show Grace a photo or a paper"'
                 data-quint="detach"
                 onClick={() => onRemove?.(id)}
                 className={cn(focusRing, "flex min-h-14 max-w-full cursor-pointer items-center gap-3 rounded-row bg-lavender/20 px-4 text-left text-control text-primary active:bg-lavender/30")}
