@@ -271,6 +271,7 @@ const PAPERS = {
       morePage('var(--gx-ok)', 'Medicare Summary Notice', 'How to appeal'),
       morePage('var(--gx-ok)', 'Medicare Summary Notice', 'Where to get help'),
     ],
+    health: true,
     spoken: () => 'This is your Medicare Summary Notice. It is not a bill. Two visits were approved, at Main St Clinic and Clearview Optical. You may owe up to $36.20 later.',
   },
   'Book club list.pdf': {
@@ -417,7 +418,13 @@ function drawAttached() {
   if (tray.innerHTML !== html) tray.innerHTML = html;
 }
 
+const aboutHealth = (doc) => meta(doc).health === true;
+
 function attachForGrace(item) {
+  if (item.health) {
+    graceBeside('That page may be about your health, so it stays on your tablet.');
+    return false;
+  }
   if (attached.some((held) => held.name === item.name)) return true;
   if (attached.length >= MOST_ATTACHED) {
     graceBeside('That’s four already. Take one out before you add another.');
@@ -770,11 +777,12 @@ LAYER.act('doc-read', () => {
   const doc = docByName(state.open);
   if (!doc) return;
   if (isReadingAloud(doc)) stopReading();
+  else if (aboutHealth(doc)) graceBeside('This page may be about your health, so it stays on your tablet and I can’t read it out loud.');
   else readAloud(doc);
 });
 LAYER.act('doc-ask', () => {
   const doc = docByName(state.open);
-  if (!doc || !attachForGrace({ name: titleOf(doc) })) return;
+  if (!doc || !attachForGrace({ name: titleOf(doc), health: aboutHealth(doc) })) return;
   graceEvent(`Margaret tapped “Not sure what this says? Ask Grace.” on “${titleOf(doc)}”. The page says: “${spokenOf(doc)}” Explain the paper in two short sentences from what the page says, and say what, if anything, she needs to do.`, 'I need the internet to talk this paper through with you. You can tap Read it to me, and I’ll read it out.', spokenOf(doc));
 });
 
@@ -1023,7 +1031,7 @@ function choosePaper(doc) {
   state.picker = null;
   S.view = picker.returnTo;
   X._key = null;
-  if (!attachForGrace({ name: titleOf(doc) })) return;
+  if (!attachForGrace({ name: titleOf(doc), health: aboutHealth(doc) })) return;
   graceEvent(`Margaret chose the paper “${titleOf(doc)}” from Documents to show you. The page says: “${spokenOf(doc)}” Tell her in one sentence what it is, then ask what she would like to do with it.`, `You chose ${titleOf(doc)}. I need the internet to look at it with you.`, `${spokenOf(doc)} What would you like to do with it?`);
 }
 
