@@ -34,17 +34,53 @@ function onlyAccount(text: string): string {
   return endings.size === 1 ? ending : "";
 }
 
+type SenderVerdict = { readonly method: string; readonly verdict: string; readonly details: string };
+
+function senderVerdicts(authentication: string): SenderVerdict[] | undefined {
+  let depth = 0;
+  let quoted = false;
+  let plain = "";
+  for (let at = 0; at < authentication.length; at += 1) {
+    const mark = authentication[at];
+    if (mark === "\\" && (quoted || depth > 0)) at += 1;
+    else if (mark === '"') {
+      if (depth > 0) return undefined;
+      quoted = !quoted;
+      plain += '"';
+    } else if (quoted) continue;
+    else if (mark === "(") depth += 1;
+    else if (mark === ")") {
+      if (depth === 0) return undefined;
+      depth -= 1;
+      plain += " ";
+    } else if (depth === 0) plain += mark;
+  }
+  if (quoted || depth > 0) return undefined;
+  return plain.split(";").flatMap((segment) => {
+    const found = /^\s*(dmarc|dkim|spf)\s*=\s*([a-z]+)(?=\s|$)(.*)$/isu.exec(segment);
+    return found ? [{ method: found[1].toLowerCase(), verdict: found[2].toLowerCase(), details: found[3] }] : [];
+  });
+}
+
+function domainNamed(details: string, name: string): string | undefined {
+  const named = [...details.matchAll(new RegExp(String.raw`(?:^|\s)${name}\s*=\s*(\S*)`, "giu"))].map((match) => /^@?([a-z0-9.-]+)$/iu.exec(match[1])?.[1]);
+  return named.length === 1 ? named[0] : undefined;
+}
+
 /** @throws {never} */
 export function senderCheck(authentication: string | null | undefined, site: string): SenderCheck {
   if (!authentication || site === "") return "SenderNotChecked";
-  const verdict = (name: string) => new RegExp(String.raw`\b${name}=([a-z]+)`, "iu").exec(authentication)?.[1]?.toLowerCase();
-  const dmarc = verdict("dmarc");
-  const named = /\bheader\.from=([a-z0-9.-]+)/iu.exec(authentication)?.[1];
-  if (dmarc === "fail" || (named !== undefined && hostBaseDomain(named) !== site)) return "SenderFailed";
-  if (dmarc === "pass") return "SenderPassed";
-  const signed = [...authentication.matchAll(/\bdkim=pass\b[^;]*?\bheader\.[id]=@?([a-z0-9.-]+)/giu)].some((match) => hostBaseDomain(match[1]) === site);
-  if (signed) return "SenderPassed";
-  return verdict("dkim") === "fail" || verdict("spf") === "fail" ? "SenderFailed" : "SenderNotChecked";
+  const verdicts = senderVerdicts(authentication);
+  if (verdicts === undefined) return "SenderNotChecked";
+  const of = (method: string) => verdicts.filter((said) => said.method === method);
+  const isTheSite = (domain: string | undefined) => domain !== undefined && hostBaseDomain(domain) === site;
+  const dmarc = of("dmarc");
+  const named = dmarc.map(({ details }) => domainNamed(details, String.raw`header\.from`));
+  if (dmarc.some(({ verdict }) => verdict === "fail") || named.some((domain) => domain !== undefined && !isTheSite(domain))) return "SenderFailed";
+  if (dmarc.length > 1) return "SenderNotChecked";
+  if (dmarc[0]?.verdict === "pass") return isTheSite(named[0]) ? "SenderPassed" : "SenderNotChecked";
+  if (of("dkim").some(({ verdict, details }) => verdict === "pass" && isTheSite(domainNamed(details, String.raw`header\.i`) ?? domainNamed(details, String.raw`header\.d`)))) return "SenderPassed";
+  return [...of("dkim"), ...of("spf")].some(({ verdict }) => verdict === "fail") ? "SenderFailed" : "SenderNotChecked";
 }
 
 function payeeOf(from: string, site: string): string {

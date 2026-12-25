@@ -186,6 +186,9 @@ one or two letters away from a company she uses shows only a caution: "This may
 not be a real bill. Don't pay it from this email." No question and no button.
 When the sender could not be checked, Grace says so beside the question, and when
 it may be the same as another bill of hers, she says that too.
+The check is read only from the verdict the mail service itself gives. An address,
+a note or quoted words inside its answer that look like a passed check count for
+nothing, and two verdicts or one that is not clear count as not checked.
 
 ```quint
 type SenderCheck = SenderPassed | SenderFailed | SenderNotChecked
