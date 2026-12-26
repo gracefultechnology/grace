@@ -16,12 +16,14 @@ import {
   trySharePhoto,
   validOpening,
   type AppClose,
+  type BillPayment,
   type EventHandoff,
   type EventRow,
   type PhotoHandoff,
   type PhotoShareRequest,
   type Registry,
   type TaskOpening,
+  type TaskSource,
 } from "../gen/app__handoffs.effect.vibe"
 import { billSelection, type Mailbox } from "../gen/app__email.effect.vibe"
 import { selectedOccurrence, type CalendarView } from "../gen/app__calendarView.effect.vibe"
@@ -35,6 +37,8 @@ function ownerOfAccount(account: GraceAccount | undefined): string {
 }
 
 export service Handoffs {
+  readonly opened: Ref.Ref<TaskSource | undefined>
+  readonly payments: SubscriptionRef.SubscriptionRef<readonly BillPayment[]>
   get(): Registry!!
   openFromEmail(mailbox: Mailbox): boolean!!
   openFromCalendar(view: CalendarView): boolean!!
@@ -48,6 +52,12 @@ export const handoffs = Layer.provide(
     const registry = try HandoffRegistry
     const workspace = try Workspaces
     const setup = try Setup
+    const opened = try Ref.make<TaskSource | undefined>(undefined)
+    const payments = try SubscriptionRef.make<readonly BillPayment[]>([])
+
+    effect function stillNeedsPaying(source: TaskSource) {
+      return offersHelpToPay(source, commitmentForSource(source, try workspace.get(), try SubscriptionRef.get(payments)))
+    }
 
     effect function ensureOwner(owner: string) {
       const current = try registry.get()
@@ -60,7 +70,7 @@ export const handoffs = Layer.provide(
     effect function openTask(opening: TaskOpening) {
       if (!validOpening(opening)) return false
       const bill = opening.source.key.kind === "BillPay"
-      if (bill && !offersHelpToPay(opening.source, commitmentForSource(opening.source, try workspace.get()))) return false
+      if (bill && !(try stillNeedsPaying(opening.source))) return false
       const owner = opening.source.key.owner
       if (!(try ensureOwner(owner))) return false
       const current = try registry.get()
@@ -79,12 +89,14 @@ export const handoffs = Layer.provide(
       const origin = opening.source.key.origin
       const latest = try workspace.get()
       if (!origin || latest.device.contextVersion !== opening.context.deviceVersion ||
-          (bill && !offersHelpToPay(opening.source, commitmentForSource(opening.source, latest)))) return false
+          (bill && !(try stillNeedsPaying(opening.source)))) return false
       if (latest.device.surface !== "Browser") {
-        const opened = workspace.send({ type: "visit", destination: "Browser" }, sentBy("Person")) catch () => undefined
-        if (!opened) return false
+        const visited = workspace.send({ type: "visit", destination: "Browser" }, sentBy("Person")) catch () => undefined
+        if (!visited) return false
       }
-      return (workspace.send({ type: "changePage", browserInput: { tag: "Navigate", url: origin } }, sentBy("Person")) catch () => undefined) !== undefined
+      if ((workspace.send({ type: "changePage", browserInput: { tag: "Navigate", url: origin } }, sentBy("Person")) catch () => undefined) === undefined) return false
+      try Ref.set(opened, bill ? opening.source : undefined)
+      return true
     }
 
     try fork.scoped Stream.runForEach(
@@ -94,7 +106,17 @@ export const handoffs = Layer.provide(
       },
     )
 
+    // spec/app/handoffs.md, "A bill shows the result of the payment begun from it, and no other bill does"
+    try fork.scoped Stream.runForEach(
+      Stream.changes(Stream.map(workspace.changes, (w) => w.device.surface === "Home")),
+      effect (home) => {
+        if (home && (try workspace.get()).device.surface === "Home") try Ref.set(opened, undefined)
+      },
+    )
+
     return {
+      opened,
+      payments,
       get: () => registry.get(),
       openFromEmail: effect (mailbox) => {
         const w = try workspace.get()

@@ -121,7 +121,7 @@ public final class GraceAccount extends ElizaSignInPlugin {
  }
 
  @Override public void load() {
-  recovery = new GracePasswordRecovery(getActivity(), this);
+  recovery = new GracePasswordRecovery(getActivity(), this::authorizePasswordBackup, this::cancelPasswordBackup);
   guide = new GraceBrowserGuide(getContext());
   speech = new GraceCloudSpeech(getContext());
   mailReads = CloudRequests.forMailReads(getContext().getCacheDir());

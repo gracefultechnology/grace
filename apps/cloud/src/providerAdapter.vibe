@@ -212,18 +212,12 @@ import {
 
 export type { AdapterServerConfig, RunningAdapterServer }
 
-export interface CachedRideQuoteLocations {
-  readonly pickup: { readonly latitude: number; readonly longitude: number; readonly address: string }
-  readonly dropoff: { readonly latitude: number; readonly longitude: number; readonly address: string }
-}
-
 export interface ProviderAdapterDeps {
   readonly fetchImpl?: typeof fetch
   readonly nowMs?: () => number
   readonly onLog?: (entry: Readonly<Record<string, unknown>>) => void
   readonly idempotencyStore?: AdapterIdempotencyStore
   readonly uberTokenCache?: UberOAuthTokenCache
-  readonly rideQuoteContextCache?: Map<string, CachedRideQuoteLocations>
 }
 
 type AdapterReceipt = Receipt<"cloud__providerAdapters", string, string>
@@ -242,7 +236,6 @@ interface RequestContext {
   readonly idempotencyKey: string | undefined
   readonly idempotencyStore: AdapterIdempotencyStore
   readonly uberTokenCache: UberOAuthTokenCache
-  readonly rideQuoteContextCache: Map<string, CachedRideQuoteLocations>
   readonly nowMillis: number
   readonly nowSec: number
   readonly env: ProviderAdapterEnv
@@ -312,6 +305,7 @@ const RideTripCreateBodySchema = Schema.Struct({
   pickup: Schema.optionalKey(AdapterGeoPointSchema),
   dropoff: Schema.optionalKey(AdapterGeoPointSchema),
   pickupTimeMin: PositiveAdapterInt,
+  pickupAt: Schema.optionalKey(PositiveAdapterInt),
   mobilityClass: Schema.NonEmptyString,
   driverNote: Schema.String,
   rider: Schema.optionalKey(
@@ -362,7 +356,7 @@ function decodeLyftTripSummary(raw: unknown): typeof UberTripSummarySchema.Type 
   return Option.getOrUndefined(
     Schema.decodeUnknownOption(UberTripSummarySchema)({
       tripRef,
-      status: normalizeUberStatus(rawStatus),
+      status: normalizeUberStatus(rawStatus) ?? "processing",
       ...(typeof rec.eta_min === "number" && Number.isInteger(rec.eta_min) && rec.eta_min >= 0 ? { etaMin: rec.eta_min } : {}),
       ...(typeof rec.fare_cents === "number" && Number.isInteger(rec.fare_cents) && rec.fare_cents >= 0 ? { fareCents: rec.fare_cents } : {}),
     }),
@@ -762,10 +756,24 @@ effect function handleWebhookRoute(
     const accepted = try sendAdapterEvent({ type: "acceptUberHealthWebhook" }, adapterCalledBy("UberHealthWebhook"))
     receipts.push(fileReceipt("cloud__providerAdapters", "uber-health-webhook-verified", accepted))
   }
+  const reported = verified.event
+  if (reported === undefined) {
+    try emitAdapterLog(ctx.deps, {
+      event: "provider_webhook_unknown_status",
+      correlationId: ctx.correlationId,
+      provider,
+      method: ctx.method,
+      path: ctx.pathname,
+      status: 200,
+      outcome: "not_forwarded",
+    })
+    return { response: adapterJsonResponse(200, { accepted: true }, ctx.correlationId), receipts }
+  }
   // spec/concierge/ridePlanning.md, "Story: Ride day"
-  let event = verified.event
-  if (event.provider === "UberHealth" && (event.status === "arriving" || event.status === "in_progress") && isUberHealthConfigured(ctx.env)) {
-    const summary = try promise(() => getUberTrip(uberCallCtx(ctx), verified.event.providerRef))
+  let event = reported
+  const tellsOfDriver = event.status === "accepted" || event.status === "arriving" || event.status === "in_progress"
+  if (event.provider === "UberHealth" && tellsOfDriver && isUberHealthConfigured(ctx.env)) {
+    const summary = try promise(() => getUberTrip(uberCallCtx(ctx), reported.providerRef))
     if (summary.ok && summary.data.tripRef === event.providerRef && summary.data.status === event.status && summary.data.driver !== undefined) {
       event = {
         ...event,
@@ -793,7 +801,7 @@ effect function handleWebhookRoute(
       path: ctx.pathname,
       status: forwarded.status,
       outcome: forwarded.error,
-      detail: { eventId: verified.event.eventId, attempts: forwarded.attempts },
+      detail: { eventId: reported.eventId, attempts: forwarded.attempts },
     })
     return {
       response: adapterJsonResponse(
@@ -813,10 +821,10 @@ effect function handleWebhookRoute(
     path: ctx.pathname,
     status: 200,
     outcome: "forwarded",
-    detail: { eventId: verified.event.eventId, providerRef: verified.event.providerRef, status: verified.event.status },
+    detail: { eventId: reported.eventId, providerRef: reported.providerRef, status: reported.status },
   })
   return {
-    response: adapterJsonResponse(200, { accepted: true, eventId: verified.event.eventId }, ctx.correlationId),
+    response: adapterJsonResponse(200, { accepted: true, eventId: reported.eventId }, ctx.correlationId),
     receipts,
   }
 }
@@ -1138,22 +1146,11 @@ effect function handleUberHealthRoutes(
       receipts,
       logRequestDetail: true,
       execute: async (reqBody) => {
-        const result = await (
+        return await (
           defaultLyft || reqBody.provider === "LyftConcierge"
             ? requestLyftQuote(ctx, reqBody)
             : requestUberQuote(uCtx, reqBody)
         )
-        if (result.ok) {
-          if (ctx.rideQuoteContextCache.size >= 1000) {
-            const oldest = ctx.rideQuoteContextCache.keys().next().value
-            if (oldest !== undefined) ctx.rideQuoteContextCache.delete(oldest)
-          }
-          ctx.rideQuoteContextCache.set(result.data.quoteRef, {
-            pickup: reqBody.pickup,
-            dropoff: reqBody.dropoff,
-          })
-        }
-        return result
       },
     })
   }
@@ -1165,21 +1162,9 @@ effect function handleUberHealthRoutes(
       receipts,
       idempotencyScope: defaultLyft ? "lyft-concierge:/v1/trips" : "uber-health:/v1/trips",
       logRequestDetail: true,
-      execute: (reqBody) => {
-        const cachedLocations =
-          reqBody.quoteRef === undefined ? undefined : ctx.rideQuoteContextCache.get(reqBody.quoteRef)
-        const resolvedBody =
-          cachedLocations === undefined
-            ? reqBody
-            : {
-                ...reqBody,
-                pickup: reqBody.pickup ?? cachedLocations.pickup,
-                dropoff: reqBody.dropoff ?? cachedLocations.dropoff,
-              }
-        return defaultLyft || resolvedBody.provider === "LyftConcierge"
-          ? createLyftTrip(ctx, resolvedBody)
-          : createUberTrip(uCtx, resolvedBody, ctx.idempotencyKey)
-      },
+      execute: (reqBody) => defaultLyft || reqBody.provider === "LyftConcierge"
+        ? createLyftTrip(ctx, reqBody)
+        : createUberTrip(uCtx, reqBody, ctx.idempotencyKey),
     })
   }
   if (ctx.method === "GET" && normalizedPath === "/v1/trips") {
@@ -1220,7 +1205,6 @@ export effect function handleProviderAdapterRequest(
     idempotencyKey: readSafeIdempotencyKey(request),
     idempotencyStore: deps?.idempotencyStore ?? createAdapterIdempotencyStore(),
     uberTokenCache: deps?.uberTokenCache ?? new UberOAuthTokenCache(),
-    rideQuoteContextCache: deps?.rideQuoteContextCache ?? new Map(),
     nowMillis,
     nowSec: Math.floor(nowMillis / 1000),
     env,
@@ -1299,7 +1283,6 @@ export effect function startProviderAdapterServer(options: StartProviderAdapterO
     ...options.deps,
     idempotencyStore: options.deps?.idempotencyStore ?? createAdapterIdempotencyStore(),
     uberTokenCache: options.deps?.uberTokenCache ?? new UberOAuthTokenCache(),
-    rideQuoteContextCache: options.deps?.rideQuoteContextCache ?? new Map(),
   }
   const runtime = ManagedRuntime.make(providerAdapterMachineLayer)
   const handler = async (request: Request): Promise<Response> => {

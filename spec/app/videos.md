@@ -8,6 +8,9 @@ one button: the newest clip's poster with its sender's face, "Susan ·
 Tuesday", or "New from Susan" until she has watched it; it has no Play of
 its own.
 
+A show that is a website's link opens in Internet, as a website she visits,
+and not in the player.
+
 The tablet's video player alone says when a video plays and when it ended;
 the app never claims either on its own. Clip hosting and the show player are
 services that must be set up for the household; until one is, Videos says
@@ -27,7 +30,8 @@ loading until the player says it plays, or that it failed. Grace's end
 screen, with Watch again and Next, shows only after the player says the
 video ended. Pause, Play again, Watch again and Close are hers; playing
 again also waits for the player to say it plays. A clip counts as watched
-once the player said it played.
+once the player said it played. Leaving Videos pauses a video that plays and
+closes one still loading, so the radio can play again.
 
 ```quint
 type VideoActor = Viewer | VideoPlayer | VideoHost

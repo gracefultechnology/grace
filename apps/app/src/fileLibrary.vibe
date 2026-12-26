@@ -3,7 +3,7 @@ import type { Accepted, SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
 import {
   anyFile, apply, drawnWidth, sizeWithin, wholeSize, type admits as fileAdmits, type FileDays, type FileKind, type FileNeed, type Files, type FileText, type Event, type SavedFile, enabled, fileAt, findFileAction, foundFiles,
-  graceFilesCancelScanCall, graceFilesCaptureCall, graceFilesCloseCall, graceFilesContentCall, graceFilesFinishScanCall, graceFilesForgetCall, graceFilesListCall, graceFilesOpenCall, graceFilesPreviewCall, graceFilesRemoveCall, graceFilesRestoreCall,
+  graceFilesCancelScanCall, graceFilesCaptureCall, graceFilesCloseCall, graceFilesFinishScanCall, graceFilesForgetCall, graceFilesListCall, graceFilesOpenCall, graceFilesPreviewCall, graceFilesRemoveCall, graceFilesRestoreCall,
   graceFilesScanPageCall, initial, isPaged, isScanOf, noScan, pageKept, pagePhotographed, type PaperScan, kindWords, needFor, photos as libraryPhotos, sameApp, sameAsset, savedWords, savesScan, takesPage, type step, validCatalog, type ValidCatalog,
 } from "../gen/app__files.effect.vibe"
 import { enabled as deskEnabled, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
@@ -16,13 +16,17 @@ import { invokeNativeCall, nativePlatformFor, queryNativeCall, runNativeCall } f
 import { Handoffs } from "./handoffs.vibe"
 import { Mail } from "./mail.vibe"
 import { type AccountBridge } from "./accountPlugin.ts"
-import { adding, completion, Content, FileCatalog as Catalog, FileEntry as Entry, fileId, FileLease as Lease, FileStorage, Library, filesAccount, accountRefreshes, Preview, refusedAs, savedFile, ScannedPage, type Origin, whileAdding } from "./files.vibe"
+import { adding, completion, FileCatalog as Catalog, FileEntry as Entry, fileId, FileLease as Lease, FileStorage, Library, filesAccount, accountRefreshes, Preview, refusedAs, savedFile, ScannedPage, type Origin, whileAdding } from "./files.vibe"
 import { recordFilesReceipt } from "./receipts.vibe"
 import { cancelFileSpeech, speakFileText } from "./filesPlugin.ts"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
 
 const importId = fileId
 const libraryOnScreen = (surface: string) => surface === "Photos" || surface === "Documents"
 schema AttachmentImport { id?: importId }
+// spec/app/files.md, "Close and restart stop previews without inventing a storage result"
+schema KeptMarks { readonly seen: readonly string[]; readonly sent: readonly string[] }
+const marksKey = (owner: string) => `grace:files:v1:${owner}`
 
 type Closed = { kind: "out" | "signedOut" | "opening" | "unavailable" | "unsupported" }
 type Ready = {
@@ -41,7 +45,7 @@ type Command =
   | { kind: "deletePhoto" | "deleteFile"; id: string; lease: string; generation: number }
   | { kind: "undoDelete" | "forgetDeleted" }
   | { kind: "sharePhoto"; id: string; lease: string; generation: number }
-  | { kind: "sendToFamily"; id: string; lease: string; generation: number; member: string; name?: string; fileKind?: "photo" | "document" }
+  | { kind: "sendToFamily"; id: string; lease: string; generation: number; member: string }
   | { kind: "startSlideshow" | "stopSlideshow" | "nextSlide" | "advanceSlide" }
   | { kind: "readAloud"; id: string; text: string }
   | { kind: "stopReading" }
@@ -444,11 +448,11 @@ function createSlideshowAndShareOps(
   latest: SubscriptionRef.SubscriptionRef<FileSnapshot>,
   serial: Semaphore.Semaphore,
   scope: Scope.Scope,
-  careOption: Option.Option<CarePlatform.Shape>,
   advance: AdvanceFile,
   keep: (ready: Ready) => void!FilesRejected,
 ) {
   let slideshowFiber: Fiber.Fiber<void, never> | undefined
+  let speechFiber: Fiber.Fiber<void, never> | undefined
 
   effect function stopSlideshowFiber() {
     const running = slideshowFiber
@@ -457,7 +461,24 @@ function createSlideshowAndShareOps(
   }
 
   effect function cancelSpeech() {
+    const speaking = speechFiber
+    speechFiber = undefined
+    if (speaking !== undefined) try Fiber.interrupt(speaking)
     Effect.try(() => { cancelFileSpeech() }) catch () => undefined
+  }
+
+  // spec/app/files.md, "Read it to me reads the page on screen, never a paper set aside or kept for Susan only"
+  effect function readAloud(ready: Ready, command: Extract<Command, { kind: "readAloud" }>) {
+    try cancelSpeech()
+    try keep({ ...ready, readingId: undefined })
+    const told = Stream.callback<boolean>((events) => sync(() => {
+      speakFileText(command.text, (speaking) => { Queue.offerUnsafe(events, speaking) })
+    }))
+    speechFiber = try fork.in(scope) Effect.ignore(Stream.runForEach(Stream.takeUntil(told, (speaking) => !speaking), (speaking) => serial.withPermit(effect {
+      const current = try SubscriptionRef.get(latest)
+      if (current.kind === "ready" && current.lease === ready.lease) try keep({ ...current, readingId: speaking ? command.id : undefined })
+    })))
+    return true
   }
 
   effect function startSlideshow(ready: Ready) {
@@ -510,6 +531,7 @@ function createSlideshowAndShareOps(
     return true
   }
 
+  // spec/app/files.md, "Sending a photo or a paper to family says Sent only once their phone has it"
   effect function sendToFamily(ready: Ready, command: Extract<Command, { kind: "sendToFamily" }>) {
     if (ready.lease !== command.lease || !enabled(ready.model, { type: "sendToFamily", id: command.id, generation: command.generation, member: command.member }, "FileUser")) {
       return false
@@ -520,37 +542,6 @@ function createSlideshowAndShareOps(
       generation: command.generation,
       member: command.member,
     }, "FileUser")
-    const targetEntry = fileAt(ready.model, command.id)
-    const itemName = command.name ?? targetEntry.name
-    const itemKind: "photo" | "document" = command.fileKind ?? (isPaged(targetEntry.kind) ? "document" : "photo")
-    let contentBytes: Uint8Array | undefined
-    if (itemKind === "document" && port !== undefined) {
-      const rawContent = runNativeCall(
-        graceFilesContentCall.instance,
-        nativePlatformFor(graceFilesContentCall.instance),
-        () => tryPromise(() => port.content({ lease: ready.lease, id: command.id })),
-      ) catch () => undefined
-      const decoded = rawContent === undefined ? undefined : (Schema.decodeUnknownEffect(Content)(rawContent) catch () => undefined)
-      if (decoded !== undefined) {
-        contentBytes = Effect.try(() => {
-          const binary = atob(decoded.data)
-          const bytes = new Uint8Array(binary.length)
-          for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
-          return bytes
-        }) catch () => undefined
-      }
-    }
-    let succeeded = false
-    if (Option.isSome(careOption)) {
-      const afterShare = try careOption.value.shareMediaWithFamily({
-        kind: itemKind,
-        id: command.id,
-        name: itemName,
-        recipientId: command.member,
-        content: contentBytes,
-      })
-      succeeded = afterShare.lastNotice === null
-    }
     try advance({ ...sending, busy: false }, {
       type: "familyReceived",
       familyReceipt: {
@@ -558,14 +549,14 @@ function createSlideshowAndShareOps(
         generation: sending.model.generation,
         id: command.id,
         member: command.member,
-        succeeded,
-        evidence: succeeded ? "enclave-delivery" : "",
+        succeeded: false,
+        evidence: "",
       },
     }, "FileHost")
-    return succeeded
+    return false
   }
 
-  return { stopSlideshowFiber, cancelSpeech, startSlideshow, nextSlide, stopSlideshow, sendToFamily }
+  return { stopSlideshowFiber, cancelSpeech, readAloud, startSlideshow, nextSlide, stopSlideshow, sendToFamily }
 }
 
 effect function watchFileLibraryStreams(
@@ -702,6 +693,16 @@ effect function startedFind(current: Ready, find: FileFind): (Ready | undefined)
   return { ...current, model: proof.state, finds: current.finds + 1, image: undefined, issue: false }
 }
 
+effect function keepMarks(storage: KeyValueStore.KeyValueStore, owner: string, kept: KeptMarks) {
+  const marks = try Effect.orDie(Schema.encodeEffect(Schema.fromJsonString(KeptMarks))(kept))
+  storage.set(marksKey(owner), marks) catch () => undefined
+}
+
+effect function keptMarks(storage: KeyValueStore.KeyValueStore, owner: string) {
+  const raw = storage.get(marksKey(owner)) catch () => undefined
+  return Schema.decodeUnknownEffect(Schema.fromJsonString(KeptMarks))(raw) catch () => ({ seen: [], sent: [] })
+}
+
 export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(FileLibrary, effect {
   const { port, additions } = try FileStorage
   const desk = try Workspaces
@@ -715,6 +716,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
   const home = try SubscriptionRef.make<FileHome | undefined>(undefined)
   const serial = try Semaphore.make(1)
   const scope = try Scope.Scope
+  const storage = try KeyValueStore.KeyValueStore
   let lastTab: Files["tab"] = initial.tab
 
   effect function admitted() {
@@ -726,6 +728,9 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
     const current = try SubscriptionRef.get(latest)
     if (current.kind !== "ready" || current.lease !== ready.lease || (try admitted()) !== ready.owner) throw new FilesRejected()
     try SubscriptionRef.set(latest, ready)
+    const { seen, sent } = ready.model
+    if (seen === current.model.seen && sent === current.model.sent) return
+    try keepMarks(storage, ready.owner, { seen, sent })
   }
 
   effect function advance<E extends Event>(ready: Ready, event: E, actor: (typeof fileAdmits)[E["type"]][number]) {
@@ -818,11 +823,12 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
     }
     const attachmentImport = try readAttachmentImport(port)
     const findAuthority = try findOwner()
+    const { seen, sent } = try keptMarks(storage, owner)
     if ((try admitted()) !== owner) {
       runNativeCall(graceFilesCloseCall.instance, nativePlatformFor(graceFilesCloseCall.instance), () => tryPromise(() => port.close(opened))) catch () => undefined
       return
     }
-    const ready: Ready = { kind: "ready", owner, findAuthority, importer: Boolean(port.pick && port.capture && port.commit), lease: opened.lease, model: { ...initial, tab: lastTab }, thumbs: {}, origins: {}, listedAt: 0, finds: 0, attachmentImport, scanner: Boolean(port.scanPage && port.finishScan && port.cancelScan && port.commit), scan: noScan, size: wholeSize, readingId: undefined, busy: false, issue: false }
+    const ready: Ready = { kind: "ready", owner, findAuthority, importer: Boolean(port.pick && port.capture && port.commit), lease: opened.lease, model: { ...initial, tab: lastTab, seen: [...seen], sent: [...sent] }, thumbs: {}, origins: {}, listedAt: 0, finds: 0, attachmentImport, scanner: Boolean(port.scanPage && port.finishScan && port.cancelScan && port.commit), scan: noScan, size: wholeSize, readingId: undefined, busy: false, issue: false }
     try SubscriptionRef.set(latest, ready)
     load(ready) catch effect () => {
       if (try admitted()) try SubscriptionRef.set(latest, { kind: "unavailable" })
@@ -836,8 +842,8 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
   const sharePhoto = (ready: Ready, command: Extract<Command, { kind: "sharePhoto" }>) =>
     sharePhotoViaHandoff(ready, command, desk, mail, handoff, keep)
 
-  const { stopSlideshowFiber, cancelSpeech, startSlideshow, nextSlide, stopSlideshow, sendToFamily } =
-    createSlideshowAndShareOps(port, latest, serial, scope, careOption, advance, keep)
+  const { stopSlideshowFiber, cancelSpeech, readAloud, startSlideshow, nextSlide, stopSlideshow, sendToFamily } =
+    createSlideshowAndShareOps(port, latest, serial, scope, advance, keep)
 
   const advanceHost = (ready: Ready, event: SentBy<Event, typeof fileAdmits, "FileHost">) => advance(ready, event, "FileHost")
   try watchCallStopsSlideshow(careOption, latest, serial, stopSlideshowFiber, advanceHost)
@@ -870,19 +876,14 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
       case "deleteFile":
         try stopSlideshowFiber()
         try cancelSpeech()
-        return try deleteFile(current, command)
+        return try deleteFile({ ...current, readingId: undefined }, command)
       case "sharePhoto": return try sharePhoto(current, command)
       case "sendToFamily": return try sendToFamily(current, command)
       case "startSlideshow": return try startSlideshow(current)
       case "stopSlideshow": return try stopSlideshow(current)
       case "nextSlide":
       case "advanceSlide": return try nextSlide(current)
-      case "readAloud": {
-        try cancelSpeech()
-        Effect.try(() => { speakFileText(command.text) }) catch () => undefined
-        try keep({ ...current, readingId: command.id })
-        return true
-      }
+      case "readAloud": return try readAloud(current, command)
       case "stopReading": {
         try cancelSpeech()
         try keep({ ...current, readingId: undefined })

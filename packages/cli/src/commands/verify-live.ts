@@ -127,10 +127,12 @@ async function probeZoneOneEnclave(enclaveOrigin: string): Promise<ZoneOneProbeS
   }
 }
 
+const VERIFY_LIVE_USAGE = "pnpm cli verify-live [--stage staging|production] [--api-url <url>] [--web-url <url>] [--companion-url <url>] [--concierge-url <url>] [--enclave-url <url>] [--json]";
+
 export const verifyLiveCommand = defineCommand({
   name: "verify-live",
   summary: "Verify live Grace Cloud API, Web, Companion, Concierge, and Zone-1 enclave health and isolation",
-  usage: "pnpm cli verify-live [--stage staging|production] [--api-url <url>] [--web-url <url>] [--companion-url <url>] [--concierge-url <url>] [--enclave-url <url>] [--json]",
+  usage: VERIFY_LIVE_USAGE,
   flags: {
     stage: {
       kind: "string",
@@ -158,16 +160,12 @@ export const verifyLiveCommand = defineCommand({
       description: "Override Zone-1 HIPAA enclave origin URL to probe",
     },
   },
-  run: async ({ flags }) => {
+  run: async ({ flags, positionals }) => {
+    if (positionals.length > 0) return { ok: false, message: `Usage: ${VERIFY_LIVE_USAGE}`, exitCode: 2 };
     const stageKey = parseVerifyLiveStage(flags.stage);
     if (stageKey === undefined) {
-      return {
-        ok: false,
-        message: `Invalid --stage "${String(flags.stage)}": expected staging or production.`,
-        exitCode: 2,
-      };
+      return { ok: false, message: `Invalid --stage "${String(flags.stage)}": expected staging or production.`, exitCode: 2 };
     }
-
     const { verifyDeploymentEndpoints } = await import("vibestack/alchemy");
     const defaults = stageOrigins[stageKey];
     const hasCustomOrigins =

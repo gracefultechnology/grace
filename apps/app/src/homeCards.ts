@@ -1,11 +1,12 @@
-// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: See video calling on Home"; spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "Story: See the radio on Home"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/videos.md, "Story: See videos on Home"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
+// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/shell.md, "Offline, a card fed by the internet keeps what it last showed and never shows something happening now"; spec/shared/calling.md, "Story: See video calling on Home"; spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "Story: See the radio on Home"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/videos.md, "Story: See videos on Home"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
 import { rideGlance } from "@repo/concierge";
-import { personOf } from "@repo/shared";
+import { othersOnCall, personOf } from "@repo/shared";
 import type { HomeMusicCardProps, HomeServiceCardProps } from "@repo/ui";
 import { rideLineIsLive } from "../gen/app__shell.ts";
 import { musicGlance } from "../gen/app__music.ts";
 import { videoGlance } from "../gen/app__videos.ts";
 import { type CarePlatformSnapshot, primaryHelperNameOf } from "./carePlatform.vibe";
+import { ridesAt } from "./care/model.vibe";
 import { reminderSummary, reminderTabletStatus } from "./care/reminders.ts";
 import { dayOf } from "./calendarWindow.vibe";
 import type { FileHome } from "./fileLibrary.vibe";
@@ -17,11 +18,12 @@ export function greetingNameOf(snapshot: CarePlatformSnapshot): string | undefin
 
 export function activeCallNameOf(snapshot: CarePlatformSnapshot): string {
   const { remote, circle } = snapshot;
-  const other = remote.joined.find((id) => id !== "senior") ?? remote.withWhom;
-  if (other === "graceHelp") return "Grace Help";
-  const found = other ? personOf(circle, other).name : "";
-  if (found !== "") return found;
-  return other ? other.charAt(0).toUpperCase() + other.slice(1) : "Family";
+  const others = othersOnCall(remote);
+  const named = others.length > 0 ? others : [remote.withWhom].filter((id) => id !== "");
+  return named.map((id) => {
+    if (id === "graceHelp") return "Grace Help";
+    return personOf(circle, id).name || id.charAt(0).toUpperCase() + id.slice(1);
+  }).join(", ") || "Family";
 }
 
 export function buildVideoCallingCard(
@@ -30,15 +32,7 @@ export function buildVideoCallingCard(
   open: { readonly disabled: boolean; readonly onClick: () => void },
 ): HomeServiceCardProps {
   const { remote, circle } = snapshot;
-  if (!online) {
-    return {
-      title: "Video calling",
-      status: "Last updated a few minutes ago",
-      rows: [],
-      ...open,
-    };
-  }
-  if (remote.phase === "Live") {
+  if (online && remote.phase === "Live") {
     const name = activeCallNameOf(snapshot);
     return {
       title: "Video calling",
@@ -67,7 +61,7 @@ export function buildVideoCallingCard(
   });
   return {
     title: "Video calling",
-    status: names.length > 0 ? `${names.slice(0, 2).join(" & ")} · ready` : "Not set up",
+    status: !online ? "Last updated a few minutes ago" : names.length > 0 ? `${names.slice(0, 2).join(" & ")} · ready` : "Not set up",
     rows: names.slice(0, 2).map((name, idx) => ({
       id: remote.callable[idx] ?? name,
       label: name,
@@ -245,9 +239,10 @@ export function buildRidesCard(
   snapshot: CarePlatformSnapshot,
   online: boolean,
   open: OpenCard,
+  now: number,
 ): HomeServiceCardProps {
   const helperName = primaryHelperNameOf(snapshot.circle);
-  const glance = rideGlance(snapshot.rides);
+  const glance = rideGlance(ridesAt(snapshot.rides, now));
   if (!online && (glance.rank === 0 || rideLineIsLive(glance.kind))) return offlineServiceCard("Rides", rideLineIsLive(glance.kind), open);
   const ride = snapshot.rides.rides.find((item) => item.id === glance.rideId);
   const status = {

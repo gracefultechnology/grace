@@ -64,6 +64,7 @@ import {
   loadCareCircleState,
   loadHouseholdParity,
   loadLatestMerkleBatch,
+  loadOwnJoin,
   loadPhiEnclaveState,
   loadPushTokens,
   persistCircleAccept,
@@ -98,13 +99,22 @@ export effect function handleHealth(env: EnclaveEnv, db: EnclaveDbClient, accoun
     db,
     account,
     (caller, tx) => effect {
+      const ownJoin = caller.actorRole === "SeniorOwner" ? undefined : try loadOwnJoin(tx, caller)
       const rlsRow = (try dbQuery(tx, "SELECT current_setting('app.current_household_id', true) AS active_household, current_setting('app.current_actor_role', true) AS active_role")).rows[0]
       const activeRls = typeof rlsRow?.active_household === "string" ? rlsRow.active_household : ""
       const activeRole = typeof rlsRow?.active_role === "string" ? rlsRow.active_role : ""
-      return { caller, activeRls, activeRole }
+      return { caller, ownJoin, activeRls, activeRole }
     },
-    { lock: "shared" },
+    { lock: "shared", admitWaiting: true },
   )
+  // spec/companion/index.md, "Story: Join Margaret's circle"
+  if (result.caller.memberStatus !== "ActiveMember") {
+    return enclaveJson(200, {
+      status: "ok",
+      zoneMode: env.ENCLAVE_ZONE_MODE ?? "two-zone-hipaa",
+      waitingForHerYes: result.ownJoin,
+    })
+  }
   const allZoneOneVerified = ZONE_ONE_BAA_ENDPOINTS.every((ep) => isEndpointZoneOneBaa(ep))
   const orangeProxyBlocked = !isEndpointZoneOneBaa("CloudflareOrangeProxy")
   return enclaveJson(200, {
@@ -114,6 +124,7 @@ export effect function handleHealth(env: EnclaveEnv, db: EnclaveDbClient, accoun
     householdId: result.caller.householdId,
     memberId: result.caller.memberId,
     actorRole: result.caller.actorRole,
+    ...(result.ownJoin !== undefined ? { joined: result.ownJoin } : {}),
     hdekStatus: result.caller.hdekStatus,
     rlsEnforced: result.activeRls === result.caller.householdId && result.activeRole.length > 0,
     rlsActiveHousehold: result.activeRls,
@@ -533,7 +544,6 @@ export effect function handleZoneTwoDispatch(
       dispatchZoneTwoProjectedPayload({
         env,
         projected: prepared.projected,
-        ...(body.targetPath === undefined ? {} : { targetPath: body.targetPath }),
         ...(body.pushToken === undefined ? {} : { pushToken: body.pushToken }),
         ...(body.pushPlatform === undefined ? {} : { pushPlatform: body.pushPlatform }),
       }),
@@ -819,6 +829,7 @@ export effect function handleCirclePost(
 ) {
   const body = try decodeBodyWith(request, decodeCareCircleBody)
   const inviteTokenHash = body.action === "accept" ? sha256HexUtf8(body.inviteToken) : undefined
+  const remoteControlOn = isRemoteControlEnabled(env.GRACE_ENABLE_REMOTE_CONTROL, isVideoCallingEnabled(env.GRACE_ENABLE_VIDEO_CALLING))
   const txOptions =
     body.action === "accept" && inviteTokenHash !== undefined
       ? { inviteAcceptance: { memberId: body.memberId, tokenHash: inviteTokenHash } }
@@ -883,6 +894,7 @@ export effect function handleCirclePost(
             auditSeq: audit.record.seq,
           },
           alertCategory: undefined,
+          alertNumber: 0,
           alertEventId: "",
           alertPushTokens: [] as readonly { readonly memberId: string; readonly deviceId: string; readonly platform: "apns" | "fcm" | "apns_voip"; readonly token: string }[],
         }
@@ -901,22 +913,14 @@ export effect function handleCirclePost(
         })
         return { kind: "responded" as const, response }
       }
-      if (
-        body.action === "setRemoteControlEnabled" &&
-        body.on &&
-        !isRemoteControlEnabled(env.GRACE_ENABLE_REMOTE_CONTROL, isVideoCallingEnabled(env.GRACE_ENABLE_VIDEO_CALLING))
-      ) {
+      if (body.action === "setRemoteControlEnabled" && body.on && !remoteControlOn) {
         const response = try auditedDeny(tx, caller.householdId, "Auth", "circle.setRemoteControlEnabled.remote_control_disabled", "AuditEnclaveService", 403, {
           error: "remote_control_disabled",
           action: body.action,
         })
         return { kind: "responded" as const, response }
       }
-      if (
-        (body.action === "setScreenView" || body.action === "setScreenControl") &&
-        body.allowed &&
-        !isRemoteControlEnabled(env.GRACE_ENABLE_REMOTE_CONTROL, isVideoCallingEnabled(env.GRACE_ENABLE_VIDEO_CALLING))
-      ) {
+      if ((body.action === "setScreenView" || body.action === "setScreenControl") && body.allowed && !remoteControlOn) {
         const response = try auditedDeny(tx, caller.householdId, "Auth", `circle.${body.action}.remote_control_disabled`, "AuditEnclaveService", 403, {
           error: "remote_control_disabled",
           action: body.action,
@@ -1013,15 +1017,16 @@ export effect function handleCirclePost(
               householdId: caller.householdId,
               action: body.action,
               ...(issuedInvite === undefined ? {} : issuedInvite),
-              state: next,
+              ...(body.action === "accept" ? {} : { state: next }),
               auditSeq: audit.record.seq,
             },
             alertCategory:
               body.action === "reportHomeHazard"
-                ? "home_hazard_alert"
+                ? "home_problem"
                 : body.action === "askSusanForHelp"
-                  ? "help_requested_alert"
+                  ? "she_asked"
                   : undefined,
+            alertNumber: next.alertsSent,
             alertEventId: `circle-${caller.householdId}-${String(audit.record.seq)}`,
             alertPushTokens,
           }
@@ -1050,6 +1055,7 @@ export effect function handleCirclePost(
         tokens: committed.alertPushTokens,
         eventId: committed.alertEventId,
         category: alertCategory,
+        alertNumber: committed.alertNumber,
       }),
     )
     return enclaveJson(committed.status, {

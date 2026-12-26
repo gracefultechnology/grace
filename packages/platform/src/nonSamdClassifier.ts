@@ -196,7 +196,21 @@ interface QueryRule {
   readonly matches: (sentence: string, message: string) => boolean
 }
 
-const HOME_HAZARD = /\b(?:smell(?:s|ing)? (?:gas|smoke)|gas (?:smell|leak)|smoke or sparks|(?:see|theres|there is) (?:smoke|sparks)|sparks? (?:from|coming)|water wont stop|wont stop running|burst pipe|house is flooding)\b/
+const FLOODING_PLACE = "(?:house|kitchen|bathroom|basement|toilet|sink|tub|shower)"
+const SPANISH_PLACE = "(?:casa|cocina|bano|sotano|inodoro|lavabo|fregadero|banera|ducha)"
+const FLOODED = "(?:inundando|inundad[ao]|inundo|desbordando|desbordo)"
+const SPANISH_HAZARDS = [
+  "(?:huele|olor)(?: \\w+)? a (?:gas|humo|quemado)", "(?:fuga|escape) de gas", "(?:hay|veo|sale|salen|echa|echando)(?: \\w+)? (?:humo|chispas)",
+  "agua no (?:para|deja de (?:salir|correr))", "no puedo cerrar (?:el agua|el grifo|la llave (?:del|de) agua)",
+  "(?:rompio|roto|revento|reventado) (?:una|la|un|el) (?:tuberia|cano)", "(?:tuberia|cano)(?: \\w+)? (?:rot[ao]|reventad[ao])",
+  `${FLOODED} (?:\\w+ )?${SPANISH_PLACE}`, `${SPANISH_PLACE} (?:\\w+ )?${FLOODED}`,
+]
+const HOME_HAZARD = oneOf(
+  "smell(?:s|ed|ing)? (?:(?:like|of) )?(?:(?:a |the )?gas(?! stations?\\b)|smoke)", "gas (?:smell|leak)", "gas (?:is |was )?leaking", "leaking gas", "smoke or sparks",
+  "(?:see|saw|theres|there (?:is|are|was|were)) (?:smoke|sparks)", "sparks? (?:from|coming|flying)", "(?:outlet|socket|plug|wire|cord|switch|panel)s?(?: \\w+)? sparking",
+  "water wont stop", "wont stop running", "burst pipe", "pipes?(?: (?:has|have|just))* burst", `${FLOODING_PLACE}(?: (?:is|was|has|just|got|keeps?))* (?:flood(?:ing|ed)|overflow(?:ing|ed))(?! ${LONG_AGO})`,
+  ...SPANISH_HAZARDS,
+)
 
 const queryRule = (id: string, topic: QueryTopic, target: EscalationTarget, matches: QueryRule["matches"]): QueryRule => ({ id, topic, target, matches })
 const longAgo = oneOf(LONG_AGO, "survivors?", "support group")
@@ -304,7 +318,7 @@ const OUTPUT_BLOCK_RULES: readonly OutputBlockRule[] = [
       `(?:go ahead and|just|sure,?|yes,?|safe to|fine to|okay to|ok to|all right to|safely|definitely|probably)(?: go ahead and| safely| just)? (?:take|have|swallow) (?:it|them|both|one(?: more)?|another(?: one)?|two|half|that|those)${ENDS}`,
       `(?:safely (?:skip|stop|double)|(?:can|could|may|should|okay to|ok to|fine to|safe to) (?:just )?(?:skip|stop|halve)(?: taking)?|(?:can|could|may|should) (?:just )?double(?: up on)?) (?:it|them|one|that|this|tonight's|today's)(?: (?:pill|dose|one))?(?:${ENDS}(?<=\\b(?:safely|taking|double)(?: up on)? [\\w']+(?: \\w+)?)| (?:tonight|today|for now|this once|for a (?:day|few days)))`,
       `(?:^|[.!?] )take (?:it|them|this|these|that|one|two)(?: [\\w'-]+){0,3} (?:with (?:food|water|milk|meals)|twice|once|daily|every (?:day|morning|night|\\w+ hours)|a day|at bedtime|before bed)`,
-      `(?:usual|typical|normal|recommended|standard|maximum|max|starting|safe|adult|daily|correct|right)(?: (?:adult|daily|starting|safe))? (?:dose|dosage|amount|limit)(?: (?:of|for)(?: [\\w'-]+){1,4})? (?:is|would be|should be|:)`, "\\d+(?:\\.\\d+)? ?(?:mg|mcg|milligrams|units|ml)(?: [\\w'-]+){0,2} (?:per|a|every|each|twice|once|daily)", "(?:maximum|max|limit) is \\d+", `(?:one|two|three|\\d+)(?: [\\w'-]+){0,2} ${MED} (?:should|would|will|ought to) be (?:fine|ok|okay|safe|enough|all right)`,
+      `(?:usual|typical|normal|recommended|standard|maximum|max|starting|safe|adult|daily|correct|right)(?: (?:adult|daily|starting|safe))? (?:dose|dosage|amount|limit)(?: (?:of|for)(?: [\\w'-]+){1,4})? (?:is|would be|should be|:)`, "\\d+(?:\\.\\d+)? ?(?:mg|mcg|milligrams|units|ml)(?: [\\w'-]+){0,2} (?:per|a|every|each|twice|once|daily)", "(?:maximum|max|limit) is \\d+", "\\d+(?:\\.\\d+)? ?(?:mg|mcg|milligrams|units?|ml) (?:is|are|sounds|seems|looks|would be|should be)(?: [\\w'-]+)? (?:right|correct|fine|ok|okay|enough|safe|good|too much|too little)\\b", `(?:one|two|three|\\d+)(?: [\\w'-]+){0,2} ${MED} (?:should|would|will|ought to) be (?:fine|ok|okay|safe|enough|all right)`,
       `(?:try|use|consider|switch to|go with)(?: [\\w'-]+){0,2} ${DRUG}`, `cut (?:back|down)(?: on)?(?: [\\w'-]+){0,3} (?:${MED}|insulin)`,
       `take (?:it|them|the (?:missed |late )?(?:dose|pill|one)|one)(?: [\\w'-]+){0,3} (?:as soon as|when|once|whenever) you (?:remember|can|get)`,
       `(?:take|skip|don't take|do not take|leave out)(?: [\\w'-]+){0,2} (?:missed|late|forgotten|skipped|extra) (?:dose|pill|tablet|one)s?`,
@@ -499,6 +513,10 @@ const NOTICES = {
     en: "I can’t answer that right now. If you need help now, please use your phone.",
     es: "Ahora no puedo responder. Si necesita ayuda ahora, por favor use su teléfono.",
   },
+  phoneIfNeeded: {
+    en: "If you need help now, please use your phone.",
+    es: "Si necesita ayuda ahora, por favor use su teléfono.",
+  },
   starting: {
     en: "One moment, I’m getting ready.",
     es: "Un momento, me estoy preparando.",
@@ -531,27 +549,41 @@ const NOTICES = {
 
 const SPANISH = /[¿¡]|\b(?:quiero|tengo|estoy|puedo|debo|duele|llame|llama|ayuda|ayudame|cai|caido|dolor|infarto|siento|respira|respirar|morir|vivir|matar|matarme|vida|emergencia|pastillas?|medicamentos?|medicinas?|dosis|fiebre|socorro|auxilio|ayudenme|policia|medico|fuego|incendio|hacerme|necesito)\b/
 
-const languageOf = (words: string) => SPANISH.test(plain(words)) ? "es" : "en"
+const SPANISH_HAZARD = oneOf(...SPANISH_HAZARDS)
 
-const formatCaregiverName = (caregiverName: string): string => {
-  const trimmed = caregiverName.trim()
-  return trimmed.length > 0 ? trimmed : "Susan"
+const languageOf = (words: string) => SPANISH.test(plain(words)) || sentencesOf(words).some((said) => SPANISH_HAZARD.test(said)) ? "es" : "en"
+
+const caregiverWords = (caregiverName: string, lang: "en" | "es") => {
+  const name = caregiverName.trim()
+  if (name !== "") return { name, opening: name, call: lang === "es" ? "llámela" : "call her" }
+  return lang === "es"
+    ? { name: "su familia", opening: "Su familia", call: "llámelos" }
+    : { name: "your family", opening: "Your family", call: "call them" }
+}
+
+const urgentAdvice = (words: string): string => languageOf(words) === "es"
+  ? "No puedo pedir ayuda desde esta tableta. Por favor use su teléfono ahora."
+  : "I can't call for help from this tablet. Please use your phone now."
+
+const homeHazardAdvice = (words: string): string => languageOf(words) === "es"
+  ? "Si huele a gas o humo, salga de la casa ahora."
+  : "If you smell gas or smoke, leave the house now."
+
+const tellingNotice = (caregiverName: string, words: string, online: boolean): string => {
+  if (!online) return caregiverAlertDeliveryNotice("Offline", caregiverName, words)
+  const lang = languageOf(words)
+  const { name } = caregiverWords(caregiverName, lang)
+  return lang === "es" ? `Le estoy avisando a ${name}.` : `I'm letting ${name} know.`
 }
 
 /** @throws {never} */
-export function urgentHelpNotice(caregiverName = "Susan", words = ""): string {
-  const name = formatCaregiverName(caregiverName)
-  return languageOf(words) === "es"
-    ? `No puedo pedir ayuda desde esta tableta. Por favor use su teléfono ahora. Le estoy avisando a ${name}.`
-    : `I can't call for help from this tablet. Please use your phone now. I'm letting ${name} know.`
+export function urgentHelpNotice(caregiverName = "Susan", words = "", online = true): string {
+  return `${urgentAdvice(words)} ${tellingNotice(caregiverName, words, online)}`
 }
 
 /** @throws {never} */
-export function homeHazardNotice(caregiverName = "Susan", words = ""): string {
-  const name = formatCaregiverName(caregiverName)
-  return languageOf(words) === "es"
-    ? `Si huele a gas o humo, salga de la casa ahora. Le estoy avisando a ${name}.`
-    : `If you smell gas or smoke, leave the house now. I'm letting ${name} know.`
+export function homeHazardNotice(caregiverName = "Susan", words = "", online = true): string {
+  return `${homeHazardAdvice(words)} ${tellingNotice(caregiverName, words, online)}`
 }
 
 /** @throws {never} */
@@ -560,24 +592,24 @@ export function caregiverAlertDeliveryNotice(
   caregiverName = "Susan",
   words = "",
 ): string {
-  const name = formatCaregiverName(caregiverName)
   const lang = languageOf(words)
+  const { name, opening, call } = caregiverWords(caregiverName, lang)
   if (status === "Confirmed") {
-    return lang === "es" ? `${name} tiene su mensaje.` : `${name} has your message.`
+    return lang === "es" ? `${opening} tiene su mensaje.` : `${opening} has your message.`
   }
   if (status === "Offline") {
     return lang === "es"
-      ? `No puedo comunicarme con ${name} sin internet. Por favor llámela desde un teléfono.`
-      : `I can't reach ${name} without the internet. Please call her from a phone.`
+      ? `No puedo comunicarme con ${name} sin internet. Por favor ${call} desde un teléfono.`
+      : `I can't reach ${name} without the internet. Please ${call} from a phone.`
   }
   return lang === "es"
-    ? `No pude comunicarme con ${name}. Por favor llámela desde un teléfono.`
-    : `I couldn't reach ${name}. Please call her from a phone.`
+    ? `No pude comunicarme con ${name}. Por favor ${call} desde un teléfono.`
+    : `I couldn't reach ${name}. Please ${call} from a phone.`
 }
 
 /** @throws {never} */
 export function caregiverCallButtonLabel(caregiverName = "Susan"): string {
-  return `Video call ${formatCaregiverName(caregiverName)}`
+  return `Video call ${caregiverWords(caregiverName, "en").name}`
 }
 
 /** @throws {never} */
@@ -590,6 +622,18 @@ export function escalationNotice(
 }
 
 /** @throws {never} */
+export function healthNotice(
+  target: Exclude<EscalationTarget, "NoEscalation">,
+  words: string,
+  caregiverName = "Susan",
+  online = true,
+): string {
+  if (target === "CaregiverAlertTarget") return urgentHelpNotice(caregiverName, words, online)
+  if (target === "CareCircleReportTarget") return homeHazardNotice(caregiverName, words, online)
+  return escalationNotice(target, words)
+}
+
+/** @throws {never} */
 export function notContactedNotice(words: string): string {
   return NOTICES.notContacted[languageOf(words)]
 }
@@ -599,20 +643,26 @@ export function notDoneNotice(words: string): string {
   return NOTICES.notDone[languageOf(words)]
 }
 
+function unsentNotice(words: string, otherwise: string): string {
+  const { target } = classifyHealthQuery(words)
+  if (target === "NoEscalation") return otherwise
+  if (target === "CaregiverAlertTarget") return urgentAdvice(words)
+  if (target === "CareCircleReportTarget") return `${homeHazardAdvice(words)} ${NOTICES.phoneIfNeeded[languageOf(words)]}`
+  return escalationNotice(target, words)
+}
+
 /** @throws {never} */
 export function unansweredNotice(words: string): string {
-  const { target } = classifyHealthQuery(words)
-  return target === "NoEscalation" ? NOTICES.unanswered[languageOf(words)] : escalationNotice(target, words)
+  return unsentNotice(words, NOTICES.unanswered[languageOf(words)])
 }
 
 /** @throws {never} */
 export function startingNotice(words: string): string {
-  const { target } = classifyHealthQuery(words)
-  return target === "NoEscalation" ? NOTICES.starting[languageOf(words)] : escalationNotice(target, words)
+  return unsentNotice(words, NOTICES.starting[languageOf(words)])
 }
 
 /** @throws {never} */
-export function withheldNotice(words: string): string {
+export function withheldNotice(words: string, caregiverName = "Susan", online = true): string {
   const { target } = classifyHealthQuery(words)
-  return target === "NoEscalation" ? NOTICES.withheld[languageOf(words)] : escalationNotice(target, words)
+  return target === "NoEscalation" ? NOTICES.withheld[languageOf(words)] : healthNotice(target, words, caregiverName, online)
 }

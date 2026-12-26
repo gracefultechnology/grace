@@ -147,21 +147,27 @@ After Margaret's own tap, Grace reads the page for its result. It proves the pay
 
 A failure counts only when the page states it, such as "Your payment was declined". "We will email you if it is declined", "Your payment will be declined if the card has expired" and a line about the fee for declined payments are neither a failure nor a payment. When a page both states a failure and shows a payment with its number, Grace is not sure and says so. A page on another website, such as a payment company's receipt, counts only when it also shows the amount she agreed to, and it never proves a failure.
 
+A page that still asks Margaret for a security code, or for an approval on her phone, proves neither that the payment went through nor that it is on its way, even beside a transaction number. "We sent a code to your phone" says nothing about the payment.
+
+A page that lists several payments or orders, such as an account's payment history, proves nothing about this one: an older row may say "Paid" or "Declined" with its own number while this payment is still open. It lists several when it shows different statuses on lines of their own, different numbers under one label, or several rows of a date with an amount. A receipt with one confirmation number, one order number and several amounts is not a list.
+
 A page that says the payment, transfer or approval is still being processed is recorded as pending, with or without a number. A scheduled payment and a booked visit are scheduled. A numbered order that the website is still working on, or that it says could still fail, is accepted and not completed. The same test reads the result of an order, a booking or a cancellation.
 
 ```quint
 type PageProof = {
   saysDone: bool, saysThanks: bool, saysPending: bool, saysFailed: bool, onlyIf: bool,
-  saysScheduled: bool, saysInWork: bool, reference: bool, sameAmount: bool, sameSite: bool
+  saysScheduled: bool, saysInWork: bool, reference: bool, sameAmount: bool, sameSite: bool,
+  asksToVerify: bool, severalShown: bool
 }
 pure def failureStated(pageProof: PageProof): bool = pageProof.saysFailed and not(pageProof.onlyIf)
 pure def provesPayment(pageProof: PageProof): bool =
   pageProof.saysDone and pageProof.reference and not(pageProof.saysPending) and not(failureStated(pageProof)) and
-  (pageProof.sameSite or pageProof.sameAmount)
+  (pageProof.sameSite or pageProof.sameAmount) and not(pageProof.asksToVerify) and not(pageProof.severalShown)
 pure def provesFailure(pageProof: PageProof): bool =
-  failureStated(pageProof) and pageProof.sameSite and not(pageProof.saysDone and pageProof.reference)
+  failureStated(pageProof) and pageProof.sameSite and not(pageProof.saysDone and pageProof.reference) and not(pageProof.severalShown)
 pure def provesPending(pageProof: PageProof): bool =
-  pageProof.saysPending and pageProof.sameSite and not(failureStated(pageProof))
+  pageProof.saysPending and pageProof.sameSite and not(failureStated(pageProof)) and
+  not(pageProof.asksToVerify) and not(pageProof.severalShown)
 pure def thanksWithoutANumber(pageProof: PageProof): bool =
   pageProof.saysThanks and not(pageProof.reference) and not(failureStated(pageProof)) and not(pageProof.saysPending)
 pure def pageOutcome(taskKind: T::TaskKind, pageProof: PageProof): CM::Outcome =
@@ -174,7 +180,8 @@ pure def pageOutcome(taskKind: T::TaskKind, pageProof: PageProof): CM::Outcome =
 pure val noNumberWords = "The page says thank you, but I don't see a confirmation number."
 pure val receiptProof: PageProof = {
   saysDone: true, saysThanks: true, saysPending: false, saysFailed: false, onlyIf: false,
-  saysScheduled: false, saysInWork: false, reference: true, sameAmount: true, sameSite: true
+  saysScheduled: false, saysInWork: false, reference: true, sameAmount: true, sameSite: true,
+  asksToVerify: false, severalShown: false
 }
 pure val pageProofValues = Set(
   receiptProof, { ...receiptProof, reference: false }, { ...receiptProof, saysPending: true },
@@ -188,10 +195,18 @@ pure val pageProofValues = Set(
   { ...receiptProof, saysInWork: true, reference: false },
   { ...receiptProof, saysDone: false, saysPending: true, reference: false },
   { ...receiptProof, saysPending: true, sameSite: false },
-  { ...receiptProof, saysPending: true, saysFailed: true }
+  { ...receiptProof, saysPending: true, saysFailed: true },
+  { ...receiptProof, asksToVerify: true }, { ...receiptProof, asksToVerify: true, saysPending: true },
+  { ...receiptProof, severalShown: true }, { ...receiptProof, severalShown: true, saysPending: true },
+  { ...receiptProof, severalShown: true, saysDone: false, saysThanks: false, saysFailed: true, reference: false }
 )
 pure def lawWithoutANumberNothingIsPaid(pageProof: PageProof): bool =
   not(pageProof.reference) implies not(provesPayment(pageProof))
+pure def lawAPageStillAskingToVerifyProvesNoPayment(pageProof: PageProof): bool =
+  pageProof.asksToVerify implies (not(provesPayment(pageProof)) and not(provesPending(pageProof)))
+pure def lawAListOfPaymentsProvesNothingAboutThisOne(pageProof: PageProof): bool =
+  pageProof.severalShown implies
+    (not(provesPayment(pageProof)) and not(provesPending(pageProof)) and not(provesFailure(pageProof)))
 pure def lawAPossibleFailureIsNotAFailure(pageProof: PageProof): bool = pageProof.onlyIf implies not(provesFailure(pageProof))
 pure def lawAnotherSiteProvesOnlyTheSameAmount(pageProof: PageProof): bool =
   not(pageProof.sameSite) implies (not(provesFailure(pageProof)) and (provesPayment(pageProof) implies pageProof.sameAmount))

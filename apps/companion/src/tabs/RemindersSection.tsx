@@ -18,6 +18,7 @@ import {
   WEEKDAY_NAMES,
   familyAlertsReason,
   formatDateIso,
+  formatMinuteOfDay,
   reminderForDay,
   reminderOnDay,
   reminderOutcomeWords,
@@ -26,6 +27,7 @@ import {
   type CompanionReminder,
   type ReminderRepeat,
 } from "../companionTypes.ts";
+import { minuteOnTablet } from "../domains/today.vibe";
 import { useActionFeedback, useCalendarMeta, useSession } from "../useCompanion.ts";
 
 const REPEAT_OPTIONS: SegmentedOption[] = [
@@ -219,6 +221,12 @@ function ReminderEditorForm({
   );
 }
 
+function snoozedUntilWords(snoozedUntilIso: string, tabletZone: string | undefined): string {
+  const onTablet = minuteOnTablet(Date.parse(snoozedUntilIso), tabletZone);
+  const onPhone = new Date(snoozedUntilIso);
+  return formatMinuteOfDay(onTablet ?? onPhone.getHours() * 60 + onPhone.getMinutes());
+}
+
 function outcomeTone(outcome: CompanionReminder["outcome"]): "ok" | "warn" | "info" | "neutral" {
   switch (outcome) {
     case "Done":
@@ -348,7 +356,7 @@ export function RemindersSection({ selectedDate }: { readonly selectedDate: stri
                         <span className="text-detail text-muted-foreground">
                           {reminderScheduleWords(rem)}
                           {rem.outcome === "Snoozed" && rem.snoozedUntilIso !== ""
-                            ? ` · Until ${new Date(rem.snoozedUntilIso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
+                            ? ` · Until ${snoozedUntilWords(rem.snoozedUntilIso, calendarMeta.tabletZone)}`
                             : ""}
                           {rem.tellFamily ? familyAlertsReason(calendarMeta.familyAlerts) ? " · Can’t tell family right now" : " · Tells family if missed" : ""}
                         </span>

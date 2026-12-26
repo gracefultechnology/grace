@@ -1271,8 +1271,11 @@ function voiceCall(lower) {
   const add = /\badd\b/.test(lower) && live();
   const lonely = /\b(lonely|miss (susan|david|lily|my family))\b/.test(lower) && !/\bcalls?\b|’s\b|'s\b/.test(lower) && !/^\W*(did|do|does|is|are|was|what|when|who|how|where|have)\b/.test(lower);
   if (lonely && !add) return lonelyCall(lower);
-  const talk = /\b(talk (to|with)|see) (susan|david|lily)\b/.test(lower) && !/^\W*(did|do|does|is|are|was|what|when|who|how|where|have|will|can \w+ see)\b/.test(lower);
+  const question = /^\W*((hey |ok |okay )?grace\W+)?(did|do|does|is|are|was|what|when|who|why|how|where|has|have|should|will|can \w+ see)\b/.test(lower);
+  const talk = /\b(talk (to|with)|see) (susan|david|lily)\b/.test(lower) && !question;
   if (!add && !talk && !/\b(video ?call|call|ring)\b/.test(lower)) return null;
+  const refused = /\b(\w+n[’']t|dont|not|never)\b[^,.;?!]*\b(call|ring)\b/.test(lower);
+  if (!add && (refused || (question && !talk && !/^\W*((hey |ok |okay )?grace\W+)?will you\b/.test(lower)))) return null;
   if (!/\b(susan|david|lily|grace help|someone|family|daughter|son)\b/.test(lower) && !add) return null;
   if (!X.online) return 'Video calls need the internet. You can still call Susan from your phone.';
   if (!calling.setUp) return LAYER.notSetUpSaid('video');
@@ -1416,6 +1419,7 @@ LAYER.provide('calling', {
   relation: (name) => RELATION[name] || '',
   helpers: () => HELPERS.filter((name) => callable().includes(name)),
   family: () => callable(),
+  offers: (name) => CALLING_ON && callable().includes(name),
   levelOf,
   canSeeScreen,
   canControlScreen,
@@ -1431,10 +1435,13 @@ LAYER.provide('calling', {
     const perms = ensurePerms(name);
     perms.control = !!on;
     calling.changed[name] = `You changed this today at ${tLab(minutesNow())}`;
-    if (!perms.control && calling.share && calling.share.by === name && calling.share.control) {
-      calling.share.control = false;
-      calling.pointer = null;
+    if (perms.control || !calling.share || calling.share.by !== name) return;
+    if (!canSeeScreen(name)) {
+      stopSharing();
+      return;
     }
+    Object.assign(calling.share, { level: 'see', asked: 'see', control: false, wantsControl: false });
+    calling.pointer = null;
   },
   summaryOf,
   avatarOf,

@@ -1,5 +1,5 @@
 // spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/platform/nonSamdGuardrails.md, "Story: Export B2B clinician questionnaires strictly unscored and raw-capture-only"
-import { familyAlerts, tabletAlarms, tabletWatches } from "./reminderClock.vibe"
+import { familyAlerts, recheckReminders, tabletWatches, tabletAlarms } from "./reminderClock.vibe"
 import {
   DeviceHardeningRejected,
   DeviceHardeningService,
@@ -48,6 +48,7 @@ import {
   loadDeviceHardeningState,
   loadHouseholdB2bEnrolled,
   loadRemindersState,
+  householdDay,
   loadWellnessState,
   persistDeviceHardeningState,
   persistRemindersState,
@@ -138,6 +139,7 @@ export effect function handleRemindersPost(request: Request, env: EnclaveEnv, db
       if (day && (result === "Missed" || result === "Done" || result === "Skipped")) history[day] = result
       const reminder = {
         ...(previous?.photoRef ? { photoRef: previous.photoRef } : {}),
+        ...(previous?.countsFrom === undefined ? {} : { countsFrom: previous.countsFrom }),
         ...body.reminder,
         markedByCaregiver: sameDay && previous?.markedByCaregiver === true,
         history,
@@ -191,6 +193,7 @@ export effect function handleRemindersPost(request: Request, env: EnclaveEnv, db
     if (zone) try recordReminderTabletContact(tx, caller.householdId, now, zone)
     if (zone || current.timeZone) {
       try scheduleReminderWake(tx, caller.householdId, nextReminders.some((item) => item.tellFamily) ? now : undefined)
+      try recheckReminders(tx, caller.householdId, now)
     }
     const audit = try appendPersistedAudit(tx, caller.householdId, {
       category: "Phi",
@@ -222,6 +225,7 @@ export effect function handleWellnessGet(db: EnclaveDbClient, account: string) {
 
 export effect function handleWellnessPost(request: Request, env: EnclaveEnv, db: EnclaveDbClient, account: string) {
   const body = try decodeBodyWith(request, decodeWellnessBody)
+  const now = try Clock.currentTimeMillis
   const trustedSystem = hasTrustedSystemActor(request, env)
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const isSchedulerAction = body.action === "offerCheckIn" || body.action === "resetDailyCheckIns"
@@ -268,6 +272,14 @@ export effect function handleWellnessPost(request: Request, env: EnclaveEnv, db:
               : caller.actorRole === "SeniorOwner"
                 ? wellnessSeniorSender
                 : wellnessPrimaryAdminSender
+        // spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"
+        const checkInDay = body.action === "completeCheckIn" || body.action === "snoozeCheckIn"
+          ? try householdDay(tx, caller.householdId, now) : undefined
+        if (checkInDay !== undefined) {
+          if (checkInDay !== loaded.checkInDay) wellness.resetDailyCheckIns(wellnessSchedulerSender) catch () => undefined
+          const { checkInStatus } = try wellness.state()
+          if (checkInStatus === "CheckInIdle" || checkInStatus === "CheckInCompleted") try wellness.offerCheckIn(wellnessSchedulerSender)
+        }
         const step = match (body) {
           when { action: "setQuietHours", let active }: try wellness.setQuietHours(active, actor);
           when { action: "setProactiveOptOut", let optedOut }: try wellness.setProactiveOptOut(optedOut, wellnessSeniorSender);
@@ -282,7 +294,7 @@ export effect function handleWellnessPost(request: Request, env: EnclaveEnv, db:
           when { action: "applyApprovedTileChange", let nextCount }: try wellness.applyApprovedTileChange(nextCount, wellnessPrimaryAdminSender);
           when { action: "attemptCallOverlay", let modKind }: try wellness.attemptCallOverlay(modKind, actor);
         }
-        const revision = try persistWellnessState(tx, caller.householdId, step.state)
+        const revision = try persistWellnessState(tx, caller.householdId, step.state, checkInDay)
         const audit = try appendPersistedAudit(tx, caller.householdId, {
           category: "Phi",
           resultKind: "AllowAudit",

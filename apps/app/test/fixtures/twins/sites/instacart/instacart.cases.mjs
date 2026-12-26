@@ -216,8 +216,8 @@ test("Instacart twin renders realistic footer without Digital Twin copy and refl
       assert.doesNotMatch(footerText, /Digital Twin/i);
 
       page.document.getElementById("ic-addr-btn").click();
-      const zipInput = await page.waitFor(() => page.document.getElementById("ic-addr-zip"));
-      zipInput.value = "94107";
+      const zipInput = await page.waitFor(() => page.document.getElementById("ic-addr-city"));
+      zipInput.value = "San Francisco, CA 94107";
       page.document.getElementById("ic-address-form").dispatchEvent(new page.window.Event("submit", { bubbles: true, cancelable: true }));
       await page.waitFor(() => (page.document.querySelector('[data-testid="stores-area-heading"]')?.textContent || "").includes("94107"));
     } finally {
