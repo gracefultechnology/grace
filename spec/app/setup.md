@@ -1445,7 +1445,11 @@ shown, or nobody is signed in on a configured build, no further household
 request beyond the health check leaves the tablet for that session. An account
 the tablet is still checking, or could not read, is not a sign-out: the tablet
 does not know whose household it is, so nothing that depends on a household is
-settled from it.
+settled from it. The lists kept on the tablet for each account, [her
+bills](./bills.md) and the [things for later](./intents.md), follow the same
+account. While it is not read, the list that is open stays open, and none opens
+if none was. Only a tablet nobody is signed in on opens the list kept without an
+account.
 
 ```quint
 type HouseholdReachStatus = HouseholdLocal | HouseholdUnchecked | HouseholdConnected | HouseholdDenied
@@ -1463,6 +1467,16 @@ pure def lawAnAccountNotReadIsNotASignOut(account: GraceAccount): bool =
   ((account == CheckingAccount or account == AccountUnavailable) implies householdAccountUnread(account)) and
   (householdAccountUnread(account) implies isSetUp(account)) and
   ((householdCaller(account) == "" and not(householdAccountUnread(account))) implies not(isSetUp(account)))
+pure val nobodysList: str = "person"
+pure def listOwner(account: GraceAccount, openFor: str): str =
+  if (householdAccountUnread(account)) openFor
+  else if (householdCaller(account) == "") nobodysList
+  else householdCaller(account)
+pure def lawAnAccountNotReadKeepsTheOpenList(account: GraceAccount, openFor: str): bool =
+  householdAccountUnread(account) implies listOwner(account, openFor) == openFor
+pure def lawOnlyASignedOutTabletOpensTheListWithoutAnAccount(account: GraceAccount, openFor: str): bool =
+  (listOwner(account, openFor) == nobodysList and openFor != nobodysList and householdCaller(account) != nobodysList) implies
+    not(isSetUp(account))
 pure def householdReplyApplies(issuedFor: str, activeCaller: str): bool =
   issuedFor != "" and issuedFor == activeCaller
 pure def householdReachFor(caller: str, configured: bool): HouseholdReach = {
@@ -1499,6 +1513,7 @@ pure def lawAnAnswerForAnotherAccountChangesNothing(reach: HouseholdReach, calle
 pure def lawOnlyTheHealthCheckLeavesARefusedTablet(reach: HouseholdReach, caller: str, path: str): bool =
   (reach.status == HouseholdDenied and householdRequestAllowed(reach, caller, path)) implies path == householdHealthRoute
 pure val issuedForValues: Set[str] = Set("", "known", "other")
+pure val openForValues: Set[str] = Set("", "known", nobodysList)
 pure val activeCallerValues: Set[str] = Set("", "known", "other")
 pure val callerValues: Set[str] = Set("", "known", "other")
 pure val configuredValues: Set[bool] = Set(false, true)
@@ -2024,19 +2039,22 @@ pure def lawSignedOutCannotOpenBoundPasswords(scope: str, generationId: str): bo
 
 ### Linking local passwords requires account verification and the person's approval
 
-The host verifies the current account and product scope before binding the current credential generation. Linking existing device-only entries additionally requires confirmation from the person after device authentication. A successor acknowledged through the same lease retains the verified credential binding. A different owner cannot take over this vault.
+The host verifies the current account and product scope before binding the current credential generation. Linking existing device-only entries additionally requires her yes, and proof that she is present. On a tablet with a screen lock that proof is its unlock. Grace's own tablets have no screen lock, so there it is a fresh sign-in to the account she links: the one she just finished, or a new one she starts from the link button. A sign-in counts as fresh for ten minutes after she finishes it with Google, a code or the browser. An account the tablet confirms at any other time, such as after a lost connection, a restart or a sign-out that failed, is not a fresh sign-in, because nobody proved who was holding the tablet. Right after a sign-in Grace asks once whether to link passwords saved before it. If she says no, nothing changes and Passwords keeps offering the link. A successor acknowledged through the same lease retains the verified credential binding. A different owner cannot take over this vault.
 
 ```quint
-pure def mayBindPasswords(custody: PasswordCustody, verifiedScope: str, activeId: str, hasEntries: bool, confirmedLink: bool): bool =
+pure def mayBindPasswords(custody: PasswordCustody, verifiedScope: str, activeId: str, hasEntries: bool, confirmedLink: bool, screenLock: bool, presence: RecoveryPresence): bool =
   verifiedScope != "" and activeId != "" and
   (match custody {
-    | DevicePasswordCustody => not(hasEntries) or confirmedLink
+    | DevicePasswordCustody => not(hasEntries) or (confirmedLink and recoveryPresenceConfirmed(screenLock, presence))
     | BoundPasswordCustody(owner) => owner.scope == verifiedScope
   })
-pure def lawCannotClaimAnotherPasswordOwner(scope: str, other: str, generationId: str): bool =
-  scope != other implies not(mayBindPasswords(BoundPasswordCustody({ scope: scope, generationId: generationId }), other, generationId, true, true))
-pure def lawDevicePasswordsNeedExplicitLink(scope: str, generationId: str): bool =
-  not(mayBindPasswords(DevicePasswordCustody, scope, generationId, true, false))
+pure def lawCannotClaimAnotherPasswordOwner(scope: str, other: str, generationId: str, screenLock: bool, presence: RecoveryPresence): bool =
+  scope != other implies not(mayBindPasswords(BoundPasswordCustody({ scope: scope, generationId: generationId }), other, generationId, true, true, screenLock, presence))
+pure def lawDevicePasswordsNeedExplicitLink(scope: str, generationId: str, screenLock: bool, presence: RecoveryPresence): bool =
+  not(mayBindPasswords(DevicePasswordCustody, scope, generationId, true, false, screenLock, presence))
+pure def lawLinkingNeedsHerPresence(scope: str, generationId: str, screenLock: bool): bool =
+  not(mayBindPasswords(DevicePasswordCustody, scope, generationId, true, true, screenLock, ForegroundVaultAccess)) and
+  not(mayBindPasswords(DevicePasswordCustody, scope, generationId, true, true, true, FreshRecoverySignIn))
 ```
 
 ## Story: Back up and recover my saved passwords
@@ -2053,9 +2071,13 @@ Grace. It can use shared Eliza Cloud production or standalone
 Grace Cloud production. Shared Eliza Cloud staging and standalone Grace
 Cloud staging are for debug builds only.
 Grace offers Backup and recovery when exactly one acknowledged native
-account on the selected deployment, the tablet's screen lock, and that
-deployment's backup service are ready. An unavailable deployment leaves
-the local vault available under its usual rules.
+account on the selected deployment and that deployment's backup service
+are ready. A tablet with a screen lock must be unlocked. A tablet without
+one can use Backup and recovery too: every action already starts with a
+fresh sign-in. An unavailable deployment leaves the local vault available
+under its usual rules, and Passwords says that Grace can't back it up right
+now. Payment cards are never in the backup, and Grace says so before she
+makes one.
 
 ```quint
 type PasswordCloudProfile = SharedElizaProduction | SharedElizaStaging | StandaloneGraceProduction | StandaloneGraceStaging
@@ -2070,14 +2092,14 @@ pure def passwordCloudIssuer(profile: PasswordCloudProfile): str =
     | StandaloneGraceProduction => "https://api.graceforseniors.com"
     | StandaloneGraceStaging => "https://api-staging.graceforseniors.com"
   }
-pure def passwordRecoveryOffered(profile: PasswordCloudProfile, acknowledgedAccounts: int, debugBuild: bool, screenSecure: bool, serviceReady: bool): bool =
-  acknowledgedAccounts == 1 and (not(stagingPasswordCloud(profile)) or debugBuild) and screenSecure and serviceReady
+pure def passwordRecoveryOffered(profile: PasswordCloudProfile, acknowledgedAccounts: int, debugBuild: bool, screenUnlocked: bool, serviceReady: bool): bool =
+  acknowledgedAccounts == 1 and (not(stagingPasswordCloud(profile)) or debugBuild) and screenUnlocked and serviceReady
 pure def lawAmbiguousAccountCannotOpenPasswordRecovery(profile: PasswordCloudProfile, debugBuild: bool): bool =
   not(passwordRecoveryOffered(profile, 2, debugBuild, true, true))
-pure def lawProductionBuildCannotOpenStagingPasswordRecovery(screenSecure: bool, serviceReady: bool): bool =
-  not(passwordRecoveryOffered(SharedElizaStaging, 1, false, screenSecure, serviceReady))
-pure def lawProductionBuildCannotOpenStandaloneStagingPasswordRecovery(screenSecure: bool, serviceReady: bool): bool =
-  not(passwordRecoveryOffered(StandaloneGraceStaging, 1, false, screenSecure, serviceReady))
+pure def lawProductionBuildCannotOpenStagingPasswordRecovery(screenUnlocked: bool, serviceReady: bool): bool =
+  not(passwordRecoveryOffered(SharedElizaStaging, 1, false, screenUnlocked, serviceReady))
+pure def lawProductionBuildCannotOpenStandaloneStagingPasswordRecovery(screenUnlocked: bool, serviceReady: bool): bool =
+  not(passwordRecoveryOffered(StandaloneGraceStaging, 1, false, screenUnlocked, serviceReady))
 ```
 
 ### Each deployment approves through its own sign-in
@@ -2099,9 +2121,9 @@ in that flow's deployment.
 type PasswordBackupPurpose = VerifyPasswordOwner | SavePasswordBackup | RestorePasswordBackup | DeletePasswordBackup
 type PasswordBackupBinding = { profile: PasswordCloudProfile, issuer: str, registrationId: str, accountId: str, organizationId: str, generationId: str, requestId: str, purpose: PasswordBackupPurpose }
 type PasswordBackupApproval = SharedNativePasswordApproval({ binding: PasswordBackupBinding }) | StandaloneBrowserPasswordApproval({ binding: PasswordBackupBinding })
-pure def lawSharedBackupNeedsAdvertisedAuthority(acknowledgedAccounts: int, debugBuild: bool, screenSecure: bool): bool =
-  not(passwordRecoveryOffered(SharedElizaProduction, acknowledgedAccounts, debugBuild, screenSecure, false)) and
-  not(passwordRecoveryOffered(SharedElizaStaging, acknowledgedAccounts, debugBuild, screenSecure, false))
+pure def lawSharedBackupNeedsAdvertisedAuthority(acknowledgedAccounts: int, debugBuild: bool, screenUnlocked: bool): bool =
+  not(passwordRecoveryOffered(SharedElizaProduction, acknowledgedAccounts, debugBuild, screenUnlocked, false)) and
+  not(passwordRecoveryOffered(SharedElizaStaging, acknowledgedAccounts, debugBuild, screenUnlocked, false))
 pure def mayApproveSharedPasswordBackup(freshNativeGoogle: bool, sameAccount: bool, confirmed: bool): bool =
   freshNativeGoogle and sameAccount and confirmed
 pure def validPasswordBackupBinding(binding: PasswordBackupBinding): bool =
@@ -2217,22 +2239,31 @@ pure def lawOnlyAVerifiedCurrentExchangeApprovesNativeRecovery(pending: Password
 
 ### Restore fills an empty vault after a fresh unlock
 
-Verifying ownership, saving and restoring require a fresh Android unlock
-confirmation for that operation, even when the foreground Passwords screen is already open.
+Verifying ownership, saving and restoring require proof for that operation that
+she is present, even when the foreground Passwords screen is already open. Where the
+tablet has a screen lock, the proof is a fresh Android unlock and a sign-in never
+replaces it. Where it has none, the proof is the fresh sign-in that approved this
+operation. Restoring also needs her separate recovery key.
 Passwords and the recovery key stay in the protected native flow and are
 kept out of the agent. The cloud receives only the encrypted snapshot.
 Restore fills an empty vault in one step.
 
 ```quint
-type RecoveryPresence = ForegroundVaultAccess | ConfirmedRecoveryUnlock | EndedRecoveryUnlock
-pure def passwordRestoreAdmitted(ownerMatches: bool, presence: RecoveryPresence, recoveryKeyMatches: bool, vaultEmpty: bool): bool =
-  ownerMatches and presence == ConfirmedRecoveryUnlock and recoveryKeyMatches and vaultEmpty
-pure def lawPasswordRecoveryKeepsExistingVault(ownerMatches: bool, presence: RecoveryPresence, recoveryKeyMatches: bool): bool =
-  not(passwordRestoreAdmitted(ownerMatches, presence, recoveryKeyMatches, false))
-pure def lawStaleUnlockCannotRestorePasswords(ownerMatches: bool, recoveryKeyMatches: bool, vaultEmpty: bool): bool =
-  not(passwordRestoreAdmitted(ownerMatches, EndedRecoveryUnlock, recoveryKeyMatches, vaultEmpty))
-pure def lawForegroundVaultCannotAuthorizeRestore(ownerMatches: bool, recoveryKeyMatches: bool, vaultEmpty: bool): bool =
-  not(passwordRestoreAdmitted(ownerMatches, ForegroundVaultAccess, recoveryKeyMatches, vaultEmpty))
+type RecoveryPresence = ForegroundVaultAccess | ConfirmedRecoveryUnlock | EndedRecoveryUnlock | FreshRecoverySignIn
+pure def recoveryPresenceConfirmed(screenLock: bool, presence: RecoveryPresence): bool =
+  presence == (if (screenLock) ConfirmedRecoveryUnlock else FreshRecoverySignIn)
+pure def passwordRestoreAdmitted(ownerMatches: bool, screenLock: bool, presence: RecoveryPresence, recoveryKeyMatches: bool, vaultEmpty: bool): bool =
+  ownerMatches and recoveryPresenceConfirmed(screenLock, presence) and recoveryKeyMatches and vaultEmpty
+pure def lawPasswordRecoveryKeepsExistingVault(ownerMatches: bool, screenLock: bool, presence: RecoveryPresence, recoveryKeyMatches: bool): bool =
+  not(passwordRestoreAdmitted(ownerMatches, screenLock, presence, recoveryKeyMatches, false))
+pure def lawStaleUnlockCannotRestorePasswords(ownerMatches: bool, screenLock: bool, recoveryKeyMatches: bool, vaultEmpty: bool): bool =
+  not(passwordRestoreAdmitted(ownerMatches, screenLock, EndedRecoveryUnlock, recoveryKeyMatches, vaultEmpty))
+pure def lawForegroundVaultCannotAuthorizeRestore(ownerMatches: bool, screenLock: bool, recoveryKeyMatches: bool, vaultEmpty: bool): bool =
+  not(passwordRestoreAdmitted(ownerMatches, screenLock, ForegroundVaultAccess, recoveryKeyMatches, vaultEmpty))
+pure def lawASignInNeverReplacesTheScreenLock(ownerMatches: bool, recoveryKeyMatches: bool, vaultEmpty: bool): bool =
+  not(passwordRestoreAdmitted(ownerMatches, true, FreshRecoverySignIn, recoveryKeyMatches, vaultEmpty))
+pure def lawRestoreNeedsTheRecoveryKey(ownerMatches: bool, screenLock: bool, presence: RecoveryPresence, vaultEmpty: bool): bool =
+  not(passwordRestoreAdmitted(ownerMatches, screenLock, presence, false, vaultEmpty))
 ```
 
 ### Removing the cloud copy keeps the tablet's passwords
@@ -2337,6 +2368,8 @@ pure val graceAccountSpeechDisclosureCall: NativeCall = { plugin: "GraceAccount"
 pure val graceAccountPrepareSpeechCall: NativeCall = { plugin: "GraceAccount", method: "prepareSpeech", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountPasswordRecoveryStatusCall: NativeCall = { plugin: "GraceAccount", method: "passwordRecoveryStatus", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
 pure val graceAccountShowPasswordRecoveryCall: NativeCall = { plugin: "GraceAccount", method: "showPasswordRecovery", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
+pure val graceAccountPasswordLinkStatusCall: NativeCall = { plugin: "GraceAccount", method: "passwordLinkStatus", does: "", as: "", platforms: Set(Android), permissions: Set(Keychain), machine: reflected }
+pure val graceAccountLinkPasswordsCall: NativeCall = { plugin: "GraceAccount", method: "linkPasswords", does: "", as: "", platforms: Set(Android), permissions: Set(Keychain), machine: reflected }
 pure val graceAccountDismissPasswordRecoveryCall: NativeCall = { plugin: "GraceAccount", method: "dismissPasswordRecovery", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
 pure val matchingLoginCall: NativeCall = { plugin: "GracePrivateView", method: "matchingLogin", does: "", as: "", platforms: Set(Android), permissions: Set(Keychain), machine: reflected }
 pure val managePaymentCardsCall: NativeCall = { plugin: "GracePrivateView", method: "managePaymentCards", does: "", as: "", platforms: Set(Android), permissions: Set(Keychain), machine: reflected }

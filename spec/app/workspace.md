@@ -3182,11 +3182,13 @@ pure val eval_witness_canReceiveSusansAnswer = (
 
 ### Her yes to the read-back lets Grace point at the website's own button, and submits nothing
 
-After the read-back Grace asks "Does this all look right?". Margaret's "Yes,
-that's right", said or tapped, for the exact current read-back, with nothing
+After the read-back Grace asks "Does this all look right?". Margaret's own
+tap on "Yes, that's right" for the exact current read-back, with nothing
 corrected, while her task waits for this step and no website question holds
 her, is recorded once and lets Grace point at the website's own final button
-and say what it does; it starts no submission, sends nothing to the website
+and say what it does. A spoken or typed yes does not count: anything she says
+or types ends the open review, like every new message, and its terms are read
+back again first. Her tap on that answer starts no submission, sends nothing to the website
 and leaves the commitment where it was. While Susan's OK is needed and not
 given, her yes still leaves the button unpointed
 ([commitment](./commitment.md)). Any correction, a late or partial answer,
@@ -4040,9 +4042,10 @@ each action's name, the fields the tablet carries into that control and the
 values a field may take. The list stands in every request it makes, the first
 one and the one that warms it up included, so it never has to search for a
 shape or guess one. An action the tablet has no control for yet is left out,
-and so is an older name kept only to read earlier replies. The help actions
-only she can start stay in the list, because on the tablet each becomes a
-button that waits for her tap.
+and so is an older name kept only to read earlier replies. The actions only
+she can start, help, changing or deleting a reminder and keeping a task for
+later, stay in the list, because on the tablet each becomes a button that waits
+for her tap.
 
 A field the tablet would drop is left out too. The appointment review holds no
 end time, no person, no reminder and no mark of importance, so the agent is
@@ -4063,7 +4066,7 @@ pure val replyActionsWithoutAControl = Set("showInbox", "addressEmail", "fillDra
   "restoreMessage", "undoTrash", "markUnread", "proposeFromMessage", "proposeChange")
 pure val replyActionOlderNames = Set("draftMessage", "deleteAppointment", "confirmAppointment", "cancelAppointment", "fill")
 pure val tapOnlyReplyActions = Set("approveRemoteHelp", "removeStation", "placeCall", "callFamily", "reportHomeHazard",
-  "askSusanForHelp", "askFamilyForHelp")
+  "askSusanForHelp", "askFamilyForHelp", "changeReminder", "deleteReminder", "keepForLater")
 pure val replyActionValues = Set("beginTask", "walkthroughStep", "stageCommitment", "placeCall", "reportHomeHazard",
   "proposeAppointment", "proposeChange", "forwardMessage", "fill")
 pure val appointmentFieldsNotReviewed = Set("until", "who", "remind", "important")
@@ -4219,4 +4222,6 @@ pure val reportHomeHazardAction: AgentAction = { name: "reportHomeHazard", machi
 pure val askSusanForHelpAction: AgentAction = { name: "askSusanForHelp", machine: reflected, does: "visit", as: senderName(Person), irreversible: true }
 pure val askFamilyForHelpAction: AgentAction = { name: "askFamilyForHelp", machine: reflected, does: "visit", as: senderName(Person), irreversible: true }
 pure val addReminderAction: AgentAction = { name: "addReminder", machine: reflected, does: "visit", as: senderName(Person), irreversible: false }
+pure val changeReminderAction: AgentAction = { name: "changeReminder", machine: reflected, does: "visit", as: senderName(Person), irreversible: false }
+pure val deleteReminderAction: AgentAction = { name: "deleteReminder", machine: reflected, does: "visit", as: senderName(Person), irreversible: true }
 ```

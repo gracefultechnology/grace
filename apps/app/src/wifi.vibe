@@ -1,4 +1,4 @@
-// spec/app/network.md, "Story: Join the network I choose"; spec/app/network.md, "Story: See why no networks are listed"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"; spec/app/network.md, "Wi-Fi sign-in opens in Grace's browser"; spec/app/network.md, "Forgetting the network takes the person's confirmation"
+// spec/app/network.md, "Story: Join the network I choose"; spec/app/network.md, "Story: See why no networks are listed"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"; spec/app/network.md, "A network that needs web sign-in says the tablet cannot open its page"; spec/app/network.md, "Forgetting the network takes the person's confirmation"
 import type { Accepted, Bare, SentBy } from "../gen/_machine.ts"
 import {
   type admits as networkAdmits, type Authentication, elizaWifiScanCall, elizaWifiStateCall, type Event as NetworkEvent,

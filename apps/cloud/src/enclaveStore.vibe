@@ -2260,6 +2260,9 @@ interface StoredReminders {
   readonly tabletSeenMs?: number
 }
 
+export const remindersRead = "load_reminders_state"
+
+// spec/app/calendar.md, "The household keeps only a reminder the tablet can read, and never writes over a list it cannot read"
 export effect function loadRemindersState(db: EnclaveDbQueryable, householdId: string): StoredReminders!EnclaveDbError {
   const row = (try dbQuery(
     db,
@@ -2270,12 +2273,20 @@ export effect function loadRemindersState(db: EnclaveDbQueryable, householdId: s
     return { revision: 0, reminders: [] as readonly ReminderItem[] }
   }
   const parsed = decodeRemindersStateDoc(parseJsonColumn(row.state_json))
+  if (Option.isNone(parsed)) {
+    throw new EnclaveDbError({ operation: remindersRead, detail: "corrupted_reminders_state" })
+  }
   return {
     revision: readInt(row, "revision", 0),
-    reminders: Option.isSome(parsed) ? parsed.value.reminders : ([] as readonly ReminderItem[]),
+    reminders: parsed.value.reminders,
     ...(row.time_zone === null || row.time_zone === undefined ? {} : { timeZone: try decodeText(row, "time_zone") }),
     ...(row.tablet_seen_ms === null || row.tablet_seen_ms === undefined ? {} : { tabletSeenMs: try decodeInt(row, "tablet_seen_ms") }),
   }
+}
+
+export effect function loadTimeZone(db: EnclaveDbQueryable, householdId: string): (string | undefined)!EnclaveDbError {
+  const row = (try dbQuery(db, "SELECT time_zone FROM grace_reminders_state WHERE household_id = $1 LIMIT 1", [householdId])).rows[0]
+  return row === undefined || row.time_zone === null || row.time_zone === undefined ? undefined : try decodeText(row, "time_zone")
 }
 
 // spec/concierge/medicationsAndRefills.md, "Every scheduled day that passes lowers the supply, the household can correct it, and the refill offer shows at 7 days or less"
@@ -2289,7 +2300,7 @@ export effect function householdMinutes(tx: EnclaveDbQueryable, householdId: str
 }
 
 effect function householdTime(tx: EnclaveDbQueryable, householdId: string, now: number) {
-  const { timeZone } = try loadRemindersState(tx, householdId)
+  const timeZone = try loadTimeZone(tx, householdId)
   return Option.getOrElse(DateTime.makeZoned(now, { timeZone: timeZone ?? "UTC" }), () => DateTime.makeZonedUnsafe(now, { timeZone: "UTC" }))
 }
 

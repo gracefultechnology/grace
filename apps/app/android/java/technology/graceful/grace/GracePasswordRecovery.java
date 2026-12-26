@@ -34,6 +34,7 @@ import java.security.KeyStore;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
@@ -45,13 +46,17 @@ import javax.crypto.SecretKey;
 
 final class GracePasswordRecovery implements Application.ActivityLifecycleCallbacks {
  private static final String CONFIRM_KEY_ALIAS = "technology.graceful.grace.password.recovery-confirm.v1";
+ private static final String CARDS_STAY = "Payment cards are not in the backup. They stay only on this tablet.";
  private final ComponentActivity activity;
  private final BiConsumer<GracePasswordRecovery, Operation> authorize;
  private final Runnable cancelAuthorization;
+ private final Executor work;
+ private final Runnable passwordsLinked;
  private AlertDialog active;
  private volatile Operation operation;
  private volatile boolean destroyed;
  private volatile long foregroundVisit;
+ private volatile boolean linkOffer;
 
  interface SnapshotTransfer {
   PasswordBackupApproval.Response run(String revision, byte[] ciphertext) throws Exception;
@@ -75,10 +80,13 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
   void forgetKey() { forget(recoveryKey.getAndSet(null)); }
  }
 
- GracePasswordRecovery(ComponentActivity activity, BiConsumer<GracePasswordRecovery, Operation> authorize, Runnable cancelAuthorization) {
+ GracePasswordRecovery(ComponentActivity activity, BiConsumer<GracePasswordRecovery, Operation> authorize, Runnable cancelAuthorization,
+                       Executor work, Runnable passwordsLinked) {
   this.activity = activity;
   this.authorize = authorize;
   this.cancelAuthorization = cancelAuthorization;
+  this.work = work;
+  this.passwordsLinked = passwordsLinked;
   activity.getApplication().registerActivityLifecycleCallbacks(this);
  }
 
@@ -102,6 +110,52 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
    return true;
   } catch (RuntimeException unavailable) {
    return false;
+  }
+ }
+
+ // spec/app/setup.md, "Linking local passwords requires account verification and the person's approval"
+ void offerLink() {
+  if (!GracePasswordsOwner.unlinked(activity) || !GracePasswordsOwner.freshlySignedIn(activity)) return;
+  linkOffer = true;
+  activity.runOnUiThread(this::showLinkOffer);
+ }
+
+ private void showLinkOffer() {
+  if (linkOffer && activity.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED) && linkAfterSignIn()) linkOffer = false;
+ }
+
+ boolean linkAfterSignIn() {
+  if (!mayStart()) return false;
+  Operation started = new Operation(PasswordBackupApproval.Purpose.VERIFY);
+  started.awaitingApproval = false;
+  operation = started;
+  work.execute(() -> link(started));
+  return true;
+ }
+
+ boolean linkWithApproval() {
+  if (!mayStart()) return false;
+  begin(PasswordBackupApproval.Purpose.VERIFY);
+  return true;
+ }
+
+ private boolean mayStart() {
+  return !destroyed && active == null && operation == null && deviceReady() && !activity.isFinishing() && !activity.isDestroyed();
+ }
+
+ private void link(Operation expected) {
+  boolean linked = false;
+  try {
+   if (GracePasswordsOwner.unlinked(activity) && GracePasswordsOwner.freshlySignedIn(activity)
+     && confirmLinkExisting(expected) && confirmDevice(expected) != null && isCurrent(expected)) {
+    GracePasswordsOwner.linkFreshSignIn(activity);
+    linked = true;
+   }
+   failed(expected, linked ? "Your saved passwords are linked to your Grace account." : null);
+  } catch (Exception unavailable) {
+   failed(expected, "Grace could not link your saved passwords. They are still on this tablet.");
+  } finally {
+   if (linked) passwordsLinked.run();
   }
  }
 
@@ -139,6 +193,7 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
   };
   PasswordBackupApproval.Purpose purpose = expected.purpose;
   byte[] key = expected.recoveryKey.getAndSet(null);
+  boolean linked = false;
   try {
    account.run();
    if ((purpose == PasswordBackupApproval.Purpose.READ || purpose == PasswordBackupApproval.Purpose.DELETE) && !approval.present()) {
@@ -161,6 +216,7 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
    if (visit != foregroundVisit || !deviceReady()) { failed(expected, null); return; }
    account.run();
    GracePasswordsOwner.bindVerified(activity, approval, linkExisting);
+   linked = linkExisting;
    if (!GracePasswordsOwner.admitted(activity)) {
     failed(expected, "These saved passwords belong to another Grace account.");
     return;
@@ -182,7 +238,7 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
       account.run();
       PasswordBackupApproval.Response saved = approval.run(approval.revision(), encrypted);
       account.run();
-      failed(expected, saved.status() == 204 ? "Backup saved. Keep your recovery key somewhere safe." : cloudMessage(saved.status()));
+      failed(expected, saved.status() == 204 ? "Backup saved. Keep your recovery key somewhere safe. " + CARDS_STAY : cloudMessage(saved.status()));
      } finally {
       Arrays.fill(encrypted, (byte) 0);
      }
@@ -212,6 +268,7 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
    failed(expected, "Grace could not finish. Check your account and connection, then try again.");
   } finally {
    forget(key);
+   if (linked) passwordsLinked.run();
   }
  }
 
@@ -236,7 +293,7 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
   recovery.setPadding(margin, margin, margin, margin);
   recovery.setText(Base64.getUrlEncoder().withoutPadding().encodeToString(key).replaceAll("(.{5})(?!$)", "$1 "));
   AlertDialog shown = show(new AlertDialog.Builder(activity).setTitle("Your recovery key")
-    .setMessage("Write down this key. You will need it to restore your passwords on another tablet. If you already have a cloud backup, this replaces it.")
+    .setMessage("Write down this key. You will need it to restore your passwords on another tablet. If you already have a cloud backup, this replaces it. " + CARDS_STAY)
     .setView(recovery)
     .setPositiveButton("I wrote it down", null)
     .setNegativeButton("Cancel", null),
@@ -336,7 +393,12 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
  boolean deviceReady() {
   if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false;
   KeyguardManager lock = activity.getSystemService(KeyguardManager.class);
-  return lock != null && lock.isDeviceSecure() && !lock.isDeviceLocked();
+  return lock != null && !lock.isDeviceLocked();
+ }
+
+ private boolean hasScreenLock() {
+  KeyguardManager lock = activity.getSystemService(KeyguardManager.class);
+  return lock == null || lock.isDeviceSecure();
  }
 
  @RequiresApi(30)
@@ -367,7 +429,9 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
   return new BiometricPrompt.CryptoObject(cipher);
  }
 
+ // spec/app/setup.md, "Restore fills an empty vault after a fresh unlock"
  private Long confirmDevice(Operation expected) throws Exception {
+  if (!hasScreenLock()) return isCurrent(expected) && deviceReady() ? foregroundVisit : null;
   CompletableFuture<Long> answer = new CompletableFuture<>();
   CancellationSignal cancellation = new CancellationSignal();
   class Confirmation extends BiometricPrompt.AuthenticationCallback implements DefaultLifecycleObserver {
@@ -455,6 +519,7 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
  void accountChanged() {
   Operation pending = operation;
   operation = null;
+  linkOffer = false;
   if (pending != null) pending.forgetKey();
   CompletableFuture<?> answer = pending == null ? null : pending.pending;
   if (answer != null) answer.cancel(false);
@@ -505,7 +570,9 @@ final class GracePasswordRecovery implements Application.ActivityLifecycleCallba
  }
  @Override public void onActivityCreated(Activity owner, Bundle state) {}
  @Override public void onActivityStarted(Activity owner) {}
- @Override public void onActivityResumed(Activity owner) {}
+ @Override public void onActivityResumed(Activity owner) {
+  if (owner == activity && linkOffer) activity.getWindow().getDecorView().post(this::showLinkOffer);
+ }
  @Override public void onActivityStopped(Activity owner) {}
  @Override public void onActivitySaveInstanceState(Activity owner, Bundle state) {}
 }

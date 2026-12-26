@@ -1015,7 +1015,7 @@ test("Grace shows the newest video from the person she names", async () => {
 const withCalling = { ...morning, search: "?calling=1" };
 const callNow = (page: Page) => page.evaluate(() => (window as unknown as PrototypeWindow).LAYER.need("calling").state().call);
 
-// spec/shared/calling.md, "Story: Start a video call"
+// spec/shared/calling.md, "Story: Call someone from the tablet"
 test("Grace places a call only when she asks for one, not for a question or a refusal", async () => {
   await inPrototype(withCalling, async (page) => {
     for (const words of ["Did Susan call?", "Why did Susan call?", "Don't call David", "Please do not ring Susan"]) {

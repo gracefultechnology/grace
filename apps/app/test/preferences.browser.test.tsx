@@ -13,6 +13,7 @@ import setupPrompts from "../src/setupPrompts.json" with { type: "json" };
 import type { WakePort } from "../src/graceSpeechPlatform.ts";
 import type { LocalPiiPort } from "../src/localPii.vibe";
 import { createKnownSecretRedactor, KNOWN_SECRET_PLACEHOLDER } from "../src/localPiiSession.ts";
+import type { PasswordVaultClient } from "../src/surfacePlugin.ts";
 import { deviceAgent, pressBack, sentTurn } from "./appBrowserHelpers.tsx";
 import { liveCallWithAnna } from "./liveCall.ts";
 import { actOnScreen, mockNetworkReach, mount, tabletView, wakeBoundary } from "./screen.tsx";
@@ -495,13 +496,38 @@ it('Enable or disable local PII redaction and load or unload its model', async (
     return Promise.resolve(JSON.stringify({ text: `Drafting note for ${said}`, answers: [], actions: [] }));
   });
   const knownVaultRedactor = createKnownSecretRedactor(["Sunburst!42", "884422119900"]);
+  const vaultFailures: ("unavailable" | "closed" | "rejected")[] = [];
+  let vaultChecks = 0;
+  let accountVaultChecks = 0;
+  const vault: PasswordVaultClient = {
+    status: () => Promise.reject(new Error("not-admitted")),
+    unlock: () => Promise.reject(new Error("not-admitted")),
+    lock: () => Promise.reject(new Error("not-admitted")),
+    list: () => Promise.reject(new Error("not-admitted")),
+    anySaved: () => Promise.reject(new Error("not-admitted")),
+    openEditor: () => Promise.reject(new Error("not-admitted")),
+    remove: () => Promise.reject(new Error("not-admitted")),
+    reveal: () => Promise.reject(new Error("not-admitted")),
+    copy: () => Promise.reject(new Error("not-admitted")),
+    openAutofillSettings: () => Promise.reject(new Error("not-admitted")),
+    redactKnownSecrets: () => {
+      accountVaultChecks += 1;
+      return Promise.reject(new Error("not-admitted"));
+    },
+  };
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
     agent: device.agent,
     localPii: piiPort,
+    vault,
     privateView: {
       protect: () => Promise.resolve(),
-      redactKnownSecrets: ({ text }) => Promise.resolve(knownVaultRedactor.redact(text)),
+      redactKnownSecrets: ({ text }) => {
+        vaultChecks += 1;
+        const failure = vaultFailures.shift();
+        if (failure === "rejected") return Promise.reject(new Error("The vault did not answer"));
+        return Promise.resolve(failure === undefined ? { ...knownVaultRedactor.redact(text), outcome: "checked" } : { redacted: text, replacementCount: 0, outcome: failure });
+      },
     },
     preferences: {
       read: () => Promise.resolve({ ...stored }),
@@ -564,6 +590,29 @@ it('Enable or disable local PII redaction and load or unload its model', async (
     expect(device.requests.length).toBe(3);
   }
 
+  // spec/app/localPii.md, "A turn that could not be checked for her saved passwords is not sent"
+  const ask = async (words: string) => {
+    await act(() => userEvent.type(page.getByRole("textbox", { name: "Message to Grace" }), words));
+    await click("Send");
+  };
+  const checksBefore = vaultChecks;
+  vaultFailures.push("unavailable", "rejected");
+  await ask("Is Sunburst!42 the right one?");
+  await expect.element(page.getByText("Grace couldn’t answer just now. Please try again.")).toBeVisible();
+  expect(vaultChecks - checksBefore).toBe(2);
+  expect(device.requests.length).toBe(3);
+  await expect.element(page.getByText("Is Sunburst!42 the right one?")).toBeVisible();
+  vaultFailures.push("unavailable");
+  await ask("Try Sunburst!42 again");
+  await expect.poll(() => device.requests.length).toBe(4);
+  expect(sentTurn(device.requests[3].body).said).toContain(`Try ${KNOWN_SECRET_PLACEHOLDER} again`);
+  expect(JSON.stringify(device.requests[3].body)).not.toContain("Sunburst!42");
+  vaultFailures.push("closed", "closed", "closed");
+  await ask("What day is it?");
+  await expect.poll(() => device.requests.length).toBe(5);
+  vaultFailures.length = 0;
+  expect(accountVaultChecks).toBe(0);
+
   await click("Close Grace");
   await click("Settings");
   await click("What Grace remembers");
@@ -587,5 +636,5 @@ it("Say plainly when this tablet has no recognizer to hide names and addresses",
   await expect.element(toggle).toHaveAttribute("aria-checked", "false");
   await expect.element(page.getByText("This tablet can’t hide names, emails, and addresses, so Grace Cloud receives them as you say them.")).toBeVisible();
   expect(page.getByText(/Runs a small model on this tablet to hide names/).query()).toBeNull();
-  await expect.element(page.getByText(/Passwords, payment cards, and verification codes are always kept off Grace Cloud/)).toBeVisible();
+  await expect.element(page.getByText("Grace removes the passwords, card numbers, and codes it recognizes before asking Grace Cloud, even when this switch is off.")).toBeVisible();
 });

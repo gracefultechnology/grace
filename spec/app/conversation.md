@@ -7,8 +7,9 @@ events are reachable. Sources: INT 08–11, VOICE 01–05, RESP 02/06 and the ne
 prototype's composer and Expand/Collapse controls. Hearing her and Grace's
 voice are both Grace's cloud speech service (Cartesia, through her Eliza Cloud
 account): nothing is recognised or synthesised on the tablet, so speech needs
-the internet and the signed-in account. Attaching a photo or file to a chat
-message is not part of the MVP.
+the internet and the signed-in account. What she attaches to a message, a photo
+or a page of a paper, is in [files](./files.md), "Story: Show Grace a photo or
+a paper"; it travels beside her words and never becomes part of them.
 
 ## Story: Talk or type without losing the conversation
 
@@ -609,6 +610,22 @@ submitted as the notice and answered in the same step
 answer. Words shown while she talks pass the same check. Sanitized
 state replaces any retained prompt/context copy; raw capture buffers and logs
 are outside this model and must be scrubbed by the same privacy boundary.
+
+The detection removes a card number with a passing check digit, a security
+code, a sign-in code, a PIN, a Social Security number, a Medicare number, a
+bank account number, a driver's license or passport number, her mother's maiden
+name and a password. It knows them as she says them: “my password for Chase is
+Buddy1943”, “my password is sunshine”, “my social is” and nine digits, “the
+three digits on the back are” and three digits, with the digits together,
+apart, or said as words, and a password spelled one character at a time. A
+password or maiden name of several words, such as “Buddy 1943”, “blue horse 42”
+or “Van Dyke”, is removed up to the end of that part of the sentence or its first
+everyday word. It is not a promise to catch every way of saying one, so nothing in Grace says it is.
+A sentence that only talks about one stays as she said it: “my password is not
+working”, “my password is getting rejected”, “my password is suddenly not
+working”, “my wedding pin is gold”, “I forgot my password”, “my driver's license is expired”, a phone
+number, a date, a total, and a word spelled for another reason.
+
 What the tablet tells Grace with each turn, on either path, passes through
 the same detection before it leaves the tablet: the screen, the open
 website's host, the inbox, the open email and the calendar. The tablet uses
@@ -620,7 +637,12 @@ the mail in Email and enter requested information directly on the website.
 While a password or sign-in code box on the website has focus, Grace
 receives nothing of the page and no ambient inbox, mail account, target or
 mail activity information. Other detected private text is
-masked before sending. When on-device PII redaction is enabled
+masked before sending. A private box on a website is always told as blank,
+and what is in it is removed from the rest of the page: her password, card or
+code wherever it stands as a whole, a three-digit code where the page speaks
+of a code or a mistake, and a month or another short choice only in that box's
+own label and the words beside it. A total such as $115.10 stays readable
+when she chooses month 1 or year 15. When on-device PII redaction is enabled
 ([localPii](./localPii.md)), personal details such as names, emails, phone
 numbers and addresses are additionally replaced with stable placeholders by the
 tablet's local PII model before outbound cloud requests and restored on
@@ -1015,7 +1037,8 @@ pure def lawOfflineFailuresSpeakOfTheConnection(online: bool, onWifi: bool, fail
 
 The failure ends capture and any spoken reply, and writes its explanation in
 the transcript. The written reply, the draft and the current question stay, and
-words she was saying join the draft.
+words she was saying join the draft. It is no act of hers, so a Continue she
+tapped before it still counts.
 Nothing reopens the microphone by itself. A failure while Grace is thinking is
 a response failure, not a speech failure. If the voice service fails then with
 words of hers on screen, nothing is written about it: the Mic switch shows off, her
@@ -1046,6 +1069,15 @@ pure def speechFailure(c: Conversation, token: int, failure: SpeechFailure, by: 
 pure def stepSpeechFailureStopsVoice(before: Conversation, via: str, after: Conversation): bool =
   via == "speechFailure" implies
     not(after.voice) and after.turn == Ready and after.generation > before.generation and after.question == before.question
+pure def onlySpeechFailedSince(c: Conversation, now: Conversation): bool =
+  now.generation == c.generation + 1 and now.exchange == c.exchange and now.origin == c.origin and
+  now.turn == Ready and not(now.voice) and now.messages.length() > c.messages.length()
+pure def lawAToldSpeechFailureIsNoActOfHers(c: Conversation, token: int, failure: SpeechFailure, by: ConversationActor): bool =
+  (canSpeechFailure(c, token, failure, by) and not(toldByTablet(speechFailureText(failure)))) implies
+    onlySpeechFailedSince(c, speechFailure(c, token, failure, by))
+pure def lawStopTalkAndHerWordsAreNoSpeechFailure(c: Conversation, text: str, by: ConversationActor): bool =
+  not(onlySpeechFailedSince(c, quiet(c, by))) and not(onlySpeechFailedSince(c, talk(c, by))) and
+    not(onlySpeechFailedSince(c, submitted(text, c)))
 pure def turnsMicOff(c: Conversation, replacedBefore: bool, fellBehind: bool, wordsShown: bool): bool =
   c.voice and c.turn == Thinking and (wordsShown or (thinksAboutWhatSheSaid(c) and (replacedBefore or fellBehind)))
 pure def replacesSession(c: Conversation, replacedBefore: bool, fellBehind: bool, wordsShown: bool): bool =

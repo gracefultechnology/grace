@@ -347,6 +347,11 @@ it("Enter a website and understand loading or failure", async () => {
   await expect.poll(at).toEqual({ url: "https://example.com/later", load: "LoadFailed", address: "https://example.com/later" });
   await expect.element(offlinePage).toBeVisible();
   const asked = count("reloadSurface") + count("navigate");
+  await runtime.runPromise(Effect.flatMap(Effect.service(Workspaces), (m) => m.send({ type: "setAvailability",
+    availability: { connection: "CaptivePortal", reasoning: workspace().device.reasoningAvailable, microphone: workspace().device.microphoneAllowed, observation: workspace().device.observationAllowed } }, sentBy("Host"))));
+  await expect.poll(() => workspace().device.connectivity).toBe("CaptivePortal");
+  await expect.element(offlinePage).toBeVisible();
+  expect(count("reloadSurface") + count("navigate")).toBe(asked);
   network.online = true;
   window.dispatchEvent(new Event("online"));
   await expect.element(offlinePage).not.toBeInTheDocument();

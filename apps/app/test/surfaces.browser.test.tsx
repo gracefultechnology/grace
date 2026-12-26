@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
+import { detailAt, nameKey } from "../gen/app__savedDetails.effect.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
 import { Agent } from "../src/agent.vibe";
 import { application } from "../src/app.vibe";
@@ -18,7 +19,9 @@ import { FileLibrary } from "../src/fileLibrary.vibe";
 import { Library } from "../src/files.vibe";
 import { NoticeHost } from "../src/notices.vibe";
 import { careStep } from "../src/replyControls.vibe";
+import { SavedDetailsService } from "../src/savedDetails.vibe";
 import { homeTrack, type Shortcut } from "../src/shortcuts.vibe";
+import { deviceAgent } from "./appBrowserHelpers.tsx";
 import { seededCareBoundary, setTabletOnline, testCircleFixture, testClipsMetaFixture, testMedicinesFixture, testRemindersFixture } from "./careFixtures.ts";
 import { fakeEnclave } from "./fakeEnclave.ts";
 import { actOnScreen, mount, signInToGrace, storedFiles } from "./screen.tsx";
@@ -387,11 +390,11 @@ it("Music uses real audio element with StreamFailed retry, lets her reorder and 
     onTablet: ["wbgo", "npr-news"],
   });
 
-  const spoken = careStep({ kind: "removeStation", station: "jazz" }, await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot())));
+  const spoken = careStep({ kind: "removeStation", station: "jazz" }, await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot())), Date.now());
   expect([spoken.title, spoken.available]).toEqual(["Remove WBGO Jazz 88.3", true]);
   const afterSpoken = await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => spoken.run(care))));
   expect(afterSpoken.music.stations.map((s) => s.id)).toEqual(["npr-news"]);
-  expect(careStep({ kind: "removeStation", station: "NPR" }, afterSpoken).available).toBe(false);
+  expect(careStep({ kind: "removeStation", station: "NPR" }, afterSpoken, Date.now()).available).toBe(false);
   await expect.element(page.getByRole("button", { name: "Remove NPR News", exact: true })).not.toBeInTheDocument();
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Music" })));
 
@@ -476,7 +479,47 @@ it("Music uses real audio element with StreamFailed retry, lets her reorder and 
   await expect.element(page.getByText(/Calling Susan|Ringing Susan/)).toBeVisible();
 });
 
-// spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Story: Save, share and remove the chosen file"
+// spec/app/files.md, "Reading aloud ends with the page, and says plainly when it cannot be done"
+it('Stop reading ends the voice and gives back Read it to me (spec/app/files.md, "Story: Look at my photos and have my papers read to me")', async () => {
+  const id = "33333333-3333-4333-8333-333333333333";
+  const unused = () => Promise.reject(new Error("unused"));
+  const network = window.fetch.bind(window);
+  const connecting = Promise.withResolvers<Response>();
+  const voice = { asked: 0, ended: false };
+  const request = vi.spyOn(window, "fetch").mockImplementation((input, init) => {
+    if (!new URL(input instanceof Request ? input.url : input, location.href).pathname.endsWith("/voice/speech/session")) return network(input, init);
+    voice.asked += 1;
+    init?.signal?.addEventListener("abort", () => { voice.ended = true; });
+    return connecting.promise;
+  });
+  onTestFinished(() => request.mockRestore());
+  const runtime = await mountOnline({
+    native: false,
+    files: {
+      open: () => Promise.resolve({ lease: "7a1d88d0-0a4a-4cf8-91c2-51e2b7000001" }), close: () => Promise.resolve(),
+      list: () => Promise.resolve({ entries: [{ id, kind: "pdf", name: "Letter.pdf", savedAt: 30, pages: 1 }], damaged: 0 }),
+      preview: ({ page: at }) => Promise.resolve({ id, page: at, image: "data:image/jpeg;base64,/9j/4Q==" }),
+      pageText: ({ page: at }) => Promise.resolve({ id, page: at, text: "The garden club meets on Tuesday." }),
+      content: unused, saveAttachments: unused, remove: unused, restore: unused, forget: unused,
+    },
+  });
+  await signInToGrace(runtime);
+  await openHomeApp(6, /^Documents\b/, "Documents");
+  await act(() => userEvent.click(page.getByRole("button", { name: /Letter\.pdf/ })));
+  const read = page.getByRole("button", { name: "Read it to me" });
+  const stop = page.getByRole("button", { name: "Stop reading" });
+  await act(() => userEvent.click(read));
+  await expect.element(stop).toHaveAttribute("aria-pressed", "true");
+  await expect.element(stop).toHaveAttribute("data-story", 'spec/app/files.md, "Story: Look at my photos and have my papers read to me"');
+  await expect.element(stop).toHaveAttribute("data-quint", "readAloudPage");
+  await expect.poll(() => voice.asked).toBe(1);
+  await act(() => userEvent.click(stop));
+  await expect.element(read).toHaveAttribute("aria-pressed", "false");
+  expect(voice).toEqual({ asked: 1, ended: false });
+  connecting.resolve(new Response(null, { status: 503 }));
+});
+
+// spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Story: Show Grace a photo or a paper"; spec/app/files.md, "Story: Save, share and remove the chosen file"
 it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/delete-undo work end to end", async () => {
   const enclave = fakeEnclave();
   const lease = "7a1d88d0-0a4a-4cf8-91c2-51e2b7000001";
@@ -502,6 +545,7 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   const runtime = await mountOnline({
     native: true,
     care: seededCareBoundary(enclave.client),
+    agent: deviceAgent().agent,
     files: {
       saveAttachments: () => Promise.reject(new Error("unused")),
       open: () => Promise.resolve({ lease }),
@@ -536,6 +580,7 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
         return { id, page: pageNo, image: `data:image/jpeg;base64,${await stored(id)}` };
       },
       content: async ({ id }) => ({ id, mimeType: "image/jpeg", data: await stored(id) }),
+      pageText: ({ id, page: pageNo }) => Promise.resolve({ id, page: pageNo, text: pageNo === 1 ? "Main Street Clinic. Amount due $40.00. Due January 5." : "" }),
       remove: ({ id }) => {
         if (removeRefused) return Promise.reject(new Error("Device storage unavailable"));
         held = id;
@@ -670,15 +715,9 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Documents" })));
 
   // spec/app/files.md, "Read it to me reads the page on screen, never a paper set aside or kept for Susan only"
-  onTestFinished(() => { vi.unstubAllGlobals(); });
-  vi.stubGlobal("speechSynthesis", undefined);
   await openHomeApp(6, /^Documents\b/, "Documents");
   await act(() => userEvent.click(page.getByRole("button", { name: /Clinic Summary\.pdf/ })));
   await expect.element(page.getByRole("img", { name: "Page 1 of Clinic Summary.pdf" })).toBeVisible();
-  const readIt = page.getByRole("button", { name: "Read it to me" });
-  expect(readIt.query()).toBeNull();
-  const said: SpeechSynthesisUtterance[] = [];
-  vi.stubGlobal("speechSynthesis", { cancel: () => undefined, getVoices: () => [], speak: (utterance: SpeechSynthesisUtterance) => { said.push(utterance); } });
   await press("Bigger");
   await press("Next page");
   await expect.element(page.getByRole("img", { name: "Page 2 of Clinic Summary.pdf" })).toBeVisible();
@@ -686,22 +725,46 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await expect.element(smaller).toBeDisabled();
   await press("Previous page");
   await expect.poll(() => widths.slice(-5)).toEqual([1300, 1950, 1950, 1300, 1300]);
-  const reading = page.getByText("Reading the summary of Clinic Summary.pdf out loud…");
-  const voice = (event: "start" | "end") => act(() => Promise.resolve(said.at(-1)?.dispatchEvent(new Event(event))));
-  await press("Read it to me");
-  expect(said.at(-1)?.text).toBe("From Clinic. Document: Clinic Summary.pdf, 2 pages.");
-  await expect.element(readIt).toHaveAttribute("aria-pressed", "false");
-  expect(reading.query()).toBeNull();
-  await voice("start");
-  await expect.element(page.getByRole("button", { name: "Stop reading" })).toHaveAttribute("aria-pressed", "true");
-  await expect.element(reading).toBeVisible();
-  await voice("end");
-  await expect.element(readIt).toHaveAttribute("aria-pressed", "false");
-  expect(reading.query()).toBeNull();
-  await press("Read it to me");
-  await voice("start");
-  await press("Stop reading");
-  await expect.element(readIt).toHaveAttribute("aria-pressed", "false");
+  const lookStory = 'spec/app/files.md, "Story: Look at my photos and have my papers read to me"';
+  const read = page.getByRole("button", { name: "Read it to me" });
+  const pay = page.getByRole("button", { name: "Help me pay this bill" });
+  await expect.element(read).toHaveAttribute("aria-pressed", "false");
+  await expect.element(read).toHaveAttribute("data-story", lookStory);
+  await expect.element(read).toHaveAttribute("data-quint", "readAloudPage");
+  // spec/app/files.md, "Help me pay this bill is offered only when the page she is looking at says an amount to pay"
+  await expect.element(page.getByText("Amount due $40.00 · Due January 5")).toHaveAttribute("data-quint", "showsGist");
+  await expect.element(pay).toHaveAttribute("data-quint", "offersToPay");
+  // spec/app/files.md, "Reading aloud ends with the page, and says plainly when it cannot be done"
+  await act(() => userEvent.click(read));
+  await expect.element(page.getByText("I couldn’t read this page out loud just now. Please try again.")).toBeVisible();
+  await press("Next page");
+  await expect.element(pay).not.toBeInTheDocument();
+  await act(() => userEvent.click(read));
+  await expect.element(page.getByText("I can’t find words on this page to read out loud.")).toBeVisible();
+  await press("Previous page");
+  await expect.element(pay).toBeVisible();
+
+  // spec/app/files.md, "Only what she attached and can still see in Grace's window is sent, and removing it takes it out"
+  const showStory = 'spec/app/files.md, "Story: Show Grace a photo or a paper"';
+  const ask = page.getByRole("button", { name: "Not sure what this says? Ask Grace." });
+  await expect.element(ask).toHaveAttribute("data-story", showStory);
+  await expect.element(ask).toHaveAttribute("data-quint", "attach");
+  await act(() => userEvent.click(ask));
+  const attached = page.getByRole("button", { name: "Take out Clinic Summary.pdf, Page 1 of 2" });
+  await expect.element(attached).toHaveAttribute("data-story", showStory);
+  await expect.element(attached).toHaveAttribute("data-quint", "detach");
+  await expect.element(page.getByRole("textbox", { name: "Message to Grace" })).toHaveValue("What does Clinic Summary.pdf say?");
+  await act(() => userEvent.click(attached));
+  await expect.element(attached).not.toBeInTheDocument();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Attach", exact: true })));
+  const choosePhoto = page.getByRole("menuitem", { name: "Choose a photo" });
+  await expect.element(choosePhoto).toHaveAttribute("data-story", showStory);
+  await expect.element(choosePhoto).toHaveAttribute("data-quint", "leavingAs");
+  // spec/shared/calling.md, "A helper's tap on a button only Margaret may press shows as a point and is never dispatched"
+  await expect.element(choosePhoto).toHaveAttribute("data-tablet-only", "true");
+  await act(() => userEvent.click(choosePhoto));
+  await expect.element(page.getByText("I can’t look at pictures yet. Your photos stay on your tablet.")).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Grace" })));
 
   await press("Share with family");
   await expect.element(notYet).toBeVisible();
@@ -881,7 +944,7 @@ it("Photos and Documents never claim an unreceived share, keep what she opened a
 
   // spec/app/files.md, "A photo offers Video call only to the family member who sent it, while she can call them"
   const family = await first.runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
-  expect(["Joanne Smith", "Ann"].map((who) => careStep({ kind: "callFamily", who }, family).available)).toEqual([false, true]);
+  expect(["Joanne Smith", "Ann"].map((who) => careStep({ kind: "callFamily", who }, family, Date.now()).available)).toEqual([false, true]);
   await press("Garden.jpg");
   await expect.element(page.getByText("From Joanne Smith")).toBeVisible();
   expect(page.getByRole("button", { name: /^Video call / }).query()).toBeNull();
@@ -1105,8 +1168,31 @@ it("Rides booking, Delivery item edit/checkout, Services visit-day, HazardSheet,
   await act(() => userEvent.type(page.getByLabelText("What should Grace call you?"), "Eleanor"));
   await act(() => userEvent.click(page.getByRole("button", { name: "Save name" })));
   await expect.element(page.getByText("Eleanor")).toBeVisible();
+
+  // spec/app/savedDetails.md, "A detail saved while nobody was signed in joins her account only on her yes"
+  const ask = (value: string) => act(() => runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) =>
+    Effect.flatMap(svc.get(), (details) => svc.propose({ factKey: nameKey, kind: "Name", scope: "", value, source: "FreshUserChoice", version: detailAt(details, nameKey).revision })))));
+  const waiting = page.getByRole("region", { name: "Waiting for your OK" });
+  const row = page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "What Grace remembers" });
+  await expect.element(row).not.toHaveAccessibleDescription("Needs you");
+  await ask("Nell");
+  await expect.element(waiting.getByText("Nell", { exact: true })).toBeVisible();
+  await expect.element(waiting.getByText("Saved now: Eleanor", { exact: true })).toBeVisible();
+  await expect.element(row).toHaveAccessibleDescription("Needs you");
+  const notNow = waiting.getByRole("button", { name: "Not now" });
+  await expect.element(notNow).toHaveAttribute("data-quint", "declineDetail");
+  await act(() => userEvent.click(notNow));
+  await expect.element(waiting).not.toBeInTheDocument();
+  await expect.element(row).not.toHaveAccessibleDescription("Needs you");
+  await ask("Ellie");
+  const keep = waiting.getByRole("button", { name: "Keep" });
+  await expect.element(keep).toHaveAttribute("data-quint", "rememberDetail");
+  // spec/shared/calling.md, "A helper's tap on a button only Margaret may press shows as a point and is never dispatched"
+  await expect.element(keep).toHaveAttribute("data-tablet-only", "true");
+  await act(() => userEvent.click(keep));
+  await expect.element(page.getByRole("region", { name: "Saved details" }).getByText("Ellie")).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Settings" })));
-  await expect.element(page.getByText(/Good (?:morning|afternoon|evening), Eleanor/)).toBeVisible();
+  await expect.element(page.getByText(/Good (?:morning|afternoon|evening), Ellie/)).toBeVisible();
 });
 
 // spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"
