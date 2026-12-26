@@ -1120,6 +1120,8 @@ describe("Grace story-driven QA coverage", () => {
       assert.deepEqual(seen.mention, { ref: "acct-1/bill-1", payee: "Utility Water", site: "utility.example", account: "4471", dueDay: today + 10, amount: { known: true, amount: 6420 }, paysItself: false })
       assert.equal(seen.sender, "SenderPassed")
       assert.notInclude(JSON.stringify(seen), "elsewhere")
+      assert.deepEqual(["<billing@mail.utility.example>", "<<b>script>alert(1)</script> <billing@mail.utility.example>", "Harbor Gas <<b>script> <billing@mail.utility.example>"]
+        .map((from) => read({ from }).mention.payee), ["utility.example", "utility.example", "Harbor Gas"])
       assert.equal(offered({}), "AskIfHers")
       assert.equal(offered({ authentication: "" }), "AskIfHers")
       assert.equal(read({ authentication: "" }).sender, "SenderNotChecked")

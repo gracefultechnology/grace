@@ -84,7 +84,7 @@ export function senderCheck(authentication: string | null | undefined, site: str
 }
 
 function payeeOf(from: string, site: string): string {
-  const name = from.replace(/<[^>]*>/gu, "").replace(/["“”]/gu, "").replace(/\s+/gu, " ").trim()
+  const name = from.split("<", 1)[0].replace(/["“”>]/gu, "").replace(/\s+/gu, " ").trim()
     .replace(/\s+(?:billing|e?bills?|statements?|payments?|customer\s+(?:care|service))$/iu, "");
   return name === "" || name.includes("@") ? site : name.slice(0, 60);
 }

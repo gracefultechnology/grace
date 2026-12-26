@@ -52,7 +52,7 @@ final class GraceOfficialApps {
 
  private static byte[] bytes(String signature) {
   byte[] sha256 = new byte[signature.length() / 2];
-  for (int at = 0; at < sha256.length; at++) sha256[at] = (byte) Integer.parseInt(signature.substring(at * 2, at * 2 + 2), 16);
+  for (int at = 0; at < sha256.length; at++) sha256[at] = (byte) (Character.digit(signature.charAt(at * 2), 16) << 4 | Character.digit(signature.charAt(at * 2 + 1), 16));
   return sha256;
  }
 }

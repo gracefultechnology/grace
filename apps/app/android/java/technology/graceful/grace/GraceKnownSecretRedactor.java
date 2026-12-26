@@ -97,7 +97,7 @@ final class GraceKnownSecretRedactor {
    }
    var admission = GracePasswordsOwner.admission(context);
    if (admission == GracePasswordsOwner.Admission.REFUSED
-       || admission == GracePasswordsOwner.Admission.ADMITTED && vault.needsLegacyAuthorization()) unread = Result.closed(text);
+       || admission == GracePasswordsOwner.Admission.ADMITTED && vault.needsKeyAuthorization()) unread = Result.closed(text);
    else if (admission == GracePasswordsOwner.Admission.ADMITTED) {
     Compiled matcher = loadOrCompile(context, vault, generation);
     if (generation == GracePasswordsOwner.generation() && vault.unlocked() && GracePasswordsOwner.admitted(context)) return apply(matcher, text);
