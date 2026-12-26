@@ -100,6 +100,14 @@ function relayFailure(event: typeof UnavailableEvent.Type) {
   return new SpeechUnavailable({ failure: event.reason === "allowance_exhausted" || event.reason === "insufficient_credits" ? "NoAllowance" : "ServiceBusy" })
 }
 
+effect function relayMessage(received: unknown) {
+  if (typeof received !== "string" || received.length > 64_000) throw busy()
+  const payload: unknown = try Effect.try(() => JSON.parse(received))
+  const refused = Schema.decodeUnknownOption(UnavailableEvent)(payload)
+  if (Option.isSome(refused)) throw relayFailure(refused.value)
+  return payload
+}
+
 const marked = (...step: Parameters<typeof markSpeech>) => Effect.ignore(Effect.try(() => markSpeech(...step)))
 const clockNow = Effect.orElseSucceed(Effect.try(speechClock), () => undefined)
 
@@ -407,10 +415,7 @@ effect function readPageAloud(native: boolean, workspace: Workspaces.Shape, word
       }
       return
     }
-    if (typeof received !== "string" || received.length > 64_000) throw busy()
-    const payload: unknown = try Effect.try(() => JSON.parse(received))
-    const refused = Schema.decodeUnknownOption(UnavailableEvent)(payload)
-    if (Option.isSome(refused)) throw relayFailure(refused.value)
+    const payload = try relayMessage(received)
     if (!ready) {
       if (Option.isNone(Schema.decodeUnknownOption(Ready)(payload))) throw busy()
       ready = true
@@ -857,10 +862,7 @@ effect function speakSample(native: boolean, text: string, volume: number, rate:
       played = true
       return
     }
-    if (typeof received !== "string" || received.length > 64_000) throw busy()
-    const payload: unknown = try Effect.try(() => JSON.parse(received))
-    const refused = Schema.decodeUnknownOption(UnavailableEvent)(payload)
-    if (Option.isSome(refused)) throw relayFailure(refused.value)
+    const payload = try relayMessage(received)
     if (Option.isSome(Schema.decodeUnknownOption(Ready)(payload))) {
       try Effect.mapError(timeout(tryPromise(() => speaker.paused(false)), "2 seconds"), silent)
       try sendTtsPhrases(socket, token, text)
