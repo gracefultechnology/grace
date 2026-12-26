@@ -17,6 +17,7 @@ import {
   maxKillTeardownMs,
   maxPeople,
   managedCountdownSec,
+  othersOnCall,
   ringTimeoutSec,
   type Call,
   type CallDevice,
@@ -64,6 +65,7 @@ export {
   maxKillTeardownMs,
   maxPeople,
   managedCountdownSec,
+  othersOnCall,
   ringTimeoutSec,
 }
 export type {

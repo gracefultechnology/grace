@@ -44,7 +44,8 @@ export const DialogRequested = Schema.Struct({
   ...surface,
   dialogId: RequestKey,
   kind: Schema.Literals(["alert", "confirm", "prompt", "beforeunload"]),
-  message: Schema.String
+  message: Schema.String,
+  defaultText: Schema.optional(Schema.String)
 })
 
 export const DownloadRequested = Schema.Struct({ ...surface, requestId: RequestKey, fileName: Schema.String })

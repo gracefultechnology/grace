@@ -192,7 +192,7 @@ export const deployCommand = defineCommand({
       return { ok: false, message: `No alchemy.run.ts found in ${ctx.rootDir}.`, exitCode: 1 };
     }
 
-    const alchemyBin = resolveBinCommand(ctx.rootDir, "alchemy", "alchemy");
+    const alchemyBin = resolveBinCommand(path.dirname(configPath), "alchemy", "alchemy");
     if (!alchemyBin) {
       return { ok: false, message: "alchemy binary not found in node_modules/.bin. Run pnpm install.", exitCode: 1 };
     }

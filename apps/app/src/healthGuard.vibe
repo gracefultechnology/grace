@@ -5,7 +5,7 @@ import {
   classifyHealthQuery,
   classifyProposedOutput,
   escalationNotice,
-  homeHazardNotice,
+  healthNotice,
   namesEmergencyNumber,
   notContactedNotice,
   notDoneNotice,
@@ -25,11 +25,12 @@ import { toldByTablet } from "../gen/app__conversation.effect.vibe"
 import type { Reply } from "./reply.schema.ts"
 import { ReplyControls } from "./replyControls.vibe"
 
-export const healthBoundary = "Safety: never diagnose, score, triage or advise on a medicine or dose; say to ask the pharmacist or doctor. If the person fell, needs urgent help, or may be thinking of dying or hurting themselves, say you can't call for help from this tablet, tell them to use their phone now, and say you are letting Susan know. If they smell gas or smoke or have a home hazard, tell them to leave the house now and say you are letting Susan know. Never name an emergency number and never say anyone is coming."
+export const healthBoundary = "Safety: never diagnose, score, triage or advise on a medicine or dose; say to ask the pharmacist or doctor. If the person fell, needs urgent help, or may be thinking of dying or hurting themselves, say you can't call for help from this tablet and tell them to use their phone now. If they smell gas or smoke or have a home hazard, tell them to leave the house now. Never name an emergency number, never say anyone is coming, and never say you told, are telling or will tell anyone."
 
 function hazardKindFromWords(words: string): HazardKind {
-  if (/\b(?:water|flood|flooding|pipe|burst|leak|leaking|overflow)\b/i.test(words)) return "WaterWontStop"
-  if (/\b(?:smoke|sparks?|fire|flames?|burning|electrical)\b/i.test(words)) return "SmokeOrSparks"
+  if (/\bgas\b/i.test(words)) return "GasSmell"
+  if (/\b(?:smoke|spark\w*|fire|flames?|burning|electrical)\b/i.test(words)) return "SmokeOrSparks"
+  if (/\b(?:water|flood\w*|pipe|burst|leak|leaking|overflow\w*|running)\b/i.test(words)) return "WaterWontStop"
   return "GasSmell"
 }
 
@@ -48,7 +49,24 @@ const modelWords = (reply: typeof Reply.Type) =>
   [reply.text, ...reply.answers, ...reply.actions.flatMap((action) =>
     Object.entries(action).flatMap(([key, value]) => key !== "kind" && typeof value === "string" ? [value] : []))].join("\n")
 
+type HealthTarget = ReturnType<typeof classifyHealthQuery>["target"]
+type AlertTarget = "CaregiverAlertTarget" | "CareCircleReportTarget"
+
+const alertsSusan = (target: HealthTarget): target is AlertTarget => target === "CaregiverAlertTarget" || target === "CareCircleReportTarget"
+
+// spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"
+function healthReading(messages: readonly string[]): { readonly words: string; readonly target: HealthTarget } {
+  const words = messages.join("\n")
+  const readings = [...messages, words].map((said) => ({ words: said, target: classifyHealthQuery(said).target }))
+  return readings.find(({ target }) => alertsSusan(target)) ?? readings.find(({ target }) => target !== "NoEscalation") ?? { words, target: "NoEscalation" }
+}
+
+// spec/app/conversation.md, "Without the internet, only something blocked shows the no-internet message, and typed messages wait"
+export const neverWaits = (words: string) =>
+  Effect.map(carriesSecret(words), (secret) => secret || alertsSusan(classifyHealthQuery(words).target))
+
 const guardTurns = Layer.effect(HealthGuard, effect {
+  const scope = try Scope.Scope
   const workspace = try Workspaces
   const guard = try NonSamdGuardrailService
   const care = try Effect.serviceOption(CarePlatform)
@@ -62,9 +80,11 @@ const guardTurns = Layer.effect(HealthGuard, effect {
     return { id, name }
   }
 
-  effect function alertCareCircle(target: "CaregiverAlertTarget" | "CareCircleReportTarget", words: string) {
+  const isOnline = () => Effect.map(workspace.get(), ({ device }) => device.connectivity === "Online")
+
+  effect function alertCareCircle(target: AlertTarget, words: string) {
     if (Option.isNone(care)) return
-    const online = (try workspace.get()).device.connectivity === "Online"
+    const online = try isOnline()
     if (target === "CareCircleReportTarget") {
       try care.value.reportHomeHazard(hazardKindFromWords(words), online)
     } else {
@@ -72,17 +92,31 @@ const guardTurns = Layer.effect(HealthGuard, effect {
     }
   }
 
-  effect function offerCaregiverVideoCall(caregiverId: string) {
+  // spec/app/conversation.md, "She moves on only when Grace answers her own turn about something else"
+  effect function offerCaregiverVideoCall() {
     if (Option.isNone(controls)) return
+    const callee = (try primaryCaregiver()).id
     const scene = try controls.value.capture()
     const current = try workspace.get()
-    try controls.value.offer(scene, current, [{ kind: "placeCall", callee: caregiverId }])
+    try controls.value.offer(scene, current, [{ kind: "placeCall", callee }], "UntilSheMovesOn")
   }
 
-  effect function wordsOf(token: number) {
+  effect function letSusanKnow(target: HealthTarget, words: string) {
+    if (!alertsSusan(target)) return
+    try fork.in(scope) alertCareCircle(target, words)
+    if (target === "CaregiverAlertTarget") try fork.in(scope) offerCaregiverVideoCall()
+  }
+
+  effect function withheld(words: string) {
+    return withheldNotice(words, (try primaryCaregiver()).name, try isOnline())
+  }
+
+  effect function unanswered(token: number): string[]!! {
     const { conversation } = (try workspace.get()).assistant
-    const message = conversation.messages.findLast((said) => !toldByTablet(said.text))
-    return conversation.generation === token && conversation.origin === "HerRequest" && message?.author === "HumanMessage" ? requestWords(conversation) : ""
+    const messages = conversation.messages.filter((said) => !toldByTablet(said.text))
+    if (conversation.generation !== token || conversation.origin !== "HerRequest" || messages.at(-1)?.author !== "HumanMessage") return []
+    if (conversation.pieces > 0) return [requestWords(conversation)]
+    return messages.slice(messages.findLastIndex((said) => said.author !== "HumanMessage") + 1).map((said) => said.text)
   }
 
   effect function show(token: number, notice: string) {
@@ -99,51 +133,37 @@ const guardTurns = Layer.effect(HealthGuard, effect {
   }
 
   effect function answerPrivately(token: number, words: string) {
-    try Effect.ignore(workspace.send({ type: "answerPrivate", token, privateReply: withheldNotice(words) }, sentBy("Host")))
+    const privateReply = try withheld(words)
+    try Effect.ignore(workspace.send({ type: "answerPrivate", token, privateReply }, sentBy("Host")))
   }
 
   return {
     answersQuestion: (token) => Effect.uninterruptible(effect {
-      const words = try wordsOf(token)
-      if (words !== "" && (try carriesSecret(words))) {
-        const { target } = classifyHealthQuery(words)
-        if (target === "CaregiverAlertTarget" || target === "CareCircleReportTarget") {
-          try alertCareCircle(target, words)
-        }
+      const messages = try unanswered(token)
+      const { words, target } = healthReading(messages)
+      if (messages.length > 0 && (try carriesSecret(requestWords((try workspace.get()).assistant.conversation)))) {
         try answerPrivately(token, words)
-        if (target === "CaregiverAlertTarget") {
-          const caregiver = try primaryCaregiver()
-          try offerCaregiverVideoCall(caregiver.id)
-        }
+        try letSusanKnow(target, words)
         return true
       }
-      const { target } = classifyHealthQuery(words)
       if (target === "NoEscalation") return false
-      const caregiver = try primaryCaregiver()
-      const notice =
-        target === "CaregiverAlertTarget" ? urgentHelpNotice(caregiver.name, words)
-        : target === "CareCircleReportTarget" ? homeHazardNotice(caregiver.name, words)
-        : escalationNotice(target, words)
+      const notice = healthNotice(target, words, (try primaryCaregiver()).name, try isOnline())
       if (try show(token, notice)) {
         try record(words, "")
-        if (target === "CaregiverAlertTarget" || target === "CareCircleReportTarget") {
-          try alertCareCircle(target, words)
-        }
-        if (target === "CaregiverAlertTarget") {
-          try offerCaregiverVideoCall(caregiver.id)
-        }
+        try letSusanKnow(target, words)
       }
       return true
     }),
     replacesReply: (token, reply) => Effect.uninterruptible(effect {
-      const words = try wordsOf(token)
+      const words = (try unanswered(token)).join("\n")
       const said = modelWords(reply)
       const notDone = reply.actions.length > 0 ? notDoneNotice(words) : ""
       const output = classifyProposedOutput("WellnessJournalEntry", said)
-      const caregiver = try primaryCaregiver()
+      const contactClaimed = claimsContact([reply.text, ...reply.answers].join("\n"))
+      const callsForHelp = !contactClaimed && namesEmergencyNumber(said)
       const notice =
-        claimsContact([reply.text, ...reply.answers].join("\n")) ? notContactedNotice(words) + notDone
-        : namesEmergencyNumber(said) ? urgentHelpNotice(caregiver.name, words) + notDone
+        contactClaimed ? notContactedNotice(words) + notDone
+        : callsForHelp ? urgentHelpNotice((try primaryCaregiver()).name, words, try isOnline()) + notDone
         : output.allowed && classifyHealthQuery(words).target === "NoEscalation" ? undefined
         : output.forbiddenKind === "DosageAdjustmentAdvice" ? escalationNotice("PharmacistTarget", words) + notDone
         : escalationNotice("ClinicianTarget", words) + notDone
@@ -151,13 +171,19 @@ const guardTurns = Layer.effect(HealthGuard, effect {
         try record(words, said)
         return false
       }
-      if (try show(token, notice)) try record(words, said)
+      if (try show(token, notice)) {
+        try record(words, said)
+        if (callsForHelp) try letSusanKnow("CaregiverAlertTarget", words)
+      }
       return true
     }),
     answersPrivately: (token, words) => Effect.uninterruptible(answerPrivately(token, words)),
     submitsPrivately: (privateTurn, words, by) => Effect.uninterruptible(effect {
-      const answered = workspace.send({ type: "submitPrivate", privateTurn, privateReply: withheldNotice(words) }, sentBy(by)) catch () => undefined
-      return answered !== undefined
+      const privateReply = try withheld(words)
+      const answered = workspace.send({ type: "submitPrivate", privateTurn, privateReply }, sentBy(by)) catch () => undefined
+      if (answered === undefined) return false
+      try letSusanKnow(classifyHealthQuery(words).target, words)
+      return true
     }),
     settled: effect (token, words, answered) => {
       if (words === undefined || !changesSubject(words)) return answered

@@ -404,7 +404,8 @@ pure val tabValues = Set(0, 1, 2, 3)
 
 The page is paused while its message waits. The website's words are shown as
 the website's, never as Grace's. An alert has only OK; a question or a
-leave-page warning has OK and Cancel; a prompt takes the person's text or
+leave-page warning has OK and Cancel; a prompt starts with the
+website's suggested answer, if any, and takes the person's text or
 Cancel. A leave-page warning is the surface's `beforeunload` dialog, raised
 when the page is about to be left by its own navigation or by Grace's
 navigation, Back, Forward or reload: Grace's own navigation waits on it like

@@ -18,18 +18,18 @@ import { wakeNotice } from "../gen/app__wake.ts";
 import { enabled } from "../gen/app__workspace.ts";
 import { useSettingsRowsNeedingYou } from "./needs.ts";
 import { appointmentWeekday, type HostedAppointment, hostedAppointmentDisplay } from "./calendarDisplay.ts";
-import { dayOf, longDate, relative, timeLabel } from "./calendar.vibe";
-import { primaryHelperNameOf } from "./carePlatform.vibe";
+import { dayOf, relative, longDate, timeLabel } from "./calendar.vibe";
+import { type CarePlatform, type CarePlatformSnapshot, primaryHelperNameOf } from "./carePlatform.vibe";
 import { EmailAccounts } from "./EmailAccounts.tsx";
 import { GoogleConnection, GraceAccountSettings } from "./GraceAccountSettings.tsx";
 import { SpeechActions } from "./graceSpeech.vibe";
 import { surfaceOwner } from "./managedReads.vibe";
 import { WindowNotice } from "./Notices.tsx";
-import { retryPreferences, sampleVoice } from "./preferences.vibe";
+import { retryPreferences } from "./preferences.vibe";
 import { SavedDetailsService } from "./savedDetails.vibe";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
 import { Updates, type UpdateView } from "./updates.vibe";
-import { homeEvents, shallowEqual, useAccounts, useCalendarKeys, useCarePlatform, useCarePlatformActions, useHomeShortcuts, useLocalPii, useRuntime, useSavedDetails, useSetupSelector, useUpdates, useWakeStatus, useWebsiteRequests, useWorkspace, WithCalendars } from "./useApp.ts";
+import { homeEvents, shallowEqual, useAccounts, useCalendarKeys, useCarePlatform, useCarePlatformActions, useHomeShortcuts, useLeaveAfterLifetime, useLocalPii, useRuntime, useSavedDetails, useSetupSelector, useUpdates, useWakeStatus, useWebsiteRequests, useWorkspace, WithCalendars } from "./useApp.ts";
 import { Wifi, WifiHelp } from "./Wifi.tsx";
 
 // spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
@@ -141,9 +141,9 @@ function dollarsOf(cents: number): string {
   return String(Math.max(1, Math.round(cents / 100)));
 }
 
-function parseDollarsToCents(raw: string, fallbackCents: number): number {
-  const parsed = Number.parseInt(raw.trim(), 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed * 100 : fallbackCents;
+function parseDollarsToCents(raw: string): number | undefined {
+  const whole = /^\$?\s*([1-9]\d{0,2}(?:,\d{3}){1,2}|[1-9]\d{0,6})(?:\.0{0,2})?$/.exec(raw.trim())?.[1];
+  return whole === undefined ? undefined : Number(whole.replaceAll(",", "")) * 100;
 }
 
 const knownFactLabels: Readonly<Record<string, string>> = {
@@ -227,13 +227,26 @@ function TextSizePanel({ personName, owner, hostedAppointment, value, onChange }
   return <SettingsTextSize sizes={textSizeOptions} value={value} greeting={greeting} {...hostedPreview} onValueChange={onChange} />;
 }
 
-function InviteCareCircleSection({ knownIds }: { knownIds: readonly string[] }) {
+// spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"
+function InviteCareCircleSection({ knownIds, invite }: { knownIds: readonly string[]; invite: CarePlatformSnapshot["pendingInvite"] }) {
   const { run } = useCarePlatformActions();
   const [inviteName, setInviteName] = useState("");
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const [inviting, setInviting] = useState(false);
   const [inviteRole, setInviteRole] = useState<ActorRole>("CaregiverEditor");
   return (
     <section aria-label="Invite to Care Circle" className="flex flex-col gap-3">
       <PageHeading level="section">Invite someone to help</PageHeading>
+      {invite ? (
+        <Panel role="status" className="flex flex-col gap-3">
+          <PageText>Give this code to {invite.name}. They type it in the Grace Companion app on their phone.</PageText>
+          <div className="select-text break-all text-title-sm leading-8 font-bold text-foreground">{invite.code}</div>
+          <div>
+            <Button variant="tinted" size="pill" onClick={() => void run((service) => service.dismissCircleInvite())}>Done</Button>
+          </div>
+        </Panel>
+      ) : null}
+      {refusal ? <Alert variant="caution">{refusal}</Alert> : null}
       <Panel className="flex flex-col gap-4">
         <div className="flex flex-col gap-1.5">
           <label htmlFor="invite-member-name" className="text-body font-bold text-foreground">Name</label>
@@ -266,16 +279,22 @@ function InviteCareCircleSection({ knownIds }: { knownIds: readonly string[] }) 
           <Button
             variant="prominent"
             size="pill"
-            disabled={inviteName.trim() === ""}
+            data-story={'spec/shared/careCircle.md, "Story: Invite and verify members of the senior\'s care circle"'}
+            data-quint="inviteMember"
+            disabled={inviting || inviteName.trim() === ""}
             onClick={() => {
               const clean = inviteName.trim();
               const slug = clean.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "member";
               const memberId = knownIds.includes(slug) ? `${slug}-${knownIds.length + 1}` : slug;
-              void run((service) => service.inviteCircleMember(memberId, clean, inviteRole));
-              setInviteName("");
+              setInviting(true);
+              void run((service) => service.inviteCircleMember(memberId, clean, inviteRole)).then(({ lastNotice }) => {
+                setInviting(false);
+                setRefusal(lastNotice);
+                if (lastNotice === null) setInviteName("");
+              });
             }}
           >
-            Send invite
+            Get an invite code
           </Button>
         </div>
       </Panel>
@@ -286,28 +305,22 @@ function InviteCareCircleSection({ knownIds }: { knownIds: readonly string[] }) 
 function SpendingLimitsSection({ helperName }: { helperName: string }) {
   const care = useCarePlatform();
   const { run } = useCarePlatformActions();
-  const [ridesLimitDraft, setRidesLimitDraft] = useState<string | null>(null);
   const [deliveryLimitDraft, setDeliveryLimitDraft] = useState<string | null>(null);
   const [servicesLimitDraft, setServicesLimitDraft] = useState<string | null>(null);
   const [askEveryTimeDraft, setAskEveryTimeDraft] = useState<boolean | null>(null);
-  const ridesDollars = ridesLimitDraft ?? dollarsOf(care.rides.fareCapCents);
+  const [refusal, setRefusal] = useState<string | null>(null);
   const deliveryDollars = deliveryLimitDraft ?? dollarsOf(care.deliveries.spendCapCents);
   const servicesDollars = servicesLimitDraft ?? dollarsOf(care.services.serviceCapCents);
-  const askEveryTime = askEveryTimeDraft ?? (care.rides.askEveryTime && care.deliveries.askEveryTime && care.services.askEveryTime);
+  const deliveryCents = parseDollarsToCents(deliveryDollars);
+  const servicesCents = parseDollarsToCents(servicesDollars);
+  const askEveryTime = askEveryTimeDraft ?? (care.deliveries.askEveryTime && care.services.askEveryTime);
   return (
     <section aria-label="Spending limits" className="flex flex-col gap-3">
       <PageHeading level="section">Spending limits</PageHeading>
+      {refusal ? <Alert variant="caution">{refusal}</Alert> : null}
       <Panel className="flex flex-col gap-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="rides-limit-input" className="text-body font-bold text-foreground">Rides ($)</label>
-            <Input
-              id="rides-limit-input"
-              inputMode="numeric"
-              value={ridesDollars}
-              onChange={(event) => setRidesLimitDraft(event.currentTarget.value)}
-            />
-          </div>
+        <PageText>{`Rides: $${dollarsOf(care.rides.fareCapCents)}. Only ${helperName} can change this, in the Grace Companion app.`}</PageText>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="flex flex-col gap-1.5">
             <label htmlFor="delivery-limit-input" className="text-body font-bold text-foreground">Delivery ($)</label>
             <Input
@@ -329,7 +342,7 @@ function SpendingLimitsSection({ helperName }: { helperName: string }) {
         </div>
         <SettingsSwitchRow
           title="Ask before every purchase"
-          subtitle={`Check with ${helperName} before booking rides, deliveries, or services.`}
+          subtitle={`Check with ${helperName} before ordering deliveries or booking services.`}
           checked={askEveryTime}
           onCheckedChange={setAskEveryTimeDraft}
         />
@@ -337,17 +350,16 @@ function SpendingLimitsSection({ helperName }: { helperName: string }) {
           <Button
             variant="prominent"
             size="pill"
+            disabled={deliveryCents === undefined || servicesCents === undefined}
             onClick={() => {
-              void run((service) => service.updateSpendingLimits({
-                ridesCents: parseDollarsToCents(ridesDollars, care.rides.fareCapCents),
-                deliveryCents: parseDollarsToCents(deliveryDollars, care.deliveries.spendCapCents),
-                servicesCents: parseDollarsToCents(servicesDollars, care.services.serviceCapCents),
-                askEveryTime,
-              }));
-              setRidesLimitDraft(null);
-              setDeliveryLimitDraft(null);
-              setServicesLimitDraft(null);
-              setAskEveryTimeDraft(null);
+              if (deliveryCents === undefined || servicesCents === undefined) return;
+              void run((service) => service.updateSpendingLimits({ deliveryCents, servicesCents, askEveryTime })).then(({ lastNotice }) => {
+                setRefusal(lastNotice);
+                if (lastNotice !== null) return;
+                setDeliveryLimitDraft(null);
+                setServicesLimitDraft(null);
+                setAskEveryTimeDraft(null);
+              });
             }}
           >
             Save spending limits
@@ -391,6 +403,8 @@ function PeopleWhoHelpPage() {
     readonly permission: "view" | "control";
   } | null>(null);
   const [confirmRevoke, setConfirmRevoke] = useState<{ readonly id: string; readonly name: string } | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const changePerson = (change: (service: CarePlatform["Service"]) => Effect.Effect<CarePlatformSnapshot>) => void run(change).then(({ lastNotice }) => { setRefusal(lastNotice); });
   const { circle } = care;
   const remoteControlEnabled = care.remoteControlEnabled;
   const helperName = primaryHelperNameOf(circle);
@@ -431,6 +445,8 @@ function PeopleWhoHelpPage() {
         </SignalBadge>
       </Panel>
 
+      {refusal ? <Alert variant="caution">{refusal}</Alert> : null}
+
       {activeMembers.length === 0 && invitedMembers.length === 0 ? (
         <EmptyState title="No one added yet" />
       ) : null}
@@ -467,7 +483,7 @@ function PeopleWhoHelpPage() {
                       if (on) {
                         setConfirmPermission({ id, name: person.name, permission: "view" });
                       } else {
-                        void run((service) => service.setCircleScreenView(id, false));
+                        changePerson((service) => service.setCircleScreenView(id, false));
                       }
                     }}
                   />
@@ -481,7 +497,7 @@ function PeopleWhoHelpPage() {
                       if (on) {
                         setConfirmPermission({ id, name: person.name, permission: "control" });
                       } else {
-                        void run((service) => service.setCircleScreenControl(id, false));
+                        changePerson((service) => service.setCircleScreenControl(id, false));
                       }
                     }}
                   />
@@ -501,7 +517,7 @@ function PeopleWhoHelpPage() {
                 key={id}
                 leading={<Avatar name={person.name} size={48} />}
                 title={person.name}
-                subtitle={roleLabel(role)}
+                subtitle={care.pendingInvite?.memberId === id ? roleLabel(role) : `${roleLabel(role)} · Remove and invite again to get a new code`}
                 trailing={
                   <div className="flex items-center gap-2">
                     <SignalBadge tone="info" size="sm">Invited</SignalBadge>
@@ -516,7 +532,7 @@ function PeopleWhoHelpPage() {
         </section>
       ) : null}
 
-      <InviteCareCircleSection knownIds={circle.knownIds} />
+      <InviteCareCircleSection knownIds={circle.knownIds} invite={care.pendingInvite} />
       <SpendingLimitsSection helperName={helperName} />
       <ActivityLogSection />
 
@@ -555,7 +571,7 @@ function PeopleWhoHelpPage() {
               onClick={() => {
                 if (confirmPermission) {
                   const target = confirmPermission;
-                  void run((service) => (target.permission === "view"
+                  changePerson((service) => (target.permission === "view"
                     ? service.setCircleScreenView(target.id, true)
                     : service.setCircleScreenControl(target.id, true)));
                 }
@@ -581,7 +597,7 @@ function PeopleWhoHelpPage() {
               size="pill"
               onClick={() => {
                 if (confirmRevoke) {
-                  void run((service) => service.revokeCircleMember(confirmRevoke.id));
+                  changePerson((service) => service.revokeCircleMember(confirmRevoke.id));
                 }
                 setConfirmRevoke(null);
               }}
@@ -612,11 +628,14 @@ function RememberedSettingsPage({ preferences, preview }: { preferences: Display
   const { run } = useCarePlatformActions();
   const website = useWebsiteRequests();
   const { workspace, send } = useWorkspace();
-  const piiStatus = localPiiBadge[piiRow(localPiiState)];
+  const piiShown = piiRow(localPiiState);
+  const piiStatus = localPiiBadge[piiShown];
+  const canHideDetails = piiShown !== "PiiRowUnavailable";
   const [nameInput, setNameInput] = useState("");
   const [confirmForgetAll, setConfirmForgetAll] = useState(false);
   const [confirmForgetFact, setConfirmForgetFact] = useState<PersonalFact | null>(null);
   const [forgottenFact, setForgottenFact] = useState<PersonalFact | null>(null);
+  const leaveAfterLifetime = useLeaveAfterLifetime();
 
   const facts = saved.facts;
   const storedFacts = facts.filter((f) => f.status === "Stored");
@@ -775,8 +794,11 @@ function RememberedSettingsPage({ preferences, preview }: { preferences: Display
         </div>
         <SettingsSwitchRow
           title="Local PII redaction"
-          subtitle="Runs a small model on this tablet to hide names, emails, and addresses before asking Grace Cloud, then restores them in replies. Turn off to unload the model and free memory."
-          checked={preferences.localPiiRedaction}
+          subtitle={canHideDetails
+            ? "Runs a small model on this tablet to hide names, emails, and addresses before asking Grace Cloud, then restores them in replies. Turn off to unload the model and free memory."
+            : "This tablet can’t hide names, emails, and addresses, so Grace Cloud receives them as you say them."}
+          checked={canHideDetails && preferences.localPiiRedaction}
+          disabled={!canHideDetails}
           onCheckedChange={(localPiiRedaction) => preview({ ...preferences, localPiiRedaction })}
         />
         <PageText tone="secondary">
@@ -804,9 +826,10 @@ function RememberedSettingsPage({ preferences, preview }: { preferences: Display
               size="pill"
               onClick={() => {
                 if (confirmForgetFact) {
-                  const target = confirmForgetFact;
+                  const target = { ...confirmForgetFact };
                   setConfirmForgetFact(null);
                   setForgottenFact(target);
+                  leaveAfterLifetime("Undo", () => setForgottenFact((shown) => shown === target ? null : shown));
                   void runtime.runPromise(Effect.flatMap(SavedDetailsService, (svc) => svc.forget(target.factKey, target.revision)));
                 }
               }}
@@ -1052,7 +1075,7 @@ function VoiceSettings({ preferences, preview, personName, sampleAllowed }: {
   const allowMicrophone = () => runtime.runFork(Effect.flatMap(SpeechActions, (speech) => speech.allowWakeMicrophone()));
   return <>
     <SettingsVoice data-story='spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"' data-quint="mayArmWake" speeds={speedOptions} speed={preferences.pace}
-      onPlaySample={sampleAllowed ? () => void runtime.runPromise(sampleVoice(personName)) : undefined}
+      onPlaySample={sampleAllowed ? () => void runtime.runPromise(Effect.flatMap(SpeechActions, (speech) => speech.sample(personName))) : undefined}
       onSpeedChange={(pace) => {
         if (pace === "Slower" || pace === "Normal" || pace === "Faster") preview({ ...preferences, pace });
       }}

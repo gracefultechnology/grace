@@ -2,7 +2,7 @@
 import { Button, GraceDock, Input, SetupStep, type SetupRing } from "@repo/ui";
 import { Effect } from "effect";
 import { useState } from "react";
-import type { Pace, TextSize } from "../gen/app__preferences.ts";
+import type { DisplayPreferences, Pace, TextSize } from "../gen/app__preferences.ts";
 import {
   type RingTarget,
   type Setup,
@@ -60,6 +60,8 @@ const textSizes: readonly { readonly value: TextSize; readonly label: string }[]
   { value: "Largest", label: "Largest" },
 ];
 
+type Choice = Pick<DisplayPreferences, "pace" | "textSize">;
+
 const selectSetup = (setup: Setup | undefined) => setup;
 
 export function SetupOverlay() {
@@ -69,6 +71,7 @@ export function SetupOverlay() {
   const [nameInput, setNameInput] = useState("");
   const [practiceDraft, setPracticeDraft] = useState("");
   const [speaking, setSpeaking] = useState(false);
+  const [trying, setTrying] = useState<{ readonly before: Choice; readonly tried: Choice }>();
   if (!setup || !showsSetUp(setup)) return null;
 
   const step = setup.progress.step;
@@ -82,6 +85,19 @@ export function SetupOverlay() {
     void runtime.runPromise(Effect.flatMap(SetupOnboarding, fn));
 
   const preferences = workspace?.preferences.session;
+  const stillTrying = trying && preferences?.pace === trying.tried.pace && preferences.textSize === trying.tried.textSize ? trying : undefined;
+  const prefer = (choice: Partial<Choice>) => {
+    if (!preferences) return;
+    const settings = { ...preferences, ...choice };
+    const event = { type: "changePreferences", settings } as const;
+    if (!can(event)) return;
+    setTrying({ before: stillTrying?.before ?? preferences, tried: settings });
+    void send(event);
+  };
+  const undoTrying = () => {
+    if (stillTrying) prefer({ pace: stillTrying.before.pace, textSize: stillTrying.before.textSize });
+    setTrying(undefined);
+  };
   const openSetting = (page: "NetworkSettings" | "AccountSettings") => {
     const event = { type: "chooseSettingsPage", page } as const;
     if (can(event)) void send(event);
@@ -114,10 +130,7 @@ export function SetupOverlay() {
     content = (
       <div className="flex flex-wrap gap-3">
         {paces.map((pace) => (
-          <Button key={pace} variant={preferences.pace === pace ? "prominent" : "tinted"} size="pill" data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="answer" onClick={() => {
-            const event = { type: "changePreferences", settings: { ...preferences, pace } } as const;
-            if (can(event)) void send(event);
-          }}>{pace}</Button>
+          <Button key={pace} variant={preferences.pace === pace ? "prominent" : "tinted"} size="pill" data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="answer" onClick={() => prefer({ pace })}>{pace}</Button>
         ))}
       </div>
     );
@@ -125,10 +138,7 @@ export function SetupOverlay() {
     content = (
       <div className="flex flex-wrap gap-3">
         {textSizes.map((entry) => (
-          <Button key={entry.value} variant={preferences.textSize === entry.value ? "prominent" : "tinted"} size="pill" data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="answer" onClick={() => {
-            const event = { type: "changePreferences", settings: { ...preferences, textSize: entry.value } } as const;
-            if (can(event)) void send(event);
-          }}>{entry.label}</Button>
+          <Button key={entry.value} variant={preferences.textSize === entry.value ? "prominent" : "tinted"} size="pill" data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="answer" onClick={() => prefer({ textSize: entry.value })}>{entry.label}</Button>
         ))}
       </div>
     );
@@ -139,11 +149,11 @@ export function SetupOverlay() {
     : setup.phase === "EndFailed" && canRetryEnd(setup)
       ? { label: "Try again", onAction: () => runOnboarding((s) => s.retryEnd()) }
       : copy.actionLabel && canAnswer(setup, step)
-        ? { label: copy.actionLabel, onAction: () => runOnboarding((s) => s.answer(step)) }
+        ? { label: copy.actionLabel, onAction: () => { setTrying(undefined); runOnboarding((s) => s.answer(step)); } }
         : undefined;
 
   const notNow = canSkip(setup, step) && cost !== "NotSkippable"
-    ? { cost: skipCostCopy[cost], onNotNow: () => runOnboarding((s) => s.skip(step)) }
+    ? { cost: skipCostCopy[cost], onNotNow: () => { undoTrying(); runOnboarding((s) => s.skip(step)); } }
     : undefined;
 
   const dock = step === "TalkStep" || step === "TypeStep" ? (

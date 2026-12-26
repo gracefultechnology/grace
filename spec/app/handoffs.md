@@ -361,7 +361,41 @@ pure val commitmentValues = Set(CM::initial,
   { ...CM::initial, key: CM::exampleKey, proposal: CM::exampleTerms, stage: CM::Resolved, result: CM::Returned, attempt: 1, evidence: "page" },
   { ...CM::initial, key: CM::exampleKey, proposal: CM::exampleTerms, stage: CM::Resolved, result: CM::Completed, reference: "receipt" },
   { ...CM::initial, key: CM::exampleKey, proposal: CM::exampleTerms, stage: CM::Checking, result: CM::Unknown },
-  { ...CM::initial, key: CM::bookingKey, proposal: CM::bookingTerms, stage: CM::Resolved, result: CM::Scheduled, reference: "confirmation" })
+  { ...CM::initial, key: CM::bookingKey, proposal: CM::bookingTerms, stage: CM::Resolved, result: CM::Scheduled, reference: "confirmation" },
+  { ...CM::initial, key: CM::walkthroughKey, proposal: CM::walkthroughTerms, stage: CM::Resolved, result: CM::Completed, reference: "receipt" })
+```
+
+### A bill shows the result of the payment begun from it, and no other bill does
+
+Help me pay this bill opens the company's website, and the payment made there
+is the website request's own commitment. When that payment is staged, it is
+kept with the bill it was begun from, and so is its saved record
+([workspace](./workspace.md)). The bill's email and its calendar entry then
+show that payment's result and reference as the bill's own, also after a
+restart, and offer no more help once it went through, is under way or is
+unsure. Another bill from the same company never shows it. A payment she
+starts on the website herself, or a different request on that website, is not
+begun from the bill.
+
+```quint
+type BillPayment = { bill: T::Subject, payment: T::Subject }
+pure def billView(source: TaskSource, begun: BillPayment, commitment: CM::Commitment): CM::Commitment =
+  if (source.key.kind == T::BillPay and begun.bill == source.key and begun.payment == commitment.key) { ...commitment, key: source.key }
+  else commitment
+pure def lawABillShowsThePaymentBegunFromIt(source: TaskSource, begun: BillPayment, commitment: CM::Commitment): bool =
+  (usableSource(source) and source.key.kind == T::BillPay and begun.bill == source.key and begun.payment == commitment.key) implies
+    visibleOutcome(source, billView(source, begun, commitment)) == commitment.result and
+    (CM::positiveOutcome(commitment.result) implies
+      visibleReceipt(source, billView(source, begun, commitment)) == commitment.reference and
+      not(offersHelpToPay(source, billView(source, begun, commitment))))
+pure def lawAnotherBillShowsNoPaymentBegunElsewhere(source: TaskSource, begun: BillPayment, commitment: CM::Commitment): bool =
+  (begun.bill != source.key and commitment.key != source.key) implies
+    visibleReceipt(source, billView(source, begun, commitment)) == "" and
+    not(paymentMadeOrUnsure(source, billView(source, begun, commitment)))
+pure val begunValues = Set(
+  { bill: CM::exampleKey, payment: CM::walkthroughKey },
+  { bill: { ...CM::exampleKey, ref: "other-bill" }, payment: CM::walkthroughKey },
+  { bill: CM::exampleKey, payment: CM::exampleKey })
 ```
 
 ### Every source of one subject shows the same one result line, drawn from its commitment

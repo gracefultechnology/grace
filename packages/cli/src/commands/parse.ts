@@ -14,16 +14,23 @@ export async function fetchEnclaveText(
   endpoint: URL,
   init: Omit<RequestInit, "signal">,
   timeoutMs = 15_000,
-): Promise<{ readonly ok: true; readonly response: Response; readonly text: string } | { readonly ok: false; readonly message: string }> {
+): Promise<
+  | { readonly ok: true; readonly response: Response; readonly text: string }
+  | { readonly ok: false; readonly timedOut: boolean; readonly message: string }
+> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  const timedOut = { ok: false, timedOut: true, message: `Zone-1 HIPAA enclave at ${endpoint.toString()} did not answer in time.` } as const;
   let response: Response;
   try {
-    response = await fetch(endpoint, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    response = await fetch(endpoint, { ...init, signal });
   } catch (error: unknown) {
+    if (signal.aborted) return timedOut;
     const detail = error instanceof Error ? error.message : String(error);
-    return { ok: false, message: `Failed to reach Zone-1 HIPAA enclave at ${endpoint.toString()}: ${detail}` };
+    return { ok: false, timedOut: false, message: `Failed to reach Zone-1 HIPAA enclave at ${endpoint.toString()}: ${detail}` };
   }
-  const text = await response.text().catch(() => "");
-  return { ok: true, response, text };
+  const text = await response.text().catch(() => undefined);
+  if (text === undefined && signal.aborted) return timedOut;
+  return { ok: true, response, text: text ?? "" };
 }
 
 export function parseEnclaveTargetUrl(raw: string | undefined): URL | undefined {

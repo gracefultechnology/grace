@@ -494,8 +494,8 @@ pure def silence(a: Assistant, token: int, by: C::ConversationActor): Assistant 
   { ...a, conversation: C::silence(a.conversation, token, by) }
 pure def canUnusableSpeech(a: Assistant, token: int, text: str, owner: C::AudioOwner, by: C::ConversationActor): bool =
   isVisible(a) and C::canUnusableSpeech(a.conversation, token, text, owner, by)
-pure def unusableSpeech(a: Assistant, token: int, text: str, owner: C::AudioOwner, by: C::ConversationActor): Assistant =
-  { ...a, conversation: C::unusableSpeech(a.conversation, token, text, owner, by) }
+pure def unusableSpeech(a: Assistant, token: int, text: str, owner: C::AudioOwner, audible: bool, by: C::ConversationActor): Assistant =
+  { ...a, conversation: C::unusableSpeech(a.conversation, token, text, owner, audible, by) }
 pure def canReadEarlier(a: Assistant, position: int, by: C::ConversationActor): bool =
   isVisible(a) and C::canReadEarlier(a.conversation, position, by)
 pure def readEarlier(a: Assistant, position: int, by: C::ConversationActor): Assistant =

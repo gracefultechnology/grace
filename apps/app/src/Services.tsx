@@ -157,7 +157,7 @@ export function Services({ onClose, ...cover }: Covered & { onClose: () => void 
                 data-story='spec/concierge/homeServices.md, "Story: Find and hire help"'
                 data-quint="askForHelp"
                 onClick={() => {
-                  const jobId = `job-${selectedTrade.category.toLowerCase()}-${snapshot.services.jobs.length + 1}`;
+                  const jobId = `job-${selectedTrade.category.toLowerCase()}-${crypto.randomUUID()}`;
                   void run((care) =>
                     care.askForHomeService({
                       jobId,

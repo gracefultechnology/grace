@@ -206,10 +206,9 @@ const DEFAULT_SHRED_TIMEOUT_MS = 8_000
 const MEDIA_TIMEOUT_MS = 30_000
 const MAX_LIST_PAGES = 1000
 const DELETE_BATCH_SIZE = 1000
-const KMS_BASE_HEADERS: Readonly<Record<string, string>> = {
-  "content-type": "application/x-amz-json-1.1",
-  "x-amz-target": "TrentService.ScheduleKeyDeletion",
-}
+const DescribedKmsKey = Schema.Struct({
+  KeyMetadata: Schema.Struct({ Arn: Schema.NonEmptyString, KeyState: Schema.NonEmptyString }),
+})
 
 function parseAllowedOrigin(raw: string | undefined): URL | undefined {
   const origin = raw?.trim()
@@ -383,29 +382,31 @@ export function createHttpCryptoShredPort(
     region,
   }
 
+  const askKms = async (action: "DescribeKey" | "ScheduleKeyDeletion", body: Readonly<Record<string, string | number>>) => {
+    const response = await executeSignedAwsHttp({
+      method: "POST",
+      url: new URL("/", kmsUrl),
+      service: "kms",
+      headers: {
+        "content-type": "application/x-amz-json-1.1",
+        "x-amz-target": `TrentService.${action}`,
+      },
+      body: JSON.stringify(body),
+      ...baseAwsMeta,
+      ...(awsSecretAccessKey === undefined ? {} : { secretAccessKey: declassifyToAwsSigV4Signing(awsSecretAccessKey) }),
+      ...(awsSessionToken === undefined ? {} : { sessionToken: declassifyToAwsSecurityTokenHeader(awsSessionToken) }),
+      ...(kmsKey === undefined ? {} : { rawSecret: declassifyToKmsBearerHeader(kmsKey) }),
+      timeoutMs: DEFAULT_SHRED_TIMEOUT_MS,
+    })
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined)
+      throw new Error(`KMS ${action} failed with HTTP ${String(response.status)}`)
+    }
+    return response
+  }
+
   return {
     async shredHousehold({ householdId, kmsKeyArn }) {
-      const kmsRes = await executeSignedAwsHttp({
-        method: "POST",
-        url: new URL("/", kmsUrl),
-        service: "kms",
-        headers: KMS_BASE_HEADERS,
-        body: JSON.stringify({
-          KeyId: kmsKeyArn,
-          PendingWindowInDays: 7,
-        }),
-        ...baseAwsMeta,
-        ...(awsSecretAccessKey === undefined ? {} : { secretAccessKey: declassifyToAwsSigV4Signing(awsSecretAccessKey) }),
-        ...(awsSessionToken === undefined ? {} : { sessionToken: declassifyToAwsSecurityTokenHeader(awsSessionToken) }),
-        ...(kmsKey === undefined ? {} : { rawSecret: declassifyToKmsBearerHeader(kmsKey) }),
-        timeoutMs: DEFAULT_SHRED_TIMEOUT_MS,
-      })
-      if (!kmsRes.ok) {
-        await kmsRes.body?.cancel().catch(() => undefined)
-        throw new Error(`KMS ScheduleKeyDeletion failed with HTTP ${String(kmsRes.status)}`)
-      }
-      await kmsRes.body?.cancel().catch(() => undefined)
-
       const prefix = `households/${householdId}/`
       let continuationToken: string | undefined
       for (let page = 0; page < MAX_LIST_PAGES; page += 1) {
@@ -453,6 +454,13 @@ export function createHttpCryptoShredPort(
           break
         }
         continuationToken = parsed.nextContinuationToken
+      }
+
+      const described = await askKms("DescribeKey", { KeyId: kmsKeyArn })
+      const { KeyMetadata: key } = Schema.decodeUnknownSync(DescribedKmsKey)(await described.json())
+      if (key.KeyState !== "PendingDeletion") {
+        const scheduled = await askKms("ScheduleKeyDeletion", { KeyId: key.Arn, PendingWindowInDays: 7 })
+        await scheduled.body?.cancel().catch(() => undefined)
       }
 
       return { kmsScheduledDeletion: true, s3ObjectsPurged: true }

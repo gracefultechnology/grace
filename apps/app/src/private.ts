@@ -270,7 +270,9 @@ function wordBefore(text: string, start: number): string {
 
 function cueAt(text: string, start: number, end: number): number {
   const word = wordBetween(text, start, end);
-  const before = word === "code" || word === "codes" || word === "number" || word === "key" ? wordBefore(text, start) : "";
+  const before = word === "code" || word === "codes" || word === "number" || word === "key" || word === "security" ? wordBefore(text, start) : "";
+  if (word === "security") return before === "social" ? 9 : 0;
+  if (word === "social") return wordAfter(text, end) === "" || isFiller(wordAfter(text, end)) ? 9 : 0;
   if (word === "key") return before === "product" || before === "license" || before === "licence" || before === "activation" || before === "recovery" ? 4 : 6;
   if (word === "number") return before === "time" || before === "account" || before === "routing" || before === "security" || (before === "in" && wordBefore(text, start - 3) === "sign") ? 4 : 0;
   if (word === "codigo" || word === "c\u00f3digo" || word === "codice") return isPlaceWord(wordAfter(text, end)) || (wordAfter(text, end) === "de" && isPlaceWord(wordAfter(text, end + 3))) ? 0 : 4;
@@ -313,7 +315,7 @@ function cueAfter(text: string, j: number, words: number, lines: boolean, steps:
   const cue = isLetterAt(text, j) ? cueAt(text, j, end) : 0;
   if (cue === 3) return 3;
   const further = !isDigitAt(text, j) && words > 0 ? cueAfter(text, end, words - 1, lines, steps - 1) : 0;
-  return cue === 4 && further !== 3 ? 4 : further;
+  return (cue === 4 && further !== 3) || (cue === 9 && further === 0) ? cue : further;
 }
 
 function wordAfter(text: string, e: number): string {
@@ -399,8 +401,8 @@ function codeFrom(text: string, i: number, s: number): boolean {
   const owned = next === "is" && (wordAfter(text, e + 3) === "your" || wordAfter(text, e + 3) === "my");
   if (year && owned && meets(cueAfter(text, e, 2, alone, 40), length)) return true;
   const after = cueAfter(text, e, 12, alone, 160);
-  if (meets(after, length) && length !== 4) return true;
-  return length >= 4 && !year && ((after > 0 && length === 4)
+  if (fits(after, length, dialled) && length !== 4) return true;
+  return length >= 4 && !year && ((after > 0 && after <= 4 && length === 4)
     || ((followsColon(text, s - 1, 40) || endsLine(text, e)) && meets(cueBefore(text, s - 1, 12, true, false, true, 160), length))
     || (followsColon(text, s - 1, 40) && fits(cueBefore(text, s - 1, 12, true, false, false, 160), length, dialled))
     || ((said === "is" || said === "was" || said === "are") && fits(cueBefore(text, s - 1, 40, true, false, false, 300), length, dialled))
@@ -463,7 +465,7 @@ function isChainCodeDigit(text: string, i: number): boolean {
   const width = runEnd(text, s, 9) - s;
   const digits = digitsBetween(text, s, e, 96);
   const cue = cueBefore(text, s - 1, 0, false, true, false, 40);
-  return (width === 1 || digits >= 6) && evenFrom(text, s, e, width, 15) && cue <= 4 && meets(cue, digits);
+  return (width === 1 || digits >= 6) && evenFrom(text, s, e, width, 15) && (cue <= 4 || cue === 9) && meets(cue, digits);
 }
 
 function isCodeCharAt(text: string, i: number): boolean {

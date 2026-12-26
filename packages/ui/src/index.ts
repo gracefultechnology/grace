@@ -162,5 +162,6 @@ export { bareInput, fieldCapsule } from "./components/inputStyles.ts";
 export { showTurn, turningOf, turnsFar, type Turning } from "./components/launcherTurn.ts";
 export * from "./components/mailActions.ts";
 export * from "./components/mailIcons.ts";
+export * from "./components/accountColours.ts";
 export * from "./components/menuStyles.ts";
 export * from "./components/taskLabels.ts";

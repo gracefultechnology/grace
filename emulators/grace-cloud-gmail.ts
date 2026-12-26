@@ -1026,6 +1026,7 @@ async function handleGmailMutationRoutes(
       state,
       key: `${grantId}:${requestId}`,
       reviewDigest: asString(body?.reviewDigest) ?? "",
+      from: state.googleEmail,
       proposalOverride: asRecord(body?.proposal),
       execute: (proposal) => executeInboxProposal(req, state, options, proposal),
     });

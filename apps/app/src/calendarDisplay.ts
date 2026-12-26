@@ -26,6 +26,11 @@ export function hostedAppointmentDate({ isAllDay, startAt }: HostedAppointment):
   return new Date(isAllDay && startAt.length === 10 ? `${startAt}T12:00:00` : startAt);
 }
 
+// spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"
+export function nextHostedAppointment(cards: HomeCards | undefined, now: Date): HostedAppointment | undefined {
+  return cards?.events?.find(({ isAllDay, endAt }) => Date.parse(isAllDay && endAt.length === 10 ? `${endAt}T00:00:00` : endAt) > now.getTime());
+}
+
 export function hostedAppointmentDisplay(event: HostedAppointment) {
   const date = hostedAppointmentDate(event);
   return { date, time: event.isAllDay ? "All day" : shortTime.format(date) };

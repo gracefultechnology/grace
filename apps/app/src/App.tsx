@@ -13,7 +13,7 @@ import type { Turn } from "../gen/app__conversation.ts";
 import { type BackAction, type CallOrSheet, declineChoice, deviceBack } from "../gen/app__deviceKeys.ts";
 import { muteChoice, textScalePercent, volumeChoice } from "../gen/app__preferences.ts";
 import { greetingName as savedGreetingName } from "../gen/app__savedDetails.ts";
-import { canResume, managedReadAccountId, mayReadManaged, showsGoogleCopy, type Setup } from "../gen/app__setup.ts";
+import { canResume, managedReadAccountId, mayReadManaged, showsSetUp, type Setup, showsGoogleCopy } from "../gen/app__setup.ts";
 import type { Connectivity, RailPopover as Popover, Surface } from "../gen/app__shell.ts";
 import { sleepHint } from "../gen/app__wake.ts";
 import { type Event as WebsiteEvent, type WebsiteRequests, presented } from "../gen/app__websiteRequests.ts";
@@ -21,7 +21,7 @@ import { canChangeLifecycle, enabled, privateSurfaceActive, type Event as Worksp
 import { Browser } from "./Browser.tsx";
 import { Calendar } from "./Calendar.tsx";
 import { useFamilyCalendar } from "./useFamilyCalendar.tsx";
-import { appointmentWeekday, hostedAppointmentDate, hostedAppointmentDisplay } from "./calendarDisplay.ts";
+import { appointmentWeekday, type HostedAppointment, hostedAppointmentDate, hostedAppointmentDisplay, nextHostedAppointment } from "./calendarDisplay.ts";
 import { dayOf, horizon, relative, timeLabel } from "./calendar.vibe";
 import { remindersOn } from "./care/reminders.ts";
 import { builtInStationStreams } from "./care/stations.ts";
@@ -65,6 +65,7 @@ import {
   type Runtime,
   canAskGrace,
   currentPageLayer,
+  currentSetup,
   homeCalendar,
   homeEvents,
   homeMail,
@@ -138,9 +139,7 @@ const railClock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: 
 const railDate = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" });
 const sleepDate = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" });
 
-const managedNext = (cards: HomeCards | undefined, now: Date) => {
-  const next = cards?.events?.[0];
-  if (!next) return undefined;
+const managedNext = (next: HostedAppointment, now: Date) => {
   const at = hostedAppointmentDate(next).getTime();
   return `${relative(dayOf(at), dayOf(now.getTime()))}: ${next.title || "Untitled appointment"}, ${next.isAllDay ? "All day" : timeLabel(at)}`;
 };
@@ -832,7 +831,7 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
   const musicProps = useMemo(() => buildMusicCard(care, online, visitProps.music, toggleHomeMusic), [care, online, visitProps.music, toggleHomeMusic]);
   const videosProps = useMemo(() => buildVideosCard(care, online, visitProps.videos), [care, online, visitProps.videos]);
   const documentsProps = useMemo(() => buildDocumentsCard(files, visitProps.documents), [files, visitProps.documents]);
-  const ridesProps = useMemo(() => buildRidesCard(care, online, visitProps.rides), [care, online, visitProps.rides]);
+  const ridesProps = useMemo(() => buildRidesCard(care, online, visitProps.rides, now.getTime()), [care, online, visitProps.rides, now]);
   const homeGreetingName = savedGreetingName(savedDetailsState) || greetingNameOf(care) || undefined;
 
   const passwordsCardProps = useMemo(
@@ -896,7 +895,8 @@ function CalendarSurface({ covered, tabletOnly }: { covered: boolean; tabletOnly
 function SettingsSurface({ covered }: { covered: boolean }) {
   const owner = useSetupSelector(selectOwner);
   const cards = useHomeCards();
-  return <Settings {...under(covered)} hostedAppointment={owner === "Hosted" ? cards?.events?.[0] : undefined} />;
+  const now = useMinute();
+  return <Settings {...under(covered)} hostedAppointment={owner === "Hosted" ? nextHostedAppointment(cards, now) : undefined} />;
 }
 
 function ManagedSurface({ surface, covered }: { surface: "Email" | "Calendar"; covered: boolean }) {
@@ -1112,13 +1112,16 @@ function MusicAudioHost() {
   const shouldPlay = (music.playback === "Loading" || music.playback === "Playing") && activeUrl !== undefined;
   const bindAudio = useCallback((el: HTMLAudioElement | null) => {
     if (!el) return;
+    el.volume = music.ringing ? 0.3 : 1;
     if (shouldPlay) {
-      const p = el.play();
-      if (p !== undefined) void p.catch(() => undefined);
+      if (el.error || el.ended) el.load();
+      void el.play().catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "NotAllowedError") void run((care) => care.reportMusicStreamFailed());
+      });
     } else {
       el.pause();
     }
-  }, [shouldPlay]);
+  }, [shouldPlay, music.ringing, run]);
 
   if (!activeUrl) return null;
   return (
@@ -1130,6 +1133,7 @@ function MusicAudioHost() {
       preload="none"
       aria-label="Radio audio"
       onPlaying={() => void run((care) => care.reportMusicPlaying())}
+      onEnded={() => void run((care) => care.reportMusicStreamFailed())}
       onError={() => void run((care) => care.reportMusicStreamFailed())}
     />
   );
@@ -1220,8 +1224,8 @@ function SleepOverlay() {
   const due = remindersOn(care.reminders, today, today).find((r) => r.outcome === "Reminded" || r.outcome === "Snoozed" || r.outcome === "Missed");
   if (due) return renderSleep(`${due.title} · not done yet`);
   const shared = family.find((event) => event.at >= at && event.at < at + horizon);
-  const google = !ours && cards?.events?.[0];
-  const hosted = google ? { at: hostedAppointmentDate(google).getTime(), text: managedNext(cards, now) } : undefined;
+  const google = !ours && nextHostedAppointment(cards, now);
+  const hosted = google ? { at: hostedAppointmentDate(google).getTime(), text: managedNext(google, now) } : undefined;
   const external = shared && (!hosted || shared.at < hosted.at)
     ? { at: shared.at, text: `${relative(dayOf(shared.at), today)}: ${shared.title}, ${timeLabel(shared.at)}` } : hosted;
   if (!accounts) return renderSleep(external?.text);
@@ -1250,7 +1254,10 @@ const selectScreenSlice = (workspace: Workspace | undefined) => {
 const selectRemoteApprovalOpen = (snapshot: CarePlatformSnapshot) =>
   snapshot.remoteControlEnabled && snapshot.remote.sharePhase === "ShareAsked";
 
-// spec/app/deviceKeys.md, "Back closes the nearest open thing first and leaves only from a resting Home"; spec/app/deviceKeys.md, "After launcher Home only Grace's own window is left for Back"; spec/app/assistant.md, "Story: Keep control of one task across windows and pauses"
+const setUpShowing = (runtime: Runtime, now: Workspace) =>
+  now.device.readiness === "Ready" && !privateSurfaceActive(now) && showsSetUp(currentSetup(runtime));
+
+// spec/app/deviceKeys.md, "Back closes the nearest open thing first and leaves only from a resting Home"; spec/app/deviceKeys.md, "Back and Home never end a call, answer a sheet or throw away a review"; spec/app/deviceKeys.md, "After launcher Home only Grace's own window is left for Back"; spec/app/assistant.md, "Story: Keep control of one task across windows and pauses"
 function Screen() {
   const runtime = useRuntime();
   const slice = useWorkspaceSelector(selectScreenSlice, sameOptionalSlice);
@@ -1276,7 +1283,9 @@ function Screen() {
   }, []);
   const goHome = useCallback(() => {
     const actions = workspaceActionsFor(runtime);
-    if (enabled(actions.current(), visitHome, "Person")) void actions.send(visitHome);
+    const now = actions.current();
+    if (setUpShowing(runtime, now)) void runtime.runPromise(Effect.flatMap(SetupOnboarding, (onboarding) => onboarding.leave()));
+    if (enabled(now, visitHome, "Person")) void actions.send(visitHome);
   }, [runtime]);
   const bindKeys = useCallback((element: HTMLDivElement | null) => {
     if (!element) return;
@@ -1308,15 +1317,15 @@ function Screen() {
       const layer = currentPageLayer(runtime);
       const held: CallOrSheet = callPhase === "Live" && now.device.surface === "VideoCalling"
         ? "CallOnItsScreen"
-        : "NoCallOrSheet";
+        : setUpShowing(runtime, now) ? "SetUpShowing" : "NoCallOrSheet";
       const outcome = deviceBack(now.device, now.assistant, now.browser, requests, layer, held);
       if (outcome.tag === "BackDoesNothing") {
         event.preventDefault();
         return;
       }
-      if (outcome.tag === "BackLeavesTheCallScreen") {
+      if (outcome.tag === "BackLeavesTheCallScreen" || outcome.tag === "BackLeavesSetUp") {
         event.preventDefault();
-        if (enabled(now, visitHome, "Person")) void actions.send(visitHome);
+        goHome();
         return;
       }
       if (outcome.tag === "LeaveFullscreen") {
@@ -1333,7 +1342,7 @@ function Screen() {
       }
       if (action === "DismissPopover" || action === "DismissAddress" || action === "DismissKeyboard" || action === "CollapseGrace") {
         event.preventDefault();
-        if (action === "DismissAddress" && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        if ((action === "DismissAddress" || action === "DismissKeyboard") && document.activeElement instanceof HTMLElement) document.activeElement.blur();
         void actions.send(backEvents[action]);
         return;
       }

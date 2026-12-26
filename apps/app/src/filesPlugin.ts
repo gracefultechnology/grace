@@ -40,11 +40,23 @@ export type FilesClient = FilesPort;
 
 export const filesPlugin = Capacitor.isPluginAvailable("GraceFiles") ? registerPlugin<FilesPort>("GraceFiles") : undefined;
 
-export function speakFileText(text: string): void {
-  const synth = typeof window !== "undefined" ? window.speechSynthesis : undefined;
-  if (!synth || typeof SpeechSynthesisUtterance !== "function") return;
-  synth.cancel();
-  synth.speak(new SpeechSynthesisUtterance(text));
+// spec/app/files.md, "Read it to me reads the page on screen, never a paper set aside or kept for Susan only"
+const fileVoice = (): SpeechSynthesis | undefined =>
+  typeof window !== "undefined" && typeof SpeechSynthesisUtterance === "function" ? window.speechSynthesis : undefined;
+
+export const canSpeakFiles = (): boolean => fileVoice() !== undefined;
+
+export function speakFileText(text: string, told: (speaking: boolean) => void): void {
+  const synth = fileVoice();
+  if (!synth) {
+    told(false);
+    return;
+  }
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.onstart = () => { told(true); };
+  utterance.onend = () => { told(false); };
+  utterance.onerror = () => { told(false); };
+  synth.speak(utterance);
 }
 
 export function cancelFileSpeech(): void {

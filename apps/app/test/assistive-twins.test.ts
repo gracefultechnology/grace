@@ -155,6 +155,13 @@ type TwinSession = {
   readonly close: () => Promise<void>;
 };
 
+async function logInToSpotify(page: Page, { site }: TwinHandle) {
+  await page.fill("#username", site.DEFAULT_CREDENTIALS.email);
+  await page.click("#continue-btn");
+  await page.fill("#password", site.DEFAULT_CREDENTIALS.password);
+  await page.click("#login-submit-btn");
+}
+
 async function openTwinSession(browser: Browser, handle: TwinHandle): Promise<TwinSession> {
   await resetTwin(handle);
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce", serviceWorkers: "block" });
@@ -781,6 +788,8 @@ describe("Browser guidance through the eight local website emulators", () => {
     const twin = twins.sites.youtube;
     const s = await openTwinSession(browser, twin);
     try {
+      await s.page.goto(`${twin.url}/watch?v=piano-rain-01`, { waitUntil: "domcontentloaded" });
+      await expect.poll(async () => (await fetchTwinState(twin)).state.player).toMatchObject({ videoId: "piano-rain-01", playing: true });
       await s.page.goto(`${twin.url}/`, { waitUntil: "domcontentloaded" });
       await s.takeStep("Grace", (el) => /^sign in$/iu.test(elementLabel(el)), "Open YouTube sign-in page");
       await s.page.waitForURL(/\/signin/u);
@@ -796,9 +805,12 @@ describe("Browser guidance through the eight local website emulators", () => {
       });
 
       await s.page.getByRole("button", { name: "Account menu", exact: true }).waitFor();
+      await s.page.goto(`${twin.url}/results?search_query=news&upload=today`, { waitUntil: "domcontentloaded" });
+      await s.page.getByText("(Filtered)").waitFor();
       await s.ordinaryFill((el) => el.tag === "input" && el.fieldName === "search_query", "relaxing piano", "YouTube search input");
       await s.takeStep("Grace", (el) => el.targetSelector?.includes("search-icon-legacy") === true || (el.tag === "button" && /^search$/iu.test(elementLabel(el))), "YouTube search submit");
-      await s.waitForUrlMatch(/\/results\?search_query=/u);
+      await s.waitForUrlMatch(/\/results\?search_query=relaxing/u);
+      expect(await s.page.locator("ytd-search-sub-menu-renderer").innerText()).not.toContain("(Filtered)");
 
       await s.takeStep("Grace", (el) => /relaxing piano/iu.test(elementLabel(el)) && (el.tag === "a" || el.role === "link"), "Select relaxing piano video");
       await s.waitForUrlMatch(/\/watch\?v=/u);
@@ -810,8 +822,19 @@ describe("Browser guidance through the eight local website emulators", () => {
         await expect.poll(async () => ((await fetchTwinState(twin)).state.player as { playing: boolean }).playing).toBe(playing);
         await s.page.locator(playing ? '#ytp-play-btn[aria-label="Pause (k)"]' : '#ytp-play-btn[aria-label="Play (k)"]').waitFor();
       };
+      const shownTime = async () => Number(await s.page.locator("#seek-bar").getAttribute("aria-valuenow"));
+      await expect.poll(shownTime, { timeout: 10_000 }).toBeGreaterThan(1);
       await setPlayback(false);
+      const subscribe = s.page.locator("#subscribe-btn");
+      for (const [pressed, message] of [["false", "Unsubscribed from Quiet Hearth Music"], ["true", "Subscribed to Quiet Hearth Music"]] as const) {
+        await subscribe.click();
+        await expect.poll(() => s.page.locator("#yt-toast").textContent()).toBe(message);
+        expect(await subscribe.getAttribute("aria-pressed")).toBe(pressed);
+        expect(await subscribe.textContent()).toBe(pressed === "true" ? "Subscribed" : "Subscribe");
+      }
       await checkPlayerVolume(s, "#ytp-volume-panel", "aria-valuenow");
+      const pausedAt = await shownTime();
+      expect(pausedAt).toBeGreaterThan(1);
 
       await s.takeStep("Grace", (el) => /^mute \(m\)$/iu.test(elementLabel(el)), "Mute");
       await expect.poll(async () => ((await fetchTwinState(twin)).state.player as { muted: boolean }).muted).toBe(true);
@@ -830,12 +853,25 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.takeStep("Grace", (el) => /^exit full screen \(f\)$/iu.test(elementLabel(el)), "Exit fullscreen");
       await expect.poll(async () => (await fetchTwinState(twin)).state.player).toMatchObject({ fullscreen: false });
 
+      await s.page.locator("#share-btn").press("Space");
+      await s.page.getByRole("heading", { name: "Share", exact: true }).waitFor({ timeout: 5_000 });
+      await s.page.getByRole("button", { name: "Close", exact: true }).click();
+      await s.page.locator("#share-btn").press("Control+c");
+      expect(await s.page.locator("#ytp-cc-btn").getAttribute("aria-pressed")).toBe("true");
+      expect((await fetchTwinState(twin)).state.player).toMatchObject({ playing: false, captionsOn: true });
+
       await s.takeStep("Grace", (el) => /^like this video/iu.test(elementLabel(el)), "Like video");
       await s.page.locator('#like-btn[aria-pressed="true"]').waitFor();
+      expect(await shownTime()).toBeGreaterThanOrEqual(pausedAt);
       const saveVideo = async (id: "PL_FAV" | "WL", name: string, action: string) => {
         await s.page.locator("#yt-toast").waitFor({ state: "hidden" });
         await s.takeStep("Grace", (el) => /^save to playlist$/iu.test(elementLabel(el)) || /^save$/iu.test(elementLabel(el)), "Save to playlist");
         await s.page.waitForSelector("#pl-opt-PL_FAV");
+        const newPlaylist = s.page.getByRole("button", { name: /Create new playlist$/u });
+        expect(await s.page.getByLabel("Playlist title").isVisible()).toBe(false);
+        await newPlaylist.click();
+        expect(await s.page.getByLabel("Playlist title").isVisible()).toBe(true);
+        expect(await newPlaylist.count()).toBe(0);
         const checkbox = s.page.locator(`#pl-opt-${id}`);
         expect(await checkbox.isChecked()).toBe(false);
         await s.takeStep("Grace", (el) => el.targetSelector?.includes(`pl-opt-${id}`) === true, action);
@@ -1012,6 +1048,197 @@ describe("Browser guidance through the eight local website emulators", () => {
     }
   }, 45_000);
 
+  // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
+  it("Spotify finds the song she names, brings her back to it after login and shares its link", async () => {
+    const twin = twins.sites.spotify;
+    const s = await openTwinSession(browser, twin);
+    try {
+      await s.context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: twin.origin });
+      const search = async (text: string) => {
+        await s.page.fill("#sp-search-input", text);
+        await s.page.press("#sp-search-input", "Enter");
+        await expect.poll(() => s.page.title()).toBe(`Search for ${text} | Spotify`);
+      };
+      const topResult = s.page.getByTestId("top-result-card");
+      await s.page.goto(`${twin.url}/`);
+      await search("Gentle Rain on Pine");
+      expect(await topResult.getByRole("button").getAttribute("aria-label")).toBe("Play Gentle Rain on Pine");
+      const back = `${twin.url}/search/Gentle%20Rain%20on%20Pine`;
+      const logins = s.page.getByRole("link", { name: "Log in", exact: true });
+      expect(await logins.evaluateAll((links) => links.map((link) => new URL((link as HTMLAnchorElement).href).searchParams.get("continue"))))
+        .toEqual(Array(2).fill(new URL(back).pathname));
+      await logins.first().click();
+      await logInToSpotify(s.page, twin);
+      await s.page.waitForURL(back);
+
+      const toast = s.page.locator("#sp-toast");
+      const copyLink = async () => {
+        await s.page.getByRole("button", { name: "More options for Gentle Rain on Pine by Clara Lindqvist" }).click();
+        await s.page.getByRole("menuitem", { name: "Copy Song Link" }).click();
+      };
+      await copyLink();
+      await expect.poll(() => toast.textContent()).toBe("Link copied to clipboard");
+      expect(await s.page.evaluate(() => navigator.clipboard.readText())).toBe(back);
+      await s.page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error("denied")); });
+      await copyLink();
+      await expect.poll(() => toast.textContent()).toBe("The link could not be copied");
+
+      await search("100% piano");
+      const songs = s.page.getByRole("button", { name: "Songs", exact: true });
+      await songs.click();
+      expect(await songs.getAttribute("aria-pressed")).toBe("true");
+      await search("peaceful");
+      expect(await topResult.count()).toBe(0);
+      await s.page.locator("main").getByRole("button", { name: "Play Peaceful Piano" }).waitFor();
+      await search("zzzz");
+      expect(await topResult.count()).toBe(0);
+      expect(await s.page.locator("#main-view").innerText()).toContain('No results found for "zzzz"');
+      expect(await s.page.locator("#main-view").getByRole("button", { name: /^Play /u }).count()).toBe(0);
+      await s.page.goto(`${twin.url}/logout`);
+      await s.assertCleanEnd({ guided: false });
+    } finally {
+      await s.close();
+    }
+  }, 45_000);
+
+  // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
+  it("Spotify keeps its place and sound, plays the next song at the end and obeys Repeat", async () => {
+    const twin = twins.sites.spotify;
+    const s = await openTwinSession(browser, twin);
+    try {
+      await s.page.clock.install();
+      await s.page.goto(`${twin.url}/login?continue=${encodeURIComponent("/playlist/pl-peaceful-piano")}`);
+      await logInToSpotify(s.page, twin);
+      await s.page.waitForURL(`${twin.url}/playlist/pl-peaceful-piano`);
+      const progress = s.page.locator("#npb-progress-range");
+      const position = async () => Number(await progress.inputValue());
+      const player = async () => (await fetchTwinState(twin)).state.player;
+      const press = (name: string) => s.page.getByTestId("now-playing-bar").getByRole("button", { name, exact: true }).click();
+      const shown = (name: string) => s.page.getByTestId("now-playing-bar").getByRole("button", { name, exact: true }).waitFor();
+      const repeat = s.page.getByTestId("control-button-repeat");
+
+      await s.page.getByRole("button", { name: "Play Autumn Piano Reverie by Clara Lindqvist" }).click();
+      await shown("Pause");
+      await s.page.clock.runFor(30_000);
+      expect(await position()).toBeGreaterThanOrEqual(30);
+      await press("Pause");
+      await shown("Play");
+      expect(await position()).toBeGreaterThanOrEqual(30);
+      await press("Mute");
+      await shown("Unmute");
+      await press("Unmute");
+      await shown("Mute");
+      await s.page.getByRole("switch", { name: "Enable shuffle" }).click();
+      await s.page.getByRole("switch", { name: "Disable shuffle" }).click();
+      await s.page.getByRole("switch", { name: "Enable shuffle" }).waitFor();
+      expect(await position()).toBeGreaterThanOrEqual(30);
+
+      await s.page.locator("#npb-vol-range").fill("0");
+      await shown("Unmute");
+      await press("Unmute");
+      await shown("Mute");
+      expect(await player()).toMatchObject({ volume: 80, muted: false });
+
+      const finishSong = async () => {
+        await press("Play");
+        await shown("Pause");
+        await progress.fill(String(Number(await progress.getAttribute("max")) - 1));
+        await s.page.clock.runFor(3_000);
+      };
+      const startTyping = async () => {
+        await s.page.fill("#sp-search-input", "classical");
+        await s.page.press("#sp-search-input", "Enter");
+        await s.waitForUrlMatch(/\/search\/classical$/u);
+        await s.page.fill("#sp-search-input", "mor");
+      };
+      await startTyping();
+      await finishSong();
+      await expect.poll(player).toMatchObject({ trackId: "tr-2", playing: true, repeat: "off" });
+      await s.page.getByRole("button", { name: "Pause Moonlight Sonata (Adagio) by Vienna Chamber Players" }).waitFor();
+      expect(await s.page.inputValue("#sp-search-input")).toBe("mor");
+
+      await s.page.locator("#sp-lib-list").getByRole("link", { name: "Peaceful Piano" }).click();
+      await s.page.getByRole("button", { name: "Play Starlight Lullaby by Sofia Morales" }).click();
+      await expect.poll(player).toMatchObject({ trackId: "tr-7", playing: true });
+      await press("Pause");
+      await startTyping();
+      await finishSong();
+      await expect.poll(player).toMatchObject({ trackId: "tr-7", playing: false, positionSec: 0 });
+      await shown("Play");
+      expect(await s.page.inputValue("#sp-search-input")).toBe("mor");
+      for (const [mode, checked, next] of [["track", "mixed", "tr-7"], ["context", "true", "tr-1"]] as const) {
+        while (await repeat.getAttribute("aria-checked") !== checked) {
+          const before = await repeat.getAttribute("aria-checked");
+          await repeat.click();
+          await expect.poll(() => repeat.getAttribute("aria-checked")).not.toBe(before);
+        }
+        await finishSong();
+        await expect.poll(player).toMatchObject({ trackId: next, playing: true, repeat: mode });
+        await expect.poll(position).toBeLessThan(5);
+        await press("Pause");
+        await shown("Play");
+      }
+      const onlySong = await s.page.request.post(`${twin.url}/api/spotify/player`, { headers: { Origin: twin.origin }, data: { queue: ["tr-1"] } });
+      expect(onlySong.status()).toBe(200);
+      await s.page.reload();
+      await finishSong();
+      await expect.poll(player).toMatchObject({ trackId: "tr-1", playing: true, positionSec: 0 });
+      await expect.poll(position).toBeLessThan(5);
+      await s.page.goto(`${twin.url}/logout`);
+      await s.assertCleanEnd({ guided: false });
+    } finally {
+      await s.close();
+    }
+  }, 45_000);
+
+  // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
+  it("records a wrong turn when she presses a control the practice site does not offer, and Shift+N plays the next video", async () => {
+    const tapUnsupported = async (s: TwinSession, path: string, name: string | RegExp, role: "button" | "link" | "menuitem" = "button") => {
+      if (path) await s.page.goto(`${s.handle.url}${path}`);
+      const before = ((await fetchTwinState(s.handle)).state.wrongTurns as unknown[]).length;
+      await s.page.getByRole(role, { name, exact: true }).first().click();
+      await s.waitForUrlMatch(/\/stub\//u);
+      expect((await fetchTwinState(s.handle)).state.wrongTurns, `${s.handle.siteId}: ${String(name)}`).toHaveLength(before + 1);
+    };
+    const visit = async (id: string, steps: (s: TwinSession) => Promise<void>) => {
+      const s = await openTwinSession(browser, twins.sites[id]);
+      try {
+        await steps(s);
+        expect(s.errors, id).toEqual([]);
+      } finally {
+        await s.close();
+      }
+    };
+    await visit("youtube", async (s) => {
+      await s.page.goto(`${s.handle.url}/`);
+      await s.page.getByRole("button", { name: "Settings", exact: true }).first().click();
+      await tapUnsupported(s, "", "Help", "menuitem");
+      await tapUnsupported(s, "/", "Shorts", "link");
+      await s.page.goto(`${s.handle.url}/watch?v=piano-rain-01`);
+      const next = await s.page.getByRole("button", { name: "Next (SHIFT+n)", exact: true }).getAttribute("href");
+      await s.page.keyboard.press("Shift+N");
+      expect(new URL(s.page.url()).pathname + new URL(s.page.url()).search).toBe(next);
+    });
+    await visit("spotify", async (s) => {
+      await tapUnsupported(s, "/", "Premium", "link");
+      await tapUnsupported(s, "/", "Support", "link");
+    });
+    await visit("facebook", async (s) => {
+      await s.page.goto(`${s.handle.url}/login/`);
+      await s.page.fill("#email", s.handle.site.DEFAULT_CREDENTIALS.email);
+      await s.page.fill("#pass", s.handle.site.DEFAULT_CREDENTIALS.password);
+      await s.page.locator("#pass").press("Enter");
+      await tapUnsupported(s, "", "Marketplace", "link");
+    });
+    await visit("instagram", async (s) => {
+      await s.page.goto(`${s.handle.url}/accounts/login/`);
+      await s.page.fill("#ig-username", s.handle.site.DEFAULT_CREDENTIALS.username);
+      await s.page.fill("#ig-password", s.handle.site.DEFAULT_CREDENTIALS.password);
+      await s.page.locator("#ig-password").press("Enter");
+      await tapUnsupported(s, "", "Reels", "link");
+    });
+  }, 45_000);
+
   it("3. Instacart (Delivery): login, search & select store, add/remove/clear cart, re-add, checkout, Grace rings Pay without clicking, person pays, logout", async () => {
     const twin = twins.sites.instacart;
     const s = await openTwinSession(browser, twin);
@@ -1083,6 +1310,27 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.takeStep("Grace", (el) => el.targetSelector?.includes("ic-go-checkout") === true || /^go to checkout\b/iu.test(elementLabel(el)), "Go to checkout");
       await s.waitForUrlMatch(/\/store\/checkout/u);
 
+      const standard = s.page.getByRole("radiogroup", { name: "Delivery window" }).locator("label", { hasText: "Standard" });
+      const summary = s.page.getByRole("complementary", { name: "Order summary" });
+      const setMilk = async (qty: number) => {
+        const response = await s.page.request.post(`${twin.url}/api/instacart/cart/set`, { headers: { Origin: twin.origin }, data: { productId: "ic-milk-ov", qty } });
+        expect(response.status()).toBe(200);
+        await s.page.reload();
+      };
+      for (const [qty, fee] of [[6, "Free"], [1, "$3.99"]] as const) {
+        await setMilk(qty);
+        await expect.poll(() => summary.locator(".ic-summary-row", { hasText: "Delivery Fee" }).innerText()).toContain(fee);
+        expect(await standard.innerText()).toContain(fee);
+      }
+
+      await s.page.getByRole("button", { name: /^current address/u }).click();
+      await s.page.getByLabel("Street address").fill("10 Main St");
+      await s.page.getByLabel("City, state and ZIP").fill("New York, NY 10001");
+      await s.page.getByRole("button", { name: "Save address" }).click();
+      await expect.poll(async () => (await fetchTwinState(twin)).state.address).toMatchObject({ street: "10 Main St", cityStateZip: "New York, NY 10001", zip: "10001" });
+      await s.page.getByRole("button", { name: /^current address: 10001/u }).waitFor();
+      expect(await s.page.getByRole("region", { name: "Delivery address" }).innerText()).toContain("New York, NY 10001");
+
       await s.gracePointAndPersonTap((el) => /place order/iu.test(elementLabel(el)), {
         expectedConsequence: "Commit",
         title: "Tap Place order",
@@ -1097,6 +1345,7 @@ describe("Browser guidance through the eight local website emulators", () => {
       expect(await verifyTwinTask(twin, "instacart-login-order-milk")).toBe(true);
       await s.page.locator('[aria-label="Order confirmed"]').waitFor();
       expect(await s.page.locator(".ic-summary-row.total").innerText()).toContain("Visa •••• 4242");
+      expect(await s.page.locator("main").innerText()).toContain("Delivering to 10 Main St, New York, NY 10001");
 
       await s.takeStep("Grace", (el) => /open main menu/iu.test(elementLabel(el)), "Open Instacart menu");
       await signOutAsPerson(s, (el) => /^log out$/iu.test(elementLabel(el)), "Tap Log out", { id: "ic-confirm-logout", title: "Tap Log out" });
@@ -1147,6 +1396,17 @@ describe("Browser guidance through the eight local website emulators", () => {
 
       await s.page.locator('#ub-dropoff-input[aria-label*="Selected Central Park Zoo"]').waitFor();
       await s.page.locator('#ub-pickup-input[aria-label*="Selected Times Square"]').waitFor();
+      await s.page.focus("#ub-pickup-input");
+      await s.page.fill("#ub-pickup-input", "Penn Station");
+      await s.page.click("#ub-search-btn");
+      await s.waitForUrlMatch(/\/go\/product-selection/u);
+      expect(await s.page.getByTestId("bottom-sheet-heading").innerText()).toContain("Penn Station → Central Park Zoo");
+      await s.page.getByRole("button", { name: "Edit", exact: true }).click();
+      await s.page.click("#ub-time-btn");
+      await s.page.getByRole("button", { name: "Tomorrow · 9:00 AM", exact: true }).click();
+      await s.page.getByRole("button", { name: "Next", exact: true }).click();
+      await s.page.focus("#ub-pickup-input");
+      await s.page.fill("#ub-pickup-input", "Times Square");
       await s.takeStep("Grace", (el) => el.targetSelector?.includes("ub-search-btn") === true || (el.tag === "button" && /^search$/iu.test(elementLabel(el))), "Search rides");
       await s.waitForUrlMatch(/\/go\/product-selection/u);
 
@@ -1168,6 +1428,8 @@ describe("Browser guidance through the eight local website emulators", () => {
       });
       await s.waitForUrlMatch(/\/go\/dispatching/u);
       await expect.poll(async () => (await fetchTwinState(twin)).state.activeRide).not.toBeNull();
+      expect(await s.page.locator('[data-testid="trip-request-confirming-card"] h1').innerText()).toBe("Pickup Tomorrow · 9:00 AM");
+      expect(await s.page.locator("#ub-activity-btn").innerText()).toBe("Pickup Tomorrow · 9:00 AM");
       expect(await verifyTwinTask(twin, "uber-request-ride")).toBe(false);
       expect(await verifyTwinTask(twin, "uber-request-comfort")).toBe(true);
 
@@ -1205,15 +1467,31 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.takeStep("Grace", (el) => /sign up\s*\/\s*log in/iu.test(elementLabel(el)), "Open TaskRabbit login page");
       await s.page.waitForURL(/\/login/u);
 
+      await s.page.fill("#tr-username", twin.site.DEFAULT_CREDENTIALS.email);
+      await s.page.fill("#tr-password", literalSearch);
+      for (const type of ["text", "password"]) {
+        await s.page.getByRole("button", { name: "Show password", exact: true }).click();
+        expect(await s.page.getAttribute("#tr-password", "type")).toBe(type);
+        expect(await s.page.inputValue("#tr-password")).toBe(literalSearch);
+        expect(await s.page.inputValue("#tr-username")).toBe(twin.site.DEFAULT_CREDENTIALS.email);
+      }
       await signInAsPerson(s, {
         site: "TaskRabbit", identifier: ["#tr-username", "email"], password: "#tr-password",
         submit: (el) => /^log in$/iu.test(elementLabel(el)),
         title: "Tap Log in",
       });
 
+      await s.page.goto(`${twin.url}/book/2055/confirm`);
+      await s.waitForUrlMatch(/\/book\/2055\/details$/u);
+      expect(await s.page.locator("main").innerText()).not.toMatch(/Dmitrii|350 5th Ave/u);
+      await s.page.goto(`${twin.url}/`);
+
       await s.page.focus("#home-search-bar");
       await s.page.fill("#home-search-bar", literalSearch);
       expect(await s.page.inputValue("#home-search-bar")).toBe(literalSearch);
+      await s.page.press("#home-search-bar", "Enter");
+      await s.page.getByRole("alert").filter({ hasText: `No services match “${literalSearch}”.` }).waitFor({ timeout: 5_000 });
+      expect(new URL(s.page.url()).pathname).toBe("/");
       await s.ordinaryFill((el) => el.targetSelector?.includes("home-search-bar") === true, "Plumbing", "Search Plumbing");
       await s.takeStep("Grace", (el) => el.targetSelector?.includes("searchButton") === true || /^search$/iu.test(elementLabel(el)), "Submit TaskRabbit search");
       await s.waitForUrlMatch(/\/book\/2055\/details/u);
@@ -1226,6 +1504,10 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.ordinaryFill((el) => el.targetSelector?.includes("tr-description") === true, "Fix slow bathroom sink drain.", "Task description");
       await s.takeStep("Grace", (el) => /see taskers/iu.test(elementLabel(el)) || /^continue$/iu.test(elementLabel(el)), "See Taskers & Prices");
       await s.waitForUrlMatch(/\/book\/2055\/recommendations/u);
+      for (const [step, sentTo] of [["2055/schedule", "2055/recommendations"], ["2030/confirm", "2030/details"], ["2055/confirm", "2055/recommendations"]]) {
+        await s.page.goto(`${twin.url}/book/${step}`);
+        await expect.poll(() => new URL(s.page.url()).pathname, { message: step }).toBe(`/book/${sentTo}`);
+      }
 
       expect(await s.page.locator('[data-tasker-card="tr-dmitrii"]').innerText()).toContain("$98.07/hr");
       expect(await s.page.locator('[data-tasker-card="tr-elena"]').innerText()).toContain("$74.50/hr");
@@ -1247,6 +1529,19 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.waitForUrlMatch(/\/tasks/u);
       await expect.poll(async () => ((await fetchTwinState(twin)).state.bookings as unknown[]).length).toBe(1);
       expect(await verifyTwinTask(twin, "taskrabbit-book-plumbing")).toBe(true);
+
+      const refused = s.page.getByRole("alert").filter({ hasText: "This appointment has already been booked" });
+      await s.page.goBack();
+      await s.page.getByRole("button", { name: "Confirm and book", exact: true }).click();
+      await refused.waitFor();
+      await s.page.goBack();
+      await s.page.selectOption("#tr-time-select", "3:00pm");
+      await s.page.getByText("Dec 12, 3:00pm", { exact: true }).waitFor();
+      await s.page.click("#tr-schedule-continue");
+      await s.page.getByText("at 3:00pm").waitFor();
+      expect(await refused.count()).toBe(0);
+      expect(s.errors.splice(0)).toEqual(["console.error: Failed to load resource: the server responded with a status of 409 (Conflict)"]);
+      await s.page.goto(`${twin.url}/tasks`);
 
       const verifyStillBooked = async () => {
         const bookings = (await fetchTwinState(twin)).state.bookings as { status: string }[];
@@ -1361,7 +1656,14 @@ describe("Browser guidance through the eight local website emulators", () => {
         .poll(async () => (((await fetchTwinState(twin)).state.posts as { id: string; comments: unknown[] }[]).find((p) => p.id === commentTargetPostId)?.comments.length) ?? 0)
         .toBe(commentsBefore + 1);
       await expect.poll(() => composer.textContent()).toBe("");
+      await toast.waitFor();
+      const searchBox = s.page.locator("#fb-search-input");
+      await searchBox.focus();
+      await s.page.keyboard.type("sar");
       await toast.waitFor({ state: "detached" });
+      await s.page.keyboard.type("ah");
+      expect(await searchBox.inputValue()).toBe("sarah");
+      await s.page.keyboard.press("Escape");
       expect(await verifyTwinTask(twin, "facebook-like-and-comment")).toBe(true);
 
       await s.page.evaluate(() => window.scrollTo(0, 0));
@@ -1392,6 +1694,15 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.page.locator('a.ig-search-row[href="/p/ig-nasa-nebula/"]').waitFor();
       expect(await s.page.locator('a.ig-search-row[href="/nasa/"]').innerText()).toContain("NASA");
       await s.takeStep("Grace", (el) => /^clear the search box$/iu.test(elementLabel(el)), "Clear Instagram search");
+      const recent = s.page.locator('.ig-search-drawer a.ig-search-row');
+      expect(await recent.evaluateAll((rows) => rows.map((row) => row.getAttribute("href")))).toEqual(["/sarah.holloway/", "/nasa/", "/portland.gardens/"]);
+      await s.page.fill("#ig-search-input", "david");
+      await s.page.locator('.ig-search-drawer a[href="/david.holloway/"]').click();
+      await s.page.getByRole("heading", { name: "david.holloway" }).waitFor();
+      await s.page.getByRole("button", { name: "Search", exact: true }).click();
+      await s.page.fill("#ig-search-input", "");
+      await expect.poll(() => recent.evaluateAll((rows) => rows.map((row) => row.getAttribute("href")))).toEqual(["/sarah.holloway/", "/nasa/", "/portland.gardens/", "/david.holloway/"]);
+      expect((await fetchTwinState(twin)).state.recentSearches).toEqual(["david.holloway", "sarah.holloway", "nasa", "portland.gardens"]);
       await s.takeStep("Grace", (el) => /^home$/iu.test(elementLabel(el)), "Close Search drawer to Home");
 
       await s.takeStep("Grace", (el) => /^like$/iu.test(elementLabel(el)), "Like Instagram post");
@@ -1433,7 +1744,22 @@ describe("Browser guidance through the eight local website emulators", () => {
         .toBe(igCommentsBefore + 1);
       expect(await verifyTwinTask(twin, "instagram-like-and-comment")).toBe(true);
       await expect.poll(() => toast.textContent()).toBe("Comment posted.");
+      const comment = s.page.locator("[data-comment-input]").first();
+      await comment.focus();
+      await s.page.keyboard.type("nice");
       await toast.waitFor({ state: "detached" });
+      await s.page.keyboard.type(" day");
+      expect(await comment.inputValue()).toBe("nice day");
+      await comment.fill("");
+
+      await s.page.getByRole("link", { name: "Profile", exact: true }).click();
+      await s.page.getByRole("tab", { name: "Saved" }).click();
+      await s.page.getByText("No saved posts yet.", { exact: true }).waitFor();
+      await s.page.getByRole("button", { name: "Search", exact: true }).click();
+      await s.page.locator('.ig-search-drawer a[href="/sarah.holloway/"]').click();
+      await s.page.getByRole("heading", { name: "sarah.holloway" }).waitFor();
+      expect(await s.page.getByRole("tab", { name: "Posts" }).getAttribute("aria-selected")).toBe("true");
+      expect(await s.page.locator('.ig-profile-wrap a[href="/p/ig-sarah-pie/"]').count()).toBe(1);
 
       await s.takeStep("Grace", (el) => /^settings$/iu.test(elementLabel(el)) || /^more$/iu.test(elementLabel(el)), "Open Instagram More menu");
       await signOutAsPerson(s, (el) => /^log out$/iu.test(elementLabel(el)), "Tap Log out");
@@ -1456,6 +1782,16 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.page.click("#searchButton");
       expect(await s.page.locator("#wiki-search-query").textContent()).toBe(literalSearch);
       expect(await s.page.inputValue("#searchInput")).toBe(literalSearch);
+
+      const openedFrom = async () => {
+        const { state } = await fetchTwinState(twin);
+        return { article: state.currentArticle, search: state.articleSearch };
+      };
+      await s.page.focus("#searchInput");
+      await s.page.fill("#searchInput", "Solar System");
+      await s.page.getByRole("option", { name: /^Solar System/u }).click();
+      await s.waitForUrlMatch(/\/wiki\/Solar_System$/u);
+      await expect.poll(openedFrom).toEqual({ article: "Solar_System", search: "Solar System" });
 
       await s.page.focus("#searchInput");
       const typedInto = await s.page.locator("#searchInput").elementHandle();
@@ -1482,6 +1818,14 @@ describe("Browser guidance through the eight local website emulators", () => {
       );
       await s.waitForUrlMatch(/\/wiki\/Solar_System$/u);
       await expect.poll(async () => (await fetchTwinState(twin)).state.currentArticle).toBe("Solar_System");
+      await s.page.goBack();
+      await expect.poll(openedFrom).toEqual({ article: null, search: "" });
+      await s.page.goForward();
+      await expect.poll(openedFrom).toEqual({ article: "Solar_System", search: "Solar System" });
+      await s.page.goBack();
+      await expect.poll(openedFrom).toEqual({ article: null, search: "" });
+      await s.page.locator('main a[href="/wiki/Solar_System"]').first().click();
+      await expect.poll(openedFrom).toEqual({ article: "Solar_System", search: "Solar System" });
 
       await s.takeStep(
         "Grace",
@@ -1489,6 +1833,22 @@ describe("Browser guidance through the eight local website emulators", () => {
         "Jump to Outer Solar System TOC section",
       );
       await expect.poll(async () => (((await fetchTwinState(twin)).state.tocJumps as unknown[]) ?? []).length).toBeGreaterThanOrEqual(1);
+
+      const contents = s.page.getByRole("navigation", { name: "Contents" });
+      await s.page.focus("#searchInput");
+      await s.page.fill("#searchInput", "polonium");
+      await s.page.locator("#searchInput").press("Enter");
+      await s.waitForUrlMatch(/search=polonium$/u);
+      await expect.poll(() => s.page.locator("main p").first().textContent()).toBe("Showing 1 result for polonium.");
+      await s.page.locator('main li a[href="/wiki/Marie_Curie"]').click();
+      await expect.poll(openedFrom).toEqual({ article: "Marie_Curie", search: "" });
+      await s.page.goBack();
+      await expect.poll(openedFrom).toEqual({ article: null, search: "" });
+      await s.page.goBack();
+      await expect.poll(openedFrom).toEqual({ article: "Solar_System", search: "Solar System" });
+      await contents.getByRole("link", { name: "Exploration", exact: true }).click();
+      await expect.poll(async () => ((await fetchTwinState(twin)).state.tocJumps as unknown[]).at(-1))
+        .toEqual({ slug: "Solar_System", sectionId: "Exploration", query: "Solar System" });
 
       await s.takeStep(
         "Grace",
@@ -1533,6 +1893,14 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.takeStep("Grace", (el) => el.targetSelector?.includes("ca-watch") === true, "Return Solar System to watchlist");
       await expect.poll(async () => ((await fetchTwinState(twin)).state.watchlist as string[]).includes("Solar_System")).toBe(true);
 
+      const toast = s.page.locator(".wiki-toast");
+      await expect.poll(() => toast.textContent()).toBe("Added to your watchlist.");
+      await s.page.locator("a.mw-logo").click();
+      await s.waitForUrlMatch(/\/wiki\/Main_Page$/u);
+      await s.page.locator('main a[href="/wiki/Golden_Gate_Bridge"]').first().click();
+      await s.page.getByRole("heading", { name: "Golden Gate Bridge", exact: true }).waitFor();
+      expect(await toast.count()).toBe(0);
+
       await s.takeStep(
         "Grace",
         (el) => el.targetSelector?.includes("pt-watchlist-2") === true || /^watchlist\b/iu.test(elementLabel(el)),
@@ -1542,6 +1910,7 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.screenshot("qa-08b-wikipedia-watchlist");
 
       await signOutAsPerson(s, (el) => el.targetSelector?.includes("pt-logout") === true || (el.tag === "button" && /^log out$/iu.test(elementLabel(el))), "Tap Log out");
+      await expect.poll(() => toast.textContent()).toBe("You are now logged out.");
       expect(await verifyTwinTask(twin, "wikipedia-login-watchlist-logout")).toBe(true);
       await s.page.goto(`${twin.url}/wiki/Main_Page`, { waitUntil: "domcontentloaded" });
       await s.takeStep("Grace", (el) => el.targetSelector?.includes("vector-main-menu-btn") === true, "Open Wikipedia menu");

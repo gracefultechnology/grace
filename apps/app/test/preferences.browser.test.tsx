@@ -13,7 +13,7 @@ import setupPrompts from "../src/setupPrompts.json" with { type: "json" };
 import type { WakePort } from "../src/graceSpeechPlatform.ts";
 import type { LocalPiiPort } from "../src/localPii.vibe";
 import { createKnownSecretRedactor, KNOWN_SECRET_PLACEHOLDER } from "../src/localPiiSession.ts";
-import { deviceAgent, sentTurn } from "./appBrowserHelpers.tsx";
+import { deviceAgent, pressBack, sentTurn } from "./appBrowserHelpers.tsx";
 import { liveCallWithAnna } from "./liveCall.ts";
 import { actOnScreen, mockNetworkReach, mount, tabletView, wakeBoundary } from "./screen.tsx";
 import "../src/main.css";
@@ -75,6 +75,15 @@ it('Dim the tablet at night (spec/app/preferences.md, "Night dimming and sound s
   await expect.poll(() => brightness).toBe(30);
 });
 
+async function openOfflineSetup() {
+  localStorage.clear();
+  onTestFinished(() => localStorage.clear());
+  await mockNetworkReach()(false);
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, onboarding: true }));
+  await mount(runtime);
+  return { runtime, setup: page.getByRole("region", { name: "Setting up" }) };
+}
+
 function deferred() {
   let resolve = () => {};
   const promise = new Promise<void>((done) => { resolve = done; });
@@ -83,7 +92,7 @@ function deferred() {
 
 function tablet(stored: { revision: number; value: string | null }, wake?: WakePort) {
   const demands: { agent: boolean; idle: boolean }[] = [];
-  const store = { acceptsWrites: true, refused: 0 };
+  const store = { readable: true, acceptsWrites: true, refused: 0 };
   const audio = { step: 9, min: 0, max: 15, muted: false };
   const screen = { brightness: 100 };
   const device = () => ({ volume: { ...audio }, brightness: { percent: screen.brightness } });
@@ -112,7 +121,7 @@ function tablet(stored: { revision: number; value: string | null }, wake?: WakeP
       },
     },
     preferences: {
-      read: () => Promise.resolve({ ...stored }),
+      read: () => store.readable ? Promise.resolve({ ...stored }) : Promise.reject(new Error("unreadable")),
       write: ({ revision, value }) => {
         if (!store.acceptsWrites || revision !== stored.revision) return Promise.reject(new Error(`refused ${++store.refused}`));
         Object.assign(stored, { revision: revision + 1, value });
@@ -157,6 +166,29 @@ it('Keep mute after a failed save and restart (spec/app/preferences.md, "Only th
   await expect.element(page.getByRole("slider", { name: "Volume" })).toHaveAttribute("aria-valuenow", "20");
   await expect.poll(saved).toMatchObject({ muted: false, volume: 20 });
   await expect.poll(() => audio.step).toBe(3);
+});
+
+// spec/app/preferences.md, "Settings that could not be read are never replaced"
+it("Keep every setting when the tablet cannot read them at first", async () => {
+  const kept = { ...defaults, textSize: "Largest", pace: "Slower", volume: 40 };
+  const { store, audio, start, saved } = tablet({ revision: 1, value: JSON.stringify(kept) });
+  store.readable = false;
+  const runtime = start();
+  await mount(runtime);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Volume", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Mute", exact: true })));
+  await expect.element(page.getByText("Muted")).toBeVisible();
+  const workspace = await runtime.runPromise(Workspaces);
+  const preferences = async () => (await runtime.runPromise(workspace.get())).preferences;
+  await expect.poll(async () => (await preferences()).saving).toBe("SaveFailed");
+  expect(saved()).toEqual(kept);
+  store.readable = true;
+  await act(() => runtime.runPromise(TestClock.adjust("1 minute")));
+  await expect.poll(saved).toEqual({ ...kept, muted: true });
+  expect((await preferences()).session).toEqual({ ...kept, muted: true });
+  await act(() => runtime.runPromise(workspace.send({ type: "undoPreferences" }, sentBy("Person"))));
+  await expect.poll(saved).toEqual(kept);
+  await expect.poll(() => audio.step).toBe(6);
 });
 
 // spec/app/shell.md, "Story: Keep control through interruptions"; spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
@@ -352,10 +384,7 @@ it('Adjust Grace without losing my choices: follow the tablet\'s volume keys (sp
 
 // spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Set-up reads its recorded lines offline and Talk practice needs cloud speech"
 it('reads the new tablet’s Wi-Fi and account steps before sign-in, and stops on mute or close', async () => {
-  await mockNetworkReach()(false);
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, onboarding: true }));
-  await mount(runtime);
-  const setup = page.getByRole("region", { name: "Setting up" });
+  const { runtime, setup } = await openOfflineSetup();
   const read = setup.getByRole("button", { name: "Read aloud" });
   const audio = () => setup.element().querySelector("audio");
   const expectPlayback = (previousSource?: string) => expect.poll(() => {
@@ -389,6 +418,47 @@ it('reads the new tablet’s Wi-Fi and account steps before sign-in, and stops o
   await expect.element(setup).not.toBeInTheDocument();
   expect(last?.paused).toBe(true);
   expect(last?.getAttribute("src")).toBeNull();
+
+  // spec/app/deviceKeys.md, "Back and Home never end a call, answer a sheet or throw away a review"; spec/app/setup.md, "Leaving mid-way resumes at the same step"
+  const carryOn = page.getByRole("button", { name: "Carry on setting up" });
+  for (const leave of [
+    async () => { expect(await pressBack()).toBe(true); },
+    () => act(() => { window.dispatchEvent(new Event("launcher-home")); return Promise.resolve(); }),
+  ]) {
+    await act(() => userEvent.click(carryOn));
+    await expect.element(setup.getByText(setupPrompts.AccountStep)).toBeVisible();
+    await act(() => userEvent.click(setup.getByRole("button", { name: "Set up Grace account" })));
+    await leave();
+    await expect.element(setup).not.toBeInTheDocument();
+    await expect.element(carryOn).toBeVisible();
+  }
+  expect(await pressBack()).toBe(false);
+});
+
+// spec/app/setup.md, "Every step but the explanation can be put off, at a stated cost, and is offered again in one place"
+it('Not now on speaking speed or text size puts back the setting she had before trying others (spec/app/setup.md, "Story: Set up my tablet")', async () => {
+  const { runtime, setup } = await openOfflineSetup();
+  const press = (name: string) => act(() => userEvent.click(setup.getByRole("button", { name, exact: true })));
+  const chosen = () => {
+    const { pace, textSize } = runtime.runSync(Effect.flatMap(Workspaces, (machine) => machine.get())).preferences.session;
+    return [pace, textSize];
+  };
+  for (const step of ["WifiStep", "AccountStep", "NameStep"] as const) {
+    await expect.element(setup.getByText(setupPrompts[step])).toBeVisible();
+    await press("Not now");
+  }
+  await expect.element(setup.getByText(setupPrompts.PaceStep)).toBeVisible();
+  await press("Slower");
+  await press("Faster");
+  await expect.poll(chosen).toEqual(["Faster", "StandardText"]);
+  await press("Not now");
+  await expect.element(setup.getByText(setupPrompts.TextSizeStep)).toBeVisible();
+  await expect.poll(chosen).toEqual(["Normal", "StandardText"]);
+  await press("Largest");
+  await expect.poll(chosen).toEqual(["Normal", "Largest"]);
+  await press("Not now");
+  await expect.element(setup.getByText(setupPrompts.ExplainStep)).toBeVisible();
+  await expect.poll(chosen).toEqual(["Normal", "StandardText"]);
 });
 
 // spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"
@@ -487,10 +557,12 @@ it('Enable or disable local PII redaction and load or unload its model', async (
   await click("Send");
   await expect.poll(() => device.requests.length).toBe(3);
   expect(sentTurn(device.requests[2].body).said).toBe(`Use ${KNOWN_SECRET_PLACEHOLDER} and reference ${KNOWN_SECRET_PLACEHOLDER}`);
-  await act(() => userEvent.type(page.getByRole("textbox", { name: "Message to Grace" }), "My SSN is 123-45-6789"));
-  await click("Send");
-  await expect.element(page.getByText(privateNotice)).toBeVisible();
-  expect(device.requests.length).toBe(3);
+  for (const [at, said] of ["My SSN is 123-45-6789", "My social is 123456789"].entries()) {
+    await act(() => userEvent.type(page.getByRole("textbox", { name: "Message to Grace" }), said));
+    await click("Send");
+    await expect.poll(() => page.getByText(privateNotice).elements().length).toBe(at + 1);
+    expect(device.requests.length).toBe(3);
+  }
 
   await click("Close Grace");
   await click("Settings");
@@ -499,4 +571,21 @@ it('Enable or disable local PII redaction and load or unload its model', async (
   await expect.poll(() => warmCalls).toBe(2);
   await expect.poll(() => device.piiToggles).toEqual([true, false, true]);
   await expect.element(page.getByText("Model loaded")).toBeVisible();
+});
+
+// spec/app/localPii.md, "Toggling local PII redaction loads the model when enabled and unloads it when disabled"
+it("Say plainly when this tablet has no recognizer to hide names and addresses", async () => {
+  const device = deviceAgent(undefined, false);
+  await mount(ManagedRuntime.make(application(undefined, undefined, { native: true, agent: device.agent })));
+  const click = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
+  await click("Settings");
+  await click("What Grace remembers");
+  await expect.poll(() => device.piiToggles).toEqual([true]);
+  await expect.element(page.getByText("Unavailable on this device")).toBeVisible();
+  const toggle = page.getByRole("switch", { name: "Local PII redaction" });
+  await expect.element(toggle).toBeDisabled();
+  await expect.element(toggle).toHaveAttribute("aria-checked", "false");
+  await expect.element(page.getByText("This tablet can’t hide names, emails, and addresses, so Grace Cloud receives them as you say them.")).toBeVisible();
+  expect(page.getByText(/Runs a small model on this tablet to hide names/).query()).toBeNull();
+  await expect.element(page.getByText(/Passwords, payment cards, and verification codes are always kept off Grace Cloud/)).toBeVisible();
 });

@@ -56,7 +56,7 @@ export type WebArenaFlowExecutionArgs = {
   readonly config: WebArenaSuiteConfig;
   readonly mode: "engine" | "app";
   readonly entryModeOverride?: AppSimEntryMode;
-  readonly providerPrefix: string;
+  readonly videoBasename: string;
   readonly outputDir: string;
   readonly prebootHost: (args: {
     readonly accountEmail: string;
@@ -267,7 +267,7 @@ export async function executeWebArenaSeniorFlow(
       siteName,
       ...(prebootedHost ? { existingHost: prebootedHost } : {}),
       trajectoryPath,
-      videoBasename: `${args.providerPrefix}${flow.flowId}`,
+      videoBasename: args.videoBasename,
       secretValues: creds.secrets,
       allowExtraOrigins,
       skipLoopbackProxy,

@@ -13,6 +13,7 @@ import { SEED_PHASE2 } from "./seed-data.ts";
 
 export interface KmsKeyState {
   readonly keyId: string;
+  readonly alias?: string;
   readonly householdId?: string;
   keyState: "Enabled" | "PendingDeletion";
   pendingWindowInDays?: number;
@@ -88,6 +89,22 @@ function sendS3Xml(
   sendBytes(res, status, Buffer.from(xml, "utf8"), "application/xml");
 }
 
+function findKmsKey(state: AwsKmsS3EmulatorState, id: string): KmsKeyState | undefined {
+  const alias = id.slice(id.lastIndexOf(":") + 1);
+  return Object.values(state.keys).find(
+    (key) => key.keyId === id || key.keyId.endsWith(`:key/${id}`) || (alias.startsWith("alias/") && key.alias === alias),
+  );
+}
+
+function kmsKeyMetadata(key: KmsKeyState) {
+  return {
+    Arn: key.keyId,
+    KeyId: key.keyId.slice(key.keyId.lastIndexOf("/") + 1),
+    KeyState: key.keyState,
+    ...(key.deletionDate === undefined ? {} : { DeletionDate: key.deletionDate }),
+  };
+}
+
 function handleKmsRequest(
   req: ParsedRequest,
   res: Parameters<typeof sendJson>[0],
@@ -117,15 +134,21 @@ function handleKmsRequest(
       sendJson(res, 400, { __type: "ValidationException", message: "PendingWindowInDays must be between 7 and 30" });
       return;
     }
+    const key = keyId.includes("alias/") ? undefined : findKmsKey(state, keyId);
+    if (key === undefined) {
+      sendJson(res, 400, { __type: "NotFoundException", message: `Invalid keyId ${keyId}` });
+      return;
+    }
+    if (key.keyState === "PendingDeletion") {
+      sendJson(res, 400, { __type: "KMSInvalidStateException", message: `${key.keyId} is pending deletion.` });
+      return;
+    }
     const deletionDate = new Date(1764000000000 + pendingDays * 86_400_000).toISOString();
-    state.keys[keyId] = {
-      keyId,
-      keyState: "PendingDeletion",
-      pendingWindowInDays: pendingDays,
-      deletionDate,
-    };
+    key.keyState = "PendingDeletion";
+    key.pendingWindowInDays = pendingDays;
+    key.deletionDate = deletionDate;
     sendJson(res, 200, {
-      KeyId: keyId,
+      KeyId: key.keyId,
       KeyState: "PendingDeletion",
       PendingWindowInDays: pendingDays,
       DeletionDate: deletionDate,
@@ -134,15 +157,19 @@ function handleKmsRequest(
   }
   if (amzTarget === "TrentService.DescribeKey") {
     const keyId = asString(body?.KeyId) ?? "";
-    const existing = state.keys[keyId] ?? { keyId, keyState: "Enabled" as const };
-    sendJson(res, 200, { KeyMetadata: existing });
+    const existing = findKmsKey(state, keyId);
+    if (existing === undefined) {
+      sendJson(res, 400, { __type: "NotFoundException", message: `Key '${keyId}' does not exist` });
+      return;
+    }
+    sendJson(res, 200, { KeyMetadata: kmsKeyMetadata(existing) });
     return;
   }
   if (amzTarget === "TrentService.CreateKey") {
     const keyId = asString(body?.KeyId) ?? `arn:aws:kms:us-east-1:000000000000:key/hdek-${String(state.kmsRequests)}`;
     const created: KmsKeyState = { keyId, keyState: "Enabled" };
     state.keys[keyId] = created;
-    sendJson(res, 200, { KeyMetadata: created });
+    sendJson(res, 200, { KeyMetadata: kmsKeyMetadata(created) });
     return;
   }
   sendJson(res, 400, { __type: "InvalidAction", message: `Unsupported KMS target: ${amzTarget}` });
@@ -240,7 +267,7 @@ export async function createAwsKmsS3Emulator(
   const requireSigV4 = options.requireSigV4 ?? true;
 
   return createEmulatorServer<AwsKmsS3EmulatorState>({
-    options,
+    options: { ...options, maxBodyBytes: options.maxBodyBytes ?? 21 * 1024 * 1024 },
     createInitial: () => {
       const bucket = SEED_PHASE2.kmsS3.s3PhiBucket;
       const phiFullKey = `${bucket}/${SEED_PHASE2.kmsS3.seededPhiObjectKey}`;
@@ -249,6 +276,7 @@ export async function createAwsKmsS3Emulator(
         keys: {
           [SEED_PHASE2.kmsS3.kmsKeyArn]: {
             keyId: SEED_PHASE2.kmsS3.kmsKeyArn,
+            alias: `alias/grace-hdek-${SEED_PHASE2.householdId}`,
             householdId: SEED_PHASE2.householdId,
             keyState: "Enabled",
           },

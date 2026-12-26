@@ -186,8 +186,10 @@ export effect function handleDocumentsPost(request: Request, db: EnclaveDbClient
       })
     }
 
-    const existing = try loadDocumentRow(tx, caller.householdId, transition.documentId)
-    if (existing === undefined) {
+    const existing = transition.action === "archive"
+      ? try loadDocumentForIngestCheck(tx, caller.householdId, transition.documentId, caller)
+      : try loadDocumentRow(tx, caller.householdId, transition.documentId)
+    if (existing === undefined || (caller.actorRole === "SeniorOwner" && existing.state.visibility === "CaregiverOnly")) {
       return enclaveJson(404, { error: "document_not_found", documentId: transition.documentId })
     }
 
@@ -256,7 +258,7 @@ export effect function handleDocumentsDelete(url: URL, db: EnclaveDbClient, acco
         error: "document_actor_denied",
       })
     }
-    const deleted = try deleteDocument(tx, caller.householdId, documentId)
+    const deleted = try deleteDocument(tx, caller.householdId, documentId, caller.actorRole)
     if (!deleted) {
       return enclaveJson(404, { deleted: false, error: "document_not_found", documentId })
     }

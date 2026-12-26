@@ -42,6 +42,10 @@ import {
   speechSessionRoute, speechWsRoute, stripeWebhookRoute, subscriptionCheckoutRoute,
   subscriptionPlansRoute, subscriptionPortalRoute, subscriptionRedeemRoute, userProfileRoute, validPathSegment,
   validRefreshToken, validSessionToken, validUuidParam,
+  callerOnRoute, mobileLeaseEndRoute, mobileLeaseRefreshRoute,
+  deviceAckRoute, deviceExchangeRoute, deviceLeaseRoute, deviceRenewRoute, deviceRevokeRoute, mobileGoogleChallengeRoute,
+  passwordBackupApprovalRoute, passwordBackupDeleteRoute, passwordBackupExchangeRoute, passwordBackupReadinessRoute,
+  passwordBackupReadRoute, passwordBackupSaveRoute,
 } from "../gen/cloud.effect.vibe"
 import { sentBy } from "./actors.auth.vibe"
 import { bindInferenceCache } from "./cache.egress.vibe"
@@ -74,6 +78,9 @@ const publicReadOnlyEndpoints = [
   authGoogleStartRoute.instance,
   authGoogleCallbackRoute.instance,
   mobileConfigRoute.instance,
+  passwordBackupReadinessRoute.instance,
+  passwordBackupApprovalRoute.instance,
+  passwordBackupReadRoute.instance,
   speechWsRoute.instance,
   googleConnectCallbackRoute.instance,
   googleManagedConnectCallbackRoute.instance,
@@ -167,13 +174,36 @@ const signedInBrowserRoutes = [
   route(decisionsRoute, decodeEvent, sendGatewayEvent),
 ] as const
 
-const hostedSessionEndpoints: readonly Endpoint[] = [
+const signedInBrowserEndpoints: readonly Endpoint[] = [
   ...sessionReadOnlyEndpoints,
   ...signedInBrowserRoutes.map((candidate) => candidate.endpoint),
 ]
 
+const cookieOnlyEndpoints: ReadonlySet<Endpoint> = new Set<Endpoint>([
+  googleStatusRoute.instance,
+  googleGmailTriageRoute.instance,
+  googleGmailSearchRoute.instance,
+  googleGmailReadRoute.instance,
+  googleGmailAttachmentRoute.instance,
+  googleGmailSendRoute.instance,
+  googleGmailSendStatusRoute.instance,
+  googleGmailTrashRoute.instance,
+  googleGmailInboxArrivalRoute.instance,
+  googleCalendarFeedRoute.instance,
+  googleCalendarSeriesRoute.instance,
+  googleCalendarReminderRoute.instance,
+  googleCalendarReminderEventRoute.instance,
+  googleCalendarChangeRoute.instance,
+  googleConnectInitiateRoute.instance,
+  googleConnectNativeRoute.instance,
+  googleDisconnectRoute.instance,
+  passwordBackupRoute.instance,
+])
+
+const hostedSessionEndpoints = signedInBrowserEndpoints.filter((endpoint) => !cookieOnlyEndpoints.has(endpoint))
+
 const browserApiEndpoints: readonly Endpoint[] = [
-  ...hostedSessionEndpoints,
+  ...signedInBrowserEndpoints,
   authSessionRoute.instance,
   authProvidersRoute.instance,
   authEmailSendRoute.instance,
@@ -218,6 +248,17 @@ const nativeAuthRoutes = [
   route(mobileRenewRoute, decodeEvent, sendGatewayEvent),
   route(mobileSessionLogoutRoute, decodeEvent, sendGatewayEvent),
   route(mobileKeyRevokeRoute, decodeEvent, sendGatewayEvent),
+  route(mobileLeaseRefreshRoute, decodeEvent, sendGatewayEvent),
+  route(mobileLeaseEndRoute, decodeEvent, sendGatewayEvent),
+  route(mobileGoogleChallengeRoute, decodeEvent, sendGatewayEvent),
+  route(deviceExchangeRoute, decodeEvent, sendGatewayEvent),
+  route(deviceAckRoute, decodeEvent, sendGatewayEvent),
+  route(deviceLeaseRoute, decodeEvent, sendGatewayEvent),
+  route(deviceRenewRoute, decodeEvent, sendGatewayEvent),
+  route(deviceRevokeRoute, decodeEvent, sendGatewayEvent),
+  route(passwordBackupExchangeRoute, decodeEvent, sendGatewayEvent),
+  route(passwordBackupSaveRoute, decodeEvent, sendGatewayEvent),
+  route(passwordBackupDeleteRoute, decodeEvent, sendGatewayEvent),
 ] as const
 
 export const gatewayRoutes = [
@@ -462,7 +503,9 @@ export effect function handleGatewayRequest(
     return { response, receipts: [] }
   }
   const nativeAuth = nativeAuthRoutes.some(({ endpoint }) => matchesEndpoint(endpoint, prepared.method, url.pathname, validateGatewayParam))
-  const actor = requestActor(prepared, !nativeAuth)
+  const declared = gatewayRoutes.find(({ endpoint }) => matchesEndpoint(endpoint, prepared.method, url.pathname, validateGatewayParam))
+  const presented = requestActor(prepared, !nativeAuth)
+  const actor = declared === undefined ? presented : callerOnRoute(declared.endpoint.as, presented)
   const admitted = (effect {
     const result = try admitGatewayRoute(prepared.method, url.pathname, actor)
     return { ok: true as const, receipt: result.receipt }

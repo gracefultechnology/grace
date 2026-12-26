@@ -58,7 +58,7 @@ const tileLabel = (photo) => `${senderOf(photo) ? `Photo from ${senderOf(photo)}
 const share = () => LAYER.need('familyShare');
 const callablePeople = () => {
   const calling = LAYER.need('calling');
-  return calling ? calling.helpers() : [];
+  return calling ? calling.helpers().filter(calling.offers) : [];
 };
 
 function markSeen(index) {
@@ -286,7 +286,6 @@ LAYER.act('photo-share', () => {
   const photo = photos()[index];
   share().open({
     title: 'Share this photo',
-    what: 'a photo',
     email: () => {
       X.files.view = null;
       S.view = 'email';

@@ -83,7 +83,7 @@ export service ReplyControls {
   readonly state: Stream.Stream<ReplyOffer | undefined>
   get(): (ReplyOffer | undefined)!!
   capture(): RequestScene!!
-  offer(scene: RequestScene, response: Workspace, actions: readonly Suggested[]): readonly Applied[]!!
+  offer(scene: RequestScene, response: Workspace, actions: readonly Suggested[], scope?: ReplyScope): readonly Applied[]!!
   choose(id: number, index: number): boolean!!
 }
 
@@ -472,18 +472,18 @@ export const replyControls = Layer.effect(ReplyControls, effect {
     try SubscriptionRef.set(active, offered.length > 0 || blocked !== undefined ? { id, offered, blocked } : undefined)
   }
 
-  effect function add(w: Workspace, controls: readonly Control[], blocked: boolean) {
+  effect function add(w: Workspace, controls: readonly Control[], blocked: boolean, scope: ReplyScope) {
     const messageIndex = w.assistant.conversation.messages.length - 1
     const message = w.assistant.conversation.messages[messageIndex]
     if (message?.author !== "GraceMessage") return
     const bound = (scope: ReplyScope): Bound => ({ scope, binding: replyOffer(w), messageIndex, messageText: message.text })
     const lasting = ((try SubscriptionRef.get(active))?.offered ?? []).filter((item) => item.bound.scope === "UntilSheMovesOn" && holds(w, item.bound))
-    const latest = controls.map((control): Offered => ({ control, bound: bound(control.kind === "care" && urgentHelpActions.has(control.action.kind) ? "UntilSheMovesOn" : "ForThisExchange") }))
-    const offered = [...new Map([...lasting, ...latest].map((item) => [item.control.title, item] as const)).values()]
+    const latest = controls.map((control): Offered => ({ control, bound: bound(control.kind === "care" && urgentHelpActions.has(control.action.kind) ? "UntilSheMovesOn" : scope) }))
+    const offered = [...new Map([...lasting, ...latest, ...lasting].map((item) => [item.control.title, item] as const)).values()]
     try keep(offered, blocked ? bound("ForThisExchange") : undefined)
   }
 
-  effect function offer(scene: RequestScene, response: Workspace, suggested: readonly Suggested[]): readonly Applied[]!! {
+  effect function offer(scene: RequestScene, response: Workspace, suggested: readonly Suggested[], scope: ReplyScope): readonly Applied[]!! {
     const w = response
     const page = pointsAtThePage(w)
     // spec/app/billCues.md, "Only the person presses the bill page's buttons"
@@ -505,7 +505,7 @@ export const replyControls = Layer.effect(ReplyControls, effect {
         : mayChangeManaged(account.graceAccount, account.googleLink, proposal.accountId, proposal.grant, proposal.kind === "trash" ? "ManagedTrash" : "ManagedAppointmentChange")
       return allowed ? control : undefined
     })
-    try add(w, planned.flatMap((control) => control ? [control] : []), planned.some((item) => item === undefined))
+    try add(w, planned.flatMap((control) => control ? [control] : []), planned.some((item) => item === undefined), scope)
     return withheld
   }
 
@@ -636,7 +636,7 @@ export const replyControls = Layer.effect(ReplyControls, effect {
       return { context: replyControlContext(w), managed: try managed.get(), care: try care.snapshot(),
         fileSearch: owner ? { said: wordsOf(said), owner } : undefined, hasProposal, reminders }
     },
-    offer: (scene, response, actions) => gate.withPermit(offer(scene, response, actions)),
+    offer: (scene, response, actions, scope = "ForThisExchange") => gate.withPermit(offer(scene, response, actions, scope)),
     choose: effect (id, index) => gate.withPermit(choose(id, index)) catch () => false
   }
 })

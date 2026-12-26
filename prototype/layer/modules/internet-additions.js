@@ -8,7 +8,7 @@ const AMOUNTS = { statement: '$84.20', minimum: '$35.00' };
 const sitePages = new Map([[CHASE.id, CHASE]]);
 const recentSites = [CHASE.id];
 const browserState = { active: null, scroll: 0 };
-const coSign = { askFirst: false, state: 'none', amount: AMOUNTS.statement, told: false, seenAnswer: false, lastPage: null };
+const coSign = { state: 'none', amount: AMOUNTS.statement, told: false, seenAnswer: false, lastPage: null };
 const paidLog = { told: false };
 const unsent = { payment: false };
 const patchedTurns = new WeakSet();
@@ -223,7 +223,7 @@ function tellCoSign(said) {
 function trackPayment() {
   const arrived = S.page !== coSign.lastPage;
   coSign.lastPage = S.page;
-  if (arrived && S.page === 'review' && coSign.askFirst && coSign.state !== 'asked' && coSign.state !== 'approved') raiseCoSign();
+  if (arrived && S.page === 'review' && !(['asked', 'approved'].includes(coSign.state) && coSign.amount === amountNow())) raiseCoSign();
   if (S.page !== 'done') return;
   if (arrived && S.paid) tellCompanionPaid();
   if (coSign.state === 'asked') coSign.state = 'paidWithoutOk';
@@ -696,10 +696,6 @@ LAYER.provide('recentSites', {
   },
 });
 LAYER.provide('chaseCoSign', {
-  askFirst: () => coSign.askFirst,
-  setAskFirst: (value) => {
-    coSign.askFirst = !!value;
-  },
   state: () => coSign.state,
   summary: () => `Chase bill · ${coSign.amount} · new payee`,
   paid: () => (paidLog.told ? { amount: amountNow(), reference: '4F7K-22Q' } : null),

@@ -1,21 +1,32 @@
 // spec/companion/notifications.md, "Story: Tell Susan when a reminder isn't answered"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
-import { reaskAfter } from "../gen/app__calendar.ts"
+import { CallingService, callingLive } from "@repo/shared"
+import { callServerSender } from "./callers.auth.vibe"
+import { reaskAfter, timeCounts } from "../gen/app__calendar.ts"
 import { tabletAsk } from "../gen/cloud__enclave.ts"
 import { dispatchHouseholdPushBatch, pushRelayConfigured } from "./enclave/push.egress.vibe"
 import { generateRequestId } from "./enclaveRequest.ts"
 import { isZoneOneBaaConfigured } from "./enclaveRoutesShared.vibe"
+import { okPhones, waitsForOk } from "./enclaveRoutesVerticals.vibe"
 import type { EnclaveDbClient, EnclaveDbQueryable, EnclaveEnv, ReminderItem } from "./enclaveSchemas.ts"
 import {
   appendPersistedAudit,
+  caregiverPhones,
   dbQuery,
+  loadCallingState,
   loadCompanionSync,
+  loadHeldOks,
   loadPushTokens,
   loadRemindersState,
+  loadRingSeconds,
+  persistCallingState,
   removeUnregisteredPushToken,
+  saveHeldOks,
   scheduleReminderWake,
+  wakeNoLaterThan,
   withDueReminderWake,
   withReminderHousehold,
 } from "./enclaveStore.vibe"
+import { clockMinutes, quietUntil } from "./quietHours.vibe"
 
 const minute = 60_000
 const day = 1440 * minute
@@ -43,22 +54,6 @@ effect function writeDeliveries(tx: EnclaveDbQueryable, householdId: string, row
   try dbQuery(tx, "UPDATE grace_reminders_state SET reminder_deliveries = $2::jsonb WHERE household_id = $1", [householdId, JSON.stringify(rows)])
 }
 
-function clockMinutes(text: string, timeZone: string): number | undefined {
-  const match = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(text.trim())
-  if (!match) {
-    if (!/^\d{4}-\d{2}-\d{2}T/.test(text)) return undefined
-    const instant = Option.getOrUndefined(DateTime.makeZoned(text, { timeZone }))
-    if (instant === undefined) return undefined
-    const parts = DateTime.toParts(instant)
-    return parts.hour * 60 + parts.minute
-  }
-  const hour = Number(match[1])
-  const minutes = Number(match[2] ?? 0)
-  const period = match[3]?.toLowerCase()
-  if (hour > 23 || minutes > 59 || (!period && match[2] === undefined) || (period && (hour < 1 || hour > 12))) return undefined
-  return (period ? hour % 12 + (period === "pm" ? 12 : 0) : hour) * 60 + minutes
-}
-
 function occurrences(plans: readonly ReminderItem[], timeZone: string, now: number) {
   const local = Option.getOrUndefined(DateTime.makeZoned(now, { timeZone }))
   const items: { plan: string; due: number; ready: number }[] = []
@@ -82,7 +77,7 @@ function occurrences(plans: readonly ReminderItem[], timeZone: string, now: numb
       const occurrence = Option.getOrUndefined(DateTime.makeZoned(date + at * minute, { timeZone, adjustForTimeZone: true }))
       if (!occurrence || DateTime.formatIsoDate(occurrence) !== iso) continue
       const due = DateTime.toEpochMillis(occurrence)
-      if (now - due >= alertLimit) continue
+      if (now - due >= alertLimit || due < (plan.countsFrom ?? 0)) continue
       const snoozed = same && plan.snoozedUntilIso ? Date.parse(plan.snoozedUntilIso) : 0
       const ready = Math.max(due + delay, Number.isFinite(snoozed) ? snoozed : 0)
       items.push({ plan: plan.id, due, ready })
@@ -144,7 +139,8 @@ export function tabletAlarms(plans: readonly ReminderItem[], timeZone: string, n
       const at = instant(date)
       if (at === undefined) continue
       const that = date === active ? state : plan.history?.[new Date(date).toISOString().slice(0, 10)] ?? "Upcoming"
-      const ask = tabletAsk(that, weekly, at, date === active ? deadline : 0, now)
+      const counts = that !== "Upcoming" || timeCounts(at, plan.countsFrom ?? 0)
+      const ask = counts ? tabletAsk(that, weekly, at, date === active ? deadline : 0, now) : { atItsTime: false, onceMore: false, fromNextWeek: weekly }
       if (ask.atItsTime) add(at, weekly)
       if (ask.onceMore) add(at + reaskAfter, weekly && !ask.fromNextWeek)
       if (ask.fromNextWeek) {
@@ -157,9 +153,8 @@ export function tabletAlarms(plans: readonly ReminderItem[], timeZone: string, n
   return [...alarms.values()].sort((a, b) => a.at - b.at)
 }
 
-effect function alertPhones(tx: EnclaveDbQueryable, householdId: string) {
-  const members = (try dbQuery(tx, "SELECT member_id FROM grace_care_circle_members WHERE household_id = $1 AND actor_role = 'PrimaryCaregiver' AND member_status = 'ActiveMember' AND has_companion", [householdId])).rows
-  return (try loadPushTokens(tx, householdId)).filter((t) => t.platform !== "apns_voip" && members.some((m) => m.member_id === t.memberId))
+function alertPhones(tx: EnclaveDbQueryable, householdId: string) {
+  return caregiverPhones(tx, householdId, ["PrimaryCaregiver"])
 }
 
 // spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"
@@ -174,12 +169,68 @@ export effect function familyAlerts(tx: EnclaveDbQueryable, householdId: string,
 
 export effect function recheckReminders(tx: EnclaveDbQueryable, householdId: string, now: number) {
   const plans = try loadRemindersState(tx, householdId)
-  if (plans.timeZone && plans.reminders.some((p) => p.tellFamily)) {
+  if ((plans.timeZone && plans.reminders.some((p) => p.tellFamily)) || (try loadHeldOks(tx, householdId)).length > 0 ||
+      (try loadCallingState(tx, householdId)).phase === "Ringing") {
     try scheduleReminderWake(tx, householdId, now)
   }
 }
 
+// spec/companion/notifications.md, "Each source has one push kind, and only a problem at home, her ask and her missed call come through in quiet hours"
+effect function releaseHeldOk(tx: EnclaveDbQueryable, householdId: string, env: EnclaveEnv) {
+  const held = try loadHeldOks(tx, householdId)
+  if (held.length === 0) return undefined
+  const tokens = (try okPhones(tx, householdId)).filter((t) => pushRelayConfigured(env, t.platform))
+  if (tokens.length === 0) return undefined
+  for (const [index, ask] of held.entries()) {
+    if (!(try waitsForOk(tx, householdId, ask))) continue
+    try saveHeldOks(tx, householdId, held.slice(index + 1))
+    return { householdId, tokens, eventId: generateRequestId(), category: "needs_ok" }
+  }
+  try saveHeldOks(tx, householdId, [])
+  return undefined
+}
+
+// spec/shared/calling.md, "An unanswered ring ends as missed after 60 seconds, and Grace says she let them know only once the push is confirmed"
+export effect function rungOut(tx: EnclaveDbQueryable, householdId: string) {
+  const call = try loadCallingState(tx, householdId)
+  const rang = call.phase === "Ringing" ? try loadRingSeconds(tx, householdId) : 0
+  if (rang <= 0) return { ended: undefined, leftSec: call.phase === "Ringing" ? 60 : undefined }
+  provide callingLive(call) {
+    const calls = try CallingService
+    const ticked = try calls.send({ type: "tickRing", elapsedSec: rang }, callServerSender)
+    return ticked.state.phase === "Ringing"
+      ? { ended: undefined, leftSec: Math.max(1, 60 - ticked.state.ringSec) }
+      : { ended: { call, ticked }, leftSec: undefined }
+  }
+}
+
+export effect function endRungOutCall(tx: EnclaveDbQueryable, householdId: string) {
+  const { ended, leftSec } = try rungOut(tx, householdId)
+  if (ended === undefined) return { leftSec, missed: undefined }
+  try persistCallingState(tx, householdId, ended.ticked.state)
+  try appendPersistedAudit(tx, householdId, {
+    category: "RemoteControl", resultKind: "AllowAudit", actionCode: "calling.rang_out", by: "AuditEnclaveService",
+  })
+  if (!ended.ticked.out.some((item) => item.tag === "MissedCallPushSent")) return { leftSec, missed: undefined }
+  const tokens = (try loadPushTokens(tx, householdId)).filter((t) => t.platform !== "apns_voip" && ended.call.people.includes(t.memberId))
+  return { leftSec, missed: { householdId, tokens, eventId: generateRequestId(), category: "missed_call" } }
+}
+
 effect function prepare(tx: EnclaveDbQueryable, householdId: string, now: number, env: EnclaveEnv) {
+  const { leftSec, missed } = try endRungOutCall(tx, householdId)
+  const until = (try loadHeldOks(tx, householdId)).length > 0 ? try quietUntil(tx, householdId, now) : undefined
+  const released = missed ?? (until === undefined ? try releaseHeldOk(tx, householdId, env) : undefined)
+  if (released !== undefined) {
+    try scheduleReminderWake(tx, householdId, now)
+    return released
+  }
+  const reminder = try prepareReminder(tx, householdId, now, env)
+  if (leftSec !== undefined) try wakeNoLaterThan(tx, householdId, now + leftSec * 1000)
+  if (until !== undefined) try wakeNoLaterThan(tx, householdId, until)
+  return reminder
+}
+
+effect function prepareReminder(tx: EnclaveDbQueryable, householdId: string, now: number, env: EnclaveEnv) {
   const plans = try loadRemindersState(tx, householdId)
   if (!plans.timeZone) return undefined
   const items = occurrences(plans.reminders, plans.timeZone, now)
@@ -197,7 +248,12 @@ effect function prepare(tx: EnclaveDbQueryable, householdId: string, now: number
   }
   const { data } = try loadCompanionSync(tx, householdId, "notifications")
   const tokens = (try alertPhones(tx, householdId)).filter((t) => pushRelayConfigured(env, t.platform))
-  if (data.quiet === true || data.missedRemindersOn === false || tokens.length === 0) {
+  const until = try quietUntil(tx, householdId, now)
+  if (until !== undefined && data.missedRemindersOn !== false && tokens.length > 0) {
+    try scheduleReminderWake(tx, householdId, until)
+    return undefined
+  }
+  if (data.missedRemindersOn === false || tokens.length === 0) {
     const later = pending.find((p) => p.ready > now)
     if (later) try scheduleReminderWake(tx, householdId, later.ready)
     return undefined

@@ -1,6 +1,6 @@
 # Care Circle: people, access, care plans and a problem at home
 
-Every Grace household revolves around one senior, Margaret, supported by an invitation-only Care Circle: her daughter Susan, the primary caregiver (Admin), and the other people Margaret lets in. Each person's role, photo, independent screen viewing (`canViewScreen`) and screen control (`canControlScreen`) permissions and Companion pairing, the household's care plan, vault mode and two independent default-OFF feature flags — `videoCallingEnabled` (default `false`) and `remoteControlEnabled` (default `false`, requiring `videoCallingEnabled`) — the problems at home that Margaret reported and the alerts sent to Susan's phone live here, and every device reads them from here: the tablet, the Companion and the cloud concierge. Both the tablet (`SeniorOwner`) and the Admin companion (`PrimaryCaregiver`) share symmetric parity over circle management, care plans, spending limits, activity/audit logs, documents, photos and saved details. Passwords belong to those two only, and the Companion does not offer them yet. This model anchors who may do what for [audit logging](./auditLog.md), [the shared vault](./vaultCrypto.md), [documents](./documentVault.md) and [video calls with screen help](./calling.md). There is no emergency responder and no emergency, 911 or SOS path: when something is wrong at home, Margaret tells Grace and Grace tells Susan.
+Every Grace household revolves around one senior, Margaret, supported by an invitation-only Care Circle: her daughter Susan, the primary caregiver (Admin), and the other people Margaret lets in. Each person's role, photo, independent screen viewing (`canViewScreen`) and screen control (`canControlScreen`) permissions and Companion pairing, the household's care plan, vault mode and two independent default-OFF feature flags — `videoCallingEnabled` (default `false`) and `remoteControlEnabled` (default `false`, requiring `videoCallingEnabled`) — the problems at home that Margaret reported and the alerts sent to Susan's phone live here, and every device reads them from here: the tablet, the Companion and the cloud concierge. Margaret on the tablet (`SeniorOwner`) and the Admin on the Companion (`PrimaryCaregiver`) both invite and remove people, OK spending and read the activity log. Only Margaret moves the household out of `Independent` or raises its care plan. The Companion shows the documents she shared, not her photos, and Grace on the tablet does not use the saved details kept there. Passwords belong to those two only, and the Companion does not offer them yet. This model anchors who may do what for [audit logging](./auditLog.md), [the shared vault](./vaultCrypto.md), [documents](./documentVault.md) and [video calls with screen help](./calling.md). There is no emergency responder and no emergency, 911 or SOS path: when something is wrong at home, Margaret tells Grace and Grace tells Susan.
 
 ## Story: Invite and verify members of the senior's care circle
 
@@ -11,13 +11,13 @@ Every Grace household revolves around one senior, Margaret, supported by an invi
 
 ### The senior owner always exists and only the senior or primary caregiver may invite
 
-A household starts with an active `SeniorOwner` and an active `PrimaryCaregiver` in `Independent` care mode and `SeniorFull` vault mode, with no problem at home open and no alert sent to Susan. Only `SeniorOwner` or `PrimaryCaregiver` may issue invitations, and no invitation may ever assign a second `SeniorOwner`. An invited member remains pending until accepting under their assigned role. Revoking a member marks them revoked without deleting their historical identity and never removes the `SeniorOwner`.
+A household starts with an active `SeniorOwner` and an active `PrimaryCaregiver` in `Independent` care mode and `SeniorFull` vault mode, with no problem at home open and no alert sent to Susan. Only `SeniorOwner` or `PrimaryCaregiver` may issue invitations, and no invitation may ever assign a second `SeniorOwner`. An invited member remains pending until accepting under their assigned role. Accepting is not enough to come in: the member then waits for the senior's own yes on her tablet, and only that yes makes them active. Until then, and after a Not now, they hold no permission at all. A member still waiting may withdraw, which marks them revoked. Revoking a member marks them revoked without deleting their historical identity and never removes the `SeniorOwner`.
 
 ```quint
 type ActorRole = SeniorOwner | PrimaryCaregiver | CaregiverEditor | FamilyMember | CareHelper | ConciergeAgent
 type CarePlanMode = Independent | Collaborative | ManagedMemorySupport
 type VaultMode = SeniorFull | SeniorAutofillOnly
-type MemberStatus = InvitedMember | ActiveMember | RevokedMember
+type MemberStatus = InvitedMember | WaitingForHerYes | ActiveMember | RevokedMember
 type CareAction = ViewDigest | EditCalendar | ManageDocuments | ManagePasswords | ApproveSpend | ViewAuditLog
 type Photo = NoPhoto | PhotoRef({ hash: str })
 type ScreenPermissionKind = ScreenViewPermission | ScreenControlPermission
@@ -103,7 +103,25 @@ pure def canAcceptInvite(c: CareCircle, memberId: str, by: ActorRole): bool =
 
 pure def acceptInvite(c: CareCircle, memberId: str, by: ActorRole): CareCircle = {
   ...c,
+  statuses: c.statuses.put(memberId, WaitingForHerYes),
+  revision: c.revision + 1
+}
+
+pure def canAdmitMember(c: CareCircle, memberId: str, by: ActorRole): bool =
+  by == SeniorOwner and c.knownIds.contains(memberId) and statusOf(c, memberId) == WaitingForHerYes
+
+pure def admitMember(c: CareCircle, memberId: str, by: ActorRole): CareCircle = {
+  ...c,
   statuses: c.statuses.put(memberId, ActiveMember),
+  revision: c.revision + 1
+}
+
+pure def canWithdrawJoin(c: CareCircle, memberId: str, by: ActorRole): bool =
+  memberId != "senior" and c.knownIds.contains(memberId) and statusOf(c, memberId) == WaitingForHerYes and by == roleOf(c, memberId)
+
+pure def withdrawJoin(c: CareCircle, memberId: str, by: ActorRole): CareCircle = {
+  ...c,
+  statuses: c.statuses.put(memberId, RevokedMember),
   revision: c.revision + 1
 }
 
@@ -133,6 +151,10 @@ pure def stepKnownMembersNeverDisappear(before: CareCircle, after: CareCircle): 
 pure def lawOnlyPrimaryOrSeniorInvites(inviter: ActorRole, targetRole: ActorRole): bool =
   mayInviteRole(inviter, targetRole) implies (inviter == SeniorOwner or inviter == PrimaryCaregiver) and targetRole != SeniorOwner
 
+pure def lawOnlyHerYesLetsAMemberIn(c: CareCircle, memberId: str, by: ActorRole): bool =
+  not(isActiveMember(acceptInvite(c, memberId, by), memberId)) and
+    (canAdmitMember(c, memberId, by) implies by == SeniorOwner and not(isActiveMember(c, memberId)))
+
 pure def sometimesMemberInvitedAndAccepted(c: CareCircle): bool = isActiveMember(c, "editor1")
 pure def sometimesMemberRevoked(c: CareCircle): bool =
   c.knownIds.contains("editor1") and statusOf(c, "editor1") == RevokedMember
@@ -146,7 +168,7 @@ pure def sometimesMemberRevoked(c: CareCircle): bool =
 
 ### Role permissions exclude revoked members, restrict passwords strictly to senior and Admin, and bar the concierge from documents, passwords or spend control
 
-Active members hold only the permissions granted to their `ActorRole`. `SeniorOwner` and Admin (`PrimaryCaregiver`) may perform all household coordination actions, including managing documents (`ManageDocuments`), managing household passwords (`ManagePasswords`), approving spending limits (`ApproveSpend`), and viewing the activity/audit log (`ViewAuditLog`). `CaregiverEditor` may view the digest, edit the calendar and manage documents (`ManageDocuments`), and may never access passwords (`ManagePasswords`), approve spending limits, or export the full audit log. `CareHelper` (nurse caregiver) may view scoped digests and manage reminders/calendar (`EditCalendar`), and is strictly barred from `ManageDocuments`, `ManagePasswords`, `ApproveSpend`, and `ViewAuditLog`. `FamilyMember` may view scoped digests only. `ConciergeAgent` holds no standing circle permission and is strictly barred from documents, passwords and spend approval. A revoked or merely invited member holds zero permissions. Screen viewing and screen control are independent per-member booleans, not circle role permissions.
+Active members hold only the permissions granted to their `ActorRole`. `SeniorOwner` and Admin (`PrimaryCaregiver`) may perform all household coordination actions, including managing documents (`ManageDocuments`), managing household passwords (`ManagePasswords`), approving spending limits (`ApproveSpend`), and viewing the activity/audit log (`ViewAuditLog`). `CaregiverEditor` may view the digest, edit the calendar and manage documents (`ManageDocuments`), and may never access passwords (`ManagePasswords`), approve spending limits, or export the full audit log. `CareHelper` (nurse caregiver) may view scoped digests and manage reminders/calendar (`EditCalendar`), and is strictly barred from `ManageDocuments`, `ManagePasswords`, `ApproveSpend`, and `ViewAuditLog`. `FamilyMember` may view scoped digests only. `ConciergeAgent` holds no standing circle permission and is strictly barred from documents, passwords and spend approval. A member who is revoked, merely invited or still waiting for the senior's yes holds zero permissions. Screen viewing and screen control are independent per-member booleans, not circle role permissions.
 
 ```quint
 pure def roleAllowsAction(role: ActorRole, careAction: CareAction): bool =
@@ -264,11 +286,18 @@ pure val cValues = Set(
   initial,
   changeCarePlanMode(initial, Collaborative, SeniorOwner),
   inviteMember(initial, "editor1", "Ed", CaregiverEditor, PrimaryCaregiver),
+  acceptInvite(inviteMember(initial, "editor1", "Ed", CaregiverEditor, PrimaryCaregiver), "editor1", CaregiverEditor),
   inviteMember(initial, "helper1", "Desk", ConciergeAgent, PrimaryCaregiver)
 )
 pure val eval_witness_sometimesMemberInvitedAndAccepted = (
   ("inviteMember", "editor1", "Ed", CaregiverEditor, PrimaryCaregiver),
-  ("acceptInvite", "editor1", CaregiverEditor)
+  ("acceptInvite", "editor1", CaregiverEditor),
+  ("admitMember", "editor1", SeniorOwner)
+)
+pure val eval_witness_canWithdrawJoin = (
+  ("inviteMember", "editor1", "Ed", CaregiverEditor, PrimaryCaregiver),
+  ("acceptInvite", "editor1", CaregiverEditor),
+  ("withdrawJoin", "editor1", CaregiverEditor)
 )
 pure val eval_witness_sometimesMemberRevoked = (
   ("inviteMember", "editor1", "Ed", CaregiverEditor, PrimaryCaregiver),
@@ -435,6 +464,7 @@ pure val eval_witness_sometimesSomeoneCallable = (
   ("setVideoCallingEnabled", true, PrimaryCaregiver),
   ("inviteMember", "editor1", "Ed", CaregiverEditor, PrimaryCaregiver),
   ("acceptInvite", "editor1", CaregiverEditor),
+  ("admitMember", "editor1", SeniorOwner),
   ("pairCompanion", "editor1", CaregiverEditor)
 )
 ```
@@ -537,6 +567,8 @@ pure val eval_witness_sometimesAccessRaisedBySenior = (
 > good photo of my mother for her calling photo, which she uses only if she says yes
 > on her tablet.
 
+Adding a photo from the Companion, one's own or one offered for the senior, is not offered yet: the phone does not send the picture itself.
+
 ### A calling photo changes only from that person's own confirmed upload
 
 Each active member sets only their own photo, and only after the enclave has stored it and returned its hash; the circle then holds that hash, which every device shows by.
@@ -631,6 +663,38 @@ pure def sometimesHelperCallsHerMom(c: CareCircle): bool = callsHerFor(c, "prima
 
 pure val wordValues = Set("", "Mom", "Grandma")
 pure val eval_witness_sometimesHelperCallsHerMom = ("chooseCallsHer", "primary", "Mom", PrimaryCaregiver)
+```
+
+## Story: Keep my phone quiet between the hours I choose
+
+> As Susan, I want quiet hours to hold the smaller alerts from the time I choose
+> to the time I choose, in the time zone I live in, and every alert to come as
+> usual the rest of the day.
+
+### Quiet hours run from the start time up to the end time, across midnight when they start later than they end
+
+Quiet hours are quiet only while they are turned on and the clock is between the two times. The start minute is quiet and the end minute is not. When the start is later in the day than the end, they run through midnight. When both times are the same, the whole day is quiet. Until the caregiver chooses other times they run from 10 pm to 7 am.
+
+```quint
+pure val quietFromDefaultMin: int = 1320
+pure val quietToDefaultMin: int = 420
+
+pure def quietNow(on: bool, fromMin: int, toMin: int, nowMin: int): bool =
+  on and
+    (if (fromMin == toMin) true
+    else if (fromMin < toMin) fromMin <= nowMin and nowMin < toMin
+    else fromMin <= nowMin or nowMin < toMin)
+
+pure def lawQuietHoursStartAndEndOnTime(fromMin: int, toMin: int): bool =
+  fromMin != toMin implies (quietNow(true, fromMin, toMin, fromMin) and not(quietNow(true, fromMin, toMin, toMin)))
+
+pure def lawTheRestOfTheDayIsNotQuiet(fromMin: int, toMin: int, nowMin: int): bool =
+  not(quietNow(false, fromMin, toMin, nowMin)) and
+    (fromMin != toMin implies (quietNow(true, fromMin, toMin, nowMin) iff not(quietNow(true, toMin, fromMin, nowMin))))
+
+pure val fromMinValues = Set(0, 420, 1320)
+pure val toMinValues = Set(0, 420, 1320)
+pure val nowMinValues = Set(0, 419, 420, 540, 1319, 1320, 1380)
 ```
 
 ## Story: Tell Susan something is wrong at home
@@ -751,10 +815,12 @@ pure val eval_witness_sometimesSusanHasTheHelpAlert = (
 
 ### Grace says Susan has the message only after Susan's phone confirms it, says she could not reach her otherwise, and says at once when there is no internet
 
-What Grace says follows each alert. While it is sending, her first line: for a problem at home that she is letting Susan know and to leave if there is gas or smoke; for a fall or a call for help that the tablet can't call for help and to use the phone. Once the primary caregiver's phone confirms the alert with this very number, that Susan has the message: the Companion sends that confirmation as its delivery receipt, when the push reaches the phone, before she opens it; once the tablet's wait for that confirmation runs out, that she could not reach Susan; when the tablet finds it has no internet while the alert is sending, at once that she can't reach Susan without the internet, and when the internet is back the alert is sending again under the same number. A late confirmation still counts. Nothing but that confirmation makes an alert delivered. These lines are Grace's reply to Margaret; on any other screen they show in the one [notice slot](../app/notices.md), never on a card.
+What Grace says follows each alert. While it is sending, her first line: for a problem at home that she is letting Susan know and to leave if there is gas or smoke; for a fall or a call for help that the tablet can't call for help and to use the phone. Once the primary caregiver's phone confirms the alert with this very number, that Susan has the message: the Companion sends that confirmation as its delivery receipt, when the push reaches the phone, before she opens it; once the tablet's wait for that confirmation runs out, that she could not reach Susan; when the tablet finds it has no internet while the alert is sending, at once that she can't reach Susan without the internet, and when the internet is back the alert is sending again under the same number. The tablet waits 60 seconds for the confirmation. A late confirmation still counts. Nothing but that confirmation makes an alert delivered. These lines are Grace's reply to Margaret; on any other screen they show in the one [notice slot](../app/notices.md), never on a card.
 
 ```quint
 type AlertLine = NoAlertLine | LeaveNowTellingSusan | UseYourPhoneTellingSusan | SusanHasYourMessage | CouldNotReachSusan | NoInternetCallSusan
+
+pure val susanAlertWaitSec: int = 60
 
 pure def alertLine(concern: AlertConcern, a: SusanAlert): AlertLine =
   match a {

@@ -83,7 +83,7 @@ function showToast(msg) {
   render();
   app.toastTimer = setTimeout(() => {
     app.toast = '';
-    render();
+    document.querySelector('.ig-toast')?.remove();
   }, 3500);
 }
 
@@ -275,7 +275,7 @@ function renderSearchDrawer() {
           accounts.length > 0
             ? accounts
                 .map(
-                  (p) => `<a class="ig-search-row" href="/${esc(p.handle)}/" data-nav="/${esc(p.handle)}/">
+                  (p) => `<a class="ig-search-row" href="/${esc(p.handle)}/" data-nav="/${esc(p.handle)}/" data-recent="${esc(p.handle)}">
                     <img src="${esc(p.avatar)}" alt="${esc(p.handle)}">
                     <div>
                       <div style="font-weight:600;display:flex;align-items:center;gap:4px;">
@@ -730,9 +730,13 @@ function bindEvents() {
   }
 
   document.querySelectorAll('[data-nav]').forEach((el) => {
-    el.addEventListener('click', (e) => {
+    el.addEventListener('click', async (e) => {
       e.preventDefault();
       navigate(el.getAttribute('data-nav'));
+      const handle = el.getAttribute('data-recent');
+      if (!handle) return;
+      const { recentSearches } = await api('/api/instagram/search/recent', { method: 'POST', body: JSON.stringify({ handle }) });
+      app.state.recentSearches = recentSearches;
     });
   });
 

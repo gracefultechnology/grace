@@ -18,22 +18,24 @@ export type BillReading = {
 const unread: Balance = { known: false, amount: 0 };
 const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const monthName = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`;
-const dateWords = String.raw`\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/(?:\d{4}|\d{2})|\d{1,2}/\d{1,2}|(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+)?${monthName}\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?`;
-const moneyWords = String.raw`\$\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{2})?(?![\d.,]*\d)`;
+export const dateWords = String.raw`\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/(?:\d{4}|\d{2})|\d{1,2}/\d{1,2}|(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+)?${monthName}\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?`;
+export const moneyWords = String.raw`\$\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{2})?(?![\d.,]*\d)`;
 const labelled = (label: string) => new RegExp(String.raw`(?<![\p{L}\d])(?:${label})(?:\s+(?:is|of))?\s*[:,]?\s*(${moneyWords})`, "giu");
-const statementBalance = labelled(String.raw`(?:new|(?:last\s+)?statement)\s+balance(?:\s+due)?`);
+const statementBalance = labelled(String.raw`(?<!\b(?:previous|prior|past)\s+)(?:new|(?:last\s+)?statement)\s+balance(?:\s+due)?`);
 const amountDue = labelled(String.raw`(?<!(?:minimum|past|overdue)\s+)(?:(?:total|current|new)\s+)?amount\s+due|(?:total\s+)?balance\s+due|total\s+due|your\s+bill`);
 const minimumDue = labelled(String.raw`minimum(?:\s+(?:payment|amount))?(?:\s+due)?`);
 const currentBalance = labelled(String.raw`current\s+balance`);
-const paymentFee = labelled(String.raw`(?:convenience|service|processing|payment|card)\s+fee`);
+const paymentFee = labelled(String.raw`(?<!\b(?:late|returned|missed|declined|failed)[\s-]+)(?:convenience|service|processing|payment|card)\s+fee`);
 const noFee = /\bno\s+(?:(?:convenience|service|processing|payment|extra|additional)\s+)?fees?\b(?!\s+(?:if|when|unless|until))/iu;
 const dueDate = new RegExp(String.raw`(?<!past\s)\b(?:due\s+date|due\s+(?:on|by)|payment\s+due|due)\s*:?\s*(${dateWords})(?!\d)`, "giu");
-const uncertain = /\b(?:if|when|once|unless|until|not|no|never|isn['’]t|aren['’]t|will\s+be|can\s+be|to\s+be|last|previous|cancell?ed)\b/iu;
-const scheduledPayment = new RegExp(String.raw`\bscheduled\s+payments?\b.*(?:${moneyWords}|${dateWords})|\bpayment\b.*\b(?:is|has\s+been|already)?\s*(?:scheduled|pending)\s+(?:for|on)\b|\b[1-9]\d*\s+(?:scheduled|pending)\s+payments?\b|\bpending\s+payments?\b.*${moneyWords}`, "iu");
+const uncertain = /\b(?:if|when|once|unless|until|not|no(?![.:]?\s*#?\s*(?:[a-z]{1,4}-?)?\d)|never|isn['’]t|aren['’]t|will\s+be|can\s+be|to\s+be|last|previous|cancell?ed)\b/iu;
+const setFor = String.raw`(?:scheduled|pending)\s+(?:for|on)\b`;
+const weekday = String.raw`(?:mon|tues|wednes|thurs|fri|satur|sun)day\b(?=\W*$|\s+(?:at|from|by)\b)`;
+const scheduledPayment = new RegExp(String.raw`\bscheduled\s+payments?\b.*(?:${moneyWords}|${dateWords})|\bpayment\b.*\b${setFor}\s*:?\s*(?:${dateWords}|today\b|tomorrow\b|${weekday})|\bpayment\b.*\bof\s+${moneyWords}.*\b${setFor}|\b[1-9]\d*\s+(?:scheduled|pending)\s+payments?\b|\bpending\s+payments?\b.*${moneyWords}`, "iu");
 const automatic = /^(?:(?:your\s+)?(?:auto\s?-?pay(?:ments?)?|automatic\s+payments?)\s*(?::|is|are)?\s*(?:currently\s+|now\s+)?(?:on|enrolled|active|enabled)|you(?:['’]re|\s+are)\s+(?:currently\s+|now\s+)?enrolled\s+in\s+(?:auto\s?-?pay|automatic\s+payments?))[.!]?$/iu;
 const nothing = /\bno\s+(?:minimum\s+)?(?:payment|balance|amount)\s+(?:is\s+)?(?:currently\s+)?(?:due|required)\b(?!\s+(?:until|if|unless))|\bnothing\s+(?:is\s+)?due\b/iu;
 const offersAccount = /\b(?:pay\s+from|from\s+account|payment\s+(?:account|method)|checking|savings)\b/iu;
-const notAnAccount = /^(?:select|choose|add|new|other|--)/iu;
+const notAnAccount = /^(?:--|(?:select|choose|add)\b|(?:new|other)(?:\s+(?:(?:bank|checking|savings|credit|debit|payment)\s+)*(?:account|bank|card|method)\b|$))/iu;
 
 const oneLine = (text: string) => text.replace(/\s+/gu, " ").trim();
 const wordsOf = (element: PageElement) => oneLine(element.label ?? element.title ?? "");
@@ -110,7 +112,7 @@ export function readBill(observation: LinkObservation, today: number, earlier: B
     paymentAllowed: targets.has("PayCard") || targets.has("AmountChoice") || targets.has("SubmitPayment") || targets.has("PayFrom"),
     funding: accountsOffered(elements),
   };
-  const history = /\b(?:history|past|previous)\b/iu.test(title ?? "");
+  const history = /\b(?:history|past(?![\s-]+due)|previous)\b/iu.test(title ?? "");
   const shown = !asksForPassword && !history && (now.statement.known || now.minimum.known || now.current.known || now.scheduled || now.nothingDue);
   const facts = shown && earlier !== undefined ? joined(earlier, now) : now;
   return {
@@ -143,6 +145,7 @@ export function billFieldOf(element: PageElement | undefined): BillField {
   if (element === undefined) return "OtherField";
   const words = `${wordsOf(element)} ${element.fieldName ?? ""}`;
   if (element.type === "date" || /\bdate\b/iu.test(words)) return "DayField";
+  if (element.type === "radio" && offersAccount.test(`${wordsOf(element)} ${element.group ?? ""}`)) return "OtherField";
   return /\bamount\b/iu.test(words) || (element.type === "radio" && centsWritten(element) >= 0) ? "AmountField" : "OtherField";
 }
 
@@ -165,6 +168,12 @@ export function payShown(elements: readonly PageElement[], pay: Proposal, today:
   const amounts = written("AmountField");
   const days = written("DayField");
   return { ...pay, amount: amounts.length === 1 ? amounts[0] : pay.amount, day: days.length === 1 ? days[0] : pay.day };
+}
+
+/** @throws {never} */
+export function hidesHerTyping(elements: readonly PageElement[], typedByGrace: ReadonlySet<string | undefined>): boolean {
+  return elements.some((element) => element.edited === true && element.hasInput === true && element.disabled !== true && !picksAValue(element) &&
+    (element.value ?? "").trim() === "" && billFieldOf(element) !== "OtherField" && !typedByGrace.has(element.id));
 }
 
 const dollars = (cents: number) => `$${Math.floor(cents / 100).toLocaleString("en-US")}.${String(cents % 100).padStart(2, "0")}`;

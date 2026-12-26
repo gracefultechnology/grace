@@ -24,18 +24,20 @@ import {
   Terminal,
 } from "lucide-react";
 import { useState } from "react";
-import type { EnclaveAuditChainRecord, EnclaveComplianceQuestionnaire } from "../enclaveClient.vibe";
+import type {
+  EnclaveAuditChainRecord,
+  EnclaveComplianceQuestionnaire,
+  EnclaveConciergeVoiceActionPayload,
+} from "../enclaveClient.vibe";
+import type { VoiceCallPhase } from "../enclaveWireSchemas.ts";
 import { useActionFeedback } from "../useCompanion.ts";
 
-type VoiceStage = "Idle" | "PoolLease" | "FccDisclosure" | "HoldMonitor" | "WarmConference" | "Completed";
-
-const VOICE_STAGES: readonly { readonly id: VoiceStage; readonly label: string }[] = [
-  { id: "Idle", label: "Idle" },
-  { id: "PoolLease", label: "Pool DID" },
-  { id: "FccDisclosure", label: "3s FCC" },
+const VOICE_STAGES: readonly { readonly id: VoiceCallPhase; readonly label: string }[] = [
+  { id: "CallIdle", label: "Idle" },
+  { id: "Dialing", label: "Pool DID" },
+  { id: "Disclosing", label: "3s FCC" },
   { id: "HoldMonitor", label: "Hold $0.015" },
-  { id: "WarmConference", label: "Warm Bridge" },
-  { id: "Completed", label: "Purge 0s" },
+  { id: "CallEnded", label: "Purge 0s" },
 ];
 
 const AUDIT_CATEGORIES = ["All", "VoiceCall", "Phi", "Vault", "Auth"] as const;
@@ -58,29 +60,42 @@ interface VoiceLogLine {
 
 const DEFAULT_POOL_DID = "+15135550194";
 
+const VOICE_PHASE_LINES: Readonly<Partial<Record<VoiceCallPhase, Omit<VoiceLogLine, "id">>>> = {
+  Dialing: { who: "System", text: `Leased unpublished A-attested DID ${DEFAULT_POOL_DID}.` },
+  Disclosing: { who: "Grace AI (3s)", text: "Delivered mandatory FCC AI opening disclosure." },
+  ActiveConversation: { who: "System", text: "Consent granted." },
+  HoldMonitor: { who: "System", text: "Hold-Monitor Mode ($0.015/min) active." },
+  LeavingVoicemail: { who: "System", text: "Left a voicemail with only the callback number." },
+  HumanTransferred: {
+    who: "System",
+    text: "AI declined · this call needs a person, and no desk ticket was opened.",
+    deny: true,
+  },
+  CallEnded: { who: "System", text: "Call completed · Raw audio purged (0s)." },
+};
+
 function VoicePoolPanel({
   voiceStage,
-  voiceRefused,
   voiceLog,
   busy,
   onDial,
   onDisclose,
   onHoldMonitor,
   onRefused,
-  onBridge,
+  onVoicemail,
   onEnd,
 }: {
-  readonly voiceStage: VoiceStage;
-  readonly voiceRefused: boolean;
+  readonly voiceStage: VoiceCallPhase;
   readonly voiceLog: readonly VoiceLogLine[];
   readonly busy: boolean;
   readonly onDial: () => void;
   readonly onDisclose: () => void;
   readonly onHoldMonitor: () => void;
   readonly onRefused: () => void;
-  readonly onBridge: () => void;
+  readonly onVoicemail: () => void;
   readonly onEnd: () => void;
 }) {
+  const voiceRefused = voiceStage === "HumanTransferred";
   const stageIdx = VOICE_STAGES.findIndex((step) => step.id === voiceStage);
   return (
     <section
@@ -93,7 +108,7 @@ function VoicePoolPanel({
           <PhoneCall aria-hidden size={18} />
           Outbound Voice Pool State Machine
         </h2>
-        <SignalBadge tone={voiceRefused ? "warn" : voiceStage === "Idle" ? "neutral" : "signal"} size="sm">
+        <SignalBadge tone={voiceRefused ? "warn" : voiceStage === "CallIdle" ? "neutral" : "signal"} size="sm">
           {voiceRefused ? "Refused → Human" : voiceStage}
         </SignalBadge>
       </div>
@@ -103,10 +118,10 @@ function VoicePoolPanel({
         <SignalBadge tone="ok" size="sm">Raw Audio: 0s</SignalBadge>
       </div>
 
-      <div role="list" aria-label="Voice pool stages" className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+      <div role="list" aria-label="Voice pool stages" className="grid grid-cols-3 gap-2 sm:grid-cols-5">
         {VOICE_STAGES.map((step, idx) => {
           const isActive = step.id === voiceStage;
-          const isDone = stageIdx > idx && voiceStage !== "Idle";
+          const isDone = stageIdx > idx && voiceStage !== "CallIdle";
           return (
             <div
               key={step.id}
@@ -138,8 +153,8 @@ function VoicePoolPanel({
         <Button variant="outline" size="sm" disabled={busy} className="min-h-11 rounded-full" onClick={onRefused}>
           4. Refused → Desk
         </Button>
-        <Button variant="outline" size="sm" disabled={busy} className="min-h-11 rounded-full" onClick={onBridge}>
-          5. Warm Bridge
+        <Button variant="outline" size="sm" disabled={busy} className="min-h-11 rounded-full" onClick={onVoicemail}>
+          5. Leave voicemail
         </Button>
         <Button variant="outline" size="sm" disabled={busy} className="min-h-11 rounded-full" onClick={onEnd}>
           6. End &amp; Purge
@@ -604,8 +619,7 @@ export function ConciergeConsole() {
   const [healthStatus, setHealthStatus] = useState<string>("Zone-1 HIPAA Enclave (BAA)");
   const [rlsVerified, setRlsVerified] = useState<boolean>(true);
   const [questionnaire, setQuestionnaire] = useState<EnclaveComplianceQuestionnaire | null>(null);
-  const [voiceStage, setVoiceStage] = useState<VoiceStage>("Idle");
-  const [voiceRefused, setVoiceRefused] = useState(false);
+  const [voiceStage, setVoiceStage] = useState<VoiceCallPhase>("CallIdle");
   const [voiceLog, setVoiceLog] = useState<readonly VoiceLogLine[]>([]);
   const [agentId, setAgentId] = useState("navigator-14");
   const [postureVerified, setPostureVerified] = useState(false);
@@ -620,8 +634,22 @@ export function ConciergeConsole() {
   const [auditRecords, setAuditRecords] = useState<readonly EnclaveAuditChainRecord[]>([]);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
-  const appendVoiceLine = (who: string, text: string, deny = false) => {
-    setVoiceLog((prev) => [{ id: prev.length + 1, who, text, deny }, ...prev]);
+  const sendVoice = async (payload: EnclaveConciergeVoiceActionPayload) => {
+    const exit = await run((shell) => shell.syncConciergeVoice(payload));
+    if (Exit.isFailure(exit)) return undefined;
+    const { phase } = exit.value;
+    setVoiceStage(phase);
+    const line = VOICE_PHASE_LINES[phase];
+    if (line !== undefined) setVoiceLog((prev) => [{ id: prev.length + 1, ...line }, ...prev]);
+    return phase;
+  };
+
+  const holdAfterConsent = async () => {
+    const phase =
+      voiceStage === "ActiveConversation"
+        ? voiceStage
+        : await sendVoice({ action: "consent", consentChoice: "ConsentGranted" });
+    if (phase === "ActiveConversation") await sendVoice({ action: "enterHoldMonitor" });
   };
 
   return (
@@ -658,65 +686,18 @@ export function ConciergeConsole() {
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
           <VoicePoolPanel
             voiceStage={voiceStage}
-            voiceRefused={voiceRefused}
             voiceLog={voiceLog}
             busy={busy}
-            onDial={() => {
-              void run((shell) =>
-                shell.syncConciergeVoice({ action: "dial", poolDid: DEFAULT_POOL_DID, destinationRef: "clinic-scheduling", brandedReason: "Grace Care Scheduling", source: "SharedAttestedPoolDid", attestation: "StirShakenA" }),
-              ).then((exit) => {
-                if (Exit.isSuccess(exit)) {
-                  setVoiceRefused(false);
-                  setVoiceStage("PoolLease");
-                  appendVoiceLine("System", `Leased unpublished A-attested DID ${DEFAULT_POOL_DID}.`);
-                }
-              });
-            }}
-            onDisclose={() => {
-              void run((shell) =>
-                shell.syncConciergeVoice({ action: "disclose", disclosureText: "Hi, this is Grace, an AI care assistant calling with 0s raw audio retention." }),
-              ).then((exit) => {
-                if (Exit.isSuccess(exit)) {
-                  setVoiceStage("FccDisclosure");
-                  appendVoiceLine("Grace AI (3s)", "Delivered mandatory FCC AI opening disclosure.");
-                }
-              });
-            }}
-            onHoldMonitor={() => {
-              void run((shell) => shell.syncConciergeVoice({ action: "consent", consentChoice: "ConsentGranted" })).then((exit) => {
-                if (Exit.isSuccess(exit)) {
-                  setVoiceRefused(false);
-                  setVoiceStage("HoldMonitor");
-                  appendVoiceLine("System", "Consent granted · Hold-Monitor Mode ($0.015/min) active.");
-                }
-              });
-            }}
-            onRefused={() => {
-              void run((shell) => shell.syncConciergeVoice({ action: "consent", consentChoice: "ConsentAiRefused" })).then((exit) => {
-                if (Exit.isSuccess(exit)) {
-                  setVoiceRefused(true);
-                  setVoiceStage("HoldMonitor");
-                  appendVoiceLine("System", "AI declined · this call needs a person, and no desk ticket was opened.", true);
-                }
-              });
-            }}
-            onBridge={() => {
-              void run((shell) => shell.syncConciergeVoice({ action: "voicemail", callbackDisplay: DEFAULT_POOL_DID })).then((exit) => {
-                if (Exit.isSuccess(exit)) {
-                  setVoiceStage("WarmConference");
-                  appendVoiceLine("LiveKit", "Warm conference bridged with clinic & family.");
-                }
-              });
-            }}
-            onEnd={() => {
-              void run((shell) => shell.syncConciergeVoice({ action: "end" })).then((exit) => {
-                if (Exit.isSuccess(exit)) {
-                  setVoiceRefused(false);
-                  setVoiceStage("Idle");
-                  appendVoiceLine("System", "Call completed · Raw audio purged (0s).");
-                }
-              });
-            }}
+            onDial={() =>
+              void sendVoice({ action: "dial", poolDid: DEFAULT_POOL_DID, destinationRef: "clinic-scheduling", brandedReason: "Grace Care Scheduling", source: "SharedAttestedPoolDid", attestation: "StirShakenA" })
+            }
+            onDisclose={() =>
+              void sendVoice({ action: "disclose", disclosureText: "Hi, this is Grace, an AI care assistant calling with 0s raw audio retention." })
+            }
+            onHoldMonitor={() => void holdAfterConsent()}
+            onRefused={() => void sendVoice({ action: "consent", consentChoice: "ConsentAiRefused" })}
+            onVoicemail={() => void sendVoice({ action: "voicemail", callbackDisplay: DEFAULT_POOL_DID })}
+            onEnd={() => void sendVoice({ action: "end" })}
           />
 
           <HumanDeskPanel

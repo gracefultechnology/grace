@@ -97,7 +97,7 @@ function findCategory(skillId) {
 }
 
 function findTasker(id) {
-  return ui.taskers.find((t) => t.id === id) || ui.taskers[0];
+  return ui.taskers.find((t) => t.id === id);
 }
 
 function renderTopHeader() {
@@ -204,7 +204,7 @@ function renderHome() {
                   .join("")}
               </ul>`
             : (ui.searchOpen || ui.searchNoResults) && ui.searchText.trim() && matches.length === 0
-              ? `<div class="tr-search-results" data-testid="search-empty-state" role="status" style="padding:14px 16px;color:#5C6662;font-size:14px;">No matching services found for &ldquo;<span id="tr-search-missed"></span>&rdquo;. Try Plumbing, Cleaning, or browse <a href="/services" data-nav="/services" style="color:#0D7A5F;font-weight:700;">All Services</a>.</div>`
+              ? `<div class="tr-search-results" data-testid="search-empty-state" role="${ui.searchNoResults ? "alert" : "status"}" style="padding:14px 16px;color:#5C6662;font-size:14px;">${ui.searchNoResults ? "No services match" : "No matching services found for"} &ldquo;<span id="tr-search-missed"></span>&rdquo;. Try Plumbing, Cleaning, or browse <a href="/services" data-nav="/services" style="color:#0D7A5F;font-weight:700;">All Services</a>.</div>`
               : ""
         }
       </div>
@@ -605,7 +605,7 @@ function renderLoginPage() {
           <label for="tr-password" style="display:block;font-size:13px;font-weight:700;margin-bottom:6px;">Password*</label>
           <div style="position:relative;">
             <input id="tr-password" name="password" type="${ui.showPassword ? "text" : "password"}" class="tr-pill-input" placeholder="Enter a password" autocomplete="current-password" required>
-            <button type="button" id="tr-toggle-pw" aria-label="${ui.showPassword ? "Hide password" : "Show password"}" aria-pressed="${ui.showPassword}" style="position:absolute;right:14px;top:11px;border:0;background:transparent;cursor:pointer;font-size:14px;">👁</button>
+            <button type="button" id="tr-toggle-pw" aria-label="Show password" aria-pressed="${ui.showPassword}" style="position:absolute;right:14px;top:11px;border:0;background:transparent;cursor:pointer;font-size:14px;">👁</button>
           </div>
           <button type="submit" class="tr-btn-primary" style="width:100%;margin-top:6px;">Log in</button>
         </form>
@@ -617,8 +617,20 @@ function renderLoginPage() {
   `;
 }
 
+function missingBookingStep(route) {
+  if (route.kind !== "book-schedule" && route.kind !== "book-confirm") return "";
+  const { skillId, streetAddress, taskerId } = ui.state.draft;
+  if (skillId !== findCategory(route.skillId).id || (!streetAddress && !taskerId)) return "details";
+  return taskerId ? "" : "recommendations";
+}
+
 function render() {
   if (!ui.state) return;
+  const missing = missingBookingStep(currentRoute());
+  if (missing) {
+    ui.detailsSubStep = 1;
+    window.history.replaceState({}, "", `/book/${currentRoute().skillId}/${missing}`);
+  }
   const route = currentRoute();
   if (route.kind === "login") root.innerHTML = renderLoginPage();
   else if (route.kind === "services") root.innerHTML = renderServicesPage();
@@ -905,7 +917,6 @@ function bindEvents(route) {
       ui.showPassword = !ui.showPassword;
       const pwInput = document.getElementById("tr-password");
       if (pwInput) pwInput.type = ui.showPassword ? "text" : "password";
-      togglePw.setAttribute("aria-label", ui.showPassword ? "Hide password" : "Show password");
       togglePw.setAttribute("aria-pressed", String(ui.showPassword));
     });
   }
@@ -943,7 +954,10 @@ async function init() {
   ui.taskers = data.taskers;
   ui.dates = data.dates;
   ui.times = data.times;
-  window.addEventListener("popstate", render);
+  window.addEventListener("popstate", () => {
+    ui.confirmError = "";
+    render();
+  });
   render();
 }
 

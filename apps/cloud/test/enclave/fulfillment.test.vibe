@@ -11,7 +11,7 @@ import { startProviderAdapterServer } from "../../src/providerAdapter.vibe"
 
 module node {
   import { createHash, createHmac } from "node:crypto"
-  import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+  import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
   import path from "node:path"
   import { pathToFileURL } from "node:url"
 
@@ -28,6 +28,9 @@ module node {
     releaseHold?: () => void
     onHoldEntered?: () => void
     failMode: "none" | "timeout_after_accept" | "timeout_not_accepted" | "reject_422"
+    lookupsDown: boolean
+    cancelsBeforeRefusal?: number | undefined
+    quoteExpiresAt?: string
     onBeforeReply?: (call: RecordedUpstreamCall, assignedRef: string) => Promise<void>
   }
 
@@ -66,6 +69,25 @@ module node {
     })
   }
 
+  function listenOnLoopback(server: Server, name: string): Promise<{ readonly origin: string; readonly close: () => Promise<void> }> {
+    return new Promise((resolve, reject) => {
+      server.on("error", reject)
+      server.listen(0, "127.0.0.1", () => {
+        const bound = server.address()
+        if (bound === null || typeof bound === "string") {
+          reject(new Error(`${name} failed to bind`))
+          return
+        }
+        resolve({
+          origin: `http://127.0.0.1:${String(bound.port)}`,
+          close: () => new Promise((done) => {
+            server.close(() => done())
+          }),
+        })
+      })
+    })
+  }
+
   function replyJson(res: ServerResponse, status: number, payload: unknown): void {
     res.writeHead(status, { "content-type": "application/json" })
     res.end(JSON.stringify(payload))
@@ -80,7 +102,7 @@ module node {
   export function startFulfillmentUpstreamServer(): Promise<FulfillmentUpstreamServer> {
     return new Promise((resolve, reject) => {
       const calls: RecordedUpstreamCall[] = []
-      const controls: FulfillmentMockControls = { holdNextReply: false, failMode: "none" }
+      const controls: FulfillmentMockControls = { holdNextReply: false, failMode: "none", lookupsDown: false }
       const tripsByKey = new Map<string, { readonly tripRef: string; status: string }>()
       const tripsByRef = new Map<string, { readonly tripRef: string; status: string }>()
       const paymentsByKey = new Map<string, { readonly paymentRef: string; status: string; amountCents: number }>()
@@ -143,7 +165,7 @@ module node {
           }
 
           if (method === "POST" && pathname === "/v1/quotes") {
-            replyJson(res, 200, { quoteRef: "uh-quote-live-1", fareCents: 2100, fareMaxCents: 2400, pickupEtaMin: 6, expiresAt: 1800 })
+            replyJson(res, 200, { quoteRef: "uh-quote-live-1", fareCents: 2100, fareMaxCents: 2400, pickupEtaMin: 6, expiresAt: controls.quoteExpiresAt ?? 1800 })
             return
           }
           if (method === "POST" && pathname === "/v1/trips") {
@@ -162,6 +184,10 @@ module node {
             )
             return
           }
+          if (method === "GET" && controls.lookupsDown) {
+            replyJson(res, 503, { error: "upstream_unavailable" })
+            return
+          }
           if (method === "GET" && pathname === "/v1/trips") {
             const hit = tripsByKey.get(parsedUrl.searchParams.get("idempotencyKey") ?? "")
             replyJson(res, 200, { trips: hit === undefined ? [] : [hit] })
@@ -175,6 +201,14 @@ module node {
           const tripCancelMatch = /^\/v1\/trips\/([^/]+)\/cancel$/.exec(pathname)
           if (method === "POST" && tripCancelMatch?.[1] !== undefined) {
             const ref = decodeURIComponent(tripCancelMatch[1])
+            if (controls.cancelsBeforeRefusal !== undefined) {
+              controls.cancelsBeforeRefusal -= 1
+              if (controls.cancelsBeforeRefusal < 0) {
+                controls.cancelsBeforeRefusal = undefined
+                replyJson(res, 422, { error: "validation_rejected", retryable: false })
+                return
+              }
+            }
             const hit = tripsByRef.get(ref)
             if (hit !== undefined) hit.status = "cancelled"
             replyJson(res, 200, { tripRef: ref, status: "cancelled", cancelled: true })
@@ -254,19 +288,9 @@ module node {
           replyJson(res, 404, { error: `unhandled_${method}_${pathname}` })
         })()
       })
-      server.on("error", reject)
-      server.listen(0, "127.0.0.1", () => {
-        const bound = server.address()
-        if (bound === null || typeof bound === "string") {
-          reject(new Error("fulfillment upstream failed to bind"))
-          return
-        }
-        const closeServer = (): Promise<void> =>
-          new Promise((done) => {
-            server.close(() => done())
-          })
+      listenOnLoopback(server, "fulfillment upstream").then(({ origin, close }) => {
         resolve({
-          origin: `http://127.0.0.1:${String(bound.port)}`,
+          origin,
           calls,
           controls,
           armReplyHold: () => {
@@ -281,9 +305,9 @@ module node {
               release: () => controls.releaseHold?.(),
             }
           },
-          close: closeServer,
+          close,
         })
-      })
+      }, reject)
     })
   }
 
@@ -372,6 +396,27 @@ module node {
     }
   }
 
+  export function startRideDetailsRelay(
+    adapterOrigin: string,
+    details: Readonly<Record<string, unknown>>,
+  ): Promise<{ readonly origin: string; readonly close: () => Promise<void> }> {
+    return listenOnLoopback(createServer((req, res) => {
+      void (async () => {
+        const body = { ...details, ...(await readBodyRecord(req)) }
+        const headers = Object.fromEntries(["authorization", "content-type", "idempotency-key", "x-grace-correlation-id"].flatMap((name) => {
+          const value = req.headers[name]
+          return typeof value === "string" ? [[name, value]] : []
+        }))
+        const answer = await fetch(new URL(req.url ?? "/", adapterOrigin), {
+          method: req.method ?? "GET",
+          headers,
+          ...(req.method === "POST" ? { body: JSON.stringify(body) } : {}),
+        })
+        replyJson(res, answer.status, (await answer.json()) as Record<string, unknown>)
+      })()
+    }), "ride details relay")
+  }
+
   /** @throws {never} */
   export function makeEnclaveCallbackFetch(
     enclaveLoopbackOrigin: string,
@@ -396,6 +441,7 @@ import {
   signedProviderEventHeaders,
   startE2eEmulators,
   startFulfillmentUpstreamServer,
+  startRideDetailsRelay,
 } from node
 
 const enclaveOrigin = "https://api.graceforseniors.com"
@@ -510,17 +556,28 @@ effect function configureUberRides(handler: (req: Request) => Promise<Response>)
   try expectDeep((try callHandler(handler, { method: "POST", path: ridesPath, account: "acc_f_primary", body: { action: "configureRides", fareCapCents: 5000, askEveryTime: false, mobility: "Standard", riderPhone: "MobilePhone" } })).status, 200)
 }
 
+effect function readRide(handler: (req: Request) => Promise<Response>, id: string) {
+  const snapshot = try callHandler(handler, { method: "GET", path: ridesPath })
+  try expectDeep(snapshot.status, 200)
+  const state = snapshot.body.state as { rides: readonly { id: string; phase: string; vendorRef: string }[] }
+  const ride = state.rides.find((row) => row.id === id)
+  return [ride?.phase, ride?.vendorRef]
+}
+
 effect function prepareAndQuoteRide(
   handler: (req: Request) => Promise<Response>,
   id: string,
   destination: string,
   quote?: { readonly fareCents: number; readonly quoteRef: string },
+  trip?: { readonly calendarRef?: string; readonly returnAtMin?: number },
 ) {
+  const roundTrip = trip?.returnAtMin !== undefined
+  const nowMin = Math.floor((try Clock.currentTimeMillis) / 60_000)
   try expectDeep(
     (try callHandler(handler, {
       method: "POST",
       path: ridesPath,
-      body: { action: "prepareRide", id, purpose: "Errand", destination, calendarRef: "", whenMode: "Now", whenMin: 600, travelMin: 15, returnMode: "NoReturn", returnAtMin: 0, driverNote: "Front door" },
+      body: { action: "prepareRide", id, purpose: "Errand", destination, calendarRef: trip?.calendarRef ?? "", whenMode: "Now", whenMin: nowMin, travelMin: 15, returnMode: roundTrip ? "ReturnAt" : "NoReturn", returnAtMin: roundTrip ? nowMin + trip.returnAtMin : 0, driverNote: "Front door" },
     })).status,
     200,
   )
@@ -530,7 +587,7 @@ effect function prepareAndQuoteRide(
         method: "POST",
         path: ridesPath,
         headers: { "x-grace-system-secret": systemSecret },
-        body: { action: "quoteRide", id, provider: "UberHealth", fareCents: quote.fareCents, fareMaxCents: quote.fareCents + 200, returnFareCents: 0, pickupEtaMin: 5, quoteRef: quote.quoteRef, expiresAt: 1800 },
+        body: { action: "quoteRide", id, provider: "UberHealth", fareCents: quote.fareCents, fareMaxCents: quote.fareCents + 200, returnFareCents: roundTrip ? 1200 : 0, pickupEtaMin: 5, quoteRef: quote.quoteRef, expiresAt: nowMin + 60 },
       })).status,
       200,
     )
@@ -857,6 +914,15 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
       const uncertainOp = timedOut.body.operation as Record<string, unknown>
       try expectDeep(uncertainOp.phase, "OpUncertain")
 
+      const uncertainRides = (timedOut.body.state as { rides: readonly { id: string; phase: string; vendorRef: string }[] }).rides
+      try expectDeep(uncertainRides.map((r) => [r.id, r.phase, r.vendorRef]), [["ride-to-accept", "Requested", ""]])
+
+      const cancelCalls = () => upstream.calls.filter((c) => c.url.endsWith("/cancel")).map((c) => c.url)
+      upstream.controls.lookupsDown = true
+      const cancelTooSoon = try callHandler(handler, { method: "POST", path: ridesPath, body: { action: "cancelRide", id: "ride-to-accept" } })
+      try expectDeep([cancelTooSoon.status, cancelTooSoon.body.error, cancelCalls()], [409, "concierge_ride_still_being_checked", []])
+      upstream.controls.lookupsDown = false
+
       const repeatWhileUncertain = try callHandler(handler, { method: "POST", path: ridesPath, body: { action: "bookRide", id: "ride-to-accept" } })
       try expectDeep(repeatWhileUncertain.status, 202)
       try expectDeep(repeatWhileUncertain.body.deduplicated, true)
@@ -864,7 +930,12 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
       const reconciled = try callHandler(handler, { method: "POST", path: operationsPath, body: { action: "reconcile", operationId: uncertainOp.operationId } })
       try expectDeep(reconciled.status, 200)
       try expectDeep(reconciled.body.found, true)
-      try expectDeep((reconciled.body.operation as Record<string, unknown>).phase, "OpAccepted")
+      const reconciledOp = reconciled.body.operation as Record<string, unknown>
+      try expectDeep(reconciledOp.phase, "OpAccepted")
+      try expectDeep(try readRide(handler, "ride-to-accept"), ["Requested", reconciledOp.providerRef])
+      try expectDeep((try callHandler(handler, { method: "POST", path: ridesPath, body: { action: "cancelRide", id: "ride-to-accept" } })).status, 200)
+      try expectDeep(cancelCalls(), [`/v1/trips/${String(reconciledOp.providerRef)}/cancel`])
+      try expectDeep(try readRide(handler, "ride-to-accept"), ["Cancelled", reconciledOp.providerRef])
 
       try prepareAndQuoteRide(handler, "ride-not-found", "Park", { fareCents: 1500, quoteRef: "q-nf-1" })
       upstream.controls.failMode = "timeout_not_accepted"
@@ -887,12 +958,29 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
       try expectDeep(readmitted.status, 200)
       try expectDeep(readmitted.body.readmitted, true)
       try expectDeep((readmitted.body.operation as Record<string, unknown>).phase, "OpAdmitted")
+      const notReceived = effect () => (try callHandler(handler, { method: "GET", path: ridesPath })).body.notReceived
+      try expectDeep([try readRide(handler, "ride-not-found"), try notReceived()], [["Requested", ""], ["ride-not-found"]])
 
       const retried = try callHandler(handler, { method: "POST", path: ridesPath, body: { action: "bookRide", id: "ride-not-found" } })
       try expectDeep(retried.status, 200)
       const retriedOp = retried.body.operation as Record<string, unknown>
       try expectDeep(retriedOp.idempotencyKey, nfKey, "re-dispatch must reuse the exact stable idempotency key")
       try expectDeep(retriedOp.attempts, 2)
+      try expectDeep([try readRide(handler, "ride-not-found"), try notReceived()], [["Requested", retriedOp.providerRef], []])
+
+      try prepareAndQuoteRide(handler, "ride-half", "Clinic", { fareCents: 1500, quoteRef: "q-half" }, { returnAtMin: 720 })
+      upstream.controls.onBeforeReply = () => {
+        upstream.controls.failMode = "timeout_not_accepted"
+        return Promise.resolve()
+      }
+      try expectDeep((try callHandler(handler, { method: "POST", path: ridesPath, body: { action: "bookRide", id: "ride-half" } })).status, 202)
+      upstream.controls.onBeforeReply = undefined
+      upstream.controls.failMode = "none"
+      const [halfPhase, halfRef] = try readRide(handler, "ride-half")
+      try expectDeep([halfPhase, try readRide(handler, "ride-half-home"), try notReceived()], ["Requested", ["Requested", ""], ["ride-half-home"]])
+      try expectDeep((try callHandler(handler, { method: "POST", path: ridesPath, body: { action: "cancelRide", id: "ride-half" } })).status, 200)
+      try expectDeep(cancelCalls().at(-1), `/v1/trips/${String(halfRef)}/cancel`)
+      try expectDeep([try readRide(handler, "ride-half"), try readRide(handler, "ride-half-home"), try notReceived()], [["Cancelled", halfRef], ["Cancelled", ""], []])
 
       const manualResolved = try callHandler(handler, {
         method: "POST",
@@ -908,6 +996,228 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
       const opsList = try callHandler(handler, { method: "GET", path: operationsPath })
       try expectDeep(opsList.status, 200)
       try expectDeep(Array.isArray(opsList.body.operations) && (opsList.body.operations as unknown[]).length >= 3, true)
+    }),
+  )
+
+  // spec/concierge/ridePlanning.md, "Story: Ride day"
+  it.effect("keeps a booking the ride service took although the reply was lost, another change came in, or the ride no longer fits", () =>
+    runWithFulfillmentStore((upstream) => effect {
+      const handler = try buildHandler(makeEnv(upstream.origin))
+      const post = (body: Record<string, unknown>, account = "acc_f_senior") => callHandler(handler, { method: "POST", path: ridesPath, account, body })
+      const cancelCalls = () => upstream.calls.filter((c) => c.url.endsWith("/cancel")).map((c) => c.url)
+      try configureUberRides(handler)
+
+      try prepareAndQuoteRide(handler, "ride-checked", "Clinic", { fareCents: 1800, quoteRef: "q-checked" })
+      upstream.controls.failMode = "timeout_after_accept"
+      try expectDeep((try post({ action: "bookRide", id: "ride-checked" })).status, 202)
+      upstream.controls.failMode = "none"
+      try expectDeep(try readRide(handler, "ride-checked"), ["Requested", "uh-trip-1"])
+
+      try prepareAndQuoteRide(handler, "ride-changed", "Library", { fareCents: 1800, quoteRef: "q-changed" })
+      const changed = upstream.armReplyHold()
+      const changedTap = try Effect.forkChild(post({ action: "bookRide", id: "ride-changed" }))
+      try promise(() => changed.waitForEntry())
+      try expectDeep((try post({ action: "cancelRide", id: "ride-changed" })).status, 409)
+      try expectDeep((try post({ action: "configureRides", fareCapCents: 6000, askEveryTime: false, mobility: "Standard", riderPhone: "MobilePhone" }, "acc_f_primary")).status, 200)
+      changed.release()
+      try expectDeep((try Fiber.join(changedTap)).status, 200)
+      try expectDeep(try readRide(handler, "ride-changed"), ["Requested", "uh-trip-2"])
+
+      try prepareAndQuoteRide(handler, "ride-moved", "Dr. Patel", { fareCents: 1800, quoteRef: "q-moved" }, { calendarRef: "evt-patel" })
+      const moved = upstream.armReplyHold()
+      const movedTap = try Effect.forkChild(post({ action: "bookRide", id: "ride-moved" }))
+      try promise(() => moved.waitForEntry())
+      const flagged = try callHandler(handler, {
+        method: "POST", path: ridesPath, body: { action: "markNoLongerFits", calendarRef: "evt-patel" }, headers: { "x-grace-system-secret": systemSecret },
+      })
+      try expectDeep(flagged.status, 200)
+      moved.release()
+      try expectDeep((try Fiber.join(movedTap)).status, 409)
+      try expectDeep([try readRide(handler, "ride-moved"), cancelCalls()], [["Quoted", ""], ["/v1/trips/uh-trip-3/cancel"]])
+    }),
+  )
+
+  // spec/concierge/ridePlanning.md, "Story: The ride home"
+  it.live("follows the ride home by its own booking, also when only its reply was lost", () =>
+    runWithFulfillmentStore((upstream) => effect {
+      const handler = try buildHandler(makeEnv(upstream.origin))
+      let reports = 0
+      const book = (id: string, details: Readonly<Record<string, unknown>> = {}) =>
+        callHandler(handler, { method: "POST", path: ridesPath, body: { action: "bookRide", id, ...details } })
+      const report = effect (providerRef: string, status: string, evidence?: Record<string, unknown>) => {
+        const raw = JSON.stringify({
+          provider: "UberHealth", eventId: `${providerRef}-${String(reports += 1)}`, providerRef, eventType: "trip.status", status,
+          occurredAt: "2026-01-01T00:00:00Z", ...(evidence === undefined ? {} : { evidence }),
+        })
+        const sent = try callHandler(handler, {
+          method: "POST", path: providerEventsPath, rawBody: raw, unauthenticated: true,
+          headers: signedProviderEventHeaders(systemSecret, providerEventsPath, raw),
+        })
+        return sent.status
+      }
+      try configureUberRides(handler)
+
+      try prepareAndQuoteRide(handler, "ride-both", "Clinic", { fareCents: 1800, quoteRef: "q-both" }, { returnAtMin: 720 })
+      const home = { latitude: 47.6, longitude: -122.3, address: "100 Main St" }
+      const clinic = { latitude: 47.62, longitude: -122.34, address: "200 Clinic Way" }
+      const rider = { firstName: "Margaret", phone: "+15550192834" }
+      const booked = try book("ride-both", { pickup: home, dropoff: clinic, rider })
+      try expectDeep(booked.status, 200)
+      const sentTrips = upstream.calls.filter((c) => c.method === "POST" && c.url === "/v1/trips").map((c) => [c.body.pickup, c.body.dropoff, c.body.rider])
+      try expectDeep(sentTrips, [[home, clinic, rider], [clinic, home, rider]])
+      const result = booked.body.result as { receipt: { tripRef: string }; homeReceipt: { tripRef: string } }
+      try expectDeep([result.receipt.tripRef, result.homeReceipt.tripRef], ["uh-trip-1", "uh-trip-2"])
+      const driver = { firstName: "Maria", carModel: "Silver Camry", plate: "7KLM204" }
+      try expectDeep(try report("uh-trip-2", "arriving", { driver, etaMin: 4 }), 200)
+      try expectDeep(try readRide(handler, "ride-both-home"), ["CarHere", "uh-trip-2"])
+      try expectDeep(try readRide(handler, "ride-both"), ["Requested", "uh-trip-1"])
+
+      try prepareAndQuoteRide(handler, "ride-lost", "Library", { fareCents: 1800, quoteRef: "q-lost" }, { returnAtMin: 720 })
+      upstream.controls.onBeforeReply = (_call, assignedRef) => {
+        if (assignedRef === "uh-trip-4") upstream.controls.failMode = "timeout_after_accept"
+        return Promise.resolve()
+      }
+      try expectDeep((try book("ride-lost")).status, 202)
+      upstream.controls.onBeforeReply = undefined
+      upstream.controls.failMode = "none"
+      try expectDeep(try readRide(handler, "ride-lost"), ["Requested", "uh-trip-3"])
+      try expectDeep(try readRide(handler, "ride-lost-home"), ["Requested", "uh-trip-4"])
+      try expectDeep(try report("uh-trip-4", "no_drivers_available"), 200)
+      try expectDeep(try readRide(handler, "ride-lost-home"), ["NoCarCame", "uh-trip-4"])
+      const cancelCalls = () => upstream.calls.filter((c) => c.url.endsWith("/cancel")).map((c) => c.url)
+      try expectDeep(cancelCalls(), [])
+
+      const cancel = () => callHandler(handler, { method: "POST", path: ridesPath, body: { action: "cancelRide", id: "ride-both" } })
+      upstream.controls.cancelsBeforeRefusal = 1
+      const half = try cancel()
+      try expectDeep([half.status, half.body.error], [503, "concierge_provider_error"])
+      try expectDeep([try readRide(handler, "ride-both-home"), try readRide(handler, "ride-both")], [["Cancelled", "uh-trip-2"], ["Requested", "uh-trip-1"]])
+      try expectDeep((try cancel()).status, 200)
+      try expectDeep([try readRide(handler, "ride-both-home"), try readRide(handler, "ride-both")], [["Cancelled", "uh-trip-2"], ["Cancelled", "uh-trip-1"]])
+      try expectDeep(cancelCalls(), ["/v1/trips/uh-trip-2/cancel", "/v1/trips/uh-trip-1/cancel", "/v1/trips/uh-trip-1/cancel"])
+
+      // spec/concierge/ridePlanning.md, "Story: Ride day"
+      const driverOf = effect (id: string) => {
+        const { rides } = (try callHandler(handler, { method: "GET", path: ridesPath })).body.state as { rides: readonly { id: string; driver: unknown; liveEtaMin: number }[] }
+        const ride = rides.find((row) => row.id === id)
+        return [ride?.driver, ride?.liveEtaMin]
+      }
+      try prepareAndQuoteRide(handler, "ride-seen", "Clinic", { fareCents: 1800, quoteRef: "q-seen" })
+      try expectDeep((try book("ride-seen")).status, 200)
+      try expectDeep(try report("uh-trip-5", "accepted"), 200)
+      try expectDeep(try readRide(handler, "ride-seen"), ["Requested", "uh-trip-5"])
+      try expectDeep(try report("uh-trip-5", "accepted", { driver, etaMin: 9 }), 200)
+      try expectDeep([try readRide(handler, "ride-seen"), try driverOf("ride-seen")], [["DriverAssigned", "uh-trip-5"], [driver, 9]])
+      const relief = { firstName: "Omar", carModel: "Blue Civic", plate: "4XYZ881" }
+      try expectDeep(try report("uh-trip-5", "accepted", { driver: relief, etaMin: 6 }), 200)
+      try expectDeep([try readRide(handler, "ride-seen"), try driverOf("ride-seen")], [["DriverAssigned", "uh-trip-5"], [relief, 6]])
+      try expectDeep(try report("uh-trip-5", "arriving", { driver: relief, etaMin: 0 }), 200)
+      try expectDeep(try report("uh-trip-5", "accepted", { driver, etaMin: 9 }), 200)
+      try expectDeep([try readRide(handler, "ride-seen"), try driverOf("ride-seen")], [["CarHere", "uh-trip-5"], [relief, 0]])
+      try expectDeep(try report("uh-trip-5", "completed"), 200)
+      try expectDeep(try readRide(handler, "ride-seen"), ["Arrived", "uh-trip-5"])
+
+      try prepareAndQuoteRide(handler, "ride-unseen", "Library", { fareCents: 1800, quoteRef: "q-unseen" })
+      try expectDeep((try book("ride-unseen")).status, 200)
+      try expectDeep(try report("uh-trip-6", "completed"), 200)
+      try expectDeep(try readRide(handler, "ride-unseen"), ["Arrived", "uh-trip-6"])
+    }),
+  )
+
+  // spec/concierge/ridePlanning.md, "Story: See my ride on Home and on my calendar"
+  it.effect("drops yesterday's ride from Home and turns down an old price, by the household's own day", () =>
+    runWithFulfillmentStore((upstream) => effect {
+      const handler = try buildHandler(makeEnv(upstream.origin))
+      const rides = (body?: unknown, headers: Readonly<Record<string, string>> = {}) =>
+        callHandler(handler, { method: body === undefined ? "GET" : "POST", path: ridesPath, headers, ...(body === undefined ? {} : { body }) })
+      const onHome = effect () => {
+        const glance = (try rides()).body.glance as { readonly kind: string; readonly rideId: string }
+        return [glance.kind, glance.rideId]
+      }
+      const localMin = (iso: string) => Date.parse(`${iso}Z`) / 60_000
+      const at = (iso: string) => TestClock.setTime(Date.parse(iso))
+      try at("2024-12-09T03:00:00Z")
+      try expectDeep((try callHandler(handler, { method: "GET", path: "/api/product/enclave/reminders", headers: { "x-grace-tablet-zone": "America/New_York" } })).status, 200)
+      try configureUberRides(handler)
+      const setUp = effect (id: string, pickupMin: number, expiresAt: number) => {
+        const trip = { purpose: "Errand", destination: "Library", calendarRef: "", whenMode: "PickupAt", travelMin: 15, returnMode: "NoReturn", returnAtMin: 0, driverNote: "" }
+        const fare = { provider: "UberHealth", fareCents: 1800, fareMaxCents: 2000, returnFareCents: 0, pickupEtaMin: 5 }
+        const prepared = try rides({ action: "prepareRide", id, whenMin: pickupMin, ...trip })
+        return [prepared.status, (try rides({ action: "quoteRide", id, quoteRef: `q-${id}`, expiresAt, ...fare }, { "x-grace-system-secret": systemSecret })).status]
+      }
+      const eveningMin = localMin("2024-12-08T22:00")
+      try expectDeep(try setUp("too-early", eveningMin - 1, eveningMin + 60), [403, 403], "a pickup before now on her own clock is refused")
+      try expectDeep(try setUp("evening", eveningMin + 30, eveningMin + 60), [200, 200])
+      try expectDeep((try rides({ action: "bookRide", id: "evening" })).status, 200)
+      try at("2024-12-09T04:30:00Z")
+      const reported = try callHandler(handler, {
+        method: "POST", path: ridesPath, headers: { "x-grace-system-secret": systemSecret }, body: { action: "reportRideEvent", id: "evening", vendorEvent: "NoDriverFound" },
+      })
+      try expectDeep([reported.status, try onHome()], [200, ["GlanceNoCar", "evening"]])
+      try at("2024-12-09T05:30:00Z")
+      try expectDeep(try onHome(), ["GlanceIdle", ""], "after midnight at her home, No car came leaves Home")
+
+      const nightMin = localMin("2024-12-09T00:30")
+      try expectDeep(try setUp("morning", nightMin + 600, nightMin + 60), [200, 200])
+      try expectDeep(try onHome(), ["GlanceOffer", "morning"])
+      try TestClock.adjust("61 minutes")
+      const tooLate = try rides({ action: "bookRide", id: "morning" })
+      try expectDeep([tooLate.status, try readRide(handler, "morning")], [409, ["Quoted", ""]], "an hour-old price cannot be booked")
+      const livePrice = try rides({ action: "prepareRide", id: "live", purpose: "Errand", destination: "Library", calendarRef: "", whenMode: "Now", whenMin: 0, travelMin: 15, returnMode: "NoReturn", returnAtMin: 0, driverNote: "" })
+      try expectDeep(livePrice.status, 200)
+      upstream.controls.quoteExpiresAt = "2024-12-09T06:36:00Z"
+      const place = { latitude: 47.6, longitude: -122.3, address: "100 Main St" }
+      const quoted = try rides({ action: "requestProviderQuote", id: "live", provider: "UberHealth", pickup: place, dropoff: place })
+      try expectDeep([quoted.status, (quoted.body.quote as { readonly expiresAt: number }).expiresAt], [200, nightMin + 66], "the ride service's expiry is kept on her own clock")
+      try TestClock.adjust("5 minutes")
+      try expectDeep((try rides({ action: "bookRide", id: "live" })).status, 409)
+
+      const store = try Store
+      const savedRides = () => store.transaction(effect (tx) => {
+        const row = (try tx.query("SELECT state_json FROM grace_concierge_verticals WHERE vertical = 'rides'"))[0]
+        return row?.state_json as { readonly clock: number; readonly rides: readonly Record<string, unknown>[] }
+      })
+      const nowMin = nightMin + 66
+      const { rides: kept, ...rest } = try savedRides()
+      const fromZero = kept.filter((r) => r.id !== "live").map((r) => r.id === "evening"
+        ? { ...r, whenMin: 30, pickupMin: 30, endedAt: 0 }
+        : { ...r, whenMin: 90, pickupMin: 90, quote: { ...(r.quote as Record<string, unknown>), expiresAt: 60 } })
+      try store.transaction(effect (tx) => {
+        try tx.query("UPDATE grace_concierge_verticals SET state_json = $1::jsonb WHERE vertical = 'rides'", [JSON.stringify({ ...rest, clock: 0, rides: fromZero })])
+      })
+      try expectDeep(try onHome(), ["GlanceOffer", "morning"], "a ride saved before the clock moved keeps its place, and an old missed ride goes")
+      const moved = try savedRides()
+      try expectDeep([moved.clock, moved.rides.find((r) => r.id === "morning")?.pickupMin], [nowMin, nowMin + 90])
+      try TestClock.adjust("61 minutes")
+      try expectDeep((try rides({ action: "bookRide", id: "morning" })).status, 409)
+    }),
+  )
+
+  // spec/concierge/ridePlanning.md, "Story: Susan approves a ride"
+  it.effect("books a ride after a refused tap once Susan OKs it, and again after the ride service turned it down", () =>
+    runWithFulfillmentStore((upstream) => effect {
+      const handler = try buildHandler(makeEnv(upstream.origin))
+      const tap = (action: string, id: string, account = "acc_f_senior") =>
+        callHandler(handler, { method: "POST", path: ridesPath, account, body: { action, id } })
+      const tripPosts = () => upstream.calls.filter((c) => c.method === "POST" && c.url === "/v1/trips").length
+      try configureUberRides(handler)
+
+      try prepareAndQuoteRide(handler, "ride-over-cap", "Clinic", { fareCents: 9000, quoteRef: "q-over-cap" })
+      try expectDeep((try tap("bookRide", "ride-over-cap")).status, 409)
+      try expectDeep((try tap("bookRide", "ride-over-cap")).status, 409)
+      try expectDeep((try tap("askCaregiverToBook", "ride-over-cap")).status, 200)
+      try expectDeep([(try tap("bookRide", "ride-over-cap", "acc_f_primary")).status, tripPosts()], [200, 1])
+      try expectDeep(try readRide(handler, "ride-over-cap"), ["Requested", "uh-trip-1"])
+
+      try prepareAndQuoteRide(handler, "ride-turned-down", "Library", { fareCents: 1800, quoteRef: "q-turned-down" })
+      upstream.controls.failMode = "reject_422"
+      const turnedDown = try tap("bookRide", "ride-turned-down")
+      try expectDeep([turnedDown.status >= 400, try readRide(handler, "ride-turned-down")], [true, ["Quoted", ""]])
+      upstream.controls.failMode = "none"
+      const second = try tap("bookRide", "ride-turned-down")
+      try expectDeep([second.status, (second.body.operation as Record<string, unknown>).phase, tripPosts()], [200, "OpAccepted", 3])
+      const repeated = try tap("bookRide", "ride-turned-down")
+      try expectDeep([repeated.status, repeated.body.deduplicated, tripPosts()], [200, true, 3])
     }),
   )
 
@@ -943,6 +1253,13 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
         fetchImpl: makeEnclaveCallbackFetch(callbackLoopback, () => activeHandler),
       },
     })
+    const places = {
+      pickup: { latitude: 47.6, longitude: -122.3, address: "100 Main St" },
+      dropoff: { latitude: 47.62, longitude: -122.34, address: "200 Clinic Way" },
+    }
+    const relay = try tryPromise(() =>
+      startRideDetailsRelay(adapter.url, { ...places, pickupAt: 1798020000000, rider: { firstName: "Eleanor", phone: "+15550192834" } }),
+    )
     try Effect.ensuring(
       effect {
         provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
@@ -959,12 +1276,16 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
               action: "requestProviderQuote",
               id: "ride-e2e-1",
               provider: "UberHealth",
-              pickup: { latitude: 47.6, longitude: -122.3, address: "100 Main St" },
-              dropoff: { latitude: 47.62, longitude: -122.34, address: "200 Clinic Way" },
+              ...places,
             },
           })
           try expectDeep(liveQuote.status, 200)
-          const booked = try callHandler(handler, {
+          const bookIt = { method: "POST", path: ridesPath, body: { action: "bookRide", id: "ride-e2e-1" } } as const
+          // spec/cloud/providerAdapters.md, "Internal enclave callers drive Checkbook, Plaid, Instacart, and Uber Health adapter calls"
+          const withoutDetails = try callHandler(handler, bookIt)
+          try expectDeep([withoutDetails.status, withoutDetails.body.error], [422, "concierge_provider_error"])
+          try expectDeep(try readRide(handler, "ride-e2e-1"), ["Quoted", ""])
+          const booked = try callHandler(try buildHandler(makeEnv(adapter.url, { UBER_HEALTH_API_URL: relay.origin })), {
             method: "POST",
             path: ridesPath,
             body: { action: "bookRide", id: "ride-e2e-1", rider: { firstName: "Margaret", phone: "+15550192834" } },
@@ -990,6 +1311,7 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
             try expectDeep(ride?.vendorRef, rideOp.providerRef)
             try expectDeep(ride?.phase, expectedPhase)
           }
+          try observeRide("accepted", "uber-e2e-accepted", "DriverAssigned")
           try observeRide("arriving", "uber-e2e-arriving", "CarHere")
           const mismatched = effect (providerRef: unknown, operationKey: unknown) => {
             const raw = JSON.stringify({
@@ -1063,6 +1385,7 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
         }
       },
       Effect.promise(async () => {
+        await relay.close()
         await adapter.close()
         await emus.close()
       }),

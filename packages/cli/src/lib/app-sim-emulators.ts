@@ -68,7 +68,7 @@ export async function resolveGraceCloudLlmUpstream(args: {
     );
   }
   if (llm.provider === "cloudflare-qwen") {
-    const cfClient = createCloudflareClient({ rootDir, ...(fetchImpl ? { fetchImpl } : {}) });
+    const cfClient = createCloudflareClient({ rootDir, baseUrl: llm.baseUrl, ...(fetchImpl ? { fetchImpl } : {}) });
     const chatUrl = await cfClient.createOpenAiEndpoint();
     const baseUrl = chatUrl.replace(/\/chat\/completions\/?$/u, "");
     const cfFetch: typeof fetch = (input, init) => {

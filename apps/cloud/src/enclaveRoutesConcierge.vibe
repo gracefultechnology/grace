@@ -70,6 +70,7 @@ import {
   loadConciergeTasks,
   loadConciergeVoiceHistory,
   loadConciergeVoiceState,
+  voiceStateForNewDial,
   loadHouseholdCarePlan,
   loadPhiEnclaveState,
   persistConciergeTaskState,
@@ -302,16 +303,6 @@ type VoiceDomainError =
   | AuditLogRejected
   | EnclaveDbError
 
-function voiceStartCall(body: typeof ConciergeVoiceBodySchema.Type, persistedState: OutboundCall): OutboundCall {
-  return body.action === "dial" && persistedState.phase === "CallEnded"
-    ? {
-        ...outboundVoiceInitial,
-        inboundRejectedCount: persistedState.inboundRejectedCount,
-        redialRoutedCount: persistedState.redialRoutedCount,
-      }
-    : persistedState
-}
-
 function unexpectedProviderCall(operation: string): ProviderBoundaryError {
   return new ProviderBoundaryError({
     provider: "CompletedReceiptVoiceProvider",
@@ -467,7 +458,7 @@ effect function prepareVoiceActionInTx(
     return { kind: "responded", response }
   }
   const persisted = try loadConciergeVoiceState(db, householdId)
-  const startCall = voiceStartCall(body, persisted.state)
+  const startCall = body.action === "dial" ? voiceStateForNewDial(persisted) : persisted.state
 
   if (body.action === "consent" || body.action === "advanceHoldTick" || body.action === "escalateCallToHuman") {
     const escalateActor = body.action === "escalateCallToHuman" ? voiceEndSender(callerRole) : undefined
@@ -840,7 +831,7 @@ effect function commitVoiceActionInTx(
       ? try loadPhiEnclaveState(db, householdId, env)
       : undefined
   const enclaveState = phiLoaded?.state ?? phiEnclaveInitial
-  const startCall = voiceStartCall(body, persisted.state)
+  const startCall = body.action === "dial" ? voiceStateForNewDial(persisted) : persisted.state
   const auditSink = createAuditPersistenceSink()
   const voiceDeps = Layer.mergeAll(
     makeCompletedReceiptVoiceProvider(receipts),

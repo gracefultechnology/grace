@@ -11,7 +11,9 @@ and scanning admission.
 When local PII redaction is enabled and the local PII runtime is available,
 Grace warms the local PII model (`WarmPiiModel`), tokenizes personal details
 (such as names, emails, addresses, and phone numbers) before outbound cloud LLM
-requests, and restores placeholders on inbound replies. When disabled, Grace
+requests, and restores placeholders in the words and controls of inbound
+replies. A placeholder keeps its meaning for as long as the agent keeps the
+conversation, even after the setting is turned off. When disabled, Grace
 immediately requests unloading the local PII model (`UnloadPiiModel`) to free
 tablet memory and stops local neural PII scanning. Starting with the setting
 disabled leaves the model unloaded without loading weights. Deterministic
@@ -36,6 +38,11 @@ Enabling while available moves to `PiiLoading` and emits `WarmPiiModel`.
 Disabling while loaded or loading moves to `PiiUnloading` and emits
 `UnloadPiiModel`. Only a callback matching the current `generation` may finish
 a warm or unload transition.
+
+A running agent is available only once it answers that it has a recognizer. One
+that has none, or gives no answer, counts as unavailable until it runs again.
+Settings then says this tablet cannot hide these details, and the switch cannot
+be turned.
 
 ```quint
 type PiiActor = PiiPerson | PiiHost

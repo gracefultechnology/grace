@@ -2,6 +2,7 @@ import { Fragment, type ComponentProps, type ComponentType } from "react";
 import { ArrowUp, Inbox, TriangleAlert } from "lucide-react";
 import type { IconProps } from "../icons.tsx";
 import { cn } from "../lib/cn.ts";
+import { accountColours } from "./accountColours.ts";
 import { mailIcons } from "./mailIcons.ts";
 import { SideNav, SideNavItem, type SideNavProps } from "./SplitView.tsx";
 
@@ -27,7 +28,7 @@ const navLabels: MailFolderNavLabels = {
   needsSignIn: "Needs you to sign in again",
 };
 
-const accountColours = ["bg-avatar-6", "bg-avatar-2", "bg-avatar-3", "bg-avatar-1", "bg-avatar-5"];
+const dotTones = { 1: "bg-avatar-1", 2: "bg-avatar-2", 3: "bg-avatar-3", 5: "bg-avatar-5", 6: "bg-avatar-6" };
 
 export type MailAccountDotProps = Omit<ComponentProps<"span">, "children"> & {
   /** The account's colour, given in turn as accounts are added: 0 to 4, then round again. */
@@ -36,7 +37,7 @@ export type MailAccountDotProps = Omit<ComponentProps<"span">, "children"> & {
 
 /** The small round mark of an email account's colour, beside its name (prototype `.acdot`). */
 export function MailAccountDot({ colour, className, ...props }: MailAccountDotProps) {
-  return <span aria-hidden className={cn("inline-block size-3.5 flex-none rounded-full", accountColours[colour % accountColours.length], className)} {...props} />;
+  return <span aria-hidden className={cn("inline-block size-3.5 flex-none rounded-full", dotTones[accountColours[colour % accountColours.length]], className)} {...props} />;
 }
 
 export type MailAccountRow = {

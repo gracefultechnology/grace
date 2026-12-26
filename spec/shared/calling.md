@@ -480,7 +480,7 @@ pure def sometimesFourWayWhileSharing(c: Call): bool =
 
 ### The Video calling card shows one state, the most pressing first, and is hidden while `videoCallingEnabled` is off
 
-When `videoCallingEnabled` is `false` (default), both video calling and remote screen control are disabled and hidden (`CallingDisabled`). When `videoCallingEnabled` is `true`, the card's state is, in order: not set up when calling is not set up; on a call with the person she is talking to while the call is Live; calling that person while her own call rings; the missed call while one is waiting; the planned video visit, which the calendar names; her callable people; and "No one can video call yet" when nobody is callable. Grace Help is never on the card. "On a call" needs the media server's Live, so the card never claims a call that did not connect.
+When `videoCallingEnabled` is `false` (default), both video calling and remote screen control are disabled and hidden (`CallingDisabled`). When `videoCallingEnabled` is `true`, the card's state is, in order: not set up when calling is not set up; on a call while the call is Live, naming everyone else who has joined, so someone who left is no longer named; calling that person while her own call rings; the missed call while one is waiting; the planned video visit, which the calendar names; her callable people; and "No one can video call yet" when nobody is callable. Grace Help is never on the card. "On a call" needs the media server's Live, so the card never claims a call that did not connect.
 
 ```quint
 type CallingGlance =
@@ -491,12 +491,14 @@ type CallingGlance =
   | VisitPlanned({ visitWith: str })
   | MissedCallFrom({ missedWho: str })
   | CallingOut({ callingWho: str })
-  | OnCallWith({ onCallWho: str })
+  | OnCallWith
+
+pure def othersOnCall(c: Call): Set[str] = c.joined.exclude(Set(seniorId))
 
 pure def callingGlance(c: Call, visitWith: str): CallingGlance =
   if (not(c.videoCallingEnabled)) CallingDisabled
   else if (not(c.configured)) CallingNotSetUp
-  else if (c.phase == Live) OnCallWith({ onCallWho: c.withWhom })
+  else if (c.phase == Live) OnCallWith
   else if (c.phase == Ringing and c.caller == seniorId) CallingOut({ callingWho: c.withWhom })
   else if (c.missedFrom != "") MissedCallFrom({ missedWho: c.missedFrom })
   else if (visitWith != "") VisitPlanned({ visitWith: visitWith })
@@ -504,7 +506,10 @@ pure def callingGlance(c: Call, visitWith: str): CallingGlance =
   else CallableFaces
 
 pure def lawOnCallOnlyWhenLive(c: Call, visitWith: str): bool =
-  callingGlance(c, visitWith) == OnCallWith({ onCallWho: c.withWhom }) implies c.phase == Live and c.configured and c.videoCallingEnabled
+  callingGlance(c, visitWith) == OnCallWith implies c.phase == Live and c.configured and c.videoCallingEnabled
+
+pure def lawSomeoneWhoLeftIsNotNamed(c: Call, who: str): bool =
+  not(othersOnCall(leaveCall(c, who, Phone)).contains(who))
 
 pure def lawNotSetUpShowsNoFaces(c: Call, visitWith: str): bool =
   (callingGlance(c, visitWith) == CallingNotSetUp) iff (c.videoCallingEnabled and not(c.configured))
@@ -1271,6 +1276,7 @@ pure val cValues = Set(
   liveWithSusan,
   startSharing(liveWithSusan, Set("susan"), Tablet),
   showScreen(startSharing(liveWithSusan, Set("susan"), Tablet), PasswordsScreen, Tablet),
+  sfuJoined(invitePerson(liveWithSusan, "senior", "david", Tablet).state, "david", CallServer),
   { ...enabledInitial, configured: false }
 )
 pure val eval_witness_canSyncRemoteControlEnabled = (

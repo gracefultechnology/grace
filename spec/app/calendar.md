@@ -332,7 +332,7 @@ pure def sometimesDeleted(c: Calendar): bool = c.phase == Deleted
 
 An appointment's own Remind me setting, No, Day before or 1 hour before,
 schedules its heads-up. The notice stays until she taps See details or ✕,
-or the appointment ceases to be due. Both buttons leave the appointment
+or the appointment ceases to be due, which it does when it ends. Both buttons leave the appointment
 unchanged. The detail has no Snooze or Dismiss. General reminders have
 their own Later action on the due sheet.
 
@@ -811,8 +811,26 @@ did it, by Margaret or by Susan, still records Done, stamped with the
 tablet's time when the tap reached it, not the reminder's time, and ends the
 alert.
 
+A time already past when a reminder is added, or when its time or days are
+changed, does not count: Grace never asks about it or calls it missed, and the
+family is never told of it. The reminder starts with its next time to come. If
+she had already answered that day, or it was already missed, and the new time
+has passed too, what was recorded stays. A reminder said Once needs a time
+still to come.
+
 ```quint
 pure val missedAfter: int = 3600000
+pure def timeCounts(startAt: int, countsFrom: int): bool = startAt >= countsFrom
+pure def keepsTodaysAnswer(recorded: OutcomeState, startAt: int, countsFrom: int): bool =
+  (recorded == Missed or personAnswered(recorded)) and not(timeCounts(startAt, countsFrom))
+pure def onceIsTooLate(repeats: Recurrence, startAt: int, now: int): bool =
+  repeats == Once and not(timeCounts(startAt, now))
+pure def lawAnAnswerIsAskedForAgainOnlyAtATimeToCome(recorded: OutcomeState, startAt: int, countsFrom: int): bool =
+  (personAnswered(recorded) and not(keepsTodaysAnswer(recorded, startAt, countsFrom))) implies timeCounts(startAt, countsFrom)
+pure def lawASavedOnceReminderIsAlwaysAsked(startAt: int, now: int): bool =
+  timeCounts(startAt, now) iff not(onceIsTooLate(Once, startAt, now))
+pure val startAtValues = Set(0, 3, 3600000)
+pure val countsFromValues = Set(0, 3, 4, 3600000)
 pure def canMarkMissed(c: Calendar, by: CalendarActor): bool =
   by == CalendarClock and answerable(c) and not(finished(c.outcome)) and c.clock >= c.committed.startAt + missedAfter
 pure def markMissed(c: Calendar, by: CalendarActor): Calendar =

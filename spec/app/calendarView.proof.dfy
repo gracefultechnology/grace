@@ -965,6 +965,33 @@ lemma changeOccurrence_ensures(v: CalendarView, id: string, command: OccurrenceA
   }
 }
 
+lemma RemainingEntriesView(v: CalendarView, receipt: SeriesReceipt)
+  ensures remainingEntries(v, receipt) ==
+    (if stopsRepeating(v, receipt) then ProofLib.Filter((c: app__calendar_Calendar) => (!returnsIfRepeated(v, c)), v.entries) else v.entries)
+{
+}
+
+lemma RemainingEntries(v: CalendarView, receipt: SeriesReceipt)
+  requires alwaysOccurrenceIsUnique(v)
+  requires selectedOccurrence(v) in v.entries
+  ensures ProofLib.DistinctBy(remainingEntries(v, receipt), (c: app__calendar_Calendar) => (c.identity.owner, c.identity.calendarId, c.identity.occurrenceId))
+  ensures selectedOccurrence(v) in remainingEntries(v, receipt)
+  ensures forall c :: c in remainingEntries(v, receipt) ==> c in v.entries
+{
+  RemainingEntriesView(v, receipt);
+  CalendarUniqueDistinct(v);
+  if stopsRepeating(v, receipt) {
+    ProofLib.FilterKeepsDistinctBy((c: app__calendar_Calendar) => (!returnsIfRepeated(v, c)), v.entries,
+      (c: app__calendar_Calendar) => (c.identity.owner, c.identity.calendarId, c.identity.occurrenceId));
+    ProofLib.FilterMember((c: app__calendar_Calendar) => (!returnsIfRepeated(v, c)), v.entries, selectedOccurrence(v));
+    forall c | c in remainingEntries(v, receipt)
+      ensures c in v.entries
+    {
+      ProofLib.FilterMember((c: app__calendar_Calendar) => (!returnsIfRepeated(v, c)), v.entries, c);
+    }
+  }
+}
+
 lemma SaveSeriesBasics(v: CalendarView, receipt: SeriesReceipt, by_: ViewActor)
   requires inv(v) && canSaveSeries(v, receipt, by_)
   ensures alwaysEntriesBelongToCalendar(saveSeries(v, receipt, by_))
@@ -985,12 +1012,13 @@ lemma SaveSeriesBasics(v: CalendarView, receipt: SeriesReceipt, by_: ViewActor)
     }
     SeriesPut(v, after, definition);
   }
-  CalendarUniqueDistinct(v);
-  forall i | 0 <= i < |v.entries|
-    ensures after.entries[i].identity == v.entries[i].identity
+  var remaining := remainingEntries(v, receipt);
+  RemainingEntries(v, receipt);
+  forall i | 0 <= i < |remaining|
+    ensures after.entries[i].identity == remaining[i].identity
     ensures validStored(after.entries[i])
   {
-    SeriesMember(v, receipt, by_, v.entries[i]);
+    SeriesMember(v, receipt, by_, remaining[i]);
   }
   forall i, j | 0 <= i < |after.entries| && 0 <= j < |after.entries| && i != j
     ensures (after.entries[i].identity.owner, after.entries[i].identity.calendarId, after.entries[i].identity.occurrenceId) !=
@@ -999,19 +1027,19 @@ lemma SaveSeriesBasics(v: CalendarView, receipt: SeriesReceipt, by_: ViewActor)
   }
   CalendarDistinctUnique(after);
   assert alwaysEntriesBelongToCalendar(after);
-  var at :| 0 <= at < |v.entries| && v.entries[at] == selected;
+  var at :| 0 <= at < |remaining| && remaining[at] == selected;
   CalendarEntryFind(after, after.entries[at]);
   forall prior, laterEntry | prior in v.entries && laterEntry in after.entries && app__calendar_sameOccurrence(prior, laterEntry)
     ensures prior.identity == laterEntry.identity
   {
     var k :| 0 <= k < |after.entries| && after.entries[k] == laterEntry;
-    CalendarSameKey(v, prior, v.entries[k]);
+    CalendarSameKey(v, prior, remaining[k]);
   }
 }
 
 lemma SaveSeriesEntryUsesSeries(v: CalendarView, receipt: SeriesReceipt, by_: ViewActor, i: int)
   requires inv(v) && canSaveSeries(v, receipt, by_)
-  requires 0 <= i < |v.entries|
+  requires 0 <= i < |remainingEntries(v, receipt)|
   ensures var after := saveSeries(v, receipt, by_);
     var c := after.entries[i];
     (c.phase.Editing? ==> c.identity.occurrenceId == v.selectedId) &&
@@ -1030,7 +1058,8 @@ lemma SaveSeriesEntryUsesSeries(v: CalendarView, receipt: SeriesReceipt, by_: Vi
     }
     SeriesPut(v, after, definition);
   }
-  var prior := v.entries[i];
+  RemainingEntries(v, receipt);
+  var prior := remainingEntries(v, receipt)[i];
   SeriesMember(v, receipt, by_, prior);
   assert after.entries[i] == seriesMemberResult(v, prior, receipt);
   if receipt.persisted && seriesMemberAffected(v, prior) {
@@ -1521,6 +1550,7 @@ lemma storeCreatedSeries_ensures(v: CalendarView, receipt: SeriesReceipt, provid
   if inv(v) && canStoreCreatedSeries(v, receipt, providerId, by_) {
     var saved := saveSeries(v, receipt, by_);
     saveSeries_ensures(v, receipt, by_);
+    RemainingEntriesView(v, receipt);
     forall i | 0 <= i < |v.entries|
       ensures saved.entries[i].identity == v.entries[i].identity
     { SeriesMember(v, receipt, by_, v.entries[i]); }
@@ -1557,6 +1587,7 @@ lemma lawCreatedSeriesReceiptIsSpent_ensures(v: CalendarView, receipt: SeriesRec
     var id := receipt.occurrenceId;
     var saved := saveSeries(v, receipt, ViewActor.ViewStore);
     var after := storeCreatedSeries(v, receipt, providerId, ViewActor.ViewStore);
+    RemainingEntriesView(v, receipt);
     forall c | c in after.entries && c.identity.occurrenceId == id && !c.phase.Deleted?
       ensures c.hasSaved
     {

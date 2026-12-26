@@ -5,7 +5,7 @@ import {
 import { Effect, Exit } from "effect";
 import { Suspense, use, useMemo, useState } from "react";
 import type { Accounts } from "../gen/app__accounts.ts";
-import { type ComposeChoice, type DraftContent, enabled, type Event as MailEvent, type Mailbox, type SendStatus } from "../gen/app__email.ts";
+import { type ComposeChoice, type DraftContent, editDraft, enabled, type Event as MailEvent, type Mailbox, type SendStatus } from "../gen/app__email.ts";
 import { draftMovable, fromChoices, type MailSource, pickerBack, showsCopies, sourceOf, startFrom } from "../gen/app__mailboxes.ts";
 import { sendableAttachments, type Contact } from "./connector.vibe";
 import { Library, type SavedPreview } from "./files.vibe";
@@ -209,7 +209,10 @@ export function EmailCompose({ registry, boxes, box, mail, sender, frame }: Emai
   const removal = (index: number): MailEvent => ({ type: "removeAsset", assetId: m.draftAttachments[index]?.id ?? "" });
   const editable = box.can({ type: "editDraft", content: m.draft });
   const attachmentsValid = sendableAttachments(m.draftAttachments);
-  const ready = !settling && attachmentsValid && recipientsValid(m.draft) && box.can({ type: "confirmVisibleSend", revision: m.revision });
+  // spec/app/email.md, "Only the current approved draft may dispatch and an unknown send cannot retry"
+  const revised = m.sendStatus === "SendFailed" && editable ? editDraft(m, m.draft, "MailUser") : undefined;
+  const ready = !settling && attachmentsValid && recipientsValid(m.draft) &&
+    (revised ? enabled(revised, { type: "confirmVisibleSend", revision: revised.revision }, "MailUser") : box.can({ type: "confirmVisibleSend", revision: m.revision }));
   const send = ready ? () => void mail.confirmSend(box.id, m.revision) : undefined;
   const unkept = mail.unkept.get(box.id) === m.revision;
   const retry = undeleted ? throwAway : keep;

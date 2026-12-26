@@ -276,6 +276,7 @@ export async function replyDispatchedInboxOperation(args: {
   readonly state: GraceCloudEmulatorState;
   readonly key: string;
   readonly reviewDigest: string;
+  readonly from: string;
   readonly proposalOverride: Record<string, unknown> | undefined;
   readonly execute: (
     proposal: Record<string, unknown>,
@@ -286,7 +287,10 @@ export async function replyDispatchedInboxOperation(args: {
     jsonReply(args.req, args.res, 404, { error: "Operation not found" });
     return;
   }
-  if (prepared.reviewDigest !== args.reviewDigest) {
+  const sentDigest = args.proposalOverride
+    ? sha256Hex(JSON.stringify({ ...args.proposalOverride, from: args.from }))
+    : prepared.reviewDigest;
+  if (prepared.reviewDigest !== args.reviewDigest || prepared.reviewDigest !== sentDigest) {
     jsonReply(args.req, args.res, 409, { error: "Review changed", code: "stale_revision" });
     return;
   }
@@ -294,17 +298,20 @@ export async function replyDispatchedInboxOperation(args: {
     jsonReply(args.req, args.res, 200, { version: 1, receipt: prepared, providerExactlyOnce: false });
     return;
   }
+  const dispatched: GraceCloudInboxOperation = { ...prepared, state: "dispatched", dispatchedAt: new Date().toISOString() };
+  args.state.inboxOperations[args.key] = dispatched;
   const executed = await args.execute(args.proposalOverride ?? { ...prepared.proposal });
+  const finishedAt = new Date().toISOString();
   if (!executed.ok) {
+    const state = executed.status < 500 ? "rejected" : "outcome-unknown";
+    args.state.inboxOperations[args.key] = { ...dispatched, state, finishedAt };
     jsonReply(args.req, args.res, executed.status, { error: executed.error });
     return;
   }
-  const nowIso = new Date().toISOString();
   const updated: GraceCloudInboxOperation = {
-    ...prepared,
+    ...dispatched,
     state: "succeeded",
-    dispatchedAt: nowIso,
-    finishedAt: nowIso,
+    finishedAt,
     providerResult: executed.providerResult,
   };
   args.state.inboxOperations[args.key] = updated;

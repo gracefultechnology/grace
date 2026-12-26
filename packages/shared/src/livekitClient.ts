@@ -1,5 +1,5 @@
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"
-import type { Room as SdkRoom } from "livekit-client"
+import type { Participant, Room as SdkRoom, Track as SdkTrack, TrackPublication } from "livekit-client"
 
 export const LIVEKIT_SCREEN_CONTROL_TOPIC = "grace.screen.control"
 export const MAX_LIVEKIT_PARTICIPANTS = 4
@@ -343,12 +343,19 @@ function connectLiveKitSdkRoom(options: LiveKitClientOptions): LiveKitRoomSessio
     mediaWork = mediaWork
       .then(async () => {
         if (!mediaEnabled || disposed || room === undefined) return
-        const outcomes = await Promise.allSettled([
+        const cameraWanted = camera
+        const [microphoneSet, cameraSet] = await Promise.allSettled([
           room.localParticipant.setMicrophoneEnabled(microphone),
-          room.localParticipant.setCameraEnabled(camera),
+          room.localParticipant.setCameraEnabled(cameraWanted),
         ])
-        if (!disposed && outcomes.some(({ status }) => status === "rejected")) options.onLocalMediaError?.()
-        if (!disposed && !camera) emitLocalVideo(null)
+        if (disposed) return
+        if (microphoneSet.status === "rejected" || cameraSet.status === "rejected") options.onLocalMediaError?.()
+        if (!camera) {
+          emitLocalVideo(null)
+          return
+        }
+        const track = cameraWanted && mediaEnabled && cameraSet.status === "fulfilled" ? cameraSet.value?.track?.mediaStreamTrack : undefined
+        if (track !== undefined) emitLocalVideo(track)
       })
       .catch(() => undefined)
   }
@@ -387,7 +394,7 @@ function connectLiveKitSdkRoom(options: LiveKitClientOptions): LiveKitRoomSessio
       joined.on(RoomEvent.LocalTrackUnpublished, (publication) => {
         if (!disposed && publication.source === Track.Source.Camera) emitLocalVideo(null)
       })
-      joined.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
+      const showRemoteTrack = (track: SdkTrack, publication: TrackPublication, participant: Participant) => {
         if (disposed || joined.name !== connection.roomName) return
         const participantIdentity = participant.identity
         const activeParticipants = countDistinctRemoteParticipants(remoteTracks)
@@ -413,8 +420,8 @@ function connectLiveKitSdkRoom(options: LiveKitClientOptions): LiveKitRoomSessio
           options.onRemoteTrack?.(track.mediaStreamTrack, stream)
         }
         options.onRemoteParticipantTrack?.(entry)
-      })
-      joined.on(RoomEvent.TrackUnsubscribed, (track, publication, participant) => {
+      }
+      const dropRemoteTrack = (track: SdkTrack, publication: TrackPublication, participant: Participant) => {
         const participantIdentity = participant.identity
         const source = mapSdkTrackSource(publication.source, Track.Source)
         const kind: "video" | "audio" = track.kind === Track.Kind.Video ? "video" : "audio"
@@ -429,6 +436,18 @@ function connectLiveKitSdkRoom(options: LiveKitClientOptions): LiveKitRoomSessio
           rebindPrimaryStreams()
         }
         options.onRemoteParticipantTrackRemoved?.(participantIdentity, trackSid, source)
+      }
+      joined.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
+        if (publication.source !== Track.Source.Camera || !publication.isMuted) showRemoteTrack(track, publication, participant)
+      })
+      joined.on(RoomEvent.TrackUnsubscribed, dropRemoteTrack)
+      joined.on(RoomEvent.TrackMuted, (publication, participant) => {
+        if (participant.isLocal || publication.source !== Track.Source.Camera || publication.track === undefined) return
+        dropRemoteTrack(publication.track, publication, participant)
+      })
+      joined.on(RoomEvent.TrackUnmuted, (publication, participant) => {
+        if (participant.isLocal || publication.source !== Track.Source.Camera || publication.track === undefined) return
+        showRemoteTrack(publication.track, publication, participant)
       })
       joined.on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
         if (!disposed && joined.name === connection.roomName && topic === LIVEKIT_SCREEN_CONTROL_TOPIC) {

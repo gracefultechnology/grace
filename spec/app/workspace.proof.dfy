@@ -782,6 +782,45 @@ lemma preferencesSaved_ensures(w: Workspace, saveToken: int, succeeded: bool, by
   }
 }
 
+lemma preferencesRead_ensures(w: Workspace, settings: app__preferences_DisplayPreferences, by_: WorkspaceActor)
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysDeviceRules(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysBrowserRules(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysAssistantRules(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysExecutionRules(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysCommitmentRules(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysCommitmentRegistryIsCanonical(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysCommitmentAssociation(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysCommitmentUsesCanonicalIdentity(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysCommitmentReviewUsesCurrentContext(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysPausedCommitmentCannotSubmit(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysOneTask(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysPausedTogether(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysCurrentBeforeAction(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysRecordingHasPermission(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysOperationHasVisibleTask(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysEvidenceVersionsAreNonnegative(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysWakeRules(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysActiveWakePausesWebsiteWork(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysPreferencesRules(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysTheStepLineCountsWithinThePlan(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> stepInterruptionsKeepTask(w, "preferencesRead", preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> stepWakeNeverDispatchesWebsite(w, "preferencesRead", preferencesRead(w, settings, by_), []))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> stepFollowingHerPageSendsNothing(w, "preferencesRead", preferencesRead(w, settings, by_), []))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> stepEffectsRequireCurrentContext(w, preferencesRead(w, settings, by_), []))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> stepCommitmentSwitchRetainsRecords(w, "preferencesRead", preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "preferencesRead", preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> stepRestoringKeepsEveryRecord(w, "preferencesRead", preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "preferencesRead", preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> stepAHeldTaskDoesNotAdvance(w, "preferencesRead", preferencesRead(w, settings, by_)))
+{
+  if inv(w) && canPreferencesRead(w, settings, by_) {
+    ComponentInvariants(w);
+    app__preferences_readStored_ensures(w.preferences, settings, app__preferences_PreferenceActor.PreferenceStore);
+    app__wake_cancel_ensures(w.wake, app__wake_WakeActor.WakeHost);
+  }
+}
+
 lemma wakeNoSpeech_ensures(w: Workspace, timer: app__wake_WakeTimer, by_: WorkspaceActor)
   ensures (inv(w) ==> canWakeNoSpeech(w, timer, by_) ==> alwaysDeviceRules(wakeNoSpeech(w, timer, by_).state))
   ensures (inv(w) ==> canWakeNoSpeech(w, timer, by_) ==> alwaysBrowserRules(wakeNoSpeech(w, timer, by_).state))
@@ -1539,7 +1578,7 @@ lemma InteractionFrame(a: app__assistant_Assistant, input: app__interaction_Inte
 {
   app__interaction_lawInteractionPreservesAssistant_ensures(a, input, by_);
   match input {
-    case UnusableSpeech(token, text, owner) => assert a.conversation.voice;
+    case UnusableSpeech(token, text, owner, audible) => assert a.conversation.voice;
     case _ => assert true;
   }
 }

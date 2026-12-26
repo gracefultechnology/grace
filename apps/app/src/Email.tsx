@@ -21,7 +21,7 @@ import { EmailCompose } from "./EmailCompose.tsx";
 import { chooseMailLink, type LinkChoice } from "./mailLink.vibe";
 import { messageLinkParts } from "./messageLinks.vibe";
 import { headerFor, queuedAt, recipientsOf } from "./mail.vibe";
-import { type MailInstance, type MailWriter, mailAddressParts, mailThumbnail, useAccountIds, useAccounts, useFiles, useMail, useMailContent, useMailFile, useMailHeld, useMinute, useRuntime, useWorkspace, WithMailboxes } from "./useApp.ts";
+import { type MailInstance, type MailWriter, mailAddressParts, mailThumbnail, useAccountIds, useAccounts, useBillPayments, useFiles, useLeaveAfterLifetime, useMail, useMailContent, useMailFile, useMailHeld, useMinute, useRuntime, useWorkspace, WithMailboxes } from "./useApp.ts";
 
 type Covered = { inert?: boolean; "aria-hidden"?: boolean };
 type Read = (id: number, ref: string) => MailContent | undefined;
@@ -38,7 +38,6 @@ const close = "Close Email";
 const tones = [1, 2, 3, 4, 5, 6] as const;
 const toneOf = (key: string) => tones[[...key.trim().toLowerCase()].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 9973, 0) % tones.length];
 const contact = (name: string, address: string): MailContact => ({ name, tone: toneOf(address || name) });
-const unshown = "This attachment couldn’t be shown";
 const unrendered = "This PDF can’t be shown on this tablet.";
 const forwardProbe: MailEvent = { type: "forwardMessage", content: emptyContent };
 
@@ -158,6 +157,7 @@ function looksLikeAppointment(content: MailContent | undefined): boolean {
 
 function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps) {
   const { workspace, can, current, send, say, guide, askGrace } = useWorkspace();
+  const payments = useBillPayments();
   const openGraceWithPrompt = (prompt: string) => {
     void send({ type: "openGrace" })
       .then(() => send({ type: "interact", input: { tag: "TypeIntoChat" } }))
@@ -165,7 +165,9 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
       .then(() => say({ tag: "SendDraft", revision: current().assistant.conversation.draftRevision }));
   };
   const runtime = useRuntime();
-  const [unopenedLink, setUnopenedLink] = useState<string>();
+  const [unopenedLink, setUnopenedLink] = useState<{ readonly source: string }>();
+  const [putAwayBill, setPutAwayBill] = useState<string>();
+  const leaveAfterLifetime = useLeaveAfterLifetime();
   const [searchDraft, setSearchDraft] = useState<{ readonly value: string; readonly folder: Folder; readonly generation: number; readonly inflight: number }>();
   const read = useMailContent();
   const kept = useMailHeld();
@@ -267,10 +269,8 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
     const ref = openingRef;
     const c = openingContent;
     const saver = saverOf(opening, mail, files);
-    const unopened = m.view === "Message" && m.readKind === "OpenAttachment" && m.readStatus === "ReadFailed";
-    const toast = unopened ? <WindowNotice>{unshown}</WindowNotice> : said;
     if (m.view === "Attachment")
-      return <Attachment box={opening} held={held} saver={saver} sender={c?.from ?? ""} subject={c?.subject ?? ""} toast={toast} frame={frame} />;
+      return <Attachment box={opening} held={held} saver={saver} sender={c?.from ?? ""} subject={c?.subject ?? ""} toast={said} frame={frame} />;
     const open: MailEvent = { type: "readMail", kind: "OpenMessage", ref, approved: true };
     const target = { ref, revision: messageRecord(m, ref).revision };
     const change = (kind: MessageChange) => offer(opening, { type: "changeSelectedMessage", target, change: kind });
@@ -293,12 +293,16 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
     const own = m.folder === "SentFolder" || header?.address === m.account;
     const scam = showsScamWarning(m);
     const reviewed = kept(opening.id, ref)?.read;
-    const linkSource = `${opening.id}|${ref}|${m.generation}|${reviewed?.version ?? ""}`;
+    const openedSource = `${opening.id}|${ref}|${m.generation}`;
+    const linkSource = `${openedSource}|${reviewed?.version ?? ""}`;
     const follow = (link: string, choice: LinkChoice) => {
       if (!ready) return;
       setUnopenedLink(undefined);
       void runtime.runPromiseExit(chooseMailLink({ account: opening.id, ref, generation: m.generation, version: reviewed?.version, link, deviceVersion: workspace.device.contextVersion, browserRevision: workspace.browser.revision }, choice)).then((result) => {
-        if (!Exit.isSuccess(result) || !result.value) setUnopenedLink(linkSource);
+        if (Exit.isSuccess(result) && result.value) return;
+        const told = { source: linkSource };
+        setUnopenedLink(told);
+        leaveAfterLifetime("NoOffer", () => setUnopenedLink((shown) => shown === told ? undefined : shown));
       });
     };
     const saveAll = saver.offer(allPhotos);
@@ -309,7 +313,7 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
     const canDecideBill = hasBill && !billConfirmed && canConfirmBill(m, selection, true, "MailUser");
     // spec/app/handoffs.md, "Story: Start paying a bill from the bill itself"
     const source = emailSource(m);
-    const commitment = commitmentForSource(source, workspace);
+    const commitment = commitmentForSource(source, workspace, payments);
     const helpPay = billConfirmed && offersHelpToPay(source, commitment);
     // spec/app/handoffs.md, "Story: Return to the task and see its actual result"
     const receipt = visibleReceipt(source, commitment);
@@ -340,9 +344,9 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
           }} />
       } guide={pointing.message}
         scam={scam} inTrash={inTrash} sent={own}
-        bill={billDetails}
+        bill={canDecideBill && putAwayBill === openedSource ? undefined : billDetails}
         onConfirmBill={canDecideBill ? offer(opening, { type: "confirmBill", selection, confirmed: true }) : undefined}
-        onDismissBill={canDecideBill ? offer(opening, { type: "confirmBill", selection, confirmed: false }) : undefined}
+        onDismissBill={canDecideBill ? () => setPutAwayBill(openedSource) : undefined}
         photos={ready ? photos.map((p) => picture(p, held(opening.id, p))) : undefined} onOpenPhoto={opener(photos)}
         onSaveAll={saveAll} saveAllStatus={saver.status(photos)} onRetrySaveAll={saver.offer(allPhotos)} labels={{ saveAll: "Save all to Photos" }}
         files={ready ? pdfs.map((a) => ({ name: a.name, detail: pages(a.pages) })) : undefined} onOpenFile={opener(pdfs)}
@@ -356,7 +360,7 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
       {ready && m.link.status === "LinkHeld" && (
         <MailLinkHoldDialog link={m.link.link} onCancel={() => follow(m.link.link, "cancel")} onConfirm={() => follow(m.link.link, "confirm")} />
       )}
-      {unopenedLink === linkSource ? <WindowNotice>This link couldn’t open.</WindowNotice> : toast}
+      {unopenedLink?.source === linkSource ? <WindowNotice>This link couldn’t open.</WindowNotice> : said}
       </>
     );
   }
