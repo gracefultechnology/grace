@@ -25,13 +25,18 @@ interface VerifyLiveSummary {
   readonly enclave?: ZoneOneProbeSummary;
 }
 
-const stageOrigins = {
+interface StageOrigins {
+  readonly apiOrigin: string;
+  readonly webOrigin: string;
+  readonly companionOrigin?: string;
+  readonly conciergeOrigin?: string;
+  readonly enclaveOrigin?: string;
+}
+
+const stageOrigins: Readonly<Record<"staging" | "production", StageOrigins>> = {
   staging: {
     apiOrigin: "https://api-staging.graceforseniors.com",
     webOrigin: "https://app-staging.graceforseniors.com",
-    companionOrigin: "https://companion-staging.graceforseniors.com",
-    conciergeOrigin: "https://companion-staging.graceforseniors.com",
-    enclaveOrigin: "https://enclave-staging.graceforseniors.com",
   },
   production: {
     apiOrigin: "https://api.graceforseniors.com",
@@ -40,7 +45,7 @@ const stageOrigins = {
     conciergeOrigin: "https://companion.graceforseniors.com",
     enclaveOrigin: "https://enclave.graceforseniors.com",
   },
-} as const;
+};
 
 export function parseVerifyLiveStage(raw: string | undefined): "staging" | "production" | undefined {
   if (raw === undefined) return "staging";

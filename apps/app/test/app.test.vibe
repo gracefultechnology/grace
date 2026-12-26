@@ -21,7 +21,7 @@ import { type AccountBridge, type TabletEnclaveRequest } from "../src/accountPlu
 import { signedOutTablet } from "./tabletAccount.ts"
 import { accounts, signIns } from "../src/accounts.vibe"
 import { createLiveCall } from "../src/care/liveCall.ts"
-import { CarePlatform, carePlatform, primaryHelperNameOf, type CarePlatformSnapshot, type RemoteHelpRequest } from "../src/carePlatform.vibe"
+import { CarePlatform, carePlatform, knownHelperIdOf, knownHelperNameOf, primaryHelperNameOf, type CarePlatformSnapshot, type RemoteHelpRequest } from "../src/carePlatform.vibe"
 import { activeCallNameOf } from "../src/homeCards.ts"
 import { createEnclaveClient, householdEnclave, resolveTabletEnclaveOrigin } from "../src/enclaveClient.vibe"
 import { managePaymentCardsCall } from "../gen/app__setup.effect.vibe"
@@ -1484,6 +1484,40 @@ it.live('The tablet names only the people her own household has, and nobody befo
       }))
     }
   }, Effect.promise(() => server.close()))
+})
+
+it.effect('Primary helper lookup ignores non-active PrimaryCaregiver entries (spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone")', () => effect {
+  const baseCircle = try Effect.try(() => testCircleFixture())
+  const revokedPrimaryOnly: CareCircle = {
+    ...baseCircle,
+    knownIds: ["senior", "primary"],
+    roles: { senior: baseCircle.roles.senior, primary: "PrimaryCaregiver" },
+    statuses: { senior: "ActiveMember", primary: "RevokedMember" },
+    people: { senior: baseCircle.people.senior, primary: baseCircle.people.primary },
+  }
+  const revokedWithActiveBackup: CareCircle = {
+    ...baseCircle,
+    knownIds: ["senior", "primary", "beth"],
+    roles: { senior: baseCircle.roles.senior, primary: "PrimaryCaregiver", beth: "PrimaryCaregiver" },
+    statuses: { senior: "ActiveMember", primary: "RevokedMember", beth: "ActiveMember" },
+    people: { senior: baseCircle.people.senior, primary: baseCircle.people.primary, beth: { ...baseCircle.people.primary, name: "Beth" } },
+  }
+  const revokedWithActiveMember: CareCircle = {
+    ...baseCircle,
+    knownIds: ["senior", "primary", "david"],
+    roles: { senior: baseCircle.roles.senior, primary: "PrimaryCaregiver", david: "CaregiverEditor" },
+    statuses: { senior: "ActiveMember", primary: "RevokedMember", david: "ActiveMember" },
+    people: { senior: baseCircle.people.senior, primary: baseCircle.people.primary, david: baseCircle.people.david },
+  }
+  try Effect.try(() => assert.deepStrictEqual({
+    revokedOnly: { id: knownHelperIdOf(revokedPrimaryOnly), name: knownHelperNameOf(revokedPrimaryOnly) },
+    revokedWithActivePrimary: { id: knownHelperIdOf(revokedWithActiveBackup), name: knownHelperNameOf(revokedWithActiveBackup) },
+    revokedWithActiveMember: { id: knownHelperIdOf(revokedWithActiveMember), name: knownHelperNameOf(revokedWithActiveMember) },
+  }, {
+    revokedOnly: { id: undefined, name: "" },
+    revokedWithActivePrimary: { id: "beth", name: "Beth" },
+    revokedWithActiveMember: { id: "david", name: "David" },
+  }))
 })
 
 it.live('Someone removed, or no longer allowed to see the screen, loses it for the whole household: when the household can’t be told the tablet says so and changes nothing, and a second try counts (spec/shared/careCircle.md, "Story: Invite and verify members of the senior\'s care circle"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently")', () => effect {

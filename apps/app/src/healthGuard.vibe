@@ -15,10 +15,10 @@ import {
   urgentHelpNotice,
   withheldNotice,
 } from "@repo/platform"
-import { type HazardKind, roleOf } from "@repo/shared"
+import { type HazardKind } from "@repo/shared"
 import { audible } from "../gen/app__preferences.effect.vibe"
 import { Machine as Workspaces, privateSurfaceActive, type PrivateTurn, type Workspace } from "../gen/app__workspace.effect.vibe"
-import { CarePlatform, knownHelperNameOf } from "./carePlatform.vibe"
+import { CarePlatform, knownHelperIdOf, knownHelperNameOf } from "./carePlatform.vibe"
 import { hasPrivateMessageContent, requestWords } from "./context.vibe"
 import { sentBy } from "./actors.auth.vibe"
 import { toldByTablet } from "../gen/app__conversation.effect.vibe"
@@ -73,10 +73,9 @@ const guardTurns = Layer.effect(HealthGuard, effect {
   const controls = try Effect.serviceOption(ReplyControls)
 
   effect function primaryCaregiver() {
-    if (Option.isNone(care)) return { id: "primary", name: "Susan" }
+    if (Option.isNone(care)) return { id: "primary", name: "" }
     const snap = try care.value.snapshot()
-    const id = snap.circle.knownIds.find((memberId) => roleOf(snap.circle, memberId) === "PrimaryCaregiver") ?? "primary"
-    return { id, name: knownHelperNameOf(snap.circle) }
+    return { id: knownHelperIdOf(snap.circle) ?? "primary", name: knownHelperNameOf(snap.circle) }
   }
 
   const isOnline = () => Effect.map(workspace.get(), ({ device }) => device.connectivity === "Online")
