@@ -1,6 +1,6 @@
 // spec/app/workspace.md, "Grace's agent on the tablet is told every action the tablet can offer, and no other"; spec/app/agentActions.md, "Only Margaret's own current turn makes Grace act, on any screen"
 import { Schema } from "effect"
-import { Action, GraceScreen, ReadPlanStep, tapOnlyCareActions } from "./reply.schema.ts"
+import { Action, GraceScreen, ReadPlanStep, tapOnlyActions } from "./reply.schema.ts"
 
 type ActionKind = (typeof Action.Type)["kind"]
 type TabletWording = {
@@ -54,7 +54,7 @@ const tabletSteps = steps
 
 export const actionKinds: ReadonlySet<string> = new Set(kinds.map(nameOf))
 
-export const vocabulary = written(new Set([...tapOnlyCareActions, ...olderNames]))
+export const vocabulary = written(new Set([...tapOnlyActions, ...olderNames]))
 
 const tabletWording = {
   setVolume: { volume: "a whole number from 0 to 100" },

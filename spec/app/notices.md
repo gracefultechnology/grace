@@ -61,7 +61,7 @@ Grace says it aloud when its sheet shows, unless the person turned that off.
 
 A notice is raised by its source with what it is about (a message, an event,
 a photo, a document) and at most one action: Undo, from Email, Photos,
-Documents or Settings. "Back online" is raised only by the connection rule
+Documents, Settings or, for a visit just added, Calendar. "Back online" is raised only by the connection rule
 below. Her own actions come first: a new notice joins the end of the line, and
 while one is showing the others wait, so notices show first come, first shown.
 "Back online" is background news: it shows only when nothing else would, and
@@ -101,7 +101,7 @@ pure val initial: Notices = {
   managed: false, carHere: false, asks: List(), app: NoApp, susanAlert: NoSusanAlert
 }
 pure def offerFits(source: Source, offer: Offer): bool =
-  offer == NoOffer or source == Email or source == Photos or source == Documents or source == Settings
+  offer == NoOffer or Set(Email, Photos, Documents, Settings, Calendar).contains(source)
 pure def isBackOnline(x: Notice): bool = x.source == Connectivity and x.subject == "online"
 pure def inFront(n: Notices): bool = n.place == Home or n.place == OtherScreen
 pure def withShown(shown: List[Notice], n: Notices): Notices =
@@ -178,7 +178,7 @@ then gives way, so a second action is never kept waiting long. The host's
 timer closes only the toast showing now, and the time counts from when it was
 last shown. The person may close the toast showing or press its action at any
 time, and pressing the action closes it. The host sends the action to the
-toast's source: Undo to Email's or Settings' undo. Every closed Undo toast is
+toast's source: Undo to Email's, Settings' or Calendar's undo. Every closed Undo toast is
 reported to its source, which then withdraws that Undo.
 
 ```quint

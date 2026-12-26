@@ -1089,12 +1089,25 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try TestClock.setTime(Date.parse("2024-12-23T03:00:00Z"))
       try checkUntilNothingDue(trackedDb, env)
       try expectDeep(try alertsSince(heldTonight), bothCaregivers, "an OK asked for in quiet hours goes out when the chosen hours end by themselves")
+      try expectDeep((try shop({ action: "declineGroceryCart", id: "ok-tonight" }, primary)).status, 200)
+      try expectDeep((try shop({ action: "cancelGroceryOrder", id: "ok-tonight" })).status, 200)
+      // spec/app/calendar.md, "The household keeps only a reminder the tablet can read, and never writes over a list it cannot read"
+      const store = try Store
+      const keepList = (list: unknown) => store.transaction(effect (tx) => try tx.query(
+        "UPDATE grace_reminders_state SET state_json = $1::jsonb WHERE household_id = 'hh_pass7'", [JSON.stringify(list)]))
+      try TestClock.setTime(Date.parse("2024-12-23T18:00:00Z"))
+      const heldUnread = relay.requests.length
+      try expectDeep(try askForOk("ok-unread"), [])
+      try keepList({ reminders: [{ id: "unread", title: "Call Dan" }] })
+      try TestClock.setTime(Date.parse("2024-12-24T03:00:00Z"))
+      try checkUntilNothingDue(trackedDb, env)
+      try expectDeep(try alertsSince(heldUnread), bothCaregivers, "a reminder list that cannot be read never holds back an OK her family can give")
+      try keepList({ reminders: [] })
       for (const memberId of ["family", "helper"]) {
         try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/companion/pairing", account: `acc_p7_${memberId}`, body: { action: "removeThisPhone", data: { householdId: "hh_pass7", memberId, deviceId: "phone" } } })).status, 200)
       }
 
       // spec/companion/index.md, "Remove this phone forgets the circle, and the household can end the session"
-      const store = try Store
       const devices = () => store.transaction(effect (tx) => try tx.query(
         "SELECT member_id, device_id, platform FROM grace_push_tokens WHERE household_id = 'hh_pass7' ORDER BY member_id, device_id, platform",
       ))
@@ -1362,6 +1375,33 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep(removed.body.reminders, [])
       const deletedAnswer = try respond({ action: "complete", id: "rem-1", outcomeDate: "2026-12-11" })
       try expectDeep(deletedAnswer.status, 404)
+
+      // spec/app/calendar.md, "The household keeps only a reminder the tablet can read, and never writes over a list it cannot read"
+      const plan = { id: "rem-2", title: "Water the plants", timeIso: "7:40 am", startDate: "2026-12-06", recurrence: "OnDays", days: ["1", "3"] }
+      try expectDeep((try respond({ action: "upsert", reminder: plan })).status, 200)
+      for (const unreadable of [
+        { ...plan, timeIso: "25:00" }, { ...plan, timeIso: "breakfast" }, { ...plan, timeIso: "2026-02-30T09:00:00" },
+        { ...plan, days: ["7"] }, { ...plan, days: ["Monday"] }, { ...plan, days: ["3", "1"] }, { ...plan, days: [] },
+        { ...plan, recurrence: "Daily" }, { ...plan, startDate: "2026-02-30" },
+      ]) {
+        try expectDeep((try respond({ action: "upsert", reminder: unreadable })).status, 400, JSON.stringify(unreadable))
+        try expectDeep((try respond({ action: "replaceAll", reminders: [plan, unreadable] })).status, 400)
+      }
+      const reminders = () => invokeRoute({ method: "GET", path: "/api/product/enclave/reminders", account: "acc_p7_senior" })
+      const stands = (try reminders()).body
+      try expectDeep([stands.revision, (stands.reminders as ReadonlyArray<Record<string, unknown>>)[0]?.timeIso], [10, "7:40 am"])
+      const stored = "SELECT state_json, revision FROM grace_reminders_state WHERE household_id = 'hh_pass7'"
+      const unreadableList = JSON.stringify({ reminders: [plan, { id: "rem-3", title: "Call Dan" }] })
+      try store.transaction(effect (tx) => try tx.query(
+        "UPDATE grace_reminders_state SET state_json = $1::jsonb, time_zone = 'America/New_York' WHERE household_id = 'hh_pass7'", [unreadableList]))
+      const before = try store.transaction(effect (tx) => try tx.query(stored))
+      const refusedRead = try reminders()
+      const refusedWrite = try respond({ action: "upsert", reminder: plan })
+      try expectDeep([refusedRead.status, refusedWrite.status], [503, 503])
+      try store.transaction(effect (tx) => try tx.query("INSERT INTO grace_reminder_wakes (household_id, wake_at_ms) VALUES ('hh_pass7', 0)"))
+      try expectDeep([try checkDueReminder(trackedDb, baseEnv()), try checkDueReminder(trackedDb, baseEnv())], [true, false], "One household's list never stops the clock for the others")
+      try expectDeep(try store.transaction(effect (tx) => try tx.query(stored)), before)
+      try store.transaction(effect (tx) => try tx.query("UPDATE grace_reminders_state SET state_json = '{\"reminders\":[]}'::jsonb WHERE household_id = 'hh_pass7'"))
 
       const wellOffer = try invokeRoute({
         method: "POST",

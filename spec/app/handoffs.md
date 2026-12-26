@@ -312,7 +312,10 @@ pure def lawCanceledNavigationIsRejected(r: Registry, resolved: HandoffEffect, l
 
 The pill is offered on a usable bill source: a confirmed bill email never
 flagged as a scam, a saved bill in Documents or a saved bill occurrence in
-Calendar. It opens the bill's own verified address. It is withheld while the
+Calendar. It opens the bill's own verified address. On an email the row, its pill
+and what Grace says of a payment come from the record she keeps of the bill, and
+the pill opens her own Home shortcut for that company
+([my bills](./bills.md)). It is withheld while the
 bill's commitment holds a payment that went through, one the company is
 still processing, or an attempt whose result is not known yet, so it never
 stands beside a result line that says the bill is paid, waiting for Susan,
@@ -370,10 +373,11 @@ pure val commitmentValues = Set(CM::initial,
 Help me pay this bill opens the company's website, and the payment made there
 is the website request's own commitment. When that payment is staged, it is
 kept with the bill it was begun from, and so is its saved record
-([workspace](./workspace.md)). The bill's email and its calendar entry then
-show that payment's result and reference as the bill's own, also after a
-restart, and offer no more help once it went through, is under way or is
-unsure. Another bill from the same company never shows it. A payment she
+([workspace](./workspace.md)). The bill then shows that payment's result and
+reference as its own, also after a restart, and offers no more help once it
+went through, is under way or is unsure. Its calendar entry shows them from
+that payment, and its email from the record she keeps of the bill
+([my bills](./bills.md)). Another bill from the same company never shows it. A payment she
 starts on the website herself, or a different request on that website, is not
 begun from the bill.
 

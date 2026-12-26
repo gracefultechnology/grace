@@ -19,7 +19,14 @@ tablet memory and stops local neural PII scanning. Starting with the setting
 disabled leaves the model unloaded without loading weights. Deterministic
 secret withholding (`withhold` for passwords, payment cards, SSNs, and
 verification codes) and Zone-1/Zone-2 PHI scrubbing always remain active
-regardless of this setting.
+regardless of this setting. The words of a paper she attaches for Grace pass
+through the same withholding and redaction as her own words, and any long
+number left on it keeps only its last four digits. The cloud voice
+that reads a paper aloud gets its words with the same secrets withheld and
+long numbers shortened, whatever this setting says; the names, addresses,
+phone numbers, email addresses and dates on it are read as they stand,
+because she asked to hear the page. A picture cannot be redacted, so it leaves
+only by her own tap, and Grace's window says so ([files](./files.md), "Story: Show Grace a photo or a paper").
 
 ## Story: Enable or disable local PII redaction and load or unload its model
 
@@ -203,6 +210,45 @@ pure def lawStaleUnloadCallbackRefused(s: LocalPiiState, generation: int, by: Pi
 
 pure def lawSecretGuardAlwaysActive(on: bool): bool =
   secretGuardActive(on)
+```
+
+### A turn that could not be checked for her saved passwords is not sent
+
+Before a turn leaves the tablet, native code removes the passwords, codes and
+card numbers she saved from her words, the screen, the page and the earlier
+exchange. One check covers all of them, and its answer alone decides. It says
+what happened, so a failed check never passes for a clean one:
+
+- `VaultChecked`: the saved ones, if any, were removed.
+- `VaultCannotOpen`: the saved ones cannot be read, and asking again would not
+  help: they belong to another account or are not linked to this one yet, their
+  key is lost, they are damaged, they wait for the unlock an older vault
+  needs, or the tablet failed its security check and its vault stays closed
+  until a check passes. Grace goes on with [the detection by phrase](./conversation.md), and
+  Passwords says why the vault is closed. Where only her saved cards cannot be
+  read, her passwords and codes are still removed.
+- `VaultCheckFailed`: the check did not finish or failed for a passing reason:
+  Grace is not in front, the tablet is locked, somebody is signing in or out,
+  or the tablet's storage did not answer. A failed read of her saved cards
+  counts too. Grace asks once more. If that fails too, the turn is not sent. Her
+  words stay in the conversation, and Grace asks her to try again.
+
+```quint
+type VaultCheck = VaultChecked | VaultCannotOpen | VaultCheckFailed
+
+pure val vaultCheckTries: int = 2
+
+pure def maySendAfterVaultCheck(check: VaultCheck): bool =
+  check != VaultCheckFailed
+
+pure def asksVaultAgain(check: VaultCheck, tries: int): bool =
+  check == VaultCheckFailed and tries < vaultCheckTries
+
+pure def lawAFailedVaultCheckIsNeverSent(tries: int): bool =
+  not(maySendAfterVaultCheck(VaultCheckFailed)) and (tries >= vaultCheckTries implies not(asksVaultAgain(VaultCheckFailed, tries)))
+
+pure def lawAFinishedVaultCheckIsNotAskedAgain(check: VaultCheck, tries: int): bool =
+  maySendAfterVaultCheck(check) implies not(asksVaultAgain(check, tries))
 ```
 
 ### Startup disabled, load, unload and reload cycles are reachable

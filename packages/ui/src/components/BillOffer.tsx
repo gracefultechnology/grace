@@ -17,6 +17,8 @@ export type BillDetails = {
   confirmed?: boolean;
   /** Its one payment record, a `PaymentStatusBadge`, once confirmed. */
   status?: ReactNode;
+  /** One plain line about it: "This one is paid automatically." */
+  note?: ReactNode;
 };
 
 export type BillOfferLabels = {
@@ -48,6 +50,8 @@ export type BillOfferProps = Omit<PanelProps, "children"> &
     /** Opens the bill on its site. Opening never pays. */
     onOpen?: () => void;
     openAction?: ReactNode;
+    /** The story and the rule of its Yes and Not now. */
+    answerBinding?: { readonly "data-story": string; readonly "data-quint": string };
     /** Its words, for another language. */
     labels?: Partial<BillOfferLabels>;
   };
@@ -58,7 +62,7 @@ export type BillOfferProps = Omit<PanelProps, "children"> &
  * @model spec/app/email.md
  * @design packages/design-system/design.md#windows
  */
-export function BillOffer({ company, amount, due, site, confirmed = false, status, onConfirm, onDismiss, onOpen, openAction, labels, className, ...props }: BillOfferProps) {
+export function BillOffer({ company, amount, due, site, confirmed = false, status, note, onConfirm, onDismiss, onOpen, openAction, answerBinding, labels, className, ...props }: BillOfferProps) {
   const l = { ...billLabels, ...labels };
   return (
     <Panel role="group" aria-label={l.heading(company)} className={cn("max-w-[760px] font-sans", className)} {...props}>
@@ -73,8 +77,9 @@ export function BillOffer({ company, amount, due, site, confirmed = false, statu
         </div>
       )}
       {site && <p className="m-0 mt-1.5 text-body leading-[26px] font-medium text-muted-foreground">{l.payLink(site)}</p>}
+      {note ? <p role="status" className="m-0 mt-3 text-body-lg leading-[30px] font-medium text-chrome">{note}</p> : null}
       {confirmed ? (
-        <div className="mt-5 flex items-center gap-4">
+        <div className="mt-5 flex flex-wrap items-center gap-4 empty:hidden">
           {openAction ?? (onOpen && (
             <Button variant="prominent" size="pill" onClick={onOpen}>
               <ExternalLink size={22} strokeWidth={2.2} aria-hidden />
@@ -83,15 +88,15 @@ export function BillOffer({ company, amount, due, site, confirmed = false, statu
           ))}
           {status}
         </div>
-      ) : (
+      ) : onConfirm && (
         <div className="mt-5 flex flex-wrap items-center gap-3">
           <span className="mr-2 text-body-lg leading-[30px] font-bold text-chrome">{l.question}</span>
-          <Button variant="prominent" size="pill" onClick={onConfirm}>
+          <Button variant="prominent" size="pill" {...answerBinding} data-tablet-only="true" onClick={onConfirm}>
             {l.yes}
           </Button>
-          <Button variant="tinted" size="pill" onClick={onDismiss}>
+          {onDismiss && <Button variant="tinted" size="pill" {...answerBinding} onClick={onDismiss}>
             {l.notNow}
-          </Button>
+          </Button>}
         </div>
       )}
     </Panel>

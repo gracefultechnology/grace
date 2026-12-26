@@ -69,13 +69,14 @@ pure def whyNot(facts: BillFacts): str = if (not(facts.paymentAllowed)) "Online 
 
 ### A later page changes the bill when it is being paid, nothing is due, or it shows a fee or an amount neither read before nor chosen
 
-The website can say more on its next page. A payment scheduled there, automatic payments that are on, nothing due, a fee not read before, or a balance other than the one read before is a change to the bill, and what was read before no longer stands. The amount she chose, with its fee, is no change: the next page repeats it. An account to pay from that shows only later adds to the bill and changes nothing she was asked about.
+The website can say more on its next page. A payment scheduled there, automatic payments that are on, nothing due, a fee not read before, or a due day or a balance other than the one read before is a change to the bill, and what was read before no longer stands. The amount she chose, with its fee, is no change: the next page repeats it. An account to pay from that shows only later adds to the bill and changes nothing she was asked about.
 
 ```quint
 pure def anotherAmount(held: Balance, shown: Balance, chosen: List[int]): bool =
   held.known and shown.known and shown.amount != held.amount and not(chosen.includes(shown.amount))
+pure def anotherDueDay(held: int, shown: int): bool = held > 0 and shown > 0 and held != shown
 pure def billMovedOn(held: BillFacts, shown: BillFacts, chosen: List[int]): bool =
-  underWay(shown) or nothingDue(shown) or anotherAmount(held.statement, shown.statement, chosen) or
+  underWay(shown) or nothingDue(shown) or anotherDueDay(held.dueDay, shown.dueDay) or anotherAmount(held.statement, shown.statement, chosen) or
   anotherAmount(held.minimum, shown.minimum, chosen) or anotherAmount(held.current, shown.current, chosen) or
   (shown.fee.known and shown.fee.amount > 0 and shown.fee != held.fee)
 pure def addsOnlyFunding(held: BillFacts, shown: BillFacts): bool =
@@ -139,6 +140,48 @@ pure def lawEveryAmountOfferedFitsTheBill(facts: BillFacts, funding: str, today:
 pure def lawABillBeingPaidOffersNoPayment(facts: BillFacts, funding: str, today: int): bool =
   (underWay(facts) or nothingDue(facts)) implies payChoices(facts, funding, today) == List()
 pure val fundingValues = Set("bank-ref", "other-bank", "")
+```
+
+### Grace reads back a payment only when the website's own review shows exactly what she chose
+
+The website's last page before a payment says how much, on which day and from which account, beside one button that sends it. When all three are there and each is what she chose, the tablet itself prepares the read-back from that page; Grace's agent cannot. When the page shows another amount, day, account or fee, it is not what she chose: there is no read-back, Grace points at no button that sends it, and she says what differs. Every sum of money on that page has to be one the tablet can place: what will be paid, a fee or charge under any name, an earlier payment, or a balance. When it cannot place one, or finds two different fees, there is no read-back and no ring either, and Grace asks her to check every amount on the page. She says no fee is shown only when that page itself shows none. When the page leaves one of the three out, keeps it in a box whose words the tablet is not given, or has two such buttons, nothing is guessed and there is no read-back.
+
+```quint
+type ReviewShown = { finalButtons: int, amounts: List[int], fee: Balance, unplaced: bool, days: List[int], accounts: List[str] }
+type ReviewMatch = NoReviewShown | ReviewMatches | ReviewDiffers | ReviewUnclear
+pure def differsFromChoice(pay: T::Proposal, reviewShown: ReviewShown): bool =
+  reviewShown.amounts.some(a => a != pay.amount and a != pay.amount + pay.fee) or reviewShown.days.some(d => d != pay.day) or
+  reviewShown.accounts.some(a => a != pay.funding) or (reviewShown.fee.known and reviewShown.fee.amount != pay.fee)
+pure def reviewMatch(pay: T::Proposal, reviewShown: ReviewShown): ReviewMatch =
+  if (reviewShown.finalButtons == 0) NoReviewShown
+  else if (differsFromChoice(pay, reviewShown)) ReviewDiffers
+  else if (reviewShown.unplaced) ReviewUnclear
+  else if (reviewShown.finalButtons == 1 and reviewShown.amounts.length() > 0 and reviewShown.days.length() > 0 and
+    reviewShown.accounts.length() > 0) ReviewMatches
+  else NoReviewShown
+pure def lawOnlyHerOwnChoiceIsReadBack(pay: T::Proposal, reviewShown: ReviewShown): bool =
+  reviewMatch(pay, reviewShown) == ReviewMatches implies
+    (reviewShown.amounts.every(a => a == pay.amount or a == pay.amount + pay.fee) and reviewShown.days.every(d => d == pay.day) and
+      reviewShown.accounts.every(a => a == pay.funding) and reviewShown.finalButtons == 1)
+pure def lawAPageThatLeavesOutADetailIsNotReadBack(pay: T::Proposal, reviewShown: ReviewShown): bool =
+  (reviewShown.amounts == List() or reviewShown.days == List() or reviewShown.accounts == List()) implies
+    reviewMatch(pay, reviewShown) != ReviewMatches
+pure def lawMoneyThatCannotBePlacedIsNotReadBack(pay: T::Proposal, reviewShown: ReviewShown): bool =
+  reviewShown.unplaced implies reviewMatch(pay, reviewShown) != ReviewMatches
+pure val payValues = Set(
+  { amount: 8420, fee: 0, currency: "USD", day: 1, funding: "bank-ref" }, { amount: 8420, fee: 25, currency: "USD", day: 1, funding: "bank-ref" },
+  { amount: 2500, fee: 0, currency: "USD", day: 2, funding: "other-bank" }
+)
+pure val sampleReviewShown: ReviewShown = {
+  finalButtons: 1, amounts: List(8420), fee: { known: false, amount: 0 }, unplaced: false, days: List(1), accounts: List("bank-ref")
+}
+pure val reviewShownValues = Set(
+  sampleReviewShown, { ...sampleReviewShown, finalButtons: 0 }, { ...sampleReviewShown, finalButtons: 2 },
+  { ...sampleReviewShown, amounts: List(8420, 2500) }, { ...sampleReviewShown, amounts: List() },
+  { ...sampleReviewShown, days: List(2) }, { ...sampleReviewShown, days: List() },
+  { ...sampleReviewShown, accounts: List("other-bank") }, { ...sampleReviewShown, accounts: List() },
+  { ...sampleReviewShown, fee: { known: true, amount: 25 } }, { ...sampleReviewShown, unplaced: true }
+)
 ```
 
 ### A page proves a payment only by saying so beside a number read from it, and a possible failure is not a failure

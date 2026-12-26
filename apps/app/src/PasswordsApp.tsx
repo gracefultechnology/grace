@@ -3,7 +3,7 @@ import { Button, Dialog, DialogActions, DialogClose, DialogContent, DialogTitle,
 import { Effect } from "effect";
 import { ChevronRight, KeyRound, Plus } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { mayManagePaymentCards, type LoginSummary, type PasswordGuide, type VaultIssue, type VaultNotice } from "../gen/app.ts";
+import { mayManagePaymentCards, offersPasswordLink, passwordsHaveNoBackup, type LoginSummary, type PasswordGuide, type VaultIssue, type VaultNotice } from "../gen/app.ts";
 import { useMachine } from "../gen/app.react.ts";
 import { sentBy } from "./actors.auth.vibe";
 import { Passwords, type PasswordAction } from "./passwords.vibe";
@@ -16,10 +16,12 @@ const vaultMessage: Record<VaultIssue, string> = {
   UnsupportedVault: "Passwords is available on your Grace tablet.",
   LostVaultKey: "This tablet can no longer open these saved passwords. Use each website’s password recovery.",
   VaultClosed: "Grace can’t verify the account that owns the saved passwords on this tablet.",
+  UnlinkedPasswords: "These passwords were saved on this tablet before you signed in to Grace. Link them to your account to open them.",
 };
 const noticeText: Record<VaultNotice, string> = {
   QuietVault: "",
   CancelledVaultAction: "Your saved passwords are still protected.",
+  SignInToLink: "To link these passwords, sign out of Grace in Settings and sign in again.",
   BackupUnavailable: "Backup and recovery is unavailable right now.",
   FailedVaultAction: "Something went wrong. Please try again.",
   SavedLogin: "Password saved.",
@@ -149,6 +151,11 @@ export function PasswordsApp() {
       {vault?.tag === "UnavailableVault" && (
         <EmptyState title={vaultMessage[vault.reason]}>
           {vault.reason === "LegacyAuthorization" && <Button variant="tinted" size="pill" onClick={() => act({ kind: "Unlock" })}>Open saved passwords</Button>}
+          {state && offersPasswordLink(state, "PasswordsPerson") && (
+            <Button variant="tinted" size="pill"
+              data-story='spec/app/setup.md, "Story: Keep my passwords private when the tablet account changes"' data-quint="mayBindPasswords"
+              onClick={() => act({ kind: "Link" })}>Link saved passwords</Button>
+          )}
         </EmptyState>
       )}
       {vault?.tag === "LockedVault" && <p role="status" className="text-body">Waiting for Passwords…</p>}
@@ -159,7 +166,12 @@ export function PasswordsApp() {
           onClick={() => act({ kind: "Cards" })}>Payment cards</Button>
       )}
       {state && state.notice !== "QuietVault" && <p role="status" className="text-body">{noticeText[state.notice]}</p>}
-      {state?.backupReady && <Button className="self-start" variant="tinted" size="pill" onClick={() => act({ kind: "Backup" })}>Backup and recovery</Button>}
+      {state && vault?.tag === "OpenVault" && vault.entries.length > 0 && passwordsHaveNoBackup(state) && (
+        <p className="text-body text-muted-foreground"
+          data-story='spec/app/setup.md, "Story: Back up and recover my saved passwords"' data-quint="passwordRecoveryOffered">Grace can’t back up these passwords right now. They are saved on this tablet.</p>
+      )}
+      {state?.backupReady && <Button className="self-start" variant="tinted" size="pill"
+        data-story='spec/app/setup.md, "Story: Back up and recover my saved passwords"' data-quint="passwordRecoveryOffered" onClick={() => act({ kind: "Backup" })}>Backup and recovery</Button>}
     </div>
   );
 }

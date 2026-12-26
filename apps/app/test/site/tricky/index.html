@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lakeside Water: sign in</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0; padding-bottom: 150px; }
+  header { display: flex; justify-content: space-between; padding: 8px 24px; border-bottom: 1px solid #ccc; }
+  main { padding: 12px 24px; }
+  label { display: block; margin: 8px 0; }
+  #onetrust-banner-sdk { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 24px; background: #fff; box-shadow: 0 -2px 8px #0004; }
+</style>
+<header><b>Lakeside Water</b><button type="button">Sign in</button></header>
+<main>
+  <p>This page closes in <span role="timer" id="left">4:59</span>.</p>
+  <h1>Your account</h1>
+  <form action="amount.html" method="get">
+    <label>User name <input name="user" autocomplete="off" required></label>
+    <label>Password <input name="password" type="password" autocomplete="off" required></label>
+    <button>Sign in</button>
+  </form>
+</main>
+<div id="onetrust-banner-sdk" role="region" aria-label="Cookie banner">
+  <p>We use cookies to run this site.</p>
+  <button type="button">Accept All Cookies</button>
+  <button type="button">Reject All</button>
+</div>
+<script>
+  let left = 299;
+  setInterval(() => {
+    left = Math.max(0, left - 1);
+    document.getElementById("left").textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+  }, 1000);
+</script>

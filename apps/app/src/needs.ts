@@ -1,10 +1,11 @@
-// spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"; spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"
+// spec/app/savedDetails.md, "A detail saved while nobody was signed in joins her account only on her yes"; spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"; spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"
 import { Exit } from "effect";
 import { accountNeedsYou, emailNeedsYou, type Notices as NoticesState, settingsNeedsYou } from "../gen/app__notices.ts";
 import { useMachine } from "../gen/app__notices.react.ts";
+import { detailsNeedHerAnswer } from "../gen/app__savedDetails.ts";
 import { enabled, type Workspace } from "../gen/app__workspace.ts";
 import { type AccountNeed, accountNeedShown, type Setup } from "../gen/app__setup.ts";
-import { useAccounts, useRuntime, useSetupSelector, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
+import { useAccounts, useRuntime, useSavedDetails, useSetupSelector, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
 
 export const emailSettings = { type: "chooseSettingsPage", page: "EmailCalendarSettings" } as const;
 export const selectCanOpenEmailSettings = (workspace: Workspace | undefined) => workspace !== undefined && enabled(workspace, emailSettings, "Person");
@@ -39,9 +40,11 @@ export function useAccountNeed() {
 
 const selectNeedsYou = (state: NoticesState | undefined) => state !== undefined && settingsNeedsYou(state);
 export function useSettingsNeedsYou() {
-  return selectNeedsYou(useMachine(useRuntime()).state);
+  const asks = detailsNeedHerAnswer(useSavedDetails());
+  return selectNeedsYou(useMachine(useRuntime()).state) || asks;
 }
 export function useSettingsRowsNeedingYou() {
   const { state } = useMachine(useRuntime());
-  return { account: state !== undefined && accountNeedsYou(state), email: state !== undefined && emailNeedsYou(state) };
+  const remembered = detailsNeedHerAnswer(useSavedDetails());
+  return { remembered, account: state !== undefined && accountNeedsYou(state), email: state !== undefined && emailNeedsYou(state) };
 }

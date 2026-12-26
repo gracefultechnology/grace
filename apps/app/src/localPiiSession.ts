@@ -8,6 +8,7 @@ export interface LocalPiiSession {
 export interface KnownSecretRedactionResult {
   readonly redacted: string;
   readonly replacementCount: number;
+  readonly outcome?: "checked" | "closed" | "unavailable";
 }
 
 export interface LocalPiiPort {

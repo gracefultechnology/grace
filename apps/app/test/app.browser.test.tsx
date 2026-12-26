@@ -1132,12 +1132,18 @@ it(`Open a control from the agent reply (spec/app/workspace.md, "Story: Open an 
     await expect.element(input).toHaveValue("");
     expect(requests).toHaveLength(4);
     expect(state().messages.some((message) => message.text.includes("c0mputer"))).toBe(false);
+    await act(() => input.fill("My password for Chase is sunshine"));
+    await act(() => userEvent.keyboard("{Enter}"));
+    await expect.element(input).toHaveValue("");
+    await expect.poll(() => state().messages.filter(({ text }) => text === "[Private information removed]")).toHaveLength(2);
+    expect(state().messages.some((message) => message.text.includes("sunshine"))).toBe(false);
+    expect(requests).toHaveLength(4);
 
     await act(() => input.fill("One more question"));
     await act(() => userEvent.keyboard("{Enter}"));
     await expect.poll(() => sentTurn(requests[4]?.body).said).toBe("One more question");
     expect(fitted.shown.split("\n").length).toBeLessThan(sentTurn(requests[4].body).shown.split("\n").length);
-    expect(JSON.stringify(requests)).not.toContain("c0mputer");
+    expect(JSON.stringify(requests)).not.toMatch(/c0mputer|sunshine/);
     await act(() => userEvent.click(page.getByRole("button", { name: "Close Grace" })));
     await expect.poll(() => stopped).toEqual([`/api/turns/${created[0].roomId}/abort`]);
     await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
@@ -2807,7 +2813,7 @@ it('Follow one reviewed plan across apps (spec/app/workspace.md, "Story: Follow 
     await tap(page.getByRole("button", { name: "Home", exact: true }));
     await openBrowserAndAsk();
     await send("fill my password");
-    await routeTo(page.getByText("Ask Grace to use a saved password.", { exact: true }));
+    await routeTo(page.getByText("Show or copy your login in Passwords, then type it on the page.", { exact: true }));
     await tap(page.getByRole("button", { name: "Home", exact: true }));
     await tap(page.getByRole("button", { name: "Page 7", exact: true }));
     await tap(page.getByRole("button", { name: /^Passwords\b/ }));
@@ -3258,17 +3264,21 @@ it('Approve the website’s exact label for one step (spec/app/workspace.md, "St
   }
 });
 
+const savedShortcuts = "grace:home:shortcuts:v1";
+const startWithDefaultShortcuts = () => {
+  const old = localStorage.getItem(savedShortcuts);
+  localStorage.removeItem(savedShortcuts);
+  onTestFinished(() => {
+    if (old === null) localStorage.removeItem(savedShortcuts);
+    else localStorage.setItem(savedShortcuts, old);
+  });
+};
+
 // spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"
 // spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
 // spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"
 it("adds a site once across subdomains, edits and restores shortcuts, and opens the saved URL after restart", async () => {
-  const key = "grace:home:shortcuts:v1";
-  const old = localStorage.getItem(key);
-  localStorage.removeItem(key);
-  onTestFinished(() => {
-    if (old === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, old);
-  });
+  startWithDefaultShortcuts();
   const native = fakePlugin(undefined, true);
   const first = tabletView(ManagedRuntime.make(application(native.plugin)));
   const openStory = 'spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"';
@@ -3306,7 +3316,7 @@ it("adds a site once across subdomains, edits and restores shortcuts, and opens 
     const addHeight = Number.parseFloat(getComputedStyle(save.element()).height);
     expect(addHeight).toBeGreaterThanOrEqual(48);
     await act(() => userEvent.click(save));
-    await expect.poll(() => localStorage.getItem(key)).toContain("My news");
+    await expect.poll(() => localStorage.getItem(savedShortcuts)).toContain("My news");
     // spec/app/notices.md, "A notice stays its whole lifetime unless the person closes it or acts"
     const added = page.getByText("Added My news to Home.");
     await expect.element(added).toBeVisible();
@@ -3333,7 +3343,7 @@ it("adds a site once across subdomains, edits and restores shortcuts, and opens 
     await act(() => page.getByRole("textbox", { name: "Name", exact: true }).fill("My newspaper"));
     expect(actionHeight("Save changes")).toBe(addHeight);
     await press("Save changes", "editShortcut");
-    await expect.poll(() => localStorage.getItem(key)).toContain("My newspaper");
+    await expect.poll(() => localStorage.getItem(savedShortcuts)).toContain("My newspaper");
     await press("Remove Wikipedia");
     await expect.element(button("Remove")).toBeVisible();
     expect(actionHeight("Remove")).toBe(addHeight);
@@ -3342,13 +3352,13 @@ it("adds a site once across subdomains, edits and restores shortcuts, and opens 
     await expect.element(button("Edit Wikipedia")).toBeVisible();
     await press("Remove Wikipedia");
     await press("Remove", "removeShortcut");
-    await expect.poll(() => localStorage.getItem(key)).not.toContain("wikipedia.org");
+    await expect.poll(() => localStorage.getItem(savedShortcuts)).not.toContain("wikipedia.org");
     const restore = button("Restore default shortcuts");
     await expect.element(restore).toBeInTheDocument();
     restore.element().closest("section")?.scrollIntoView({ block: "end" });
     await expect.poll(() => window.innerHeight - restore.element().getBoundingClientRect().bottom).toBeGreaterThanOrEqual(112);
     await press("Restore default shortcuts", "restoreDefaultShortcuts");
-    await expect.poll(() => localStorage.getItem(key)).toContain("wikipedia.org");
+    await expect.poll(() => localStorage.getItem(savedShortcuts)).toContain("wikipedia.org");
     await expect.element(button("Edit My newspaper")).toBeVisible();
   } finally {
     await first.dispose();
@@ -3358,4 +3368,103 @@ it("adds a site once across subdomains, edits and restores shortcuts, and opens 
   await press("Page 6");
   await press(/^My newspaper/, "openShortcut", openStory);
   await expect.poll(() => restart.calls("createSurface").at(-1)?.url).toBe("https://example.org/");
+});
+
+// spec/app/shortcuts.md, "Story: Choose the Spotify app where my tablet has it"
+it("The Spotify tile asks about Spotify's own app only where the real one can open, and opens it only on her tap", async () => {
+  const native = fakePlugin(undefined, true);
+  const android = { installed: true, genuine: false, lockTaskActive: false };
+  const opened: string[] = [];
+  const asked: string[] = [];
+  let starts = false;
+  startWithDefaultShortcuts();
+  const tablet = () => ManagedRuntime.make(application(native.plugin, undefined, {
+    native: false,
+    display: {
+      getDevice: () => Promise.resolve({ lockTaskActive: android.lockTaskActive }),
+      setBrightness: () => Promise.resolve(),
+      setVolume: () => Promise.resolve(),
+      officialApp: ({ app }) => { asked.push(app); return Promise.resolve({ ...android }); },
+      openOfficialApp: ({ app }) => { opened.push(app); return starts ? Promise.resolve() : Promise.reject(new Error("The app did not open")); },
+    },
+  }));
+  const first = await mount(tablet());
+  const button = (name: string | RegExp) => page.getByRole("button", { name, exact: true });
+  const press = (name: string | RegExp) => act(() => userEvent.click(button(name)));
+  const question = page.getByRole("dialog", { name: "Open the Spotify app or the website?" });
+  await press("Page 4");
+  await press(/^Spotify/);
+  await expect.poll(() => native.calls("createSurface").at(-1)?.url).toBe("https://open.spotify.com/");
+  await expect.element(question).not.toBeInTheDocument();
+
+  Object.assign(android, { genuine: true, lockTaskActive: true });
+  await press("Home");
+  await press("Page 4");
+  await press(/^Spotify/);
+  await expect.element(page.getByRole("textbox", { name: "Address" })).toBeVisible();
+  await expect.element(question).not.toBeInTheDocument();
+
+  android.lockTaskActive = false;
+  await press("Home");
+  await press("Page 4");
+  await press(/^Spotify/);
+  await expect.element(question).toBeVisible();
+  const choose = button("Open the Spotify app");
+  await expect.element(choose).toHaveAttribute("data-story", 'spec/app/shortcuts.md, "Story: Choose the Spotify app where my tablet has it"');
+  await expect.element(choose).toHaveAttribute("data-quint", "opensTheApp");
+  // spec/shared/calling.md, "A helper's tap on a button only Margaret may press shows as a point and is never dispatched"
+  await expect.element(choose).toHaveAttribute("data-tablet-only", "true");
+  await press("Not now");
+  await expect.element(question).not.toBeInTheDocument();
+  expect(opened).toEqual([]);
+
+  await press(/^Spotify/);
+  await press("Open the Spotify app");
+  await expect.element(page.getByRole("alert").filter({ hasText: "The Spotify app did not open." })).toBeVisible();
+  starts = true;
+  await press("Open the Spotify app");
+  await expect.element(question).not.toBeInTheDocument();
+  expect(opened).toEqual(["spotify", "spotify"]);
+
+  await press(/^Spotify/);
+  android.lockTaskActive = true;
+  await press("Open the Spotify app");
+  await expect.element(page.getByRole("alert").filter({ hasText: "The Spotify app did not open." })).toBeVisible();
+  expect(opened).toHaveLength(2);
+  await press("Use the website");
+  await expect.element(page.getByRole("textbox", { name: "Address" })).toBeVisible();
+  expect(new Set(asked)).toEqual(new Set(["spotify"]));
+
+  await press("Home");
+  await press("Page 4");
+  await press(/^YouTube/);
+  await expect.element(page.getByRole("textbox", { name: "Address" })).toHaveValue("https://www.youtube.com/");
+  expect(new Set(asked)).toEqual(new Set(["spotify"]));
+
+  await first.dispose();
+  localStorage.setItem(savedShortcuts, JSON.stringify({ items: [
+    { id: "spotify-web-player", title: "My music", subtitle: "Music", url: "https://open.spotify.com/", kind: "CustomShortcut" },
+    { id: "spotify-2", title: "Spotify", subtitle: "Songs", url: "https://example.org/", kind: "CustomShortcut" },
+  ] }));
+  android.lockTaskActive = false;
+  asked.length = 0;
+  opened.length = 0;
+  await mount(tablet());
+  await press("Page 4");
+  await press(/^My music/);
+  await expect.element(question).toBeVisible();
+  starts = false;
+  await press("Open the Spotify app");
+  await expect.element(page.getByRole("alert").filter({ hasText: "The Spotify app did not open." })).toBeVisible();
+  await press("Use the website");
+  await expect.element(page.getByRole("textbox", { name: "Address" })).toHaveValue("https://open.spotify.com/");
+  expect(opened).toEqual(["spotify"]);
+
+  asked.length = 0;
+  await press("Home");
+  await press("Page 4");
+  await press(/^Spotify/);
+  await expect.element(page.getByRole("textbox", { name: "Address" })).toHaveValue("https://example.org/");
+  await expect.element(question).not.toBeInTheDocument();
+  expect(asked).toEqual([]);
 });

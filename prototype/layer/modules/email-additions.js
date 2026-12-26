@@ -16,6 +16,41 @@ if (!X.mail.items.some((mail) => mail.id === CHASE_EMAIL.id)) {
   X.mail.items.splice(afterClinic || X.mail.items.length, 0, CHASE_EMAIL);
 }
 
+const WATER_BILL = { id: 'gx-water', payee: 'Riverside Water', site: 'riversidewater.com', amount: '$64.20', due: addD(D0, 9), answer: '', reminder: '', saidPaid: false };
+const FAKE_BILL = { id: 'gx-fake-bill', address: 'billing@riversidewater-pay.co' };
+if (!X.mail.items.some((mail) => mail.id === WATER_BILL.id)) {
+  X.mail.items.push(
+    { id: WATER_BILL.id, from: WATER_BILL.payee, av: 'R:#2F6F8F', subj: 'Your water bill is ready', time: 'Monday', unread: false, folder: 'inbox',
+      body: `Hello Margaret, your water bill for the account ending 4471 is ready. Amount due: ${WATER_BILL.amount}. Due date: ${dLong(WATER_BILL.due)}.` },
+    { id: FAKE_BILL.id, from: WATER_BILL.payee, av: 'R:#7A7A7A', subj: 'Your water bill is overdue', time: 'Monday', unread: false, folder: 'inbox',
+      body: `Dear customer, your bill is overdue. Amount due: $389.00. Pay it today at riversidewater-pay.co.` },
+  );
+}
+const billStory = (story, quint) => ` data-story='spec/app/bills.md, "Story: ${story}"' data-quint="${quint}"`;
+const OFFER = 'See a bill that came by email, and say if it is mine';
+const LIST = 'Grace keeps one record of each of my bills';
+const REMIND = 'Remind me before my bill is due';
+function waterRow() {
+  const B = WATER_BILL;
+  if (B.answer === 'no') return '';
+  const head = (sub, buttons) => `<div class="a-att" data-t="mybill" style="margin-top:14px;flex-wrap:wrap"${billStory(OFFER, 'billOffered')}><span class="ft" style="color:var(--gx-site-brand)">${axi('file', 26, 2)}</span><div><div class="a-ttl" style="font-size:22px">A bill from ${B.payee} · ${B.amount} · Due ${esc(dLong(B.due))}</div><div class="a-sub">${esc(sub)}</div></div><span class="a-btns">${buttons}</span></div>`;
+  if (!B.answer) return head(`Is this your bill? This email came from ${B.site}.`, `<button class="a-btn prom" data-ax="gx-mail-bill:yes" data-t="mybill-yes"${billStory(LIST, 'answerBill')}>Yes</button><button class="a-btn" data-ax="gx-mail-bill:no" data-t="mybill-no"${billStory(LIST, 'answerBill')}>Not now</button>`);
+  if (B.saidPaid) return head('You told me you paid this one.', '');
+  const reminded = B.reminder ? `I’ll remind you on ${dLong(addD(B.due, -3))} at 9:00 am.` : '';
+  return head(`To pay, ask me to open ${B.payee} by its name.${reminded ? ` ${reminded}` : ''}`, `${B.reminder ? '' : `<button class="a-btn" data-ax="gx-mail-bill:remind" data-t="mybill-remind"${billStory(REMIND, 'keepReminder')}>Remind me 3 days before</button>`}<button class="a-btn" data-ax="gx-mail-bill:paid" data-t="mybill-paid"${billStory(LIST, 'sayPaid')}>I paid it</button>`);
+}
+LAYER.act('mail-bill', (choice) => {
+  const B = WATER_BILL;
+  const reminders = LAYER.need('reminders');
+  if (choice === 'yes' || choice === 'no') B.answer = choice;
+  if (choice === 'remind' && !B.reminder) B.reminder = reminders.remindOnce({ title: `${B.payee} bill, ${B.amount}`, day: addD(B.due, -3), at: 540 });
+  if (choice === 'paid') {
+    B.saidPaid = true;
+    if (B.reminder) reminders.forget(B.reminder);
+    B.reminder = '';
+  }
+});
+
 const recitalMail = X.mail.items.find((mail) => mail.id === 'susan');
 const recitalPhotos = X.files.photos.filter((photo) => /Lily’s recital/.test(photo.from || '')).map((photo) => photo.k);
 if (recitalMail && recitalPhotos.length) recitalMail.photos = recitalPhotos;
@@ -60,6 +95,8 @@ function readerAdditions(html) {
     const bill = LAYER.need('chaseBill');
     if (bill) out += `<div style="max-width:880px;margin-top:8px">${bill.row('Email')}</div>`;
   }
+  if (mail.id === WATER_BILL.id) out += `<div style="max-width:880px;margin-top:8px">${waterRow()}</div>`;
+  if (mail.id === FAKE_BILL.id && out.includes(anchor)) out = out.replace(anchor, `<div class="a-att" role="note" data-t="mybill-caution" style="margin:0 0 18px;max-width:880px"${billStory(OFFER, 'billOffered')}><span class="ft">${axi('mail', 26, 2)}</span><div><div class="a-ttl" style="font-size:22px">This may not be a real bill. Don’t pay it from this email.</div><div class="a-sub">It was sent by ${esc(FAKE_BILL.address)}.</div></div></div>${anchor}`);
   return out;
 }
 
@@ -178,6 +215,8 @@ LAYER.hook('axState', (original) => function () {
     const event = eventOf(APPOINTMENT_EMAILS[mail.id].eventId);
     extra.push(event && !event.draft ? `Under the subject: “On your calendar · ${whenOf(event)}” (target incal; tapping it opens the event).` : event ? 'Under the subject: a draft of this appointment is waiting for her yes.' : 'Under the subject: an “Add to calendar” button (target addcal).');
   }
+  if (mail && mail.id === WATER_BILL.id) extra.push(WATER_BILL.answer === 'no' ? '' : WATER_BILL.saidPaid ? 'Under the email: “You told me you paid this one.” The website has not said so.' : WATER_BILL.answer ? `Under the email: a bill from ${WATER_BILL.payee}, ${WATER_BILL.amount}, she said it is hers, with “I paid it” (target mybill-paid)${WATER_BILL.reminder ? '' : ' and “Remind me 3 days before” (target mybill-remind)'}.` : `Under the email: a bill from ${WATER_BILL.payee}, ${WATER_BILL.amount}. “Is this your bill?” Yes (target mybill-yes) or Not now (target mybill-no). Only her own tap answers.`);
+  if (mail && mail.id === FAKE_BILL.id) extra.push('Above the email: “This may not be a real bill. Don’t pay it from this email.”');
   if (mail && mail.id === CHASE_EMAIL.id) {
     const bill = LAYER.need('chaseBill');
     extra.push(bill && bill.result() ? `Under the email: ${bill.result()}.` : bill && bill.unconfirmed() ? `Under the email: “A bill from Chase · ${CHASE_BILL.amount} · Sent ${tLab(CHASE_BILL.submittedAt)}, not confirmed yet” with a “Check with Chase” button (target checkchase). ${bill.unconfirmed()}` : `Under the email: “A bill from Chase · ${CHASE_BILL.amount} ${CHASE_BILL.dueWords()}” with a “Help me pay this bill” button (target paybill).`);

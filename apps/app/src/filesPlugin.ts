@@ -19,6 +19,8 @@ export interface FilesPort {
   list(input: { lease: string }): Promise<unknown>;
   preview(input: { lease: string; id: string; page: number; small?: boolean; width?: number }): Promise<unknown>;
   content(input: { lease: string; id: string }): Promise<unknown>;
+  pageText?(input: { lease: string; id: string; page: number }): Promise<unknown>;
+  sendingCopy?(input: { lease: string; id: string; page: number }): Promise<unknown>;
   pick?(input: { lease: string; kind: "photo" | "pdf" }): Promise<unknown>;
   capture?(input: { lease: string }): Promise<unknown>;
   importDownload?(input: { lease: string; name: string; type: string; website: string; since: number }): Promise<unknown>;
@@ -39,26 +41,3 @@ export interface FilesPort {
 export type FilesClient = FilesPort;
 
 export const filesPlugin = Capacitor.isPluginAvailable("GraceFiles") ? registerPlugin<FilesPort>("GraceFiles") : undefined;
-
-// spec/app/files.md, "Read it to me reads the page on screen, never a paper set aside or kept for Susan only"
-const fileVoice = (): SpeechSynthesis | undefined =>
-  typeof window !== "undefined" && typeof SpeechSynthesisUtterance === "function" ? window.speechSynthesis : undefined;
-
-export const canSpeakFiles = (): boolean => fileVoice() !== undefined;
-
-export function speakFileText(text: string, told: (speaking: boolean) => void): void {
-  const synth = fileVoice();
-  if (!synth) {
-    told(false);
-    return;
-  }
-  const utterance = new SpeechSynthesisUtterance(text);
-  utterance.onstart = () => { told(true); };
-  utterance.onend = () => { told(false); };
-  utterance.onerror = () => { told(false); };
-  synth.speak(utterance);
-}
-
-export function cancelFileSpeech(): void {
-  if (typeof window !== "undefined") window.speechSynthesis?.cancel();
-}
