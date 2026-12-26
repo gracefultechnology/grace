@@ -17,9 +17,9 @@ import { reportCorrelatedLoad, reportCorrelatedProgress } from "./correlatedLoad
 import { NativePage } from "../src/nativePage.vibe"
 import { LinkObservation, Url, type PageActionCommand } from "../src/nativePage.schema.ts"
 import { buildWalkthroughReview, Walkthrough, walkthrough, walkthroughOwner } from "../src/walkthrough.vibe"
-import { findUncheckedAuthorizationCheckbox, formatAmbiguousTargetReason, formatRedactedPageLines, incompatibleOperationReason, resolveWalkthroughTarget, splitInlineFieldLabels, stepEvidence, summarizeRedactedPage, type WalkthroughStepOperation } from "../src/walkthrough.schema.ts"
+import { findUncheckedAuthorizationCheckbox, formatAmbiguousTargetReason, formatRedactedPageLines, incompatibleOperationReason, resolveSelectOption, resolveWalkthroughTarget, splitInlineFieldLabels, summarizeRedactedPage, stepEvidence, type WalkthroughStepOperation } from "../src/walkthrough.schema.ts"
 import { sameSiteOrigin } from "../src/origin.ts"
-import { isBlockedLoopbackNavigation, opensWebsite, resolveOpeningActions, resolveWorkspaceOpeningActions, websiteToOffer } from "../src/openOffer.ts"
+import { answerOffer, isBlockedLoopbackNavigation, opensWebsite, resolveOpeningActions, resolveWorkspaceOpeningActions, websiteToOffer } from "../src/openOffer.ts"
 import { routineWalkthroughGuideDetail } from "../src/actions.vibe"
 import { browserPointTargets, formatEarlierWalkthroughDetails, hasPrivateMessageContent, screen, walkthroughStatusLines } from "../src/context.vibe"
 import { initial as initialAccounts } from "../gen/app__accounts.ts"
@@ -82,6 +82,7 @@ function stubNativePage(
     visibleMenuChild: () => Effect.succeed(false),
     pointAt: () => Effect.succeed(true),
     clearGuide: () => Effect.void,
+    privateField: () => false,
     claim: () => Effect.void,
     create: () => Effect.void,
     place: () => Effect.void,
@@ -1098,6 +1099,21 @@ it.live("STALE_REF from viewport resize retries once with fresh snapshotId on sa
   }
 })
 
+// spec/app/execution.md, "The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it"
+it("A question, a pause or a change of mind is never taken as a yes to opening a website", () => {
+  const screen = { onInternet: false, expanded: true, skipWatch: false }
+  const action = { kind: "beginTask", task: "WebWalkthrough", goal: "Open Portal", site: "https://portal.example", name: "Portal" } as const
+  const answered = (stage: "open" | "watch", words: string) => answerOffer({ stage, action }, words, screen)?.kind
+  const unsure = ["Are you sure?", "Are you sure", "Please wait", "Hold on, please", "Is that okay?", "Yes?", "I changed my mind, please"]
+  assert.deepStrictEqual(unsure.map((words) => [answered("open", words), answered("watch", words)]), unsure.map(() => [undefined, undefined]))
+  const refused = ["No, don't open it", "No, don’t go there", "No, I don't want to open it", "No, I changed my mind", "Not now", "Cancel"]
+  assert.deepStrictEqual(refused.map((words) => [answered("open", words), answered("watch", words)]), refused.map(() => [undefined, undefined]))
+  const unwatched = ["No", "No, go ahead", "No, just show me", "No, I don't need to watch"]
+  assert.deepStrictEqual(unwatched.map((words) => answered("watch", words)), unwatched.map(() => "open" as const))
+  const agreed = ["Yes please", "That's right", "Okay, go ahead"]
+  assert.deepStrictEqual(agreed.map((words) => [answered("open", words), answered("watch", words)]), agreed.map(() => ["ask" as const, "open" as const]))
+})
+
 it.live("Already-open beginTask stays on page, Review and Confirm is Routine, unconfirmed review page never falsely settles, and incompatible step ops refuse without pausing", () => effect {
   let stage: "home" | "checkout" | "review" | "loginRedirect" | "wizardStep" | "confirmed" = "home"
   let domRevision = 1
@@ -1169,6 +1185,8 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
           ? [
               { id: "e-method", tag: "select", role: "combobox", label: "Payment Method", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#methodId", consequence: "stage", options: [{ label: "New checking account", value: "", disabled: false, selected: true }, { label: "Checking ending 1048", value: "m1", disabled: false, selected: false }] },
               { id: "e-deductible", tag: "select", role: "combobox", label: "Deductible", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#deductible", consequence: "stage", options: [{ label: "$500 Deductible — $1620.00/yr", value: "500", disabled: false, selected: true }, { label: "$1,000 Deductible — $1380.00/yr", value: "1000", disabled: false, selected: false }] },
+              { id: "e-time", tag: "select", role: "combobox", label: "Visit time", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#time", consequence: "stage", options: ["10:00 AM", "12:00 PM", "2:00 PM", "3:00 PM"].map((label) => ({ label, value: label, disabled: label === "2:00 PM", selected: false })) },
+              { id: "e-day", tag: "select", role: "combobox", label: "Visit day", href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#day", consequence: "stage", options: ["1", "2", "15"].map((label) => ({ label, value: label, disabled: false, selected: false })) },
               { id: "e-bal-radio", tag: "input", type: "radio", role: "radio", label: "Current Balance $1,670.32", href: null, checked: false, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "pay" }, targetSelector: "#bal-radio", consequence: "stage" },
               { id: "e-routing", tag: "input", type: "text", role: "textbox", label: "Routing number", href: null, inViewport: true, disabled: false, sensitive: "bank-account", form: { index: 0, name: "pay" }, targetSelector: "#routing", consequence: "person_only" },
               { id: "e-opt-card", tag: "input", type: "text", role: "textbox", label: "Card Number (only if paying by Card)", href: null, inViewport: true, disabled: false, sensitive: "payment-card", form: { index: 1, name: "echeck" }, targetSelector: "#opt-card", consequence: "person_only" },
@@ -1464,6 +1482,19 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     uncheckedAuthBoxDetected = findUncheckedAuthorizationCheckbox(authBoxSummary)?.id === "e-auth" && findUncheckedAuthorizationCheckbox(homeSummary) === undefined
     invalidSelectKind = (try guide.step({ operation: "select", target: "e-deductible", option: "$9,999 Deductible" })).kind
     phaseAfterInvalidSelect = (try desk.get()).execution.phase
+    // spec/app/execution.md, "Story: Get help on the website I chose"
+    const beforeTaken = executed.length
+    const takenTime = try guide.step({ operation: "select", target: "e-time", option: "2:00 PM" })
+    const noSuchDay = try guide.step({ operation: "select", target: "e-day", option: "5" })
+    const takenDispatched = executed.length - beforeTaken
+    try Effect.try(() => {
+      const times = (taken: boolean) => ({ id: "e-time", tag: "select", label: "Visit time", href: null, inViewport: true, targetSelector: "#time", options: ["10:00 AM", "12:00 PM", "2:00 PM", "3:00 PM"].map((label) => ({ label, value: label, disabled: taken && label === "2:00 PM", selected: false })) })
+      assert.deepStrictEqual([takenTime.kind, noSuchDay.kind, takenDispatched], ["Refused", "Refused", 0])
+      assert.match(takenTime.kind === "Refused" ? takenTime.reason : "", /“2:00 PM” is not available/u)
+      assert.deepStrictEqual(resolveSelectOption("2:00 pm", times(true)), { kind: "taken", label: "2:00 PM", available: ["10:00 AM", "12:00 PM", "3:00 PM"] })
+      assert.deepStrictEqual(resolveSelectOption("2:00 PM", times(false)), { kind: "matched", label: "2:00 PM" })
+      assert.deepStrictEqual(resolveSelectOption("12:00 PM (noon)", times(true)), { kind: "matched", label: "12:00 PM" })
+    })
     toReviewKind = (try guide.step({ operation: "click", target: "e-review-btn" })).kind
     const reviewSummary = try guide.currentSummary()
     submitBtnConsequence = reviewSummary?.targets.find((item) => item.id === "e-submit-pay")?.consequence

@@ -60,7 +60,7 @@ module node {
             reply({ sid: "RM_p7", name: "grace-call-hh_pass7" })
             return
           }
-          const refused = url.startsWith("/3/device/") || url.endsWith("/messages:send")
+          const refused = url.startsWith("/3/device/") || url.endsWith("/messages:send") || url.endsWith("/actions/hangup") || url === "/v1/places:searchText"
             ? refusePush(url, requests.filter((request) => request.url === url).length) : undefined
           if (refused) {
             reply({ error: refused.error }, refused.status)
@@ -75,7 +75,7 @@ module node {
             reply({ name: "projects/grace-companion/messages/1" })
             return
           }
-          if (url.includes("/fail-upstream")) {
+          if (url === "/v1/customers") {
             reply({ error: "upstream_down" }, 500)
             return
           }
@@ -241,6 +241,11 @@ function createTrackedTxDb(baseDb: EnclaveDbClient) {
   }
 }
 
+effect function checkUntilNothingDue(db: EnclaveDbClient, env: EnclaveEnv) {
+  let due = true
+  while (due) due = try checkDueReminder(db, env)
+}
+
 effect function setupTrackedPass7() {
   try seedPass7Household()
   const store = try Store
@@ -304,7 +309,7 @@ effect function invokeRoute(options: {
   }
 }
 
-describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Push, Zone-2 HTTP, Invite Lookup, Concierge Lifecycle, Platform Services (spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic")`, () => {
+describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Push, Zone-2 HTTP, Invite Lookup, Concierge Lifecycle, Platform Services (spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic")`, () => {
   it.effect("enforces strict CORS allowlist (Capacitor, localhost, configured companion/app origins) and blocks foreign origins", () => effect {
     provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
       try seedPass7Household()
@@ -428,6 +433,20 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         body: { action: "invite", memberId: "new_daughter", name: "Claire", role: "FamilyMember" },
       })
       try expectDeep(issuedInvite.status, 201)
+      const editorInvite = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/circle",
+        body: { action: "invite", memberId: "david", name: "David", role: "CaregiverEditor" },
+      })
+      try expectDeep(editorInvite.status, 201)
+      // spec/companion/index.md, "The join page names who invited and lists, in words, exactly the access she chose"
+      const editorLookup = try invokeRoute({
+        method: "GET",
+        path: `/api/product/enclave/companion/pairing/invite?code=${encodeURIComponent(String(editorInvite.body.inviteToken ?? ""))}`,
+        unauthenticated: true,
+      })
+      try expectDeep([editorLookup.body.invitedBy, editorLookup.body.invitedName, editorLookup.body.role], ["Susan", "David", "CaregiverEditor"])
+      try expectDeep(editorLookup.body.grants, { call: true, screen: false, help: false, calendar: true, alerts: true })
       const inviteCode = String(issuedInvite.body.inviteToken ?? "")
 
       const validLookup = try invokeRoute({
@@ -578,7 +597,7 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep([primaryLk.identity, primaryLk.transport, decodeJwtPayload(primaryLk.token).sub], ["primary", "livekit", "primary"])
       try expectDeep(egressServer.requests.some((r) => r.url === "/twirp/livekit.RoomService/CreateRoom"), true)
       try expectDeep(egressServer.requests.some((r) => r.url === "/3/device/apns-voip-tok-1"), true)
-      try expectDeep(egressServer.requests.some((r) => r.url === "/v1/projects/grace-companion/messages:send"), true)
+      try expectDeep(egressServer.requests.some((r) => r.url === "/v1/projects/grace-companion/messages:send"), false, "a phone nobody called stays quiet")
 
       const zone2Apns = try invokeRoute({
         method: "POST",
@@ -588,6 +607,114 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       })
       try expectDeep(zone2Apns.status, 200)
       try expectDeep(zone2Apns.body.dispatched, true)
+
+      // spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
+      const regIphone = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/companion/push-token",
+        body: { deviceId: "iphone-susan-alerts", platform: "apns", token: "apns-tok-3" },
+        account: "acc_p7_primary",
+      })
+      try expectDeep(regIphone.status, 200)
+      const familyAlerts = [
+        [{ action: "reportHomeHazard", kind: "GasSmell" }, "home_problem", "Something at home needs you.", "1"],
+        [{ action: "askSusanForHelp" }, "she_asked", "She asked for your help.", "2"],
+      ] as const
+      for (const [ask, category, text, alertNumber] of familyAlerts) {
+        const before = egressServer.requests.length
+        const alerted = try invokeRoute({ method: "POST", path: "/api/product/enclave/circle", body: ask, account: "acc_p7_senior", env: fullEnv })
+        try expectDeep([alerted.status, alerted.body.pushDispatched], [200, 3], category)
+        const sent = egressServer.requests.slice(before)
+        const phone = parseJsonObject(sent.find((r) => r.url === "/3/device/apns-tok-3")?.body ?? "")
+        const eventId = phone.eventId
+        const alert = { title: "Grace", body: text }
+        try expectDeep(phone, { aps: { alert, category, "content-available": 1 }, eventId, category, alertNumber }, category)
+        try expectDeep(parseJsonObject(sent.find((r) => r.url === "/v1/projects/grace-companion/messages:send")?.body ?? ""), {
+          message: { token: "fcm-tok-2", notification: alert, android: { priority: "HIGH" }, data: { eventId, category, alertNumber } },
+        }, category)
+      }
+
+      // spec/shared/calling.md, "Story: Call someone from the tablet"
+      const callStore = try Store
+      const calling = (account: string, body?: unknown, env = fullEnv) => effect {
+        const res = try invokeRoute({
+          method: body === undefined ? "GET" : "POST", path: "/api/product/enclave/calling", account, env,
+          ...(body === undefined ? {} : { body, headers: { "x-grace-system-secret": systemSecret } }),
+        })
+        const state = res.body.state as { readonly phase: string; readonly endReason: string; readonly missedFrom: string } | undefined
+        return [res.status, state?.phase, state?.endReason, state?.missedFrom]
+      }
+      const ringLonger = (seconds: number) => callStore.transaction(effect (tx) => {
+        try tx.query("UPDATE grace_calling_sessions SET updated_at = updated_at - make_interval(secs => $1)", [seconds])
+      })
+      const susanRings = { event: { type: "ringFromPhone", who: "primary", wantsScreen: false, privateContext: "" } }
+      const beforeMissed = egressServer.requests.length
+      const missedPushes = () => egressServer.requests.slice(beforeMissed).filter((r) => r.body.includes("missed_call")).map((r) => r.url)
+      try ringLonger(40)
+      try expectDeep(try calling("acc_p7_senior", { action: "sfuJoined", who: "senior" }), [200, "Ringing", "NotEnded", ""])
+      try expectDeep([(try calling("acc_p7_senior"))[1], (try calling("acc_p7_primary", susanRings))[0]], ["Ringing", 403], "40 seconds in, it still rings")
+      try ringLonger(21)
+      try expectDeep(try calling("acc_p7_senior"), [200, "Ended", "Missed", ""], "nobody answered for a minute")
+      try expectDeep((try calling("acc_p7_senior"))[1], "Ended")
+      try expectDeep(missedPushes(), ["/3/device/apns-tok-3"], "only the person she called hears it, once")
+      try expectDeep((try calling("acc_p7_primary", susanRings)).slice(0, 2), [200, "Ringing"], "the next call goes through")
+      try ringLonger(61)
+      try expectDeep((try calling("acc_p7_primary", susanRings)).slice(0, 2), [200, "Ringing"], "a new call ends the old one first")
+      const clockDb = createStoreEnclaveDbClient(callStore)
+      try checkUntilNothingDue(clockDb, fullEnv)
+      try expectDeep((try calling("acc_p7_senior"))[1], "Ringing", "the clock leaves a young ring alone")
+      try ringLonger(61)
+      try TestClock.adjust("1 minute")
+      try expectDeep(try checkDueReminder(clockDb, fullEnv), true)
+      const settled = try callStore.transaction(effect (tx) => {
+        return try tx.query("SELECT state_json->>'phase' AS phase, state_json->>'missedFrom' AS missed FROM grace_calling_sessions")
+      })
+      try expectDeep(settled, [{ phase: "Ended", missed: "primary" }], "it ends with no screen open")
+      try expectDeep(missedPushes().length, 1, "a call to her sends no missed alert to the family")
+      const placeAgain = { event: { type: "placeCall", callee: "primary", wantsScreen: false, privateContext: "" } }
+      try expectDeep((try calling("acc_p7_senior", placeAgain, { ...fullEnv, LIVEKIT_BAA_URL: "http://127.0.0.1:1" })).slice(0, 2), [503, "Ended"])
+      try expectDeep((try calling("acc_p7_senior"))[1], "Ended", "a call that could not start is not left ringing")
+
+      // spec/shared/calling.md, "At most four people are ever in or ringing on one call"
+      const herTablet = { deviceId: "tablet-1", platform: "fcm", token: "fcm-tablet" }
+      try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/companion/push-token", body: herTablet, account: "acc_p7_senior" })).status, 200)
+      const heard = effect (category: string, account: string, body: unknown) => {
+        const before = egressServer.requests.length
+        const [status, phase] = try calling(account, body)
+        const devices = egressServer.requests.slice(before).filter((r) => r.body.includes(category))
+          .map((r) => r.url.startsWith("/3/device/") ? r.url.slice("/3/device/".length) : /"token":"([^"]+)"/.exec(r.body)?.[1])
+        return [status, phase, devices.toSorted()]
+      }
+      const call = (callee: string) => ({ event: { type: "placeCall", callee, wantsScreen: false, privateContext: "" } })
+      const addEd = { event: { type: "invitePerson", who: "senior", person: "editor" } }
+      try expectDeep(try heard("incoming_call", "acc_p7_senior", call("primary")), [200, "Ringing", ["apns-tok-3", "apns-voip-tok-1"]])
+      try expectDeep(try heard("incoming_call", "acc_p7_senior", { action: "sfuJoined", who: "senior" }), [200, "Ringing", []])
+      try expectDeep(try heard("incoming_call", "acc_p7_primary", { action: "sfuJoined", who: "primary" }), [200, "Live", []])
+      try expectDeep(try heard("incoming_call", "acc_p7_senior", addEd), [200, "Live", ["fcm-tok-2"]], "the person added to a call hears it ring")
+      try expectDeep(try heard("incoming_call", "acc_p7_senior", { event: { type: "leaveCall", who: "senior" } }), [200, "Ended", []])
+      try expectDeep(try heard("incoming_call", "acc_p7_primary", susanRings), [200, "Ringing", ["fcm-tablet"]], "her tablet rings, and no other phone")
+      try ringLonger(61)
+      try expectDeep((try calling("acc_p7_senior"))[1], "Ended")
+      try expectDeep((try heard("incoming_call", "acc_p7_senior", call("primary")))[1], "Ringing")
+      try expectDeep(try heard("missed_call", "acc_p7_concierge", { action: "tickRing", elapsedSec: 60 }), [200, "Ended", ["apns-tok-3"]], "only the person she called hears she missed it")
+
+      // spec/shared/careCircle.md, "Role permissions exclude revoked members, restrict passwords strictly to senior and Admin, and bar the concierge from documents, passwords or spend control"
+      const alertAfterRemoval = effect () => {
+        const before = egressServer.requests.length
+        const alerted = try invokeRoute({ method: "POST", path: "/api/product/enclave/circle", body: { action: "askSusanForHelp" }, account: "acc_p7_senior", env: fullEnv })
+        return [alerted.status, alerted.body.pushDispatched, egressServer.requests.slice(before).some((r) => r.body.includes("fcm-tok-2"))]
+      }
+      try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/circle", body: { action: "revoke", memberId: "editor" } })).status, 200)
+      const removedStore = try Store
+      const keptTokens = try removedStore.transaction(effect (tx) => {
+        return try tx.query("SELECT member_id FROM grace_push_tokens WHERE member_id = 'editor'")
+      })
+      try expectDeep(keptTokens, [])
+      try expectDeep(try alertAfterRemoval(), [200, 2, false])
+      try removedStore.transaction(effect (tx) => {
+        try tx.query("INSERT INTO grace_push_tokens (household_id, member_id, device_id, platform, token) VALUES ('hh_pass7', 'editor', 'android-ed', 'fcm', 'fcm-tok-2')")
+      })
+      try expectDeep(try alertAfterRemoval(), [200, 2, false], "a phone left from an earlier removal")
 
       const zone2Places = try invokeRoute({
         method: "POST",
@@ -601,13 +728,28 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep(placesReq?.headers["x-goog-api-key"], "places-test")
       try expectDeep((placesReq?.headers["x-goog-fieldmask"] ?? "").includes("places.id"), true)
 
+      const elsewhere = try Effect.promise(() => startLoopbackProviderServer(() => undefined))
+      try (effect {
+        const steered = try invokeRoute({
+          method: "POST",
+          path: "/api/product/enclave/zone2/dispatch",
+          body: {
+            vendor: "GooglePlacesVendor",
+            payload: { placeCategoryQuery: "licensed plumber" },
+            targetPath: elsewhere.origin.replace("http://", "/\\"),
+          },
+          env: fullEnv,
+        })
+        try expectDeep(elsewhere.requests, [])
+        try expectDeep([steered.status, steered.body.target], [200, `${egressServer.origin}/v1/places:searchText`])
+      }).pipe(Effect.ensuring(Effect.promise(() => elsewhere.close())))
+
       const zone2Fail = try invokeRoute({
         method: "POST",
         path: "/api/product/enclave/zone2/dispatch",
         body: {
           vendor: "StripeVendor",
           payload: { householdId: "hh_opaque", planCode: "plus" },
-          targetPath: "/fail-upstream",
         },
         env: fullEnv,
       })
@@ -623,11 +765,11 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
   it.effect("The enclave wakes for a tablet-zone reminder with Companion closed, rechecks answers and sends only an opaque alert", () => effect {
     provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
       const { trackedDb, observedDepths, recordDepth } = try setupTrackedPass7()
-      let refusal: "FirstOnly" | "Always" | "AppRemoved" = "FirstOnly"
+      let refusal: "FirstOnly" | "Always" | "AppRemoved" | "None" = "FirstOnly"
       const relay = try Effect.promise(() => startLoopbackProviderServer(recordDepth, (url, count) =>
         refusal === "Always" ? { status: url.startsWith("/3/device/") ? 503 : 404, error: "temporarily_unavailable" }
           : refusal === "AppRemoved" ? { status: url.startsWith("/3/device/") ? 410 : 404, error: "UNREGISTERED" }
-          : count === 1 ? { status: 503, error: "temporarily_unavailable" } : undefined))
+          : refusal === "FirstOnly" && count === 1 ? { status: 503, error: "temporarily_unavailable" } : undefined))
       try (effect {
       const env = baseEnv({
         FCM_ORIGIN: relay.origin, FCM_PROJECT_ID: "grace-companion", FCM_AUTH_TOKEN: "test-fcm",
@@ -659,7 +801,7 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       const owner = (zone: string) => invokeRoute({ method: "GET", path, account: senior, headers: { "x-grace-tablet-zone": zone } })
       const prefs = (quiet: boolean, missedRemindersOn = true) => invokeRoute({
         method: "POST", path: "/api/product/enclave/companion/notifications",
-        body: { action: "save", data: { quiet, missedRemindersOn } }, account: primary,
+        body: { action: "save", data: { quiet, quietFrom: "08:00", quietTo: "21:00", missedRemindersOn } }, account: primary,
       })
       const register = (account: string, token: string, platform = "fcm") => invokeRoute({
         method: "POST", path: "/api/product/enclave/companion/push-token",
@@ -825,7 +967,102 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep((try register(primary, "primary-phone")).status, 200)
       try expectDeep((try register(primary, "primary-iphone", "apns")).status, 200)
       try expectDeep([try alerts(env), try check(), messages().length], ["AlertsOn", true, 11], "Told once the phone registers again")
+      // spec/companion/notifications.md, "A watched reminder pushes only an hour and two minutes after its time, only if unanswered, and an unreachable tablet is never called a missed reminder"
+      try expectDeep((try replace([{ ...plan, id: "short", timeIso: "8 am", startDate: "2024-12-18" }])).status, 200)
+      try TestClock.setTime(Date.parse("2024-12-18T14:02:00Z"))
+      try expectDeep([try check(), messages().length], [true, 12], "A reminder at 8 am tells her family too")
+      // spec/app/calendar.md, "An occurrence not answered within the hour is missed, and the family hears only of one they asked to"
+      const countsFrom = Date.parse("2024-12-19T19:00:00Z")
+      try TestClock.setTime(countsFrom)
+      try expectDeep((try replace([{ ...plan, id: "afternoon", recurrence: "Daily", startDate: "2024-12-19", countsFrom }])).status, 200)
+      try expectDeep((try caregiver()).body.tabletWatches, [], "A time already past when it was added is not watched")
+      try check()
+      try expectDeep(messages().length, 12, "Nor told to her family")
+      const edited = try invokeRoute({
+        method: "POST", path, account: primary, body: { action: "upsert", reminder: { ...plan, id: "afternoon", title: "Afternoon walk", recurrence: "Daily", startDate: "2024-12-19" } },
+      })
+      try expectDeep(edited.status, 200)
+      try check()
+      try expectDeep((try caregiver()).body.tabletWatches, [], "Nor watched after an edit from an older app that leaves out when it was added")
+      try TestClock.setTime(Date.parse("2024-12-20T14:02:00Z"))
+      try check()
+      try expectDeep(messages().length, 13, "Its next time is")
+
+      // spec/shared/careCircle.md, "Quiet hours run from the start time up to the end time, across midnight when they start later than they end"
+      try expectDeep((try invokeRoute({
+        method: "POST", path: "/api/product/enclave/companion/notifications", account: primary,
+        body: { action: "save", data: { quiet: true, quietFrom: "22:00", quietTo: "07:00", quietZone: "America/Chicago", missedRemindersOn: true } },
+      })).status, 200)
+      try expectDeep((try replace([
+        { ...plan, id: "morning", startDate: "2024-12-21" },
+        { ...plan, id: "bedtime", startDate: "2024-12-21", timeIso: "10:05 pm" },
+      ])).status, 200)
+      try TestClock.setTime(Date.parse("2024-12-21T14:02:00Z"))
+      try expectDeep([try check(), messages().length], [true, 14], "A morning reminder is told outside the chosen hours")
+      try TestClock.setTime(Date.parse("2024-12-22T04:07:00Z"))
+      try expectDeep([try check(), messages().length, try check()], [true, 14, false], "The chosen hours hold it in the phone's own time zone")
+      try TestClock.setTime(Date.parse("2024-12-22T12:59:00Z"))
+      try expectDeep([try check(), messages().length], [false, 14])
+      try TestClock.setTime(Date.parse("2024-12-22T13:00:00Z"))
+      try expectDeep([try check(), messages().length], [true, 15], "It is told when the chosen hours end")
       try expectDeep((try replace([])).status, 200)
+
+      // spec/companion/notifications.md, "Each source has one push kind, and only a problem at home, her ask and her missed call come through in quiet hours"
+      refusal = "None"
+      try TestClock.setTime(Date.parse("2024-12-22T14:30:00Z"))
+      try expectDeep((try register("acc_p7_family", "family-phone")).status, 200)
+      try expectDeep((try register("acc_p7_helper", "helper-phone")).status, 200)
+      try expectDeep((try register(primary, "primary-voip", "apns_voip")).status, 200)
+      const shop = (body: Record<string, unknown>, account = senior) => invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/grocery", account, body, env })
+      try expectDeep((try shop({ action: "setUpStore", kind: "Groceries", channel: "InstacartList" }, primary)).status, 200)
+      const askForOk = (id: string) => effect {
+        try expectDeep((try shop({ action: "buildReviewableCart", id, kind: "Groceries", channel: "InstacartList", itemCount: 3, totalCents: 900000, totalKnown: true, restricted: false, deliveryNote: "Leave at the door" })).status, 200)
+        const before = relay.requests.length
+        const asked = try shop({ action: "requestCoSign", id })
+        try expectDeep([asked.status, asked.body.error], [200, undefined])
+        return try alertsSince(before)
+      }
+      const alertsSince = (before: number) => effect {
+        return relay.requests.slice(before).map((r) => {
+          const sent = parseJsonObject(r.body)
+          const message = sent.message as { readonly token: string; readonly data: { readonly category: string } } | undefined
+          return message === undefined ? [r.url, sent.category] : [message.token, message.data.category]
+        }).sort()
+      }
+      const bothCaregivers = [["/3/device/primary-iphone", "needs_ok"], ["other-phone", "needs_ok"], ["primary-phone", "needs_ok"]]
+      try expectDeep(try askForOk("ok-now"), bothCaregivers, "only the people who can give the OK hear about it")
+      try expectDeep((try shop({ action: "declineGroceryCart", id: "ok-now" }, primary)).status, 200)
+      try expectDeep((try shop({ action: "cancelGroceryOrder", id: "ok-now" })).status, 200)
+      try expectDeep((try prefs(true)).status, 200)
+      try expectDeep(try askForOk("ok-answered"), [], "nobody is woken in quiet hours")
+      try expectDeep((try shop({ action: "declineGroceryCart", id: "ok-answered" }, primary)).status, 200)
+      try expectDeep((try shop({ action: "cancelGroceryOrder", id: "ok-answered" })).status, 200)
+      try expectDeep(try askForOk("ok-later"), [])
+      const heldAt = relay.requests.length
+      try check()
+      try expectDeep((try replace([])).status, 200)
+      try check()
+      try expectDeep(try alertsSince(heldAt), [], "still held while quiet hours are on")
+      try expectDeep((try prefs(false)).status, 200)
+      try checkUntilNothingDue(trackedDb, env)
+      try expectDeep(try alertsSince(heldAt), bothCaregivers, "the one still waiting goes out once when quiet hours end")
+      try expectDeep((try prefs(false)).status, 200)
+      try checkUntilNothingDue(trackedDb, env)
+      try expectDeep((try alertsSince(heldAt)).length, 3)
+      try expectDeep((try shop({ action: "declineGroceryCart", id: "ok-later" }, primary)).status, 200)
+      try expectDeep((try shop({ action: "cancelGroceryOrder", id: "ok-later" })).status, 200)
+      // spec/shared/careCircle.md, "Quiet hours run from the start time up to the end time, across midnight when they start later than they end"
+      try TestClock.setTime(Date.parse("2024-12-22T18:00:00Z"))
+      try expectDeep((try prefs(true)).status, 200)
+      try checkUntilNothingDue(trackedDb, env)
+      const heldTonight = relay.requests.length
+      try expectDeep(try askForOk("ok-tonight"), [])
+      try TestClock.setTime(Date.parse("2024-12-23T03:00:00Z"))
+      try checkUntilNothingDue(trackedDb, env)
+      try expectDeep(try alertsSince(heldTonight), bothCaregivers, "an OK asked for in quiet hours goes out when the chosen hours end by themselves")
+      for (const memberId of ["family", "helper"]) {
+        try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/companion/pairing", account: `acc_p7_${memberId}`, body: { action: "removeThisPhone", data: { householdId: "hh_pass7", memberId, deviceId: "phone" } } })).status, 200)
+      }
 
       // spec/companion/index.md, "Remove this phone forgets the circle, and the household can end the session"
       const store = try Store
@@ -931,7 +1168,39 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
           "med.household edits",
         )
 
+        // spec/concierge/medicationsAndRefills.md, "Every scheduled day that passes lowers the supply, the household can correct it, and the refill offer shows at 7 days or less"
+        const medicines = (method: "GET" | "POST", account: string, body?: Record<string, unknown>) =>
+          invokeRoute({ method, path: "/api/product/enclave/concierge/medications", account, ...(body === undefined ? {} : { body }) })
+        const daysLeft = (res: { readonly body: Record<string, unknown> }) =>
+          (res.body.state as { meds: ReadonlyArray<{ medId: string; daysSupplyRemaining: number }> }).meds.map((m) => [m.medId, m.daysSupplyRemaining])
+        const pills = (medId: string, daysSupply: number) => ({ action: "addMedicine", medId, name: "Lisinopril", rxCui: "314076", daysSupply, refillsLeft: 2, controlled: false, expectedCopay: 1000 })
+        try TestClock.setTime(Date.parse("2026-12-01T15:00:00Z"))
+        try expectDeep((try invokeRoute({ method: "GET", path: "/api/product/enclave/reminders", account: "acc_p7_senior", headers: { "x-grace-tablet-zone": "America/New_York" } })).status, 200)
+        try expectDeep(daysLeft(try medicines("POST", "acc_p7_senior", pills("m-count", 30))), [["m-count", 30]], "a new medicine keeps the days she typed")
+        const store = try Store
+        try store.transaction(effect (tx) => {
+          try tx.query("UPDATE grace_concierge_verticals SET state_json = state_json - 'countedDay' WHERE vertical = 'medications'")
+        })
+        try expectDeep(daysLeft(try medicines("GET", "acc_p7_primary")), [["m-count", 30]], "a list saved before days were counted starts today")
+        try TestClock.setTime(Date.parse("2026-12-27T04:30:00Z"))
+        try expectDeep([daysLeft(try medicines("GET", "acc_p7_senior")), daysLeft(try medicines("GET", "acc_p7_primary"))], [[["m-count", 5]], [["m-count", 5]]], "25 of her own days passed, counted once")
+        try expectDeep(daysLeft(try medicines("POST", "acc_p7_senior", pills("m-new", 30))), [["m-count", 5], ["m-new", 30]])
+        const lowRefill = try medicines("POST", "acc_p7_senior", { action: "requestPharmacyRefill", medId: "m-count", fulfilment: "Pickup" })
+        try expectDeep([lowRefill.status, lowRefill.body.error], [409, "concierge_medications_no_refill_channel"])
+        const askedRefill = try invokeRoute({
+          method: "POST", path: "/api/product/enclave/concierge/medications", account: "acc_p7_senior", env: voiceEnv, dbOverride: trackedDb,
+          body: { action: "requestPharmacyRefill", medId: "m-count", fulfilment: "Pickup", ivrCall: { poolDid: "+15135550111", pharmacyRef: "+15135550122" } },
+        })
+        try expectDeep([askedRefill.status, askedRefill.body.error], [200, undefined], "at 5 days the pharmacy can be asked")
+        try TestClock.setTime(Date.parse("2026-12-28T15:00:00Z"))
+        try expectDeep(daysLeft(try medicines("POST", "acc_p7_senior", { action: "correctSupply", medId: "m-new", daysSupply: 20 })), [["m-count", 3], ["m-new", 20]], "a corrected count is not lowered for days already past")
+        try expectDeep(daysLeft(try medicines("GET", "acc_p7_senior")), [["m-count", 3], ["m-new", 20]])
+        for (const medId of ["m-count", "m-new"]) try expectDeep((try medicines("POST", "acc_p7_senior", { action: "removeMedicine", medId })).status, 200)
+        try TestClock.setTime(0)
+
         try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "setUpServices", homeAddress: "123 Oak St" } })).status, 200, "setUpServices")
+        const addressInRequest = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "askForHelp", jobId: "j-p7", category: "Plumber", summary: "Leaky sink at 123 oak st" }, account: "acc_p7_senior" })
+        try expectDeep([addressInRequest.status, addressInRequest.body.reason], [422, "AddressLeakInQuoteSummary"], "her address is kept out of the request")
         try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "askForHelp", jobId: "j-p7", category: "Plumber", summary: "Leaky sink" }, account: "acc_p7_senior" })).status, 200, "askForHelp")
         try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "checkTrustedPros", jobId: "j-p7" }, account: "acc_p7_concierge" })).status, 200, "checkTrustedPros")
         const placesRes = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "searchGooglePlaces", jobId: "j-p7", categoryQuery: "plumber" }, account: "acc_p7_concierge", env: voiceEnv, dbOverride: trackedDb })
@@ -1080,6 +1349,32 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       })
       try expectDeep([wellComplete.status, wellComplete.body.error], [200, undefined], "wellComplete")
       try expectDeep((wellComplete.body.state as Record<string, unknown>).checkInStatus, "CheckInCompleted")
+      // spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"
+      const wellness = (action: string, more: Record<string, unknown> = {}) => effect {
+        const res = try invokeRoute({ method: "POST", path: "/api/product/enclave/wellness", body: { action, ...more }, account: "acc_p7_senior" })
+        const state = res.body.state as { readonly checkInStatus: string; readonly checkInsToday: number } | undefined
+        return [res.status, state?.checkInStatus, state?.checkInsToday]
+      }
+      const refusedCheckIn = [403, undefined, undefined]
+      try TestClock.setTime(Date.parse("2026-12-10T13:00:00Z"))
+      for (let answers = 1; answers <= 3; answers++) try expectDeep(try wellness("completeCheckIn"), [200, "CheckInCompleted", answers], "she answers with nobody offering first")
+      try expectDeep(try wellness("completeCheckIn"), refusedCheckIn, "three a day at most")
+      try TestClock.setTime(Date.parse("2026-12-11T04:59:00Z"))
+      try expectDeep((try wellness("setProactiveOptOut", { optedOut: true }))[0], 200)
+      try expectDeep((try wellness("setProactiveOptOut", { optedOut: false }))[0], 200)
+      try expectDeep(try wellness("snoozeCheckIn"), refusedCheckIn, "still her same evening, whatever the settings did")
+      try TestClock.setTime(Date.parse("2026-12-11T13:00:00Z"))
+      try expectDeep((try wellness("setQuietHours", { active: true }))[0], 200)
+      try expectDeep(try wellness("completeCheckIn"), refusedCheckIn, "quiet hours")
+      try expectDeep((try wellness("setQuietHours", { active: false }))[0], 200)
+      try expectDeep((try wellness("setProactiveOptOut", { optedOut: true }))[0], 200)
+      try expectDeep(try wellness("completeCheckIn"), refusedCheckIn, "she opted out")
+      try expectDeep((try wellness("setProactiveOptOut", { optedOut: false }))[0], 200)
+      try expectDeep(try wellness("snoozeCheckIn"), [200, "CheckInSnoozed", 1], "a new day starts again")
+      try expectDeep(try wellness("completeCheckIn"), refusedCheckIn, "later today means no more today")
+      try TestClock.setTime(Date.parse("2026-12-12T13:00:00Z"))
+      try expectDeep(try wellness("completeCheckIn"), [200, "CheckInCompleted", 1])
+      try TestClock.setTime(0)
 
       const attestNowIso = new Date(try Clock.currentTimeMillis).toISOString()
       const bareLeaseDenied = try invokeRoute({
@@ -1211,9 +1506,15 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
   it.effect("allows household members to joinCall with LiveKit and SeniorOwner to quoteRide and requestQuotes outside DB lock", () => effect {
     provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
       const { trackedDb, observedDepths, recordDepth } = try setupTrackedPass7()
-      const providerServer = try Effect.promise(() => startLoopbackProviderServer(recordDepth))
+      let placeSearch: { readonly status: number; readonly error: string } | undefined
+      const providerServer = try Effect.promise(() => startLoopbackProviderServer(
+        recordDepth,
+        (url) => url.endsWith("/actions/hangup") ? { status: 422, error: "call_already_ended" }
+          : url === "/v1/places:searchText" ? placeSearch : undefined,
+      ))
       const fullEnv = baseEnv({
         GRACE_ENABLE_VIDEO_CALLING: "true",
+        GRACE_ENABLE_REMOTE_CONTROL: "true",
         LIVEKIT_BAA_URL: providerServer.origin,
         LIVEKIT_API_KEY: "lk_key_wave2",
         LIVEKIT_API_SECRET: "lk_secret_wave2_32bytes_minimum_ok",
@@ -1272,12 +1573,23 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep([joinedLk.identity, joinedLk.transport, joinedLk.roomName], ["primary", "livekit", "grace-call-hh_pass7"])
       try expectDeep(typeof joinedLk.token === "string" && joinedLk.token.split(".").length === 3, true)
 
+      const asked = try postCalling({ event: { type: "askScreen", who: "primary" } }, { account: "acc_p7_primary" })
+      const askedState = asked.body.state as Record<string, unknown>
+      try expectDeep([asked.status, askedState.sharePhase, askedState.managedPrimary], [200, "ShareAsked", ""], "her yes is asked for outside the Managed care plan")
+      const lapsed = try postCalling({ event: { type: "tickShare", elapsedSec: 60 } }, { account: "acc_p7_senior" })
+      try expectDeep([lapsed.status, (lapsed.body.state as Record<string, unknown>).sharePhase], [200, "NotSharing"])
+
       const linkLostWh = try sendWebhook({ event: "participant_connection_aborted", room: roomMeta, participant: { identity: "primary" } })
       try expectDeep([linkLostWh.status, (linkLostWh.body.state as Record<string, unknown>).reconnecting], [200, ["primary"]])
       const linkRestoredWh = try sendWebhook({ event: "participant_joined", room: roomMeta, participant: { identity: "primary" } })
       try expectDeep([linkRestoredWh.status, (linkRestoredWh.body.state as Record<string, unknown>).reconnecting], [200, []])
       const primaryLeftWh = try sendWebhook({ event: "participant_left", room: roomMeta, participant: { identity: "primary" } })
       try expectDeep([primaryLeftWh.status, (primaryLeftWh.body.state as Record<string, unknown>).phase], [200, "Ended"])
+
+      const managed = try invokeRoute({ method: "POST", path: "/api/product/enclave/circle", body: { action: "changeCarePlan", targetPlan: "ManagedMemorySupport" }, account: "acc_p7_senior", env: fullEnv, dbOverride: trackedDb })
+      try expectDeep([managed.status, managed.body.error], [200, undefined], "changeCarePlan")
+      const managedSync = try postCalling({ action: "syncCircle" }, { headers: { "x-grace-system-secret": systemSecret } })
+      try expectDeep([managedSync.status, (managedSync.body.state as Record<string, unknown>).managedPrimary], [200, "primary"], "the countdown needs the Managed care plan")
 
       try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/rides", body: { action: "setUpRideVendor", provider: "UberHealth" }, account: "acc_p7_primary" })).status, 200)
       try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/rides", body: { action: "configureRides", fareCapCents: 6000, askEveryTime: false, mobility: "Standard", riderPhone: "MobilePhone" }, account: "acc_p7_primary" })).status, 200)
@@ -1346,6 +1658,31 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       const asks = ((seniorHomeQuotes.body.state as Record<string, unknown>).asks ?? []) as ReadonlyArray<unknown>
       try expectDeep([jobs[0]?.phase, asks.length, seniorHomeQuotes.body.quote], ["Asking", 0, undefined])
       try expectDeep(Array.isArray(seniorHomeQuotes.body.candidates) && seniorHomeQuotes.body.candidates.length > 0, true)
+      // spec/concierge/homeServices.md, "Story: Find and hire help"
+      const askWithSearch = effect (jobId: string, answer: typeof placeSearch, summary = "Loose porch rail") => {
+        placeSearch = answer
+        const asked = try invokeRoute({
+          method: "POST",
+          path: "/api/product/enclave/concierge/home-services",
+          body: { action: "requestQuotes", jobId, category: "Handyman", summary },
+          account: "acc_p7_senior",
+          env: fullEnv,
+          dbOverride: trackedDb,
+        })
+        placeSearch = undefined
+        const saved = try invokeRoute({ method: "GET", path: "/api/product/enclave/concierge/home-services", account: "acc_p7_primary" })
+        const job = (((saved.body.state as Record<string, unknown>).jobs ?? []) as ReadonlyArray<Record<string, unknown>>).find((j) => j.id === jobId)
+        if (job !== undefined) {
+          const cancelled = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "cancelService", jobId }, account: "acc_p7_senior" })
+          try expectDeep(cancelled.status, 200, `cancel ${jobId}`)
+        }
+        return [asked.status, asked.body.searchedPlaces, asked.body.candidates, job?.phase]
+      }
+      try expectDeep(try askWithSearch("job-nobody-found", { status: 200, error: "" }), [200, false, [], "Asking"], "nobody found: her family still sees that she asked")
+      try expectDeep(try askWithSearch("job-search-down", { status: 503, error: "unavailable" }), [200, false, [], "Asking"], "search down: her family still sees that she asked")
+      const beforePrivate = providerServer.requests.length
+      const withPrivate = try askWithSearch("job-private", undefined, "Fix the rail, I take metformin for diabetes")
+      try expectDeep([withPrivate, providerServer.requests.length], [[422, undefined, undefined, undefined], beforePrivate], "private health details in the words are still refused")
       const seniorTrusted = try invokeRoute({
         method: "POST",
         path: "/api/product/enclave/concierge/home-services",
@@ -1380,6 +1717,23 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep(parseJsonObject(dialCall?.body ?? "").from, "+15135550100", "requestQuotes uses TELNYX_FROM_NUMBER not TELNYX_VOICE")
       const voiceAfterQuotes = try invokeRoute({ method: "GET", path: "/api/product/enclave/concierge/voice", account: "acc_p7_concierge" })
       try expectDeep((voiceAfterQuotes.body.currentCall as Record<string, unknown>).phase, "Dialing", "requestQuotes persisted voice state")
+      // spec/concierge/outboundVoice.md, "Outbound calls use only the unpublished A-attested shared DID pool and retain zero seconds of raw audio"
+      const callingEnv = { ...fullEnv, TELNYX_FROM_NUMBER: "+15135550100" }
+      const calledPros = (res: { readonly body: Record<string, unknown> }) => (res.body.call as Record<string, unknown> | undefined)?.businessName
+      const savedJob = (res: { readonly body: Record<string, unknown> }, id: string) =>
+        (((res.body.state as Record<string, unknown> | undefined)?.jobs ?? []) as ReadonlyArray<Record<string, unknown>>).some((job) => job.id === id)
+      const whileRinging = try askHome("job-senior-4", "Electrician", callingEnv)
+      try expectDeep([whileRinging.status, savedJob(whileRinging, "job-senior-4"), calledPros(whileRinging)], [200, true, undefined], "asked while a call is ringing: saved, no second call")
+      const store = try Store
+      try store.transaction(effect (tx) => {
+        try tx.query("UPDATE grace_concierge_voice_calls SET updated_at = NOW() - INTERVAL '11 minutes' WHERE household_id = 'hh_pass7'")
+      })
+      const afterUnanswered = try askHome("job-senior-5", "YardWork", callingEnv)
+      try expectDeep([afterUnanswered.status, savedJob(afterUnanswered, "job-senior-5"), calledPros(afterUnanswered)], [200, true, "Riverside Plumbing"], "a call nobody took up does not block the next one")
+      const hungUp = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/voice", body: { action: "end" }, account: "acc_p7_concierge", env: callingEnv })
+      try expectDeep([hungUp.status, (hungUp.body.state as Record<string, unknown> | undefined)?.phase], [200, "CallEnded"], "the carrier had already ended the call")
+      const afterEnded = try askHome("job-senior-6", "Errands", callingEnv)
+      try expectDeep([afterEnded.status, savedJob(afterEnded, "job-senior-6"), calledPros(afterEnded)], [200, true, "Riverside Plumbing"], "a call that ended does not block the next one")
       const shredObserved: number[] = []
       const shredRes = try invokeRoute({
         method: "POST",

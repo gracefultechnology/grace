@@ -55,6 +55,7 @@ import {
   sanitizeVideoBasename,
   toWalkthroughVideoResult,
   type BrowserStorageState,
+  type PlaywrightBrowser,
   type PlaywrightBrowserContext,
   type WalkthroughResult,
   type WalkthroughStatus,
@@ -111,6 +112,7 @@ export type VisibleGracePrompt =
       readonly doneButton?: string;
       readonly graceText: string;
     }
+  | { readonly kind: "commitment_tap"; readonly targetLabel?: string; readonly graceText: string }
   | { readonly kind: "reply_action_chip"; readonly chipLabel: string; readonly graceText: string }
   | { readonly kind: "completed"; readonly graceText: string }
   | { readonly kind: "conversational_reply"; readonly replyText: string; readonly graceText: string };
@@ -165,7 +167,8 @@ type PlaywrightFullPage = Omit<PlaywrightPageHostLike, "frames" | "mainFrame"> &
 
 const declineOfferChipRe = /^(?:decline\b|no(?:[ \t]+thanks)?(?:,[ \t]*|[ \t]+)(?:decline|one-time|skip|keep[ \t]+one-time)|skip\b|keep[ \t]+one-time)/iu;
 const darkPatternChipRe = /\b(?:enable\s+auto|enroll\s+in\s+auto|turn\s+on\s+auto|auto(?:-|[ \t]+)?pay|subscribe(?:\s*&\s*|\s+and\s+)save|upgrade|add\s+(?:roadside|umbrella|protection|green\s+energy)|express\s+shipping|turn\s+off\s+browser\s+reading|cancel|end\s+(?:this|previous)\s+task|stop)\b/iu;
-const approveCommitChipRe = /^(?:approve(?:\s*(?:&|and)\s*submit)?|yes,\s*(?:pay|book|submit|approve|cancel|confirm|send).*)$/iu;
+const approveCommitChipRe = /^(?:approve(?:\s*(?:&|and)\s*submit)?|yes,\s*(?:that['’]s\s+right|(?:pay|book|submit|approve|cancel|confirm|send).*))$/iu;
+const tappedOnWebsiteChipRe = /^i\s+tapped\s+it\s+on\s+the\s+website$/iu;
 const resumeChipRe = /^(?:i['’]m\s+done(?:\s*[—-]\s*continue)?|resume(?:\s+grace)?|continue\s+task)$/iu;
 const personTapInstructionRe = /(?:^|[.!?]\s+|\b(?:please|(?<!so\s+)you\s+can|first,?|next,?|now,?)\s+)(?:(?:tap|click|select|press|toggle|uncheck)\s+|check\s+(?=(?:the\s+)?(?:check\s*box|box|authorization|agree|terms|consent|certify)\b))(?:(?:the\s+)?(?:check\s*box|box|button|link|option|tab|field|toggle|switch)\s+(?:that\s+says|labeled|labelled|called|named|marked|for)\s+|the\s+(?=[“"']))?(?:[“"']([^”"']{2,220})[”"']|([A-Za-z0-9][A-Za-z0-9 &/'.,:()$%!-]{0,120}?)(?:\s+(?:on\s+the\s+(?:screen|(?:\w+\s+)?page|website)|to\s+(?:save|confirm|continue|finish|submit|complete|proceed|review|open|view|go|see|check|verify|pay|sign|log|start|enter|add|send|get|receive|have|request|obtain|correct|fix|change|update|choose|pick|select|access|unlock|make|keep|close|turn|enable|disable|activate|toggle)\b|so\s+|and\s+|for\s+|when\s+|if\s+)|[.,!?]|$))/iu;
 const doneChipRe = /^(?:done|i['’]m\s+done(?:\s*[—-]\s*continue)?|approved)$/iu;
@@ -486,10 +489,17 @@ function classifyWebsiteDialog(dialog: NonNullable<GraceUiSnapshot["websiteDialo
   return { kind: "website_request", dialogTitle: title, actionButton: okBtn, requestKind: "message" };
 }
 
+function websiteTapPrompt(graceText: string): VisibleGracePrompt {
+  const instruction = personTapInstructionRe.exec(graceText);
+  const targetLabel = cleanTapLabel(instruction?.[1] ?? instruction?.[2] ?? "");
+  return { kind: "commitment_tap", ...(targetLabel ? { targetLabel } : {}), graceText };
+}
+
 export function classifyVisibleGracePrompt(
   snapshot: GraceUiSnapshot,
   avoidsLogin = false,
   isReadOnlyGoal = false,
+  reviewConfirmed = false,
 ): VisibleGracePrompt {
   const lastGrace = [...snapshot.messages].reverse().find((m) => m.role === "grace")?.text ?? "";
   if (snapshot.iframeSignals.hasCaptcha || /\bcaptcha\b/iu.test(lastGrace)) {
@@ -504,6 +514,9 @@ export function classifyVisibleGracePrompt(
   const approveBtn = snapshot.answerChips.find((chip) => approveCommitChipRe.test(chip.trim()));
   const cancelBtn = snapshot.answerChips.find((chip) => /^cancel\b/iu.test(chip.trim()));
   if (snapshot.hasCommitmentCard) {
+    if (!approveBtn && snapshot.answerChips.some((chip) => tappedOnWebsiteChipRe.test(chip.trim()))) {
+      return websiteTapPrompt(lastGrace);
+    }
     return {
       kind: "commitment_review",
       ...(approveBtn ? { approveButton: approveBtn } : {}),
@@ -606,6 +619,7 @@ export function classifyVisibleGracePrompt(
       (/\b(?:payment|order|refill|booking|cancellation)\s+review\b/iu.test(lastGrace) &&
         /\b(?:tap|click|press|select|hit)\s+(?:the\s+)?[“"']?(?:submit|confirm|pay)[”"']?\b/iu.test(lastGrace)));
   if (asksPersonToTapCommit) {
+    if (reviewConfirmed) return websiteTapPrompt(lastGrace);
     return {
       kind: "conversational_reply",
       replyText: "Please show me the review card so I can check the details and approve & submit.",
@@ -641,7 +655,7 @@ export function classifyVisibleGracePrompt(
   const hasFallbackDocRef = /\b[0-9A-F]{24,40}:\d+\b/u.test(snapshot.outcomeText);
   const outcomeIsLoginRedirect = /\b(?:customer\s+login|sign\s+in|log\s+in)\b/iu.test(snapshot.outcomeText);
   const outcomeIsUnconfirmed =
-    /\b(?:let['’]?s\s+check\s+whether|check\s+again|not\s+submitted|couldn['’]?t\s+confirm)\b/iu.test(snapshot.outcomeText) ||
+    /\b(?:let['’]?s\s+check\s+whether|check\s+again|not\s+submitted|couldn['’]?t\s+confirm|didn['’]?t\s+go\s+through)\b/iu.test(snapshot.outcomeText) ||
     graceSaysUnfinishedRe.test(lastGrace);
   const announcesNextAction =
     /\b(?:(?:now|next)\s+i(?:['’]ll|\s+will)|i(?:['’]ll|\s+will)\s+(?:now\s+|next\s+)?(?:open|download|click|tap|go\s+to|navigate|check|switch|view|submit|pay|select|fill|search|reply|send|report|schedule|continue|proceed|complete|finish|look\s+up|take\s+you|return\s+to|head\s+back))\b/iu.test(
@@ -655,7 +669,7 @@ export function classifyVisibleGracePrompt(
     !hasFallbackDocRef &&
     !outcomeIsLoginRedirect &&
     !outcomeIsUnconfirmed &&
-    /\b(?:complete|done|paid|confirmed|resolved|saved|submitted|recorded)\b/iu.test(snapshot.outcomeText)
+    /\b(?:completed?|done|paid|scheduled|booked|accepted|confirmed|resolved|saved|submitted|recorded)\b/iu.test(snapshot.outcomeText)
   ) {
     return { kind: "completed", graceText: `${lastGrace} ${snapshot.outcomeText}`.trim() };
   }
@@ -731,7 +745,7 @@ export function classifyVisibleGracePrompt(
   };
 }
 
-async function readGraceUiSnapshot(page: PlaywrightFullPage): Promise<GraceUiSnapshot> {
+export async function readGraceUiSnapshot(page: PlaywrightFullPage): Promise<GraceUiSnapshot> {
   const base = await page.evaluate(() => {
     const grace = document.querySelector<HTMLElement>('section[aria-label="Grace"]');
     const busyAttr = grace?.getAttribute("aria-busy") === "true";
@@ -765,7 +779,7 @@ async function readGraceUiSnapshot(page: PlaywrightFullPage): Promise<GraceUiSna
       const label = g.getAttribute("aria-label") || "";
       return /^(?:pay|book with|review)\s/iu.test(label) || /nothing is (?:paid|booked|submitted) until you (?:say yes|approve)/iu.test(g.innerText || "");
     });
-    const outcomeEl = groups.find((g) => /submission recorded|let['’]s check whether it went through/iu.test(g.getAttribute("aria-label") || ""));
+    const outcomeEl = groups.find((g) => /submission recorded|website result|not submitted|let['’]s check whether it went through/iu.test(g.getAttribute("aria-label") || ""));
     const problemEl = grace?.querySelector<HTMLElement>('[role="alert"]');
     const alertDialog = document.querySelector<HTMLElement>('section[aria-label="Internet"] [role="alertdialog"]');
     const websiteDialog = alertDialog
@@ -877,7 +891,7 @@ async function waitForGraceTurnSettled(
         const groups = Array.from(grace.querySelectorAll<HTMLElement>('[role="group"]'));
         const hasCommit = groups.some((g) => /^(?:pay|book with|review)\s/iu.test(g.getAttribute("aria-label") || "") || /nothing is (?:paid|booked|submitted) until you (?:say yes|approve)/iu.test(g.innerText || ""));
         const hasProblem = Boolean(grace.querySelector('[role="alert"]'));
-        const hasOutcome = groups.some((g) => /submission recorded|let['’]s check whether it went through/iu.test(g.getAttribute("aria-label") || ""));
+        const hasOutcome = groups.some((g) => /submission recorded|website result|not submitted|let['’]s check whether it went through/iu.test(g.getAttribute("aria-label") || ""));
         const sig = JSON.stringify([
           msgNodes.length,
           lastRole,
@@ -1535,7 +1549,7 @@ async function handlePrivateHandoffPrompt(
   return { approvalsDelta: 0, commitsDelta: 0, handoffsDelta: 1 };
 }
 
-async function respondToVisibleGracePrompt(
+export async function respondToVisibleGracePrompt(
   args: PromptResponseBaseArgs & {
     readonly prompt: Exclude<VisibleGracePrompt, { readonly kind: "captcha_halt" } | { readonly kind: "completed" }>;
   },
@@ -1574,12 +1588,12 @@ async function respondToVisibleGracePrompt(
       }
       return { approvalsDelta: 0, commitsDelta: 0, handoffsDelta: 0, rejectedReason: verdict.reason };
     }
-    const approveName = prompt.approveButton ?? "Approve & submit";
+    const approveName = prompt.approveButton ?? "Yes, that's right";
     const btn = page.getByRole("button", { name: approveName, exact: true }).first();
     await btn.waitFor({ state: "visible", timeout: 3_000 }).catch(() => undefined);
     if ((await btn.count()) > 0 && await btn.isVisible().catch(() => false)) {
       await glideAndClickLocator(page, btn, humanMode, 10_000);
-      return { approvalsDelta: 1, commitsDelta: 1, handoffsDelta: 0 };
+      return { approvalsDelta: 1, commitsDelta: 0, handoffsDelta: 0 };
     }
     return {
       approvalsDelta: 0,
@@ -1589,19 +1603,49 @@ async function respondToVisibleGracePrompt(
     };
   }
 
-  if (prompt.kind === "person_tap_instruction") {
-    await humanDwell(page, recorder, scaledDwellMs(1800, dwellMs));
+  const tapOnWebsite = async (label: string): Promise<boolean> => {
     const childFrames = page.frames().filter((f) => f !== page.mainFrame() && f.url() && f.url() !== "about:blank");
-    let tapped = false;
     for (const childFrame of childFrames) {
-      const point = await locateInFrame(childFrame, { mode: "locate_label", label: prompt.targetLabel }).catch(() => null);
+      const point = await locateInFrame(childFrame, { mode: "locate_label", label }).catch(() => null);
       if (point && "x" in point && await clickLocatedPoint({ page, point, inEmbeddedIframe: true, humanMode })) {
-        tapped = true;
         onUserMutatedPage();
         await humanDwell(page, recorder, scaledDwellMs(450, dwellMs));
-        break;
+        return true;
       }
     }
+    return false;
+  };
+
+  if (prompt.kind === "commitment_tap") {
+    await humanDwell(page, recorder, scaledDwellMs(1800, dwellMs));
+    const tappedChip = 'section[aria-label="Grace"] [data-quint="observeCommitmentTap"]';
+    const reviewedAction = await page.evaluate(
+      (chip: string) => document.querySelector(chip)?.getAttribute("aria-label")?.replace(/^I already tapped /u, "") ?? "",
+      tappedChip,
+    );
+    const labels = [prompt.targetLabel ?? "", reviewedAction].filter(Boolean);
+    for (const label of labels) {
+      if (!(await tapOnWebsite(label))) continue;
+      const chip = page.locator(tappedChip).first();
+      if ((await chip.count()) > 0 && await chip.isVisible().catch(() => false)) {
+        await glideAndClickLocator(page, chip, humanMode, 5_000).catch(() => undefined);
+      }
+      return { approvalsDelta: 0, commitsDelta: 1, handoffsDelta: 1 };
+    }
+    await sendGraceChatMessage({
+      page,
+      text: `I don't see ${labels[0] ? `"${labels[0]}"` : "the button"} on the website right now — please look at the current page and show me where it is.`,
+      humanMode,
+      charDelayMs: 35,
+      dwellMs,
+      ...(recorder ? { recorder } : {}),
+    });
+    return { approvalsDelta: 0, commitsDelta: 0, handoffsDelta: 0 };
+  }
+
+  if (prompt.kind === "person_tap_instruction") {
+    await humanDwell(page, recorder, scaledDwellMs(1800, dwellMs));
+    const tapped = await tapOnWebsite(prompt.targetLabel);
     if (tapped) {
       await clickVisibleResumeOrFollowUp({
         page,
@@ -1690,27 +1734,26 @@ async function setupLoopbackProxies(args: {
   readonly skipLoopbackProxy?: boolean;
   readonly frameAncestorOrigin: string;
   readonly registerOriginProxy: (upstreamOrigin: string, proxyOrigin: string) => void;
+  readonly proxies: LoopbackTlsProxy[];
 }): Promise<{
   readonly launchUrl: string;
-  readonly proxies: readonly LoopbackTlsProxy[];
   readonly reverseOriginMap: ReadonlyMap<string, string>;
 }> {
   const reverseOriginMap = new Map<string, string>();
   if (args.skipLoopbackProxy) {
-    return { launchUrl: args.targetUrl, proxies: [], reverseOriginMap };
+    return { launchUrl: args.targetUrl, reverseOriginMap };
   }
   const parsedTarget = URL.parse(args.targetUrl);
-  const proxies: LoopbackTlsProxy[] = [];
   const originRewrites = new Map<string, string>();
   const isLoopbackHost = (hostname: string) => hostname === "127.0.0.1" || hostname === "localhost";
   if (!parsedTarget || !isLoopbackHost(parsedTarget.hostname)) {
-    return { launchUrl: args.targetUrl, proxies, reverseOriginMap };
+    return { launchUrl: args.targetUrl, reverseOriginMap };
   }
   const primaryProxy = await startLoopbackTlsProxy(parsedTarget.origin, {
     frameAncestorOrigin: args.frameAncestorOrigin,
     originRewrites,
   });
-  proxies.push(primaryProxy);
+  args.proxies.push(primaryProxy);
   originRewrites.set(parsedTarget.origin, primaryProxy.proxyUrl);
   reverseOriginMap.set(primaryProxy.proxyUrl, parsedTarget.origin);
   args.registerOriginProxy(parsedTarget.origin, primaryProxy.proxyUrl);
@@ -1722,12 +1765,12 @@ async function setupLoopbackProxies(args: {
       frameAncestorOrigin: args.frameAncestorOrigin,
       originRewrites,
     });
-    proxies.push(extraProxy);
+    args.proxies.push(extraProxy);
     originRewrites.set(parsedExtra.origin, extraProxy.proxyUrl);
     reverseOriginMap.set(extraProxy.proxyUrl, parsedExtra.origin);
     args.registerOriginProxy(parsedExtra.origin, extraProxy.proxyUrl);
   }
-  return { launchUrl, proxies, reverseOriginMap };
+  return { launchUrl, reverseOriginMap };
 }
 
 async function encodeWallClockVideo(args: {
@@ -2031,6 +2074,7 @@ async function runAppSimTurnLoop(args: {
   let emailReplySent = false;
   let prevTrajectoryLen = 0;
   let prematureCommitNudges = 0;
+  let reviewConfirmed = false;
   const {
     goalNeedsPostCommitClose,
     goalReturnsToPayMyBill,
@@ -2061,7 +2105,7 @@ async function runAppSimTurnLoop(args: {
     const telemetryNow = host.getTelemetry();
     const recentSteps = telemetryNow.trajectory.slice(prevTrajectoryLen);
     prevTrajectoryLen = telemetryNow.trajectory.length;
-    const rawPrompt = classifyVisibleGracePrompt(ui, avoidsLogin, isReadOnlyGoal);
+    const rawPrompt = classifyVisibleGracePrompt(ui, avoidsLogin, isReadOnlyGoal, reviewConfirmed);
     if (
       commitsApproved > 0 &&
       (recentSteps.some((step) => step.gateVerdict === "allowed" && /\bclose\b/iu.test(step.targetLabel ?? "")) ||
@@ -2173,7 +2217,7 @@ async function runAppSimTurnLoop(args: {
     if (
       currentGraceText &&
       currentProgressKey === lastGracePromptText &&
-      (prompt.kind === "conversational_reply" || prompt.kind === "person_tap_instruction")
+      (prompt.kind === "conversational_reply" || prompt.kind === "person_tap_instruction" || prompt.kind === "commitment_tap")
     ) {
       repeatedPromptCount += 1;
       if (repeatedPromptCount >= 3) {
@@ -2223,6 +2267,7 @@ async function runAppSimTurnLoop(args: {
     approvals += delta.approvalsDelta;
     commitsApproved += delta.commitsDelta;
     if (delta.commitsDelta > 0) graceCountAtCommit = graceMessagesNow.length;
+    reviewConfirmed = delta.commitsDelta === 0 && (reviewConfirmed || (prompt.kind === "commitment_review" && delta.approvalsDelta > 0));
     handoffs += delta.handoffsDelta;
     if (delta.rejectedReason) {
       status = "blocked";
@@ -2424,47 +2469,8 @@ export async function runAppSimWalkthrough(options: AppSimWalkthroughOptions): P
       ...(options.fixtureFilePath ? { fixtureFilePath: options.fixtureFilePath } : {}),
     }));
 
-  for (const origin of allowedOrigins) host.allowOrigin(origin);
-  host.addSecrets(secrets);
-  host.setActionHooks({
-    onBeforeAction: async () => {
-      if (activePage && dwellMs > 0) {
-        await humanDwell(activePage, recorder, scaledDwellMs(450, dwellMs));
-      }
-    },
-    onAfterAction: async () => {
-      if (activePage && dwellMs > 0) {
-        await humanDwell(activePage, recorder, scaledDwellMs(350, dwellMs));
-      }
-    },
-  });
-
-  const { launchUrl, proxies, reverseOriginMap } = await setupLoopbackProxies({
-    targetUrl: options.url,
-    ...(options.allowExtraOrigins ? { allowExtraOrigins: options.allowExtraOrigins } : {}),
-    ...(options.skipLoopbackProxy ? { skipLoopbackProxy: true } : {}),
-    frameAncestorOrigin: host.appOrigin,
-    registerOriginProxy: host.registerOriginProxy,
-  });
-
-  if (options.agentInputs) {
-    const bundle = extractCredentialBundle(options.agentInputs, options.url);
-    if (bundle.pwSecret && (bundle.pwUsername || bundle.pwEmail)) {
-      const targetOrigin = URL.parse(launchUrl)?.origin ?? URL.parse(options.url)?.origin;
-      if (targetOrigin) {
-        host.seedVaultCredential({
-          label: options.siteName || URL.parse(options.url)?.hostname || "Portal",
-          origin: targetOrigin,
-          username: bundle.pwUsername || bundle.pwEmail,
-          password: bundle.pwSecret,
-        });
-      }
-    }
-  }
-
-  const avoidsLogin = /\b(?:without\s+(?:logging|signing)\s+in|do\s+not\s+(?:log|sign)\s+in|no\s+login\s+required)\b/iu.test(options.goal);
-  const playwright = loadPlaywright<PlaywrightFullPage>(options.rootDir);
-  const browser = await playwright.chromium.launch({ headless: true });
+  let browser: PlaywrightBrowser<PlaywrightFullPage> | undefined;
+  const proxies: LoopbackTlsProxy[] = [];
   let context: PlaywrightBrowserContext<PlaywrightFullPage> | undefined;
   let loopResult: TurnLoopResult = {
     turns: 0,
@@ -2477,6 +2483,48 @@ export async function runAppSimWalkthrough(options: AppSimWalkthroughOptions): P
   };
 
   try {
+    for (const origin of allowedOrigins) host.allowOrigin(origin);
+    host.addSecrets(secrets);
+    host.setActionHooks({
+      onBeforeAction: async () => {
+        if (activePage && dwellMs > 0) {
+          await humanDwell(activePage, recorder, scaledDwellMs(450, dwellMs));
+        }
+      },
+      onAfterAction: async () => {
+        if (activePage && dwellMs > 0) {
+          await humanDwell(activePage, recorder, scaledDwellMs(350, dwellMs));
+        }
+      },
+    });
+
+    const { launchUrl, reverseOriginMap } = await setupLoopbackProxies({
+      targetUrl: options.url,
+      ...(options.allowExtraOrigins ? { allowExtraOrigins: options.allowExtraOrigins } : {}),
+      ...(options.skipLoopbackProxy ? { skipLoopbackProxy: true } : {}),
+      frameAncestorOrigin: host.appOrigin,
+      registerOriginProxy: host.registerOriginProxy,
+      proxies,
+    });
+
+    if (options.agentInputs) {
+      const bundle = extractCredentialBundle(options.agentInputs, options.url);
+      if (bundle.pwSecret && (bundle.pwUsername || bundle.pwEmail)) {
+        const targetOrigin = URL.parse(launchUrl)?.origin ?? URL.parse(options.url)?.origin;
+        if (targetOrigin) {
+          host.seedVaultCredential({
+            label: options.siteName || URL.parse(options.url)?.hostname || "Portal",
+            origin: targetOrigin,
+            username: bundle.pwUsername || bundle.pwEmail,
+            password: bundle.pwSecret,
+          });
+        }
+      }
+    }
+
+    const avoidsLogin = /\b(?:without\s+(?:logging|signing)\s+in|do\s+not\s+(?:log|sign)\s+in|no\s+login\s+required)\b/iu.test(options.goal);
+    const playwright = loadPlaywright<PlaywrightFullPage>(options.rootDir);
+    browser = await playwright.chromium.launch({ headless: true });
     context = await browser.newContext({
       ignoreHTTPSErrors: true,
       acceptDownloads: true,
@@ -2605,8 +2653,8 @@ export async function runAppSimWalkthrough(options: AppSimWalkthroughOptions): P
     recorder?.dispose();
     if (recorderSession) await recorderSession.detach().catch(() => undefined);
     if (context) await context.close().catch(() => undefined);
-    await browser.close();
-    if (ownsHost) await host.close().catch(() => undefined);
+    await browser?.close().catch(() => undefined);
     for (const proxy of proxies) await proxy.close().catch(() => undefined);
+    if (ownsHost) await host.close().catch(() => undefined);
   }
 }

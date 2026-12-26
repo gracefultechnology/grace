@@ -50,6 +50,17 @@ lemma InterruptedInvariant(device: app__shell_Shell, browser: app__browser_Brows
   }
 }
 
+lemma AroundHerPrivateBoxInvariant(browser: app__browser_Browser, w: Workspace)
+  requires inv(w)
+  requires followsHerOnThePage(w)
+  requires app__browser_inv(browser)
+  ensures inv(aroundHerPrivateBox(browser, w))
+{
+  ComponentInvariants(w);
+  QuietComponents(w);
+  app__wake_cancel_ensures(w.wake, app__wake_WakeActor.WakeHost);
+}
+
 lemma KeyboardInvariant(w: Workspace, keyboard: app__assistant_KeyboardOwner)
   requires inv(w)
   ensures inv(w.(assistant := w.assistant.(keyboard := keyboard)))
@@ -779,6 +790,45 @@ lemma preferencesSaved_ensures(w: Workspace, saveToken: int, succeeded: bool, by
     ComponentInvariants(w);
     if succeeded { app__preferences_saved_ensures(w.preferences, saveToken, app__preferences_PreferenceActor.PreferenceStore); }
     else { app__preferences_saveFailed_ensures(w.preferences, saveToken, app__preferences_PreferenceActor.PreferenceStore); }
+  }
+}
+
+lemma preferencesRead_ensures(w: Workspace, settings: app__preferences_DisplayPreferences, by_: WorkspaceActor)
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysDeviceRules(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysBrowserRules(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysAssistantRules(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysExecutionRules(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysCommitmentRules(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysCommitmentRegistryIsCanonical(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysCommitmentAssociation(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysCommitmentUsesCanonicalIdentity(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysCommitmentReviewUsesCurrentContext(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysPausedCommitmentCannotSubmit(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysOneTask(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysPausedTogether(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysCurrentBeforeAction(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysRecordingHasPermission(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysOperationHasVisibleTask(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysEvidenceVersionsAreNonnegative(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysWakeRules(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysActiveWakePausesWebsiteWork(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysPreferencesRules(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysPageReadingOnlyOnTheBrowserWithGraceOpen(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> alwaysTheStepLineCountsWithinThePlan(preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> stepInterruptionsKeepTask(w, "preferencesRead", preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> stepWakeNeverDispatchesWebsite(w, "preferencesRead", preferencesRead(w, settings, by_), []))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> stepFollowingHerPageSendsNothing(w, "preferencesRead", preferencesRead(w, settings, by_), []))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> stepEffectsRequireCurrentContext(w, preferencesRead(w, settings, by_), []))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> stepCommitmentSwitchRetainsRecords(w, "preferencesRead", preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "preferencesRead", preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> stepRestoringKeepsEveryRecord(w, "preferencesRead", preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "preferencesRead", preferencesRead(w, settings, by_)))
+  ensures (inv(w) ==> canPreferencesRead(w, settings, by_) ==> stepAHeldTaskDoesNotAdvance(w, "preferencesRead", preferencesRead(w, settings, by_)))
+{
+  if inv(w) && canPreferencesRead(w, settings, by_) {
+    ComponentInvariants(w);
+    app__preferences_readStored_ensures(w.preferences, settings, app__preferences_PreferenceActor.PreferenceStore);
+    app__wake_cancel_ensures(w.wake, app__wake_WakeActor.WakeHost);
   }
 }
 
@@ -1539,7 +1589,7 @@ lemma InteractionFrame(a: app__assistant_Assistant, input: app__interaction_Inte
 {
   app__interaction_lawInteractionPreservesAssistant_ensures(a, input, by_);
   match input {
-    case UnusableSpeech(token, text, owner) => assert a.conversation.voice;
+    case UnusableSpeech(token, text, owner, audible) => assert a.conversation.voice;
     case _ => assert true;
   }
 }
@@ -2050,12 +2100,16 @@ lemma ChangePageInvariant(w: Workspace, browserInput: app__browserControls_Brows
   app__browserControls_lawControlsPreserveBrowser_ensures(w.browser, browserInput, actor);
   app__browserControls_lawRecentEditsKeepPage_ensures(w.browser, browserInput, actor);
   var browser := app__browserControls_control(w.browser, browserInput, actor);
-  if browser.revision != w.browser.revision {
-    InterruptedInvariant(w.device, browser, w);
-  } else {
+  if browser.revision == w.browser.revision {
     BrowserControlKeepsPage(w.browser, browserInput, actor);
+  } else if reportsFieldFocus(browserInput) && followsHerOnThePage(w) {
+    AroundHerPrivateBoxInvariant(browser, w);
+  } else {
+    InterruptedInvariant(w.device, browser, w);
   }
-  var updated := if browser.revision != w.browser.revision then interrupted(w.device, browser, w) else w.(browser := browser, wake := app__wake_cancel(w.wake, app__wake_WakeActor.WakeHost));
+  var updated := if browser.revision == w.browser.revision then w.(browser := browser, wake := app__wake_cancel(w.wake, app__wake_WakeActor.WakeHost))
+    else if reportsFieldFocus(browserInput) && followsHerOnThePage(w) then aroundHerPrivateBox(browser, w)
+    else interrupted(w.device, browser, w);
   app__wake_cancel_ensures(w.wake, app__wake_WakeActor.WakeHost);
   assert inv(updated);
   var keyboard := if browser.editingAddress && app__assistant_canFocusWebsite(updated.assistant, app__conversation_ConversationActor.ConversationUser)

@@ -388,12 +388,11 @@ function validateCapacitor(flags: DeviceFlags, app: string, appDir: string, plat
   return undefined;
 }
 
-async function showCapacitor(
+export async function showCapacitor(
   booted: Booted,
   ports: NonEmpty<number>,
   url: string,
   appDir: string,
-  rootDir: string,
   host: string | undefined,
 ): Promise<Opened> {
   if (booted.platform === "android") {
@@ -407,7 +406,7 @@ async function showCapacitor(
       serverUrl: url,
       ...(host === undefined ? {} : { host }),
       target: booted.device,
-      capBin: findBin(rootDir, "cap") ?? "cap",
+      capBin: findBin(appDir, "cap") ?? "cap",
     });
   } catch (error: unknown) {
     if (error instanceof NativeDeviceError) {
@@ -747,7 +746,7 @@ async function serve(flags: DeviceFlags, ctx: CliContext): Promise<CommandResult
   try {
     const opened: Opened[] = [];
     for (const device of devices) {
-      opened.push(await (flags.capacitor ? showCapacitor(device, ports, local, root, ctx.rootDir, flags.host) : show(device, ports, local)));
+      opened.push(await (flags.capacitor ? showCapacitor(device, ports, local, root, flags.host) : show(device, ports, local)));
     }
     const found = usb ? await forwardAttached(sdk, ports, serialsIn((await execute(sdk.adb, ["devices"])).out, ["device"]), made, ctx.io.writeErr) : new Set<string>();
     for (const serial of found) made.add(serial);

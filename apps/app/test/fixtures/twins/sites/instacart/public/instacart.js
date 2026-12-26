@@ -405,7 +405,6 @@ function renderCheckout() {
   const st = ui.state;
   const pickup = st.serviceType === "pickup";
   const service = pickup ? "Pickup" : "Delivery";
-  const store = ui.stores.find((s) => s.slug === st.cart[0]?.storeSlug);
   const tips = [
     { label: "$2", cents: 200 },
     { label: "$4", cents: 400 },
@@ -442,7 +441,7 @@ function renderCheckout() {
         <div>
           ${pickup ? `<section class="ic-card" aria-label="Pickup location">
             <h3>1. Pickup location</h3>
-            <p>Pickup at ${esc(store.name)}</p>
+            <p>Pickup at ${esc(st.cartStoreNames)}</p>
           </section>` : `<section class="ic-card" aria-label="Delivery address">
             <h3>1. Delivery address</h3>
             <p style="margin:0 0 8px;font-weight:700;">${esc(st.address.street)}</p>
@@ -463,7 +462,7 @@ function renderCheckout() {
                       <input type="radio" name="deliveryWindow" value="${esc(w.id)}" ${st.deliveryWindow === w.id ? "checked" : ""}>
                       <strong>${esc(w.label)}</strong> · ${esc(w.subtitle)}
                     </span>
-                    <strong>${pickup || w.feeCents === 0 ? "Free" : money(w.feeCents)}</strong>
+                    <strong>${pickup || w.feeCents === 0 || (w.id === "standard" && st.subtotalCents >= 3500) ? "Free" : money(w.feeCents)}</strong>
                   </label>`,
                 )
                 .join("")}
@@ -680,8 +679,8 @@ function renderOverlays() {
               <input id="ic-addr-street" data-testid="address-search-test-id" class="ic-input" placeholder="Search for a new address" value="${esc(st.address.street)}" required>
             </div>
             <div class="ic-field">
-              <label for="ic-addr-zip">ZIP code</label>
-              <input id="ic-addr-zip" class="ic-input" value="${esc(st.address.zip)}" required>
+              <label for="ic-addr-city">City, state and ZIP</label>
+              <input id="ic-addr-city" class="ic-input" value="${esc(st.address.cityStateZip)}" pattern=".*\\d{5}\\s*" title="End with a 5-digit ZIP code" required>
             </div>
             <button type="submit" class="ic-btn-primary" style="width:100%;">Save address</button>
           </form>
@@ -943,9 +942,11 @@ function bindEvents(route) {
   if (addrForm) {
     addrForm.addEventListener("submit", async (e) => {
       e.preventDefault();
+      const cityStateZip = document.getElementById("ic-addr-city").value.trim();
       const res = await apiPost("/api/instacart/address", {
         street: document.getElementById("ic-addr-street").value,
-        zip: document.getElementById("ic-addr-zip").value,
+        cityStateZip,
+        zip: cityStateZip.slice(-5),
       });
       ui.state = res.state;
       ui.modal = null;

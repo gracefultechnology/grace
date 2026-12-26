@@ -5,7 +5,9 @@ import android.app.Notification;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.os.Build;
+import android.os.PowerManager;
 import android.os.SystemClock;
+import android.view.KeyEvent;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.util.Arrays;
 import java.util.TimeZone;
@@ -158,13 +160,30 @@ public final class TabletReminderNoticeInstrumentedTest {
 
  // spec/app/calendar.md, "A sleeping tablet looks for changed reminders about every fifteen minutes"
  @Test public void aReminderThatComesDueDuringTheLookIsAskedAtOnce() throws Exception {
-  withNothingHeld(() -> {
-   var due = TabletReminderAlarms.take(target, "hers", "device", household(7, once(System.currentTimeMillis() - 1_000)), TabletReminderAlarms.held(target));
-   if (GraceDeviceOwner.manages(target)) assertEquals(TabletReminderAlarms.Due.REMINDER, due);
-   else assertPosted(true);
-   assertNull(TabletReminderAlarms.held(target).alarms());
-  });
+  screen(false);
+  try {
+   withNothingHeld(() -> {
+    var due = TabletReminderAlarms.take(target, "hers", "device", household(7, once(System.currentTimeMillis() - 1_000)), TabletReminderAlarms.held(target));
+    if (GraceDeviceOwner.manages(target)) assertEquals(TabletReminderAlarms.Due.REMINDER, due);
+    else assertPosted(true);
+    assertNull(TabletReminderAlarms.held(target).alarms());
+   });
+  } finally {
+   screen(true);
+  }
  }
+
+ private void screen(boolean awake) throws Exception {
+  var power = target.getSystemService(PowerManager.class);
+  long deadline = SystemClock.elapsedRealtime() + 10_000;
+  while (power.isInteractive() != awake && SystemClock.elapsedRealtime() < deadline) {
+   InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(awake ? KeyEvent.KEYCODE_WAKEUP : KeyEvent.KEYCODE_SLEEP);
+   SystemClock.sleep(500);
+  }
+  assertEquals(awake, power.isInteractive());
+ }
+
+
 
  private Notification notice() {
   return Arrays.stream(target.getSystemService(NotificationManager.class).getActiveNotifications())

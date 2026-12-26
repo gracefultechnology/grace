@@ -6,7 +6,10 @@ import {
   graceAccountEnclaveRequestCall,
   householdAccountUnread,
   householdCaller,
+  householdReachFor,
+  householdRefused,
   householdReplyApplies,
+  householdRequestAllowed,
   Machine as Setup,
 } from "../gen/app__setup.effect.vibe"
 import type { AccountBridge } from "./accountPlugin.ts"
@@ -152,6 +155,7 @@ export type EnclaveSyncClient = {
   currentAccountId(): string
   accountUnread(): boolean
   currentEpoch(): number
+  markRefused(): void
   setSessionToken(token: string | undefined): void
   checkHealth(): (EnclaveHealth | undefined)!unknown
   appendAudit(body: EnclaveAuditInput): boolean!unknown
@@ -218,6 +222,7 @@ export function createEnclaveClient(
   let dynamicToken: SecretEnclaveSessionToken | undefined = typeof initialToken === "string"
     ? parseEnclaveSessionToken(initialToken)
     : undefined
+  let refusedEpoch: number | undefined
   const tokenReader = typeof initialToken === "function" ? initialToken : undefined
 
   function currentSessionToken(): SecretEnclaveSessionToken | undefined {
@@ -284,6 +289,10 @@ export function createEnclaveClient(
       if (issuedFor === "") {
         throw new EnclaveAccountChangedError({ path, issuedFor: "", current: "" })
       }
+      const refused = householdRefused(householdReachFor(issuedFor, configured), issuedFor)
+      if (issuedEpoch === refusedEpoch && !householdRequestAllowed(refused, issuedFor, path)) {
+        throw new EnclaveRequestError({ path, status: 403, reason: "" })
+      }
       if (binding.native === true || binding.nativeBridge?.enclaveRequest !== undefined) {
         if (binding.nativeBridge === undefined) {
           throw new EnclaveRequestError({ path, status: 503, reason: "" })
@@ -344,6 +353,9 @@ export function createEnclaveClient(
     currentAccountId: () => (binding !== undefined ? binding.accountId() : ""),
     accountUnread: () => binding !== undefined && binding.accountUnread(),
     currentEpoch: () => (binding !== undefined ? binding.epoch() : 0),
+    markRefused: () => {
+      refusedEpoch = binding?.epoch()
+    },
     setSessionToken: (token) => {
       dynamicToken = parseEnclaveSessionToken(token)
     },

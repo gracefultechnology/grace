@@ -80,6 +80,7 @@ export function webPage() {
       executePage: () => Effect.fail(new PageFailed({ cause: "This browser cannot operate another website." })),
       pointAt: () => Effect.fail(new PageFailed({ cause: "This browser cannot annotate another website." })),
       clearGuide: () => sync(() => undefined),
+      privateField: () => false,
       claim: () => sync(() => { for (const left of document.querySelectorAll("iframe[data-page]")) left.remove() }),
       create: (id, url) => sync(() => {
         remove(id)

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -369,13 +369,21 @@ export function sanitizeVideoBasename(raw: string, fallbackPrefix = "walkthrough
   let end = dashed.length;
   while (start < end && dashed.charCodeAt(start) === 45) start += 1;
   while (end > start && dashed.charCodeAt(end - 1) === 45) end -= 1;
-  const cleaned = dashed.slice(start, end).slice(0, 72);
+  const whole = dashed.slice(start, end);
+  const cleaned = whole.length <= 72 ? whole : `${whole.slice(0, 63)}-${createHash("sha256").update(raw).digest("hex").slice(0, 8)}`;
   return cleaned || `${fallbackPrefix}-${String(Date.now())}`;
 }
 
+function requirePlaywright(rootDir: string): unknown {
+  try {
+    return createRequire(path.join(rootDir, "package.json"))("playwright") as unknown;
+  } catch {
+    return createRequire(import.meta.url)("playwright") as unknown;
+  }
+}
+
 export function loadPlaywright<TPage = PlaywrightPage>(rootDir: string): PlaywrightModule<TPage> {
-  const req = createRequire(path.join(rootDir, "package.json"));
-  const loaded: unknown = req("playwright");
+  const loaded = requirePlaywright(rootDir);
   if (!isRecord(loaded) || !isRecord(loaded.chromium) || typeof loaded.chromium.launch !== "function") {
     throw new Error("Playwright chromium launcher could not be loaded from workspace root.");
   }
@@ -470,7 +478,7 @@ async function createPlannerBundle(args: {
 }) {
   const { llm } = args.options;
   if (llm.provider === "cloudflare-clef") {
-    const cfClient = createCloudflareClient({ rootDir: args.options.rootDir });
+    const cfClient = createCloudflareClient({ rootDir: args.options.rootDir, baseUrl: llm.baseUrl });
     const spec = resolveCloudflareClefModel(llm.clefSelector ?? llm.model);
     const clairicStats: ClairicStatsSink = { calls: 0, inputTokens: 0, outputTokens: 0, latencyMs: 0 };
     const clairicFacts: Record<string, unknown> = {};
@@ -492,7 +500,7 @@ async function createPlannerBundle(args: {
     return { planner, cfClient, clairicStats, clairicFacts };
   }
   if (llm.provider === "cloudflare-qwen") {
-    const cfClient = createCloudflareClient({ rootDir: args.options.rootDir });
+    const cfClient = createCloudflareClient({ rootDir: args.options.rootDir, baseUrl: llm.baseUrl });
     const endpoint = await cfClient.createOpenAiEndpoint();
     const planner = args.eliza.createOpenAICompatiblePlanner({
       endpoint,

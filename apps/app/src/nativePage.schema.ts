@@ -44,7 +44,8 @@ export const DialogRequested = Schema.Struct({
   ...surface,
   dialogId: RequestKey,
   kind: Schema.Literals(["alert", "confirm", "prompt", "beforeunload"]),
-  message: Schema.String
+  message: Schema.String,
+  defaultText: Schema.optional(Schema.String)
 })
 
 export const DownloadRequested = Schema.Struct({ ...surface, requestId: RequestKey, fileName: Schema.String })
@@ -71,6 +72,10 @@ export const ExternalLinkRequested = Schema.Struct({
 })
 
 export const FullscreenChanged = Schema.Struct({ ...surface, active: Schema.Boolean })
+
+export const WebsiteFieldChanged = Schema.Struct({ ...surface, focused: Schema.Boolean })
+
+export const WebsiteField = Schema.Struct({ supported: Schema.Boolean, focused: Schema.Boolean, changes: Schema.Int })
 
 export const IdentityProviderRequested = Schema.Struct({ ...surface, requestId: RequestKey, provider: Schema.Literals(["google", "facebook"]), openUrl: Schema.NullOr(Schema.String), browserAvailable: Schema.Boolean })
 

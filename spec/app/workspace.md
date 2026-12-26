@@ -1256,8 +1256,8 @@ The workspace contains the actual settings aggregate, including the wake
 choice. Changing settings cancels a pending silence-return timer so it cannot
 close a newly opened Settings explanation. Disabling wake immediately stops
 its detector; it does not grant or remove OS microphone permission. Save and
-acknowledgment use the existing versioned preference storage contract. Preview
-and Undo recheck browser geometry when text size changes, while sound-only
+acknowledgment use the existing versioned preference storage contract. Preview,
+Undo and settings read back late recheck browser geometry when text size changes, while sound-only
 changes preserve current targets. The brightness and volume buttons apply their
 steps to the session when the workspace handles each press. Both Sample voice and Test sound use the
 same guarded sample action. Its audio effect carries the preference revision;
@@ -1297,6 +1297,10 @@ pure def canPreferencesSaved(w: Workspace, saveToken: int, by: WorkspaceActor): 
 pure def preferencesSaved(w: Workspace, saveToken: int, succeeded: bool, by: WorkspaceActor): Workspace =
   { ...w, preferences: if (succeeded) R::saved(w.preferences, saveToken, R::PreferenceStore)
     else R::saveFailed(w.preferences, saveToken, R::PreferenceStore) }
+pure def canPreferencesRead(w: Workspace, settings: R::DisplayPreferences, by: WorkspaceActor): bool =
+  by == Store and w.device.readiness == S::Ready and R::canReadStored(w.preferences, settings, R::PreferenceStore)
+pure def preferencesRead(w: Workspace, settings: R::DisplayPreferences, by: WorkspaceActor): Workspace =
+  withPreferences(R::readStored(w.preferences, settings, R::PreferenceStore), w)
 
 pure val eval_witness_canPreferencesSaved = (
   ("changeLifecycle", StartupSucceeded, Host),
@@ -1322,7 +1326,9 @@ open on another website, also while a task is under way there. Her yes starts th
 which shows the internet and opens it, while a page already open at that
 address stays open. An address Grace's reply asks to go to, outside a task, is
 offered the same way. Manual tab changes, navigation and page interactions pause
-the task. One typed dispatcher covers address editing, empty Go, back/forward,
+the task; tapping into or out of a password or code box does not, while Grace only waits
+([below](#her-own-tap-that-opens-the-next-page-of-the-tasks-website-keeps-the-task-going)).
+One typed dispatcher covers address editing, empty Go, back/forward,
 reload, tabs, layout capacity, scroll, zoom, page panels and recent shortcuts.
 The resulting browser is stored here. Recent-list edits leave website work
 alone; changes to the actual page or keyboard geometry interrupt it. Current
@@ -1357,8 +1363,9 @@ pure def canChangePage(w: Workspace, browserInput: BC::BrowserInput, by: Workspa
   BC::canControl(w.browser, browserInput, if (by == Person) BC::BrowserControlUser else BC::BrowserControlHost)
 pure def changePage(w: Workspace, browserInput: BC::BrowserInput, by: WorkspaceActor): Workspace =
   val browser = BC::control(w.browser, browserInput, if (by == Person) BC::BrowserControlUser else BC::BrowserControlHost)
-  val updated = if (browser.revision != w.browser.revision) interrupted(w.device, browser, w)
-    else { ...w, browser: browser, wake: W::cancel(w.wake, W::WakeHost) }
+  val updated = if (browser.revision == w.browser.revision) { ...w, browser: browser, wake: W::cancel(w.wake, W::WakeHost) }
+    else if (reportsFieldFocus(browserInput) and followsHerOnThePage(w)) aroundHerPrivateBox(browser, w)
+    else interrupted(w.device, browser, w)
   val assistant = if (browser.editingAddress and A::canFocusWebsite(updated.assistant, C::ConversationUser))
       A::focusWebsite(updated.assistant, C::ConversationUser)
     else if (w.browser.editingAddress and not(browser.editingAddress) and updated.assistant.keyboard == A::WebsiteKeyboard)
@@ -1408,6 +1415,10 @@ website's button whose result is not known keeps her on its task until that
 result is settled. A review is open while it belongs to the task in hand, or
 while nobody knows whether it was sent. One left by an earlier task, either
 unsent or settled, never holds back the task in hand.
+
+While a review of the task in hand is open, Grace opens no other website for
+her. When she asks for one, Grace says that it was not opened and why, and the
+page stays as it is.
 
 ```quint
 pure def canBeginOnCurrentPage(w: Workspace, taskRequest: TaskRequest, by: WorkspaceActor): bool =
@@ -1537,6 +1548,12 @@ The host sees that the page changed, not whose finger did it, so following a
 page is never consent and never a step of the task: it sends nothing,
 approves nothing and records no result.
 
+Moving into or out of a password or code box does not pause her task either.
+The old observation ends, whatever Grace was saying stops, a request that
+waits for her stays waiting, and Grace looks at the page again only after she
+leaves the box. Signing in with the keyboard's Enter key, while the box still
+has focus, is followed like a tap: the page that opens has no box focused.
+
 It holds only for the page in view, on the task's own website, while Grace
 waits: with no step of hers queued or running, no guided plan, no website
 question open and no payment, booking or order of this task under review. An
@@ -1553,9 +1570,26 @@ pure def graceIsWaiting(w: Workspace): bool =
   X::canInvalidate(w.execution, X::BrowserBridge) and w.execution.phase != X::Queued and w.execution.phase != X::InFlight
 pure def thisTaskHasAReview(w: Workspace): bool =
   w.commitment.stage != CM::Empty and w.commitmentTask == w.assistant.taskId
-pure def canFollowHerPage(w: Workspace, herMove: HerPageMove, by: WorkspaceActor): bool =
-  canUnexpectedPage(w, herMove.unexpected, by) and mayAssist(w) and herMove.sameWebsite and
+pure def followsHerOnThePage(w: Workspace): bool =
   graceIsWaiting(w) and not(hasNext(w.plan)) and not(thisTaskHasAReview(w)) and not(heldByWebsite(w))
+pure def reportsFieldFocus(browserInput: BC::BrowserInput): bool = match browserInput {
+  | FocusField(data) => true
+  | _ => false
+}
+pure def aroundHerPrivateBox(browser: B::Browser, w: Workspace): Workspace = {
+  ...w, browser: browser,
+  assistant: A::supersede(true, A::quiet(w.assistant, C::ConversationRuntime)),
+  execution: X::invalidate(w.execution, X::BrowserBridge),
+  commitment: quietCommitment(w.commitment), wake: W::cancel(w.wake, W::WakeHost)
+}
+pure def lawAPasswordBoxKeepsHerWaitingTask(w: Workspace, browserInput: BC::BrowserInput, by: WorkspaceActor): bool =
+  val after = changePage(w, browserInput, by)
+  (canChangePage(w, browserInput, by) and reportsFieldFocus(browserInput) and followsHerOnThePage(w)) implies
+    (after.assistant.activity == (if (w.assistant.activity == A::UserWait) A::UserWait else A::Rechecking) and
+      after.assistant.taskId == w.assistant.taskId and after.execution.phase == X::NeedObservation)
+pure def canFollowHerPage(w: Workspace, herMove: HerPageMove, by: WorkspaceActor): bool =
+  canUnexpectedPage(w, herMove.unexpected, by) and herMove.sameWebsite and
+  mayAssist({ ...w, browser: B::pageMoved(w.browser, herMove.unexpected.destination) }) and followsHerOnThePage(w)
 pure def followHerPage(w: Workspace, herMove: HerPageMove, by: WorkspaceActor): Workspace = {
   ...w, browser: B::pageMoved(w.browser, herMove.unexpected.destination),
   assistant: A::supersede(false, w.assistant),
@@ -3723,7 +3757,9 @@ the counts, whether her tap was seen, the last durable result with its
 evidence and the website's confirmation number, and whether she has said she
 looked. It holds no password and no card number, a longer number in its words
 keeps only its last four digits, and a page's address keeps only its website.
-A review that was never sent leaves no record. Every record whose result is
+A payment begun from a bill's email or calendar entry also keeps which bill
+that was, whole, so the bill still shows its result after a restart
+([handoffs](./handoffs.md)). A review that was never sent leaves no record. Every record whose result is
 not known is kept, and the twenty newest of the others. If the record
 cannot be saved, or there is nowhere to save it, Grace does not point at the
 button, says so and offers to try again.

@@ -81,6 +81,10 @@ function carSvg(kind) {
   </svg>`;
 }
 
+function pickupText(ride, soon) {
+  return ride.pickupTime === "Pickup now" ? soon : `Pickup ${ride.pickupTime}`;
+}
+
 function renderMap() {
   const st = ui.state;
   const p = st.pickup;
@@ -153,7 +157,7 @@ function renderHeader(route) {
         </nav>
       </div>
       <div class="ub-header-right">
-        <button type="button" class="ub-pill-btn" id="ub-activity-btn">${st.activeRide ? `Pickup in ${st.activeRide.etaMin} min` : "Activity"}</button>
+        <button type="button" class="ub-pill-btn" id="ub-activity-btn">${st.activeRide ? esc(pickupText(st.activeRide, `Pickup in ${st.activeRide.etaMin} min`)) : "Activity"}</button>
         ${
           st.signedIn
             ? `<button type="button" class="ub-pill-btn" id="ub-profile-btn" aria-label="Account menu" aria-expanded="${ui.profileMenuOpen}">
@@ -190,7 +194,7 @@ function renderHomePanel() {
   const st = ui.state;
   const pickupSuggestions = ui.activeInput === "pickup" ? filterPlaces(ui.pickupQuery) : [];
   const dropoffSuggestions = ui.activeInput === "dropoff" ? filterPlaces(ui.dropoffQuery) : [];
-  const canSearch = Boolean((st.pickup || ui.pickupQuery.trim()) && (st.dropoff || ui.dropoffQuery.trim()));
+  const canSearch = Boolean(ui.pickupQuery.trim() && ui.dropoffQuery.trim());
 
   return `
     <section class="ub-panel" aria-label="Get a ride">
@@ -376,7 +380,7 @@ function renderDispatchingPanel() {
     <section class="ub-panel" data-testid="trip-request-confirming-card" role="status" aria-live="polite">
       ${ui.errorMsg ? `<div class="ub-alert" role="alert">${esc(ui.errorMsg)}</div>` : ""}
       <span class="ub-status-pill">${esc(ride.productName)} · Confirmed</span>
-      <h1 style="margin:0 0 6px;">Your driver arrives in ${ride.etaMin} min</h1>
+      <h1 style="margin:0 0 6px;">${esc(pickupText(ride, `Your driver arrives in ${ride.etaMin} min`))}</h1>
       <p style="margin:0 0 16px;color:#525252;font-size:14px;">Trip ${esc(ride.id)} · ${money(ride.fareCents)} (${esc(ride.paymentMethod)})</p>
       <div class="ub-driver-card">
         <div style="font-size:18px;font-weight:700;">${esc(ride.driver.name)} · ★ ${esc(ride.driver.rating)}</div>
@@ -442,7 +446,7 @@ function renderModal() {
       <div class="ub-overlay">
         <div class="ub-modal" role="dialog" aria-modal="true" aria-labelledby="ub-cancel-title">
           <h2 id="ub-cancel-title">Cancel ride?</h2>
-          <p>Are you sure you want to cancel your ride? Your driver is already on the way.</p>
+          <p>Are you sure you want to cancel your ride?${ui.state.activeRide?.pickupTime === "Pickup now" ? " Your driver is already on the way." : ""}</p>
           <div style="display:flex;flex-direction:column;gap:10px;">
             <button type="button" id="ub-confirm-cancel-ride" data-testid="daff-modal-continue-button" class="ub-cta-btn danger">Cancel ride</button>
             <button type="button" id="ub-keep-ride" data-testid="daff-modal-cancel-button" class="ub-cta-btn secondary">Keep ride</button>
@@ -636,8 +640,8 @@ function bindEvents(route, routeChanged = false) {
       ui.errorMsg = "";
       ui.canceledBanner = false;
       const res = await apiPost("/api/uber/route", {
-        pickup: ui.state.pickup || ui.pickupQuery,
-        dropoff: ui.state.dropoff || ui.dropoffQuery,
+        pickup: ui.state.pickup?.addressLine1 === ui.pickupQuery ? ui.state.pickup : ui.pickupQuery,
+        dropoff: ui.state.dropoff?.addressLine1 === ui.dropoffQuery ? ui.state.dropoff : ui.dropoffQuery,
       });
       ui.state = res.state;
       if (ui.state.pickup) ui.pickupQuery = ui.state.pickup.addressLine1;

@@ -13,6 +13,14 @@ module node {
     readonly timeoutMs: number
   }
 
+  export class TelnyxHttpError extends Error {
+    readonly httpStatus: number
+    constructor(httpStatus: number) {
+      super(`Telnyx BAA API returned HTTP ${String(httpStatus)}`)
+      this.httpStatus = httpStatus
+    }
+  }
+
   /** @throws {Error} */
   export async function executeTelnyxHttp(request: TelnyxHttpRequest): Promise<unknown> {
     const response = await globalThis.fetch(request.url, {
@@ -24,7 +32,7 @@ module node {
     })
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined)
-      throw new Error(`Telnyx BAA API returned HTTP ${String(response.status)}`)
+      throw new TelnyxHttpError(response.status)
     }
     const parsed: unknown = await response.json()
     if (typeof parsed !== "object" || parsed === null) {
@@ -34,7 +42,7 @@ module node {
   }
 }
 
-import { executeTelnyxHttp } from node
+import { TelnyxHttpError, executeTelnyxHttp } from node
 
 const TELNYX_HTTP_TIMEOUT_MS = 5_000
 
@@ -69,6 +77,7 @@ export effect function postTelnyxBaaJson(
         provider: "TelnyxBaaVoiceProvider",
         operation,
         reason: cause instanceof Error ? cause.message : String(cause),
+        ...(cause instanceof TelnyxHttpError ? { httpStatus: cause.httpStatus } : {}),
       }),
   })
 }

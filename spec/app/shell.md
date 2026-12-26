@@ -602,7 +602,7 @@ pure def servicesLineIsLive(kind: HS::ServicesGlanceKind): bool =
   kind == HS::VisitArrived or kind == HS::BookingPro or kind == HS::CancellingVisit or
     kind == HS::AskingPros or kind == HS::DeskLooking
 pure def callingLineIsLive(glance: CL::CallingGlance, callWith: str): bool =
-  glance == CL::OnCallWith({ onCallWho: callWith }) or glance == CL::CallingOut({ callingWho: callWith })
+  glance == CL::OnCallWith or glance == CL::CallingOut({ callingWho: callWith })
 pure def lineShown(connectivity: Connectivity, live: bool): bool = connectivity == Online or not(live)
 pure def lawOfflineRidesShowNoLiveLine(rideKind: RP::RideGlanceKind, connectivity: Connectivity): bool =
   (connectivity != Online and lineShown(connectivity, rideLineIsLive(rideKind)) implies not(rideLineIsLive(rideKind))) and
@@ -620,7 +620,7 @@ pure def lawOfflineCallingShowsNoLiveLine(glance: CL::CallingGlance, callWith: s
   (connectivity == Online implies lineShown(connectivity, callingLineIsLive(glance, callWith))) and
   not(callingLineIsLive(CL::MissedCallFrom({ missedWho: callWith }), callWith))
 pure val callWithValues = Set("david", "susan")
-pure val glanceValues = Set(CL::OnCallWith({ onCallWho: "david" }), CL::CallingOut({ callingWho: "david" }),
+pure val glanceValues = Set(CL::OnCallWith, CL::CallingOut({ callingWho: "david" }),
   CL::MissedCallFrom({ missedWho: "david" }), CL::CallableFaces)
 ```
 
@@ -980,4 +980,6 @@ pure def lawOnlySupportUnpinsAManagedTablet(tablet: Tablet): bool =
 ```quint
 pure val gracePrivateViewProtectCall: NativeCall = { plugin: "GracePrivateView", method: "protect", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(None), machine: reflected }
 pure val gracePrivateViewVerificationCall: NativeCall = { plugin: "GracePrivateView", method: "openVerificationApp", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(None), machine: reflected }
+pure val gracePrivateViewExpectWebsiteCall: NativeCall = { plugin: "GracePrivateView", method: "expectWebsite", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val gracePrivateViewWebsiteFieldCall: NativeCall = { plugin: "GracePrivateView", method: "websiteField", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
 ```

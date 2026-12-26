@@ -32,6 +32,7 @@ import {
   canStartSharing,
   canStopSeeing,
   canStopSharing,
+  canSyncCircle,
   canTakeControl,
   canTickRing,
   canTickShare,
@@ -44,12 +45,20 @@ import {
   type ScreenMsgKind,
   type ScreenTarget,
 } from "../../gen/shared__calling.effect.vibe"
-import type { Machine as CareCircleMachine } from "../../gen/shared__careCircle.effect.vibe"
-import { callServerAckSender, phoneCallDeviceSender, tabletRelayAckSender } from "../actors.auth.vibe"
+import {
+  callable,
+  effectiveCanControlScreen,
+  isActiveMember,
+  personOf,
+  roleOf,
+  type Machine as CareCircleMachine,
+} from "../../gen/shared__careCircle.effect.vibe"
+import { callServerAckSender, phoneCallDeviceSender, tabletRelayAckSender, videoCallingConfigSenders } from "../actors.auth.vibe"
 import {
   ALL_CAREGIVER_ROLES,
+  areaConnected,
   newId,
-  resolveCallerId,
+  resolveMemberId,
   type CompanionCallMediaState,
   type LiveKitConnection,
 } from "../companionTypes.ts"
@@ -108,14 +117,36 @@ function sameGrant(a: LiveKitConnection | null, b: LiveKitConnection): boolean {
   return a !== null && a.url === b.url && a.roomName === b.roomName && a.token === b.token
 }
 
-effect function mirrorRemoteCalling(calling: CallingMachine.Shape, remote: unknown, enclaveAck: EnclaveAck) {
+function sameIds(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((id) => right.includes(id))
+}
+
+// spec/shared/calling.md, "Only callable circle members ring or join a call, and the senior is in every call"
+effect function syncCallingCircle(calling: CallingMachine.Shape, circle: CareCircleMachine.Shape) {
+  const people = try circle.get()
+  const call = try calling.get()
+  const callableIds = people.knownIds.filter((id) => callable(people, id))
+  const seeIds = callableIds.filter((id) => personOf(people, id).canViewScreen)
+  const helpIds = seeIds.filter((id) => effectiveCanControlScreen(people, id))
+  const primaryCaregiverId = people.knownIds.find((id) => isActiveMember(people, id) && roleOf(people, id) === "PrimaryCaregiver") ?? ""
+  const primaryId = people.carePlan === "ManagedMemorySupport" && helpIds.includes(primaryCaregiverId) ? primaryCaregiverId : ""
+  const { server } = videoCallingConfigSenders()
+  if (
+    (sameIds(call.callable, callableIds) && sameIds(call.seeScreen, seeIds) && sameIds(call.helpOnScreen, helpIds) &&
+      call.managedPrimary === primaryId && call.primaryCaregiver === primaryCaregiverId) ||
+    !canSyncCircle(call, callableIds, seeIds, helpIds, primaryId, primaryCaregiverId, server)
+  ) return
+  calling.send({ type: "syncCircle", callableIds, seeIds, helpIds, primaryId, primaryCaregiverId }, server) catch effect () => undefined
+}
+
+effect function mirrorRemoteCalling(calling: CallingMachine.Shape, me: string, remote: unknown, enclaveAck: EnclaveAck) {
   const server = callServerAckSender(enclaveAck)
   const tablet = tabletRelayAckSender(enclaveAck)
   if (!isRecord(remote) || server === undefined || tablet === undefined) return
   const remotePhase = textOf(remote.phase)
   if (remotePhase === "Ringing" && textOf(remote.caller) === seniorId) {
     const callee = textOf(remote.withWhom)
-    if (callee !== "" && canPlaceCall(try calling.get(), callee, tablet)) {
+    if (callee === me && canPlaceCall(try calling.get(), callee, tablet)) {
       const privateContext = Schema.decodeUnknownSync(CallingSchemas.SecretCallContext)("")
       calling.send(
         { type: "placeCall", callee, wantsScreen: remote.wantsScreen === true, privateContext },
@@ -169,8 +200,24 @@ effect function mirrorRemoteCalling(calling: CallingMachine.Shape, remote: unkno
   }
 }
 
+effect function endNativeCall(
+  bridge: CompanionNativeBridge,
+  callMediaStore: ReactiveStore<CompanionCallMediaState>,
+  startedCallId: string | null = null,
+) {
+  const { nativeCallId } = try sync(() => callMediaStore.get())
+  const callId = nativeCallId ?? startedCallId
+  if (callId === null) return
+  try sync(() => callMediaStore.update((prev) => ({ ...prev, nativeCallId: null })))
+  invokeNativeCall(graceCallEnd, () => bridge.call.endCall({ callId })) catch effect (err) => {
+    try sync(() => callMediaStore.update((prev) => ({ ...prev, nativeCallId: callId })))
+    throw err
+  }
+}
+
 effect function reconcileCallMedia(
   sessionSvc: CompanionSession.Shape,
+  bridge: CompanionNativeBridge,
   calling: CallingMachine.Shape,
   circle: CareCircleMachine.Shape,
   callMediaStore: ReactiveStore<CompanionCallMediaState>,
@@ -178,29 +225,38 @@ effect function reconcileCallMedia(
 ) {
   const call = try calling.get()
   const session = try sessionSvc.get()
-  const me = resolveCallerId(session, try circle.get())
+  const me = resolveMemberId(session, try circle.get())
   const grant = try sync(() => callMediaStore.get().livekit)
-  const wanted = session.kind === "Connected" && call.videoCallingEnabled && isCallActive(call) ? grant : null
+  const inCall = session.kind === "Connected" && call.videoCallingEnabled && isCallActive(call)
+  const wanted = inCall ? grant : null
   try sync(() => controller.sync(wanted, !call.micOff.includes(me), !call.camOff.includes(me)))
+  if (!inCall) try Effect.ignore(endNativeCall(bridge, callMediaStore))
 }
 
+// spec/shared/calling.md, "Story: Answer a call"
 effect function pollCallingOnce(
+  sessionSvc: CompanionSession.Shape,
   calling: CallingMachine.Shape,
+  circle: CareCircleMachine.Shape,
   callMediaStore: ReactiveStore<CompanionCallMediaState>,
   enclave: EnclaveClient.Shape,
 ) {
-  const current = try calling.get()
-  if (!current.videoCallingEnabled || !isCallActive(current)) return
+  const session = try sessionSvc.get()
+  if (!areaConnected(session, "calling") || !(try calling.get()).videoCallingEnabled) return
+  try syncCallingCircle(calling, circle)
+  const before = try calling.get()
   const snap = try enclave.fetchCalling()
+  if ((try sessionSvc.get()) !== session || (try calling.get()) !== before) return
   if (snap.livekit !== undefined) {
     const lk = snap.livekit
     try sync(() => callMediaStore.update((prev) => (sameGrant(prev.livekit, lk) ? prev : { ...prev, livekit: lk })))
   }
-  try mirrorRemoteCalling(calling, snap.state, snap.enclaveAck)
+  try mirrorRemoteCalling(calling, resolveMemberId(session, try circle.get()), snap.state, snap.enclaveAck)
 }
 
 export effect function pollCallingWhileActive(
   sessionSvc: CompanionSession.Shape,
+  bridge: CompanionNativeBridge,
   calling: CallingMachine.Shape,
   circle: CareCircleMachine.Shape,
   callMediaStore: ReactiveStore<CompanionCallMediaState>,
@@ -210,12 +266,12 @@ export effect function pollCallingWhileActive(
 ) {
   try Effect.addFinalizer(() => sync(() => controller.close()))
   try fork.scoped Stream.runForEach(calling.changes, () =>
-    Effect.ignore(reconcileCallMedia(sessionSvc, calling, circle, callMediaStore, controller)),
+    Effect.ignore(reconcileCallMedia(sessionSvc, bridge, calling, circle, callMediaStore, controller)),
   )
   try fork.scoped Effect.repeat(
     Effect.ignore(effect {
-      try Effect.ignore(pollCallingOnce(calling, callMediaStore, enclave))
-      try reconcileCallMedia(sessionSvc, calling, circle, callMediaStore, controller)
+      try Effect.ignore(pollCallingOnce(sessionSvc, calling, circle, callMediaStore, enclave))
+      try reconcileCallMedia(sessionSvc, bridge, calling, circle, callMediaStore, controller)
     }),
     Schedule.spaced(Duration.millis(pollIntervalMs)),
   )
@@ -254,14 +310,24 @@ export function makeCallingActions(
   controller: CallMediaController,
   enclave: EnclaveClient.Shape,
 ) {
-  let activeNativeCallId: string | undefined = undefined
-
   effect function requirePhoneCaller() {
     try actorFor(sessionSvc, "calling", ALL_CAREGIVER_ROLES)
     const session = try sessionSvc.get()
     const device = phoneCallDeviceSender(session)
     if (device === undefined) throw new ActionRefused({ reason: "Not connected to a household yet." })
-    return { me: resolveCallerId(session, try circle.get()), device }
+    return { me: resolveMemberId(session, try circle.get()), device }
+  }
+
+  effect function holdNativeCall(callId: string) {
+    try sync(() => callMediaStore.update((prev) => ({ ...prev, nativeCallId: callId })))
+  }
+
+  function nativeCallId(call: Call): string {
+    return callMediaStore.get().nativeCallId ?? String(call.callId)
+  }
+
+  function endingNativeCallOnFailure<A, E>(callId: string, work: A!E) {
+    return Effect.onError(work, () => Effect.ignore(endNativeCall(bridge, callMediaStore, callId)))
   }
 
   effect function requireRemoteControlEnabled() {
@@ -284,17 +350,19 @@ export function makeCallingActions(
         bridge.call.startTrustedCall({ callId, media: "VideoCall" }),
       )
       try ensureAllowed(started.accepted, "Video call couldn't connect on this device.")
-      activeNativeCallId = started.callId
-      const privateContext = Schema.decodeUnknownSync(CallingSchemas.SecretCallContext)(context)
-      const synced = try enclave.syncCalling({
-        event: { type: "ringFromPhone", who: me, wantsScreen, privateContext },
+      try endingNativeCallOnFailure(started.callId, effect {
+        const privateContext = Schema.decodeUnknownSync(CallingSchemas.SecretCallContext)(context)
+        const synced = try enclave.syncCalling({
+          event: { type: "ringFromPhone", who: me, wantsScreen, privateContext },
+        })
+        if (synced.livekit !== undefined) {
+          const lk = synced.livekit
+          try sync(() => callMediaStore.update((prev) => ({ ...prev, livekit: lk })))
+        }
+        try calling.send({ type: "ringFromPhone", who: me, wantsScreen, privateContext }, device)
+        try holdNativeCall(started.callId)
+        try reconcileCallMedia(sessionSvc, bridge, calling, circle, callMediaStore, controller)
       })
-      if (synced.livekit !== undefined) {
-        const lk = synced.livekit
-        try sync(() => callMediaStore.update((prev) => ({ ...prev, livekit: lk })))
-      }
-      try calling.send({ type: "ringFromPhone", who: me, wantsScreen, privateContext }, device)
-      try reconcileCallMedia(sessionSvc, calling, circle, callMediaStore, controller)
     },
     effect answerIncomingCall() {
       const { me } = try requirePhoneCaller()
@@ -307,86 +375,77 @@ export function makeCallingActions(
       )
       const callId = String(current.callId || newId())
       const answerFn = bridge.call.answerCall
-      if (answerFn !== undefined) {
-        const answered = try invokeNativeCall(graceCallStart, () => answerFn({ callId }))
-        try ensureAllowed(answered.accepted, "Couldn't answer the video call on this device.")
-        activeNativeCallId = answered.callId
-      } else {
-        const started = try invokeNativeCall(graceCallStart, () =>
-          bridge.call.startTrustedCall({ callId, media: "VideoCall" }),
-        )
-        try ensureAllowed(started.accepted, "Couldn't answer the video call on this device.")
-        activeNativeCallId = started.callId
-      }
-      const synced = try enclave.syncCalling({ action: "joinCall" })
-      if (synced.livekit !== undefined) {
-        const lk = synced.livekit
-        try sync(() => callMediaStore.update((prev) => ({ ...prev, livekit: lk })))
-      }
-      const server = callServerAckSender(synced.enclaveAck)
-      if (server !== undefined) {
-        if (canSfuJoined(try calling.get(), "senior", server)) {
-          try calling.send({ type: "sfuJoined", who: "senior" }, server)
+      const answered = try invokeNativeCall(graceCallStart, (): Promise<{ readonly accepted: boolean; readonly callId: string }> =>
+        answerFn !== undefined ? answerFn({ callId }) : bridge.call.startTrustedCall({ callId, media: "VideoCall" }),
+      )
+      try ensureAllowed(answered.accepted, "Couldn't answer the video call on this device.")
+      try holdNativeCall(answered.callId)
+      try endingNativeCallOnFailure(answered.callId, effect {
+        const synced = try enclave.syncCalling({ action: "joinCall" })
+        if (synced.livekit !== undefined) {
+          const lk = synced.livekit
+          try sync(() => callMediaStore.update((prev) => ({ ...prev, livekit: lk })))
         }
-        if (canSfuJoined(try calling.get(), me, server)) {
-          try calling.send({ type: "sfuJoined", who: me }, server)
+        const server = callServerAckSender(synced.enclaveAck)
+        if (server !== undefined) {
+          if (canSfuJoined(try calling.get(), "senior", server)) {
+            try calling.send({ type: "sfuJoined", who: "senior" }, server)
+          }
+          if (canSfuJoined(try calling.get(), me, server)) {
+            try calling.send({ type: "sfuJoined", who: me }, server)
+          }
         }
-      }
-      try reconcileCallMedia(sessionSvc, calling, circle, callMediaStore, controller)
+        try reconcileCallMedia(sessionSvc, bridge, calling, circle, callMediaStore, controller)
+      })
     },
     effect cancelOutgoingCall() {
       const { me, device } = try requirePhoneCaller()
       const current = try calling.get()
       try ensureAllowed(canCancelCall(current, me, device), "No outgoing call to cancel.")
-      const callId = activeNativeCallId ?? String(current.callId)
-      try invokeNativeCall(graceCallEnd, () => bridge.call.endCall({ callId }))
-      activeNativeCallId = undefined
+      try endNativeCall(bridge, callMediaStore, String(current.callId))
       try enclave.syncCalling({ event: { type: "cancelCall", who: me } })
       try calling.send({ type: "cancelCall", who: me }, device)
       try sync(() => callMediaStore.update((prev) => ({ ...prev, livekit: null })))
-      try reconcileCallMedia(sessionSvc, calling, circle, callMediaStore, controller)
+      try reconcileCallMedia(sessionSvc, bridge, calling, circle, callMediaStore, controller)
     },
     effect declineIncomingCall() {
       const { me, device } = try requirePhoneCaller()
       const current = try calling.get()
       try ensureAllowed(canDeclineCall(current, me, device), "No incoming call to decline.")
-      activeNativeCallId = undefined
       try enclave.syncCalling({ event: { type: "declineCall", who: me } })
       try calling.send({ type: "declineCall", who: me }, device)
       try sync(() => callMediaStore.update((prev) => ({ ...prev, livekit: null })))
-      try reconcileCallMedia(sessionSvc, calling, circle, callMediaStore, controller)
+      try reconcileCallMedia(sessionSvc, bridge, calling, circle, callMediaStore, controller)
     },
     effect leaveOrEndCall() {
       const { me, device } = try requirePhoneCaller()
       const current = try calling.get()
       try ensureAllowed(canLeaveCall(current, me, device), "You're not in a call right now.")
-      const callId = activeNativeCallId ?? String(current.callId)
-      try invokeNativeCall(graceCallEnd, () => bridge.call.endCall({ callId }))
-      activeNativeCallId = undefined
+      try endNativeCall(bridge, callMediaStore, String(current.callId))
       try enclave.syncCalling({ event: { type: "leaveCall", who: me } })
       try calling.send({ type: "leaveCall", who: me }, device)
       try sync(() => callMediaStore.update((prev) => ({ ...prev, livekit: null })))
-      try reconcileCallMedia(sessionSvc, calling, circle, callMediaStore, controller)
+      try reconcileCallMedia(sessionSvc, bridge, calling, circle, callMediaStore, controller)
     },
     effect setCallMic(on: boolean) {
       const { me, device } = try requirePhoneCaller()
       const current = try calling.get()
       try ensureAllowed(canSetMic(current, me, on, device), "Microphone is already in that state.")
-      const callId = activeNativeCallId ?? String(current.callId)
+      const callId = nativeCallId(current)
       try invokeNativeCall(graceCallSetMic, () => bridge.call.setMic({ callId, on }))
       try enclave.syncCalling({ event: { type: "setMic", who: me, on } })
       try calling.send({ type: "setMic", who: me, on }, device)
-      try reconcileCallMedia(sessionSvc, calling, circle, callMediaStore, controller)
+      try reconcileCallMedia(sessionSvc, bridge, calling, circle, callMediaStore, controller)
     },
     effect setCallCamera(on: boolean) {
       const { me, device } = try requirePhoneCaller()
       const current = try calling.get()
       try ensureAllowed(canSetCamera(current, me, on, device), "Camera is already in that state.")
-      const callId = activeNativeCallId ?? String(current.callId)
+      const callId = nativeCallId(current)
       try invokeNativeCall(graceCallSetCamera, () => bridge.call.setCamera({ callId, on }))
       try enclave.syncCalling({ event: { type: "setCamera", who: me, on } })
       try calling.send({ type: "setCamera", who: me, on }, device)
-      try reconcileCallMedia(sessionSvc, calling, circle, callMediaStore, controller)
+      try reconcileCallMedia(sessionSvc, bridge, calling, circle, callMediaStore, controller)
     },
     // spec/shared/calling.md, "Story: Keep calls quiet at night"
     effect ringAnyway() {

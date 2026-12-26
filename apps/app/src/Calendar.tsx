@@ -18,10 +18,11 @@ import { calendarGrid, emptyMonth, emptyWeek, formatLongDate, formatRelative, sh
 import { createDayStarts } from "./calendarWindow.vibe";
 import { useFamilyCalendar } from "./useFamilyCalendar.tsx";
 import { primaryHelperNameOf } from "./carePlatform.vibe";
+import { ridesAt } from "./care/model.vibe";
 import { Handoffs } from "./handoffs.vibe";
 import { site } from "./origin.ts";
 import { reminderSummary } from "./care/reminders.ts";
-import { type CalendarInstance, useAccounts, useCalendarActions, useCalendarKeys, useCalendarNote, useCarePlatform, useCarePlatformActions, useProposal, useRecoveredCalendarDrafts, useRuntime, useWorkspace, WithCalendars } from "./useApp.ts";
+import { type CalendarInstance, useAccounts, useBillPayments, useCalendarActions, useCalendarKeys, useCalendarNote, useCarePlatform, useCarePlatformActions, useProposal, useRecoveredCalendarDrafts, useRuntime, useWorkspace, WithCalendars } from "./useApp.ts";
 
 type Covered = { inert?: boolean; "aria-hidden"?: boolean };
 
@@ -117,6 +118,7 @@ type ShownProps = Covered & {
 function Shown({ registry, canAccount, sendAccount, pending, views, now, ...props }: ShownProps) {
   const runtime = useRuntime();
   const { workspace, can, send, guide: graceGuide } = useWorkspace();
+  const payments = useBillPayments();
   const care = useCarePlatform();
   const careActions = useCarePlatformActions();
   const { family, open: showFamily, dialog } = useFamilyCalendar();
@@ -213,7 +215,7 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
     // spec/app/calendarView.md, "Story: Open the bill behind a calendar entry"
     // spec/app/handoffs.md, "Story: Return to the task and see its actual result"
     const source = currentCalendarSource(open.state);
-    const commitment = workspace && commitmentForSource(source, workspace);
+    const commitment = workspace && commitmentForSource(source, workspace, payments);
     const status = commitment ? commitmentStatuses[visibleOutcome(source, commitment)] : "unknown";
     const baseDeleteDescription = d.recurrence === "Once"
       ? `${formatLongDate(dayOf(d.startAt))} at ${timeLabel(d.startAt)}.`
@@ -223,8 +225,9 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
       : baseDeleteDescription;
     const goToRides = can({ type: "visit", destination: "Rides" }) ? () => {
       const offsetMin = Math.round((d.startAt - now) / 60_000);
-      const pickup = pickupFor("ArriveBy", care.rides.clock + offsetMin, 20, checkInLeadFor("MedicalAppointment"), boardingBufferFor(care.rides.mobility), care.rides.clock);
-      const whenMin = Math.max(care.rides.clock + 20, pickup);
+      const { clock, mobility } = ridesAt(care.rides, now);
+      const pickup = pickupFor("ArriveBy", clock + offsetMin, 20, checkInLeadFor("MedicalAppointment"), boardingBufferFor(mobility), clock);
+      const whenMin = Math.max(clock + 20, pickup);
       void careActions.run((c) => c.setRideBookingDraft({
         destination: d.location || d.title,
         calendarRef,

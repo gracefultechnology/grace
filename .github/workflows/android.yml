@@ -13,6 +13,9 @@ on:
       - turbo.json
       - packages/ui/**
       - packages/design-system/**
+      - packages/shared/**
+      - packages/platform/**
+      - packages/concierge/**
       - vendor/eliza
       - .gitmodules
       - .nvmrc

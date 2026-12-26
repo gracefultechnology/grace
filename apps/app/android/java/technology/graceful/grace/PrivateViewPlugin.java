@@ -60,6 +60,34 @@ public final class PrivateViewPlugin extends Plugin {
    .put("replacementCount", result.replacementCount));
  }
 
+ private GracePrivateField fields;
+
+ @Override public void load() {
+  fields = new GracePrivateField(getBridge().getWebView(), (website, focused) -> {
+   JSObject changed = new JSObject().put("focused", focused);
+   for (String key : new String[] { "owner", "session", "epoch", "id" }) changed.put(key, website.opt(key));
+   notifyListeners("websiteFieldChanged", changed);
+  });
+ }
+
+ // spec/app/browser.md, "The browser knows when a password or code box has focus, and each change of focus changes the page"
+ @PluginMethod public void expectWebsite(PluginCall call) {
+  onTheMainThread(call, () -> {
+   fields.expect(call.getData());
+   call.resolve();
+  });
+ }
+
+ @PluginMethod public void websiteField(PluginCall call) {
+  onTheMainThread(call, () -> fields.ask(call.getString("id", ""), call::resolve));
+ }
+
+ private void onTheMainThread(PluginCall call, Runnable action) {
+  Activity activity = getActivity();
+  if (activity == null || fields == null) call.reject("Private view is unavailable");
+  else runOnMain(activity, action);
+ }
+
  private PaymentCards cards;
 
  private void closeCards() {
