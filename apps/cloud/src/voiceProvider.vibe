@@ -170,7 +170,9 @@ export function makeBaaOutboundVoiceProvider(env: EnclaveEnv) {
       if (!isSafePathSegmentId(callRef)) {
         throw new ProviderBoundaryError({ provider: "TelnyxBaaVoiceProvider", operation: "hangup", reason: "Invalid callRef" })
       }
-      try callTelnyx(env, "hangup", `/v2/calls/${encodeURIComponent(callRef)}/actions/hangup`, {})
+      callTelnyx(env, "hangup", `/v2/calls/${encodeURIComponent(callRef)}/actions/hangup`, {}) catch effect (err) => {
+        if (err.httpStatus !== 404 && err.httpStatus !== 409 && err.httpStatus !== 422) throw err
+      }
       return { callRef, ended: true as const }
     },
   })

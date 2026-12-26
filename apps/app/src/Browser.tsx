@@ -12,7 +12,7 @@ import { OverPage, PageArea } from "./PageLayer.tsx";
 import { useWatch } from "./pageWatch.ts";
 import { Part } from "./page.vibe";
 import { computeBrowserToolbarState, hasObservedLoginForm } from "./shortcuts.vibe";
-import { useDraft, useGraceHand, useHomeShortcuts, usePageObservation, usePasswordGuide, useLoginOrigin, useWorkspace } from "./useApp.ts";
+import { useDraft, useGraceHand, useHomeShortcuts, useLeaveAfterLifetime, usePageObservation, usePasswordGuide, useLoginOrigin, useWorkspace } from "./useApp.ts";
 import { site } from "./origin.ts";
 import { WebsiteRequests } from "./WebsiteRequests.tsx";
 import { observedOnActiveTab } from "./walkthrough.vibe";
@@ -133,7 +133,7 @@ function BrowserShortcutDialogs({
  * @model spec/app/shortcuts.md */
 export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert" | "aria-hidden">) {
   const strip = useWatch(tabStrip);
-  const { guide, guideLoginFill } = usePasswordGuide();
+  const { guide, guideSavedLogin } = usePasswordGuide();
   const { workspace, can, send, closeBrowser, opensWebsites } = useWorkspace();
   const { shortcuts, addShortcut } = useHomeShortcuts();
   const loginOrigin = useLoginOrigin();
@@ -150,6 +150,7 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
   const [shortcutLabel, setShortcutLabel] = useState("");
   const [shortcutError, setShortcutError] = useState("");
   const [notice, setNotice] = useState<{ page: string; text: string } | null>(null);
+  const leaveAfterLifetime = useLeaveAfterLifetime();
 
   const visible = useMemo(() => (browser ? visibleTabs(browser).map(tabItem) : []), [browser]);
   const overflow = useMemo(() => (browser ? overflowTabs(browser).map(tabItem) : []), [browser]);
@@ -164,7 +165,11 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
   const activeUrl = tabUrl(active);
   const pageKey = `${active.id}:${active.loadVersion}:${activeUrl}`;
   const shortcutNotice = notice?.page === pageKey ? notice.text : null;
-  const setShortcutNotice = (text: string | null) => setNotice(text === null ? null : { page: pageKey, text });
+  const setShortcutNotice = (text: string) => {
+    const told = { page: pageKey, text };
+    setNotice(told);
+    leaveAfterLifetime("NoOffer", () => setNotice((shown) => shown === told ? null : shown));
+  };
   const going: BrowserInput = url === undefined ? { tag: "ExplainEmptyAddress" } : url === activeUrl ? { tag: "Reload" } : { tag: "Navigate", url };
   const go = () => {
     edit(going);
@@ -175,7 +180,7 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
   const networkEvent = networkStepEvent(workspace.device.connectivity);
   const secureAddress = showsSecureIndicator(browser) ? activeUrl : undefined;
   const failure = failures[active.load];
-  const view = pageView(active, workspace.device.connectivity === "Online" || workspace.device.connectivity === "CaptivePortal");
+  const view = pageView(active, workspace.device.connectivity === "Online");
   const activeParsed = URL.parse(activeUrl);
   const observedUrl = observation ? URL.parse(observation.result.url) : null;
   const observedLogin = observation !== undefined && observedOnActiveTab(observation, workspace) &&
@@ -191,13 +196,12 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
     (activeParsed?.protocol === "https:" && !activeParsed.username && !activeParsed.password) ||
     toolbarState.action !== "NoToolbarAction";
   const fillNotice = guide === "FillPasswordGuide"
-    ? !isSecurePage ? "Open a secure website first." : "Ask Grace to use a saved password."
+    ? !isSecurePage ? "Open a secure website first." : "Show or copy your login in Passwords, then type it on the page."
     : undefined;
 
-  const startInPlaceLoginFill = () => {
-    const label = toolbarState.savedLoginLabel ?? toolbarState.hostname;
-    void guideLoginFill().then((ready) => {
-      setShortcutNotice(ready ? `Tap the password field and choose your saved login for ${label}. Then tap Sign in.` : "Tap the password field to choose a saved login.");
+  const openSavedLogin = () => {
+    void guideSavedLogin().then((opened) => {
+      if (!opened) setShortcutNotice("Open Passwords to show or copy this login.");
     });
   };
 
@@ -212,9 +216,9 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
   const trailingControl = (() => {
     switch (toolbarState.action) {
       case "FillSavedLoginPill": {
-        const label = `Fill ${toolbarState.savedLoginLabel ?? toolbarState.hostname} login`;
+        const label = `Saved ${toolbarState.savedLoginLabel ?? toolbarState.hostname} login`;
         return (
-          <Button variant="prominent" size="compact" aria-label={label} data-story='spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"' data-quint="browserToolbarAction" className="shrink-0 px-3 lg:px-4" onClick={startInPlaceLoginFill}>
+          <Button variant="prominent" size="compact" aria-label={label} data-story='spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"' data-quint="browserToolbarAction" className="shrink-0 px-3 lg:px-4" onClick={openSavedLogin}>
             <KeyRound size={20} aria-hidden />
             <span className="hidden lg:inline">{label}</span>
           </Button>
@@ -348,7 +352,7 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
         onClose={() => setShortcutDialog("none")}
         onSave={saveShortcut}
       />
-      {shortcutNotice !== null ? <WindowNotice onClose={() => setShortcutNotice(null)}>{shortcutNotice}</WindowNotice> : null}
+      {shortcutNotice !== null ? <WindowNotice onClose={() => setNotice(null)}>{shortcutNotice}</WindowNotice> : null}
     </BrowserWindow>
   );
 }

@@ -1,14 +1,18 @@
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"; spec/app/conversation.md, "Grace never hears herself"; spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"; spec/app/conversation.md, "Listening waits for her first word for as long as Grace is open"; spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"
+import { FiberHandle } from "effect"
+import { classifyHealthQuery } from "@repo/platform"
 import { homePaused } from "@repo/shared"
 import { Machine as Notices, sheetShows } from "../gen/app__notices.effect.vibe"
 import { reminderSubject } from "./care/reminders.ts"
 import { Machine as PasswordViews, type GuideMic } from "../gen/app.effect.vibe"
-import { Schemas as ConversationSchemas, apply as applyConversation, currentQuestionText, dropExplainsLostWords, echoTailMs, failureWhile, firstWordLimitMs, initial as initialConversation, interruptedLatest, isEcho, microphoneLimitMs, losesHerWords, needsSession, overtaken, replacesSession, sendsHerVoice, showsHeardWords, speechFailureText, tellsOfLostWords, type SecretSpeechToken, thinksAboutWhatSheSaid, turnsMicOff, unclearSpokenAnswer, unfinishedWaitMs, voiceDisclosure } from "../gen/app__conversation.effect.vibe"
+import { Schemas as ConversationSchemas, apply as applyConversation, currentQuestionText, dropExplainsLostWords, echoTailMs, failureWhile, firstWordLimitMs, fitsFirstMinute, initial as initialConversation, interruptedLatest, isEcho, microphoneLimitMs, losesHerWords, needsSession, overtaken, replacesSession, sendsHerVoice, showsHeardWords, speechFailureText, tellsOfLostWords, type SecretSpeechToken, thinksAboutWhatSheSaid, turnsMicOff, unclearSpokenAnswer, unfinishedWaitMs, voiceDisclosure } from "../gen/app__conversation.effect.vibe"
 import type { SpeechFailure } from "../gen/app__conversation.ts"
 import { graceAccountStartSpeechCall, graceAccountStopSpeechCall, Machine as Setup, type Setup as SetupState } from "../gen/app__setup.effect.vibe"
+import { audible, speechRatePercent } from "../gen/app__preferences.effect.vibe"
 import { graceWakeChimeCall, graceWakeConfigureCall, graceWakeRequestPermissionCall, graceWakeStatusCall, mayArmWake } from "../gen/app__wake.effect.vibe"
 import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
 import { Machine as Workspaces, canDetectWake, listeningAfterWake, localPasswordCommands, priorWindow, privateSurfaceActive, waitsToListen, type Workspace } from "../gen/app__workspace.effect.vibe"
+import { NoticeHost } from "./notices.vibe"
 import { Conversation, noInternetText, tellNoInternet } from "./conversation.vibe"
 import { resolveApiOrigin } from "./graceAccount.vibe"
 import { echoes, repeatsLastWords, spokenAnswer, stopsShort } from "./heard.ts"
@@ -64,6 +68,7 @@ type InputFrame = { kind: "setup"; setup: SetupState } | { kind: "view"; view: P
 type VoiceCapture = { microphone: Microphone; guide?: { person: string; ticket: number } }
 type VoiceUse = "talk" | "command"
 export type WakeStatus = typeof NativeWakeStatus.Type & { armed: boolean }
+type HeardIn = SubscriptionRef.SubscriptionRef<{ token: number | null; turnOpen: boolean }>
 type SpeechReadiness = SubscriptionRef.SubscriptionRef<number | "Talk" | null>
 type OfTurn = (conversation: Workspace["assistant"]["conversation"]) => boolean
 type LostWords = { exchange: number; failure: SpeechFailure } | undefined
@@ -95,6 +100,14 @@ function relayFailure(event: typeof UnavailableEvent.Type) {
   return new SpeechUnavailable({ failure: event.reason === "allowance_exhausted" || event.reason === "insufficient_credits" ? "NoAllowance" : "ServiceBusy" })
 }
 
+effect function relayMessage(received: unknown) {
+  if (typeof received !== "string" || received.length > 64_000) throw busy()
+  const payload: unknown = try Effect.try(() => JSON.parse(received))
+  const refused = Schema.decodeUnknownOption(UnavailableEvent)(payload)
+  if (Option.isSome(refused)) throw relayFailure(refused.value)
+  return payload
+}
+
 const marked = (...step: Parameters<typeof markSpeech>) => Effect.ignore(Effect.try(() => markSpeech(...step)))
 const clockNow = Effect.orElseSucceed(Effect.try(speechClock), () => undefined)
 
@@ -107,6 +120,8 @@ export service SpeechActions {
   allowWakeMicrophone(): void!!
   readAloud(text: string): boolean!!
   stopReadAloud(): void!!
+  readPage(words: string): void!unknown
+  sample(name?: string): void!!
 }
 
 // spec/app/conversation.md, "Without the internet, only something blocked shows the no-internet message, and typed messages wait"
@@ -118,7 +133,9 @@ export function mayOfferTalk(state: Workspace) {
   return !privateSurfaceActive(state) && state.device.reasoningAvailable && state.device.connectivity === "Online"
 }
 
-function outputVolume(prefs: Workspace["preferences"]["session"]) {
+const paceRate = ({ pace }: Workspace["preferences"]["session"]) => pace === "Slower" ? 0.85 : pace === "Faster" ? 1.15 : 1
+
+export function outputVolume(prefs: Workspace["preferences"]["session"]) {
   return prefs.voiceOutput && !prefs.muted ? prefs.volume / 100 : 0
 }
 
@@ -221,6 +238,21 @@ function phrases(text: string) {
   return chunks
 }
 
+const spokenPart = 4000
+type PageFrame = InputFrame | { kind: "level"; volume: number } | { kind: "ended" }
+
+function pageParts(words: string) {
+  const parts: string[] = []
+  let rest = words.replace(/\s+/gu, " ").trim()
+  while (rest !== "") {
+    const space = rest.length > spokenPart ? rest.lastIndexOf(" ", spokenPart) : -1
+    const end = space > 0 ? space : Math.min(rest.length, spokenPart)
+    parts.push(rest.slice(0, end))
+    rest = rest.slice(end).trim()
+  }
+  return parts
+}
+
 function speechEvents(socket: WebSocket) {
   return Stream.callback<InputFrame>((queue) => acquireRelease(Effect.orDie(Effect.try(() => {
     const open = () => { Queue.offerUnsafe(queue, { kind: "open" }) }
@@ -243,12 +275,13 @@ function speechEvents(socket: WebSocket) {
 
 effect function speechConnection(native: boolean) {
   const lease = try acquireRelease(checkedLease(native), (leased) => revoke(native, leased))
+  const leasedAt = try Effect.try(speechClock)
   const speechProof = applyConversation(initialConversation, { type: "talk" }, sentBy("ConversationUser")) catch () => undefined
   if (speechProof === undefined) throw new SpeechEnded()
   try recordConversationReceipt("speech-socket-open", speechProof)
   const socket = try acquireRelease(Effect.try(() => openSpeechSocket(lease.wsUrl)),
     (connected) => Effect.ignore(timeout(tryPromise((signal) => releaseSpeechSocket(connected, signal)), "2 seconds")))
-  return { lease, socket }
+  return { lease, leasedAt, socket }
 }
 
 effect function backgroundConnection(native: boolean, closing: Scope.Scope) {
@@ -281,19 +314,24 @@ effect function repeatsGrace({ after, beganAt }: Utterance, words: string, asked
   })))
 }
 
-effect function submitSpokenTurn(workspace: Workspaces.Shape, passwords: Passwords.Shape, turns: Conversation.Shape, asked: Workspace["assistant"]["conversation"], text: string) {
+effect function submitSpokenTurn(workspace: Workspaces.Shape, passwords: Passwords.Shape, turns: Conversation.Shape, said: Ref.Ref<Unsent>, asked: Workspace["assistant"]["conversation"], text: string) {
   const token = asked.generation
   const input = { tag: "Hear", token, text, owner: "HumanAudio" } as const
   if (try Effect.uninterruptible(passwords.guideSpeech({ ...input, complete: true }))) return true
   const reply = try answerTo(asked, text)
-  if (unclearSpokenAnswer(asked, reply === "Unclear" ? "UnclearAnswer" : reply === "Answer" ? "SaysOneAnswer" : "NewRequest")) {
-    workspace.send({ type: "interact", input: { tag: "UnusableSpeech", token, text, owner: "HumanAudio" } }, sentBy("Host")) catch () => undefined
+  const { target } = classifyHealthQuery(text)
+  if (target !== "CaregiverAlertTarget" && target !== "CareCircleReportTarget" && unclearSpokenAnswer(asked, reply === "Unclear" ? "UnclearAnswer" : reply === "Answer" ? "SaysOneAnswer" : "NewRequest")) {
+    const { preferences } = try workspace.get()
+    const unsent = try Ref.getAndSet(said, undefined)
+    workspace.send({ type: "interact", input: { tag: "UnusableSpeech", token, text, owner: "HumanAudio", audible: audible(preferences.session) } }, sentBy("Host")) catch effect () => { try Ref.set(said, unsent) }
     return true
   }
   return try turns.hear(input, asked.messages.length)
 }
 
 type SpeakingProgress = { token: number; receivedAudio: boolean; text: string; complete: boolean }
+
+const expectedSeconds = ({ complete, text }: SpeakingProgress, received: number) => complete ? received : Math.max(received, text.length / charsPerSecond)
 
 effect function trackSpokenProgress(
   speaker: ReturnType<typeof gracePlayback>,
@@ -305,7 +343,7 @@ effect function trackSpokenProgress(
     try Effect.sleep("150 millis")
     const now = currentSpeaking()
     const { played, total } = try Effect.try(() => speaker.progress())
-    const expected = now === null ? 0 : now.complete ? total : Math.max(total, now.text.length / charsPerSecond)
+    const expected = now === null ? 0 : expectedSeconds(now, total)
     const next: Spoken = now === null || !now.receivedAudio ? undefined : { token: now.token, fraction: expected > 0 ? Math.min(1, played / expected) : 0 }
     if (next?.token === shown?.token && Math.abs((next?.fraction ?? 0) - (shown?.fraction ?? 0)) < 0.01) return
     shown = next
@@ -316,7 +354,7 @@ effect function trackSpokenProgress(
 effect function spokenLength(speaker: ReturnType<typeof gracePlayback>, speaking: SpeakingProgress | null) {
   const progress = try Effect.orElseSucceed(Effect.try(() => speaker.progress()), () => ({ played: 0, total: 0 }))
   return speaking !== null && progress.total > 0
-    ? Math.min(speaking.text.length, Math.max(0, Math.round((progress.played / progress.total) * speaking.text.length)))
+    ? Math.min(speaking.text.length, Math.max(0, Math.round((progress.played / expectedSeconds(speaking, progress.total)) * speaking.text.length)))
     : 0
 }
 
@@ -326,7 +364,7 @@ effect function playSample(speaker: ReturnType<typeof gracePlayback>, received: 
   const volume = outputVolume(prefs)
   const sample = try Effect.try(() => speechFrame(received))
   if (speaking && token === speaking.token && sample?.context === String(token) && volume > 0) {
-    try Effect.try(() => speaker.play(sample.pcm, volume, prefs.pace === "Slower" ? 0.85 : prefs.pace === "Faster" ? 1.15 : 1))
+    try Effect.try(() => speaker.play(sample.pcm, volume, paceRate(prefs)))
     speaking.receivedAudio = true
   }
 }
@@ -340,8 +378,69 @@ effect function sendTtsPhrases(socket: WebSocket, token: number, text: string) {
   return { token, receivedAudio: false, text, complete: false }
 }
 
-function microphoneUplink(socket: WebSocket, currentMic: () => VoiceCapture | null, turn: () => number | null, behind: () => void) {
+// spec/app/files.md, "Reading aloud ends with the page, and says plainly when it cannot be done"
+effect function readPageAloud(native: boolean, workspace: Workspaces.Shape, words: string, closing: Scope.Scope) {
+  const parts = pageParts(words)
+  const { lease, socket } = try backgroundConnection(native, closing)
+  const speaker = try acquireRelease(Effect.try(gracePlayback), (player) => Effect.ignore(tryPromise(() => player.close())))
+  const drained = try Queue.unbounded<PageFrame>()
+  const finished = try Deferred.make<void>()
+  let part = 0
+  let ready = false
+  let heard = false
+  const speakPart = effect () => {
+    if (part < parts.length) try sendTtsPhrases(socket, part + 1, parts[part])
+    else try Effect.try(() => speaker.whenDrained(() => { Queue.offerUnsafe(drained, { kind: "ended" }) }))
+  }
+  const speaking = Stream.runForEach(Stream.mergeAll<PageFrame, never, never>([
+    speechEvents(socket),
+    Stream.fromQueue(drained),
+    Stream.map(workspace.changes, (state): PageFrame => ({ kind: "level", volume: outputVolume(state.preferences.session) })),
+  ], { concurrency: "unbounded" }), effect (frame) => {
+    if (frame.kind === "level") return try Effect.try(() => speaker.volume(frame.volume))
+    if (frame.kind === "ended") {
+      try Deferred.succeed(finished, undefined)
+      return
+    }
+    if (frame.kind === "open") return try Effect.try(() => sendSpeechHello(socket, lease.token))
+    if (frame.kind === "closed" && part < parts.length) throw busy()
+    if (frame.kind !== "received") return
+    const { payload: received } = frame
+    if (received instanceof ArrayBuffer) {
+      const sample = try Effect.try(() => speechFrame(received))
+      const prefs = (try workspace.get()).preferences.session
+      if (sample?.context === String(part + 1)) {
+        heard = true
+        try Effect.try(() => speaker.play(sample.pcm, outputVolume(prefs), paceRate(prefs)))
+      }
+      return
+    }
+    const payload = try relayMessage(received)
+    if (!ready) {
+      if (Option.isNone(Schema.decodeUnknownOption(Ready)(payload))) throw busy()
+      ready = true
+      try timeout(tryPromise(() => speaker.paused(false)), "2 seconds")
+      return try speakPart()
+    }
+    const completed = Schema.decodeUnknownOption(Complete)(payload)
+    if (Option.isSome(completed) && completed.value.id === String(part + 1)) {
+      if (!heard) throw busy()
+      part += 1
+      try speakPart()
+    }
+  })
+  const silent = effect {
+    try Effect.sleep(speechStartupLimit)
+    if (!heard) throw busy()
+    try Effect.never
+  }
+  try Effect.raceAllFirst([speaking, Deferred.await(finished), silent])
+}
+
+// spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
+function microphoneUplink(socket: WebSocket, leasedAt: number, currentMic: () => VoiceCapture | null, turn: () => number | null, behind: () => void) {
   let sending: number | null = null
+  let sentMs = 0
   let attached: VoiceCapture | undefined
   return {
     send() {
@@ -352,7 +451,12 @@ function microphoneUplink(socket: WebSocket, currentMic: () => VoiceCapture | nu
       attached = device
       device.microphone.attach({
         open: () => sending !== null && turn() === sending && currentMic() === device && !webView.hidden(),
-        send: (pcm) => sendSpeechAudio(socket, pcm),
+        send: (pcm) => {
+          const soundMs = sentMs + pcm.byteLength / speechBytesPerMs
+          if (!fitsFirstMinute(soundMs, speechClock() - leasedAt) || !sendSpeechAudio(socket, pcm)) return false
+          sentMs = soundMs
+          return true
+        },
         behind,
       })
     },
@@ -413,7 +517,7 @@ function unsentWords({ workspace, passwords, turns, notifications, heard, said, 
     const statement = together(late, words)
     late = ""
     if (statement === "") return
-    const taken = try submitSpokenTurn(workspace, passwords, turns, asked, statement)
+    const taken = try submitSpokenTurn(workspace, passwords, turns, said, asked, statement)
     const now = (try workspace.get()).assistant.conversation
     if (!taken && now.generation === asked.generation && sendsHerVoice(now)) {
       late = statement
@@ -469,7 +573,19 @@ function unsentWords({ workspace, passwords, turns, notifications, heard, said, 
   }
 }
 
-effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref.Ref<VoiceCapture | null>, currentMic: () => VoiceCapture | null, heardIn: Ref.Ref<number | null>, heard: SubscriptionRef.SubscriptionRef<Heard>, said: Ref.Ref<Unsent>, connected: SpeechReadiness, spoken: SubscriptionRef.SubscriptionRef<Spoken>, openingCapture: OpeningCapture, closing: Scope.Scope, replaced: OfTurn, wake?: WakePort) {
+effect function chime(wake: WakePort, { preferences: { session } }: Workspace) {
+  if (session.volume > 0 && !session.muted)
+    try Effect.ignore(timeout(queryNativeCall(graceWakeChimeCall.instance, nativePlatformFor(graceWakeChimeCall.instance), () => tryPromise(() => wake.chime())), "1 second"))
+}
+
+effect function clearSession(heard: SubscriptionRef.SubscriptionRef<Heard>, heardIn: HeardIn, connected: SpeechReadiness, spoken: SubscriptionRef.SubscriptionRef<Spoken>) {
+  try SubscriptionRef.set(spoken, undefined)
+  try SubscriptionRef.set(connected, null)
+  try SubscriptionRef.update(heardIn, ({ token: earlier }) => ({ token: earlier, turnOpen: false }))
+  try SubscriptionRef.set(heard, undefined)
+}
+
+effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref.Ref<VoiceCapture | null>, currentMic: () => VoiceCapture | null, heardIn: HeardIn, heard: SubscriptionRef.SubscriptionRef<Heard>, said: Ref.Ref<Unsent>, connected: SpeechReadiness, spoken: SubscriptionRef.SubscriptionRef<Spoken>, openingCapture: OpeningCapture, closing: Scope.Scope, replaced: OfTurn, wake?: WakePort) {
   const passwords = try Passwords
   const care = try CarePlatform
   const turns = try Conversation
@@ -499,7 +615,7 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
     !privateSurfaceActive(next) && localPasswordCommands(next.device) === card &&
     (!card || next.device.contextVersion === current.device.contextVersion && currentPerson(accountState, viewState) && viewState.guideMicEpoch === ticket)
   if (card && (!person || capture?.guide?.ticket !== ticket || (try voiceNoticeScope(native, setup)) !== person || !currentPerson())) throw new SpeechEnded()
-  const { lease, socket } = try backgroundConnection(native, closing)
+  const { lease, leasedAt, socket } = try backgroundConnection(native, closing)
   latestWorkspace = try workspace.get()
   latestSetup = try setup.get()
   latestView = try view.get()
@@ -515,17 +631,15 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
   try trackSpokenProgress(speaker, () => speaking, spoken)
   let paused = false
   let finishedToken: number | null = null
-  const uplink = microphoneUplink(socket, currentMic, () => sameCard(latestWorkspace) ? microphoneTurn(latestWorkspace) : null,
+  const uplink = microphoneUplink(socket, leasedAt, currentMic, () => sameCard(latestWorkspace) ? microphoneTurn(latestWorkspace) : null,
     () => { Queue.offerUnsafe(notifications, { kind: "behind" }) })
   try addFinalizer(() => effect {
     const state = try workspace.get()
     kept = sameCard(state) && microphoneTurn(state) !== null && replaced(state.assistant.conversation) && (try pageVisible())
     uplink.stop(kept)
   })
-  try addFinalizer(() => SubscriptionRef.set(heard, undefined))
+  try addFinalizer(() => clearSession(heard, heardIn, connected, spoken))
   try addFinalizer(turns.addingEnded)
-  try addFinalizer(() => SubscriptionRef.set(connected, null))
-  try addFinalizer(() => SubscriptionRef.set(spoken, undefined))
 
   effect function sessionLost() {
     return recognizing || !sendsHerVoice((try workspace.get()).assistant.conversation) ? new SpeechEnded() : busy()
@@ -640,10 +754,7 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
       ready = true
       try marked("ready")
       latestWorkspace = try workspace.get()
-      if (wake && current.wake.phase === "AwaitingSpeech" && latestWorkspace.wake.generation === current.wake.generation) {
-        if (latestWorkspace.preferences.session.volume > 0 && !latestWorkspace.preferences.session.muted)
-          try Effect.ignore(timeout(queryNativeCall(graceWakeChimeCall.instance, nativePlatformFor(graceWakeChimeCall.instance), () => tryPromise(() => wake.chime())), "1 second"))
-      }
+      if (wake && current.wake.phase === "AwaitingSpeech" && latestWorkspace.wake.generation === current.wake.generation) try chime(wake, latestWorkspace)
       latestWorkspace = try workspace.get()
       try update(latestWorkspace)
       return
@@ -680,6 +791,11 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
     const beganBefore = utterance.replies < replies
     const dropped = overtaken(asked, utterance.exchange) || (asked.turn === "Thinking" && !thinksAboutWhatSheSaid(asked))
     if (event.type === "end-of-turn") utterance = null
+    const hers = !dropped && !echo
+    try SubscriptionRef.update(heardIn, ({ token: earlier, turnOpen }) => ({
+      token: hers && words !== "" ? asked.generation : earlier,
+      turnOpen: event.type !== "end-of-turn" && (turnOpen || (hers && event.type === "start-of-turn")),
+    }))
     if (dropped) return
     try dropOvertaken(asked)
     if (echo) {
@@ -689,7 +805,6 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
       }
       return
     }
-    if (event.type === "start-of-turn" || words !== "") try Ref.set(heardIn, asked.generation)
     if (words !== "") goesOn()
     if (words !== "" && asked.turn === "Thinking") try turns.addToRequest(asked.generation)
     if (words !== "" && (asked.turn === "Speaking" || (beganBefore && asked.turn === "Listening" && !interruptedLatest(asked)))) try interrupt(asked)
@@ -724,6 +839,42 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
       try turns.addingEnded()
     }
   })
+}
+
+// spec/app/preferences.md, "Night dimming and sound samples use the current preference without rewriting it"
+effect function speakSample(native: boolean, text: string, volume: number, rate: number) {
+  const token = 0
+  const silent = () => new SpeechUnavailable({ failure: "CannotPlay" })
+  const { lease, socket } = try speechConnection(native)
+  const speaker = try acquireRelease(Effect.mapError(Effect.try(gracePlayback), silent), (player) => Effect.ignore(tryPromise(() => player.close())))
+  const finished = try Deferred.make<void>()
+  let played = false
+  let complete = false
+  const frames = Stream.runForEach(speechEvents(socket), effect (frame) => {
+    if (frame.kind === "open") return try Effect.try(() => sendSpeechHello(socket, lease.token))
+    if (frame.kind === "closed" && !complete) throw busy()
+    if (frame.kind !== "received") return
+    const received = frame.payload
+    if (received instanceof ArrayBuffer) {
+      const sound = try Effect.try(() => speechFrame(received))
+      if (sound?.context !== String(token)) return
+      try Effect.mapError(Effect.try(() => speaker.play(sound.pcm, volume, rate)), silent)
+      played = true
+      return
+    }
+    const payload = try relayMessage(received)
+    if (Option.isSome(Schema.decodeUnknownOption(Ready)(payload))) {
+      try Effect.mapError(timeout(tryPromise(() => speaker.paused(false)), "2 seconds"), silent)
+      try sendTtsPhrases(socket, token, text)
+      return
+    }
+    const completed = Schema.decodeUnknownOption(Complete)(payload)
+    if (Option.isNone(completed) || completed.value.id !== String(token)) return
+    if (!played) throw silent()
+    complete = true
+    try Effect.try(() => speaker.whenDrained(() => { Deferred.doneUnsafe(finished, Effect.void) }))
+  })
+  try timeout(Effect.raceFirst(Deferred.await(finished), frames), speechStartupLimit)
 }
 
 effect function deviceVoiceNoticeScope() {
@@ -899,7 +1050,7 @@ effect function failWake(workspace: Workspaces.Shape, session: Workspace["wake"]
     (state) => state.wake.phase === "AwaitingSpeech" && state.wake.generation === session.generation) catch () => undefined
 }
 
-effect function watchWakeTimers(workspace: Workspaces.Shape, connected: SpeechReadiness, heardIn: Ref.Ref<number | null>) {
+effect function watchWakeTimers(workspace: Workspaces.Shape, connected: SpeechReadiness, heardIn: HeardIn) {
   const timers = Stream.changesWith(Stream.map(workspace.changes, (state) => state.wake),
     (previous, next) => previous.phase === next.phase && previous.generation === next.generation)
   try Stream.runDrain(Stream.switchMap(timers, (session) => session.phase === "Dormant" ? Stream.empty : Stream.fromEffect(effect {
@@ -907,9 +1058,10 @@ effect function watchWakeTimers(workspace: Workspaces.Shape, connected: SpeechRe
     const now = try Clock.currentTimeMillis
     const startedAt = session.phase === "SilenceNotice" ? session.deadline - firstWordLimitMs : now
     try Effect.sleep(Math.max(0, startedAt + firstWordLimitMs - now))
+    if (session.phase === "AwaitingSpeech") try Stream.runHead(Stream.filter(SubscriptionRef.changes(heardIn), ({ turnOpen }) => !turnOpen))
     const timer = { generation: session.generation, conversationVersion: session.conversationVersion, startedAt, now: try Clock.currentTimeMillis }
     if (session.phase === "SilenceNotice") workspace.send({ type: "wakeReturn", timer }, sentBy("Host")) catch () => undefined
-    else if ((try Ref.get(heardIn)) !== session.conversationVersion) workspace.send({ type: "wakeNoSpeech", timer }, sentBy("Host")) catch () => undefined
+    else if ((try SubscriptionRef.get(heardIn)).token !== session.conversationVersion) workspace.send({ type: "wakeNoSpeech", timer }, sentBy("Host")) catch () => undefined
   })))
 }
 
@@ -950,7 +1102,7 @@ function eligibleWake(state: Workspace, status: WakeStatus) {
   const { device, assistant } = state
   return mayArmWake(state.preferences.session.wakeEnabled, status.available, status.permitted, status.saving === true) &&
     device.microphoneAllowed &&
-    (device.readiness === "Ready" || device.readiness === "Sleeping") && state.wake.phase === "Dormant" &&
+    (device.readiness === "Ready" || device.readiness === "Sleeping") && state.wake.phase !== "AwaitingSpeech" &&
     !privateSurfaceActive(state) && !localPasswordCommands(device) && !assistant.conversation.voice &&
     assistant.conversation.turn !== "Speaking" && assistant.conversation.turn !== "Paused"
 }
@@ -1045,8 +1197,7 @@ function createReadAloudControls(workspace: Workspaces.Shape) {
     const volume = outputVolume(prefs)
     if (volume <= 0) return false
     try stopReadAloud()
-    const rate = prefs.pace === "Slower" ? 0.85 : prefs.pace === "Faster" ? 1.15 : 1
-    return Effect.try(() => speakBrowserText(trimmed, volume, rate, localReminder)) catch () => false
+    return Effect.try(() => speakBrowserText(trimmed, volume, paceRate(prefs), localReminder)) catch () => false
   }
   return { readAloud, stopReadAloud }
 }
@@ -1162,6 +1313,31 @@ function remoteStopControls(wake: WakePort | undefined, care: CarePlatform.Shape
   return { suspend, reset, sync }
 }
 
+effect function voiceSampler(native: boolean, workspace: Workspaces.Shape) {
+  const host = try NoticeHost
+  const sampling = try FiberHandle.make<void>()
+  return effect function sample(name?: string) {
+    const requested = workspace.send({ type: "samplePreferences" }, sentBy("Person")) catch () => undefined
+    const { preferences: { revision, session }, device } = try workspace.get()
+    const chosen = requested?.out.find((item) => item.tag === "PreferenceFeedback" && item.revision === revision)
+    if (chosen?.tag !== "PreferenceFeedback" || chosen.effect.tag !== "PlaySample") return
+    const { muted, volume, pace } = chosen.effect
+    if (muted || session.muted || volume <= 0) return
+    const words = name ? `Hi ${name}, this is how I sound.` : "Hi, this is how I sound."
+    const speaking = effect {
+      if (device.connectivity !== "Online") throw busy()
+      try speakSample(native, words, volume / 100, speechRatePercent({ ...session, pace }) / 100)
+    }
+    try FiberHandle.run(sampling, effect {
+      scoped(speaking) catch effect (cause) => {
+        const { connectivity } = (try workspace.get()).device
+        const failure = failureWhile(connectivity === "Online", connectivity === "WifiOnly", cause instanceof SpeechUnavailable ? cause.failure : "ServiceBusy")
+        host.raise({ source: "Settings", offer: "NoOffer", subject: speechFailureText(failure), told: "WentWrong" }, false) catch () => undefined
+      }
+    })
+  }
+}
+
 export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(SpeechActions, effect {
   const workspace = try Workspaces
   const setup = try Setup
@@ -1173,7 +1349,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     try Ref.set(mic, next)
   }
   try fork.scoped Stream.runForEach(Stream.changes(Stream.map(workspace.changes, microphoneTurn)), (turn) => sync(() => { activeMic?.microphone.turn(turn) }))
-  const heardIn = try Ref.make<number | null>(null)
+  const heardIn = try SubscriptionRef.make<{ token: number | null; turnOpen: boolean }>({ token: null, turnOpen: false })
   const openingCapture = try Ref.make<Deferred.Deferred<void> | undefined>(undefined)
   const opening = try Semaphore.make(1)
   const closing = try acquireRelease(Scope.make(), (scope) => Scope.close(scope, Exit.void))
@@ -1284,6 +1460,8 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
       return
     }
     try setMic({ microphone: opened })
+    const turn = microphoneTurn(try workspace.get())
+    try sync(() => { opened.turn(turn) })
   }
   if (wake !== undefined) {
     try wireRemoteVoiceStop(wake, workspace, care)
@@ -1392,6 +1570,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
   const notices = try Effect.serviceOption(Notices)
   if (Option.isSome(notices)) try fork.scoped watchReminderSpeech(notices.value, workspace, care, speech)
   try addFinalizer(() => stopReadAloud())
+  const sample = try voiceSampler(native, workspace)
   return {
     wakeStatus, starting, heard, spoken,
     talk,
@@ -1405,5 +1584,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     },
     readAloud,
     stopReadAloud,
+    readPage: (words) => scoped(readPageAloud(native, workspace, words, closing)),
+    sample,
   }
 })

@@ -152,7 +152,8 @@ pure val titleValues = Set("", "In the Mood")
 
 ### A ringing call turns the music down, a call pauses it, and its end plays it again
 
-While a call rings the music plays quieter. While a call is on nothing
+While a call rings the music plays quieter, at three tenths of its volume, and
+at full volume again once the ringing ends. While a call is on nothing
 plays, and Play waits. When the call ends, music the call paused loads
 again, and shows Playing only once the player says so; if a video started
 during the call, the music waits Paused for video instead.

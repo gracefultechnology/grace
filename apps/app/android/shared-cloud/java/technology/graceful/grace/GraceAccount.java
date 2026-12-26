@@ -121,7 +121,7 @@ public final class GraceAccount extends ElizaSignInPlugin {
  }
 
  @Override public void load() {
-  recovery = new GracePasswordRecovery(getActivity(), this);
+  recovery = new GracePasswordRecovery(getActivity(), this::authorizePasswordBackup, this::cancelPasswordBackup, RECOVERY, this::passwordsLinked);
   guide = new GraceBrowserGuide(getContext());
   speech = new GraceCloudSpeech(getContext());
   mailReads = CloudRequests.forMailReads(getContext().getCacheDir());
@@ -180,7 +180,7 @@ public final class GraceAccount extends ElizaSignInPlugin {
    @Override public String redeem(int attempt, Environment environment, Proof proof) throws Refused {
     if (environment != expected) throw new Refused(Failure.REJECTED);
     try {
-     return changeAccount(context, () -> {
+     String redeemed = changeAccount(context, () -> {
       String credentialId = delegate.redeem(attempt, environment, proof);
       Held held = delegate.held(environment);
       boolean verified = false;
@@ -193,6 +193,8 @@ public final class GraceAccount extends ElizaSignInPlugin {
       if (!verified) throw new Refused(Failure.REJECTED);
       return credentialId;
      });
+     GracePasswordsOwner.confirmFreshSignIn(context);
+     return redeemed;
     } catch (Refused refused) { throw refused; }
     catch (Exception unavailable) { throw new Refused(Failure.UNAVAILABLE); }
    }
@@ -592,6 +594,7 @@ public final class GraceAccount extends ElizaSignInPlugin {
  private void closeEnrollment(Enrollment lease) {
   if (enrollment == lease) enrollment = null;
   lease.owner().close();
+  recovery.offerLink();
   if (lease.mailUpgrade()) publishSession();
  }
 
@@ -670,6 +673,32 @@ public final class GraceAccount extends ElizaSignInPlugin {
     call.reject("Password recovery is unavailable");
    }
   });
+ }
+
+ // spec/app/setup.md, "Linking local passwords requires account verification and the person's approval"
+ @PluginMethod public void passwordLinkStatus(PluginCall call) {
+  RECOVERY.execute(() -> call.resolve(new JSObject().put("unlinked", GracePasswordsOwner.unlinked(getContext()))));
+ }
+
+ @PluginMethod public void linkPasswords(PluginCall call) {
+  RECOVERY.execute(() -> {
+   var context = getContext();
+   boolean fresh = GracePasswordsOwner.freshlySignedIn(context);
+   if (!GracePasswordsOwner.unlinked(context) || !fresh && !(passwordRecoveryReady())) {
+    call.resolve(new JSObject().put("status", "signInNeeded"));
+    return;
+   }
+   Activity activity = getActivity();
+   if (activity == null) { call.reject("Linking passwords is unavailable"); return; }
+   activity.runOnUiThread(() -> {
+    if (fresh ? recovery.linkAfterSignIn() : recovery.linkWithApproval()) call.resolve(new JSObject().put("status", "opened"));
+    else call.reject("Linking passwords is unavailable");
+   });
+  });
+ }
+
+ private void passwordsLinked() {
+  ACCOUNT.execute(this::publishSession);
  }
 
  @PluginMethod public void dismissPasswordRecovery(PluginCall call) {

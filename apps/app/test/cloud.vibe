@@ -1329,7 +1329,8 @@ effect function store(site: string, makeControl?: CloudControlFactory) {
     const incoming = try HttpServerRequest.schemaBodyJson(IncomingMail)
     const box = account.boxes.find(b => b.provider === "google" && b.address === incoming.to && !b.expired)
     if (box === undefined) throw new Missing()
-    const message = letter(uuid(try next()), box.address, try Clock.currentTimeMillis, incoming.from, incoming.fromEmail, incoming.subject, incoming.body)
+    const arrived = try Clock.currentTimeMillis
+    const message = letter(uuid(try next()), box.address, arrived, incoming.from, incoming.fromEmail, incoming.subject, incoming.body, { receivedAt: new Date(arrived).toISOString() })
     try changeBox(account.key, box.grantId, b => ({ ...b, mail: [message, ...b.mail] }))
     return try HttpServerResponse.json({ id: message.externalId })
   }

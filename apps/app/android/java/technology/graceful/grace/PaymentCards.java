@@ -1,6 +1,7 @@
 package technology.graceful.grace;
 
 import ai.eliza.plugins.passwords.PasswordVaultAccess;
+import ai.eliza.plugins.securestore.nativeonly.CloudDeviceAccount;
 import ai.eliza.plugins.securestore.nativeonly.JsonCredentialSlots;
 import android.app.Activity;
 import android.app.Dialog;
@@ -18,15 +19,19 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.io.File;
+import java.security.KeyStore;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import javax.crypto.AEADBadTagException;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
-// spec/app/index.md, "Payment cards stay in the private Android vault"
+// spec/app/index.md, "Payment cards stay in the private Android vault"; spec/app/localPii.md, "A turn that could not be checked for her saved passwords is not sent"
 final class PaymentCards {
+ private static final String KEY_ALIAS = "technology.graceful.grace.payment-cards.v1";
  private final Activity activity;
  private final long generation;
  private final JsonCredentialSlots store;
@@ -40,8 +45,7 @@ final class PaymentCards {
   this.activity = activity;
   generation = GracePasswordsOwner.generation();
   owner = currentOwner();
-  store = new JsonCredentialSlots(new File(activity.getNoBackupFilesDir(), "payment-cards"),
-    "technology.graceful.grace.payment-cards.v1", slot -> owner.equals(slot) ? 65536 : 0);
+  store = new JsonCredentialSlots(directory(activity), KEY_ALIAS, slot -> owner.equals(slot) ? 65536 : 0);
   dialog = new Dialog(activity);
   dialog.setTitle("Payment cards");
   var window = dialog.getWindow();
@@ -70,6 +74,10 @@ final class PaymentCards {
       || generation != GracePasswordsOwner.generation() || !GracePasswordsOwner.admitted(activity)) throw new IllegalStateException();
   var session = GracePasswordsOwner.stableSession(activity);
   if (session == null) throw new IllegalStateException();
+  return owner(session);
+ }
+
+ private static String owner(CloudDeviceAccount.Session session) {
   return new JSONArray().put(BuildConfig.CLOUD_PROFILE).put(BuildConfig.CLOUD_API_ORIGIN)
    .put(session.organizationId()).put(session.accountId()).toString();
  }
@@ -240,28 +248,39 @@ final class PaymentCards {
   button("Cancel", this::list);
  }
 
- static List<String> cardNumbersForOwner(Context context) {
+ static final class CannotOpen extends Exception {
+  CannotOpen(Exception cause) { super("Saved cards can no longer be opened", cause); }
+ }
+
+ private static File directory(Context context) { return new File(context.getNoBackupFilesDir(), "payment-cards"); }
+
+ static boolean saved(Context context) {
+  var directory = directory(context);
+  if (!directory.exists()) return false;
+  var records = directory.list();
+  return records == null || records.length > 0;
+ }
+
+ static List<String> cardNumbersForOwner(Context context) throws Exception {
+  if (!PasswordVaultAccess.get(context).unlocked()) throw new IllegalStateException("Saved cards are locked");
+  var session = GracePasswordsOwner.stableSession(context);
+  if (session == null) return Collections.emptyList();
+  String owner = owner(session);
+  var store = new JsonCredentialSlots(directory(context), KEY_ALIAS, slot -> owner.equals(slot) ? 65536 : 0);
   try {
-   if (context == null || !GracePasswordsOwner.admitted(context) || !PasswordVaultAccess.get(context).unlocked()) {
-    return Collections.emptyList();
-   }
-   var session = GracePasswordsOwner.stableSession(context);
-   if (session == null) return Collections.emptyList();
-   String owner = new JSONArray().put(BuildConfig.CLOUD_PROFILE).put(BuildConfig.CLOUD_API_ORIGIN)
-    .put(session.organizationId()).put(session.accountId()).toString();
-   var store = new JsonCredentialSlots(new File(context.getNoBackupFilesDir(), "payment-cards"),
-    "technology.graceful.grace.payment-cards.v1", slot -> owner.equals(slot) ? 65536 : 0);
    String stored = store.read(owner);
    if (stored == null) return Collections.emptyList();
    var cards = new JSONArray(stored);
    List<String> numbers = new ArrayList<>(cards.length());
-   for (int i = 0; i < cards.length(); i++) {
-    String number = cards.getJSONObject(i).optString("number", "");
-    if (!number.isEmpty()) numbers.add(number);
-   }
+   for (int i = 0; i < cards.length(); i++) numbers.add(cards.getJSONObject(i).getString("number"));
    return numbers;
-  } catch (Exception unavailable) {
-   return Collections.emptyList();
+  } catch (AEADBadTagException | JSONException damaged) {
+   throw new CannotOpen(damaged);
+  } catch (IllegalStateException failed) {
+   var keys = KeyStore.getInstance("AndroidKeyStore");
+   keys.load(null);
+   if (!keys.containsAlias(KEY_ALIAS)) throw new CannotOpen(failed);
+   throw failed;
   }
  }
 

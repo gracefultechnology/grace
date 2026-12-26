@@ -11,10 +11,12 @@ import { Agent } from "./agent.vibe"
 import type { EmbeddedAgent } from "./agentPlugin.ts"
 import { agentTextLimit, firstToldAgain, personSays, saidEarlier, tabletShows, turnText } from "./agentTurn.ts"
 import { divertedWords, looker, render, requestWords, sendable } from "./context.vibe"
-import { answersNow, Conversation, helpAsked, hostStarted, makeOpeningOffers, noInternetText, purgePrivateMessages } from "./conversation.vibe"
+import { answersNow, Conversation, helpAsked, hostStarted, makeOpeningOffers, noInternetText, purgePrivateMessages, stillThinking } from "./conversation.vibe"
 import { HealthGuard, healthBoundary } from "./healthGuard.vibe"
 import { SpeechActions } from "./graceSpeech.vibe"
-import { LocalPii } from "./localPii.vibe"
+import { spokenReminders } from "./spokenReminder.vibe"
+import { attachedLines, Attachments, type Outgoing } from "./attachments.vibe"
+import { LocalPii, type LocalPiiSession } from "./localPii.vibe"
 import { withhold } from "./private.ts"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
 import { ManagedReads, guidedAuthority, guidedOwner } from "./managedReads.vibe"
@@ -29,7 +31,7 @@ import { sentBy } from "./actors.auth.vibe"
 
 const ConversationId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9-]{1,80}$/))
 const Creation = Schema.Struct({ status: Schema.Int, data: Schema.Struct({ conversation: Schema.Struct({ id: ConversationId, roomId: ConversationId }) }) })
-schema Status { state: "unavailable" | "stopped" | "starting" | "running" | "failed" }
+schema Status { state: "unavailable" | "stopped" | "starting" | "running" | "failed"; readsPictures?: Schema.Boolean }
 const agentRuns = { unavailable: "AgentFailed", stopped: "AgentStopped", starting: "AgentStarting", running: "AgentRunning", failed: "AgentFailed" } as const satisfies Record<typeof Status.Type["state"], AgentRun>
 schema StreamData { id: string; data: string }
 const StreamEnd = Schema.Struct({ id: Schema.String, status: Schema.optionalKey(Schema.Int), aborted: Schema.optionalKey(Schema.Boolean), error: Schema.optionalKey(Schema.String) })
@@ -68,10 +70,11 @@ type StreamFold = { readonly raw: string; readonly activity?: string; readonly d
 type TrackedReply = { readonly conversationId: string; readonly messageId: string; readonly messageIndex: number; readonly text: string }
 
 type AgentConversation = typeof Creation.Type.data.conversation
-type AgentRoom = { readonly conversation?: AgentConversation; readonly lost: boolean; readonly from: number }
+type AgentRoom = { readonly conversation?: AgentConversation; readonly lost: boolean; readonly from: number; readonly pii?: LocalPiiSession }
 
 error TurnUnavailable
 error TurnRefused { status: number }
+error SecretsUnchecked
 
 type HostWorkspaceEvent = SentBy<Event, typeof workspaceAdmits, "Host">
 
@@ -110,6 +113,7 @@ effect function finalReply(
   plugin: EmbeddedAgent,
   conversation: typeof Creation.Type.data.conversation,
   text: string,
+  pictures: Outgoing["pictures"],
   onStream: (update: StreamUpdate) => void!!,
   accepted: Effect.Effect<void>,
 ) {
@@ -125,7 +129,8 @@ effect function finalReply(
     )
     try acquireRelease(
       runNativeCall(embeddedAgentStreamCall.instance, nativePlatformFor(embeddedAgentStreamCall.instance), () => tryPromise(() => plugin.requestStream({
-        id, method: "POST", path: `/api/conversations/${conversation.id}/messages/stream`, body: { text },
+        id, method: "POST", path: `/api/conversations/${conversation.id}/messages/stream`,
+        body: pictures.length === 0 ? { text } : { text, images: pictures.map(({ data }, at) => ({ data, mimeType: "image/jpeg", name: `picture-${at + 1}.jpg` })) },
       }))),
       () => Effect.ignore(queryNativeCall(embeddedAgentAbortCall.instance, nativePlatformFor(embeddedAgentAbortCall.instance), () => tryPromise(() => plugin.abort({ id })))),
     )
@@ -290,12 +295,14 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
   const setup = try Setup
   const agent = try Agent
   const managed = try ManagedReads
+  const attachments = try Attachments
   const look = try looker()
   const room = try Ref.make<AgentRoom>({ lost: false, from: 0 })
   const lastReply = try Ref.make<TrackedReply | undefined>(undefined)
   const lastWarmed = try Ref.make(0)
   const agentRun = try SubscriptionRef.make<AgentRun>("AgentStopped")
   const openingOffers = try makeOpeningOffers(workspace, agent, setup, look)
+  const reminderAnswers = try spokenReminders(workspace)
 
   effect function sendHostEvent(event: HostWorkspaceEvent) {
     workspace.send(event, sentBy("Host")) catch () => undefined
@@ -316,12 +323,14 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
   }
 
   function loseRoom() {
-    return Ref.update(room, (held) => held.conversation === undefined ? held : { lost: true, from: held.from })
+    return Ref.update(room, (held) => held.conversation === undefined ? held : { lost: true, from: held.from, pii: held.pii })
   }
 
   effect function setReady(raw: unknown) {
     const status = Schema.decodeUnknownEffect(Status)(raw) catch () => undefined
     const ready = status?.state === "running"
+    // spec/app/files.md, "Words about her health stay on the tablet, and a picture goes only to a Grace who can see pictures"
+    try attachments.seesPictures(ready && status?.readsPictures === true)
     if (!ready) {
       try SubscriptionRef.set(agentRun, status === undefined ? "AgentFailed" : agentRuns[status.state])
       try loseRoom()
@@ -378,6 +387,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     const { messages } = transcript
     const index = messages.length - 1
     const source = try turns.turnSource(token)
+    if (!stillThinking(try workspace.get(), token)) return
     const message = messages[index]
     const words = transcript.origin === "HerRequest" && message?.author === "HumanMessage" ? requestWords(transcript) : undefined
     const before = messages.findLastIndex((said) => said.author !== "HumanMessage" || said.text === privateNotice)
@@ -387,28 +397,32 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     // spec/app/conversation.md, "A turn may start without her words, marked with where it came from"
     const page = transcript.origin === "PageEvent" && source.origin === "FromPage" ? source.context : undefined
     if (transcript.generation !== token || (words === undefined && help === undefined && page === undefined)) return
-    if (try health.answersQuestion(token)) return
+    if (try health.answersQuestion(token)) return try openingOffers.end()
     if (words !== undefined && (try Effect.orDie(Effect.try(() => sendable(transcript)))) === undefined) {
       try purgePrivateMessages(workspace, token)
       return
     }
+    if (try turns.settlingReply(reminderAnswers(words, token, source))) return try openingOffers.end()
     // spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"
     if (try turns.settlingReply(openingOffers.answer(words, token, source.origin, authority))) return
-    const piiSession = try pii.createSession()
-    const redactLocal = (value: string) => piiSession === undefined ? value : piiSession.redact(value)
+    // spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"
+    const scanning = try pii.createSession()
+    const piiSession = (try Ref.get(room)).pii ?? scanning
+    try Ref.update(room, (held) => ({ ...held, pii: piiSession }))
+    const redactLocal = (value: string) => scanning === undefined || piiSession === undefined ? value : piiSession.redact(value)
     const restoreLocal = (value: string) => piiSession === undefined ? value : piiSession.restore(value)
+    const known = effect (value: string) => {
+      const safe = try pii.redactKnownSecrets(value)
+      if (safe === undefined) throw new SecretsUnchecked()
+      return safe
+    }
+    const safely = effect (value: string) => redactLocal(try known(value))
+    const scrubbed = effect (value: string) => {
+      const text = try known(value)
+      return redactLocal(try Effect.orDie(Effect.try(() => withhold({ text, passwords: [] }))))
+    }
     const notes = try turns.contextNotes()
     const shown = render(try look(), try Clock.currentTimeMillis, notes.last, notes.news, try managed.guidedSelection(), "WebsitesOnly")
-    const shownText = redactLocal(try pii.redactKnownSecrets(shown.text))
-    const knownSafeWords = words === undefined ? undefined : try pii.redactKnownSecrets(words)
-    const safeWords = knownSafeWords === undefined ? undefined : redactLocal(try Effect.orDie(Effect.try(() => withhold({ text: knownSafeWords, passwords: [] }))))
-    const redactedEarlier: string[] = []
-    for (const item of earlier) {
-      redactedEarlier.push(redactLocal(try pii.redactKnownSecrets(item)))
-    }
-    const safePage = page === undefined ? undefined : redactLocal(try pii.redactKnownSecrets(page))
-    const safeHelp = help === undefined ? undefined : redactLocal(try pii.redactKnownSecrets(help))
-    const prompt = safeWords !== undefined ? `${personSays} ${JSON.stringify([...redactedEarlier, safeWords].join("\n"))}` : safePage !== undefined ? `${safePage}\n${hostStarted}` : `${safeHelp}\n${helpAsked}`
     const asks = words === undefined ? messages.length : fromPerson(source.origin) ? messages.length - Math.max(1, transcript.pieces) : before + 1
     // spec/app/conversation.md, "Each turn sends a bounded window of the transcript"
     effect function earlierExchange(from: number) {
@@ -417,23 +431,33 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
       const lines: string[] = []
       for (const [at, { role, content }] of recent.entries()) {
         if (first + at < from || first + at >= asks) continue
-        lines.push(`${role === "user" ? "The person said" : "You said"}: ${JSON.stringify(redactLocal(try pii.redactKnownSecrets(content)))}`)
+        lines.push(`${role === "user" ? "The person said" : "You said"}: ${JSON.stringify(try safely(content))}`)
       }
       return lines
     }
+    // spec/app/localPii.md, "A turn that could not be checked for her saved passwords is not sent"
     effect {
+      const shownText = try safely(shown.text)
+      const safeWords = words === undefined ? undefined : try scrubbed(words)
+      const redactedEarlier = try Effect.forEach(earlier, safely)
+      // spec/app/files.md, "Only what she attached and can still see in Grace's window is sent, and removing it takes it out"
+      const given = try attachments.outgoing(words !== undefined)
+      const givenLines = try attachedLines(given, scrubbed)
+      const safePage = page === undefined ? undefined : try safely(page)
+      const safeHelp = help === undefined ? undefined : try safely(help)
+      const prompt = safeWords !== undefined ? `${personSays} ${JSON.stringify([...redactedEarlier, safeWords].join("\n"))}` : safePage !== undefined ? `${safePage}\n${hostStarted}` : `${safeHelp}\n${helpAsked}`
       const showReply = try replyShower(turns, token, restoreLocal)
       const ask = effect () => {
         const held = try Ref.get(room)
         const conversation = held.conversation ?? (try timeout(createConversation(embedded), turnTimeout))
-        const always = [tabletShows, healthBoundary, ...shownText.split("\n")]
+        const always = [tabletShows, healthBoundary, ...givenLines, ...shownText.split("\n")]
         const earlier = held.lost ? try earlierExchange(held.from) : []
         const first = try Effect.orDie(Effect.try(() => firstToldAgain(earlier, [saidEarlier, ...always], prompt, agentTextLimit)))
         const told = first === earlier.length ? [] : [saidEarlier, ...earlier.slice(first)]
         const { text } = try Effect.orDie(Effect.try(() => turnText([...told, ...always], prompt, agentTextLimit)))
         if ((try Ref.get(room)) === held) try Ref.set(room, { ...held, conversation })
         const accepted = Ref.update(room, (now) => now.conversation === conversation ? { ...now, lost: false } : now)
-        return { conversation, done: try finalReply(embedded, conversation, text.trim(), showReply, accepted) }
+        return { conversation, done: try finalReply(embedded, conversation, text.trim(), given.pictures, showReply, accepted) }
       }
       const { conversation, done } = ask() catch effect (cause) => {
         if (!(cause instanceof TurnRefused) || (cause.status !== 404 && cause.status !== 429)) throw cause
@@ -451,9 +475,8 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
         : try Schema.decodeUnknownEffect(Reply)(raw)
       const reply = piiSession === undefined
         ? parsedReply
-        : parsedReply.isQuestion
-          ? { ...parsedReply, text: restoreLocal(parsedReply.text), answers: parsedReply.answers.map(restoreLocal) }
-          : { ...parsedReply, text: restoreLocal(parsedReply.text) }
+        : try Schema.decodeUnknownEffect(Reply)(JSON.stringify(parsedReply, (key, value: unknown) =>
+            key !== "kind" && typeof value === "string" ? restoreLocal(value) : value))
       if (try health.replacesReply(token, reply)) return
       const unread = try Effect.orDie(Effect.try(() => unreadable(raw)))
       const safe = try Effect.orDie(Effect.try(() => withhold({ text: reply.text, passwords: [] })))

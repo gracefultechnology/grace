@@ -80,7 +80,7 @@ export function PasswordBackupConsent({ approval, account: originalAccount, prov
               data-tablet-only="true"
               onClick={() => run(async () => {
                 if (!mayApprovePasswordBackup(...gate, true)) return;
-                setStatus(await confirmPasswordApproval(approval, account.id, account.organizationId));
+                setStatus(await confirmPasswordApproval(approval, account.id));
               })}
             >
               Approve

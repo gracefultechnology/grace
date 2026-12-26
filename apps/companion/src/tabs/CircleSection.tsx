@@ -14,8 +14,9 @@ import {
   type SegmentedOption,
 } from "@repo/ui";
 import { Exit } from "effect";
-import { Camera, QrCode, UserPlus, UserX } from "lucide-react";
+import { Copy, UserPlus, UserX } from "lucide-react";
 import { useState } from "react";
+import { encode } from "uqr";
 import {
   canChangeCarePlanMode,
   carePlanMeaning,
@@ -25,7 +26,6 @@ import {
 } from "../../gen/companion__todayDigest.ts";
 import {
   canInviteMember,
-  canOfferSeniorPhoto,
   canRequestManagedPlan,
   canRevokeMember,
   canSetScreenControl,
@@ -36,7 +36,7 @@ import {
   type ActorRole,
   type CareCircle,
 } from "../../gen/shared__careCircle.ts";
-import { PRIMARY_ROLES, hashPhotoFile, roleIn } from "../companionTypes.ts";
+import { PRIMARY_ROLES, roleIn } from "../companionTypes.ts";
 import {
   useActionFeedback,
   useCareCircleSelector,
@@ -92,49 +92,55 @@ function ScreenPermissionSwitch({
 }
 function statusBadgeTone(status: string): "ok" | "info" | "neutral" {
   if (status === "ActiveMember") return "ok";
-  if (status === "InvitedMember") return "info";
+  if (status === "InvitedMember" || status === "WaitingForHerYes") return "info";
   return "neutral";
 }
 
 function statusLabel(status: string): string {
   if (status === "ActiveMember") return "Active";
   if (status === "InvitedMember") return "Invited";
+  if (status === "WaitingForHerYes") return "Waiting for her yes";
   return "Removed";
 }
 
-function InviteQrMatrix({ code }: { readonly code: string }) {
-  const cells: readonly { readonly x: number; readonly y: number }[] = [];
-  const mutable: { readonly x: number; readonly y: number }[] = [...cells];
-  for (let row = 0; row < 7; row += 1) {
-    for (let col = 0; col < 7; col += 1) {
-      const charCode = code.charCodeAt((row * 7 + col) % Math.max(1, code.length)) || 42;
-      const isCorner = (row < 2 && col < 2) || (row < 2 && col > 4) || (row > 4 && col < 2);
-      if (isCorner || ((charCode + row * 3 + col * 5) % 2 === 0)) {
-        mutable.push({ x: col * 10 + 4, y: row * 10 + 4 });
-      }
-    }
-  }
+function InviteCode({ name, code, nameForHer }: { readonly name: string; readonly code: string; readonly nameForHer: string }) {
+  const [copied, setCopied] = useState(false);
+  const { data } = encode(code, { border: 2 });
+  const dark = data.flatMap((row, y) => row.flatMap((on, x) => (on ? [`M${x} ${y}h1v1h-1z`] : []))).join("");
   return (
-    <svg
-      role="img"
-      aria-label={`Invite QR code for ${code}`}
-      width="120"
-      height="120"
-      viewBox="0 0 78 78"
-      className="rounded-tile border border-border bg-card p-2 text-foreground"
-    >
-      {mutable.map((cell) => (
-        <rect
-          key={`${cell.x}-${cell.y}`}
-          x={cell.x}
-          y={cell.y}
-          width="8"
-          height="8"
-          rx="1.5"
-          fill="currentColor"
-        />
-      ))}
-    </svg>
+    <div className="flex flex-col items-center gap-3 py-2">
+      <svg
+        role="img"
+        aria-label="QR code of the invite"
+        width="200"
+        height="200"
+        viewBox={`0 0 ${data.length} ${data.length}`}
+        shapeRendering="crispEdges"
+        className="rounded-tile border border-border"
+      >
+        <rect width="100%" height="100%" fill="white" />
+        <path d={dark} fill="black" />
+      </svg>
+      <p className="m-0 text-center text-detail font-bold break-all text-foreground select-all">{code}</p>
+      <Button
+        variant="outline"
+        size="md"
+        className="min-h-12 rounded-full"
+        onClick={() => {
+          void navigator.clipboard.writeText(code).then(
+            () => setCopied(true),
+            () => setCopied(false),
+          );
+        }}
+      >
+        <Copy aria-hidden size={16} />
+        {copied ? "Copied" : "Copy code"}
+      </Button>
+      <p className="m-0 text-center text-detail text-muted-foreground">
+        Send {name} this code to enter in Grace Companion. The picture holds the same code. It is shown only once, so copy
+        it now. {nameForHer} still approves on her tablet.
+      </p>
+    </div>
   );
 }
 
@@ -161,13 +167,7 @@ function CircleModals({
         <DialogContent closeLabel="Close invite QR">
           <DialogTitle>Invite QR for {qrInvite?.name ?? ""}</DialogTitle>
           {qrInvite ? (
-            <div className="flex flex-col items-center gap-3 py-2">
-              <InviteQrMatrix code={qrInvite.code} />
-              <p className="m-0 text-control font-bold tracking-wider text-foreground">{qrInvite.code}</p>
-              <p className="m-0 text-center text-detail text-muted-foreground">
-                Have {qrInvite.name} scan this code or enter it on Grace Companion. {nameForHer} still approves on her tablet.
-              </p>
-            </div>
+            <InviteCode key={qrInvite.code} name={qrInvite.name} code={qrInvite.code} nameForHer={nameForHer} />
           ) : null}
           <DialogActions>
             <Button variant="prominent" size="md" className="min-h-12 rounded-full" onClick={onCloseQr}>
@@ -206,64 +206,6 @@ function CircleModals({
   );
 }
 
-function SeniorPhotoOfferSection({
-  circle,
-  primary,
-  nameForHer,
-  busy,
-  run,
-}: {
-  readonly circle: CareCircle;
-  readonly primary: ActorRole;
-  readonly nameForHer: string;
-  readonly busy: boolean;
-  readonly run: ReturnType<typeof useActionFeedback>["run"];
-}) {
-  const [seniorPhotoHash, setSeniorPhotoHash] = useState("");
-  const [seniorPhotoName, setSeniorPhotoName] = useState("");
-  return (
-    <div className="flex flex-col gap-2 pt-2">
-      <Label htmlFor="offer-senior-photo">Offer a calling photo for {nameForHer}</Label>
-      <Input
-        id="offer-senior-photo"
-        type="file"
-        accept="image/*"
-        className="block min-h-12 w-full rounded-tile border border-border bg-panel px-3 py-2.5 text-detail text-foreground"
-        onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
-          if (!file) return;
-          setSeniorPhotoName(file.name);
-          setSeniorPhotoHash(hashPhotoFile(file));
-        }}
-      />
-      {seniorPhotoName ? <span className="text-detail text-muted-foreground">Selected: {seniorPhotoName}</span> : null}
-      <Button
-        variant="outline"
-        size="md"
-        loading={busy}
-        disabled={busy || !canOfferSeniorPhoto(circle, seniorPhotoHash.trim(), primary)}
-        className="min-h-12 self-start rounded-full text-control font-bold"
-        onClick={() => {
-          void run((shell) => shell.offerSeniorPhoto(seniorPhotoHash)).then((exit) => {
-            if (Exit.isSuccess(exit)) {
-              setSeniorPhotoHash("");
-              setSeniorPhotoName("");
-            }
-          });
-        }}
-      >
-        <Camera aria-hidden size={16} />
-        Offer photo
-      </Button>
-      {circle.proposedSeniorPhoto ? (
-        <p className="m-0 text-detail text-muted-foreground">
-          Waiting for {nameForHer} to approve the offered photo on her tablet.
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
 export function CircleSection({ seniorLabel }: { readonly seniorLabel: string }) {
   const session = useSession();
   const circle = useCareCircleSelector(selectCircle);
@@ -291,11 +233,13 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
     void run((shell) => shell.changeCarePlan(nextMode));
   };
 
-  const generatedMemberId = inviteName
+  const nameSlug = inviteName
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
+  const invitedBefore = circle.knownIds.includes(nameSlug) && statusOf(circle, nameSlug) === "RevokedMember";
+  const generatedMemberId = invitedBefore ? `${nameSlug}-${circle.knownIds.length}` : nameSlug;
 
   return (
     <div className="flex flex-col gap-4">
@@ -376,7 +320,6 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
               className="min-h-12 rounded-full text-control font-bold"
               onClick={() => {
                 const invitedDisplay = inviteName.trim();
-                const code = `JOIN-${generatedMemberId.slice(0, 6).toUpperCase()}`;
                 void run((shell) =>
                   shell.inviteCircleMember({
                     memberId: generatedMemberId,
@@ -387,7 +330,7 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
                   if (Exit.isSuccess(exit)) {
                     setInviteName("");
                     setInviteOpen(false);
-                    setQrInvite({ name: invitedDisplay, code });
+                    setQrInvite({ name: invitedDisplay, code: exit.value });
                   }
                 });
               }}
@@ -417,17 +360,6 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
                     </SignalBadge>
                   </div>
                   <div className="flex items-center gap-2">
-                    {status === "InvitedMember" ? (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="min-h-11 rounded-full"
-                        onClick={() => setQrInvite({ name: displayName, code: `JOIN-${memberId.slice(0, 6).toUpperCase()}` })}
-                      >
-                        <QrCode aria-hidden size={15} />
-                        Invite QR
-                      </Button>
-                    ) : null}
                     {canRevoke ? (
                       <Button
                         variant="outline"
@@ -474,16 +406,6 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
             );
           })}
         </ul>
-
-        {primary !== undefined ? (
-          <SeniorPhotoOfferSection
-            circle={circle}
-            primary={primary}
-            nameForHer={nameForHer}
-            busy={busy}
-            run={run}
-          />
-        ) : null}
       </section>
 
       <CircleModals

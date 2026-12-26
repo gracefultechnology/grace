@@ -10,6 +10,10 @@ import { type AndroidOutcome, type DownloadStatus, type Event as WebsiteEvent, M
 import { gracePrivateViewProtectCall, gracePrivateViewVerificationCall } from "../gen/app__shell.effect.vibe"
 import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
 import { type Downloaded, Library } from "./files.vibe"
+import { Machine as Accounts } from "../gen/app__accounts.effect.vibe"
+import { Machine as Setup } from "../gen/app__setup.effect.vibe"
+import { Instances } from "./instances.vibe"
+import { sendsEmail, startEmailTo } from "./mail.vibe"
 import { type Corners, NativePage, type PageEvent } from "./nativePage.vibe"
 import { PageId, type RequestKey } from "./nativePage.schema.ts"
 import { isSecureOrLoopbackUrl, sameSiteOrigin } from "./origin.ts"
@@ -26,6 +30,7 @@ export service PageHost {
   openVerificationApp(app: PrivateVerificationApp): boolean!!
   readonly opensWebsites: boolean
   readonly said: ReadonlyMap<number, string>
+  readonly suggested: ReadonlyMap<number, string>
   watch(element: HTMLElement, part: Part): void!!
   unwatch(element: HTMLElement): void!!
 }
@@ -478,8 +483,7 @@ effect function listenForPageSignals(workspace: Workspaces.Shape, native: Native
 }
 
 effect function reopenWhenOnline(workspace: Workspaces.Shape) {
-  const reconnected = Stream.filter(Stream.drop(Stream.changes(Stream.map(workspace.changes, (w) =>
-    w.device.connectivity === "Online" || w.device.connectivity === "CaptivePortal")), 1), (online) => online)
+  const reconnected = Stream.filter(Stream.drop(Stream.changes(Stream.map(workspace.changes, (w) => w.device.connectivity === "Online")), 1), (online) => online)
   try Stream.runForEach(reconnected, () => effect {
     const { browser } = try workspace.get()
     workspace.send({ type: "changePage", browserInput: { tag: "ReopenWhenOnline", id: browser.selected, revision: browser.revision } }, sentBy("Host")) catch () => undefined
@@ -648,16 +652,38 @@ effect function routeControls(
   try Queue.offer(routes, { _tag: "Route", targets: [...pages], rects: wanted, version: routing.version })
 }
 
+effect function setHostVisible(layer: PageLayers.Shape, visible: boolean) {
+  if (canSetHostVisible(try layer.get(), visible)) try Effect.orDie(layer.send({ type: "setHostVisible", visible }))
+}
+
+effect function reportKeyboard(layer: PageLayers.Shape, height: number) {
+  if (canReportKeyboard(try layer.get(), height)) try Effect.orDie(layer.send({ type: "reportKeyboard", height }))
+}
+
+// spec/app/browser.md, "Manual page changes and zoom invalidate observations without restyling the website"
+effect function zoomWebsites(native: NativePage.Shape, ids: Iterable<PageId>, percent: number) {
+  let applied = true
+  for (const id of ids) {
+    const zoomed = Effect.as(native.zoom(id, percent), true) catch effect (cause) => { try warn("zoom", id, cause); return false }
+    if (!zoomed) applied = false
+  }
+  return applied
+}
+
 effect function makePageHost() {
   const workspace = try Workspaces
   const layer = try PageLayers
   const native = try NativePage
   const requests = try WebsiteRequests
   const library = try Library
+  const setups = try Setup
+  const accounts = try Accounts
+  const shelf = try Instances
   const scope = try Scope.Scope
   const asked = new Map<number, Request>()
   const said = new Map<number, string>()
-  const forget = (id: number) => { asked.delete(id); said.delete(id) }
+  const suggested = new Map<number, string>()
+  const forget = (id: number) => { asked.delete(id); said.delete(id); suggested.delete(id) }
   const saving = new Map<number, SavingRequest>()
   const signals = try Queue.unbounded<Signal>()
   const routes = try Queue.unbounded<Routing>()
@@ -686,7 +712,8 @@ effect function makePageHost() {
     }
     forget(reply.request)
     if (reply.ask.tag === "OtherApp" && reply.ask.handoff === "ComposeEmail" && reply.answer === "OpenOtherApp") {
-      const opened = Effect.as(workspace.send({ type: "visit", destination: "Email" }, sentBy("Person")), true) catch () => false
+      const opened = (try startEmailTo(setups, accounts, shelf, request.key)) &&
+        (Effect.as(workspace.send({ type: "visit", destination: "Email" }, sentBy("Person")), true) catch () => false)
       try website({ type: "finishOpening", id: reply.request, opened }, "WebsiteHost")
       return
     }
@@ -772,7 +799,7 @@ effect function makePageHost() {
     const page: Page = { tab, held: { from: tab.cursor, to: tab.cursor }, url: "", load: undefined, adrift: false, asked: [{ version: tab.loadVersion, url: tabUrl(tab) }] }
     pages.set(id, page)
     presented = undefined
-    if (appliedZoom !== zoomForTextSize.StandardText) native.zoom(id, appliedZoom) catch () => undefined
+    if (appliedZoom !== zoomForTextSize.StandardText) try zoomWebsites(native, [id], appliedZoom)
     try place(id)
     const l = try layer.get()
     if (!canRecreate(l)) return
@@ -809,8 +836,8 @@ effect function makePageHost() {
     const targetZoom = zoomForTextSize[w.preferences.session.textSize]
     if (targetZoom !== appliedZoom) {
       appliedZoom = targetZoom
-      for (const id of pages.keys()) native.zoom(id, targetZoom) catch () => undefined
-      if (w.device.surface === "Browser") {
+      const applied = try zoomWebsites(native, pages.keys(), appliedZoom)
+      if (applied && w.device.surface === "Browser") {
         const zoomed = try report(workspace, { type: "changePage", browserInput: { tag: "ZoomPage", percent: targetZoom } })
         if (zoomed !== undefined) w = zoomed.state
       }
@@ -825,7 +852,10 @@ effect function makePageHost() {
     const id = (try requests.get()).nextId
     asked.set(id, { page: event.id, key: event.key })
     said.set(id, event.said)
-    const ask = event.ask.tag === "FileChoice" ? { ...event.ask, website: websiteOf(pages.get(event.id)) } : event.ask
+    if (event.suggested !== undefined) suggested.set(id, event.suggested)
+    const unwritable = event.ask.tag === "OtherApp" && event.ask.handoff === "ComposeEmail" && !(try sendsEmail(setups, accounts, shelf))
+    const ask = event.ask.tag === "FileChoice" ? { ...event.ask, website: websiteOf(pages.get(event.id)) }
+      : event.ask.tag === "OtherApp" && unwritable ? { ...event.ask, handoff: event.withoutMailbox ?? "RefusedLink" as const } : event.ask
     const report = { tab, ask, fromTap: true, topFrame: event.topFrame }
     if ((try website({ type: "raise", report }, "WebsiteHost")) !== undefined) return
     forget(id)
@@ -859,14 +889,8 @@ effect function makePageHost() {
         return
       }
       case "ClosedBrowser": return try website({ type: "closeBrowser" }, "WebsiteHost")
-      case "Visible": {
-        if (canSetHostVisible(try layer.get(), signal.visible)) try Effect.orDie(layer.send({ type: "setHostVisible", visible: signal.visible }))
-        return
-      }
-      case "Keyboard": {
-        if (canReportKeyboard(try layer.get(), signal.height)) try Effect.orDie(layer.send({ type: "reportKeyboard", height: signal.height }))
-        return
-      }
+      case "Visible": return try setHostVisible(layer, signal.visible)
+      case "Keyboard": return try reportKeyboard(layer, signal.height)
       case "Routed": {
         for (const [id, page] of signal.failed) if (pages.get(id) === page) try close(page.tab.id)
         if (signal.version !== undefined && canAcknowledgeRouting(try layer.get(), signal.version)) {
@@ -902,6 +926,7 @@ effect function makePageHost() {
   return {
     ...browserCommands(workspace, native, signals),
     said,
+    suggested,
     watch: measurer.watch,
     unwatch: measurer.unwatch
   }

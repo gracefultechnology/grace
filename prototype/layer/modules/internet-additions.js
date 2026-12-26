@@ -8,7 +8,7 @@ const AMOUNTS = { statement: '$84.20', minimum: '$35.00' };
 const sitePages = new Map([[CHASE.id, CHASE]]);
 const recentSites = [CHASE.id];
 const browserState = { active: null, scroll: 0 };
-const coSign = { askFirst: false, state: 'none', amount: AMOUNTS.statement, told: false, seenAnswer: false, lastPage: null };
+const coSign = { state: 'none', amount: AMOUNTS.statement, told: false, seenAnswer: false, lastPage: null };
 const paidLog = { told: false };
 const unsent = { payment: false };
 const patchedTurns = new WeakSet();
@@ -223,7 +223,7 @@ function tellCoSign(said) {
 function trackPayment() {
   const arrived = S.page !== coSign.lastPage;
   coSign.lastPage = S.page;
-  if (arrived && S.page === 'review' && coSign.askFirst && coSign.state !== 'asked' && coSign.state !== 'approved') raiseCoSign();
+  if (arrived && S.page === 'review' && !(['asked', 'approved'].includes(coSign.state) && coSign.amount === amountNow())) raiseCoSign();
   if (S.page !== 'done') return;
   if (arrived && S.paid) tellCompanionPaid();
   if (coSign.state === 'asked') coSign.state = 'paidWithoutOk';
@@ -448,7 +448,7 @@ function chaseStep() {
   const site = S.site;
   if (S.paid && ['signin', 'account', 'pay', 'review'].includes(S.page)) return [null, `${scheduledWords()} ${leaveWords() || (S.page === 'review' ? 'Tap Back.' : '')}`.trim()];
   switch (S.page) {
-    case 'signin': return site.password ? ['signin', 'Tap Sign in.'] : fillsChase() ? ['pwfill', 'Tap Fill my saved password.'] : ['password', 'Tap the password box, then type your password.'];
+    case 'signin': return site.password ? ['signin', 'Tap Sign in.'] : savedChaseNext() ? ['ws-pwsaved', 'Tap Saved Chase login to see your password.'] : ['password', 'Tap the password box, then type your password.'];
     case 'account': return ['paycard', 'You’re signed in. Tap Pay card.'];
     case 'pay':
       if (!site.amount) return ['amount', `Tap Statement balance, ${AMOUNTS.statement}.`];
@@ -462,7 +462,7 @@ function chaseStep() {
 }
 
 const PAY_AGAIN_TARGETS = ['password', 'signin', 'paycard', 'amount', 'date', 'continue', 'submit'];
-const fillsChase = () => !!(LAYER.need('passwords') && LAYER.need('passwords').fillsChase());
+const savedChaseNext = () => !!(LAYER.need('passwords') && LAYER.need('passwords').chaseLoginNext());
 
 function spokenDate(typed) {
   const [month, day, year] = String(typed || '').split('/').map(Number);
@@ -482,9 +482,9 @@ function guideChase(target, text) {
 
 const onChase = () => S.view === 'browser' && !S.browserClosed && !activePage() && S.page !== 'newtab';
 const pointAtPassword = () => {
-  S.guide = fillsChase() ? { target: 'pwfill', kind: 'instruction', title: 'Tap Fill my saved password', detail: '', scrollUntil: Date.now() + 20000 } : { target: 'password', kind: 'instruction', title: 'Tap the password box', detail: '', scrollUntil: Date.now() + 20000 };
+  S.guide = savedChaseNext() ? { target: 'ws-pwsaved', kind: 'instruction', title: 'Tap Saved Chase login', detail: '', scrollUntil: Date.now() + 20000 } : { target: 'password', kind: 'instruction', title: 'Tap the password box', detail: '', scrollUntil: Date.now() + 20000 };
 };
-const signInWords = () => (fillsChase() ? 'Tap Fill my saved password.' : 'Tap the password box to sign in.');
+const signInWords = () => (savedChaseNext() ? 'Tap Saved Chase login to see your password.' : 'Tap the password box to sign in.');
 const billOwed = () => {
   const bill = LAYER.need('chaseBill');
   return bill && !S.paid && bill.bill.submittedAt === null ? bill.bill : null;
@@ -696,10 +696,6 @@ LAYER.provide('recentSites', {
   },
 });
 LAYER.provide('chaseCoSign', {
-  askFirst: () => coSign.askFirst,
-  setAskFirst: (value) => {
-    coSign.askFirst = !!value;
-  },
   state: () => coSign.state,
   summary: () => `Chase bill · ${coSign.amount} · new payee`,
   paid: () => (paidLog.told ? { amount: amountNow(), reference: '4F7K-22Q' } : null),

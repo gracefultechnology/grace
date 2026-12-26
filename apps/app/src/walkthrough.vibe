@@ -1,14 +1,14 @@
-// spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/prep.md, "Story: Understand the bill before deciding how to pay"; spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"; spec/app/taskBridge.md, "Story: Review the payment I actually chose"; spec/app/actuation.md, "Story: Stop old website actions before they reach the page"; spec/app/taskCalendar.md, "Story: My booked visit goes on my calendar"
+// spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/prep.md, "Story: Understand the bill before deciding how to pay"; spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"; spec/app/taskBridge.md, "Story: Review the payment I actually chose"; spec/app/actuation.md, "Story: Stop old website actions before they reach the page"
 import { billPayInitial, decodeBillPayState, nobodyToAsk, requiresCoSign, type CaregiverCheck } from "@repo/concierge"
 import { EnclaveRequestError, HouseholdEnclave, type EnclavePayload, type EnclaveSyncClient } from "./enclaveClient.vibe"
 import { sentBy } from "./actors.auth.vibe"
 import { currentEffect } from "../gen/app__actuation.effect.vibe"
-import { pageOutcome, thanksWithoutANumber, validBill, type BillFacts, type PageProof, type ValidBill } from "../gen/app__billKind.effect.vibe"
+import { anotherDueDay, pageOutcome, thanksWithoutANumber, validBill, type BillFacts, type PageProof, type ReviewMatch, type ValidBill } from "../gen/app__billKind.effect.vibe"
 import { validVisit, type ValidVisit, type VisitFacts } from "../gen/app__bookingKind.effect.vibe"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
-import type { EntrySeed } from "../gen/app__calendarView.effect.vibe"
 import { couldNotTell, graceMayOperate, mayTakeAgain, type OperationKind, type UnclearStep } from "../gen/app__execution.effect.vibe"
-import { type GraceAccount, householdCaller, Machine as Setup } from "../gen/app__setup.effect.vibe"
+import { offersHelpToPay, type TaskSource } from "../gen/app__handoffs.effect.vibe"
+import { type GraceAccount, householdCaller, listOwner, Machine as Setup, nobodysList } from "../gen/app__setup.effect.vibe"
 import {
   Machine as Preparations,
   type Access,
@@ -24,6 +24,7 @@ import {
   canDisputeFacts,
   canInspectAccess,
   canLearnFunding,
+  canNoteHerTyping,
   canReadFacts,
   graceMayTypeOnBill,
   kindAfterAsking,
@@ -33,8 +34,8 @@ import {
   startsAnotherTask,
 } from "../gen/app__prep.effect.vibe"
 import { siteGraceMayFill, siteGraceMayTap } from "../gen/app__billCues.ts"
-import { billFieldOf, payShown, picksAValue, readBill, typedOnBill } from "./billFacts.ts"
-import { personOnlyPress, siteElementsOf } from "./billPage.ts"
+import { billFieldOf, hidesHerTyping, payShown, payWords, picksAValue, readBill, reviewOf, reviewShown, typedOnBill } from "./billFacts.ts"
+import { finalPaymentButtons, personOnlyPress, siteElementsOf } from "./billPage.ts"
 import { dayOf } from "./calendarWindow.vibe"
 import {
   validBooking,
@@ -52,7 +53,6 @@ import {
   type Walkthrough as WalkthroughTerms,
 } from "../gen/app__task.effect.vibe"
 import { captureWebsiteCommand, convertPreparedReview, fillPermitted, journaledTaskAttempt, type TaskProgress } from "../gen/app__taskBridge.effect.vibe"
-import { appointmentFor, recordAllowed } from "../gen/app__taskCalendar.effect.vibe"
 import { factsFit, standing, termsFit, validWalkthroughFacts, type ValidWalkthroughFacts, type WalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
 import {
   Machine as Workspaces,
@@ -77,11 +77,13 @@ import {
   commitmentRecords,
   commitmentTokensNow,
   enabled,
+  graceIsBetweenTurns,
   fillAction,
   lookFirstWords,
   mayLeaveForAnotherTask,
   mayOpenAnotherReview,
   privateSurfaceActive,
+  hasNext,
   resumeAvailable,
   reviewIsOpen,
   stageCommitmentAction,
@@ -94,20 +96,24 @@ import {
 import {
   canPersistWindow,
   mayPointAtSubmit,
+  okAllowsPointing,
   persistWindow,
   type Commitment,
   type Outcome as CommitmentOutcome,
   type PriorReport,
 } from "../gen/app__commitment.effect.vibe"
 import type { AudioOwner } from "../gen/app__conversation.effect.vibe"
-import { detailAt } from "../gen/app__savedDetails.effect.vibe"
+import type { FactKind } from "../gen/app__memory.effect.vibe"
+import { detailAt, detailOfKind } from "../gen/app__savedDetails.effect.vibe"
 import { commitmentJournal, sameSubject, savedSubject, type CommitmentJournal } from "./commitmentJournal.vibe"
+import { commitmentForSource } from "./commitmentStatus.ts"
+import { Handoffs } from "./handoffs.vibe"
 import { dispatchAgentAction } from "./kinds/agentAction.vibe"
 import { NativePage, walkthroughPageState } from "./nativePage.vibe"
 import { PageId, type LinkObservation, type PageActionCommand, type PageTaskPolicy } from "./nativePage.schema.ts"
 import { termsBarAutomation } from "./knownSites.ts"
 import { isSecureOrLoopbackUrl, sameLoadedSite, websiteAddress } from "./origin.ts"
-import { outcomeWords, referenceNumbers, statesFailure } from "./outcomeWords.ts"
+import { listsSeveral, outcomeWords, referenceNumbers, statesFailure } from "./outcomeWords.ts"
 import { withhold } from "./private.ts"
 import { recordWorkspaceReceipt } from "./receipts.vibe"
 import { SavedDetailsService } from "./savedDetails.vibe"
@@ -135,6 +141,8 @@ export type BeginWalkthroughRequest = {
   readonly site?: string
   readonly watch?: boolean
   readonly name?: string
+  readonly dueDay?: number
+  readonly task?: string
 }
 
 export type GraceHand = {
@@ -147,6 +155,7 @@ export type StepWalkthroughRequest = {
   readonly operation: WalkthroughStepOperation
   readonly target: string
   readonly value?: string
+  readonly saved?: FactKind
   readonly option?: string
   readonly direction?: "up" | "down"
   readonly tapped?: boolean
@@ -215,6 +224,8 @@ export service Walkthrough {
   step(request: StepWalkthroughRequest): WalkthroughStepOutcome!!
   dismissBlocker(target: string, tapped?: boolean): WalkthroughStepOutcome!!
   ownPauses(): number!!
+  taskWaits(): boolean!!
+  goOn(): boolean!!
   continueTask(): boolean!!
   stageCommitment(review: CommitWalkthroughReview): boolean!!
   readonly okChecks: Stream.Stream<OkCheck>
@@ -225,6 +236,11 @@ export service Walkthrough {
   mustLookFirst(): boolean!!
   readonly noNumberChanges: Stream.Stream<boolean>
   noNumberShown(): boolean!!
+  readonly feeShownChanges: Stream.Stream<boolean>
+  feeShown(): boolean!!
+  readonly readBackChanges: Stream.Stream<string | undefined>
+  readBack(): (ReadBack | undefined)!!
+  readBackSaid(readBack: ReadBack): boolean!!
   checkBillApproval(): boolean!!
   approveCommitment(): boolean!!
   confirmedTarget(): ({ readonly id: string; readonly label: string } | undefined)!!
@@ -244,12 +260,12 @@ export service Walkthrough {
   choosePrepTerms(terms: ValidatedTerms, clashConsent?: ClashConsent): boolean!!
   decidePrepFill(fillBy: FillBy): boolean!!
   adoptPrepFormChoice(proposal: ValidatedTerms, evidence: string): boolean!!
-  bookedAppointment(): (EntrySeed | undefined)!!
   trajectory(): readonly WalkthroughTrajectoryEntry[]!!
   pageObservation(): (ObservedPage | undefined)!!
   billTask(): boolean!!
   stagingRefusal(): (string | undefined)!!
   mayGuideToPay(): boolean!!
+  billReview(): ReviewMatch!!
   asksForAnotherTask(kind: WalkthroughTaskKind): boolean!!
   onBillSite(): boolean!!
   caregiver(): HouseholdCaregiver!!
@@ -257,6 +273,9 @@ export service Walkthrough {
   fillAnswer(): FillBy!!
   notedDetails(): readonly NotedPageDetail[]!!
 }
+
+// spec/app/commitment.md, "Grace reads back the website's own review of the current terms"
+export type ReadBack = { readonly words: string; readonly tokens: CommitmentTokens }
 
 export type OkCheck = "Settled" | "Checking" | "Unanswered"
 export type HouseholdCaregiver = { readonly check: CaregiverCheck; readonly name: string }
@@ -273,6 +292,7 @@ type PendingCommitTarget = {
   readonly origin: string
   readonly priorText: string
   readonly label: string
+  readonly shownLabel: string
   readonly heading: string
   readonly url: string
   readonly saidYes: boolean
@@ -300,13 +320,17 @@ type WalkthroughDeps = {
   readonly lastReview: Ref.Ref<CommitWalkthroughReview | undefined>
   readonly okCheck: SubscriptionRef.SubscriptionRef<OkCheck>
   readonly noNumber: SubscriptionRef.SubscriptionRef<ObservedPage | undefined>
-  readonly bookedAppointment: Ref.Ref<EntrySeed | undefined>
   readonly hand: SubscriptionRef.SubscriptionRef<GraceHand | undefined>
   readonly opens: Queue.Queue<BeginWalkthroughRequest & { readonly site: string }>
   readonly opened: PubSub.PubSub<string>
   readonly held: Ref.Ref<string | undefined>
   readonly extraOrigins: Ref.Ref<readonly string[]>
+  readonly reviewTried: Ref.Ref<string | undefined>
   readonly billRead: Ref.Ref<{ readonly task: string; readonly facts: BillFacts } | undefined>
+  readonly feeShown: SubscriptionRef.SubscriptionRef<boolean>
+  readonly billAsked: Ref.Ref<{ readonly ref: string; readonly dueDay: number }>
+  readonly handoffs: Option.Option<Handoffs.Shape>
+  readonly paying: Ref.Ref<TaskSource | undefined>
 }
 
 const spokenCorrectionPattern = /\b(?:no|stop|wait|cancel|don['’]?t|do not|change|wrong|actually|instead|hold on|never mind)\b/iu
@@ -710,6 +734,16 @@ effect function ensureCompactAndReady(deps: WalkthroughDeps): Workspace!! {
   return w
 }
 
+// spec/app/billCues.md, "Continue, said or tapped, puts the task back to work and gets the one next step"
+const taskWaits = (w: Workspace): boolean => !hasNext(w.plan) && (canContinueTask(w, "Person") || resumeAvailable(w, "Person"))
+
+effect function goOn(deps: WalkthroughDeps): boolean!! {
+  if (!taskWaits(try deps.workspace.get())) return false
+  const w = try ensureCompact(deps)
+  deps.workspace.send({ type: canContinueTask(w, "Person") ? "continueTask" : "resume" }, sentBy("Person")) catch () => undefined
+  return !taskWaits(try deps.workspace.get())
+}
+
 effect function waitForNavigationSettle(deps: WalkthroughDeps, mayNavigate: boolean) {
   const initial = try deps.workspace.get()
   if (mayNavigate && activeTab(initial.browser).load !== "Loading") {
@@ -830,8 +864,26 @@ effect function beginTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
     return try startTask(deps, request, undefined)
   }
   if ((try SubscriptionRef.get(deps.hand)) !== undefined) return false
+  if (w0.execution.phase !== "Idle" && reviewIsOpen(w0)) {
+    try tellNotOpened(deps, companyOf(request, site))
+    return false
+  }
   try Queue.offer(deps.opens, { ...request, site: site.href })
   return true
+}
+
+const companyOf = (request: BeginWalkthroughRequest, site: URL) => request.name?.trim() || site.hostname.replace(/^www\./u, "")
+
+// spec/app/workspace.md, "Starting a task on the already-loaded page keeps that page open"
+effect function tellNotOpened(deps: WalkthroughDeps, company: string) {
+  const w = try deps.workspace.get()
+  if (w.assistant.presentation === "Closed" || privateSurfaceActive(w)) return
+  const why = !reviewIsOpen(w)
+    ? "the tablet couldn’t start it just now. Ask whether to try again."
+    : `the payment or order already on the screen is still open. ${mayLeaveForAnotherTask(w)
+      ? "They can tap Cancel on it to leave it first."
+      : "They can tap Check again to see how it ended, or tell you to cancel it."}`
+  try PubSub.publish(deps.opened, `You did not open ${company}’s website. Tell the person it isn’t open and why: ${why}`)
 }
 
 const glide = "1500 millis"
@@ -843,7 +895,7 @@ effect function openSite(deps: WalkthroughDeps, request: BeginWalkthroughRequest
   if (site === undefined) return
   const said = (w: Workspace) => w.assistant.conversation.messages.filter((message) => message.author === "HumanMessage").length
   const heard = said(try deps.workspace.get())
-  const company = request.name?.trim() || site.hostname.replace(/^www\./u, "")
+  const company = companyOf(request, site)
   const steps: Record<GraceHand["target"], { readonly did: string; readonly todo: string }> = {
     collapse: { did: "made my window smaller", todo: "make my window smaller" },
     internet: { did: "opened the internet", todo: "open the internet" },
@@ -851,7 +903,12 @@ effect function openSite(deps: WalkthroughDeps, request: BeginWalkthroughRequest
     go: { did: `gone to ${company}`, todo: "gone to the site" },
   }
   const done: GraceHand["target"][] = []
-  const at: { started?: GraceHand["target"]; next?: GraceHand["target"] } = {}
+  const at: { started?: GraceHand["target"]; next?: GraceHand["target"]; refused?: boolean } = {}
+  const start = effect () => {
+    const begun = try startTask(deps, request, site)
+    at.refused = !begun
+    return begun
+  }
   const current = effect () => {
     const w = try deps.workspace.get()
     return w.assistant.presentation !== "Closed" && said(w) === heard && !privateSurfaceActive(w)
@@ -868,14 +925,14 @@ effect function openSite(deps: WalkthroughDeps, request: BeginWalkthroughRequest
   }
   const finished = (target: GraceHand["target"]) => { done.push(target); at.started = undefined; at.next = undefined }
   const opened = effect {
-    const start = try deps.workspace.get()
+    const before = try deps.workspace.get()
     if (request.watch === false) {
-      if (start.device.surface !== "Browser") {
+      if (before.device.surface !== "Browser") {
         if ((deps.workspace.send({ type: "visit", destination: "Browser" }, sentBy("Person")) catch () => undefined) === undefined) return false
       }
-      return try startTask(deps, request, site)
+      return try start()
     }
-    if (start.assistant.presentation === "Expanded") {
+    if (before.assistant.presentation === "Expanded") {
       if (!(try tap("collapse"))) return false
       try ensureCompact(deps)
       finished("collapse")
@@ -899,12 +956,15 @@ effect function openSite(deps: WalkthroughDeps, request: BeginWalkthroughRequest
     if (!(try current())) return false
     try SubscriptionRef.set(deps.hand, { target: "go", pressed: true, typed: name })
     try sleep(press)
-    return try startTask(deps, request, site)
+    return try start()
   }
   const went = try Effect.ensuring(opened, SubscriptionRef.set(deps.hand, undefined))
   if (!went) {
     // spec/app/assistant.md, "Close hides Grace and fences unfinished work without reporting completion"
-    if ((try deps.workspace.get()).assistant.presentation !== "Closed") return
+    if ((try deps.workspace.get()).assistant.presentation !== "Closed") {
+      if (at.refused) try tellNotOpened(deps, company)
+      return
+    }
     const parts = done.map((target) => steps[target].did)
     const { started, next } = at
     if (started !== undefined) parts.push(`started to ${steps[started].todo}`)
@@ -936,11 +996,22 @@ effect function taskAsked(deps: WalkthroughDeps, requested: WalkthroughTaskKind)
   return { kind: kindAfterAsking(held.key.kind, asked), another: startsAnotherTask(held.key.kind, asked) }
 }
 
+// spec/app/commitment.md, "Leaving the review through Edit before any submit tap returns the commitment to a draft"
+effect function reopenBill(deps: WalkthroughDeps) {
+  const prep = try deps.prep.get()
+  if (!billUnderWay(prep) || prep.phase !== "HandedOff") return
+  try retirePrep(deps)
+  try Ref.set(deps.billRead, undefined)
+  deps.prep.send({ type: "begin", key: prep.key, evidence: prep.evidence }, sentBy("Person")) catch () => undefined
+}
+
 // spec/app/prep.md, "Current bill facts distinguish payment choices, no payment due and an existing payment"
 effect function followBill(deps: WalkthroughDeps, seen: ObservedPage | undefined) {
   const w = try deps.workspace.get()
+  const drafted = thisTaskHasAReview(w) && w.commitment.stage === "Draft"
+  if (drafted) try reopenBill(deps)
   const prep = try deps.prep.get()
-  if (seen === undefined || !billUnderWay(prep) || !observedOnActiveTab(seen, w) || thisTaskHasAReview(w) ||
+  if (seen === undefined || !billUnderWay(prep) || !observedOnActiveTab(seen, w) || (thisTaskHasAReview(w) && !drafted) ||
       !originPermitted(seen.result.url, prep.key.origin, try extraOriginsOf(deps))) return
   const today = dayOf(try Clock.currentTimeMillis)
   const held = try Ref.get(deps.billRead)
@@ -954,6 +1025,10 @@ effect function followBill(deps: WalkthroughDeps, seen: ObservedPage | undefined
     if (prep.phase !== "NeedsAccess") try report(prep, "SignedOut")
     return
   }
+  // spec/app/prep.md, "A choice the person makes on the page itself becomes the choice to check"
+  const typedByGrace = new Set((try Ref.get(deps.trace)).filter((step) => step.action === "fill" && step.gateVerdict === "allowed").map((step) => step.targetRef))
+  if (canNoteHerTyping(prep, prep.version, "Host") && hidesHerTyping(seen.result.elements, typedByGrace))
+    deps.prep.send({ type: "noteHerTyping", expectedVersion: prep.version }, sentBy("Host")) catch () => undefined
   if (!reading.shown) return
   try Ref.set(deps.billRead, { task: seen.taskId, facts: reading.facts })
   if (prep.phase === "NeedsAccess" || prep.phase === "Blocked") try report(prep, "SignedIn")
@@ -969,10 +1044,77 @@ effect function followBill(deps: WalkthroughDeps, seen: ObservedPage | undefined
       deps.prep.send({ type: "adoptFormChoice", formReport, personEdited: true }, sentBy("Host")) catch () => undefined
     return
   }
-  const factReport = { key: signedIn.key, facts: { tag: "BillRead" as const, bill: reading.facts }, evidence: seen.result.url, version: signedIn.version }
+  const reportOf = ({ key, version }: Prep) => ({ key, facts: { tag: "BillRead" as const, bill: reading.facts }, evidence: seen.result.url, version })
+  const factReport = reportOf(signedIn)
   if (canLearnFunding(signedIn, factReport, "Host")) deps.prep.send({ type: "learnFunding", factReport }, sentBy("Host")) catch () => undefined
   const news = JSON.stringify(signedIn.facts) !== JSON.stringify(factReport.facts)
-  if (reading.whole && news && canReadFacts(signedIn, factReport, "Host")) deps.prep.send({ type: "readFacts", factReport }, sentBy("Host")) catch () => undefined
+  if (!reading.whole || !news || !canReadFacts(signedIn, factReport, "Host")) return
+  // spec/app/bills.md, "A bill she checked on the company's website is kept too, so its payment is remembered"
+  const asked = try Ref.get(deps.billAsked)
+  const { dueDay } = reading.facts
+  const ofThisTask = signedIn.key.ref === asked.ref || signedIn.key.ref.startsWith(`${asked.ref}/`)
+  const ref = dueDay === 0 || !ofThisTask ? signedIn.key.ref : anotherDueDay(asked.dueDay, dueDay) ? `${asked.ref}/${dueDay}` : asked.ref
+  if (asked.dueDay === 0 && dueDay > 0 && ofThisTask) try Ref.set(deps.billAsked, { ref: asked.ref, dueDay })
+  if (ref !== signedIn.key.ref) {
+    try retirePrep(deps)
+    deps.prep.send({ type: "begin", key: { ...signedIn.key, ref }, evidence: seen.result.url }, sentBy("Person")) catch () => undefined
+    try report(try deps.prep.get(), "SignedIn")
+  }
+  deps.prep.send({ type: "readFacts", factReport: reportOf(try deps.prep.get()) }, sentBy("Host")) catch () => undefined
+}
+
+effect function reviewSeen(deps: WalkthroughDeps, seen: ObservedPage): ReviewMatch!! {
+  const prep = try deps.prep.get()
+  if (!billUnderWay(prep) || !originPermitted(seen.result.url, prep.key.origin, try extraOriginsOf(deps))) return "NoReviewShown"
+  const today = dayOf(try Clock.currentTimeMillis)
+  return try Effect.orDie(Effect.try(() => reviewOf(seen, prep, today)))
+}
+
+// spec/app/billKind.md, "Grace reads back a payment only when the website's own review shows exactly what she chose"
+effect function offerReview(deps: WalkthroughDeps, seen: ObservedPage | undefined) {
+  if (seen === undefined) return
+  const w = try deps.workspace.get()
+  const prep = try deps.prep.get()
+  if (!observedOnActiveTab(seen, w) || w.assistant.presentation !== "Compact" || !graceIsBetweenTurns(w) ||
+      prep.choice.tag !== "PayTerms" || prep.facts.tag !== "BillRead" || (try reviewSeen(deps, seen)) !== "ReviewMatches") return
+  const observes = w.execution.phase === "NeedObservation"
+  if (!observes && w.commitmentTask !== w.assistant.taskId && !enabled(w, { type: "bindCommitment", key: prep.key }, "Person")) return
+  const page = JSON.stringify([seen.documentId, seen.result.url, seen.result.domRevision, prep.version, w.assistant.taskId, observes, w.execution.generation])
+  if ((try Ref.getAndSet(deps.reviewTried, page)) === page) return
+  if (observes) {
+    try observeCurrent(deps)
+    return
+  }
+  const { key, facts, choice } = prep
+  const review = try Effect.orDie(Effect.try(() => buildBillReview({ ...key, facts: facts.bill, proposal: choice.pay, evidence: seen.result.url, targetRef: finalPaymentButtons(seen)[0] })))
+  if (review === undefined) return
+  const today = dayOf(try Clock.currentTimeMillis)
+  const shown = try Effect.orDie(Effect.try(() => reviewShown(seen, choice.pay, today)))
+  try Effect.ensuring(stageTaskCommitment(deps, review, "ReadAloud", facts.bill.fee.known || shown.fee.known), settleOkCheck(deps))
+}
+
+effect function dueReadBack(deps: WalkthroughDeps): (ReadBack | undefined)!! {
+  const w = try deps.workspace.get()
+  const { stage, key, live, fresh, proposal, ok, readBack } = w.commitment
+  if (stage !== "Guarded" || readBack || key.kind !== "BillPay" || !live || !fresh || proposal.tag !== "PayTerms" || (try SubscriptionRef.get(deps.okCheck)) === "Checking") return undefined
+  const today = dayOf(try Clock.currentTimeMillis)
+  const terms = `This pays ${URL.parse(key.origin)?.hostname ?? key.origin} ${payWords(proposal.pay, today, try SubscriptionRef.get(deps.feeShown))}.`
+  return { words: okAllowsPointing(ok) ? `${terms} Does this all look right?` : terms, tokens: commitmentTokensNow(w) }
+}
+
+effect function payFor(deps: WalkthroughDeps, source: TaskSource | undefined): void!! {
+  try Ref.set(deps.paying, source)
+  if (Option.isSome(deps.handoffs)) try Ref.set(deps.handoffs.value.opened, undefined)
+}
+
+// spec/app/handoffs.md, "A bill shows the result of the payment begun from it, and no other bill does"
+effect function keepWithBill(deps: WalkthroughDeps, payment: Subject): void!! {
+  const source = try Ref.get(deps.paying)
+  if (source === undefined || Option.isNone(deps.handoffs)) return
+  const { payments } = deps.handoffs.value
+  const held = try SubscriptionRef.get(payments)
+  if (!offersHelpToPay(source, commitmentForSource(source, try deps.workspace.get(), held))) return
+  try SubscriptionRef.set(payments, [...held.filter((begun) => !sameSubject(begun.payment, payment)), { bill: source.key, payment }])
 }
 
 effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughRequest, site: URL | undefined): boolean!! {
@@ -986,7 +1128,11 @@ effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
   if (!parsed || !isSecureOrLoopbackUrl(parsed.href)) return false
   const samePage = !opening && w.execution.phase !== "Idle" && originPermitted(parsed.href, w.execution.origin, extraOrigins)
   const { kind, another } = samePage ? try taskAsked(deps, request.kind) : { kind: specTaskKind(request.kind), another: false }
+  const opened = Option.isSome(deps.handoffs) ? try Ref.get(deps.handoffs.value.opened) : undefined
+  const helped = (try deps.prep.get()).key.kind === "WebWalkthrough" && kind === "BillPay"
+  const paying = opened && sameSiteOrigin(parsed.origin, opened.key.origin) ? opened : samePage && (!another || helped) ? try Ref.get(deps.paying) : undefined
   if (samePage && !another && w.execution.phase !== "Paused" && !reviewIsOpen(w)) {
+    try payFor(deps, paying)
     try observeCurrent(deps)
     return true
   }
@@ -1002,7 +1148,7 @@ effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
     w = try deps.workspace.get()
   }
   const stamp = try Clock.currentTimeMillis
-  const taskId = `walkthrough-${stamp.toString(36)}`
+  const taskId = request.task ?? `walkthrough-${stamp.toString(36)}`
   const held = try deps.prep.get()
   const handedOver = !opening && kind === "BillPay" && billUnderWay(held) ? held.key.ref : undefined
   const safeGoal = try Effect.orDie(Effect.try(() => withhold({ text: request.goal, passwords: [] })))
@@ -1019,6 +1165,7 @@ effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
           (event, by) => deps.workspace.send(event, by),
         ) catch () => undefined)
   if (started === undefined) return false
+  try payFor(deps, paying)
   try countOwnPause(deps, started)
   try retirePrep(deps)
   const account = request.account ?? "active-session"
@@ -1030,6 +1177,7 @@ effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
     account,
     ref: request.ref ?? handedOver ?? taskId,
   }
+  if (request.ref !== undefined || handedOver === undefined) try Ref.set(deps.billAsked, { ref: subject.ref, dueDay: request.dueDay ?? 0 })
   deps.prep.send({ type: "begin", key: subject, evidence: parsed.href }, sentBy("Person")) catch () => undefined
   try Ref.set(deps.progress, { tag: "NoLinkedAttempt" })
   try Ref.set(deps.lastReview, undefined)
@@ -1193,16 +1341,16 @@ effect function prepareAndDispatchStep(input: {
   if (opKind === "FillOrdinary" && Option.isSome(input.deps.details) && safeValue !== "") {
     const detailsSvc = input.deps.details.value
     const stored = try detailsSvc.storedFacts()
-    const matchedFact = stored.find((fact) => fact.value === safeValue)
+    const matchedFact = stored.find((fact) => fact.value === safeValue && fact.kind === (input.request.saved ?? fact.kind))
     if (matchedFact !== undefined) {
       const task = dispatched.state.assistant.taskId
-      const destination = dispatched.state.execution.origin
+      const { origin: destination, originVerified, owner } = dispatched.state.execution
       const queued = try detailsSvc.queueFill(matchedFact.factKey, {
         task,
         destination,
         version: matchedFact.revision,
         requestedKind: matchedFact.kind,
-        verified: true,
+        verified: originVerified && owner === (try currentOwner(input.deps)),
         relevant: true,
       })
       const effects = queued ? (try detailsSvc.dispatchFill(matchedFact.factKey, { task, destination, version: matchedFact.revision })) : undefined
@@ -1212,6 +1360,9 @@ effect function prepareAndDispatchStep(input: {
         try recordTrace(input.deps, { ...input.baseTrace, gateVerdict: "handoff-person", readbackVerified: false, reason: "Saved detail changed before filling the website form.", latencyMs: Math.max(0, (try Clock.currentTimeMillis) - input.startedAt) })
         return { kind: "Blocked", outcome: { kind: "NeedsPerson", target: input.resolvedId, reason: "That saved detail changed or was forgotten before filling the form." } }
       }
+    } else if (input.request.saved !== undefined) {
+      try recordTrace(input.deps, { ...input.baseTrace, gateVerdict: "handoff-person", readbackVerified: false, reason: "Saved detail changed before filling the website form.", latencyMs: Math.max(0, (try Clock.currentTimeMillis) - input.startedAt) })
+      return { kind: "Blocked", outcome: { kind: "NeedsPerson", target: input.resolvedId, reason: "That saved detail changed or was forgotten before filling the form." } }
     } else if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/u.test(safeValue)) {
       const currentDetails = try detailsSvc.get()
       const existing = detailAt(currentDetails, "contact-email")
@@ -1338,13 +1489,23 @@ function withChosenOption(request: StepWalkthroughRequest, element: ObservedElem
   if (isRadioControl(element)) return { request: { ...request, operation: "click" } }
   const asked = request.option ?? request.value ?? ""
   const match = resolveSelectOption(asked, element)
+  if (match?.kind === "taken") return { refusal: `“${match.label}” is not available on the website. Choose nothing in its place: tell the person, and ask which of these they want: ${match.available.join(", ")}.` }
   if (match?.kind === "none") return { refusal: `Option "${asked}" did not uniquely match [${resolvedId}]; choose one exact option from: ${match.available.join(", ")}.` }
   return { request: match?.kind === "matched" ? { ...request, option: match.label } : request }
 }
 
-effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughRequest): WalkthroughStepOutcome!! {
+// spec/app/savedDetails.md, "Grace is told which kinds of detail are saved, not what they say"
+effect function withSavedDetail(deps: WalkthroughDeps, asked: StepWalkthroughRequest, browser: Workspace["browser"]): StepWalkthroughRequest!! {
+  if (asked.saved === undefined || asked.operation !== "fill") return asked
+  const { value: _, ...rest } = asked
+  const held = Option.isSome(deps.details) ? detailOfKind(try deps.details.value.get(), asked.saved, URL.parse(tabUrl(activeTab(browser)))?.origin ?? "").value : ""
+  return held === "" ? rest : { ...rest, value: held }
+}
+
+effect function executeStep(deps: WalkthroughDeps, asked: StepWalkthroughRequest): WalkthroughStepOutcome!! {
   const startedAt = try Clock.currentTimeMillis
   let w0 = try ensureCompactAndReady(deps)
+  const request = try withSavedDetail(deps, asked, w0.browser)
   if (privateSurfaceActive(w0) || w0.device.surface !== "Browser" || !mayReadBrowser(w0)) {
     return { kind: "Refused", reason: "Browser observation is not active." }
   }
@@ -1430,6 +1591,9 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
       raw.result.elements.find((item) => item.scroll !== undefined)
     : undefined
   const element = scrollFallback ?? raw.result.elements.find((item) => item.id === resolvedId)
+  if (request.saved !== undefined && request.value === undefined) {
+    return try refuseStep(deps, baseTrace, startedAt, "There is not exactly one saved detail of that kind for this website. Ask the person for it, or let them type it.")
+  }
   const mismatch = incompatibleOperationReason(request.operation, element, resolvedId, request.value, request.option, { currentUrl: current.url, priorSteps: history })
   if (mismatch !== undefined) {
     return try refuseStep(deps, baseTrace, startedAt, mismatch)
@@ -1590,7 +1754,13 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
 const cancellationActionPattern = /\b(?:cancel(?:lation)?|cancelar|anular)\b/iu
 const cancelledOutcomePattern = /\b(?:cancelled|canceled|cancellation\s+(?:confirmed|successful|complete[sd]?)|cancelad[oa]|anulad[oa])\b/iu
 const scheduledOutcomePattern = /\b(?:scheduled|booked|appointment\s+confirmed|programad[oa]|reservad[oa]|cita\s+confirmada)\b/iu
-const positiveOutcomePattern = /\b(?:confirmed|confirmation|thank\s+you|submitted|received|completed|paid|order\s+placed|payment\s+scheduled|payment\s+submitted|payment\s+received|payment\s+receipt|order\s+receipt|receipt\s*(?:#|no\.?|number|id)|enrolled|cancelled|canceled|sent|address\s+saved|changes\s+saved|successfully\s+(?:saved|posted|published|updated)|comment\s+posted|review\s+submitted|submission\s+created|gracias|recibid[oa]|confirmad[oa]|confirmaci[oó]n|completad[oa]|pagad[oa]|realizad[oa]|aceptad[oa]|enviad[oa]|cancelad[oa])\b/iu
+const sentThings = String.raw`(?:payment|order|message|request|application|transfer|money|email|form|\$[\d.,]*\d)`
+const sentThingsEs = String.raw`(?:pago|pedido|mensaje|solicitud|transferencia|dinero|correo|formulario|\$[\d.,]*\d)`
+const sentToHer = String.raw`(?:(?:pass)?code|c[oó]digo|clave|pin|link|enlace|notification|notificaci[oó]n|alert|alerta|reminder|recordatorio|text|sms|that|which|que)`
+const notACode = String.raw`(?<!(?<!\p{L})${sentToHer}(?!\p{L})[^.,;:!?\n]*)`
+const upToSent = String.raw`(?:(?!(?<!\p{L})${sentToHer}(?!\p{L}))[^.,;:!?\n]){0,80}?`
+const notToHer = String.raw`(?!\s+(?:to\s+your|a\s+[st]u)\s+(?:phone|mobile|device|e-?mail|app|bank\s+app|tel[eé]fono|celular|m[oó]vil|dispositivo|correo|aplicaci[oó]n))`
+const positiveOutcomePattern = new RegExp(String.raw`(?:\b|(?=\$))(?:confirmed|confirmation|thank\s+you|submitted|received|completed|paid|order\s+placed|payment\s+scheduled|payment\s+submitted|payment\s+received|payment\s+receipt|order\s+receipt|receipt\s*(?:#|no\.?|number|id)|enrolled|cancelled|canceled|${sentThings}\s+(?:(?:was|were|is|has|have|been|successfully)\s+)*sent|${notACode}${sentThings}\b${upToSent}\s(?:was|were|(?:has|have)\s+been)\s+(?:successfully\s+)?sent${notToHer}|sent\s+(?:(?:your|the|this)\s+)?${sentThings}|address\s+saved|changes\s+saved|successfully\s+(?:saved|posted|published|updated)|comment\s+posted|review\s+submitted|submission\s+created|gracias|recibid[oa]|confirmad[oa]|confirmaci[oó]n|completad[oa]|pagad[oa]|realizad[oa]|aceptad[oa]|${sentThingsEs}\s+(?:(?:fue|ha|han|sido|est[aá]|se)\s+)*enviad[oa]|${notACode}${sentThingsEs}\b${upToSent}\s(?:fue|(?:se\s+)?ha(?:\s+sido)?)\s+(?:exitosamente\s+)?enviad[oa]${notToHer}|enviad[oa]\s+(?:(?:su|tu|el|la)\s+)?${sentThingsEs}|cancelad[oa])\b`, "iu")
 const thanksPattern = /\b(?:thank\s+you|thanks|gracias)\b/iu
 const reviewStepHeadingPattern = /^(?:review\b|confirm\s+(?:your\s+)?(?:payment|order|details|booking)\b)/iu
 const wizardStepPattern = /\bstep\s+(\d+)\s+of\s+(\d+)\b/iu
@@ -1710,11 +1880,13 @@ function classifyObservedOutcome(
   const reference = referenceNumbers(fresh).find((ref) => !prior.includes(ref.toLowerCase())) ?? ""
   const cancellation = cancellationActionPattern.test(pending.label)
   const hasScheduled = !cancellation && scheduledOutcomePattern.test(fresh)
-  const words = outcomeWords(fresh)
+  const words = outcomeWords(fresh, after.cardCodeLabels)
   const saysDone = cancellation ? cancelledOutcomePattern.test(fresh)
     : hasScheduled || words.saysInWork || positiveOutcomePattern.test(fresh)
   const proof: PageProof = {
     ...words,
+    asksToVerify: words.asksToVerify || after.asksForCode,
+    severalShown: listsSeveral(rawText || visible, pending.priorText),
     saysDone,
     saysThanks: thanksPattern.test(fresh),
     saysScheduled: hasScheduled,
@@ -1726,8 +1898,9 @@ function classifyObservedOutcome(
   const unknown = { proof, outcome: undefined }
   const said = pageOutcome(commitment.key.kind, proof)
   if (said === "VerifiedFailure") return read(said)
+  if (proof.severalShown || proof.asksToVerify) return unknown
   if (isPreSubmitQuestion(after, pending.heading) && reference === "") return unknown
-  if (!saysDone && (commitment.dispatched || after.documentId === pending.documentId) && after.controls.some((control) => control.inReach && control.label === pending.label)) return unknown
+  if (!saysDone && (commitment.dispatched || after.documentId === pending.documentId) && after.controls.some((control) => control.inReach && control.label === pending.shownLabel)) return unknown
   if (proof.sameSite && isUnsubmittedIntermediatePage(after, visible, reference !== "", saysDone || words.saysPending)) {
     const navigated = after.url !== pending.url ||
       after.documentId !== pending.documentId ||
@@ -1756,9 +1929,9 @@ effect function nothingWasSent(deps: WalkthroughDeps, sheAsked: boolean): boolea
   if (page === undefined) return false
   const { pending, after, seen: { proof, outcome } } = page
   if (outcome?.result === "NotSubmitted") return sheAsked
-  return outcome === undefined && !pending.saidYes && !proof.saysDone && !proof.saysThanks && !proof.saysFailed &&
+  return outcome === undefined && !pending.saidYes && !proof.saysDone && !proof.saysThanks && !proof.saysFailed && !proof.asksToVerify &&
     after.documentId === pending.documentId && after.url === pending.url &&
-    after.controls.some((control) => control.inReach && control.label === pending.label)
+    after.controls.some((control) => control.inReach && control.label === pending.shownLabel)
 }
 
 // spec/app/workspace.md, "Her tap is seen when the reviewed page gives way after Grace pointed"
@@ -1818,7 +1991,7 @@ effect function recordObservedCommitmentOutcome(
     ? (deps.workspace.send({ type: "recordCommitment", currentOutcome }, sentBy("Host")) catch () => undefined)
     : (deps.workspace.send({ type: "recordSuccessorOutcome", successorOutcome }, sentBy("Host")) catch () => undefined)
   if (recorded === undefined) return false
-  try saveCommitmentAndRecord(deps, recorded.state)
+  try saveCommitment(deps, recorded.state)
   return true
 }
 
@@ -1862,7 +2035,7 @@ effect function lookForResultInPlace(deps: WalkthroughDeps, pointed: string): vo
     const after = try observeCurrent(deps)
     const w = try deps.workspace.get()
     if (pending === undefined || after === undefined || pointedReview(w) !== pointed || after.documentId !== pending.documentId ||
-        after.controls.some((control) => control.inReach && control.label === pending.label)) continue
+        after.controls.some((control) => control.inReach && control.label === pending.shownLabel)) continue
     if (!showsHowItEnded(classifyObservedOutcome(after, try safeOutcomeText(try SubscriptionRef.get(deps.lastObservation)), w.commitment, pending))) continue
     try observeTap(deps)
     return
@@ -1878,15 +2051,11 @@ effect function observeTap(deps: WalkthroughDeps): boolean!! {
   return tapped !== undefined
 }
 
-effect function saveCommitmentAndRecord(deps: WalkthroughDeps, w: Workspace): boolean!! {
+effect function saveCommitment(deps: WalkthroughDeps, w: Workspace): boolean!! {
   const persisted = try deps.journal.save(w.commitment)
   const saveReport = { key: w.commitment.key, revision: w.commitment.revision, succeeded: persisted }
   if (!canSaveCommitment(w, saveReport, "Store")) return false
   const saved = deps.workspace.send({ type: "saveCommitment", saveReport }, sentBy("Store")) catch () => undefined
-  if (saved !== undefined && recordAllowed(saved.state.commitment)) {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
-    try Ref.set(deps.bookedAppointment, appointmentFor(saved.state.commitment, "tablet", tz))
-  }
   return saved !== undefined
 }
 
@@ -1909,7 +2078,7 @@ effect function resetUnsubmittedGuarded(deps: WalkthroughDeps, w0: Workspace, ev
   if (!canRecordCommitment(w0, currentOutcome, "Host")) return w0
   const recorded = deps.workspace.send({ type: "recordCommitment", currentOutcome }, sentBy("Host")) catch () => undefined
   if (recorded === undefined) return w0
-  const persisted = try saveCommitmentAndRecord(deps, recorded.state)
+  const persisted = try saveCommitment(deps, recorded.state)
   return persisted ? (try deps.workspace.get()) : recorded.state
 }
 
@@ -1922,7 +2091,11 @@ function findCommitTargetElement(elements: readonly ObservedElement[], targetRef
 
 // spec/app/setup.md, "Household requests belong to the account signed in when they were asked"
 export function walkthroughOwner(account: GraceAccount): string {
-  return householdCaller(account) || "person"
+  return householdCaller(account) || nobodysList
+}
+
+export function listOwners(setup: Setup.Shape): Stream.Stream<string> {
+  return Stream.changes(Stream.filter(Stream.map(setup.changes, ({ graceAccount }) => listOwner(graceAccount, "")), (owner) => owner !== ""))
 }
 
 const ownerOf = (setup: { readonly graceAccount: GraceAccount }) => walkthroughOwner(setup.graceAccount)
@@ -1941,6 +2114,8 @@ effect function restoreAttempts(deps: WalkthroughDeps, owner: string): void!! {
   const held = commitmentRecords(try deps.workspace.get()).map((p) => savedSubject(p.key))
   const records = saved.records.filter((p) => !held.some((key) => sameSubject(key, p.key)))
   if (saved.lookedAt.length > 0) try SubscriptionRef.update(deps.lookedAt, (keys) => [...keys, ...saved.lookedAt])
+  if (Option.isSome(deps.handoffs) && saved.payments.length > 0) try SubscriptionRef.update(deps.handoffs.value.payments, (begun) =>
+    [...saved.payments.filter((p) => !begun.some(({ payment }) => sameSubject(savedSubject(payment), p.payment))), ...begun])
   if (records.length === 0) return
   deps.workspace.send({ type: "restoreCommitments", savedCommitments: { owner, records } }, sentBy("Store")) catch () => undefined
 }
@@ -2015,13 +2190,15 @@ effect function journalWindow(deps: WalkthroughDeps, reviewed: Workspace) {
   const commitmentTokens = commitmentTokensNow(reviewed)
   if (!commitmentTokensMatch(w, commitmentTokens) || !canPersistWindow(w.commitment, commitmentTokens.revision, "Store")) return undefined
   const window = persistWindow(w.commitment, commitmentTokens.revision, "Store")
-  const succeeded = (try deps.journal.save(window)) || (try deps.journal.save(window))
+  const begun = Option.isSome(deps.handoffs) ? try SubscriptionRef.get(deps.handoffs.value.payments) : []
+  const bill = begun.find(({ payment }) => sameSubject(payment, window.key))?.bill
+  const succeeded = (try deps.journal.save(window, bill)) || (try deps.journal.save(window, bill))
   const journaled = deps.workspace.send({ type: "journalCommitment", commitmentTokens, succeeded }, sentBy("Store")) catch () => undefined
   if (succeeded && journaled === undefined) try deps.journal.save(w.commitment)
   return journaled?.state.commitment.stage === "Guarded" ? journaled : undefined
 }
 
-effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthroughReview): boolean!! {
+effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthroughReview, readBackBy: "ReadAloud" | "OnTheCard", feeShown: boolean): boolean!! {
   if (!factsFit(review.subject.kind, review.facts) || standing(review.facts) !== "Actionable" || !termsFit(review.facts, review.terms)) {
     return false
   }
@@ -2099,7 +2276,9 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
     (event, by) => deps.workspace.send(event, by),
   ) catch () => undefined
   if (reviewed === undefined) return false
-  const readBack = deps.workspace.send({ type: "readBackCommitment", commitmentTokens: commitmentTokensNow(reviewed.state) }, sentBy("Host")) catch () => undefined
+  if (bill) try keepWithBill(deps, review.subject)
+  try SubscriptionRef.set(deps.feeShown, feeShown)
+  const readBack = readBackBy === "ReadAloud" ? reviewed : deps.workspace.send({ type: "readBackCommitment", commitmentTokens: commitmentTokensNow(reviewed.state) }, sentBy("Host")) catch () => undefined
   if (readBack === undefined) return false
   const reviewedState = readBack.state
   const { id: targetId, targetSelector: selector } = matched
@@ -2117,6 +2296,7 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
       origin: summary.origin,
       priorText: outcomeVisibleText(summary, try safeOutcomeText(raw)),
       label: matched.label ?? matched.id,
+      shownLabel: summary.controls.find((control) => control.id === matched.id)?.label ?? matched.label ?? matched.id,
       heading: summary.primaryHeading || summary.title || "",
       url: summary.url,
       saidYes: false,
@@ -2391,13 +2571,17 @@ export const walkthrough = Layer.provide(
       lastReview: try Ref.make<CommitWalkthroughReview | undefined>(undefined),
       okCheck: try SubscriptionRef.make<OkCheck>("Settled"),
       noNumber: try SubscriptionRef.make<ObservedPage | undefined>(undefined),
-      bookedAppointment: try Ref.make<EntrySeed | undefined>(undefined),
       hand: try SubscriptionRef.make<GraceHand | undefined>(undefined),
       opens: try Queue.unbounded<BeginWalkthroughRequest & { readonly site: string }>(),
       opened: try PubSub.unbounded<string>(),
       held: try Ref.make<string | undefined>(undefined),
       extraOrigins: try Ref.make<readonly string[]>([]),
+      reviewTried: try Ref.make<string | undefined>(undefined),
       billRead: try Ref.make<{ readonly task: string; readonly facts: BillFacts } | undefined>(undefined),
+      feeShown: try SubscriptionRef.make(false),
+      billAsked: try Ref.make({ ref: "", dueDay: 0 }),
+      handoffs: try Effect.serviceOption(Handoffs),
+      paying: try Ref.make<TaskSource | undefined>(undefined),
     }
     try fork.scoped Stream.runForEach(Stream.changes(Stream.map(deps.workspace.changes,
       (w) => mayReadBrowser(w) && !privateSurfaceActive(w))), effect (allowed) => {
@@ -2408,7 +2592,15 @@ export const walkthrough = Layer.provide(
     })
     try fork.scoped Stream.runForEach(Stream.fromQueue(deps.opens), (request) => openSite(deps, request))
     try fork.scoped Stream.runForEach(ownerChanges(deps), (owner) => restoreAttempts(deps, owner))
-    try fork.scoped Stream.runForEach(SubscriptionRef.changes(deps.lastObservation), (seen) => followBill(deps, seen))
+    try fork.scoped Stream.runForEach(SubscriptionRef.changes(deps.lastObservation), effect (seen) => {
+      try followBill(deps, seen)
+    })
+    try fork.scoped Stream.runForEach(Stream.zipLatestAll(
+      SubscriptionRef.changes(deps.lastObservation),
+      Stream.changes(Stream.map(deps.prep.changes, ({ version }) => version)),
+      Stream.changes(Stream.map(deps.workspace.changes, (w) => w.assistant.presentation === "Compact" && graceIsBetweenTurns(w))),
+      Stream.changes(Stream.map(deps.workspace.changes, ({ execution }) => execution.phase)),
+    ), effect ([seen]) => { try offerReview(deps, seen) })
     try fork.scoped Stream.runForEach(Stream.changes(Stream.map(deps.workspace.changes, awaitedOutcome)), (awaited) => lookForOutcome(deps, awaited))
     try fork.scoped Stream.runForEach(Stream.changes(Stream.map(deps.workspace.changes, pointedReview)), (pointed) => lookForResultInPlace(deps, pointed))
     const reopened = Stream.filter(Stream.changes(Stream.map(deps.workspace.changes, (w) => w.assistant.presentation !== "Closed")), (open) => open)
@@ -2420,6 +2612,7 @@ export const walkthrough = Layer.provide(
     const over = (w: Workspace) => w.assistant.activity === "Finished" || w.assistant.activity === "NoTask"
     const endings = Stream.runForEach(Stream.drop(Stream.changes(Stream.map(deps.workspace.changes, over)), 1), effect (ended) => {
       if (!ended) return
+      if (over(try deps.workspace.get())) try Ref.set(deps.paying, undefined)
       const prep = try deps.prep.get()
       if (prep.phase === "NoTask" || !over(try deps.workspace.get())) return
       deps.prep.send({ type: "retire", expectedVersion: prep.version }, sentBy("Host")) catch () => undefined
@@ -2445,14 +2638,22 @@ export const walkthrough = Layer.provide(
       step: (request) => executeStep(deps, request),
       dismissBlocker: (target, tapped) => executeStep(deps, { operation: "dismissBlocker", target, tapped }),
       ownPauses: () => Ref.get(deps.ownPauses),
+      taskWaits: () => Effect.map(deps.workspace.get(), taskWaits),
+      goOn: () => goOn(deps),
       continueTask: effect () => {
-        const before = try deps.workspace.get()
-        const ready = try ensureCompactAndReady(deps)
-        const observed = try observeCurrent(deps)
+        const went = try goOn(deps)
+        try observeCurrent(deps)
         try resultFollowedTheReview(deps, false)
-        return observed !== undefined && (ready.execution.phase !== before.execution.phase || ready.assistant.activity !== before.assistant.activity)
+        return went
       },
-      stageCommitment: (review) => Effect.ensuring(stageTaskCommitment(deps, review), settleOkCheck(deps)),
+      stageCommitment: (review) => Effect.ensuring(stageTaskCommitment(deps, review, "OnTheCard", review.facts.tag === "BillRead" && review.facts.bill.fee.known), settleOkCheck(deps)),
+      feeShownChanges: SubscriptionRef.changes(deps.feeShown),
+      feeShown: () => SubscriptionRef.get(deps.feeShown),
+      readBackChanges: Stream.changes(Stream.mapEffect(
+        Stream.zipLatest(SubscriptionRef.changes(deps.okCheck), deps.workspace.changes), effect () => (try dueReadBack(deps))?.words)),
+      readBack: () => dueReadBack(deps),
+      readBackSaid: effect ({ tokens }) =>
+        (deps.workspace.send({ type: "readBackCommitment", commitmentTokens: tokens }, sentBy("Host")) catch () => undefined) !== undefined,
       okChecks: SubscriptionRef.changes(deps.okCheck),
       currentOkCheck: () => SubscriptionRef.get(deps.okCheck),
       noNumberChanges: Stream.changes(Stream.map(
@@ -2509,7 +2710,7 @@ export const walkthrough = Layer.provide(
       retryCommitmentSave: effect () => {
         const w = try deps.workspace.get()
         const openWindow = try Ref.get(deps.openWindow)
-        if (w.commitment.stage !== "Reviewed") return try saveCommitmentAndRecord(deps, w)
+        if (w.commitment.stage !== "Reviewed") return try saveCommitment(deps, w)
         return openWindow !== undefined && (try Effect.ensuring(openWindow(), settleOkCheck(deps)))
       },
       earlierAttempts: effect () => attemptsToLookAt(try deps.workspace.get(), try currentOwner(deps), try SubscriptionRef.get(deps.lookedAt)),
@@ -2554,7 +2755,6 @@ export const walkthrough = Layer.provide(
       },
       prepState: () => deps.prep.get(),
       ...prepCommands(deps),
-      bookedAppointment: () => Ref.get(deps.bookedAppointment),
       trajectory: () => Ref.get(deps.trace),
       pageObservation: () => SubscriptionRef.get(deps.lastObservation),
       billTask: () => Effect.map(deps.prep.get(), billUnderWay),
@@ -2575,6 +2775,11 @@ export const walkthrough = Layer.provide(
       mayGuideToPay: effect () => {
         try followBill(deps, try SubscriptionRef.get(deps.lastObservation))
         return mayGuideToPay(try deps.prep.get())
+      },
+      billReview: effect () => {
+        const seen = try SubscriptionRef.get(deps.lastObservation)
+        const w = try deps.workspace.get()
+        return seen === undefined || !observedOnActiveTab(seen, w) ? "NoReviewShown" : try reviewSeen(deps, seen)
       },
       asksForAnotherTask: (kind) => Effect.map(taskAsked(deps, kind), ({ another }) => another),
       // spec/app/billCues.md, "Only the person presses the bill page's buttons"

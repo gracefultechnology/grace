@@ -20,7 +20,7 @@ import { initial as initialWorkspace, replyActionsWithoutAControl, tabletAgentIs
 import { actionKinds, kindsWithoutTabletControl, tabletVocabulary, vocabulary } from "../src/actionVocabulary.ts"
 import { emailAccessOf, helpWith, render, screen, type Scene } from "../src/context.vibe"
 import { createKnownSecretRedactor, createLocalPiiSession, KNOWN_SECRET_PLACEHOLDER } from "../src/localPiiSession.ts"
-import { Action, GraceScreen, Reply, tapOnlyCareActions } from "../src/reply.schema.ts"
+import { Action, GraceScreen, Reply, tapOnlyActions } from "../src/reply.schema.ts"
 import { createStreamingScreener, extractStreamingReplyText, safeStreamingText, screenStreamingText } from "../src/streamText.ts"
 
 type PlannerRuntime = Parameters<typeof configurePlannerProfile>[0]
@@ -187,10 +187,10 @@ it.live("graceProductPlugin local PII toggle route loads on enable and unloads o
     }
     expect(PII_ENTITY_RECOGNIZER_SERVICE_NAME).toBe("pii_entity_recognizer")
     const disabled = await applyLocalPiiSetting(runtime, false)
-    expect(disabled).toEqual({ enabled: false, loaded: false })
+    expect(disabled).toEqual({ enabled: false, loaded: false, available: true })
     expect(settings.get(LOCAL_PII_ENABLED_SETTING)).toBe("false")
     const enabled = await applyLocalPiiSetting(runtime, true)
-    expect(enabled).toEqual({ enabled: true, loaded: true })
+    expect(enabled).toEqual({ enabled: true, loaded: true, available: true })
     expect(settings.get(LOCAL_PII_ENABLED_SETTING)).toBe("true")
     expect(calls).toEqual(["unload", "load"])
 
@@ -204,7 +204,7 @@ it.live("graceProductPlugin local PII toggle route loads on enable and unloads o
           : null,
       ),
     }
-    expect(await applyLocalPiiSetting(deferredRuntime, true)).toEqual({ enabled: true, loaded: true })
+    expect(await applyLocalPiiSetting(deferredRuntime, true)).toEqual({ enabled: true, loaded: true, available: true })
     expect(calls).toEqual(["unload", "load", "deferred-load"])
 
     const missingServiceRuntime = {
@@ -212,8 +212,8 @@ it.live("graceProductPlugin local PII toggle route loads on enable and unloads o
       setSetting: (key: string, value: string | boolean | null) => { settings.set(key, value) },
       getService: () => null,
     }
-    expect(await applyLocalPiiSetting(missingServiceRuntime, true)).toEqual({ enabled: true, loaded: false })
-    expect(await applyLocalPiiSetting(undefined, true)).toEqual({ enabled: true, loaded: false })
+    expect(await applyLocalPiiSetting(missingServiceRuntime, true)).toEqual({ enabled: true, loaded: false, available: false })
+    expect(await applyLocalPiiSetting(undefined, true)).toEqual({ enabled: true, loaded: false, available: false })
 
     const unloadedRuntime = {
       ...fakePlannerRuntime(),
@@ -222,7 +222,7 @@ it.live("graceProductPlugin local PII toggle route loads on enable and unloads o
         ? { setEnabled: () => Promise.resolve(), isEnabled: () => true, isLoaded: () => false }
         : null,
     }
-    expect(await applyLocalPiiSetting(unloadedRuntime, true)).toEqual({ enabled: true, loaded: false })
+    expect(await applyLocalPiiSetting(unloadedRuntime, true)).toEqual({ enabled: true, loaded: false, available: true })
 
     const throwingRuntime = {
       ...fakePlannerRuntime(),
@@ -231,7 +231,7 @@ it.live("graceProductPlugin local PII toggle route loads on enable and unloads o
         ? { setEnabled: () => Promise.reject(new Error("gguf load failed")) }
         : null,
     }
-    expect(await applyLocalPiiSetting(throwingRuntime, true)).toEqual({ enabled: true, loaded: false })
+    expect(await applyLocalPiiSetting(throwingRuntime, true)).toEqual({ enabled: true, loaded: false, available: true })
 
     const knownRedactor = createKnownSecretRedactor(["VaultPass#99"])
     const knownRuntime = {
@@ -257,11 +257,21 @@ it.live("graceProductPlugin local PII toggle route loads on enable and unloads o
     await graceProductPlugin.init?.({}, unloadedRuntime as unknown as PlannerRuntime)
     expect(await toggleRoute?.handler({ body: { enabled: true } } as never)).toEqual({
       status: 503,
-      body: { enabled: true, loaded: false },
+      body: { enabled: true, loaded: false, available: true },
     })
     expect(await toggleRoute?.handler({ body: { enabled: "yes" } } as never)).toEqual({
       status: 400,
       body: { error: "enabled must be a boolean" },
+    })
+
+    await graceProductPlugin.init?.({}, missingServiceRuntime as unknown as PlannerRuntime)
+    expect(await toggleRoute?.handler({ body: { enabled: true } } as never)).toEqual({
+      status: 503,
+      body: { enabled: true, loaded: false, available: false },
+    })
+    expect(await toggleRoute?.handler({ body: { enabled: false } } as never)).toEqual({
+      status: 200,
+      body: { enabled: false, loaded: false, available: false },
     })
 
     await graceProductPlugin.init?.({}, knownRuntime as unknown as PlannerRuntime)
@@ -352,6 +362,7 @@ it.live("The app guide returns every section whole and teaches only actions that
       "guide me on this website": "websites-and-walkthroughs",
       "fill this form": "website-forms",
       "sign in": "website-sign-in",
+      "can you look at this photo": "photos-and-papers",
     }
     for (const [query, first] of Object.entries(asked)) {
       const found = search(query)
@@ -380,8 +391,8 @@ it.live("The tablet's agent is told each action it can offer once, with its allo
       expect(times(tabletVocabulary, kind), kind).toBe(tabletAgentIsTold(kind) ? 1 : 0)
     }
     expect([...kindsWithoutTabletControl].toSorted()).toEqual([...replyActionsWithoutAControl].toSorted())
-    expect([...tapOnlyCareActions].toSorted()).toEqual([...tapOnlyReplyActions].toSorted())
-    for (const kind of tapOnlyCareActions) {
+    expect([...tapOnlyActions].toSorted()).toEqual([...tapOnlyReplyActions].toSorted())
+    for (const kind of tapOnlyActions) {
       expect(times(vocabulary, kind), kind).toBe(0)
     }
     expect(vocabulary).toContain('"kind": "forwardMessage"')
@@ -450,7 +461,7 @@ it.live("The pinned agent sends the tablet's action list once when it warms up a
 
 it.live("Path A vocabulary drops forbidden and redundant legacy aliases while keeping Reply decoding compatible", () => effect {
   try Effect.try(() => {
-    for (const forbidden of tapOnlyCareActions) {
+    for (const forbidden of tapOnlyActions) {
       expect(vocabulary).not.toContain(`"kind": "${forbidden}"`)
     }
     for (const alias of ["draftMessage", "deleteAppointment", "confirmAppointment", "cancelAppointment", "fill", "ReachNamedPage", "SortPublicListing", "SearchPublicSite", "ReadLatestRecord"]) {

@@ -146,9 +146,10 @@ pure def closeBrowser(b: Browser): Browser = {
 ## Story: Sign in on the website I am on
 
 > On a website, I sign in on the page I am on, as Grace shows me: "Tap the
-> password box, then type your password." Android offers my saved login in
-> that box. Grace reads nothing of the page while I type a password or a
-> code, and once I'm signed in she carries on with me on the same tab.
+> password box, then type your password." If I saved the login, I show or
+> copy it in Passwords, then type or paste it in that box. Grace reads nothing
+> of the page while I type a password or a code, and once I'm signed in she
+> carries on with me on the same tab.
 
 ### The browser knows when a password or code box has focus, and each change of focus changes the page
 
@@ -503,7 +504,8 @@ pure def sometimesAHungLoadOffersReload(b: Browser): bool = activeTab(b).load ==
 ### Opened offline, the browser shows the offline page, never a blank page
 
 Internet opens whether or not the tablet is connected. A network that asks
-for its sign-in counts as connected here, so its sign-in page can show. While
+for its sign-in counts as not connected here, because it holds back every
+website and its own page [cannot open](./network.md#a-network-that-needs-web-sign-in-says-the-tablet-cannot-open-its-page). While
 the tablet is not connected, the page area shows Grace's offline page in the browser's own grey, never a
 blank or black page and never plum, in Camilla's words: "Not connected to the
 internet" over "Websites need the internet." ("Connected, but no internet"

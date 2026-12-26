@@ -2,6 +2,7 @@
 import { browserSessionScope } from "./graceAccount.vibe"
 import { encodedFileLimit, type FileAttachment, type FilesPort } from "./filesPlugin.ts"
 import { HeldFile } from "./instances.vibe"
+import { pictureCopy } from "./pictureCopy.ts"
 import { webView } from "./surfacePlugin.ts"
 
 error BrowserFilesUnavailable
@@ -184,6 +185,10 @@ export function browserFiles(): FilesPort {
     content: ({ lease, id }) => runPromise(readOne(lease, "readonly", id, (row) => {
       return row && { id, mimeType: contentType(row.entry.name), data: row.data }
     })),
+    sendingCopy: ({ lease, id, page }) => runPromise(effect {
+      const { entry, data } = try readOne(lease, "readonly", id, (row) => row?.entry.kind === "photo" && page === 0 ? row : undefined)
+      return { id, page, ...(try tryPromise(() => pictureCopy(data, contentType(entry.name)))) }
+    }),
     remove: ({ lease, id }) => runPromise(readOne(lease, "readwrite", id, (row, stores) => {
       if (!row || row.entry.kind === "video") return undefined
       for (const earlier of stores.hidden) if (!restoring.has(earlier)) erase(stores, earlier)

@@ -42,7 +42,7 @@ public final class GraceAccount extends Plugin {
   speech = new GraceCloudSpeech(getContext());
   guide = new GraceBrowserGuide(getContext());
   passwordBackup = new CloudPasswordBackup(account(getContext()), BuildConfig.APPLICATION_ID, MOBILE_ENVIRONMENT);
-  recovery = new GracePasswordRecovery(getActivity(), this);
+  recovery = new GracePasswordRecovery(getActivity(), this::authorizePasswordBackup, this::cancelPasswordBackup, RECOVERY, this::passwordsLinked);
   stopLeaseUpdates = GraceDeviceLeaseJob.listen(getContext(), () -> ACCOUNT.execute(() -> {
    try { publishStatus(account(getContext())); }
    catch (Exception unavailable) { }
@@ -94,6 +94,35 @@ public final class GraceAccount extends Plugin {
    } catch (Exception unavailable) {
     call.reject("Password recovery is unavailable");
    }
+  });
+ }
+
+ // spec/app/setup.md, "Linking local passwords requires account verification and the person's approval"
+ @PluginMethod public void passwordLinkStatus(PluginCall call) {
+  RECOVERY.execute(() -> call.resolve(new JSObject().put("unlinked", GracePasswordsOwner.unlinked(getContext()))));
+ }
+
+ @PluginMethod public void linkPasswords(PluginCall call) {
+  RECOVERY.execute(() -> {
+   var context = getContext();
+   boolean fresh = GracePasswordsOwner.freshlySignedIn(context);
+   if (!GracePasswordsOwner.unlinked(context) || !fresh && !(recoveryAccountReady() && passwordBackup.available())) {
+    call.resolve(new JSObject().put("status", "signInNeeded"));
+    return;
+   }
+   Activity activity = getActivity();
+   if (activity == null) { call.reject("Linking passwords is unavailable"); return; }
+   activity.runOnUiThread(() -> {
+    if (fresh ? recovery.linkAfterSignIn() : recovery.linkWithApproval()) call.resolve(new JSObject().put("status", "opened"));
+    else call.reject("Linking passwords is unavailable");
+   });
+  });
+ }
+
+ private void passwordsLinked() {
+  ACCOUNT.execute(() -> {
+   try { publishStatus(account(getContext())); }
+   catch (Exception unavailable) { }
   });
  }
 
@@ -289,11 +318,11 @@ public final class GraceAccount extends Plugin {
     var account = account(getContext());
     CloudDeviceAccount.CodeOutcome result = changeAccount(() -> {
      var verified = account.verifySignInCode(CloudDeviceAccount.CodeMethod.EMAIL, address, code).outcome();
-     if (verified == CloudDeviceAccount.CodeOutcome.SIGNED_IN) GracePasswordsOwner.confirmVerifiedAccount(getContext(), account.session());
+     if (verified == CloudDeviceAccount.CodeOutcome.SIGNED_IN) GracePasswordsOwner.confirmFreshSignIn(getContext());
      return verified;
     });
     switch (result) {
-     case SIGNED_IN -> { publishStatus(account); call.resolve(new JSObject().put("kind", "signedIn")); }
+     case SIGNED_IN -> { publishStatus(account); recovery.offerLink(); call.resolve(new JSObject().put("kind", "signedIn")); }
      case ADDITIONAL_VERIFICATION -> call.resolve(new JSObject().put("kind", "additionalVerification"));
      default -> call.reject("Couldn't verify the sign-in code");
     }
@@ -416,12 +445,13 @@ public final class GraceAccount extends Plugin {
     String idToken = GoogleIdTokenCredential.createFrom(custom.getData()).getIdToken();
     changeAccount(() -> {
      if (!account.finishNativeGoogle(pending.attempt(), idToken, null)) throw new IllegalStateException("Google sign-in expired");
-     GracePasswordsOwner.confirmVerifiedAccount(getContext(), account.session());
+     GracePasswordsOwner.confirmFreshSignIn(getContext());
      return null;
     });
     pending.enrollment().close();
     publishStatus(account);
     published = true;
+    recovery.offerLink();
     pending.call().resolve();
    } else if (error instanceof GetCredentialCancellationException) {
     pending.enrollment().close();
@@ -514,11 +544,12 @@ public final class GraceAccount extends Plugin {
     try {
      signedIn = changeAccount(() -> {
       if (!account.exchange(data)) return false;
-      GracePasswordsOwner.confirmVerifiedAccount(getContext(), account.session());
+      GracePasswordsOwner.confirmFreshSignIn(getContext());
       return true;
      });
     } finally {
      if (signedIn || upgradeReturn) publishStatus(account);
+     if (signedIn) recovery.offerLink();
     }
    } catch (Exception unavailable) { }
    finally { if (upgradeReturn) retryRevocation(); }

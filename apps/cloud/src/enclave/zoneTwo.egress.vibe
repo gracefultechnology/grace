@@ -62,14 +62,6 @@ export interface ZoneTwoHttpOutcome {
   readonly detail?: string
 }
 
-function safeTargetPath(raw: string | undefined, fallback: string): string {
-  if (raw === undefined) return fallback
-  const trimmed = raw.trim()
-  return trimmed.startsWith("/") && !trimmed.startsWith("//") && !trimmed.includes("..") && !/[\r\n]/.test(trimmed)
-    ? trimmed
-    : fallback
-}
-
 function parseStripeKey(raw: string | undefined): SecretStripeApiKey | undefined {
   const trimmed = raw?.trim()
   if (!trimmed) return undefined
@@ -115,7 +107,6 @@ type SealedZoneTwoTarget =
 function resolveZoneTwoTarget(
   env: EnclaveEnv,
   projected: Extract<ZoneTwoProjectedPayload, { readonly ok: true }>,
-  targetPath: string | undefined,
 ): SealedZoneTwoTarget | undefined {
   switch (projected.vendor) {
     case "StripeVendor": {
@@ -123,7 +114,7 @@ function resolveZoneTwoTarget(
       if (origin === undefined) return undefined
       return {
         kind: "StripeVendor",
-        url: new URL(safeTargetPath(targetPath, "/v1/customers"), origin),
+        url: new URL("/v1/customers", origin),
         apiKey: parseStripeKey(env.STRIPE_API_KEY),
         body: { metadata: projected.payload },
       }
@@ -133,7 +124,7 @@ function resolveZoneTwoTarget(
       if (origin === undefined) return undefined
       return {
         kind: "PlaidVendor",
-        url: new URL(safeTargetPath(targetPath, "/v1/rolling-average"), origin),
+        url: new URL("/v1/rolling-average", origin),
         apiKey: parsePlaidKey(env.PLAID_API_KEY),
         body: projected.payload,
       }
@@ -143,7 +134,7 @@ function resolveZoneTwoTarget(
       if (origin === undefined) return undefined
       return {
         kind: "InstacartVendor",
-        url: new URL(safeTargetPath(targetPath, "/v1/orders"), origin),
+        url: new URL("/v1/orders", origin),
         apiKey: parseGroceryKey(env.GROCERY_API_KEY),
         body: projected.payload,
       }
@@ -153,7 +144,7 @@ function resolveZoneTwoTarget(
       if (origin === undefined) return undefined
       return {
         kind: "UberGuestVendor",
-        url: new URL(safeTargetPath(targetPath, "/v1/trips"), origin),
+        url: new URL("/v1/trips", origin),
         apiKey: parseUberHealthKey(env.UBER_HEALTH_API_KEY),
         body: projected.payload,
       }
@@ -163,7 +154,7 @@ function resolveZoneTwoTarget(
       if (origin === undefined) return undefined
       return {
         kind: "GooglePlacesVendor",
-        url: new URL(safeTargetPath(targetPath, "/v1/places:searchText"), origin),
+        url: new URL("/v1/places:searchText", origin),
         apiKey: parseGooglePlacesKey(env.GOOGLE_PLACES_API_KEY),
         body: { textQuery: projected.payload.placeCategoryQuery },
       }
@@ -232,7 +223,6 @@ async function postResolvedZoneTwo(resolved: SealedZoneTwoTarget): Promise<{ rea
 export async function dispatchZoneTwoProjectedPayload(input: {
   readonly env: EnclaveEnv
   readonly projected: Extract<ZoneTwoProjectedPayload, { readonly ok: true }>
-  readonly targetPath?: string
   readonly pushToken?: string
   readonly pushPlatform?: PushPlatform
 }): Promise<ZoneTwoHttpOutcome> {
@@ -254,7 +244,7 @@ export async function dispatchZoneTwoProjectedPayload(input: {
       ...(outcome.detail === undefined ? {} : { detail: outcome.detail }),
     }
   }
-  const resolved = resolveZoneTwoTarget(input.env, input.projected, input.targetPath)
+  const resolved = resolveZoneTwoTarget(input.env, input.projected)
   if (resolved === undefined) {
     return {
       configured: false,

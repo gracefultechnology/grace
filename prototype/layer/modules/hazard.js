@@ -34,14 +34,16 @@ const TABLET_REPLY = 'Someone can see your screen on a video call. Who would you
 const TABLET_REPLY_NO_CALLING = 'I can help you right here on this tablet, or you can call or text Susan from your phone.';
 const SAYS_TABLET = /\b(the )?tablet\b|screen|computer/i;
 const SAYS_HURT = /\b(hurt|fell|yes|i am|i['’]m)\b/i;
-const ASKS_SAFE = /\b(safe|go (back )?in|back inside|okay now|ok now|all clear|can i (go|come))\b/i;
-const GOT_OUT = /\b(i(['’]m| am) (now )?(outside|out|safe)\b|i (just )?(left|got out|went out)\b|i(['’]ve| have) (left|got out|gone out)\b)/i;
+const ASKS_SAFE = /\b(safe(?! to (?!go|come|get|be|return|stay|use|turn))|go (back )?in|back inside|okay now|ok now|all clear)\b|\bcan i (go|come)( now)?( (back|home)\b|\s*[.?!]*$)/i;
+const GOT_OUT = /\b(i(['’]m| am) (now )?(outside|out(?! of (?!(the|my) (house|home)|here|there))|safe)\b|i (just )?(left|got out|went out)\b|i(['’]ve| have) (left|got out|gone out)\b)/i;
 const WATER_OFF = /\b(turned (it|the water) off|turned off the (water|valve)|water is off|it(['’]s| is) off)\b/i;
-const ASKS_SUSAN = /\b(susan|message|told|tell)\b/i;
+const ASKS_SUSAN = /\b(did|has|does|have) susan\b.*\b(know( yet| about (it|this|that))?\s*[.?!]*$|(get|got|see|seen|read) (it|that|((my|the|your) )?message)\b)|\b(did|have) you (tell|told|let|message|messaged) (susan|her)\b|\bdid (it|(my|the|your) message) (go|get|reach|send)\b/i;
+const FOLLOW_UP_MINUTES = 30;
 
-const hazard = { kind: null, words: null, at: null, relay: null, choosing: false, handled: false, attempt: 0, confirming: false };
+const hazard = { kind: null, words: null, at: null, relay: null, choosing: false, handled: false, attempt: 0, confirming: false, handledAt: null };
 const minutesNow = () => { const now = new Date(); return now.getHours() * 60 + now.getMinutes(); };
 const isActive = () => !!hazard.kind && !hazard.handled;
+const followUpsOver = () => hazard.handled && (minutesNow() - hazard.handledAt + 1440) % 1440 >= FOLLOW_UP_MINUTES;
 const atHome = () => isActive() && KINDS[hazard.kind].atHome;
 const askedWhich = () => {
   const last = S.history[S.history.length - 1];
@@ -79,7 +81,7 @@ function fixedAnswer(text) {
       ? [TABLET_REPLY, ['Video call Grace Help', 'Video call Susan']]
       : [TABLET_REPLY_NO_CALLING, ['Help me here', 'Call Susan from my phone', 'Text Susan']];
   }
-  if (!hazard.kind || !KINDS[hazard.kind].atHome) return null;
+  if (!hazard.kind || !KINDS[hazard.kind].atHome || followUpsOver()) return null;
   if (GOT_OUT.test(text) || (hazard.kind === 'water' && WATER_OFF.test(text))) return [gotOutAnswer(text)];
   if (ASKS_SAFE.test(text)) return [safetyAnswer()];
   if (ASKS_SUSAN.test(text)) return [susanAnswer()];
@@ -254,6 +256,7 @@ LAYER.act('cmp-hz-handled', () => {
   }
   const kind = KINDS[hazard.kind];
   hazard.handled = true;
+  hazard.handledAt = minutesNow();
   hazard.confirming = false;
   const companion = LAYER.need('companion');
   if (companion) companion.log('check', kind.atHome ? `You marked ${kind.handled} handled` : 'You marked her ask for help handled');

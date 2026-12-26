@@ -31,3 +31,41 @@ lemma lawControlsPreserveBrowser_ensures(b: app__browser_Browser, browserInput: 
     }
   }
 }
+
+lemma TheOpenedLetter(letters: seq<CodeLetter>, askedAt: int, secondsLooked: int, stillHere: bool) returns (c: CodeLetter)
+  requires codeSearch(letters, askedAt, secondsLooked, stillHere).OpenCodeLetter?
+  ensures c in letters && c.ref == codeSearch(letters, askedAt, secondsLooked, stillHere).ref && fitsTheSite(c, askedAt)
+  ensures forall own: CodeLetter :: own in letters && own.fromSite && fitsTheSite(own, askedAt) ==> c.fromSite
+{
+  var fits := ProofLib.Filter((c: CodeLetter) => fitsTheSite(c, askedAt), letters);
+  var sent := ProofLib.Filter((c: CodeLetter) => c.fromSite, fits);
+  var fitting: seq<CodeLetter> := if |sent| > 0 then sent else fits;
+  var newest: seq<CodeLetter> := ProofLib.Filter((c: CodeLetter) => !((exists other: CodeLetter :: other in fitting && !((other.receivedAt <= c.receivedAt)))), fitting);
+  assert 0 < |newest|;
+  c := newest[0];
+  ProofLib.FilterMember((c: CodeLetter) => !((exists other: CodeLetter :: other in fitting && !((other.receivedAt <= c.receivedAt)))), fitting, c);
+  ProofLib.FilterMember((c: CodeLetter) => c.fromSite, fits, c);
+  ProofLib.FilterMember((c: CodeLetter) => fitsTheSite(c, askedAt), letters, c);
+  forall own: CodeLetter | own in letters && own.fromSite && fitsTheSite(own, askedAt)
+    ensures c.fromSite
+  {
+    ProofLib.FilterMember((c: CodeLetter) => fitsTheSite(c, askedAt), letters, own);
+    ProofLib.FilterMember((c: CodeLetter) => c.fromSite, fits, own);
+  }
+}
+
+lemma lawOnlyTheWebsitesOwnNewCodeOpens_ensures(letters: seq<CodeLetter>, askedAt: int, secondsLooked: int, stillHere: bool)
+  ensures (lawOnlyTheWebsitesOwnNewCodeOpens(letters, askedAt, secondsLooked, stillHere) == true)
+{
+  if codeSearch(letters, askedAt, secondsLooked, stillHere).OpenCodeLetter? {
+    var c := TheOpenedLetter(letters, askedAt, secondsLooked, stillHere);
+  }
+}
+
+lemma lawTheWebsitesOwnMessageComesFirst_ensures(letters: seq<CodeLetter>, askedAt: int, secondsLooked: int, stillHere: bool)
+  ensures (lawTheWebsitesOwnMessageComesFirst(letters, askedAt, secondsLooked, stillHere) == true)
+{
+  if codeSearch(letters, askedAt, secondsLooked, stillHere).OpenCodeLetter? {
+    var c := TheOpenedLetter(letters, askedAt, secondsLooked, stillHere);
+  }
+}

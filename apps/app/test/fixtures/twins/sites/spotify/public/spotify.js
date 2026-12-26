@@ -16,6 +16,7 @@ const app = {
   tracks: [],
   categories: [],
   searchTab: 'all',
+  lastVolume: 50,
   playTimer: null,
   toastTimer: null,
 };
@@ -75,9 +76,26 @@ function openLoginGateModal(title = 'Start listening with a free Spotify account
   document.getElementById('modal-not-now').addEventListener('click', closeModal);
 }
 
+async function updatePlayer(patch) {
+  const res = await api('/api/spotify/player', { method: 'POST', body: JSON.stringify({ positionSec: app.state.player.positionSec, ...patch }) });
+  if (res.ok) app.state.player = res.data.player;
+  return res.ok;
+}
+
+function showPlayer() {
+  renderFooter();
+  const sin = document.getElementById('sp-search-input');
+  const typed = sin.value;
+  renderRoute();
+  sin.value = typed;
+  document.getElementById('sp-clear-btn').hidden = !typed.trim();
+}
+
 async function refreshBootstrap() {
   const { data } = await api('/api/spotify/bootstrap');
+  const shown = app.state?.player;
   app.state = data.state;
+  if (shown && shown.trackId === app.state.player.trackId) app.state.player.positionSec = shown.positionSec;
   app.tracks = data.tracks;
   app.categories = data.categories;
   renderNavRight();
@@ -191,19 +209,14 @@ function renderSidebar() {
   `;
 }
 
-async function playTrack(trackId, queue = null) {
+async function playTrack(trackId, queue = null, positionSec = trackId === app.state.player.trackId ? app.state.player.positionSec : 0) {
   if (!app.state.signedIn) {
     openLoginGateModal();
     return;
   }
-  const patch = { trackId, playing: true };
+  const patch = { trackId, playing: true, positionSec };
   if (queue) patch.queue = queue;
-  const res = await api('/api/spotify/player', { method: 'POST', body: JSON.stringify(patch) });
-  if (res.ok) {
-    app.state.player = res.data.player;
-    renderFooter();
-    renderRoute();
-  }
+  if (await updatePlayer(patch)) showPlayer();
 }
 
 async function toggleLikeTrack(trackId) {
@@ -304,9 +317,15 @@ function openTrackContextMenu(e, trackId, currentPlaylist = null) {
     });
   }
 
-  document.getElementById('ctx-copy').addEventListener('click', () => {
+  document.getElementById('ctx-copy').addEventListener('click', async () => {
     closeMenus();
-    showToast('Link copied to clipboard');
+    const { title } = app.tracks.find(t => t.id === trackId);
+    try {
+      await navigator.clipboard.writeText(`${location.origin}/search/${encodeURIComponent(title)}`);
+      showToast('Link copied to clipboard');
+    } catch {
+      showToast('The link could not be copied');
+    }
   });
 }
 
@@ -447,7 +466,7 @@ function renderHome() {
 }
 
 function renderSearch(rawQuery) {
-  const q = decodeURIComponent(rawQuery || '').trim();
+  const q = rawQuery.trim();
   const sin = document.getElementById('sp-search-input');
   sin.value = q;
   document.getElementById('sp-clear-btn').hidden = !q;
@@ -479,6 +498,13 @@ function renderSearch(rawQuery) {
     const hay = `${t.title} ${t.artist} ${t.album} ${t.genre}`.toLowerCase();
     return terms.some(w => hay.includes(w));
   });
+  const phrase = q.toLowerCase();
+  const closeness = t => {
+    const title = t.title.toLowerCase();
+    const hay = `${title} ${t.artist} ${t.album} ${t.genre}`.toLowerCase();
+    return (title === phrase ? 200 : title.includes(phrase) ? 100 : 0) + terms.filter(w => hay.includes(w)).length;
+  };
+  matchingTracks.sort((a, b) => closeness(b) - closeness(a));
   const matchingPlaylists = app.state.playlists.filter(p => {
     const hay = `${p.name} ${p.description} ${p.owner}`.toLowerCase();
     return terms.some(w => hay.includes(w));
@@ -495,7 +521,7 @@ function renderSearch(rawQuery) {
 
   const renderEmptyState = (label = 'results') => `
     <div data-testid="search-empty-state" role="status" style="padding:48px 16px;text-align:center;">
-      <h2 style="font-size:22px;margin:0 0 8px;">No ${esc(label)} found for &ldquo;${esc(q)}&rdquo;</h2>
+      <h2 style="font-size:22px;margin:0 0 8px;">No ${esc(label)} found for "${esc(q)}"</h2>
       <p style="color:#b3b3b3;margin:0;">Please make sure your words are spelled correctly, or use fewer or different keywords.</p>
     </div>
   `;
@@ -696,11 +722,7 @@ function renderPlaylistPage(playlistId) {
           return openLoginGateModal('Add to queue', 'Log in to manage your playback queue.');
         }
         const merged = [...app.state.player.queue, ...tracks.map(t => t.id)];
-        const res = await api('/api/spotify/player', { method: 'POST', body: JSON.stringify({ queue: merged }) });
-        if (res.ok) {
-          app.state.player = res.data.player;
-          showToast(`Added ${pl.name} to queue.`);
-        }
+        if (await updatePlayer({ queue: merged })) showToast(`Added ${pl.name} to queue.`);
       });
       document.getElementById('pl-ctx-copy').addEventListener('click', () => {
         closeMenus();
@@ -751,20 +773,25 @@ function renderLikedSongs() {
 async function togglePlayPause() {
   if (!app.state.signedIn) return openLoginGateModal();
   const next = !app.state.player.playing;
-  const res = await api('/api/spotify/player', { method: 'POST', body: JSON.stringify({ playing: next }) });
-  if (res.ok) {
-    app.state.player = res.data.player;
-    renderFooter();
-    renderRoute();
-  }
+  if (await updatePlayer({ playing: next })) showPlayer();
+}
+
+function playQueue() {
+  return app.state.player.queue.length ? app.state.player.queue : app.tracks.map(t => t.id);
+}
+
+async function finishTrack() {
+  const { repeat, trackId } = app.state.player;
+  if (repeat !== 'track' && (repeat === 'context' || trackId !== playQueue().at(-1))) return skipTrack(1);
+  if (await updatePlayer({ positionSec: 0, playing: repeat === 'track' })) showPlayer();
 }
 
 async function skipTrack(delta) {
   if (!app.state.signedIn) return openLoginGateModal();
-  const q = app.state.player.queue.length ? app.state.player.queue : app.tracks.map(t => t.id);
+  const q = playQueue();
   const idx = Math.max(0, q.indexOf(app.state.player.trackId));
   const nextId = q[(idx + delta + q.length) % q.length];
-  await playTrack(nextId, q);
+  await playTrack(nextId, q, 0);
 }
 
 function renderFooter() {
@@ -841,14 +868,12 @@ function renderFooter() {
   document.getElementById('npb-prev').addEventListener('click', () => skipTrack(-1));
   document.getElementById('npb-next').addEventListener('click', () => skipTrack(1));
   document.getElementById('npb-shuffle').addEventListener('click', async () => {
-    const res = await api('/api/spotify/player', { method: 'POST', body: JSON.stringify({ shuffle: !app.state.player.shuffle }) });
-    if (res.ok) { app.state.player = res.data.player; renderFooter(); }
+    if (await updatePlayer({ shuffle: !app.state.player.shuffle })) renderFooter();
   });
   document.getElementById('npb-repeat').addEventListener('click', async () => {
     const order = ['off', 'context', 'track'];
     const next = order[(order.indexOf(app.state.player.repeat) + 1) % order.length];
-    const res = await api('/api/spotify/player', { method: 'POST', body: JSON.stringify({ repeat: next }) });
-    if (res.ok) { app.state.player = res.data.player; renderFooter(); }
+    if (await updatePlayer({ repeat: next })) renderFooter();
   });
   document.getElementById('npb-progress-range').addEventListener('input', async e => {
     const pos = Number(e.target.value);
@@ -857,13 +882,13 @@ function renderFooter() {
     await api('/api/spotify/player', { method: 'POST', body: JSON.stringify({ positionSec: pos }) });
   });
   document.getElementById('npb-mute').addEventListener('click', async () => {
-    const res = await api('/api/spotify/player', { method: 'POST', body: JSON.stringify({ muted: !app.state.player.muted }) });
-    if (res.ok) { app.state.player = res.data.player; renderFooter(); }
+    const { muted, volume } = app.state.player;
+    if (await updatePlayer(volume === 0 ? { muted: false, volume: app.lastVolume } : { muted: !muted })) renderFooter();
   });
   async function setVol(v) {
     const next = Math.max(0, Math.min(100, Math.round(v)));
-    const res = await api('/api/spotify/player', { method: 'POST', body: JSON.stringify({ volume: next, muted: next === 0 }) });
-    if (res.ok) { app.state.player = res.data.player; renderFooter(); }
+    if (app.state.player.volume > 0) app.lastVolume = app.state.player.volume;
+    if (await updatePlayer({ volume: next, muted: next === 0 })) renderFooter();
   }
   document.getElementById('npb-vol-range').addEventListener('input', e => setVol(Number(e.target.value)));
   document.getElementById('npb-vol-down').addEventListener('click', () => setVol(app.state.player.volume - 10));
@@ -874,8 +899,12 @@ function renderRoute() {
   const path = location.pathname;
   document.getElementById('home-btn').setAttribute('aria-current', path === '/' ? 'page' : 'false');
   renderSidebar();
+  if (!app.state.signedIn) {
+    renderNavRight();
+    renderFooter();
+  }
   if (path === '/search') return renderSearch('');
-  if (path.startsWith('/search/')) return renderSearch(path.slice('/search/'.length));
+  if (path.startsWith('/search/')) return renderSearch(decodeURIComponent(path.slice('/search/'.length)));
   if (path.startsWith('/playlist/')) return renderPlaylistPage(path.slice('/playlist/'.length));
   if (path === '/collection/tracks') return renderLikedSongs();
   return renderHome();
@@ -940,11 +969,15 @@ function wireGlobal() {
   setInterval(() => {
     if (!app.state?.signedIn || !app.state.player.playing) return;
     const t = app.tracks.find(x => x.id === app.state.player.trackId) || app.tracks[0];
-    app.state.player.positionSec = (app.state.player.positionSec + 1) % t.durationSec;
+    app.state.player.positionSec = Math.min(app.state.player.positionSec + 1, t.durationSec);
     const posEl = document.getElementById('npb-pos');
     const rangeEl = document.getElementById('npb-progress-range');
     if (posEl) posEl.textContent = fmtTime(app.state.player.positionSec);
     if (rangeEl) rangeEl.value = String(app.state.player.positionSec);
+    if (app.state.player.positionSec === t.durationSec) {
+      app.state.player.playing = false;
+      finishTrack();
+    }
   }, 1000);
 }
 

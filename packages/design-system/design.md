@@ -69,6 +69,8 @@ Grace's window: header (her name, Pause, Voice), the conversation, and the answe
 Mic). Her bubbles are `bubble` with a tail; Margaret's are `user-ink`. Answer chips are Margaret's words
 not yet said: white, outlined in her ink, with her tail. While she speaks, `lavender` bars move.
 The Mic switch answers a tap at once: it says "Starting…", busy and still off, until Grace can hear, then "Mic on".
+What she attached sits above the answer row, one chip each: its name, its page and a cross. The whole chip takes it
+out again. One plain line under the chips says why something was not attached, or that a picture leaves the tablet.
 
 What the tablet says because she cannot, such as that she needs the internet, is in a grey `bubble-system` bubble and
 calls her Grace, never "I": lilac is only for her own words. Grey, not a warning colour: nothing is wrong or unsafe.
@@ -144,7 +146,7 @@ Pages that belong to someone else, such as Google's sign-in or a library's Wi‑
 
 ## Sheets
 
-A sign-in page Grace opens (an email company's, or a Wi‑Fi network's) is a sheet over the app window: `rounded-card`,
+An email company's sign-in page that Grace opens is a sheet over the app window: `rounded-card`,
 `shadow-dialog`, its header the site's name over its address with a lock, and its close on the right, where every
 Grace window closes, as a glass pill with ✕ and a word: "Close" when nothing is lost, "Cancel" when leaving stops the
 sign-in.
@@ -157,10 +159,10 @@ can talk, and her window opens over the sheet.
 ## Wi‑Fi
 
 Settings › Wi‑Fi's top card is the one network the tablet is on or joining, always the same raised card: Connecting…
-with a spinner, Connected with its signal, Couldn't connect with Try again, or Sign in when the network's page waits.
+with a spinner, Connected with its signal, Couldn't connect with Try again, or, when the network needs a sign-in page, a line that says this tablet can't open it.
 The network chosen moves up into it at once and leaves the list below. Offline, it reads "Not connected · Choose your
 network below", with no button: the networks are right there. The connected network opens to its own page, whose one
-action is Forget this network (`tinted-warn`), confirmed in a dialog. A network's sign-in page opens by itself.
+action is Forget this network (`tinted-warn`), confirmed in a dialog.
 
 The rail's Wi‑Fi mark follows the same states: the signal arcs lit to the network's strength while connected, lit
 in turn while joining, struck through in `destructive` while there is no internet.

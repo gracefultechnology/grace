@@ -45,11 +45,30 @@ export function NotificationsSection() {
 
       {error ? <Alert variant="caution">{error}</Alert> : null}
 
+      {!prefs.pushTokenRegistered ? (
+        <Alert variant="caution">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>This phone isn&rsquo;t getting alerts.</span>
+            <Button
+              variant="outline"
+              size="sm"
+              loading={busy}
+              disabled={busy}
+              className="min-h-11 rounded-full"
+              data-story={'spec/companion/index.md, "Story: Join Margaret\'s circle"'}
+              onClick={() => void run((shell) => shell.turnOnNotifications())}
+            >
+              Turn on notifications
+            </Button>
+          </div>
+        </Alert>
+      ) : null}
+
       <div className="flex flex-col gap-2">
         <SettingsSwitchRow
           title="Quiet hours"
           subtitle="Hold Needs you alerts until quiet hours end. Problems at home, her asks, and missed calls always come through."
-          checked={notifications.quietHoursActive}
+          checked={prefs.quietOn}
           onCheckedChange={(checked) => void run((shell) => shell.setQuietHours(checked))}
         />
         <div className="grid grid-cols-1 gap-3 rounded-tile bg-surface-subtle p-3 sm:grid-cols-2">

@@ -1,7 +1,6 @@
-// spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/app/savedDetails.md, "Home and Grace greet her by her saved name and by nothing else"; spec/app/memory.md, "Story: Choose what Grace remembers and correct or forget it"; spec/app/memoryActuation.md, "Story: Forget or correct a detail before a queued fill reaches the website"
+// spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/app/savedDetails.md, "Her saved details belong to her account and close with it"; spec/app/savedDetails.md, "A detail saved while nobody was signed in joins her account only on her yes"; spec/app/savedDetails.md, "Home and Grace greet her by her saved name and by nothing else"; spec/app/memory.md, "Story: Choose what Grace remembers and correct or forget it"; spec/app/memoryActuation.md, "Story: Forget or correct a detail before a queued fill reaches the website"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
-  type FactKind,
   type FactProposal,
   type FillRequest,
   type FillTicket,
@@ -16,13 +15,20 @@ import {
   type SavedDetails,
   detailAt,
   greetingName,
+  initial,
+  leftWaiting,
   machine as savedDetailsMachine,
   nameKey,
+  withWaitingAsked,
 } from "../gen/app__savedDetails.effect.vibe"
 import type { Workspace, WorkspaceEffect } from "../gen/app__workspace.effect.vibe"
+import { type GraceAccount, Machine as Setup } from "../gen/app__setup.effect.vibe"
+import type { AccountBridge } from "./accountPlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
+import { accountRefreshes, signedInOwner } from "./files.vibe"
 
 const storageKey = "grace:saved-details:v1"
+const ownerKey = "grace:saved-details:owner:v1"
 
 const StoredFact = Schema.Struct({
   factKey: Schema.String,
@@ -81,44 +87,87 @@ function checkedStoredFacts(state: SavedDetails): readonly ValidFact[] {
   return valid
 }
 
-const savedDetailsImpl = Layer.effect(SavedDetailsService, effect {
+const signedOutAccounts: ReadonlySet<GraceAccount["tag"]> = new Set(["GraceSignedOut", "GraceDeviceSignedOut", "GraceDeviceSignInNeedsCleanup"])
+
+const factsKey = (owner: string) => owner === "" ? storageKey : `${storageKey}:${owner}`
+
+function settledFact(fact: typeof StoredFact.Type): typeof StoredFact.Type {
+  return { ...fact, proposed: false, proposal: "", queued: false, queuedRevision: 0, queuedTask: "", queuedDestination: "" }
+}
+
+const savedDetailsImpl = (account: AccountBridge | undefined) => Layer.effect(SavedDetailsService, effect {
   const machine = try SavedDetailsMachine
+  const setup = try Setup
   const kv = try Effect.serviceOption(KeyValueStore.KeyValueStore)
+  const serial = try Semaphore.make(1)
+  const lastOwner = Option.isNone(kv) ? undefined : kv.value.get(ownerKey) catch () => undefined
+  const owner = try Ref.make(lastOwner ?? "")
+  const listOpen = try Ref.make(Option.isNone(kv))
 
-  effect function persist() {
-    if (Option.isNone(kv)) return
-    const state = try machine.get()
-    const stored = state.facts.filter((fact) => fact.status === "Stored" && validFact(fact))
-    kv.value.set(storageKey, JSON.stringify(stored)) catch () => undefined
+  effect function write() {
+    if (Option.isNone(kv)) return true
+    const { facts } = try machine.get()
+    return Effect.as(kv.value.set(factsKey(try Ref.get(owner)), JSON.stringify(facts.filter((fact) => fact.status === "Stored" && validFact(fact)))), true) catch () => false
   }
 
-  effect function hydrate() {
-    if (Option.isNone(kv)) return
-    const raw = (kv.value.get(storageKey) catch () => undefined)
-    if (raw === undefined) return
-    const decoded = Schema.decodeUnknownEffect(Schema.fromJsonString(StoredFacts))(raw) catch () => undefined
-    if (decoded === undefined) return
-    for (const fact of decoded) {
-      if (fact.status !== "Stored" || !fact.value) continue
-      const current = detailAt(try machine.get(), fact.factKey)
-      const proposal: FactProposal = {
-        factKey: fact.factKey,
-        kind: fact.kind as FactKind,
-        scope: fact.scope,
-        value: fact.value,
-        source: "FreshUserChoice",
-        version: current.revision,
-      }
-      const proposed = machine.send({ type: "proposeDetail", proposedFact: proposal }, sentBy("MemoryUser")) catch () => undefined
-      if (proposed === undefined) continue
-      const nextRev = detailAt(proposed.state, fact.factKey).revision
-      machine.send({ type: "rememberDetail", factKey: fact.factKey, version: nextRev }, sentBy("MemoryUser")) catch () => undefined
-    }
+  effect function keptBy(whose: string) {
+    if (Option.isNone(kv)) return initial
+    const read = Effect.map(kv.value.get(factsKey(whose)), (raw) => ({ raw })) catch () => undefined
+    if (read === undefined) return undefined
+    if (read.raw === undefined) return initial
+    const facts = Schema.decodeUnknownEffect(Schema.fromJsonString(StoredFacts))(read.raw) catch () => undefined
+    return facts && { facts: facts.map(settledFact).filter((fact) => fact.status === "Stored" && validFact(fact)) }
   }
 
-  try hydrate()
+  effect function open(details: SavedDetails) {
+    return (machine.send({ type: "openDetails", owned: details }, sentBy("MemoryRuntime")) catch () => undefined) !== undefined
+  }
 
-  effect function saveName(rawName: string) {
+  effect function openList() {
+    const whose = try Ref.get(owner)
+    const kept = try keptBy(whose)
+    const waiting = whose === "" ? initial : (try keptBy("")) ?? initial
+    const opened = kept !== undefined && (try open({ facts: withWaitingAsked(kept, waiting) }))
+    if (!opened) try open(initial)
+    try Ref.set(listOpen, opened)
+    return opened
+  }
+
+  effect function openFor(whose: string) {
+    if (Option.isNone(kv) || ((try Ref.get(owner)) === whose && (try Ref.get(listOpen)))) return
+    try Ref.set(owner, whose)
+    try openList()
+    try Effect.ignore(kv.value.set(ownerKey, whose))
+  }
+
+  effect function settleWaiting(forgetsEverything: boolean) {
+    if (Option.isNone(kv) || (try Ref.get(owner)) === "") return
+    const waiting = forgetsEverything ? undefined : try keptBy("")
+    if (!forgetsEverything && waiting === undefined) return
+    const facts = waiting ? leftWaiting(try machine.get(), waiting) : []
+    if (facts.length === waiting?.facts.length) return
+    try Effect.ignore(facts.length === 0 ? kv.value.remove(factsKey("")) : kv.value.set(factsKey(""), JSON.stringify(facts)))
+  }
+
+  const saving = (change: () => boolean!!, forgetsEverything = false) => serial.withPermits(1)(effect {
+    if (!(try Ref.get(listOpen)) && !(try openList())) return false
+    if (!(try change())) return false
+    if (try write()) try settleWaiting(forgetsEverything)
+    return true
+  })
+
+  effect function followAccount(signedIn: GraceAccount) {
+    const whose = signedOutAccounts.has(signedIn.tag) ? "" : try signedInOwner(signedIn, account)
+    if (whose !== undefined) try serial.withPermits(1)(openFor(whose))
+  }
+
+  if (Option.isSome(kv)) try openList()
+  try fork.scoped Stream.runForEach(Stream.merge(
+    Stream.changes(Stream.map(setup.changes, ({ graceAccount }) => graceAccount)),
+    Stream.mapEffect(accountRefreshes(account), () => Effect.map(setup.get(), ({ graceAccount }) => graceAccount)),
+  ), followAccount)
+
+  const saveName = (rawName: string) => saving(effect () => {
     const trimmed = rawName.trim()
     if (!trimmed) return false
     const current = detailAt(try machine.get(), nameKey)
@@ -136,10 +185,8 @@ const savedDetailsImpl = Layer.effect(SavedDetailsService, effect {
     if (proposed === undefined) return false
     const nextRev = detailAt(proposed.state, nameKey).revision
     const remembered = machine.send({ type: "rememberDetail", factKey: nameKey, version: nextRev }, sentBy("MemoryUser")) catch () => undefined
-    if (remembered === undefined) return false
-    try persist()
-    return true
-  }
+    return remembered !== undefined
+  })
 
   return {
     changes: machine.changes,
@@ -150,34 +197,26 @@ const savedDetailsImpl = Layer.effect(SavedDetailsService, effect {
       const next = machine.send({ type: "proposeDetail", proposedFact }, sentBy("MemoryUser")) catch () => undefined
       return next !== undefined
     },
-    remember: effect (factKey, version) => {
+    remember: (factKey, version) => saving(effect () => {
       const next = machine.send({ type: "rememberDetail", factKey, version }, sentBy("MemoryUser")) catch () => undefined
-      if (next === undefined) return false
-      try persist()
-      return true
-    },
+      return next !== undefined
+    }),
     decline: effect (factKey, version) => {
       const next = machine.send({ type: "declineDetail", factKey, version }, sentBy("MemoryUser")) catch () => undefined
       return next !== undefined
     },
-    forget: effect (factKey, version) => {
+    forget: (factKey, version) => saving(effect () => {
       const next = machine.send({ type: "forgetDetail", factKey, version }, sentBy("MemoryUser")) catch () => undefined
-      if (next === undefined) return false
-      try persist()
-      return true
-    },
-    forgetAll: effect () => {
+      return next !== undefined
+    }),
+    forgetAll: () => saving(effect () => {
       const next = machine.send({ type: "forgetAll", answer: "ForgetEverything" }, sentBy("MemoryUser")) catch () => undefined
-      if (next === undefined) return false
-      try persist()
-      return true
-    },
-    verifyScope: effect (factKey, scopeCheck) => {
+      return next !== undefined
+    }, true),
+    verifyScope: (factKey, scopeCheck) => saving(effect () => {
       const next = machine.send({ type: "verifyDetailScope", factKey, scopeCheck }, sentBy("MemoryRuntime")) catch () => undefined
-      if (next === undefined) return false
-      try persist()
-      return true
-    },
+      return next !== undefined
+    }),
     // spec/app/memory.md, "Story: Reuse only a relevant current approved fact"
     queueFill: effect (factKey, fillRequest) => {
       const next = machine.send({ type: "queueDetailFill", factKey, fillRequest }, sentBy("MemoryRuntime")) catch () => undefined
@@ -199,4 +238,4 @@ const savedDetailsImpl = Layer.effect(SavedDetailsService, effect {
   }
 })
 
-export const savedDetails = Layer.provideMerge(savedDetailsImpl, savedDetailsMachine())
+export const savedDetails = (account?: AccountBridge) => Layer.provideMerge(savedDetailsImpl(account), savedDetailsMachine())

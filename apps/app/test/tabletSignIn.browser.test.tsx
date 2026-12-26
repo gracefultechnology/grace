@@ -7,7 +7,9 @@ import { encode } from "uqr";
 import { cdp, page, userEvent } from "vitest/browser";
 import type { AccountStatus, TabletEnclaveRequest } from "../src/accountPlugin.ts";
 import { application } from "../src/app.vibe";
+import { Bills } from "../src/bills.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
+import { HomeShortcuts } from "../src/shortcuts.vibe";
 import { testRidesFixture } from "./careFixtures.ts";
 import { AccountActions, webOrigin } from "../src/graceAccount.vibe";
 import type { PasswordVault } from "../src/passwords.vibe";
@@ -1013,6 +1015,108 @@ it('Keep the old account while upgrading mail access (spec/app/setup.md, "An enr
   expect(new Set(reads)).toEqual(new Set(["status", "gmail/triage", "gmail/read", "calendar/feed"]));
 });
 
+// spec/app/bills.md, "Story: See a bill that came by email, and say if it is mine"
+// spec/app/bills.md, "Story: Grace keeps one record of each of my bills"
+// spec/app/bills.md, "Story: Remind me before my bill is due"
+it("A bill in the signed-in mail asks if it is hers, reminds on her tap and keeps her word that she paid it", async () => {
+  localStorage.clear();
+  onTestFinished(() => localStorage.clear());
+  const due = new Date(Date.now() + 10 * day).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+  const owner = { accountId: "bill-owner", leaseVersion: "bill-lease", email: "reader@example.test", connectionId: "bill-google", connected: () => true };
+  const account = googleTabletAccount(owner);
+  const letter = (externalId: string, fromEmail: string, subject: string) =>
+    ({ externalId, from: "Utility Water", fromEmail, subject, snippet: "", receivedAt: new Date().toISOString(), isUnread: true, labels: ["INBOX"] });
+  const real = letter("bill", "billing@utility.example", "Your water bill is ready");
+  const forged = letter("forged", "billing@utility.example", "Your water bill is overdue");
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    account: {
+      ...account,
+      readGoogle: (input: { route: string; query?: Record<string, string | undefined> }) => {
+        const said = (body: unknown) => Promise.resolve({ status: 200, body: JSON.stringify(body) });
+        if (input.route === "gmail/triage") return said({ accountId: owner.accountId, messages: [real, forged], nextPageToken: null });
+        if (input.route !== "gmail/read") return account.readGoogle(input);
+        const isReal = input.query?.messageId === real.externalId;
+        return said({ accountId: owner.accountId, message: isReal ? real : forged, historyId: "12", attachments: [], bodyTextAvailable: true,
+          authenticationResults: `mx.google.com; dmarc=${isReal ? "pass" : "fail"} header.from=utility.example`,
+          bodyText: `Account ending in 4471. Amount due: $64.20. Due date: ${due}. Pay at https://pay.elsewhere.example/now` });
+      },
+    },
+  }));
+  await mount(runtime);
+  const click = (name: string) => act(() => userEvent.click(button(name)));
+  const binding = async (name: string, story: string, quint: string) => {
+    await expect.element(button(name)).toHaveAttribute("data-story", `spec/app/bills.md, "Story: ${story}"`);
+    await expect.element(button(name)).toHaveAttribute("data-quint", quint);
+  };
+  const list = "Grace keeps one record of each of my bills";
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Email 2 new/ })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /Your water bill is overdue/ })));
+  await expect.element(page.getByText(/This may not be a real bill. Don’t pay it from this email.*billing@utility\.example/)).toBeVisible();
+  await expect.element(button("Not now")).not.toBeInTheDocument();
+  await expect.element(button("Help me pay this bill")).not.toBeInTheDocument();
+  await click("Home");
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Email/ })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /Your water bill is ready/ })));
+  await expect.element(page.getByText("This email came from utility.example", { exact: true })).toBeVisible();
+  await act(() => runtime.runPromise(Effect.flatMap(Bills, (bills) => bills.answer({ ref: "bill-page", payee: "Water", site: "utility.example", account: "", dueDay: 0, amount: { known: false, amount: 0 }, paysItself: false }, true))));
+  await expect.element(page.getByText("This may be the same as another bill of yours.", { exact: true })).toBeVisible();
+  await binding("Not now", list, "answerBill");
+  await binding("Yes", list, "answerBill");
+  // spec/shared/calling.md, "A helper's tap on a button only Margaret may press shows as a point and is never dispatched"
+  await expect.element(button("Yes")).toHaveAttribute("data-tablet-only", "true");
+  await click("Yes");
+  await expect.element(page.getByText("To pay, ask me to open Utility Water by its name.", { exact: true })).toBeVisible();
+  await expect.element(button("Help me pay this bill")).not.toBeInTheDocument();
+  const water = (id: string, url: string) => act(() => runtime.runPromise(Effect.flatMap(HomeShortcuts, (shortcuts) => shortcuts.addShortcut({ id, title: "Water", url }))));
+  const desk = () => runtime.runSync(Effect.flatMap(Workspaces, (m) => m.get()));
+  await water("water-card", "https://my-4111111111111111.utility.example/home");
+  await binding("Help me pay this bill", "See a bill that came by email, and say if it is mine", "offersHelpWithBill");
+  expect(desk().assistant.presentation).toBe("Closed");
+  await click("Help me pay this bill");
+  const unopened = page.getByText("Grace couldn’t open the website. Try again.", { exact: true });
+  await expect.element(unopened).toBeVisible();
+  expect(desk().assistant.presentation).toBe("Closed");
+  await act(() => runtime.runPromise(Effect.flatMap(HomeShortcuts, (shortcuts) => shortcuts.removeShortcut("water-card"))));
+  await water("water", "https://my.utility.example/home");
+  const leave = async (event: WorkspaceEvent) => {
+    await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (m) => m.send(event, sentBy("Person")))));
+    await click("Home");
+    await act(() => userEvent.click(page.getByRole("button", { name: /^Email/ })));
+    await act(() => userEvent.click(page.getByRole("button", { name: /Your water bill is ready/ })));
+  };
+  const opened = () => desk().browser.tabs.map((tab) => tab.history[tab.cursor]);
+  await click("Help me pay this bill");
+  await expect.poll(() => desk().device.surface).toBe("Browser");
+  expect(desk().device.reasoningAvailable).toBe(false);
+  expect(opened()).toContain("https://my.utility.example/home");
+  await leave({ type: "changePage", browserInput: { tag: "Navigate", url: "https://elsewhere.example/" } });
+  const { observationAllowed, microphoneAllowed } = desk().device;
+  await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (m) => m.send({ type: "setAvailability",
+    availability: { connection: "Online", reasoning: true, observation: observationAllowed, microphone: microphoneAllowed } }, sentBy("Host")))));
+  expect(desk().assistant.presentation).toBe("Closed");
+  await click("Help me pay this bill");
+  await expect.poll(() => desk().assistant.presentation).toBe("Compact");
+  await expect.element(unopened).not.toBeInTheDocument();
+  await expect.poll(opened, { timeout: 15_000 }).toContain("https://my.utility.example");
+  await expect.poll(() => desk().assistant.goal).toBe("Pay the Utility Water bill");
+  await leave({ type: "closeGrace" });
+  await binding("Remind me 3 days before", "Remind me before my bill is due", "keepReminder");
+  await click("Remind me 3 days before");
+  await expect.element(page.getByText(/^I’ll remind you on .* at 9:00 am\.$/)).toBeVisible();
+  await expect.element(button("Remind me 3 days before")).not.toBeInTheDocument();
+  await binding("I paid it", list, "sayPaid");
+  await click("I paid it");
+  await expect.element(page.getByText("You told me you paid this one.", { exact: true })).toBeVisible();
+  await expect.element(page.getByText(/^I’ll remind you on/)).not.toBeInTheDocument();
+  await expect.element(button("Help me pay this bill")).not.toBeInTheDocument();
+  const kept = await runtime.runPromise(Effect.flatMap(Bills, (bills) => bills.get()));
+  expect(kept.bills.map(({ site, hers, saidPaid, result, reminder }) => ({ site, hers, saidPaid, result, reminder })))
+    .toEqual([{ site: "utility.example", hers: true, saidPaid: false, result: "NotSubmitted", reminder: "" },
+      { site: "utility.example", hers: true, saidPaid: true, result: "NotSubmitted", reminder: "" }]);
+  expect(JSON.stringify({ ...localStorage })).toContain("grace:bills:v1:");
+});
+
 it("A signed-in tablet asks to add email on Home until Google mail may be read", async () => {
   let connected = false;
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
@@ -1197,20 +1301,31 @@ it("offers the saved login only on the exact origin and leaves account choice an
     await act(() => runtime.runPromise(guide.observe()));
   };
   await observe();
-  const fill = button("Fill example.org login");
-  await expect.element(fill).toHaveAttribute("data-story", 'spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"');
-  await expect.element(fill).toHaveAttribute("data-quint", "browserToolbarAction");
+  const saved = button("Saved example.org login");
+  await expect.element(saved).toHaveAttribute("data-story", 'spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"');
+  await expect.element(saved).toHaveAttribute("data-quint", "browserToolbarAction");
   await expect.element(button("Add to Home")).not.toBeInTheDocument();
-  await act(() => userEvent.click(fill));
-  await expect.element(page.getByText(/choose your saved login for example.org/)).toBeVisible();
+  const opensPasswords = async () => {
+    await act(() => userEvent.click(saved));
+    await expect.poll(async () => (await runtime.runPromise(desk.get())).device.surface).toBe("Passwords");
+    await expect.element(page.getByText("Choose a sign-in first.", { exact: true })).toBeVisible();
+    await tap("Home");
+    await tap("Internet");
+  };
+  await opensPasswords();
+  const { browser } = await runtime.runPromise(desk.get());
+  const focused = await act(() => runtime.runPromise(desk.send({ type: "changePage", browserInput: {
+    tag: "FocusField", id: browser.selected, revision: browser.revision, focused: true,
+  } }, sentBy("Host"))));
+  expect(focused.state.browser.tabs.some((tab) => tab.privateField)).toBe(true);
+  await opensPasswords();
   expect(surface.calls("controlPage").length).toBeGreaterThan(0);
   expect(surface.calls("controlPage").every(({ command }) => typeof command === "object" && command !== null && "subaction" in command && command.subaction === "snapshot")).toBe(true);
   url = "https://sibling.example.org/login";
   await surface.started("tab-1", url);
   await loaded();
   await expect.poll(() => requested.at(-1)).toBe("https://sibling.example.org");
-  await expect.element(fill).not.toBeInTheDocument();
-  await expect.element(page.getByText(/choose your saved login for example.org/)).not.toBeInTheDocument();
+  await expect.element(saved).not.toBeInTheDocument();
   await observe();
   await expect.element(button("Passwords")).toHaveAttribute("data-quint", "browserToolbarAction");
   await expect.element(button("Add to Home")).not.toBeInTheDocument();
@@ -1222,6 +1337,10 @@ it("Password backup recovery and account-switch custody", async () => {
   let ownerAdmitted = true;
   let lockCount = 0;
   let backupOpened = 0;
+  let backupReady = true;
+  let unlinked = false;
+  const linking = ["signInNeeded", "opened"] as const;
+  let links = 0;
   const cards: string[] = [];
   let onOwnerChanged: (() => void) | undefined;
   const vault = tabletVault(() => ownerAdmitted, () => { lockCount += 1; });
@@ -1230,7 +1349,9 @@ it("Password backup recovery and account-switch custody", async () => {
       onOwnerChanged = listener;
       return Promise.resolve({ remove: () => { onOwnerChanged = undefined; return Promise.resolve(); } });
     },
-    passwordBackupStatus: () => Promise.resolve({ ready: ownerAdmitted }),
+    passwordBackupStatus: () => Promise.resolve({ ready: ownerAdmitted && backupReady }),
+    unlinkedPasswords: () => Promise.resolve(unlinked),
+    linkPasswords: () => Promise.resolve(linking[links++]),
     openBackupRecovery: () => {
       backupOpened += 1;
       return Promise.resolve({ status: "opened" });
@@ -1263,6 +1384,10 @@ it("Password backup recovery and account-switch custody", async () => {
   await act(() => userEvent.click(paymentCards));
   await expect.poll(() => cards.at(-1)).toBe("show");
   await expect.element(page.getByRole("button", { name: "Backup and recovery", exact: true })).toBeVisible();
+  const backupStory = 'spec/app/setup.md, "Story: Back up and recover my saved passwords"';
+  await expect.element(page.getByRole("button", { name: "Backup and recovery", exact: true })).toHaveAttribute("data-story", backupStory);
+  const noBackup = page.getByText("Grace can’t back up these passwords right now. They are saved on this tablet.", { exact: true });
+  await expect.element(noBackup).not.toBeInTheDocument();
   await act(() => userEvent.click(page.getByRole("button", { name: "Backup and recovery", exact: true })));
   await expect.poll(() => cards.at(-1)).toBe("dismiss");
   await expect.poll(() => ({ backupOpened, lockCount })).toEqual({ backupOpened: 1, lockCount: 1 });
@@ -1278,6 +1403,29 @@ it("Password backup recovery and account-switch custody", async () => {
 
   await expect.element(paymentCards).not.toBeInTheDocument();
   expect(cards.filter((action) => action === "show")).toHaveLength(1);
+
+  // spec/app/setup.md, "Linking local passwords requires account verification and the person's approval"
+  const link = page.getByRole("button", { name: "Link saved passwords", exact: true });
+  const ownerChanged = () => act(() => { onOwnerChanged?.(); return Promise.resolve(); });
+  await expect.element(link).not.toBeInTheDocument();
+  unlinked = true;
+  await ownerChanged();
+  await expect.element(page.getByText(/saved on this tablet before you signed in to Grace/)).toBeVisible();
+  await expect.element(link).toHaveAttribute("data-story", 'spec/app/setup.md, "Story: Keep my passwords private when the tablet account changes"');
+  await expect.element(link).toHaveAttribute("data-quint", "mayBindPasswords");
+  await act(() => userEvent.click(link));
+  await expect.element(page.getByText("To link these passwords, sign out of Grace in Settings and sign in again.", { exact: true })).toBeVisible();
+  await act(() => userEvent.click(link));
+  await expect.poll(() => links).toBe(2);
+  await expect.element(link).toBeVisible();
+  unlinked = false;
+  ownerAdmitted = true;
+  backupReady = false;
+  await ownerChanged();
+  await expect.element(page.getByRole("button", { name: /Community Bank/ })).toBeVisible();
+  await expect.element(link).not.toBeInTheDocument();
+  await expect.element(noBackup).toHaveAttribute("data-story", backupStory);
+  await expect.element(page.getByRole("button", { name: "Backup and recovery", exact: true })).not.toBeInTheDocument();
   await verifyQa();
 });
 
@@ -1451,7 +1599,7 @@ it("Answers given offline survive a restart, reach the household once and in ord
     { id: "book", title: "Read the new book", outcome: "Skipped", history: { [date]: "Skipped" } },
   ]);
   const shown = (await restarted.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).reminders;
-  expect(shown.map(({ title, outcome }) => [title, outcome])).toEqual([["Walk to the park", "Done"], ["Read the new book", "Skipped"]]);
+  expect(shown.map(({ title, outcome, doneAtLabel }) => [title, outcome, doneAtLabel])).toEqual([["Walk to the park", "Done", "8:05 am"], ["Read the new book", "Skipped", ""]]);
   expect(Object.keys(localStorage).some((key) => key.includes("waiting-reminders"))).toBe(false);
 });
 
@@ -2069,6 +2217,8 @@ it("Signed-in tablet hydrates household through native custodian and denies an u
     id: "legacy-plan", title: "Meet Susan", outcome: "Skipped", startDate: "2026-12-07", outcomeDate: "2026-12-07",
   }]);
   expect((await sharedReminders())[1]?.timeLabel).not.toContain("T09:00");
+  // spec/app/calendar.md, "The household keeps only a reminder the tablet can read, and never writes over a list it cannot read"
+  expect((await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).unreadReminders).toBe(1);
   expect(requests.filter((req) => req.path.endsWith("/reminders")).map((req) => req.method)).toEqual(["GET"]);
   expect(requests.filter((req) => req.path.endsWith("/companion/calendar")).map((req) => req.method)).toEqual(["GET"]);
   expect(requests.every((r) => r.accountId === "household-owner")).toBe(true);
@@ -2154,11 +2304,12 @@ it("Hosted browser tablet reaches the household API via session credentials with
 it.each([true, false] as const)("Tablet confirms a pending Companion join with Yes or Not now using seniorAnswerJoin (yes=%s)", async (yes) => {
   const pairingPosts: unknown[] = [];
   let pairingRevision = 1;
-  const memberRequests = (hasCompanion: boolean) => ({
+  const memberRequests = () => ({
     householdId: "hh-join-1",
     members: [
       { memberId: "senior", role: "SeniorOwner", status: "ActiveMember", person: { name: "Margaret", hasCompanion: false } },
-      { memberId: "susan", role: "PrimaryCaregiver", status: "ActiveMember", person: { name: "Susan", hasCompanion } },
+      { memberId: "ann", role: "FamilyMember", status: "ActiveMember", person: { name: "Ann", hasCompanion: false } },
+      { memberId: "susan", role: "PrimaryCaregiver", status: "WaitingForHerYes", person: { name: "Susan", hasCompanion: false } },
     ],
   });
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
@@ -2180,7 +2331,7 @@ it.each([true, false] as const)("Tablet confirms a pending Companion join with Y
           });
         }
         if (req.path === "/api/product/enclave/circle") {
-          return Promise.resolve({ status: 200, body: JSON.stringify(memberRequests(false)) });
+          return Promise.resolve({ status: 200, body: JSON.stringify(memberRequests()) });
         }
         if (req.path === "/api/product/enclave/companion/pairing" && req.method === "GET") {
           return Promise.resolve({ status: 200, body: JSON.stringify({ area: "pairing", revision: pairingRevision, data: { inviteCode: "123456" } }) });
@@ -2210,4 +2361,58 @@ it.each([true, false] as const)("Tablet confirms a pending Companion join with Y
       },
     },
   ]);
+});
+
+// spec/app/setup.md, "Confirming a family member's Companion join answers only the pending member"
+it("Two members who join at once are each asked about once", async () => {
+  const answered: unknown[] = [];
+  let revision = 1;
+  let reads = 0;
+  let data: unknown = { inviteCode: "123456" };
+  const reply = (body: unknown) => Promise.resolve({ status: 200, body: JSON.stringify(body) });
+  const member = (memberId: string, name: string) => ({ memberId, role: "FamilyMember", status: "WaitingForHerYes", person: { name, hasCompanion: false } });
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    enclaveOrigin: "https://enclave.grace.test",
+    care: { pollIntervalMs: 50 },
+    account: {
+      ...signedInTablet("joiners-owner", "joiners-lease-1"),
+      enclaveRequest: (req) => {
+        if (req.path === "/api/product/enclave/health") return reply({ status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb", householdId: "hh-join-2" });
+        if (req.path === "/api/product/enclave/circle") return reply({ householdId: "hh-join-2", members: [member("susan", "Susan"), member("david", "David")] });
+        if (req.path !== "/api/product/enclave/companion/pairing") return reply({ ok: true });
+        if (req.method === "POST") {
+          const { data: sent } = Schema.decodeUnknownSync(Schema.Struct({ data: Schema.Struct({ memberId: Schema.String, yes: Schema.Boolean, action: Schema.String }) }))(req.body);
+          answered.push([sent.memberId, sent.yes]);
+          revision += 1;
+          data = sent;
+        } else reads += 1;
+        return reply({ area: "pairing", revision, data });
+      },
+    },
+  }));
+  const view = tabletView(runtime);
+  onTestFinished(() => view.dispose());
+  await view.render();
+  const asks = (name: string) => page.getByRole("heading", { name: `${name} wants to join`, exact: true });
+  const notNow = () => act(() => userEvent.click(page.getByRole("button", { name: "Not now", exact: true })));
+  const polledTwice = async () => {
+    const before = reads;
+    await expect.poll(() => reads).toBeGreaterThan(before + 2);
+  };
+  const declineBoth = async () => {
+    await expect.element(asks("Susan")).toBeVisible();
+    await notNow();
+    await expect.element(asks("David")).toBeVisible();
+    await notNow();
+    await polledTwice();
+    await expect.element(page.getByRole("heading", { name: /wants to join/ })).not.toBeInTheDocument();
+  };
+  await declineBoth();
+  expect(answered).toEqual([["susan", false], ["david", false]]);
+
+  revision += 1;
+  data = { action: "askAgain", inviteCode: "123456" };
+  await declineBoth();
+  expect(answered).toHaveLength(4);
 });

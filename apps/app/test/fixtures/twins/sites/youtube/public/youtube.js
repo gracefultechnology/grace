@@ -89,7 +89,9 @@ function openSignInPrompt(title, subtitle, anchorEl) {
 
 async function refreshBootstrap() {
   const { data } = await api('/api/youtube/bootstrap');
+  const shown = app.state?.player;
   app.state = data.state;
+  if (shown && shown.videoId === app.state.player.videoId) app.state.player.currentTime = shown.currentTime;
   app.videos = data.videos;
   document.documentElement.toggleAttribute('dark', Boolean(app.state.darkMode));
   renderMastheadEnd();
@@ -344,9 +346,9 @@ function renderHome() {
 function renderSearch() {
   const params = new URLSearchParams(location.search);
   const q = (params.get('search_query') || '').trim();
-  const upload = params.get('upload') || app.searchFilters.upload || '';
-  const duration = params.get('duration') || app.searchFilters.duration || '';
-  const sort = params.get('sort') || app.searchFilters.sort || 'relevance';
+  const upload = params.get('upload') || '';
+  const duration = params.get('duration') || '';
+  const sort = params.get('sort') || 'relevance';
   app.searchFilters = { upload, duration, sort };
 
   const searchInput = document.getElementById('search');
@@ -459,12 +461,12 @@ function stopPlayerTimer() {
 }
 
 async function syncPlayerState(patch) {
-  const res = await api('/api/youtube/player', { method: 'POST', body: JSON.stringify(patch) });
-  if (res.ok) app.state.player = res.data.player;
+  const res = await api('/api/youtube/player', { method: 'POST', body: JSON.stringify({ currentTime: app.state.player.currentTime, ...patch }) });
+  if (res.ok) app.state.player = { ...res.data.player, currentTime: app.state.player.currentTime };
   return app.state.player;
 }
 
-function renderWatch() {
+function renderWatch(opened) {
   stopPlayerTimer();
   const params = new URLSearchParams(location.search);
   const vidId = params.get('v') || app.videos[0].id;
@@ -475,11 +477,12 @@ function renderWatch() {
   pm.classList.add('watch-mode');
   document.getElementById('mini-guide').hidden = true;
 
-  if (app.state.player.videoId !== video.id) {
+  if (opened) {
+    const sameVideo = app.state.player.videoId === video.id;
     app.state.player.videoId = video.id;
-    app.state.player.currentTime = 0;
     app.state.player.playing = true;
-    syncPlayerState({ videoId: video.id, playing: true, currentTime: 0 });
+    if (!sameVideo) app.state.player.currentTime = 0;
+    syncPlayerState({ videoId: video.id, playing: true, opened: true });
   }
 
   const p = app.state.player;
@@ -793,13 +796,14 @@ function renderWatch() {
   });
 
   document.getElementById('subscribe-btn').addEventListener('click', async e => {
-    if (!app.state.signedIn) return openSignInPrompt('Want to subscribe to this channel?', 'Sign in to subscribe to this channel.', e.currentTarget);
+    const button = e.currentTarget;
+    if (!app.state.signedIn) return openSignInPrompt('Want to subscribe to this channel?', 'Sign in to subscribe to this channel.', button);
     const res = await api('/api/youtube/subscribe', { method: 'POST', body: JSON.stringify({ channel: video.channel }) });
     if (res.ok) {
       app.state.subscribedChannels = res.data.subscribedChannels;
       const isSub = app.state.subscribedChannels.includes(video.channel);
-      e.currentTarget.setAttribute('aria-pressed', isSub ? 'true' : 'false');
-      e.currentTarget.textContent = isSub ? 'Subscribed' : 'Subscribe';
+      button.setAttribute('aria-pressed', isSub ? 'true' : 'false');
+      button.textContent = isSub ? 'Subscribed' : 'Subscribe';
       showToast(isSub ? `Subscribed to ${video.channel}` : `Unsubscribed from ${video.channel}`);
     }
   });
@@ -1149,7 +1153,7 @@ function renderRoute() {
   renderGuides();
   const path = location.pathname;
   if (path === '/results') return renderSearch();
-  if (path === '/watch') return renderWatch();
+  if (path === '/watch') return renderWatch(true);
   if (path === '/playlist') {
     const listId = new URLSearchParams(location.search).get('list') || 'LL';
     return renderPlaylistView(listId);
@@ -1290,7 +1294,8 @@ function wireGlobalEvents() {
       if (app.watchHandlers && app.state.player.fullscreen) app.watchHandlers.toggleFullscreen();
       return;
     }
-    if (editing || !app.watchHandlers) return;
+    if (editing || !app.watchHandlers || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === ' ' && e.target.closest('button, a, [role="button"], [role="tab"]')) return;
     if (e.key === 'k' || e.key === 'K' || e.key === ' ') {
       e.preventDefault();
       app.watchHandlers.togglePlay();
@@ -1312,6 +1317,9 @@ function wireGlobalEvents() {
     } else if (e.key === 't' || e.key === 'T') {
       e.preventDefault();
       app.watchHandlers.toggleTheater();
+    } else if (e.shiftKey && (e.key === 'n' || e.key === 'N')) {
+      e.preventDefault();
+      document.querySelector('.ytp-next-button').click();
     }
   });
 

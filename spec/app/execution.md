@@ -154,8 +154,9 @@ Grace's list of [well-known websites](#a-name-that-fits-two-well-known-websites-
 else Grace asks "What's the website for Chase? It's on your bill." and she
 says or types it. The offer names the address it will open ("Shall I open
 chase.com?"), and only her yes opens it, also when the internet is already
-open on another website. While she stays on the internet, Grace does not ask
-again to open the website she last said yes to.
+open on another website. Her next words answer the offer or end it: after she has
+answered a reminder instead, a later "Okay" opens nothing. While she stays on
+the internet, Grace does not ask again to open the website she last said yes to.
 
 An address in Grace's own reply only says which website is meant. It picks
 one of those sources when both are the same website, meaning the same
@@ -370,8 +371,8 @@ also when she asked Grace to do it. Every page there is hers to open too: Grace
 goes to no other page of that website by its address, and does not go back, go
 forward or reload there. A button of Grace's own that says so, such as "Go back",
 is the person's tap. Grace may still open a new tab, and offers another website
-as she does anywhere. A saved login she picks herself still fills
-the sign-in boxes, as it does everywhere. TaskRabbit's policy bars only some
+as she does anywhere. She types or pastes a saved login into the
+sign-in boxes herself, as she does everywhere. TaskRabbit's policy bars only some
 automatic uses, and it is on the list to be careful. Grace's list keeps the terms
 it relied on and the day they were read. Every other website keeps the rules above.
 

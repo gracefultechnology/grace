@@ -1,10 +1,13 @@
-// spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"; spec/app/localPii.md, "Toggling local PII redaction loads the model when enabled and unloads it when disabled"; spec/app/localPii.md, "Disabled state never keeps the PII model loaded or scanning, and secret protection stays active"
+// spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"; spec/app/localPii.md, "Toggling local PII redaction loads the model when enabled and unloads it when disabled"; spec/app/localPii.md, "Disabled state never keeps the PII model loaded or scanning, and secret protection stays active"; spec/app/localPii.md, "A turn that could not be checked for her saved passwords is not sent"
 import { embeddedAgentRequestCall, embeddedAgentStatusCall } from "../gen/app__conversation.effect.vibe"
 import {
+  asksVaultAgain,
   Machine as LocalPiiMachine,
+  maySendAfterVaultCheck,
   scansLocally,
   type LocalPiiState,
   type PiiEffect,
+  type VaultCheck,
 } from "../gen/app__localPii.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { sentBy } from "./actors.auth.vibe"
@@ -46,6 +49,7 @@ const ToggleResponse = Schema.Struct({
   data: Schema.optionalKey(Schema.Struct({
     enabled: Schema.optionalKey(Schema.Boolean),
     loaded: Schema.optionalKey(Schema.Boolean),
+    available: Schema.optionalKey(Schema.Boolean),
   })),
 })
 const KnownSecretResponse = Schema.Struct({
@@ -60,10 +64,10 @@ export service LocalPii {
   readonly state: SubscriptionRef.SubscriptionRef<LocalPiiState>
   get(): LocalPiiState!!
   createSession(): (LocalPiiSession | undefined)!!
-  redactKnownSecrets(text: string): string!!
+  redactKnownSecrets(text: string): (string | undefined)!!
 }
 
-effect function requestAgentPii(agent: EmbeddedAgent, enabled: boolean): boolean!! {
+effect function requestAgentPii(agent: EmbeddedAgent, enabled: boolean): { succeeded: boolean; available: boolean }!! {
   const raw = timeout(
     runNativeCall(
       embeddedAgentRequestCall.instance,
@@ -72,12 +76,13 @@ effect function requestAgentPii(agent: EmbeddedAgent, enabled: boolean): boolean
     ),
     enabled ? WARM_TIMEOUT : UNLOAD_TIMEOUT,
   ) catch () => undefined
-  if (raw === undefined) return false
   const decoded = Schema.decodeUnknownOption(ToggleResponse)(raw)
-  return Option.isSome(decoded) &&
-    decoded.value.status >= 200 &&
-    decoded.value.status < 300 &&
-    (!enabled || decoded.value.data?.loaded === true)
+  if (Option.isNone(decoded)) return { succeeded: false, available: false }
+  const { status, data } = decoded.value
+  return {
+    succeeded: status >= 200 && status < 300 && (!enabled || data?.loaded === true),
+    available: data?.available === true,
+  }
 }
 
 effect function requestAgentKnownRedaction(agent: EmbeddedAgent, text: string): string!! {
@@ -99,12 +104,27 @@ effect function requestAgentKnownRedaction(agent: EmbeddedAgent, text: string): 
     : text
 }
 
+const vaultChecks: Readonly<Record<NonNullable<KnownSecretRedactionResult["outcome"]>, VaultCheck>> = {
+  checked: "VaultChecked",
+  closed: "VaultCannotOpen",
+  unavailable: "VaultCheckFailed",
+}
+
+effect function checkedForSecrets(ask: (text: string) => Promise<KnownSecretRedactionResult>, text: string): (string | undefined)!! {
+  for (let tries = 1; ; tries += 1) {
+    const result = timeout(tryPromise(() => ask(text)), REDACT_KNOWN_TIMEOUT) catch () => undefined
+    const check = result === undefined ? "VaultCheckFailed" : vaultChecks[result.outcome ?? "checked"]
+    if (result !== undefined && maySendAfterVaultCheck(check)) return result.redacted
+    if (!asksVaultAgain(check, tries)) return undefined
+  }
+}
+
 effect function runWarm(agent: EmbeddedAgent | undefined, port: LocalPiiPort | undefined): boolean!! {
   const portOk = port === undefined
     ? true
     : (timeout(tryPromise(() => port.warmPii()), WARM_TIMEOUT) catch () => null) !== null
   if (!portOk) return false
-  return agent === undefined ? true : try requestAgentPii(agent, true)
+  return agent === undefined ? true : (try requestAgentPii(agent, true)).succeeded
 }
 
 effect function runUnload(agent: EmbeddedAgent | undefined, port: LocalPiiPort | undefined): void!! {
@@ -161,6 +181,11 @@ export const localPii = (
     }
   }
 
+  effect function hasRecognizer(asked: EmbeddedAgent) {
+    const on = (try workspace.get()).preferences.session.localPiiRedaction
+    return (try requestAgentPii(asked, on)).available
+  }
+
   effect function syncEnabled(on: boolean) {
     const step = machine.send({ type: "setEnabled", on }, sentBy("PiiPerson")) catch () => undefined
     if (step !== undefined) {
@@ -184,10 +209,10 @@ export const localPii = (
       ) catch () => undefined
       Queue.offerUnsafe(queue, initial)
     })
-    try fork.scoped Stream.runForEach(statuses, effect (raw) => {
-      const parsed = Schema.decodeUnknownEffect(AgentStatus)(raw) catch () => undefined
-      try syncAvailability(parsed?.state === "running")
-    })
+    const running = Stream.changes(Stream.map(statuses, (raw) =>
+      Option.match(Schema.decodeUnknownOption(AgentStatus)(raw), { onNone: () => false, onSome: ({ state }) => state === "running" })))
+    const recognizing = Stream.switchMap(running, (up) => Stream.fromEffect(up ? hasRecognizer(agent) : Effect.succeed(false)))
+    try fork.scoped Stream.runForEach(recognizing, syncAvailability)
   } else {
     try publish()
   }
@@ -207,24 +232,18 @@ export const localPii = (
     },
     effect redactKnownSecrets(text: string) {
       if (text === "") return text
-      let current = text
-      const redactFromPort = port?.redactKnownSecrets
-      const redactFromVault = vault?.redactKnownSecrets
-      const redactFromPrivateView = privateView?.redactKnownSecrets
-      if (redactFromPort !== undefined) {
-        const result = timeout(tryPromise(() => redactFromPort(current)), REDACT_KNOWN_TIMEOUT) catch () => undefined
-        if (result !== undefined && typeof result.redacted === "string") current = result.redacted
-      }
-      if (redactFromVault !== undefined) {
-        const result = timeout(tryPromise(() => redactFromVault(current)), REDACT_KNOWN_TIMEOUT) catch () => undefined
-        if (result !== undefined && typeof result.redacted === "string") current = result.redacted
-      }
-      if (redactFromPrivateView !== undefined) {
-        const result = timeout(tryPromise(() => redactFromPrivateView({ text: current })), REDACT_KNOWN_TIMEOUT) catch () => undefined
-        if (result !== undefined && typeof result.redacted === "string") current = result.redacted
-      }
-      if (agent !== undefined && redactFromPort === undefined && redactFromVault === undefined && redactFromPrivateView === undefined) {
-        current = try requestAgentKnownRedaction(agent, current)
+      const fromPort = port?.redactKnownSecrets
+      const fromPrivateView = privateView?.redactKnownSecrets
+      const fromVault = fromPrivateView === undefined ? vault?.redactKnownSecrets : undefined
+      const checks: ((text: string) => Promise<KnownSecretRedactionResult>)[] = [
+        ...(fromPort === undefined ? [] : [(value: string) => fromPort(value)]),
+        ...(fromVault === undefined ? [] : [(value: string) => fromVault(value)]),
+        ...(fromPrivateView === undefined ? [] : [(value: string) => fromPrivateView({ text: value })]),
+      ]
+      if (checks.length === 0) return agent === undefined ? text : try requestAgentKnownRedaction(agent, text)
+      let current: string | undefined = text
+      for (const check of checks) {
+        if (current !== undefined) current = try checkedForSecrets(check, current)
       }
       return current
     },

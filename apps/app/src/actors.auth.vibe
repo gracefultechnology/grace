@@ -1,12 +1,14 @@
 import { authenticated, type Sender } from "../gen/_machine.ts"
 import type { VaultActor } from "../gen/app.effect.vibe"
 import type { AccountActor } from "../gen/app__accounts.effect.vibe"
+import type { BillActor } from "../gen/app__bills.effect.vibe"
 import type { CalendarActor } from "../gen/app__calendar.effect.vibe"
 import type { ViewActor } from "../gen/app__calendarView.effect.vibe"
 import type { ConversationActor } from "../gen/app__conversation.effect.vibe"
 import type { MailActor } from "../gen/app__email.effect.vibe"
 import type { FileActor } from "../gen/app__files.effect.vibe"
 import type { RegistryActor } from "../gen/app__handoffs.effect.vibe"
+import type { IntentActor } from "../gen/app__intents.effect.vibe"
 import type { PiiActor } from "../gen/app__localPii.effect.vibe"
 import type { MemoryActor } from "../gen/app__memory.effect.vibe"
 import type { ShortcutActor } from "../gen/app__shortcuts.effect.vibe"
@@ -24,9 +26,11 @@ import type { WorkspaceActor } from "../gen/app__workspace.effect.vibe"
 
 type AppActor =
   | AccountActor
+  | BillActor
   | CalendarActor
   | ConversationActor
   | FileActor
+  | IntentActor
   | MailActor
   | MemoryActor
   | MusicActor

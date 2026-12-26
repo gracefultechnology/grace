@@ -201,6 +201,20 @@ public class GraceDevicePlugin extends Plugin {
   });
  }
 
+ // spec/app/shortcuts.md, "The Spotify tile asks only where Spotify's own app can open"
+ @PluginMethod public void officialApp(PluginCall call) {
+  call.resolve(GraceOfficialApps.facts(getContext(), call.getString("app", "")));
+ }
+
+ // spec/app/shortcuts.md, "Only her own tap on that question opens the app, and Grace does nothing inside it"
+ @PluginMethod public void openOfficialApp(PluginCall call) {
+  getBridge().executeOnMainThread(() -> {
+   if (getActivity() instanceof MainActivity activity && !activity.isDestroyed() && activity.hasWindowFocus()
+     && GraceOfficialApps.open(activity, call.getString("app", ""))) call.resolve();
+   else call.reject("The app did not open", "app_unavailable");
+  });
+ }
+
  @SuppressWarnings("deprecation")
  @PluginMethod public void getWifiSignIn(PluginCall call) {
   ConnectivityManager connectivity = getContext().getSystemService(ConnectivityManager.class);

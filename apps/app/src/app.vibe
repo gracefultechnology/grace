@@ -18,8 +18,11 @@ import { type FilesPort, filesPlugin } from "./filesPlugin.ts"
 import { managedReads } from "./managedReads.vibe"
 import { replyControls } from "./replyControls.vibe"
 import { healthGuard } from "./healthGuard.vibe"
+import { laterThings } from "./laterThings.vibe"
 import { localPii, type LocalPiiPort } from "./localPii.vibe"
+import { attachments } from "./attachments.vibe"
 import { graceTurns } from "./graceTurns.vibe"
+import { paperReading } from "./paperReading.vibe"
 import { graceSpeech } from "./graceSpeech.vibe"
 import { wakePlugin, type WakePort } from "./graceSpeechPlatform.ts"
 import type { EmbeddedAgent } from "./agentPlugin.ts"
@@ -54,9 +57,11 @@ import { reminderPlugin, type AccountBridge, type ReminderPlugin } from "./accou
 import { updaterPlugin, type GraceUpdaterPlugin } from "./updaterPlugin.ts"
 import { updates } from "./updates.vibe"
 import { notices } from "./notices.vibe"
+import { bills } from "./bills.vibe"
 import { savedDetails } from "./savedDetails.vibe"
-import { setupOnboarding, SetupOnboarding } from "./setupOnboarding.vibe"
+import { setupOnboarding, SetupOnboarding, storedSetup } from "./setupOnboarding.vibe"
 import { homeShortcuts } from "./shortcuts.vibe"
+import { officialApps } from "./officialApps.vibe"
 import { handoffs } from "./handoffs.vibe"
 import { elizaWifiStateCall } from "../gen/app__network.effect.vibe"
 import { nativePlatformFor, runNativeCall } from "./kinds/nativeBridge.vibe"
@@ -184,8 +189,9 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const videoEnabled = videoCallingFlag(platform.care?.videoCallingEnabled)
   const remoteEnabled = remoteControlFlag(platform.care?.remoteControlEnabled ?? platform.care?.call?.remoteControlEnabled, videoEnabled)
   const workspaceAndRequests = Layer.provide(websiteTask, Layer.merge(preferenceWorkspace(records, videoEnabled, remoteEnabled), websiteRequests()))
-  const machines = Layer.provideMerge(library, Layer.mergeAll(storage, workspaceAndRequests, pageLayers(), nativePage(plugin, platform.display ?? preferenceDevice), kept, setup(), localPiiMachine(), updatesMachine(), passwordViews(), mailChoices(), Layer.provide(savedDetails, tabletStorage)))
-  const withShortcuts = Layer.provideMerge(Layer.provide(homeShortcuts, tabletStorage), machines)
+  const machines = Layer.provideMerge(library, Layer.mergeAll(storage, workspaceAndRequests, pageLayers(), nativePage(plugin, platform.display ?? preferenceDevice), kept, platform.onboarding === true ? Layer.provide(storedSetup, tabletStorage) : setup(), localPiiMachine(), updatesMachine(), passwordViews(), mailChoices()))
+  const remembered = Layer.provideMerge(Layer.provide(savedDetails(platform.account ?? activeAccountPlugin()), tabletStorage), machines)
+  const withShortcuts = Layer.provideMerge(Layer.merge(Layer.provide(homeShortcuts, tabletStorage), officialApps(platform.display ?? preferenceDevice)), remembered)
   const onboarded = Layer.provideMerge(Layer.mergeAll(Layer.provide(setupOnboarding, tabletStorage), handoffs), withShortcuts)
   const recoverable = Layer.provideMerge(guidedRecovery(platform.native, host.guidedTasks ?? (platform.native ? guidedTaskRecords : undefined)), onboarded)
   const activeReminders = platform.native ? platform.reminders ?? reminderPlugin : undefined
@@ -202,11 +208,13 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   )
   const walked = Layer.provideMerge(pageCues, Layer.provideMerge(Layer.provide(walkthrough, tabletStorage), enclaved))
   const cared = Layer.provideMerge(Layer.provide(carePlatform(platform.privateView ?? privateViewPlugin, platform.care, activeReminders, platform.native ? platform.waitingReminders ?? reminderRecords : undefined, platform.native ? platform.keptReminders ?? keptReminderRecords : undefined), Layer.merge(tabletStorage, Layer.provide(websiteTouch, walked))), walked)
-  const noticed = Layer.provideMerge(Layer.provide(notices(wifi, activeReminders, platform.native ? platform.display ?? preferenceDevice : undefined), tabletStorage), cared)
+  const billed = Layer.provideMerge(Layer.provide(bills, tabletStorage), cared)
+  const later = Layer.provideMerge(Layer.provide(laterThings, tabletStorage), billed)
+  const noticed = Layer.provideMerge(Layer.provide(notices(wifi, activeReminders, platform.native ? platform.display ?? preferenceDevice : undefined), tabletStorage), later)
   const deviceAccount = platform.native || platform.account !== undefined
   const shell = Layer.provideMerge(Layer.mergeAll(pageHost, started(platform.onboarding === true), persistPreferences(records), connectivity(wifi), keyboard(plugin), services(cloud, platform.native ? platform.microsoft : undefined), browserGuide(platform.native, host.guideDecision), graceAccount(deviceAccount, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup, platform.display ?? preferenceDevice, platform.native ? platform.privateView : undefined)), noticed)
-  const managed = Layer.provideMerge(Layer.mergeAll(managedReads(deviceAccount, platform.native ? platform.keptAppointments ?? keptAppointmentRecords : undefined), applyDeviceChoices(platform.native ? platform.display ?? preferenceDevice : undefined), fileLibrary(activeAccount), localPii(platform.agent, platform.localPii, platform.privateView ?? privateViewPlugin, platform.vault ?? vault)), shell)
+  const managed = Layer.provideMerge(Layer.mergeAll(managedReads(deviceAccount, platform.native ? platform.keptAppointments ?? keptAppointmentRecords : undefined), applyDeviceChoices(platform.native ? platform.display ?? preferenceDevice : undefined), Layer.provide(fileLibrary(activeAccount), tabletStorage), localPii(platform.agent, platform.localPii, platform.privateView ?? privateViewPlugin, platform.vault ?? vault)), shell)
   const controlled = Layer.provideMerge(conversation(cloud ?? (platform.native || platform.agent !== undefined ? undefined : "browser")), Layer.provideMerge(healthGuard, Layer.provideMerge(replyControls, Layer.provideMerge(agent, managed))))
-  const speaking = Layer.provideMerge(graceSpeech(platform.native, platform.wake ?? (platform.native ? wakePlugin : undefined)), controlled)
+  const speaking = Layer.provideMerge(paperReading, Layer.provideMerge(graceSpeech(platform.native, platform.wake ?? (platform.native ? wakePlugin : undefined)), Layer.provideMerge(attachments(platform.agent !== undefined), controlled)))
   return Layer.provideMerge(Layer.mergeAll(reportPowerDemand(platform.native ? platform.display ?? preferenceDevice : undefined), graceTurns(platform.agent), updates(platform.updater ?? (platform.native ? updaterPlugin : undefined))), speaking)
 }

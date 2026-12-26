@@ -8,8 +8,10 @@ import { sentBy } from "./actors.auth.vibe";
 import { entryAt, type Event as CalendarEvent, Machine as CalendarMachine } from "../gen/app__calendarView.effect.vibe";
 import { useMachine as useCalendarMachine } from "../gen/app__calendarView.react.ts";
 import type { Event as MailEvent, MessageTarget } from "../gen/app__email.effect.vibe";
-import type { Files as LibraryFiles, SavedFile } from "../gen/app__files.effect.vibe";
+import type { Attachment, Files as LibraryFiles, SavedFile } from "../gen/app__files.effect.vibe";
 import { Library } from "./files.vibe";
+import { type Attached, Attachments } from "./attachments.vibe";
+import { PaperReading, type PaperOnScreen } from "./paperReading.vibe";
 import { GuidedRecovery } from "./guidedRecovery.vibe";
 import { useMachine as useMailMachine } from "../gen/app__email.react.ts";
 import type { Event as ProposalEvent, Machine as Proposal } from "../gen/app__proposal.effect.vibe";
@@ -39,6 +41,7 @@ import { Machine as PasswordView } from "../gen/app.effect.vibe";
 import type { PasswordGuide, PasswordView as PasswordViewState } from "../gen/app.ts";
 import { Passwords } from "./passwords.vibe";
 import type { SavedPasswords } from "../gen/app__shell.ts";
+import type { AppAnswer } from "../gen/app__shortcuts.ts";
 import { type MailServers, type OtherDetails, SignIns } from "./accounts.vibe";
 import type { Agent } from "./agent.vibe";
 import { Keyboard } from "./app.vibe";
@@ -50,24 +53,31 @@ import type { StreamingReply } from "./streamText.ts";
 import type { MailContent } from "./connector.vibe";
 import { Instances, type Updated } from "./instances.vibe";
 import { type Board, Mail } from "./mail.vibe";
+import type { Machine as Intentions } from "../gen/app__intents.effect.vibe";
+import type { LaterThings } from "./laterThings.vibe";
 import { CarePlatform, type CarePlatformSnapshot, primaryHelperNameOf } from "./carePlatform.vibe";
+import { OfficialApps } from "./officialApps.vibe";
 import { HomeShortcuts, type AddShortcutInput, type Shortcuts } from "./shortcuts.vibe";
 import { PageHost } from "./page.vibe";
 import type { Commitment, PriorReport } from "../gen/app__commitment.ts";
 import type { ClashConsent, FillBy, Prep } from "../gen/app__prep.ts";
 import { PageCues } from "./pageCues.vibe";
 import { type GraceHand, type ObservedPage, type OkCheck, type ValidatedTerms, Walkthrough } from "./walkthrough.vibe";
-import type { NoticeServices } from "./notices.vibe";
+import type { Offer } from "../gen/app__notices.ts";
+import { NoticeHost, type NoticeServices } from "./notices.vibe";
+import { Bills } from "./bills.vibe";
+import { type BillFound, type BillList, billOffered } from "../gen/app__bills.ts";
+import { billEmailOf, type EmailShown } from "./billMail.ts";
 import { SavedDetailsService } from "./savedDetails.vibe";
 import type { SavedDetails } from "../gen/app__savedDetails.ts";
 import type { SetupOnboarding } from "./setupOnboarding.vibe";
-import type { Handoffs } from "./handoffs.vibe";
-import type { EventRow } from "../gen/app__handoffs.ts";
+import { Handoffs } from "./handoffs.vibe";
+import type { BillPayment, EventRow } from "../gen/app__handoffs.ts";
 import type { EntryDetails } from "../gen/app__calendar.ts";
 import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarSays, homeCalendarSignIn, homeCalendarStatus, type HomeCalendarStatus, type ManagedCalendar, plannedStatus, shownReminders, sleepLine, tabletKey, upcoming } from "../gen/app__calendars.ts";
 import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeSignIn, homeStatus, type ManagedInbox, managedHomeEmails, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
 
-export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | SetupOnboarding | SavedDetailsService | Handoffs | AccountActions | ManagedReads | FileLibrary | SpeechActions | LocalPii | Updates | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | PageCues | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices | CarePlatform | HomeShortcuts | ShortcutsMachine, never>;
+export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | SetupOnboarding | SavedDetailsService | Bills | Handoffs | AccountActions | ManagedReads | FileLibrary | Attachments | PaperReading | SpeechActions | LocalPii | Updates | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | PageCues | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices | CarePlatform | HomeShortcuts | OfficialApps | ShortcutsMachine | LaterThings | Intentions, never>;
 type RuntimeEnv = Runtime extends ManagedRuntime.ManagedRuntime<infer Env, never> ? Env : never;
 
 export const RuntimeContext = createContext<Runtime | null>(null);
@@ -271,10 +281,16 @@ const managedReadsChanges = Stream.unwrap(Effect.map(ManagedReads, (reads) => re
 const managedHomeChanges = Stream.unwrap(Effect.map(ManagedReads, (reads) => reads.home));
 const autofillSetupChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => SubscriptionRef.changes(passwords.autofillSetupAvailable)));
 const savedPasswordsChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => passwords.saved));
+const attachedChanges = Stream.unwrap(Effect.map(Attachments, (service) => SubscriptionRef.changes(service.state)));
+const paperChanges = Stream.unwrap(Effect.map(PaperReading, (service) => SubscriptionRef.changes(service.state)));
+const attachedStores = new WeakMap<Runtime, ValueStore<Attached>>();
+const paperStores = new WeakMap<Runtime, ValueStore<PaperOnScreen>>();
 const replyOfferChanges = Stream.unwrap(Effect.map(ReplyControls, (controls) => controls.state));
 const graceHandChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.hand));
 const okCheckChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.okChecks));
 const earlierAttemptChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.earlierAttemptChanges));
+const feeShownChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.feeShownChanges));
+const billPaymentChanges = Stream.unwrap(Effect.map(Handoffs, (handoffs) => SubscriptionRef.changes(handoffs.payments)));
 const noNumberChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.noNumberChanges));
 const walkthroughPrepChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.prepChanges));
 const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.wakeStatus)));
@@ -286,6 +302,7 @@ const micOpeningChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => St
 const spokenChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.spoken)));
 const streamingChanges = Stream.unwrap(Effect.map(Conversation, (conversation) => SubscriptionRef.changes(conversation.streaming)));
 const agentStartingChanges = Stream.unwrap(Effect.map(Conversation, (conversation) => SubscriptionRef.changes(conversation.agentStarting)));
+const billsChanges = Stream.unwrap(Effect.map(Bills, (bills) => bills.changes));
 const savedDetailsChanges = Stream.unwrap(Effect.map(SavedDetailsService, (details) => details.changes));
 
 const workspaceStores = new WeakMap<Runtime, ValueStore<Workspace | undefined>>();
@@ -304,7 +321,9 @@ const managedHomeStores = new WeakMap<Runtime, ValueStore<HomeCards | undefined>
 const replyOfferStores = new WeakMap<Runtime, ValueStore<ReplyOffer | undefined>>();
 const graceHandStores = new WeakMap<Runtime, ValueStore<GraceHand | undefined>>();
 const okCheckStores = new WeakMap<Runtime, ValueStore<OkCheck>>();
+const feeShownStores = new WeakMap<Runtime, ValueStore<boolean>>();
 const noNumberStores = new WeakMap<Runtime, ValueStore<boolean>>();
+const billPaymentStores = new WeakMap<Runtime, ValueStore<readonly BillPayment[]>>();
 const earlierAttemptStores = new WeakMap<Runtime, ValueStore<readonly Commitment[]>>();
 const walkthroughPrepStores = new WeakMap<Runtime, ValueStore<Prep>>();
 const wakeStatusStores = new WeakMap<Runtime, ValueStore<WakeStatus>>();
@@ -316,6 +335,7 @@ const micOpeningStores = new WeakMap<Runtime, ValueStore<boolean>>();
 const spokenStores = new WeakMap<Runtime, ValueStore<Spoken>>();
 const streamingStores = new WeakMap<Runtime, ValueStore<StreamingReply>>();
 const agentStartingStores = new WeakMap<Runtime, ValueStore<boolean>>();
+const billsStores = new WeakMap<Runtime, ValueStore<BillList>>();
 const savedDetailsStores = new WeakMap<Runtime, ValueStore<SavedDetails>>();
 const minuteStores = new WeakMap<Runtime, SubscriptionStore<Date>>();
 const pageHostCache = new WeakMap<Runtime, PageHost["Service"]>();
@@ -355,6 +375,14 @@ function heardStoreFor(runtime: Runtime) {
   return createReadStreamStore(heardStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.heard))), heardChanges);
 }
 
+function attachedStoreFor(runtime: Runtime) {
+  return createReadStreamStore(attachedStores, runtime, () => runtime.runSync(Effect.flatMap(Attachments, (service) => SubscriptionRef.get(service.state))), attachedChanges);
+}
+
+function paperStoreFor(runtime: Runtime) {
+  return createReadStreamStore(paperStores, runtime, () => runtime.runSync(Effect.flatMap(PaperReading, (service) => SubscriptionRef.get(service.state))), paperChanges);
+}
+
 function micOpeningStoreFor(runtime: Runtime) {
   return createReadStreamStore(micOpeningStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.starting))) > 0, micOpeningChanges);
 }
@@ -375,6 +403,37 @@ function savedDetailsStoreFor(runtime: Runtime) {
   return createReadStreamStore(savedDetailsStores, runtime, () => runtime.runSync(Effect.flatMap(SavedDetailsService, (details) => details.get())), savedDetailsChanges);
 }
 
+function billsStoreFor(runtime: Runtime) {
+  return createReadStreamStore(billsStores, runtime, () => runtime.runSync(Effect.flatMap(Bills, (bills) => bills.get())), billsChanges);
+}
+
+// spec/app/bills.md, "Story: Grace keeps one record of each of my bills"
+export function useBills() {
+  const runtime = useRuntime();
+  const store = billsStoreFor(runtime);
+  const list = useSyncExternalStore(store.subscribe, store.get, store.get);
+  return useMemo(() => {
+    const run = (act: (bills: Bills["Service"]) => Effect.Effect<boolean>) => runtime.runPromise(Effect.flatMap(Bills, act)).catch(() => false);
+    return {
+      list,
+      answer: (mention: BillFound, hers: boolean) => run((bills) => bills.answer(mention, hers)),
+      sayPaid: (billKey: string) => run((bills) => bills.sayPaid(billKey)),
+      remind: (billKey: string) => run((bills) => bills.remind(billKey)),
+      help: (billKey: string) => run((bills) => bills.help(billKey)),
+    };
+  }, [list, runtime]);
+}
+
+// spec/app/bills.md, "Story: See a bill that came by email, and say if it is mine"
+export function useEmailBill(shown: EmailShown | undefined) {
+  const today = useToday();
+  const bills = useBills();
+  const { shortcuts } = useHomeShortcuts();
+  const mail = useMemo(() => shown && billEmailOf(shown, today, [...new Set([...shortcuts.items.map(({ domain }) => domain), ...bills.list.bills.filter(({ hers }) => hers).map(({ site }) => site)])]),
+    [shown, today, shortcuts, bills.list]);
+  return mail && { mail, bills, today, offered: billOffered(bills.list, mail), herAddress: shortcuts.items.find(({ domain }) => domain === mail.mention.site)?.url };
+}
+
 export function useSavedDetails(): SavedDetails {
   const store = savedDetailsStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
@@ -382,6 +441,10 @@ export function useSavedDetails(): SavedDetails {
 
 export function currentPageLayer(runtime: Runtime): PageLayer {
   return runtime.runSync(Effect.flatMap(Effect.service(PageLayers), (m) => m.get()));
+}
+
+export function currentSetup(runtime: Runtime): SetupState {
+  return runtime.runSync(Effect.flatMap(Effect.service(Setup), (m) => m.get()));
 }
 
 export function leaveFullscreenPage(runtime: Runtime): Promise<unknown> {
@@ -421,12 +484,20 @@ export function usePageObservation(): ObservedPage | undefined {
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
+function feeShownStoreFor(runtime: Runtime) {
+  return createReadStreamStore(feeShownStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.feeShown())), feeShownChanges);
+}
+
 function noNumberStoreFor(runtime: Runtime) {
   return createReadStreamStore(noNumberStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.noNumberShown())), noNumberChanges);
 }
 
 function earlierAttemptStoreFor(runtime: Runtime) {
   return createReadStreamStore(earlierAttemptStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.earlierAttempts())), earlierAttemptChanges);
+}
+
+function billPaymentStoreFor(runtime: Runtime) {
+  return createReadStreamStore(billPaymentStores, runtime, () => runtime.runSync(Effect.flatMap(Handoffs, (handoffs) => SubscriptionRef.get(handoffs.payments))), billPaymentChanges);
 }
 
 function walkthroughPrepStoreFor(runtime: Runtime) {
@@ -473,6 +544,8 @@ export function useHomeShortcuts() {
     removeShortcut: (id: string) => runtime.runPromise(service.removeShortcut(id)),
     restoreDefaultShortcuts: () => runtime.runPromise(service.restoreDefaultShortcuts()),
     openShortcut: (id: string) => runtime.runPromise(service.openShortcut(id)),
+    asksForApp: (domain: string) => runtime.runPromise(Effect.flatMap(Effect.service(OfficialApps), (apps) => apps.asks(domain))),
+    answerForApp: (domain: string, appAnswer: AppAnswer) => runtime.runPromise(Effect.flatMap(Effect.service(OfficialApps), (apps) => apps.answer(domain, appAnswer))),
     setHomePage: (page: number) => runtime.runPromise(service.setHomePage(page)),
     setHasPasswords: (hasPasswords: boolean) => runtime.runPromise(service.setHasPasswords(hasPasswords)),
   }), [shortcuts, runtime, service]);
@@ -695,7 +768,7 @@ const selectPasswordGuide = (state: PasswordViewState | undefined): PasswordGuid
 });
 
 const passwordRequests = new WeakMap<Runtime, (revision: number) => Promise<boolean>>();
-const loginFillGuides = new WeakMap<Runtime, () => Promise<boolean>>();
+const savedLoginGuides = new WeakMap<Runtime, () => Promise<boolean>>();
 
 export function usePasswordGuide() {
   const runtime = useRuntime();
@@ -705,12 +778,12 @@ export function usePasswordGuide() {
     request = (revision: number) => runtime.runPromise(Effect.flatMap(Effect.service(Passwords), (service) => service.guideTyped(revision)));
     passwordRequests.set(runtime, request);
   }
-  let guideLoginFill = loginFillGuides.get(runtime);
-  if (!guideLoginFill) {
-    guideLoginFill = () => runtime.runPromise(Effect.flatMap(Effect.service(Passwords), (service) => service.guideLoginFill()));
-    loginFillGuides.set(runtime, guideLoginFill);
+  let guideSavedLogin = savedLoginGuides.get(runtime);
+  if (!guideSavedLogin) {
+    guideSavedLogin = () => runtime.runPromise(Effect.flatMap(Effect.service(Passwords), (service) => service.guideSavedLogin()));
+    savedLoginGuides.set(runtime, guideSavedLogin);
   }
-  return useMemo(() => ({ guide, mic, request, guideLoginFill }), [guide, mic, request, guideLoginFill]);
+  return useMemo(() => ({ guide, mic, request, guideSavedLogin }), [guide, mic, request, guideSavedLogin]);
 }
 
 const pointings: Record<GuidanceKind, GuidePointing["kind"]> = { Look: "point", Tap: "instruction", Done: "confirm" };
@@ -790,7 +863,7 @@ export function workspaceActionsFor(runtime: Runtime): WorkspaceActions {
     confirmGuidedName: (correction: GuidedNameCorrection) => runtime.runPromise(correction.witness.tag === "LocatedSortCategory"
       ? Effect.flatMap(Effect.service(Conversation), (conversation) => conversation.confirmSortName(correction))
       : Effect.flatMap(Effect.service(BrowserGuide), (guide) => guide.confirmName(correction))),
-    continueWalkthrough: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.continueTask())),
+    continueWalkthrough: () => runtime.runPromise(Effect.flatMap(Effect.service(Conversation), (c) => c.continueTask())),
     checkBillApproval: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.checkBillApproval())),
     approveWalkthroughCommitment: () => runtime.runPromise(Effect.flatMap(Effect.service(PageCues), (cues) => cues.approve())),
     declineWalkthroughCommitment: () => runtime.runPromise(Effect.flatMap(Effect.service(PageCues), (cues) => cues.decline())),
@@ -867,6 +940,7 @@ type WebsiteRequestActions = {
   readonly send: (event: WebsiteEvent) => Promise<void>;
   readonly current: () => ReturnType<WebsiteRequests["Service"]["get"]> extends Effect.Effect<infer A, unknown, unknown> ? A : never;
   readonly said: (id: number) => string;
+  readonly suggested: (id: number) => string | undefined;
 };
 
 const websiteActionCache = new WeakMap<Runtime, WebsiteRequestActions>();
@@ -879,6 +953,7 @@ export function websiteRequestActionsFor(runtime: Runtime): WebsiteRequestAction
     send: (event: WebsiteEvent) => runtime.runPromise(host.website(event)),
     current: () => runtime.runSync(Effect.flatMap(Effect.service(WebsiteRequests), (m) => m.get())),
     said: (id: number) => host.said.get(id) ?? "",
+    suggested: (id: number) => host.suggested.get(id),
   };
   websiteActionCache.set(runtime, actions);
   return actions;
@@ -894,6 +969,7 @@ export function useWebsiteRequests() {
     send: actions.send,
     current: actions.current,
     said: actions.said,
+    suggested: actions.suggested,
   }), [requests, can, actions]);
 }
 
@@ -1075,8 +1151,19 @@ export function useOkCheck(): OkCheck {
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
+export function useFeeShown(): boolean {
+  const store = feeShownStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
 export function useNoNumber(): boolean {
   const store = noNumberStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+// spec/app/handoffs.md, "A bill shows the result of the payment begun from it, and no other bill does"
+export function useBillPayments(): readonly BillPayment[] {
+  const store = billPaymentStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
@@ -1088,6 +1175,51 @@ export function useEarlierAttempts(): readonly Commitment[] {
 export function useWalkthroughPrep(): Prep {
   const store = walkthroughPrepStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function useAttached(): Attached {
+  const store = attachedStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+function makeAttachmentActions(runtime: Runtime) {
+  const service = runtime.runSync(Effect.service(Attachments));
+  return {
+    offered: service.offered,
+    camera: service.camera,
+    mayShowPictures: () => runtime.runPromise(service.mayShowPictures()),
+    give: (file: SavedFile, page: number) => runtime.runPromise(service.give(file, page)),
+    takePhoto: () => runtime.runPromise(service.takePhoto()),
+    takeBack: (item: Attachment) => void runtime.runFork(service.takeBack(item)),
+  };
+}
+
+const attachmentActions = new WeakMap<Runtime, ReturnType<typeof makeAttachmentActions>>();
+
+export function useAttachmentActions(): ReturnType<typeof makeAttachmentActions> {
+  const runtime = useRuntime();
+  const known = attachmentActions.get(runtime);
+  if (known) return known;
+  const made = makeAttachmentActions(runtime);
+  attachmentActions.set(runtime, made);
+  return made;
+}
+
+export function usePaperOnScreen(): PaperOnScreen {
+  const store = paperStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+const paperActions = new WeakMap<Runtime, { readonly readAloud: () => void; readonly stop: () => void }>();
+
+export function usePaperActions() {
+  const runtime = useRuntime();
+  const known = paperActions.get(runtime);
+  if (known) return known;
+  const service = runtime.runSync(Effect.service(PaperReading));
+  const made = { readAloud: () => void runtime.runFork(service.readAloud()), stop: () => void runtime.runFork(service.stop()) };
+  paperActions.set(runtime, made);
+  return made;
 }
 
 export function useReplyControlsSnapshot(): ReplyOffer | undefined {
@@ -1282,6 +1414,12 @@ export function useDraft(value: string, typing: boolean, resetKey?: string | num
     if (typed !== null) setTyped(null);
   }
   return [typed ?? value, setTyped];
+}
+
+// spec/app/notices.md, "A notice stays its whole lifetime unless the person closes it or acts"
+export function useLeaveAfterLifetime() {
+  const runtime = useRuntime();
+  return (offer: Offer, leave: () => void) => void runtime.runPromise(Effect.flatMap(Effect.service(NoticeHost), (host) => host.leaveAfterLifetime(offer, leave)));
 }
 
 export function useKeyboardHeight(): number {

@@ -1,3 +1,4 @@
+// spec/app/files.md, "Story: Show Grace a photo or a paper"
 import type { ReactNode } from "react";
 import { cn } from "../lib/cn.ts";
 import { GracePill } from "./Button.tsx";
@@ -26,7 +27,7 @@ export type GraceAttachMenuProps = Omit<MenuProps, "trigger" | "children"> & {
 
 /**
  * The Attach pill of Grace's answer row and its menu, opening upward (prototype `#addB`, `.addpop`).
- * @model spec/app/conversation.md
+ * @model spec/app/files.md
  * @design packages/design-system/design.md#grace
  */
 export function GraceAttachMenu({ options, onChoose, label = "Attach", side = "top", align = "start", sideOffset = 16, className, ...props }: GraceAttachMenuProps) {
@@ -37,7 +38,7 @@ export function GraceAttachMenu({ options, onChoose, label = "Attach", side = "t
       sideOffset={sideOffset}
       className={cn("w-[286px]", className)}
       trigger={
-        <GracePill>
+        <GracePill data-story='spec/app/files.md, "Story: Show Grace a photo or a paper"' data-quint="attach">
           {paperclip}
           {label}
         </GracePill>
@@ -45,7 +46,7 @@ export function GraceAttachMenu({ options, onChoose, label = "Attach", side = "t
       {...props}
     >
       {options.map((option) => (
-        <MenuOption key={option.id} icon={option.icon} className="min-w-[280px]" onSelect={() => onChoose?.(option.id)}>
+        <MenuOption key={option.id} icon={option.icon} data-story='spec/app/files.md, "Story: Show Grace a photo or a paper"' data-quint="leavingAs" data-tablet-only="true" className="min-w-[280px]" onSelect={() => onChoose?.(option.id)}>
           {option.label}
         </MenuOption>
       ))}

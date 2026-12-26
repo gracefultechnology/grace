@@ -192,6 +192,16 @@ lemma lawGeneralRemindersHaveNoAppointmentNotice_ensures(registry: app__accounts
   }
 }
 
+lemma lawFinishedAppointmentHasNoNotice_ensures(registry: app__accounts_Accounts, calendars: seq<CalendarSource>, now: int)
+  ensures (lawFinishedAppointmentHasNoNotice(registry, calendars, now) == true)
+{
+  forall r | r in dueReminders(registry, calendars, now)
+    ensures r.identity.kind.Appointment? ==> r.details.endAt > now
+  {
+    ProofLib.FilterMember((r: CalRow) => ((!r.identity.kind.Appointment?) || (r.details.endAt > now)), shownReminders(registry, calendars), r);
+  }
+}
+
 lemma ReminderMember(registry: app__accounts_Accounts, calendars: seq<CalendarSource>, r: CalRow)
   requires r in shownReminders(registry, calendars)
   ensures showsCalendar(registry, r.key) && !r.identity.kind.Reminder?

@@ -84,4 +84,48 @@ export const reviewedGuides: readonly ReviewedGuide[] = [
       { labels: ["City and State, or ZIP Code™"], typed: true, say: "Type the town or the ZIP code." },
     ] },
   ] },
+  { domain: "weather.gov", checked: "2026-12-24", source: "https://www.weather.gov/", checkedOnTablet: false, tasks: [
+    { name: "See the weather for their town", steps: [
+      { labels: ["Local forecast by \"City, St\" or ZIP code"], typed: true, say: "Type the town and state, or the ZIP code, then tap Go." },
+    ] },
+    { name: "See warnings", steps: [{ labels: ["ACTIVE ALERTS"], say: "Open Active Alerts." }] },
+  ] },
+  { domain: "healthcare.gov", checked: "2026-12-24", source: "https://www.healthcare.gov/", checkedOnTablet: false, tasks: [
+    { name: "Look at plans and prices", steps: [{ labels: ["Browse plans & costs"], say: "Open Browse plans & costs. Looking does not sign them up." }] },
+    { name: "See whether they could pay less", steps: [{ labels: ["Check if you qualify for savings"], say: "Open Check if you qualify for savings." }] },
+    { name: "Reach a person", steps: [{ labels: ["Contact us"], say: "Open Contact us for the phone number." }] },
+    { name: "Open their account", steps: [{ labels: ["Log in"], hers: true, say: "Tap Log in and sign in." }] },
+  ] },
+  { domain: "irs.gov", checked: "2026-12-24", source: "https://www.irs.gov/", checkedOnTablet: false, tasks: [
+    { name: "File for free", steps: [{ labels: ["IRS Free File Explore your free filing options."], say: "Open IRS Free File." }] },
+    { name: "Find a local tax office", steps: [{ labels: ["Find a Local Office"], say: "Open Find a Local Office." }] },
+  ] },
+  { domain: "va.gov", checked: "2026-12-24", source: "https://www.va.gov/", checkedOnTablet: false, tasks: [
+    { name: "See what help veterans can get", steps: [{ labels: ["Get started with VA"], say: "Open Get started with VA." }] },
+    { name: "Open their VA account", steps: [{ labels: ["Sign in to VA.gov"], hers: true, say: "Tap Sign in to VA.gov." }] },
+  ] },
+  { domain: "treasurydirect.gov", checked: "2026-12-24", source: "https://www.treasurydirect.gov/", checkedOnTablet: false, tasks: [
+    { name: "See what an old savings bond is worth", steps: [{ labels: ["Find the Value of My Bond"], say: "Open Find the Value of My Bond." }] },
+    { name: "Learn how to cash in a savings bond", steps: [{ labels: ["Cash In a Savings Bond"], say: "Open Cash In a Savings Bond to read how it works." }] },
+    { name: "Open their account", steps: [{ labels: ["Log In"], hers: true, say: "Tap Log In and sign in." }] },
+  ] },
+  { domain: "annualcreditreport.com", checked: "2026-12-24", source: "https://www.annualcreditreport.com/", checkedOnTablet: false, tasks: [
+    { name: "Understand the free credit reports", steps: [{ labels: ["How it works"], say: "Open How it works." }] },
+    { name: "Put right a mistake on a credit report", steps: [{ labels: ["How do I fix mistakes on my credit report?"], say: "Open How do I fix mistakes on my credit report?" }] },
+    { name: "Watch for identity theft", steps: [{ labels: ["Spotting identity theft"], say: "Open Spotting identity theft." }] },
+  ] },
+  { domain: "login.gov", checked: "2026-12-24", source: "https://www.login.gov/", checkedOnTablet: false, tasks: [
+    { name: "Learn how to make an account", steps: [{ labels: ["Learn how to create an account"], say: "Open Learn how to create an account to read the steps." }] },
+    { name: "Get help signing in", steps: [{ labels: ["Help center"], say: "Open Help center." }] },
+    { name: "Sign in", steps: [{ labels: ["Sign in with Login.gov"], hers: true, say: "Tap Sign in with Login.gov." }] },
+  ] },
+  { domain: "clevelandclinic.org", checked: "2026-12-24", source: "https://my.clevelandclinic.org/", checkedOnTablet: false, tasks: [
+    { name: "Find a doctor", steps: [{ labels: ["Find a Provider"], say: "Open Find a Provider." }] },
+    { name: "Find a hospital or office", steps: [{ labels: ["Locations and Directions"], say: "Open Locations and Directions." }] },
+    { name: "Open their Cleveland Clinic MyChart", steps: [{ labels: ["Access MyChart"], hers: true, say: "Tap Access MyChart and sign in there." }] },
+  ] },
+  { domain: "pbs.org", checked: "2026-12-24", source: "https://www.pbs.org/", checkedOnTablet: false, tasks: [
+    { name: "Watch the station now", steps: [{ labels: ["Live TV"], say: "Open Live TV." }] },
+    { name: "Find a show", steps: [{ labels: ["Shows"], say: "Open Shows, then choose one." }] },
+  ] },
 ];

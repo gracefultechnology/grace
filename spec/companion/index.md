@@ -1,6 +1,6 @@
 # Grace Caregiver Companion App
 
-The Caregiver Companion App (`apps/companion`) is the phone app of the people in Margaret's Care Circle, on iOS and Android, built on Capacitor 8, React 19, Tailwind CSS v4, `@repo/ui`, VibeLang on Effect 4 and the Quint-generated state machines under `gen/`. Susan, her daughter, is its main user. It has three tabs, **Home**, **Calendar** and **People**, one full-screen call that the tabs can shrink to a call bar, a **My page** behind the "You" tile, and a pairing flow shown once. Calls, the people in them and the screen help inside them are the shared [video call model](../shared/calling.md): sharing, who sees and who controls her screen, Face ID before taking control, protected screens and her Stop all live there, and the Companion is one phone in it. Video calling and remote screen control are gated behind two independent default-OFF household flags — `videoCallingEnabled` (default `false`) and `remoteControlEnabled` (default `false`, requiring `videoCallingEnabled`) — so while `videoCallingEnabled` is `false`, calling and screen-control surfaces are hidden and disabled, and while `remoteControlEnabled` is `false` (even when `videoCallingEnabled` is `true`), `Can see her screen`, `Can help on her screen (after Face ID)`, and all screen-mirror/remote-control controls remain hidden and disabled on the Companion. Who each person is, their photo and their independent screen viewing and screen control permissions are the shared [Care Circle](../shared/careCircle.md). The Companion shares symmetric parity with the tablet over generic reminders and appointments, photos and documents, saved details ("What Grace remembers"), and tablet accessibility settings (text size, voice pace, quiet hours). Household passwords, which only an Admin (`PrimaryCaregiver`) could manage, are not offered in the Companion yet. The Companion adds what only the phone does: its pairing, its Home digest, its calendar view, its co-sign sheet, its pushes and what it sends to her tablet.
+The Caregiver Companion App (`apps/companion`) is the phone app of the people in Margaret's Care Circle, on iOS and Android, built on Capacitor 8, React 19, Tailwind CSS v4, `@repo/ui`, VibeLang on Effect 4 and the Quint-generated state machines under `gen/`. Susan, her daughter, is its main user. It has three tabs, **Home**, **Calendar** and **People**, one full-screen call that the tabs can shrink to a call bar, a **My page** behind the "You" tile, and a pairing flow shown once. Calls, the people in them and the screen help inside them are the shared [video call model](../shared/calling.md): sharing, who sees and who controls her screen, Face ID before taking control, protected screens and her Stop all live there, and the Companion is one phone in it. Video calling and remote screen control are gated behind two independent default-OFF household flags — `videoCallingEnabled` (default `false`) and `remoteControlEnabled` (default `false`, requiring `videoCallingEnabled`) — so while `videoCallingEnabled` is `false`, calling and screen-control surfaces are hidden and disabled, and while `remoteControlEnabled` is `false` (even when `videoCallingEnabled` is `true`), `Can see her screen`, `Can help on her screen (after Face ID)`, and all screen-mirror/remote-control controls remain hidden and disabled on the Companion. Who each person is, their photo and their independent screen viewing and screen control permissions are the shared [Care Circle](../shared/careCircle.md). The Companion shares generic reminders and appointments, documents and saved details about her with the household. Household passwords, which only an Admin (`PrimaryCaregiver`) could manage, the tablet's settings, sending photos and clips, and adding a calling photo are not offered in the Companion yet. The Companion adds what only the phone does: its pairing, its Home digest, its calendar view, its co-sign sheet, its pushes and what it sends to her tablet.
 
 The Companion has no Grace entry: nobody talks to Grace from the phone, and Companion words name Grace only for what she observed or prepared. Media is native: the `GraceCall` plugin uses the LiveKit Swift and Android SDKs with CallKit and Telecom, and the browser build uses `livekit-client` behind the same service. `GraceVault` keeps the Keychain or Keystore behind biometrics and device attestation. The Companion never captures the phone's screen and never binds an Android `AccessibilityService`: it only views her shared screen and sends commands over the call's data channel. Every colour is a token role from `packages/design-system/tokens.json`, and her name, as this caregiver calls her, heads every screen.
 
@@ -378,6 +378,8 @@ pure val graceScannerCapturePhoto: NB::NativeCall = {
 > words what Margaret is letting me do, add the photo she will see, wait for
 > her own yes on her tablet, and turn on notifications, without any password.
 
+Adding a photo is not offered yet: nothing on the phone sends the picture to her tablet, so one chosen here would never be seen. The photo step says she sees the caregiver's initials and goes on, and no line offers to add a photo after a call. The photo rules below hold for the day it is offered.
+
 ### The join page names who invited and lists, in words, exactly the access she chose
 
 Opening an invite link or scanning the tablet's code fetches the invite: who invited, her first name, and which of five grants she chose. The page names who invited and says "Susan invited you to Margaret's circle" and "Margaret says yes on her tablet", then one line for each grant she chose and no other: "Can call her", "Can see her screen", "Can help on her screen (after Face ID)", "Can see her calendar" and "Gets her alerts", the Companion's access words, where "her" reads as the name she is called by ("Can see Margaret's screen" on the join page, "Can see Mom's screen" once Susan chose Mom). Helping on her screen comes only with seeing it, and every invite includes video calls. It never says "when you need help". A device that has opened no invite is unpaired and shows nothing of hers.
@@ -493,7 +495,7 @@ pure val memberIdValues = Set("", "senior", "primary", "editor1")
 
 ### The Companion is paired only after her own yes on her tablet, after the photo step
 
-Join creates a passkey bound to the invite and goes to the photo step, so that her tablet shows a face she knows when it asks her. Taking a photo or choosing Later then waits for her. Only her answer on her own tablet moves the phone on: yes to notifications, Not now to a page with **Call her phone**, **Ask again** and **Close**. Ask again works once. Close, or cancelling while waiting, forgets the invite.
+Join creates a passkey bound to the invite and goes to the photo step, so that her tablet shows a face she knows when it asks her. Taking a photo or choosing Later then waits for her. Only her answer on her own tablet moves the phone on: yes to notifications, Not now to a page with **Ask again** and **Close**, and **Call her phone** when her number is known. Ask again works once. Close, or cancelling while waiting, forgets the invite and withdraws from the circle. Until her yes the household shows and tells this phone nothing of hers. An app opened again while she has not said yes goes back to waiting for her. An app opened again, or signed in to again, after her yes is paired at once: the household confirms the membership she said yes to, and nobody is asked again.
 
 ```quint
 pure def canJoinCircle(p: CompanionPairing, by: PairingActor): bool =
@@ -521,6 +523,18 @@ pure def canCancelPairing(p: CompanionPairing, by: PairingActor): bool =
 pure def cancelPairing(p: CompanionPairing, by: PairingActor): CompanionPairing =
   { ...initial, videoCallingEnabled: p.videoCallingEnabled, remoteControlEnabled: p.remoteControlEnabled }
 
+pure def canResumeWaiting(p: CompanionPairing, code: str, inviter: str, name: str, grants: Grants, by: PairingActor): bool =
+  canOpenInvite(p, code, inviter, name, grants, by)
+
+pure def resumeWaiting(p: CompanionPairing, code: str, inviter: str, name: str, grants: Grants, by: PairingActor): CompanionPairing =
+  { ...openInvite(p, code, inviter, name, grants, by), stage: AwaitingSeniorYes, joinedWithPasskey: true }
+
+pure def canRestorePairing(p: CompanionPairing, code: str, inviter: str, name: str, grants: Grants, by: PairingActor): bool =
+  canOpenInvite(p, code, inviter, name, grants, by)
+
+pure def restorePairing(p: CompanionPairing, code: str, inviter: str, name: str, grants: Grants, by: PairingActor): CompanionPairing =
+  { ...openInvite(p, code, inviter, name, grants, by), stage: Paired, joinedWithPasskey: true, seniorSaidYes: true }
+
 pure def isPastSeniorYes(stage: PairingStep): bool =
   stage == NotificationsStep or stage == Paired
 
@@ -530,11 +544,16 @@ pure def alwaysPairedOnlyAfterSeniorYes(p: CompanionPairing): bool =
   (not(isPastSeniorYes(p.stage)) implies not(p.seniorSaidYes))
 
 pure def stepSeniorYesOnlyFromHerTablet(before: CompanionPairing, via: str, after: CompanionPairing): bool =
-  (not(isPastSeniorYes(before.stage)) and isPastSeniorYes(after.stage)) implies via == "seniorAnswerJoin"
+  (not(isPastSeniorYes(before.stage)) and isPastSeniorYes(after.stage)) implies
+    (via == "seniorAnswerJoin" or via == "restorePairing")
 
 pure def lawCaregiverCannotApproveOwnJoin(p: CompanionPairing, yes: bool): bool =
   not(canSeniorAnswerJoin(p, yes, CaregiverTap)) and not(canSeniorAnswerJoin(p, yes, EnclaveRelay)) and
   not(canSeniorAnswerJoin(p, yes, PhoneOs))
+
+pure def lawOnlyTheHouseholdRestoresAPairing(p: CompanionPairing, code: str, inviter: str, name: str, grants: Grants): bool =
+  not(canRestorePairing(p, code, inviter, name, grants, CaregiverTap)) and
+  not(canRestorePairing(p, code, inviter, name, grants, PhoneOs))
 
 pure def lawAskAgainOnlyOnce(p: CompanionPairing): bool =
   p.askAgainUsed implies not(canAskAgain(p, CaregiverTap))
@@ -573,7 +592,7 @@ pure def stepPhotoSavedOnlyWhenStored(before: CompanionPairing, via: str, after:
 
 ### Notifications are on only when the phone's own system granted them
 
-The notifications page asks the phone's system. The Companion says notifications are on only when the system reports the permission granted; Not now, or a refusal, still finishes pairing with them off.
+The notifications page asks the phone's system. The Companion says notifications are on only when the system reports the permission granted; Not now, or a refusal, still finishes pairing with them off. While the system allows them, the app gives the household this phone's current alert address each time it is opened or signed in to, and tries again until the household has it. While the household does not have it, My page says this phone isn't getting alerts and offers **Turn on notifications**.
 
 ```quint
 pure def canNotificationsAnswered(p: CompanionPairing, granted: bool, by: PairingActor): bool =
@@ -597,7 +616,7 @@ pure def stepNotificationsOnOnlyFromTheSystem(before: CompanionPairing, via: str
 
 ### Remove this phone forgets the circle, and the household can end the session
 
-My page ends with **Remove this phone** ("You'll need a new invite to come back"). It, or the household revoking this phone, returns the Companion to unpaired, with nothing of hers kept.
+My page ends with **Remove this phone** ("You'll need a new invite to come back"). It, or the household revoking this phone, returns the Companion to unpaired, with nothing of hers kept. Signing out also stops her alerts on this phone.
 
 ```quint
 pure def canRemoveThisPhone(p: CompanionPairing, by: PairingActor): bool =
@@ -666,6 +685,12 @@ pure val eval_witness_canRemoveThisPhone = (
   ("seniorAnswerJoin", true, SeniorTablet),
   ("skipNotifications", CaregiverTap),
   ("removeThisPhone", CaregiverTap))
+
+pure val eval_witness_canResumeWaiting =
+  ("resumeWaiting", "JOIN42", "Susan", "Margaret", { call: true, screen: false, help: false, calendar: false, alerts: false }, EnclaveRelay)
+
+pure val eval_witness_canRestorePairing =
+  ("restorePairing", "JOIN42", "Susan", "Margaret", { call: true, screen: false, help: false, calendar: false, alerts: false }, EnclaveRelay)
 
 pure val eval_witness_canSyncCompanionVideoCalling = ("syncCompanionVideoCalling", true, EnclaveRelay)
 
@@ -781,9 +806,11 @@ pure val meValues = Set("susan", "david", "senior")
 > stations for her Music, and send her shows by a YouTube link, with "Sent"
 > shown only once her tablet has them.
 
+Photos and clips are not offered yet: the phone does not send the file itself, so one sent from here would never reach her. **Send to** her offers radio stations and shows. The three-minute rule below holds for the day clips are offered.
+
 ### A clip is at most three minutes, at most six stations are kept, and "Sent" shows only on the tablet's report
 
-The **Send to** her button, named as this caregiver calls her (**Send to Mom** for Susan), sends photos and clips to her Photos; a clip longer than three minutes is refused. Her stations are hers: the Companion shows her station list as saved for her household, a caregiver may add a station to it, named with who added it, or remove one (a station sent from here must name who added it, and no later write changes a station already on her list), and her list keeps up to six stations added from the Companion. Shows arrive by a YouTube link. Each item reads "Sending…" until her tablet reports it in its catalogue, and only then "Sent"; a station reads "Sent" once her tablet reports it has her list with that station on it.
+The **Send to** her button, named as this caregiver calls her (**Send to Mom** for Susan), sends stations to her Music and shows to her Videos; a clip, once offered, longer than three minutes is refused. Her stations are hers: the Companion shows her station list as saved for her household, a caregiver may add a station to it, named with who added it, or remove one (a station sent from here must name who added it, and no later write changes a station already on her list), and her list keeps up to six stations added from the Companion. Shows arrive by a YouTube link, named with who added them, and stay on her list when another is sent; Watch on her tablet opens the link in Internet. Each item reads "Sending…" until her tablet reports it has it, and only then "Sent", also after the Companion is closed and opened again; a station reads "Sent" once her tablet reports it has her list with that station on it.
 
 ```quint
 pure val maxClipSeconds: int = 180

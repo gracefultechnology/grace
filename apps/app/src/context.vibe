@@ -24,15 +24,20 @@ import { type GuidedManagedSelection, surfaceOwner } from "./managedReads.vibe"
 import { isSecureOrLoopbackUrl } from "./origin.ts"
 import { namesCode, withhold } from "./private.ts"
 import { CarePlatform } from "./carePlatform.vibe"
-import { remindersOn, reminderTabletStatus, type TabletReminder } from "./care/reminders.ts"
+import { reminderPlanWords, remindersOn, reminderTabletStatus, type TabletReminder } from "./care/reminders.ts"
 import { dayOf } from "./calendarWindow.vibe"
 import { actionKinds } from "./actionVocabulary.ts"
+import { Bills, billsTold } from "./bills.vibe"
+import type { BillList } from "../gen/app__bills.effect.vibe"
+import type { FactKind } from "../gen/app__memory.effect.vibe"
+import { kindsToldTo } from "../gen/app__savedDetails.effect.vibe"
 import { SavedDetailsService } from "./savedDetails.vibe"
 import { webView } from "./surfacePlugin.ts"
-import { billLines } from "./billFacts.ts"
+import { billLines, payWords } from "./billFacts.ts"
 import { observedOnActiveTab, Walkthrough, type HouseholdCaregiver } from "./walkthrough.vibe"
 import { formatRedactedPageLines, MAX_REDACTED_CONTROLS, type NotedPageDetail, type RedactedPageSummary, type WalkthroughTrajectoryEntry } from "./walkthrough.schema.ts"
 import { billTargets, finalPaymentButtons, targetNames } from "./billPage.ts"
+import { type KeptThing, Machine as Intentions } from "../gen/app__intents.effect.vibe"
 import { noVisit } from "../gen/app__siteGuides.ts"
 import { termsBarAutomation } from "./knownSites.ts"
 import { guidedPage, guideElements } from "./siteGuides.ts"
@@ -48,17 +53,20 @@ export type Scene = {
   readonly calendars: CalendarSource[]
   readonly reminders?: readonly TabletReminder[]
   readonly reminderDraft?: TabletReminder | null
+  readonly later?: readonly KeptThing[]
   readonly pending: Pending
   readonly content: (account: number, ref: string) => MailContent | undefined
   readonly pageSummary?: RedactedPageSummary
   readonly pageTargets?: readonly string[]
   readonly walkthroughHistory?: readonly WalkthroughTrajectoryEntry[]
   readonly walkthroughDetails?: readonly NotedPageDetail[]
-  readonly savedDetails?: readonly { readonly kind: string; readonly value: string }[]
+  readonly savedDetails?: readonly FactKind[]
   readonly finalButtonCaregiver?: HouseholdCaregiver
   readonly noNumberShown?: boolean
+  readonly feeShown?: boolean
   readonly lookFirst?: string
   readonly bill?: readonly string[]
+  readonly bills?: BillList
   readonly siteGuide?: readonly string[]
 }
 
@@ -82,6 +90,8 @@ export effect function looker() {
   const walkthrough = try Effect.serviceOption(Walkthrough)
   const savedDetailsService = try Effect.serviceOption(SavedDetailsService)
   const care = try Effect.serviceOption(CarePlatform)
+  const billList = try Effect.serviceOption(Bills)
+  const kept = try Effect.serviceOption(Intentions)
   const visit = try Ref.make(noVisit)
   return effect (refreshPage = true): Scene!! => {
     const registry = try accounts.get()
@@ -123,12 +133,14 @@ export effect function looker() {
       : undefined
     // spec/app/billKind.md, "A page proves a payment only by saying so beside a number read from it, and a possible failure is not a failure"
     const noNumberShown = pageSummary !== undefined && Option.isSome(walkthrough) && (try walkthrough.value.noNumberShown())
+    const feeShown = Option.isSome(walkthrough) && (try walkthrough.value.feeShown())
     // spec/app/workspace.md, "After a restart her saved attempts come back, and one that may have been sent is looked at before another"
     const [earlier] = Option.isSome(walkthrough) ? try walkthrough.value.earlierAttempts() : []
     // spec/app/prep.md, "Story: Understand the bill before deciding how to pay"
     const prep = Option.isSome(walkthrough) ? try walkthrough.value.prepState() : undefined
     const today = dayOf(try Clock.currentTimeMillis)
-    const bill = prep === undefined ? [] : try Effect.orDie(Effect.try(() => billLines(prep, today)))
+    const review = Option.isSome(walkthrough) ? try walkthrough.value.billReview() : "NoReviewShown"
+    const bill = prep === undefined ? [] : try Effect.orDie(Effect.try(() => billLines(prep, today, review)))
     const walkthroughHistory = Option.isSome(walkthrough) && mayReadBrowser(current) && !privateSurfaceActive(current) && current.execution.phase !== "Idle"
       ? (try walkthrough.value.trajectory())
       : undefined
@@ -136,13 +148,14 @@ export effect function looker() {
       ? (try walkthrough.value.notedDetails())
       : undefined
     const savedDetails = Option.isSome(savedDetailsService)
-      ? (try savedDetailsService.value.storedFacts())
+      ? kindsToldTo(try savedDetailsService.value.get(), current.device.surface === "Browser" ? URL.parse(tabUrl(activeTab(current.browser)))?.origin ?? "" : "")
       : undefined
     const schedule = Option.isSome(care) && !privateSurfaceActive(current) ? try care.value.snapshot() : undefined
     return {
       workspace: current,
       reminders: schedule?.reminders,
       reminderDraft: schedule?.reminderDraft,
+      ...(Option.isSome(kept) && !privateSurfaceActive(current) ? { later: (try kept.value.get()).things } : {}),
       registry,
       emailAccess: emailAccessOf(try setup.get(), webView.window.location.hash),
       mail,
@@ -153,7 +166,9 @@ export effect function looker() {
       ...(pageSummary ? { pageSummary, pageTargets } : {}),
       ...(finalButtonCaregiver ? { finalButtonCaregiver } : {}),
       ...(noNumberShown ? { noNumberShown } : {}),
+      feeShown,
       ...(bill.length > 0 ? { bill } : {}),
+      ...(Option.isSome(billList) ? { bills: try billList.value.get() } : {}),
       ...(earlier ? { lookFirst: `${lookFirstWords(earlier)} It was on ${URL.parse(earlier.key.origin)?.host ?? "that website"}.` } : {}),
       ...(guided && guided.lines.length > 0 ? { siteGuide: guided.lines } : {}),
       ...(walkthroughHistory && walkthroughHistory.length > 0 ? { walkthroughHistory } : {}),
@@ -596,17 +611,14 @@ function formatMinorUnits(amount: number, currency: string): string {
   return currency === "USD" || currency === "" ? `$${major}` : `${major} ${currency}`
 }
 
-function commitmentProposalLine(w: Workspace): string {
+function commitmentProposalLine(w: Workspace, today: number, feeShown: boolean): string {
   const { proposal } = w.commitment
   if (proposal.tag === "WalkthroughTerms") {
     const wt = proposal.walkthrough
     const cost = wt.priced && wt.cost > 0 ? `, amount ${formatMinorUnits(wt.cost, wt.currency)}` : wt.priced ? ", amount $0.00" : ""
     return `${wt.summary}${cost}, ${wt.recurring ? "recurring" : "one-time"}`
   }
-  if (proposal.tag === "PayTerms") {
-    const pay = proposal.pay
-    return `payment ${formatMinorUnits(pay.amount, pay.currency)} (fee ${formatMinorUnits(pay.fee, pay.currency)}) from ${pay.funding}`
-  }
+  if (proposal.tag === "PayTerms") return `payment of ${payWords(proposal.pay, today, feeShown)}`
   if (proposal.tag === "BookTerms") {
     const book = proposal.book
     return `${book.service}${book.slot.venue ? ` at ${book.slot.venue}` : ""}`
@@ -652,6 +664,8 @@ export function walkthroughStatusLines(
   w: Workspace,
   history?: readonly WalkthroughTrajectoryEntry[],
   details?: readonly NotedPageDetail[],
+  now = 0,
+  feeShown = false,
 ): readonly string[] {
   const lines: string[] = []
   if (w.execution.phase !== "Idle") {
@@ -678,7 +692,7 @@ export function walkthroughStatusLines(
     }
   }
   if (w.commitment.stage !== "Empty") {
-    const details = commitmentProposalLine(w)
+    const details = commitmentProposalLine(w, dayOf(now), feeShown)
     const ref = w.commitment.reference ? `, reference ${w.commitment.reference}` : ""
     lines.push(`Commitment review: stage ${w.commitment.stage}, fresh ${w.commitment.fresh ? "yes" : "no"}, result ${w.commitment.result}${ref}${details ? ` (${details})` : ""}.`)
     if (w.commitment.stage === "Guarded") {
@@ -687,6 +701,8 @@ export function walkthroughStatusLines(
         lines.push("This payment needs caregiver approval. Do not tell the person to pay, ask for approval, or point to submit.")
       } else if (w.commitment.ok === "OkNotChecked" && w.commitment.live && w.commitment.fresh) {
         lines.push("The tablet could not check whether this payment needs a caregiver's OK. Say you can't check right now, that Check again on the review tries once more, and that the person can still tap the website's button themselves. Do not ask for a yes or point to submit.")
+      } else if (w.commitment.key.kind === "BillPay" && w.commitment.live && w.commitment.fresh && !w.commitment.readBack) {
+        lines.push("The tablet itself reads these exact terms to the person as soon as you are quiet. Do not read them, change them or ask for a yes.")
       } else if (canConfirmCommitment(w, commitmentTokensNow(w), false, "Person")) {
         lines.push("Ask whether the terms look right and wait for Yes, that's right or Cancel. Only the person’s own tap on the website can submit this action.")
       } else if (mayPointAtSubmit(w.commitment)) {
@@ -705,6 +721,12 @@ function reminderContext(s: Scene, now: number): string[] {
   const rows = remindersOn(s.reminders ?? [], today, today)
   const lines = rows.length ? [`Today’s reminders: ${rows.map((r) => `${quoted(cleaned(r.title))} ${r.timeLabel}${r.outcome === "Upcoming" ? "" : ` · ${reminderTabletStatus(r)}`}`).join("; ")}.`] : []
   if (s.reminderDraft) lines.push(`Reminder awaiting confirmation: ${quoted(cleaned(s.reminderDraft.title))} at ${s.reminderDraft.timeLabel}. It has not been saved yet.`)
+  // spec/app/intents.md, "Story: Come back to something I asked for"
+  const kept = (s.later ?? []).map((thing) => {
+    const reminder = s.reminders?.find((r) => r.id === thing.reminder)
+    return `${quoted(cleaned(thing.title))} on ${URL.parse(thing.site)?.host ?? thing.site}${reminder ? `, ${reminderPlanWords(reminder)}` : ""}`
+  })
+  if (kept.length > 0) lines.push(`Kept for later: ${kept.join("; ")}. Only the person opens one, with Open in Reminders.`)
   return lines
 }
 
@@ -731,11 +753,12 @@ export function render(s: Scene, now: number, { notDone, unread }: Last, told: r
     ...targets.length === 0 ? [] : [`Targets you may point at: ${targets.join(", ")}.`],
     `Settings: text size ${session.textSize}, volume ${session.muted ? "muted" : session.volume}, brightness ${session.brightness}, you ${session.voiceOutput ? "speak aloud" : "do not speak aloud"}, pace ${session.pace}.`,
     ...privateView || activeBrowserWalkthrough ? [] : [emailOffered(s.registry, s.emailAccess)],
-    ...!privateView && s.savedDetails && s.savedDetails.length > 0 ? [`Saved details on this tablet: ${s.savedDetails.map((d) => `${d.kind}: ${d.value}`).join(", ")}.`] : [],
+    ...!privateView && s.savedDetails && s.savedDetails.length > 0 ? [`Saved details on this tablet, told to you by kind only: ${s.savedDetails.join(", ")}.`] : [],
+    ...!privateView && s.bills ? billsTold(s.bills, (text) => quoted(cleaned(text)), assistant.conversation.messages.filter(({ author }) => author === "HumanMessage").slice(-3).map(({ text }) => text).join(" ")) : [],
     ...legacy && !privateView && !activeBrowserWalkthrough ? always(s, now) : [],
     ...!privateView && !activeBrowserWalkthrough && (device.surface === "Home" || device.surface === "Calendar" || device.surface === "Reminders") ? reminderContext(s, now) : [],
     ...assistant.activity === "NoTask" ? [] : [`You are helping with: ${assistant.goal}.`],
-    ...walkthroughStatusLines(s.workspace, s.walkthroughHistory, s.walkthroughDetails),
+    ...walkthroughStatusLines(s.workspace, s.walkthroughHistory, s.walkthroughDetails, now, s.feeShown),
     ...privateView ? [] : finalButtonLines(s.finalButtonCaregiver),
     ...privateView || !s.noNumberShown ? [] : [`The result is not known yet. Say exactly: “${noNumberWords}” Do not say it went through.`],
     ...privateView ? [] : s.bill ?? [],

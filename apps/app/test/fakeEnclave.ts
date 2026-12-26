@@ -1,7 +1,8 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/calling.md, "Story: Call someone from the tablet"
-import type { Medicines } from "@repo/concierge";
+import type { Medicines, Services } from "@repo/concierge";
 import { onTestFinished } from "vitest";
 import { createEnclaveClient } from "../src/enclaveClient.vibe";
+import { testServicesFixture } from "./careFixtures.ts";
 
 export type FakeEnclaveRequest = {
   readonly path: string;
@@ -9,6 +10,8 @@ export type FakeEnclaveRequest = {
   readonly body: string;
   readonly authorization: string | null;
 };
+
+type HouseholdServices = Omit<Services, "homeAddress"> & { readonly homeAddress: unknown };
 
 type FetchHandler = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
@@ -30,12 +33,16 @@ export function fakeEnclave(
     readonly refillChannel?: boolean;
     readonly medicines?: Medicines;
     readonly stations?: readonly Record<string, unknown>[];
+    readonly shows?: readonly Record<string, unknown>[];
     readonly grocery?: unknown;
+    readonly calling?: () => Readonly<Record<string, unknown>>;
+    readonly homeServices?: HouseholdServices;
   } = {},
 ) {
   const str = (value: unknown, fallback: string) => (typeof value === "string" && value !== "" ? value : fallback);
   const requests: FakeEnclaveRequest[] = [];
   let auditSeq = 0;
+  let homeServices: HouseholdServices = options.homeServices ?? testServicesFixture();
   const savedStations: { revision: number; data: Record<string, unknown> } = options.stations === undefined
     ? { revision: 0, data: {} }
     : { revision: 1, data: { stations: options.stations, onTablet: [] } };
@@ -79,6 +86,7 @@ export function fakeEnclave(
     }
     if (path === "/api/product/enclave/calling") {
       return ack({
+        ...(options.calling === undefined ? {} : { state: options.calling() }),
         livekit: {
           url: "wss://livekit.grace.test",
           roomName: "grace-household-1",
@@ -146,20 +154,35 @@ export function fakeEnclave(
     }
     if (path === "/api/product/enclave/concierge/home-services") {
       const parsedBody = jsonBody();
-      if (parsedBody.action === "requestQuotes" && parsedBody.category === "Plumber") {
-        const jobId = str(parsedBody.jobId, "job");
-        return ack({
-          candidates: [],
-          searchedPlaces: false,
-          call: {
-            receipt: { callRef: `voice-${jobId}`, poolDid: "+15135550100" },
-            proId: "Mike's Plumbing",
-            businessName: "Mike's Plumbing",
-            source: "TrustedPro",
-          },
-        });
+      if (parsedBody.action === "setUpServices") homeServices = { ...homeServices, setUp: true };
+      if (parsedBody.action === "setServiceCap") homeServices = { ...homeServices, serviceCapCents: Number(parsedBody.serviceCapCents) };
+      if (parsedBody.action === "addTrustedPro") {
+        const proId = str(parsedBody.proId, "pro");
+        homeServices = {
+          ...homeServices,
+          trustedPros: [...homeServices.trustedPros, proId],
+          proPhones: [...homeServices.proPhones, { proId, phone: str(parsedBody.phone, "") }],
+        };
       }
-      return ack({ candidates: [] });
+      if (parsedBody.action === "requestQuotes") {
+        const jobId = str(parsedBody.jobId, "job");
+        const plumber = parsedBody.category === "Plumber" && homeServices.trustedPros.includes("Mike's Plumbing");
+        homeServices = {
+          ...homeServices,
+          jobs: [...homeServices.jobs, {
+            id: jobId, category: parsedBody.category === "Plumber" ? "Plumber" : "Electrician", summary: str(parsedBody.summary, "Help"), phase: "Asking", legwork: "GraceCalls", urgent: false,
+            trustedChecked: true, searchedPlaces: false, pickedPro: "", pickedSlot: 0, pickedRevision: 0, pickedPriceCents: 0, coSignNeeded: false,
+            coSignedBy: "NoTap", coSignedPro: "", coSignedRevision: 0, caregiverDeclined: false, tappedBy: "NoTap", hireTaps: 0, addressReleased: false,
+            bookedEvidence: "", completedBy: "NoTap", invoiceRef: "", cancelling: false,
+          }],
+          asks: plumber && homeServices.trustedPros.includes("Mike's Plumbing") ? [...homeServices.asks, {
+            jobId, proId: "Mike's Plumbing", businessName: "Mike's Plumbing", source: "TrustedPro", status: "Calling",
+            priceKind: "FixedPrice", priceCents: 0, priceHiCents: 0, slot: 0, revision: 0, evidenceRef: "",
+          }] : homeServices.asks,
+        };
+        return ack({ candidates: [], searchedPlaces: false, state: homeServices });
+      }
+      return ack({ candidates: [], ...(method === "GET" && options.homeServices !== undefined ? { state: homeServices } : {}) });
     }
     if (path === "/api/product/enclave/concierge/voice") {
       return ack({ callRef: `voice-${auditSeq + 1}`, poolDid: "+18005550100" });
@@ -175,6 +198,9 @@ export function fakeEnclave(
       }
       return reply({ householdId: "household-1", area: "stations", revision: savedStations.revision, data: savedStations.data });
     }
+    if (path === "/api/product/enclave/companion/media" && method === "GET" && options.shows !== undefined) {
+      return Response.json({ householdId: "household-1", area: "media", revision: 1, data: { clips: [], shows: options.shows, onTablet: [] } }, { status });
+    }
     if (path === "/api/product/enclave/reminders") {
       return ack({ revision: auditSeq + 1, reminders: [] });
     }
@@ -183,6 +209,11 @@ export function fakeEnclave(
     }
     if (path === "/api/product/enclave/device/hardening") {
       return ack({ deviceId: "primary-tablet", revision: auditSeq + 1, state: { enrolled: false } });
+    }
+    if (path === "/api/product/enclave/circle" && body.includes('"inviteMember"')) {
+      auditSeq += 1;
+      const { memberId } = JSON.parse(body) as { memberId: string };
+      return Response.json({ householdId: "household-1", action: "inviteMember", memberId, inviteToken: `code-for-${memberId}`, auditSeq }, { status: 201 });
     }
     if (path.startsWith("/api/product/enclave/")) {
       return ack({}, "household-1");

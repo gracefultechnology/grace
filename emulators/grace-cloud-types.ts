@@ -6,6 +6,7 @@ import {
   buildRenderedSmsOtp,
   SEED_AUTH,
   SEED_CONTACTS,
+  SEED_USERS,
   type RenderedOtpEmail,
   type RenderedSmsOtp,
   type SeedContact,
@@ -438,8 +439,11 @@ export function issueSessionPair(
   const token = makeSessionToken(state.seq);
   const refreshToken = makeRefreshToken(state.seq);
   const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
-  const accountId = opts.accountId ?? `acct-grace-${String(state.seq)}`;
-  const displayName = opts.displayName ?? "Grace Member";
+  const address = email.toLowerCase();
+  const known = Object.values(state.refreshTokens).find((entry) => entry.email.toLowerCase() === address);
+  const seeded = SEED_USERS.find((user) => user.email === address);
+  const accountId = opts.accountId ?? known?.accountId ?? seeded?.accountId ?? `acct-grace-${String(state.seq)}`;
+  const displayName = opts.displayName ?? known?.displayName ?? seeded?.name ?? "Grace Member";
   const session: GraceCloudSession = {
     token,
     refreshToken,

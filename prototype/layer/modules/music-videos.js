@@ -56,12 +56,15 @@ const songOf = (id) => radio.status === 'playing' ? SONGS[id] || '' : '';
 const videoById = (id) => library.list.find((video) => video.id === id) || null;
 const clips = () => library.list.filter((video) => video.kind === 'clip');
 const isNew = (video) => video.kind === 'clip' && !video.seen;
-const newestClip = () => clips().find((video) => !video.seen) || clips()[0] || null;
+const newestClip = (from) => {
+  const sent = clips().filter((video) => !from || video.from === from);
+  return sent.find((video) => !video.seen) || sent[0] || null;
+};
 const minutes = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 const whenOf = (video) => `${video.from} · ${video.kind === 'clip' ? video.day : `${Math.floor(video.seconds / 60)} minutes`}`;
 const NEW_DOT = '<span role="img" aria-label="New" style="display:inline-block;width:12px;height:12px;margin-left:10px;border-radius:50%;background:var(--gx-unread);vertical-align:middle"></span>';
 const captionAt = (video, at) => (video.captions || []).filter(([from]) => at >= from).map(([, line]) => line).pop() || '';
-const callable = (video) => video.kind === 'clip' && !!LAYER.need('calling') && LAYER.need('calling').helpers().includes(video.from);
+const callable = (video) => video.kind === 'clip' && !!LAYER.need('calling') && LAYER.need('calling').helpers().includes(video.from) && LAYER.need('calling').offers(video.from);
 const nextAfter = (video) => library.list[(library.list.indexOf(video) + 1) % library.list.length];
 
 function stationTile(id, size) {
@@ -478,7 +481,8 @@ LAYER.canned((text) => {
       return LAYER.notSetUpSaid('videos');
     }
     const named = library.list.find((entry) => entry.title.toLowerCase().split(/\W+/).some((word) => word.length > 3 && !['plays', 'with', 'from'].includes(word) && text.includes(word)));
-    const video = named || newestClip();
+    const sender = clips().map((entry) => entry.from).find((name) => new RegExp(`\\b${name.toLowerCase()}\\b`).test(text));
+    const video = named || newestClip(sender);
     if (!video) return 'No videos yet. Videos your family sends will appear in Videos.';
     closeVideo();
     LAYER.open('videos');

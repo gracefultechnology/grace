@@ -10,6 +10,7 @@ import { actionableMailBody, inboxTrashVersion, keepMailDraft, localMailDraft, M
 import { messageLinkParts } from "./messageLinks.vibe";
 import { calendarGrid } from "./calendarDisplay.ts";
 import { CalendarReminderRow } from "./Calendar.tsx";
+import { EmailBill } from "./EmailBill.tsx";
 import { useFamilyCalendar } from "./useFamilyCalendar.tsx";
 import { navigation } from "./calendar.vibe";
 import { createDayStarts, dayOf, instant, shownDays } from "./calendarWindow.vibe";
@@ -101,7 +102,7 @@ function MailDraft({ accountId, email, grant, reply, open, onEditing }: {
     let opId = current.operationId;
     let opGrant = approvedGrant;
     if (!checkOnly) {
-      opId = current.operationId || crypto.randomUUID();
+      opId = crypto.randomUUID();
       opGrant = grant;
       const approved = stepMailbox(current, { type: "approveDraft", revision: current.revision }, "MailUser");
       current = stepMailbox(approved, { type: "sendDraft", operationId: opId, recipientValid: true, persisted: true }, "MailHost");
@@ -120,21 +121,37 @@ function MailDraft({ accountId, email, grant, reply, open, onEditing }: {
       Effect.flatMap(ManagedReads, (reads) => reads.sendMail({ accountId, email, grant, draft: payload, checkOnly, replyTo: reply?.source })),
     );
     setNoticeReviewing(false);
-    if (Exit.isSuccess(result) && result.value) {
+    const answer = Exit.isSuccess(result) ? result.value : "unknown";
+    if (answer === "sent") {
       await onEditing?.(false);
+      setSaveFailed(false);
       setApprovedGrant(undefined);
       setMailbox((box) => stepMailbox(box, { type: "sendResult", operationId: opId, resultStatus: "Sent", evidence: opId, persisted: true }, "MailConnector"));
+    } else if (answer === "notSent") {
+      setApprovedGrant(undefined);
+      setMailbox((box) => {
+        const failed = stepMailbox(box, { type: "sendResult", operationId: opId, resultStatus: "SendFailed", evidence: "refused", persisted: true }, "MailConnector");
+        return stepMailbox(failed, { type: "editDraft", content: failed.draft }, "MailUser");
+      });
     } else {
       setMailbox((box) => stepMailbox(box, { type: "sendResult", operationId: opId, resultStatus: "SendUnknown", evidence: "", persisted: false }, "MailConnector"));
     }
   });
+  const clear = () => startTransition(async () => {
+    const nothing: LocalMailDraft = { recipient: "", subject: "", text: "" };
+    await runtime.runPromiseExit(keepMailDraft(accountId, email, null, reply?.source));
+    await onEditing?.(false);
+    setSaveFailed(false);
+    setApprovedGrant(undefined);
+    setMailbox(initManagedMailbox(accountId, email, nothing, false));
+  });
   const edit = (opened: boolean) => startTransition(async () => {
     await onEditing?.(opened);
     if (opened) {
-      const saved = readSaved();
+      const content = saveFailed ? mailbox.draft : draftContentOf(readSaved());
       setMailbox((box) => {
         const started = stepMailbox(box, { type: "startDraft", reply: false }, "MailUser");
-        return stepMailbox(started, { type: "editDraft", content: draftContentOf(saved) }, "MailUser");
+        return stepMailbox(started, { type: "editDraft", content }, "MailUser");
       });
     } else {
       setMailbox((box) => {
@@ -172,6 +189,7 @@ function MailDraft({ accountId, email, grant, reply, open, onEditing }: {
     </>}
     <label>Message<Textarea required maxLength={8192} value={mailbox.draft.body}
       onChange={(event) => update({ text: event.target.value })} /></label>
+    {mailbox.sendEvidence !== "" && <RetryNotice role="alert">This email wasn’t sent.</RetryNotice>}
     {(saveFailed || mailbox.draftStorage === "DraftStoreFailed") && <RetryNotice role="alert">This browser couldn’t keep the draft.</RetryNotice>}
     <div className="flex gap-3">
       <Button type="button" variant="tinted" size="pill" onClick={() => edit(false)}>Close draft</Button>
@@ -205,6 +223,7 @@ function MailDraft({ accountId, email, grant, reply, open, onEditing }: {
     ) : <>
       <RetryNotice role="status">Grace couldn’t confirm whether Gmail accepted this email. Check Sent before sending another copy.</RetryNotice>
       {approvedGrant === grant && <Button variant="tinted" size="pill" loading={pending} onClick={() => send(true)}>Check send status</Button>}
+      <Button variant="tinted" size="pill" disabled={pending} onClick={clear}>I checked Sent. Clear this draft</Button>
     </>}
   </section>;
 }
@@ -529,6 +548,11 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
     () => (selectedMail?.bodyTextAvailable ? messageLinkParts(selectedMail.bodyText) : undefined),
     [selectedMail],
   );
+  const billMail = useMemo(() => {
+    const read = actionableMailBody(selectedMail);
+    return read && { ref: `${read.accountId}/${read.message.externalId}`, from: read.message.from, fromAddress: read.message.fromEmail ?? "", subject: read.message.subject,
+      body: read.bodyText, spam: read.message.labels?.includes("SPAM") === true, authentication: read.authenticationResults };
+  }, [selectedMail]);
   const uniqueAttachments = useMemo(() => dedupeAttachments(selectedMail?.attachments), [selectedMail]);
 
   const person = account?.graceAccount;
@@ -642,6 +666,7 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
         <PageText>{selected.message.from || "Unknown sender"}</PageText>
         <PageText tone="secondary">{day(selected.message.receivedAt)}</PageText>
         {selected.message.labels?.includes("SPAM") && <Alert variant="caution">Gmail marked this message as spam.{selected.message.fromEmail && ` It was sent by ${selected.message.fromEmail}.`}</Alert>}
+        {billMail && snapshot.folder === "inbox" && <EmailBill key={billMail.ref} shown={billMail} />}
         <PageText className="w-full whitespace-pre-wrap">{mailBodyParts ? mailBodyParts.map((part) => {
           if (typeof part === "string") return part;
           const { href } = part;

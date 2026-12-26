@@ -363,8 +363,9 @@ the need's home and stays after its notice leaves, until the need ends. It
 sits on Settings' Email & calendar row while there is no email or an email
 account needs her to sign in again ([Notices](./notices.md) `emailNeedsYou`),
 on the Account row while [her Grace account needs her](./setup.md)
-(`accountNeedsYou`), and on the rail's Settings button for either
-(`settingsNeedsYou`).
+(`accountNeedsYou`), and on What Grace remembers while [a detail waits for her
+Keep](./savedDetails.md) (`detailsNeedHerAnswer`). The rail's Settings button
+shows it for any of the three.
 
 People who help (sidebar nav label `Helpers`, page header `People who help`) exposes Care Circle invite/revoke, Care Plan visibility, Spending limits, and the Activity / Audit log symmetrically with the Companion. Each person's independent `Can see my screen` and `Can control my screen` switches (both off by default) show only when both `videoCallingEnabled` and `remoteControlEnabled` are `true`. Account sits at the top of Settings (with `Your photo` when `videoCallingEnabled` is `true`). What Grace remembers (sidebar nav label `Memory`, page header `What Grace remembers`) exposes Saved details (`Forget this` + Undo, `Forget everything`), `Websites you've visited` + `Sign out of all websites`, and `Open Passwords`.
 
@@ -602,7 +603,7 @@ pure def servicesLineIsLive(kind: HS::ServicesGlanceKind): bool =
   kind == HS::VisitArrived or kind == HS::BookingPro or kind == HS::CancellingVisit or
     kind == HS::AskingPros or kind == HS::DeskLooking
 pure def callingLineIsLive(glance: CL::CallingGlance, callWith: str): bool =
-  glance == CL::OnCallWith({ onCallWho: callWith }) or glance == CL::CallingOut({ callingWho: callWith })
+  glance == CL::OnCallWith or glance == CL::CallingOut({ callingWho: callWith })
 pure def lineShown(connectivity: Connectivity, live: bool): bool = connectivity == Online or not(live)
 pure def lawOfflineRidesShowNoLiveLine(rideKind: RP::RideGlanceKind, connectivity: Connectivity): bool =
   (connectivity != Online and lineShown(connectivity, rideLineIsLive(rideKind)) implies not(rideLineIsLive(rideKind))) and
@@ -620,7 +621,7 @@ pure def lawOfflineCallingShowsNoLiveLine(glance: CL::CallingGlance, callWith: s
   (connectivity == Online implies lineShown(connectivity, callingLineIsLive(glance, callWith))) and
   not(callingLineIsLive(CL::MissedCallFrom({ missedWho: callWith }), callWith))
 pure val callWithValues = Set("david", "susan")
-pure val glanceValues = Set(CL::OnCallWith({ onCallWho: "david" }), CL::CallingOut({ callingWho: "david" }),
+pure val glanceValues = Set(CL::OnCallWith, CL::CallingOut({ callingWho: "david" }),
   CL::MissedCallFrom({ missedWho: "david" }), CL::CallableFaces)
 ```
 
@@ -687,6 +688,8 @@ work prevents a forced sleep. Android can always sleep sooner on its own.
 
 ```quint
 import nativeBridge.* from "../kinds/nativeBridge"
+pure val graceDeviceOfficialAppCall: NativeCall = { plugin: "GraceDevice", method: "officialApp", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val graceDeviceOpenOfficialAppCall: NativeCall = { plugin: "GraceDevice", method: "openOfficialApp", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
 pure val graceDevicePowerDemandCall: NativeCall = { plugin: "GraceDevice", method: "setPowerDemand", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
 pure val lowBatteryPercent: int = 15
 pure val recoveredBatteryPercent: int = 20
@@ -822,7 +825,8 @@ person manually pinning the screen. The option returns when support unpins the
 managed tablet. A website's link to another app, or a reminder's link to the
 calendar app, does not open it, and a website's Open email app or Open
 messages app [says the app could not open](./browserControls.md), while Open
-Grace Email still shows the connected inbox.
+Grace Email still shows the connected inbox. The Spotify tile opens the
+website and [does not ask about Spotify's own app](./shortcuts.md).
 
 ```quint
 type AndroidApp = GraceApp | WebBrowser | AppStore | AndroidSettings | OtherApps

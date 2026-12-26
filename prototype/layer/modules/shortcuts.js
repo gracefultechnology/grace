@@ -40,6 +40,7 @@ const billSite = { id: 'chase', title: 'Chase', subtitle: 'Banking', url: 'https
 const shortcuts = DEFAULT_SHORTCUTS.map((entry) => ({ ...entry }));
 const dialogState = { kind: null, siteId: null, title: '', subtitle: '', url: '', host: '', error: '' };
 const settingsState = { confirmRemoveId: null };
+const spotifyApp = { onTablet: false, opens: true };
 
 const YT_VIDEOS = [
   { id: 'yt-1', title: 'Peaceful Piano & Strings Concert', channel: 'Symphony Hall Live', duration: '42:18', topic: 'piano' },
@@ -406,7 +407,7 @@ function renderTaskRabbit(site) {
       </div>
       <div class="gx-ws-card">
         ${filtered.length ? filtered.map((tasker) => `<div class="gx-ws-row"><div><b>${esc(tasker.name)} · ${esc(tasker.trade)}</b><div class="gx-ws-sub">${esc(tasker.rating)} · ${esc(tasker.slot)} · ${esc(tasker.rate)}</div></div><button class="gx-ws-btn sm" aria-pressed="${selected.id === tasker.id}" data-ax="gx-tr-select:${esc(tasker.id)}">${selected.id === tasker.id ? 'Selected' : 'Select'}</button></div>`).join('') : '<div class="gx-ws-sub" style="margin-bottom:10px">No taskers match that search. Tap All to see everyone.</div>'}
-        ${filtered.length ? `<button class="gx-ws-btn prom" style="margin-top:8px" data-ax="gx-tr-book" data-t="tr-book" data-final="1">Confirm booking with ${esc(selected.name)}</button>` : ''}
+        ${filtered.length ? `<button class="gx-ws-btn prom" style="margin-top:8px" data-ax="gx-tr-book:${esc(selected.id)}" data-t="tr-book" data-final="1">Confirm booking with ${esc(selected.name)}</button>` : ''}
       </div>
     `}
   </div>`;
@@ -507,7 +508,7 @@ function guideForSite(site) {
     const hasSaved = !!(pw && pw.lookupByHost && pw.lookupByHost(site.host));
     if (st.user && st.pass) return { target: 'ws-signin', kind: 'instruction', title: 'Tap Sign in' };
     return hasSaved
-      ? { target: 'ws-pwfill', kind: 'instruction', title: `Tap Fill ${site.title} login` }
+      ? { target: 'ws-pwsaved', kind: 'instruction', title: `Tap Saved ${site.title} login` }
       : { target: 'ws-user', kind: 'instruction', title: 'Tap here, then type' };
   }
   if (site.id === 'youtube') {
@@ -543,7 +544,7 @@ function guideForSite(site) {
 function signInGuide(site) {
   const saved = LAYER.need('passwords')?.lookupByHost(site.host);
   return saved
-    ? `Here’s ${site.title}. Tap Fill ${site.title} login, then tap Sign in yourself.`
+    ? `Here’s ${site.title}. Tap Saved ${site.title} login to show or copy it, type it here, then tap Sign in yourself.`
     : `Here’s ${site.title}. Open Passwords or enter your details, then tap Sign in yourself.`;
 }
 
@@ -617,16 +618,19 @@ function paintToolbar() {
   if (!bar) return;
   const existing = bar.querySelector('.gx-bz-ctx');
   const site = S.view === 'browser' && !S.browserClosed && X.online ? activeBrowserSite() : null;
-  if (!site) {
+  const pw = LAYER.need('passwords');
+  const chase = !site && pw && pw.chaseLoginOffered();
+  if (!site && !chase) {
     if (existing) existing.remove();
     return;
   }
-  const st = webState[site.id];
-  const pw = LAYER.need('passwords');
+  const st = site && webState[site.id];
   const savedLogin = st && st.showLogin && !st.signedIn && !(st.user && st.pass) && pw && pw.lookupByHost ? pw.lookupByHost(site.host) : null;
   let html = '';
-  if (savedLogin) {
-    html = `<button class="gx-bz-ctx gx-bz-login" data-t="ws-pwfill" data-story='spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"' data-quint="browserToolbarAction" data-ax="gx-ws-fill-login:${esc(site.id)}">${axi('key', 18, 2.2)}Fill ${esc(site.title)} login</button>`;
+  if (chase) {
+    html = `<button class="gx-bz-ctx gx-bz-login" data-t="ws-pwsaved" data-story='spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"' data-quint="browserToolbarAction" data-ax="gx-pw-from-chase">${axi('key', 18, 2.2)}Saved Chase login</button>`;
+  } else if (savedLogin) {
+    html = `<button class="gx-bz-ctx gx-bz-login" data-t="ws-pwsaved" data-story='spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"' data-quint="browserToolbarAction" data-ax="gx-shortcut-passwords">${axi('key', 18, 2.2)}Saved ${esc(site.title)} login</button>`;
   } else if (st && st.showLogin && !st.signedIn && !(st.user && st.pass)) {
     html = `<button class="gx-bz-ctx gx-bz-login" data-story='spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"' data-quint="browserToolbarAction" data-ax="gx-shortcut-passwords">Open Passwords</button>`;
   } else if (!findShortcutByHost(site.host) && shortcuts.length < MAX_SHORTCUTS && /^https:\/\//i.test(site.url)) {
@@ -733,6 +737,11 @@ LAYER.dialog('shortcut-add', () => {
       ${dialogState.error ? `<div class="gx-ws-err" role="alert">${esc(dialogState.error)}</div>` : ''}
       <div class="a-btns" style="margin-top:20px"><button class="a-btn prom" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="${editing ? 'editShortcut' : 'addShortcut'}" data-ax="gx-shortcut-add-save">${editing ? 'Save changes' : 'Add to Home'}</button><button class="a-btn" data-ax="gx-shortcut-dlg-close">Cancel</button></div>`;
   }
+  if (dialogState.kind === 'app') {
+    return `<div class="a-h">Open the Spotify app or the website?</div>
+      ${dialogState.error ? `<div class="gx-ws-err" role="alert">${esc(dialogState.error)}</div>` : '<div class="a-b" style="margin-top:8px">Grace can’t see or help inside the Spotify app. When you finish there, open Grace again to come back.</div>'}
+      <div class="a-btns" style="margin-top:20px"><button class="a-btn prom" data-story='spec/app/shortcuts.md, "Story: Choose the Spotify app where my tablet has it"' data-quint="opensTheApp" data-ax="gx-shortcut-app-open">Open the Spotify app</button><button class="a-btn" data-story='spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"' data-quint="openShortcut" data-ax="gx-shortcut-app-website">Use the website</button><button class="a-btn" data-ax="gx-shortcut-dlg-close">Not now</button></div>`;
+  }
   return '';
 });
 
@@ -779,7 +788,17 @@ document.addEventListener('input', (event) => {
   }
 });
 
+function closeShortcutDialog() {
+  dialogState.kind = null;
+  dialogState.error = '';
+  $('axScrim').innerHTML = '';
+}
+
 LAYER.act('shortcut-open', (id) => {
+  if (shortcutDomain(findShortcutById(id)?.host || '') === 'spotify.com' && spotifyApp.onTablet) {
+    Object.assign(dialogState, { kind: 'app', siteId: id, error: '' });
+    return;
+  }
   openShortcutSite(id);
   return false;
 });
@@ -822,11 +841,24 @@ LAYER.act('shortcut-rename', (id) => {
   settingsState.confirmRemoveId = null;
   Object.assign(dialogState, { kind: 'edit', siteId: id, title: site.title, subtitle: site.subtitle, url: site.url, host: site.host, error: '' });
 });
-LAYER.act('shortcut-dlg-close', () => {
-  dialogState.kind = null;
-  dialogState.error = '';
-  $('axScrim').innerHTML = '';
+LAYER.act('shortcut-dlg-close', closeShortcutDialog);
+LAYER.act('shortcut-app-open', () => {
+  if (!spotifyApp.opens) {
+    dialogState.error = 'The Spotify app did not open. You can use the website instead.';
+    return;
+  }
+  closeShortcutDialog();
+  LAYER.tell({ t: 'The Spotify app opened', l: 'Margaret is in Spotify’s own app' });
 });
+LAYER.act('shortcut-app-website', () => {
+  closeShortcutDialog();
+  openShortcutSite(dialogState.siteId);
+  return false;
+});
+LAYER.states('Spotify', () => [
+  { label: spotifyApp.onTablet ? 'Spotify’s own app is not here' : 'Spotify’s own app is here', run: () => { spotifyApp.onTablet = !spotifyApp.onTablet; } },
+  { label: spotifyApp.opens ? 'Spotify’s own app fails to open' : 'Spotify’s own app opens', run: () => { spotifyApp.opens = !spotifyApp.opens; } },
+]);
 LAYER.act('shortcut-set-confirm', (id) => {
   settingsState.confirmRemoveId = id;
 });
@@ -840,25 +872,12 @@ LAYER.act('shortcut-restore', () => {
   restoreDefaultShortcuts();
 });
 
-LAYER.act('ws-fill-login', (siteId) => {
-  const st = webState[siteId];
-  const site = knownSiteById(siteId);
-  const pw = LAYER.need('passwords');
-  const saved = site && pw && pw.lookupByHost ? pw.lookupByHost(site.host) : null;
-  if (!st || !saved) return false;
-  st.loginError = '';
-  st.user = saved.user;
-  st.pass = '••••••••••';
-  resetPageScroll();
-  const pages = LAYER.need('browserPages');
-  if (pages) pages.reply(`[What Margaret just did on the page] Margaret tapped Fill ${site.title} login. Passwords filled her login safely; Grace cannot see it.`, `Your saved ${site.title} login is filled in. Tap Sign in yourself.`);
-});
 LAYER.act('ws-signin', (siteId) => {
   const st = webState[siteId];
   const site = knownSiteById(siteId);
   if (!st || !site) return false;
   if (!st.user.trim() || !st.pass) {
-    st.loginError = 'Choose your saved login or enter your username and password.';
+    st.loginError = 'Type your username and password.';
     return;
   }
   st.signedIn = true;
@@ -978,7 +997,8 @@ LAYER.act('ub-cancel', () => {
 LAYER.act('tr-search', () => { resetPageScroll(); });
 LAYER.act('tr-query', (trade) => { webState.taskrabbit.query = trade; resetPageScroll(); });
 LAYER.act('tr-select', (id) => { webState.taskrabbit.selectedId = id; });
-LAYER.act('tr-book', () => {
+LAYER.act('tr-book', (id) => {
+  webState.taskrabbit.selectedId = id;
   const chosen = TR_TASKERS.find((t) => t.id === webState.taskrabbit.selectedId) || TR_TASKERS[0];
   webState.taskrabbit.phase = 'booked';
   webState.taskrabbit.bookingId = 'TR-904';
@@ -1021,8 +1041,8 @@ LAYER.act('soc-draft', (value) => {
   const post = st && st.posts.find((p) => p.id === postId);
   if (!st) return;
   if (post && post.id === 'fb-2') st.commentDraft = 'Sounds wonderful, I will plan to be there!';
-  else if (post && post.id === 'fb-3') st.commentDraft = 'Those tomatoes look delicious, Robert!';
-  else if (post && post.id === 'ig-2') st.commentDraft = 'What a beautiful sunrise, Sarah!';
+  else if (post && post.id === 'fb-3') st.commentDraft = 'What a beautiful lake, David!';
+  else if (post && post.id === 'ig-2') st.commentDraft = 'Those tulips are beautiful!';
   else if (post && post.id === 'ig-3') st.commentDraft = 'That loaf looks crisp and warm, thank you!';
   else st.commentDraft = key === 'facebook' ? 'These roses look lovely, Susan!' : 'You sound wonderful, Lily!';
 });
@@ -1073,7 +1093,7 @@ LAYER.canned((lower) => {
   return `Here’s ${match.title}. I’ll highlight each step for you, and you tap any final button yourself.`;
 });
 
-LAYER.rule('*', 'HOME SHORTCUTS & UNIVERSAL ASSISTIVE BROWSER: Home has quarter-tile shortcuts in clusters with a Shortcuts header and Edit button for YouTube (Videos), Spotify (Music), Instacart (Delivery), Uber (Rides), TaskRabbit (Home Services), Facebook (Social), Instagram (Social), and Wikipedia (Encyclopedia), plus any website Margaret pins via Add to Home. On EVERY website, you may highlight, scroll, and help fill non-secret fields, and offer Fill <Site> login from Passwords — but Margaret ALWAYS taps Sign in, Sign out, Place order & Pay, Request UberX, Cancel ride, Confirm booking, Cancel booking, Share now, and Post herself.');
+LAYER.rule('*', 'HOME SHORTCUTS & UNIVERSAL ASSISTIVE BROWSER: Home has quarter-tile shortcuts in clusters with a Shortcuts header and Edit button for YouTube (Videos), Spotify (Music), Instacart (Delivery), Uber (Rides), TaskRabbit (Home Services), Facebook (Social), Instagram (Social), and Wikipedia (Encyclopedia), plus any website Margaret pins via Add to Home. On EVERY website, you may highlight, scroll, and help fill non-secret fields, and point out Saved <Site> login, which opens Passwords so she can show or copy it — but Margaret ALWAYS taps Sign in, Sign out, Place order & Pay, Request UberX, Cancel ride, Confirm booking, Cancel booking, Share now, and Post herself.');
 
 LAYER.states('Home shortcuts', () => [
   {
