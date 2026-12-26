@@ -1,18 +1,21 @@
 // spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/browser.md, "Story: Enter a website and understand loading or failure"; spec/app/browser.md, "A load that ends at another address records where the page really is"; spec/app/browser.md, "A load that never starts or never ends becomes the failure view with Reload"; spec/app/browser.md, "The padlock shows only on a page that loaded over a secure connection"; spec/app/websiteRequests.md, "When the app or browser I confirmed does not open, I am told"; spec/app/browser.md, "A page that moves by itself keeps the address the person is typing"; spec/app/browser.md, "Load results must match the tab and request that produced them"; spec/app/browser.md, "Back and Forward move through the selected tab's history"; spec/app/browser.md, "Overflow retains the selected tab and the most recently used other tabs in opening order"; spec/app/browser.md, "Address entry preserves a draft and empty Go gives a visible explanation"; spec/app/browser.md, "Recent websites can be removed individually or cleared after one confirmation"; spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"; spec/app/browser.md, "Stay on a leave-page warning keeps the page she was on"; spec/app/websiteRequests.md, "A website message is answered once with OK, Cancel or typed text"; spec/app/websiteRequests.md, "Story: Save a file a website offers"; spec/app/websiteRequests.md, "Story: Choose a file to send to a website"; spec/app/websiteRequests.md, "Story: Sign in with Google or Facebook on a website"
 import { Effect, Schema } from "effect";
 import { TestClock } from "effect/testing";
-import { expect, inject, it, onTestFinished } from "vitest";
+import { expect, inject, it, onTestFinished, vi } from "vitest";
 import { commands, page, userEvent } from "vitest/browser";
 import { loadWaitSeconds } from "../gen/app__browser.ts";
 import { Machine as PageLayers } from "../gen/app__surface.effect.vibe";
 import { Machine as Setup, planNotRead } from "../gen/app__setup.effect.vibe";
-import { Machine as WebsiteRequests } from "../gen/app__websiteRequests.effect.vibe";
-import type { FilesPort } from "../src/filesPlugin.ts";
-import { sentBy } from "../src/actors.auth.vibe";
+import { initial as noAccounts } from "../gen/app__accounts.ts";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
+import { Machine as WebsiteRequests } from "../gen/app__websiteRequests.effect.vibe";
+import { sentBy } from "../src/actors.auth.vibe";
+import { Instances } from "../src/instances.vibe";
+import type { FilesPort } from "../src/filesPlugin.ts";
+import { localMailDraft } from "../src/managedReads.vibe";
 import { client, script, signIn } from "./cloud.vibe";
 import { androidPagePluginAtItsBoundary, BrowserControl, decisionCloud, launch, SelectorRead, startBrowserReadPlan, typedAddress } from "./journey.tsx";
-import { signInToGrace, startQaProbes } from "./screen.tsx";
+import { browserBillingSnapshot, connected, signInToGrace, startQaProbes } from "./screen.tsx";
 
 const topmost = (element: Element) => {
   const { left, top, width, height } = element.getBoundingClientRect();
@@ -301,6 +304,17 @@ it("Enter a website and understand loading or failure", async () => {
   device.finished("https://example.com/ask");
   await expect.poll(at).toEqual({ url: "https://example.com/ask", load: "Loaded", address: "https://example.com/ask" });
 
+  // spec/app/websiteRequests.md, "A website message is answered once with OK, Cancel or typed text"
+  const answerBox = question.getByRole("textbox", { name: "Your answer" });
+  device.ask("dialogRequested", { dialogId: "tickets-1", kind: "prompt", message: "How many tickets?", defaultText: "2" });
+  await expect.element(answerBox).toHaveValue("2");
+  await userEvent.click(question.getByRole("button", { name: "OK" }));
+  await expect.poll(() => device.called("answerDialog").at(-1)).toMatchObject({ dialogId: "tickets-1", accept: true, text: "2" });
+  device.ask("dialogRequested", { dialogId: "tickets-2", kind: "prompt", message: "How many tickets?", defaultText: "3" });
+  await expect.element(answerBox).toHaveValue("3");
+  await userEvent.click(question.getByRole("button", { name: "Cancel" }));
+  await expect.poll(() => device.called("answerDialog").at(-1)).toMatchObject({ dialogId: "tickets-2", accept: false, text: "" });
+
   const kept = tab().history;
   await go("example.com/away", "https://example.com/away");
   device.ask("dialogRequested", { dialogId: "leave-1", kind: "beforeunload", message: "" });
@@ -380,9 +394,22 @@ it("Enter a website and understand loading or failure", async () => {
   await expectOpenFailed("http://example.com/pay", unavailable);
 
   opening = () => Promise.resolve({ status: "dispatched" });
+  // spec/app/websiteRequests.md, "Another app opens only after my tap and my confirmation"
+  const letter = { url: "mailto:billing@power.localhost", handoff: "send-to", fallbackUrl: null };
+  device.ask("externalLinkRequested", letter);
+  await expect.element(question.getByText("Open an app to send a message?")).toBeVisible();
+  await userEvent.click(question.getByRole("button", { name: "Continue" }));
+  await expect.poll(() => device.called("openExternalLink").at(-1)?.url).toBe(letter.url);
+  await expect.element(question).not.toBeInTheDocument();
+  expect({ surface: workspace().device.surface, openings: openings() }).toEqual({ surface: "Browser", openings: [] });
+
   const dialed = count("openExternalLink");
   const call = { url: "tel:5551234", handoff: "dial", fallbackUrl: null };
   lockTask.active = true;
+  device.ask("externalLinkRequested", letter);
+  await expect.element(question.getByText("This link can't open here.")).toBeVisible();
+  await userEvent.click(question.getByRole("button", { name: "Close" }));
+  await expect.element(question).not.toBeInTheDocument();
   device.ask("externalLinkRequested", call);
   await expect.element(question.getByText("This link can't open here.")).toBeVisible();
   await expect.element(question.getByRole("button", { name: "Open" })).not.toBeInTheDocument();
@@ -396,6 +423,129 @@ it("Enter a website and understand loading or failure", async () => {
   await expect.poll(() => openings().map((o) => o.failed)).toEqual([true]);
   expect(count("openExternalLink")).toBe(dialed);
 }, 180_000);
+
+it(`Write to an address I tapped on a website (spec/app/websiteRequests.md, "Another app opens only after my tap and my confirmation")`, async () => {
+  const cloud = inject("cloud");
+  const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
+  localStorage.clear();
+  localStorage.setItem("accounts", JSON.stringify(connected(noAccounts, "Gmail", "owner@grace.test", "Gmail")));
+  onTestFinished(() => localStorage.clear());
+  const device = androidPagePluginAtItsBoundary();
+  const { runtime, workspace } = await launch(device.plugin, { url: cloud, key: secret });
+  const mailbox = () => runtime.runPromise(Effect.flatMap(Effect.flatMap(Effect.service(Instances), (shelf) => shelf.mail(1)), (box) => box.get()));
+  const openings = () => runtime.runSync(Effect.flatMap(Effect.service(WebsiteRequests), (m) => m.get())).openings;
+  await expect.poll(async () => { const { connection, canSend } = await mailbox(); return { connection, canSend }; }, { timeout: 30_000 }).toEqual({ connection: "Connected", canSend: true });
+  await userEvent.click(page.getByRole("button", { name: "Internet" }));
+  await userEvent.type(page.getByRole("textbox", { name: "Address" }), "power.example{Enter}");
+  await expect.poll(() => device.called("createSurface")).toHaveLength(1);
+  device.started("https://power.example/");
+  device.finished("https://power.example/");
+  await expect.poll(() => workspace().browser.tabs[0].load).toBe("Loaded");
+
+  const question = page.getByRole("alertdialog");
+  const tap = async (url: string) => {
+    device.ask("externalLinkRequested", { url, handoff: "send-to", fallbackUrl: null });
+    await expect.element(question.getByText("Open Email to write to this address?")).toBeVisible();
+    await userEvent.click(question.getByRole("button", { name: "Continue" }));
+  };
+  await tap("mailto:billing@power.localhost?subject=Pay%20now");
+  await expect.poll(() => workspace().device.surface).toBe("Email");
+  const written = await mailbox();
+  expect({ composing: written.composeVisible, to: written.draft.to, subject: written.draft.subject, send: written.sendStatus }).toEqual({ composing: true, to: "billing@power.localhost", subject: "", send: "Composing" });
+  expect(device.called("openExternalLink")).toEqual([]);
+
+  await runtime.runPromise(Effect.flatMap(Effect.service(Workspaces), (m) => m.send({ type: "visit", destination: "Browser" }, sentBy("Person"))));
+  await tap("mailto:other@power.localhost");
+  await expect.poll(() => openings().map((o) => o.failed)).toEqual([true]);
+  expect({ to: (await mailbox()).draft.to, surface: workspace().device.surface }).toEqual({ to: "billing@power.localhost", surface: "Browser" });
+}, 120_000);
+
+// spec/app/setup.md, "A managed draft can be sent only through the current owner grant"
+it.each([true, false])(`Write to a tapped address from my Google mail, may send: %s (spec/app/websiteRequests.md, "Another app opens only after my tap and my confirmation")`, async (maySend) => {
+  const person = { id: "mail-owner", email: "margaret@example.test" };
+  const browserFetch = window.fetch.bind(window);
+  const network = vi.spyOn(window, "fetch").mockImplementation((input, init) => {
+    const { pathname } = new URL(input instanceof Request ? input.url : input, window.location.origin);
+    const respond = (body: unknown) => Promise.resolve(Response.json(body));
+    switch (pathname) {
+      case "/api/auth/session": return respond({ account: person });
+      case "/api/v1/billing/limits": return respond(browserBillingSnapshot());
+      case "/api/v1/eliza/google/status": return respond({
+        accountId: person.id, provider: "google", side: "owner", mode: "cloud_managed", configured: true, connected: true,
+        identity: { email: person.email }, connectionId: "grant-1",
+        grantedCapabilities: ["google.gmail.triage", ...maySend ? ["google.gmail.send"] : []],
+      });
+      case "/api/v1/eliza/google/gmail/triage": return respond({ accountId: person.id, messages: [], nextPageToken: null });
+      default: return browserFetch(input, init);
+    }
+  });
+  localStorage.clear();
+  sessionStorage.clear();
+  localStorage.setItem("accounts", JSON.stringify(connected(noAccounts, "Gmail", "old@grace.test", "Gmail")));
+  onTestFinished(() => {
+    network.mockRestore();
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+  const device = androidPagePluginAtItsBoundary();
+  const { runtime, workspace } = await launch(device.plugin, { native: false });
+  await expect.poll(() => runtime.runSync(Effect.flatMap(Effect.service(Setup), (m) => m.get())).googleLink.tag, { timeout: 30_000 }).toBe("GoogleLinkConnected");
+  await openPortal(device, workspace);
+
+  const question = page.getByRole("alertdialog");
+  const tap = async (url: string, asked: string) => {
+    device.ask("externalLinkRequested", { url, handoff: "send-to", fallbackUrl: null });
+    await expect.element(question.getByText(asked)).toBeVisible();
+    await userEvent.click(question.getByRole("button", { name: "Continue" }));
+  };
+  if (!maySend) {
+    await tap("mailto:billing@power.localhost", "Open an app to send a message?");
+    await expect.poll(() => device.called("openExternalLink").at(-1)?.url).toBe("mailto:billing@power.localhost");
+    expect(workspace().device.surface).toBe("Browser");
+    return;
+  }
+  await tap("mailto:billing@power.localhost?subject=Pay%20now", "Open Email to write to this address?");
+  await expect.poll(() => workspace().device.surface).toBe("Email");
+  await userEvent.click(page.getByRole("button", { name: "Continue draft" }));
+  await expect.element(page.getByRole("textbox", { name: "To" })).toHaveValue("billing@power.localhost");
+  await expect.element(page.getByRole("textbox", { name: "Subject" })).toHaveValue("");
+  expect(device.called("openExternalLink")).toEqual([]);
+
+  await runtime.runPromise(Effect.flatMap(Effect.service(Workspaces), (m) => m.send({ type: "visit", destination: "Browser" }, sentBy("Person"))));
+  await tap("mailto:other@power.localhost", "Open Email to write to this address?");
+  await expect.poll(() => runtime.runSync(Effect.flatMap(Effect.service(WebsiteRequests), (m) => m.get())).openings.map((o) => o.failed)).toEqual([true]);
+  expect(workspace().device.surface).toBe("Browser");
+  expect(await runtime.runPromise(localMailDraft(person.id, person.email))).toMatchObject({ recipient: "billing@power.localhost" });
+}, 120_000);
+
+it(`Websites follow my text size (spec/app/browser.md, "Manual page changes and zoom invalidate observations without restyling the website")`, async () => {
+  const seen: (number | "page")[] = [];
+  let refuses = false;
+  const device = androidPagePluginAtItsBoundary({
+    createSurface: () => { seen.push("page"); return Promise.resolve(); },
+    setTextZoom: ({ percent }: { percent: number }) => {
+      if (refuses) return Promise.reject(new Error("Device unavailable"));
+      seen.push(percent);
+      return Promise.resolve();
+    },
+  });
+  const { runtime, workspace } = await launch(device.plugin, { native: false });
+  const choose = (textSize: "Larger" | "Largest") => runtime.runPromise(Effect.flatMap(Effect.service(Workspaces), (m) =>
+    m.send({ type: "changePreferences", settings: { ...workspace().preferences.session, textSize } }, sentBy("Person"))));
+  const address = page.getByRole("textbox", { name: "Address" });
+  await userEvent.click(page.getByRole("button", { name: "Internet" }));
+  await userEvent.type(address, "example.com{Enter}");
+  await expect.poll(() => seen).toEqual(["page"]);
+  await choose("Largest");
+  await expect.poll(() => ({ seen, zoom: workspace().browser.tabs[0].zoomPercent })).toEqual({ seen: ["page", 150], zoom: 150 });
+  await userEvent.click(page.getByRole("button", { name: "Open a new tab" }));
+  await userEvent.type(address, "example.com/next{Enter}");
+  await expect.poll(() => seen).toEqual(["page", 150, "page", 150]);
+  refuses = true;
+  await choose("Larger");
+  await Effect.runPromise(Effect.sleep("500 millis"));
+  expect({ seen, size: workspace().preferences.session.textSize, zoom: workspace().browser.tabs[1].zoomPercent }).toEqual({ seen: ["page", 150, "page", 150], size: "Larger", zoom: 100 });
+}, 60_000);
 
 function websiteLibrary() {
   const statement = { id: crypto.randomUUID(), kind: "pdf", name: "statement.pdf", savedAt: Date.now(), pages: 1, website: "https://example.com", from: "example.com" };

@@ -9,6 +9,8 @@ export const options: Options = {
   steps: 25,
   receipts: {
     acceptInvite: ["circle-grant-change"],
+    admitMember: ["circle-grant-change"],
+    withdrawJoin: ["circle-grant-change"],
     revokeMember: ["circle-grant-change"],
     setScreenView: ["circle-grant-change"],
     setScreenControl: ["circle-grant-change"],

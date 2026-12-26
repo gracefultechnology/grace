@@ -11,8 +11,10 @@ import { type Event as ProposalEvent, Machine as Proposals, addVisit } from "../
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { application } from "../src/app.vibe";
 import { dayOf, instant } from "../src/calendarWindow.vibe";
+import { AccountActions } from "../src/graceAccount.vibe";
 import { NoticeHost, Reply } from "../src/notices.vibe";
 import { isolateTabletStorage, mockNetworkReach, mount, signInToGrace, startQaProbes, tabletView } from "./screen.tsx";
+import { googleTabletAccount } from "./tabletAccount.ts";
 import "../src/main.css";
 
 beforeAll(() => page.viewport(1280, 800));
@@ -257,6 +259,37 @@ it("Email setup asks once per local day for three days even after a restart", as
     }
   }
 }, 30_000);
+
+// spec/app/notices.md, "Story: See what is waiting on me"
+it("Email setup keeps its count when a check of her Google link fails", async () => {
+  const today = dayOf(Date.now());
+  localStorage.setItem("notices/email-setup", JSON.stringify({ first: today - 2, told: today }));
+  let google: "fails" | "missing" | "connected" = "fails";
+  const account = googleTabletAccount({
+    accountId: "setup-owner", leaseVersion: "setup-lease", email: "reader@example.test", connectionId: "setup-google", connected: () => google === "connected",
+  });
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    account: { ...account, readGoogle: (input) => google === "fails" ? Promise.reject(new Error("The Google link did not answer")) : account.readGoogle(input) },
+  }));
+  await mount(runtime);
+  const state = () => runtime.runPromise(Effect.flatMap(Notices, (m) => m.get()));
+  const refresh = async (next: typeof google) => {
+    google = next;
+    await act(() => runtime.runPromise(Effect.flatMap(AccountActions, (actions) => actions.run({ kind: "refresh" }))));
+  };
+  const signedIn = () => runtime.runPromise(Effect.flatMap(Setup, (setup) => Effect.map(setup.get(), (s) => s.graceAccount.tag)));
+  await expect.poll(signedIn).toBe("GraceDeviceSignedIn");
+  await refresh("missing");
+  const kept = { noEmail: true, emailDays: 2, emailToldToday: true };
+  await expect.poll(state).toMatchObject(kept);
+  await refresh("fails");
+  await refresh("missing");
+  await expect.poll(state).toMatchObject(kept);
+  await expect.element(page.getByRole("status").filter({ hasText: "Add your email" })).not.toBeInTheDocument();
+  await refresh("connected");
+  await expect.poll(state).toMatchObject({ noEmail: false, emailDays: 0, emailToldToday: false });
+});
 
 it('Needs keep a home (spec/app/notices.md, "Story: See what is waiting on me")', async () => {
   // spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"; spec/app/mailboxes.md, "The Home Email card says No email added yet, who needs to sign in, Last updated only while it can’t update, or how many are new"

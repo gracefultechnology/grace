@@ -2,7 +2,7 @@
 
 Rides work like a very simple car service for an older adult. She picks where to go (her next appointment, a saved place or somewhere else she tells Grace), now or later, sees the pickup time, when she gets there, the ride home and about what it costs, and books with one tap of her own on Book ride. Grace may find the place, work out when to leave, fetch the fare from the ride service and point at the button, but she never books, retries or cancels a ride herself. Susan, her caregiver, can book or approve a ride from the Companion with her own tap. Every ride goes to a ride service that has signed a HIPAA business associate agreement (Uber Health or Lyft Concierge), the driver sees only a pickup note, and what the ride is for stays private. A ride to an appointment books the ride home at the same tap, at a set time by default. Live progress (booking, a car on the way, the car at the door, the trip, the arrival, no car coming) comes only from the ride service's own reports, so Grace never claims a ride is booked, coming or there before the service says so. A ride linked to a calendar appointment shows on that appointment, and the Rides glance (accessible via Calendar, voice, saved route, and Companion while the Uber shortcut holds the Rides quarter tile on the active 7/8-stop Home track in `prototype/layer/core.js`) shows the one ride that matters most right now, and nothing older than today. The tablet places no phone calls: Susan has the driver's number in the Companion.
 
-Times are minutes on one clock, and a day is 1440 minutes. Money is in cents. The list of rides holds every ride the household has set up, each keyed by its id; a ride home is a ride of its own, linked to the ride there.
+Times are minutes on one clock, and a day is 1440 minutes. The household's cloud moves the clock: it counts the minutes since 1970 in the household's own time zone, so each day on it is a day of the household's calendar. The tablet keeps its own copy on time the same way. Money is in cents. The list of rides holds every ride the household has set up, each keyed by its id; a ride home is a ride of its own, linked to the ride there.
 
 ## Story: Susan sets up rides
 
@@ -354,7 +354,7 @@ pure def alwaysRequestedFareWasShown(rs: Rides): bool =
 
 ### Only the person's own tap, or a caregiver's in the Companion, books a ride, and the ride home with it
 
-`bookRide` is the tap on Book ride. It needs a quoted ride whose quote has not expired and still fits its appointment. Grace and the ride service can never book it. When the caregiver's OK is needed, the person's tap ("Ask Susan to OK it") asks her instead, and the caregiver's own tap on Approve books it, because the person already chose. A ride home at a set time is booked with the ride service by the same tap, as its own ride picked up at that time from the appointment, at the fare home that was shown; a ride home "When I call for it" is agreed to by that tap and booked later. Changed by the owner's decision of 2026-11-30 (DEC 21): before it, Grace's ride orchestrator could dispatch a ride at or under the fare limit with no tap at all. Changed by the plan of 2026-12-03 (RI-2): before it, Grace sent the ride home at a set time herself when that time came, at the old price.
+`bookRide` is the tap on Book ride. It needs a quoted ride whose quote has not expired and still fits its appointment. Grace and the ride service can never book it. A booking the ride service has not answered yet may be sent again only on such a tap, and only once the service says it never received it; the tablet then says that no car is booked and shows Book ride again. When the caregiver's OK is needed, the person's tap ("Ask Susan to OK it") asks her instead, and the caregiver's own tap on Approve books it, because the person already chose. A ride home at a set time is booked with the ride service by the same tap, as its own ride picked up at that time from the appointment, at the fare home that was shown; a ride home "When I call for it" is agreed to by that tap and booked later. Changed by the owner's decision of 2026-11-30 (DEC 21): before it, Grace's ride orchestrator could dispatch a ride at or under the fare limit with no tap at all. Changed by the plan of 2026-12-03 (RI-2): before it, Grace sent the ride home at a set time herself when that time came, at the old price.
 
 ```quint
 pure def bookableNow(r: Ride, clock: int): bool =
@@ -452,7 +452,7 @@ pure def alwaysOnlyATapBooksARide(rs: Rides): bool =
 
 ### A ride is cancelled only by a person's tap, never automatically, and cancelling the ride there cancels the ride home
 
-The person or a caregiver can cancel a ride that has not picked her up yet, and a ride whose car never came; cancelling the ride there also cancels its ride home if that has not picked her up. Nothing else cancels a ride: a moved appointment or an expired quote waits for a decision, because cancelling can cost a fee. The fee is shown ("Cancel ride? Uber may charge $5.") only when the ride service reports one.
+The person or a caregiver can cancel a ride that has not picked her up yet, and a ride whose car never came; cancelling the ride there also cancels its ride home if that has not picked her up. The ride home is cancelled with the ride service first, and each of the two reads cancelled as soon as the service confirms it, so when only one can be cancelled the next tap finishes the other. Nothing else cancels a ride: a moved appointment or an expired quote waits for a decision, because cancelling can cost a fee. The fee is shown ("Cancel ride? Uber may charge $5.") only when the ride service reports one.
 
 ```quint
 pure def isCancellable(p: RidePhase): bool =
@@ -503,14 +503,14 @@ pure def alwaysDeclineLeavesTheRideUnbooked(rs: Rides): bool =
 
 ### The ride service's reports alone move a booked ride through booking, the car coming, the car here, the trip and the arrival
 
-After the person's tap the ride shows "Booking your ride…" until the ride service accepts the request with its own reference, or refuses it ("Ride not booked"). Then only its reports move the ride: a driver assigned (with first name, car and plate), the car at the door, picked up, dropped off, or no car (no driver found, or the driver cancelled). Grace never infers any of these from a time or an estimate. The time a ride got there, or found no car, is kept so the card can show it for that day only.
+After the person's tap the ride shows "Booking your ride…" until the ride service accepts the request with its own reference, or refuses it ("Ride not booked"). Then only its reports move the ride: a driver assigned (with first name, car and plate), the car at the door, picked up, dropped off, or no car (no driver found, or the driver cancelled). A report that the trip is finished is the arrival, also when an earlier report, such as the pickup, never came. Grace never infers any of these from a time or an estimate. The time a ride got there, or found no car, is kept so the card can show it for that day only.
 
 ```quint
 pure def vendorNextPhase(p: RidePhase, vendorEvent: VendorRideEvent): RidePhase =
   match vendorEvent {
     | CarArrived => if (p == DriverAssigned) CarHere else p
     | PickedUp => if (p == DriverAssigned or p == CarHere) OnTrip else p
-    | DroppedOff => if (p == OnTrip) Arrived else p
+    | DroppedOff => if (p == Requested or p == DriverAssigned or p == CarHere or p == OnTrip) Arrived else p
     | NoDriverFound => if (p == Requested or p == DriverAssigned or p == CarHere) NoCarCame else p
     | DriverCancelled => if (p == Requested or p == DriverAssigned or p == CarHere) NoCarCame else p
     | RequestRefused => if (p == Requested) NoCarCame else p
@@ -578,6 +578,35 @@ pure def alwaysLiveRideCameFromTheService(rs: Rides): bool =
 pure def stepLivePhasesOnlyFromTheService(before: Rides, via: str, after: Rides): bool =
   via == "assignDriver" or via == "reportRideEvent" or
   after.rides.every(a => not(isVendorPhase(a.phase)) or before.rides.some(b => b.id == a.id and b.phase == a.phase))
+```
+
+### The tablet follows the household's record of her rides, and never takes back a request still waiting for its answer
+
+The tablet looks at the household's record again and again and shows what it says. It keeps three things until the record catches up: a ride that was asked for and not yet answered, so it cannot be booked twice; a car she has said she is coming out to; and the flag on a ride whose appointment moved, until the ride has a new time. Rides are matched by their ids, which no two rides share.
+
+```quint
+pure def awaitsAnswer(r: Ride): bool = r.phase == Requested and r.vendorRef == ""
+
+pure def answeredIn(row: Ride): bool = row.vendorRef != "" or row.phase == Cancelled or row.phase == NoCarCame
+
+pure def rideAfterLook(mine: Ride, row: Ride): Ride =
+  if (awaitsAnswer(mine) and not(answeredIn(row))) mine
+  else { ...row,
+    phase: if (mine.phase == OnTrip and row.phase == CarHere) OnTrip else row.phase,
+    noLongerFits: row.noLongerFits or (mine.noLongerFits and mine.whenMin == row.whenMin and mine.calendarRef == row.calendarRef) }
+
+pure def ridesAfterLook(mine: Rides, record: Rides): List[Ride] =
+  record.rides.listMap(row =>
+      mine.rides.foldl(row, (shown, r) => if (r.id == row.id) rideAfterLook(r, row) else shown))
+    .concat(mine.rides.select(r => awaitsAnswer(r) and not(hasRide(record, r.id))))
+
+pure def lawALookAtTheSameRecordChangesNothing(rs: Rides): bool =
+  rs.rides.every(r => rs.rides.every(o => o.id == r.id implies o == r)) implies
+  ridesAfterLook(rs, rs).listMap(r => r.phase) == rs.rides.listMap(r => r.phase)
+
+pure def lawAnUnansweredRequestIsNeverTakenBack(rs: Rides): bool =
+  ridesAfterLook(rs, { ...rs, rides: List() }).listMap(r => r.id) == rs.rides.select(r => awaitsAnswer(r)).listMap(r => r.id) and
+  rs.rides.every(r => awaitsAnswer(r) implies awaitsAnswer(rideAfterLook(r, { ...r, phase: Quoted })))
 ```
 
 ## Story: The ride home

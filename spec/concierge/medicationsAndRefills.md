@@ -46,6 +46,7 @@ type Medicines = {
   pharmacyDelivers: bool,
   copaySpikeThresholdCents: int,
   lastDrugLookupQuery: str,
+  countedDay: int,
   patientIdentity: SecretPatientIdentity
 }
 
@@ -57,6 +58,7 @@ pure val initial: Medicines = {
   pharmacyDelivers: false,
   copaySpikeThresholdCents: 5000,
   lastDrugLookupQuery: "",
+  countedDay: 0,
   patientIdentity: ""
 }
 
@@ -168,9 +170,26 @@ pure def removeMedicine(m: Medicines, medId: str, by: MedActor): Medicines =
 
 ### Every scheduled day that passes lowers the supply, the household can correct it, and the refill offer shows at 7 days or less
 
-Each scheduled day that passes lowers a medicine's supply count, never below zero, independently of generic reminders. The person or a caregiver can set the supply she counted ("Days of pills left"), and can say whether the pharmacy delivers. A medicine with 7 days of supply or less and no refill under way shows the refill offer in Delivery's Medicine refills section, not on reminders, which are plain generic reminders with no medicine type. Changed by the plan of 2026-12-03 (K16): before it, only doses marked done lowered the supply, so a dose taken but not marked left the count too high. Changed by the owner's decision of 2026-12-07: before it, only a caregiver could correct the count or say whether the pharmacy delivers, so Margaret could not keep her own list right without the Companion.
+Each scheduled day that passes lowers a medicine's supply count, never below zero, independently of generic reminders. The count is caught up once for each day of the household's own calendar, before the list is read or changed: every medicine goes down by the days since `countedDay`, and today becomes the counted day. The first time only records the day. So no day is counted twice, and a count she corrects or a medicine she adds is never lowered for days already past. The person or a caregiver can set the supply she counted ("Days of pills left"), and can say whether the pharmacy delivers. A medicine with 7 days of supply or less and no refill under way shows the refill offer in Delivery's Medicine refills section, not on reminders, which are plain generic reminders with no medicine type. Changed by the plan of 2026-12-03 (K16): before it, only doses marked done lowered the supply, so a dose taken but not marked left the count too high. Changed by the owner's decision of 2026-12-07: before it, only a caregiver could correct the count or say whether the pharmacy delivers, so Margaret could not keep her own list right without the Companion. Changed on 2026-12-23: before it, nothing kept the day last counted, so the supply never went down.
 
 ```quint
+pure def daysToCount(m: Medicines, today: int): int =
+  if (m.countedDay <= 0 or today <= m.countedDay) 0 else today - m.countedDay
+
+pure def canCountSupplyDays(m: Medicines, today: int, by: MedActor): bool =
+  by == MedAssistant and today > 0 and today > m.countedDay
+
+pure def countSupplyDays(m: Medicines, today: int, by: MedActor): Medicines = {
+  val passed = daysToCount(m, today)
+  { ...m, countedDay: today, meds: m.meds.listMap(x =>
+      { ...x, daysSupplyRemaining: if (passed >= x.daysSupplyRemaining) 0 else x.daysSupplyRemaining - passed }) }
+}
+
+pure def lawTheSameDayIsNeverCountedTwice(m: Medicines, today: int, by: MedActor): bool =
+  canCountSupplyDays(m, today, by) implies
+    (not(canCountSupplyDays(countSupplyDays(m, today, by), today, by)) and
+     daysToCount(countSupplyDays(m, today, by), today) == 0)
+
 pure def canAdvanceDaysSupply(m: Medicines, medId: str, daysElapsed: int, by: MedActor): bool =
   by == MedAssistant and daysElapsed > 0 and m.meds.some(x => x.medId == medId)
 
@@ -316,11 +335,18 @@ pure val rxCuiValues = Set("617310")
 pure val queryRxCuiValues = Set("", "617310")
 pure val daysSupplyValues = Set(7, 14)
 pure val daysElapsedValues = Set(7)
+pure val todayValues = Set(20800, 20807)
 pure val refillsLeftValues = Set(0, 2)
 pure val expectedCopayValues = Set(1500)
 pure val observedCopayValues = Set(1500, 9500)
 pure val patientIdValues = Set("Margaret Ellis DOB 1944-03-11")
 pure val confirmationRefValues = Set("", "rx-ready-7712")
+pure val mValues = Set(
+  initial,
+  countSupplyDays(
+    addMedicine(initial, "atorvastatin-20", "Atorvastatin 20 mg", "617310", 14, 2, false, 1500, "Margaret Ellis DOB 1944-03-11", SeniorOwner),
+    20800, MedAssistant)
+)
 
 pure def sometimesRoutineRefillCompleted(m: Medicines): bool =
   m.meds.some(x => x.refillStatus == RefillCompleted and x.escalationReason == NoEscalation and x.requestedBy == PersonOnTablet)
@@ -342,6 +368,15 @@ pure def sometimesDrugInfoLookedUp(m: Medicines): bool =
 
 pure def sometimesSupplyCorrectedByACaregiver(m: Medicines): bool =
   m.meds.some(x => x.daysSupplyRemaining == 0)
+
+pure def sometimesSupplyLoweredByTheDaysPassed(m: Medicines): bool =
+  m.countedDay == 20807 and m.meds.some(x => x.daysSupplyRemaining == 0)
+
+pure val eval_witness_sometimesSupplyLoweredByTheDaysPassed = (
+  ("countSupplyDays", 20800, MedAssistant),
+  ("addMedicine", "atorvastatin-20", "Atorvastatin 20 mg", "617310", 7, 2, false, 1500, "Margaret Ellis DOB 1944-03-11", PrimaryCaregiver),
+  ("countSupplyDays", 20807, MedAssistant)
+)
 
 pure val eval_witness_sometimesRoutineRefillCompleted = (
   ("addMedicine", "atorvastatin-20", "Atorvastatin 20 mg", "617310", 14, 2, false, 1500, "Margaret Ellis DOB 1944-03-11", PrimaryCaregiver),

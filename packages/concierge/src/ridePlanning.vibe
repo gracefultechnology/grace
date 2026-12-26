@@ -5,7 +5,6 @@ import { sentBy } from "./actors.auth.vibe"
 import { detectPhiLeak } from "@repo/platform"
 import {
   type Driver,
-  Machine,
   type Mobility,
   type NotAnEvent,
   Rejected as RidePlanningRejected,
@@ -24,6 +23,7 @@ import {
   type TripPurpose,
   type VendorRideEvent,
   type WhenMode,
+  awaitsAnswer,
   boardingBufferFor,
   canBookRide,
   canCancelRide,
@@ -31,9 +31,11 @@ import {
   decodeState as decodeRidesState,
   homeLegNeeded,
   initial as ridePlanningInitial,
-  machine,
+  machineOver,
   rideForEvent,
   rideGlance,
+  ridesAfterLook,
+  tapMayBook,
 } from "../gen/concierge__ridePlanning.effect.vibe"
 
 type RideReceipt = Receipt<"concierge__ridePlanning", "ride-book" | "ride-cancel", RideEvent["type"]>
@@ -51,7 +53,7 @@ import {
 } from "./providers.vibe"
 import type { RideRiderContact } from "./providers/rides.vibe"
 
-export { RidePlanningRejected, boardingBufferFor, canBookRide, canCancelRide, decodeRidesState, homeLegNeeded, rideForEvent, rideGlance, ridePlanningInitial }
+export { RidePlanningRejected, awaitsAnswer, boardingBufferFor, canBookRide, canCancelRide, decodeRidesState, homeLegNeeded, rideForEvent, rideGlance, ridePlanningInitial, ridesAfterLook, tapMayBook }
 export type {
   Driver,
   Mobility,
@@ -135,6 +137,7 @@ export service RidePlanningService {
   static readonly key = "@repo/concierge/RidePlanningService"
   state(): Rides!!
   glance(): RideGlance!!
+  adoptRecord(record: Rides): Rides!!
   setUpRideVendor(provider: RideProvider, by: Sender<RideActor>): Rides!RidePlanningRejected
   configureRides(fareCapCents: number, askEveryTime: boolean, mobility: Mobility, riderPhone: RiderPhone, by: Sender<RideActor>): Rides!RidePlanningRejected
   prepareRide(req: PrepareRideRequest): Rides!(RidePlanningRejected | RidePhiBlocked)
@@ -155,10 +158,11 @@ export service RidePlanningService {
   receiveWithReceipts(raw: unknown, by: Sender<RideActor>): RidePlanningStepWithReceipts!(RidePlanningRejected | NotAnEvent)
 }
 
-export const ridePlanningFromMachine = Layer.effect(
+export const ridePlanningLive = (start: Rides = ridePlanningInitial) => Layer.effect(
   RidePlanningService,
   effect {
-    const rides = try Machine
+    const kept = try Ref.make(start)
+    const rides = try machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
     const dispatchProvider = try RideDispatchProvider
     const gate = try Semaphore.make(1)
 
@@ -193,6 +197,12 @@ export const ridePlanningFromMachine = Layer.effect(
       },
       effect glance() {
         return rideGlance(try rides.get())
+      },
+      effect adoptRecord(record: Rides) {
+        return try gate.withPermits(1)(effect {
+          try Ref.set(kept, record)
+          return try rides.get()
+        })
       },
       // spec/concierge/ridePlanning.md, "Story: Susan sets up rides"
       effect setUpRideVendor(provider: RideProvider, by: Sender<RideActor>) {
@@ -307,9 +317,10 @@ export const ridePlanningFromMachine = Layer.effect(
             }
             const legs = snapshot.rides.filter((r) => (r.id === id || (r.leg === "RideHome" && r.returnOf === id)) && r.vendorRef !== "" && r.phase !== "Cancelled" && r.phase !== "OnTrip" && r.phase !== "Arrived")
             const cancelled: RideCancelReceipt[] = []
-            for (const leg of legs) {
+            for (const leg of [...legs.filter((r) => r.id !== id), ...legs.filter((r) => r.id === id)]) {
               const legKey = opts?.idempotencyKey === undefined ? undefined : `${opts.idempotencyKey}-${leg.id}`
               cancelled.push(try dispatchProvider.cancelTrip(leg.vendorRef, leg.quote.provider, legKey, opts?.correlationId))
+              if (leg.id !== id) try rides.send<RideEvent>({ type: "cancelRide", id: leg.id }, by)
             }
             const state = try rides.send<RideEvent>({ type: "cancelRide", id }, by)
             try recordRideReceipt("ride-cancel", state)
@@ -355,9 +366,6 @@ export const ridePlanningFromMachine = Layer.effect(
     }
   },
 )
-
-export const ridePlanningLive = (start: Rides = ridePlanningInitial) =>
-  Layer.fresh(Layer.provide(Layer.fresh(ridePlanningFromMachine), machine(start)))
 
 export effect function readRidePlanningService() {
   return try (try RidePlanningService).state()

@@ -55,7 +55,7 @@ import { updaterPlugin, type GraceUpdaterPlugin } from "./updaterPlugin.ts"
 import { updates } from "./updates.vibe"
 import { notices } from "./notices.vibe"
 import { savedDetails } from "./savedDetails.vibe"
-import { setupOnboarding, SetupOnboarding } from "./setupOnboarding.vibe"
+import { setupOnboarding, SetupOnboarding, storedSetup } from "./setupOnboarding.vibe"
 import { homeShortcuts } from "./shortcuts.vibe"
 import { handoffs } from "./handoffs.vibe"
 import { elizaWifiStateCall } from "../gen/app__network.effect.vibe"
@@ -184,7 +184,7 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const videoEnabled = videoCallingFlag(platform.care?.videoCallingEnabled)
   const remoteEnabled = remoteControlFlag(platform.care?.remoteControlEnabled ?? platform.care?.call?.remoteControlEnabled, videoEnabled)
   const workspaceAndRequests = Layer.provide(websiteTask, Layer.merge(preferenceWorkspace(records, videoEnabled, remoteEnabled), websiteRequests()))
-  const machines = Layer.provideMerge(library, Layer.mergeAll(storage, workspaceAndRequests, pageLayers(), nativePage(plugin, platform.display ?? preferenceDevice), kept, setup(), localPiiMachine(), updatesMachine(), passwordViews(), mailChoices(), Layer.provide(savedDetails, tabletStorage)))
+  const machines = Layer.provideMerge(library, Layer.mergeAll(storage, workspaceAndRequests, pageLayers(), nativePage(plugin, platform.display ?? preferenceDevice), kept, platform.onboarding === true ? Layer.provide(storedSetup, tabletStorage) : setup(), localPiiMachine(), updatesMachine(), passwordViews(), mailChoices(), Layer.provide(savedDetails, tabletStorage)))
   const withShortcuts = Layer.provideMerge(Layer.provide(homeShortcuts, tabletStorage), machines)
   const onboarded = Layer.provideMerge(Layer.mergeAll(Layer.provide(setupOnboarding, tabletStorage), handoffs), withShortcuts)
   const recoverable = Layer.provideMerge(guidedRecovery(platform.native, host.guidedTasks ?? (platform.native ? guidedTaskRecords : undefined)), onboarded)
@@ -205,7 +205,7 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const noticed = Layer.provideMerge(Layer.provide(notices(wifi, activeReminders, platform.native ? platform.display ?? preferenceDevice : undefined), tabletStorage), cared)
   const deviceAccount = platform.native || platform.account !== undefined
   const shell = Layer.provideMerge(Layer.mergeAll(pageHost, started(platform.onboarding === true), persistPreferences(records), connectivity(wifi), keyboard(plugin), services(cloud, platform.native ? platform.microsoft : undefined), browserGuide(platform.native, host.guideDecision), graceAccount(deviceAccount, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup, platform.display ?? preferenceDevice, platform.native ? platform.privateView : undefined)), noticed)
-  const managed = Layer.provideMerge(Layer.mergeAll(managedReads(deviceAccount, platform.native ? platform.keptAppointments ?? keptAppointmentRecords : undefined), applyDeviceChoices(platform.native ? platform.display ?? preferenceDevice : undefined), fileLibrary(activeAccount), localPii(platform.agent, platform.localPii, platform.privateView ?? privateViewPlugin, platform.vault ?? vault)), shell)
+  const managed = Layer.provideMerge(Layer.mergeAll(managedReads(deviceAccount, platform.native ? platform.keptAppointments ?? keptAppointmentRecords : undefined), applyDeviceChoices(platform.native ? platform.display ?? preferenceDevice : undefined), Layer.provide(fileLibrary(activeAccount), tabletStorage), localPii(platform.agent, platform.localPii, platform.privateView ?? privateViewPlugin, platform.vault ?? vault)), shell)
   const controlled = Layer.provideMerge(conversation(cloud ?? (platform.native || platform.agent !== undefined ? undefined : "browser")), Layer.provideMerge(healthGuard, Layer.provideMerge(replyControls, Layer.provideMerge(agent, managed))))
   const speaking = Layer.provideMerge(graceSpeech(platform.native, platform.wake ?? (platform.native ? wakePlugin : undefined)), controlled)
   return Layer.provideMerge(Layer.mergeAll(reportPowerDemand(platform.native ? platform.display ?? preferenceDevice : undefined), graceTurns(platform.agent), updates(platform.updater ?? (platform.native ? updaterPlugin : undefined))), speaking)

@@ -234,7 +234,7 @@ const stepAdapter = (key: string, raw: unknown, by?: unknown) => {
       body: JSON.stringify({
         pickup: { latitude: 40.01, longitude: -83.02, address: "10 Driver Way" },
         dropoff: { latitude: 40.05, longitude: -83.06, address: "20 Clinic Blvd" },
-        mobility: "Wheelchair",
+        mobility: "Standard",
       }),
     })
   } else if (eventType === "acceptCheckbookWebhook") {

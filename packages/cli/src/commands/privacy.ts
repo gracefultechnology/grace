@@ -77,7 +77,7 @@ const LiveAuditChainSummarySchema = Schema.Struct({
 const decodeLiveAuditChainSummary = Schema.decodeUnknownOption(LiveAuditChainSummarySchema);
 
 const decodeLiveShredResponse = Schema.decodeUnknownOption(LiveShredResponseSchema);
-const LIVE_SHRED_TIMEOUT_MS = 15_000;
+const LIVE_SHRED_TIMEOUT_MS = 5 * 60_000;
 
 function parseShredActor(raw: string | undefined): ShredActor | undefined {
   if (raw === undefined) return "PrivacyOfficer";
@@ -95,11 +95,12 @@ function formatShredLines(report: CryptoShredReport): readonly string[] {
   ];
 }
 
-async function executeLiveEnclaveShred(
+export async function executeLiveEnclaveShred(
   enclaveUrl: URL,
   token: string,
   householdId: number | string,
   opaqueHousehold: string,
+  timeoutMs = LIVE_SHRED_TIMEOUT_MS,
 ): Promise<{ readonly ok: true; readonly report: CryptoShredReport } | { readonly ok: false; readonly message: string }> {
   const endpoint = new URL("/api/product/enclave/privacy/shred", enclaveUrl);
   const fetched = await fetchEnclaveText(
@@ -112,9 +113,16 @@ async function executeLiveEnclaveShred(
       },
       body: JSON.stringify({ confirmHouseholdId: opaqueHousehold }),
     },
-    LIVE_SHRED_TIMEOUT_MS,
+    timeoutMs,
   );
-  if (!fetched.ok) return fetched;
+  if (!fetched.ok) {
+    return {
+      ok: false,
+      message: fetched.timedOut
+        ? "Crypto-shred outcome unknown: the enclave did not answer in time and may still be deleting the data. Check the household key status before running it again."
+        : fetched.message,
+    };
+  }
   const { response, text } = fetched;
   if (!response.ok) {
     const detail = text.trim().slice(0, 500);

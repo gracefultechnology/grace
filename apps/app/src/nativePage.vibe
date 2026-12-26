@@ -141,7 +141,7 @@ export data PageEvent {
   Crashed { id: PageId }
   Started { id: PageId; url: Url | undefined }
   Fullscreen { id: PageId; fullscreen: boolean }
-  Asked { id: PageId; key: RequestKey; ask: Ask; topFrame: boolean; said: string }
+  Asked { id: PageId; key: RequestKey; ask: Ask; topFrame: boolean; said: string; suggested?: string; withoutMailbox?: AppHandoff }
   Downloaded { id: PageId; key: RequestKey; saved: boolean; name: string; type: string }
   Withdrawn { id: PageId; key: RequestKey }
 }
@@ -241,7 +241,8 @@ effect function reported(heard: Heard) {
 
 effect function offered(device: LockTaskDevice | undefined, event: PageEvent) {
   if (event._tag !== "Asked" || event.ask.tag !== "OtherApp") return event
-  return PageEvent.Asked({ ...event, ask: { ...event.ask, handoff: offeredHandoff(try pinned(device), event.ask.handoff) } })
+  const lockTask = try pinned(device)
+  return PageEvent.Asked({ ...event, ask: { ...event.ask, handoff: offeredHandoff(lockTask, event.ask.handoff) }, withoutMailbox: offeredHandoff(lockTask, "SendToApp") })
 }
 
 function surfaceEvents(plugin: SurfacePlugin, device: LockTaskDevice | undefined) {
@@ -260,7 +261,7 @@ function surfaceEvents(plugin: SurfacePlugin, device: LockTaskDevice | undefined
       plugin.addListener("surfaceCrashed", hear(queue, SurfaceCrashed, (e) => PageEvent.Crashed({ id: e.id }))),
       plugin.addListener("pageStarted", hear(queue, PageStarted, (e) => PageEvent.Started({ id: e.id, url: e.url }))),
       plugin.addListener("dialogRequested", hear(queue, DialogRequested, (e) =>
-        PageEvent.Asked({ id: e.id, key: e.dialogId, ask: { tag: "WebsiteMessage", dialog: messages[e.kind] }, topFrame: true, said: e.message }))),
+        PageEvent.Asked({ id: e.id, key: e.dialogId, ask: { tag: "WebsiteMessage", dialog: messages[e.kind] }, topFrame: true, said: e.message, suggested: e.kind === "prompt" ? e.defaultText : undefined }))),
       plugin.addListener("downloadRequested", hear(queue, DownloadRequested, (e) =>
         PageEvent.Asked({ id: e.id, key: e.requestId, ask: { tag: "DownloadOffer", fileName: e.fileName }, topFrame: true, said: "" }))),
       plugin.addListener("downloadFinished", hear(queue, DownloadFinished, (e) => PageEvent.Downloaded({ id: e.id, key: e.requestId, saved: e.status === "saved", name: e.fileName ?? "", type: e.mimeType ?? "" }))),

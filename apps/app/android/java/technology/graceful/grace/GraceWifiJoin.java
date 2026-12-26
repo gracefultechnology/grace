@@ -19,11 +19,12 @@ import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PluginCall;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 @SuppressWarnings("deprecation")
 final class GraceWifiJoin {
- private static final long TIMEOUT_MS = 30_000L;
+ private static final long TIMEOUT_MS = 25_000L;
  private static final long POLL_MS = 1_000L;
  private static final long RADIO_MS = 10_000L;
  private static final long RADIO_POLL_MS = 250L;
@@ -56,6 +57,11 @@ final class GraceWifiJoin {
   boolean shared = security == Security.WPA2 || security == Security.WPA3;
   if (!shared) return password == null;
   return password != null && password.length() >= 8 && password.length() <= 63;
+ }
+
+ // spec/app/network.md, "Only the current OS result can complete or challenge the join"
+ static String unvalidatedStatus(boolean associated) {
+  return associated ? "connected" : "notConnected";
  }
 
  void turnOn(PluginCall call) {
@@ -129,6 +135,7 @@ final class GraceWifiJoin {
   ConnectivityManager.NetworkCallback[] watch = { null };
   Runnable[] poll = { null };
   BroadcastReceiver[] supplicant = { null };
+  AtomicReference<Network> associated = new AtomicReference<>();
   Consumer<String> finish = status -> main.post(() -> {
    if (done[0]) return;
    done[0] = true;
@@ -139,10 +146,12 @@ final class GraceWifiJoin {
   });
   watch[0] = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
    ? new ConnectivityManager.NetworkCallback(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO) {
-     @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) { observe(capabilities, quoted, finish); }
+     @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) { observe(network, capabilities, quoted, associated, finish); }
+     @Override public void onLost(Network network) { associated.compareAndSet(network, null); }
     }
    : new ConnectivityManager.NetworkCallback() {
-     @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) { observe(capabilities, quoted, finish); }
+     @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) { observe(network, capabilities, quoted, associated, finish); }
+     @Override public void onLost(Network network) { associated.compareAndSet(network, null); }
     };
   connectivity.registerNetworkCallback(new NetworkRequest.Builder()
    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
@@ -156,16 +165,17 @@ final class GraceWifiJoin {
   long deadline = SystemClock.elapsedRealtime() + TIMEOUT_MS;
   poll[0] = () -> {
    if (shared && rejectedPassword(id)) finish.accept("wrongPassword");
-   else if (SystemClock.elapsedRealtime() >= deadline) finish.accept("notConnected");
+   else if (SystemClock.elapsedRealtime() >= deadline) finish.accept(unvalidatedStatus(associated.get() != null));
    else main.postDelayed(poll[0], POLL_MS);
   };
   main.postDelayed(poll[0], POLL_MS);
  }
 
- private void observe(NetworkCapabilities capabilities, String quoted, Consumer<String> finish) {
+ private void observe(Network network, NetworkCapabilities capabilities, String quoted, AtomicReference<Network> associated, Consumer<String> finish) {
   WifiInfo info = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && capabilities.getTransportInfo() instanceof WifiInfo shown
    ? shown : wifi.getConnectionInfo();
   if (info == null || !quoted.equals(info.getSSID())) return;
+  associated.set(network);
   if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)) finish.accept("captivePortal");
   else if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) finish.accept("connected");
  }

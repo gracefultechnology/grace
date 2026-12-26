@@ -24,6 +24,32 @@ lemma advanceDaysSupply_ensures(m: Medicines, medId: string, daysElapsed: int, b
   }
 }
 
+lemma countSupplyDays_ensures(m: Medicines, today: int, by_: MedActor)
+  ensures (inv(m) ==> canCountSupplyDays(m, today, by_) ==> alwaysEveryMedicineIsWellFormed(countSupplyDays(m, today, by_)))
+  ensures (inv(m) ==> canCountSupplyDays(m, today, by_) ==> alwaysDrugLookupStripsPatientIdentity(countSupplyDays(m, today, by_)))
+  ensures (inv(m) ==> canCountSupplyDays(m, today, by_) ==> alwaysNoDosageModificationOrClinicalDiagnosis(countSupplyDays(m, today, by_)))
+  ensures (inv(m) ==> canCountSupplyDays(m, today, by_) ==> alwaysOnlyATapRequestsARefill(countSupplyDays(m, today, by_)))
+  ensures (inv(m) ==> canCountSupplyDays(m, today, by_) ==> alwaysAutoRefillRespectsSevenDayWindowAndSafety(countSupplyDays(m, today, by_)))
+  ensures (inv(m) ==> canCountSupplyDays(m, today, by_) ==> stepRefillAskedOnlyAtSevenDaysOrLess(m, countSupplyDays(m, today, by_)))
+{
+  if inv(m) && canCountSupplyDays(m, today, by_) {
+    var a := countSupplyDays(m, today, by_);
+    assert |a.meds| == |m.meds|;
+    forall y | y in a.meds
+      ensures medicineIsSound(y) && refillWasTapped(y) && refillIsSafe(y)
+      ensures (y.refillStatus.RefillIdle? || y.refillStatus.RefillCompleted?) || (exists b :: b in m.meds && ((b.medId == y.medId) && (((b.refillStatus.RefillRequested? || b.refillStatus.RefillHumanEscalated?) || b.refillStatus.RefillReady?) || (b.daysSupplyRemaining <= 7))))
+    {
+      var i :| 0 <= i < |a.meds| && a.meds[i] == y;
+      assert m.meds[i] in m.meds;
+    }
+    if m.lastDrugLookupQuery != "" {
+      var x :| x in m.meds && x.rxCui == m.lastDrugLookupQuery;
+      var i :| 0 <= i < |m.meds| && m.meds[i] == x;
+      assert a.meds[i] in a.meds;
+    }
+  }
+}
+
 lemma correctSupply_ensures(m: Medicines, medId: string, daysSupply: int, by_: MedActor)
   ensures (inv(m) ==> canCorrectSupply(m, medId, daysSupply, by_) ==> alwaysEveryMedicineIsWellFormed(correctSupply(m, medId, daysSupply, by_)))
   ensures (inv(m) ==> canCorrectSupply(m, medId, daysSupply, by_) ==> alwaysDrugLookupStripsPatientIdentity(correctSupply(m, medId, daysSupply, by_)))
