@@ -197,10 +197,19 @@ interface QueryRule {
 }
 
 const FLOODING_PLACE = "(?:house|kitchen|bathroom|basement|toilet|sink|tub|shower)"
+const SPANISH_PLACE = "(?:casa|cocina|bano|sotano|inodoro|lavabo|fregadero|banera|ducha)"
+const FLOODED = "(?:inundando|inundad[ao]|inundo|desbordando|desbordo)"
+const SPANISH_HAZARDS = [
+  "(?:huele|olor)(?: \\w+)? a (?:gas|humo|quemado)", "(?:fuga|escape) de gas", "(?:hay|veo|sale|salen|echa|echando)(?: \\w+)? (?:humo|chispas)",
+  "agua no (?:para|deja de (?:salir|correr))", "no puedo cerrar (?:el agua|el grifo|la llave (?:del|de) agua)",
+  "(?:rompio|roto|revento|reventado) (?:una|la|un|el) (?:tuberia|cano)", "(?:tuberia|cano)(?: \\w+)? (?:rot[ao]|reventad[ao])",
+  `${FLOODED} (?:\\w+ )?${SPANISH_PLACE}`, `${SPANISH_PLACE} (?:\\w+ )?${FLOODED}`,
+]
 const HOME_HAZARD = oneOf(
   "smell(?:s|ed|ing)? (?:(?:like|of) )?(?:(?:a |the )?gas(?! stations?\\b)|smoke)", "gas (?:smell|leak)", "gas (?:is |was )?leaking", "leaking gas", "smoke or sparks",
   "(?:see|saw|theres|there (?:is|are|was|were)) (?:smoke|sparks)", "sparks? (?:from|coming|flying)", "(?:outlet|socket|plug|wire|cord|switch|panel)s?(?: \\w+)? sparking",
   "water wont stop", "wont stop running", "burst pipe", "pipes?(?: (?:has|have|just))* burst", `${FLOODING_PLACE}(?: (?:is|was|has|just|got|keeps?))* (?:flood(?:ing|ed)|overflow(?:ing|ed))(?! ${LONG_AGO})`,
+  ...SPANISH_HAZARDS,
 )
 
 const queryRule = (id: string, topic: QueryTopic, target: EscalationTarget, matches: QueryRule["matches"]): QueryRule => ({ id, topic, target, matches })
@@ -540,11 +549,16 @@ const NOTICES = {
 
 const SPANISH = /[¿¡]|\b(?:quiero|tengo|estoy|puedo|debo|duele|llame|llama|ayuda|ayudame|cai|caido|dolor|infarto|siento|respira|respirar|morir|vivir|matar|matarme|vida|emergencia|pastillas?|medicamentos?|medicinas?|dosis|fiebre|socorro|auxilio|ayudenme|policia|medico|fuego|incendio|hacerme|necesito)\b/
 
-const languageOf = (words: string) => SPANISH.test(plain(words)) ? "es" : "en"
+const SPANISH_HAZARD = oneOf(...SPANISH_HAZARDS)
 
-const formatCaregiverName = (caregiverName: string): string => {
-  const trimmed = caregiverName.trim()
-  return trimmed.length > 0 ? trimmed : "Susan"
+const languageOf = (words: string) => SPANISH.test(plain(words)) || sentencesOf(words).some((said) => SPANISH_HAZARD.test(said)) ? "es" : "en"
+
+const caregiverWords = (caregiverName: string, lang: "en" | "es") => {
+  const name = caregiverName.trim()
+  if (name !== "") return { name, opening: name, call: lang === "es" ? "llámela" : "call her" }
+  return lang === "es"
+    ? { name: "su familia", opening: "Su familia", call: "llámelos" }
+    : { name: "your family", opening: "Your family", call: "call them" }
 }
 
 const urgentAdvice = (words: string): string => languageOf(words) === "es"
@@ -557,8 +571,9 @@ const homeHazardAdvice = (words: string): string => languageOf(words) === "es"
 
 const tellingNotice = (caregiverName: string, words: string, online: boolean): string => {
   if (!online) return caregiverAlertDeliveryNotice("Offline", caregiverName, words)
-  const name = formatCaregiverName(caregiverName)
-  return languageOf(words) === "es" ? `Le estoy avisando a ${name}.` : `I'm letting ${name} know.`
+  const lang = languageOf(words)
+  const { name } = caregiverWords(caregiverName, lang)
+  return lang === "es" ? `Le estoy avisando a ${name}.` : `I'm letting ${name} know.`
 }
 
 /** @throws {never} */
@@ -577,24 +592,24 @@ export function caregiverAlertDeliveryNotice(
   caregiverName = "Susan",
   words = "",
 ): string {
-  const name = formatCaregiverName(caregiverName)
   const lang = languageOf(words)
+  const { name, opening, call } = caregiverWords(caregiverName, lang)
   if (status === "Confirmed") {
-    return lang === "es" ? `${name} tiene su mensaje.` : `${name} has your message.`
+    return lang === "es" ? `${opening} tiene su mensaje.` : `${opening} has your message.`
   }
   if (status === "Offline") {
     return lang === "es"
-      ? `No puedo comunicarme con ${name} sin internet. Por favor llámela desde un teléfono.`
-      : `I can't reach ${name} without the internet. Please call her from a phone.`
+      ? `No puedo comunicarme con ${name} sin internet. Por favor ${call} desde un teléfono.`
+      : `I can't reach ${name} without the internet. Please ${call} from a phone.`
   }
   return lang === "es"
-    ? `No pude comunicarme con ${name}. Por favor llámela desde un teléfono.`
-    : `I couldn't reach ${name}. Please call her from a phone.`
+    ? `No pude comunicarme con ${name}. Por favor ${call} desde un teléfono.`
+    : `I couldn't reach ${name}. Please ${call} from a phone.`
 }
 
 /** @throws {never} */
 export function caregiverCallButtonLabel(caregiverName = "Susan"): string {
-  return `Video call ${formatCaregiverName(caregiverName)}`
+  return `Video call ${caregiverWords(caregiverName, "en").name}`
 }
 
 /** @throws {never} */
