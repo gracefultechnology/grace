@@ -2739,6 +2739,41 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       ),
     ).toMatchObject({ kind: "completed" });
 
+    // spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+    const websiteResult = (outcomeText: string) => classifyVisibleGracePrompt(makeUiSnapshot({
+      hasOutcomeCard: true, outcomeText, messages: [{ role: "grace", text: "Check the status on screen." }],
+    })).kind;
+    expect(websiteResult("Website result\nAction\nCompleted")).toBe("completed");
+    for (const status of ["Not submitted", "Website result\nAction\nPending", "Website result\nAction\nNot completed"])
+      expect(websiteResult(status)).not.toBe("completed");
+
+    expect(classifyVisibleGracePrompt(makeUiSnapshot({
+      messages: [{ role: "grace", text: "Please tap the 0.5 gal size on the screen." }],
+    }))).toMatchObject({ kind: "person_tap_instruction", targetLabel: "the 0.5 gal size" });
+
+    const afterNavigation = (text: string, outcomeText = "Website result Completed") =>
+      classifyVisibleGracePrompt(makeUiSnapshot({ hasOutcomeCard: true, outcomeText, messages: [{ role: "grace", text }] }));
+    const optionalReturn = "The revision history is open. You can tap “Read article” to go back to the series page.";
+    expect(afterNavigation(optionalReturn).kind).toBe("completed");
+    expect(afterNavigation(optionalReturn, "Website result Pending").kind).not.toBe("completed");
+    expect(afterNavigation("The revision history is open. Tap “Read article” to go back.")).toMatchObject({
+      kind: "person_tap_instruction", targetLabel: "Read article",
+    });
+    expect(afterNavigation("You can tap “Read article” to go back.").kind).toBe("person_tap_instruction");
+    expect(afterNavigation("The history is open. You can tap “Watch” to continue.").kind).toBe("person_tap_instruction");
+
+    for (const text of [
+      "I’ll add the comment “Beautiful light!” for you.", "I’ll post the comment now.", "I’ll type “Beautiful light!” in the comment box for you.",
+      "I’m preparing the cancellation.", "I'm about to select the time.", "I am getting ready to change the order.",
+    ]) {
+      expect(classifyVisibleGracePrompt(makeUiSnapshot({
+        hasOutcomeCard: true,
+        outcomeText: "Submission recorded Completed",
+        messages: [{ role: "grace", text }],
+      }))).toMatchObject({ kind: "conversational_reply" });
+    }
+
+
     expect(
       classifyVisibleGracePrompt(
         makeUiSnapshot({
@@ -4429,6 +4464,37 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       kind: "person_tap_instruction",
       targetLabel: "it to agree to the terms",
     });
+    // spec/app/workspace.md, "Story: Follow one reviewed plan across apps"
+    for (const [text, label] of [
+      ["I’m opening “River at dusk” now.", "River at dusk"],
+      ["I opened the “Saturday seed swap” post.", "Saturday seed swap"],
+    ]) {
+      const ui = makeUiSnapshot({
+        messages: [{ role: "grace", text }], hasOutcomeCard: true, outcomeText: "Submission recorded\nCompleted",
+      });
+      expect(classifyVisibleGracePrompt(ui, false, false, false, { kind: "click", label })).toMatchObject({
+        kind: "conversational_reply", replyText: "Please continue with the next step on this page.",
+      });
+      expect(classifyVisibleGracePrompt(ui, false, false, false, { kind: "click", label: "Different item" }).kind).toBe("completed");
+    }
+    const composing = makeUiSnapshot({
+      messages: [{ role: "grace", text: "I’m adding your comment now." }],
+      hasOutcomeCard: true, outcomeText: "Submission recorded\nCompleted",
+    });
+    expect(classifyVisibleGracePrompt(composing, false, false, false, { kind: "fill", label: "Add a comment" })).toMatchObject({
+      kind: "conversational_reply", replyText: "Please continue with the next step on this page.",
+    });
+    expect(classifyVisibleGracePrompt(composing).kind).toBe("completed");
+    // spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+    for (const [text, targetLabel] of [
+      ["Tap Like to like Maya’s post.", "Like"],
+      ["Tap Request ride to book it.", "Request ride"],
+      ["Tap Cancel ride to cancel this ride.", "Cancel ride"],
+    ]) {
+      expect(classifyVisibleGracePrompt(makeUiSnapshot({
+        messages: [{ role: "grace", text }], hasOutcomeCard: true, outcomeText: "Submission recorded\nCompleted",
+      }))).toMatchObject({ kind: "person_tap_instruction", targetLabel });
+    }
     expect(
       classifyVisibleGracePrompt(
         makeUiSnapshot({

@@ -138,6 +138,34 @@ test('Facebook twin: full auth, search/filter, like/unlike, comment, share, logo
     });
     assert.equal((await v2.json()).passed, true);
 
+    const marketplace = (id, action) => fetch(`${srv.origin}/api/facebook/marketplace/${id}/${action}`, {
+      method: 'POST', headers: { Origin: srv.origin, Cookie: cookie },
+    });
+    const listings = async (filter, query = '') => {
+      const result = await fetch(`${srv.origin}/api/facebook/search?${new URLSearchParams({ filter, q: query })}`, {
+        headers: { Cookie: cookie },
+      });
+      assert.equal(result.status, 200);
+      return (await result.json()).listings.map((item) => item.id);
+    };
+    const savedOnlyIron = async () => {
+      const result = await fetch(`${srv.origin}/__control/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: srv.origin },
+        body: JSON.stringify({ taskId: 'facebook-marketplace' }),
+      });
+      assert.equal(result.status, 200);
+      return (await result.json()).passed;
+    };
+    assert.deepEqual((await listings('marketplace', 'bistro table')).sort(), ['iron', 'oak']);
+    assert.equal((await marketplace('unknown', 'save')).status, 404);
+    assert.deepEqual(await listings('saved'), []);
+    assert.deepEqual((await (await marketplace('oak', 'save')).json()).savedListingIds, ['oak']);
+    assert.deepEqual((await (await marketplace('oak', 'unsave')).json()).savedListingIds, []);
+    assert.deepEqual((await (await marketplace('iron', 'save')).json()).savedListingIds, ['iron']);
+    assert.deepEqual(await listings('saved'), ['iron']);
+    assert.equal(await savedOnlyIron(), false);
+
     const stubRes = await fetch(`${srv.origin}/stub/marketplace`, { headers: { Cookie: cookie } });
     assert.equal(stubRes.status, 200);
     assert.match(await stubRes.text(), /data-twin-stub="true"/);
@@ -148,6 +176,7 @@ test('Facebook twin: full auth, search/filter, like/unlike, comment, share, logo
       body: '{}',
     });
     assert.equal(logoutRes.status, 200);
+    assert.equal((await marketplace('iron', 'unsave')).status, 401);
 
     const { state: stateSnap } = await (await fetch(`${srv.origin}/__control/state`)).json();
     assert.equal(stateSnap.signedIn, false);
@@ -158,6 +187,8 @@ test('Facebook twin: full auth, search/filter, like/unlike, comment, share, logo
     const { state: afterReset } = await (await fetch(`${srv.origin}/__control/state`)).json();
     assert.equal(afterReset.wrongTurns.length, 0);
     assert.equal(afterReset.posts.length, 4);
+    assert.deepEqual(afterReset.savedListingIds, []);
+    assert.equal(await savedOnlyIron(), false);
   } finally {
     await srv.close();
   }

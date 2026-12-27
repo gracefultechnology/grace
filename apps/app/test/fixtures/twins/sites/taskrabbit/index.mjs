@@ -312,6 +312,7 @@ export async function handleRequest(req, res, state, ctx) {
   if (
     req.method === "GET" &&
     (pathname === "/" ||
+      pathname === "/dashboard" ||
       pathname === "/login" ||
       pathname === "/services" ||
       pathname === "/tasks" ||

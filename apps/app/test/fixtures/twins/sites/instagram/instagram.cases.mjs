@@ -230,6 +230,16 @@ test('Instagram twin filters Tagged tab, resets profileTab across profiles, retu
       const nasaTaggedTab = await page.waitFor(() => page.document.querySelector('[data-tab="tagged"]'));
       assert.equal(page.document.querySelector('[data-tab="posts"]').getAttribute('aria-selected'), 'true');
       nasaTaggedTab.click();
+      await page.waitFor(() => page.document.querySelector('[data-tab="tagged"]')?.getAttribute('aria-selected') === 'true');
+      const nasaTaggedLinks = [...page.document.querySelectorAll('[data-testid="profile-posts-grid"] a')].map((a) => a.getAttribute('href'));
+      assert.deepEqual(nasaTaggedLinks, ['/p/ig-david-stargazing/']);
+
+      page.document.querySelector('[data-nav="/"]').click();
+      const gardensLink = await page.waitFor(() => page.document.querySelector('a[data-nav="/portland.gardens/"]'));
+      gardensLink.click();
+      const gardensTaggedTab = await page.waitFor(() => page.document.querySelector('[data-tab="tagged"]'));
+      assert.equal(page.document.querySelector('[data-tab="posts"]').getAttribute('aria-selected'), 'true');
+      gardensTaggedTab.click();
       const emptyTagged = await page.waitFor(() => page.document.querySelector('[data-testid="profile-empty-state"]'));
       assert.match(emptyTagged.textContent || '', /No tagged photos yet/);
     } finally {

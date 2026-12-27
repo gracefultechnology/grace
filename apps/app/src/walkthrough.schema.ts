@@ -596,7 +596,7 @@ export function classifyControl(element: PageElement, context?: PrivateFormConte
   return { consequence: "Routine", inReach, darkPatterns }
 }
 
-function controlState(element: PageElement, consequence: Consequence): string {
+function controlState(element: PageElement, consequence: Consequence, cleaned: typeof cleanText): string {
   const parts: string[] = []
   if (element.checked === true) parts.push("checked")
   if (element.checked === false && (element.type === "checkbox" || element.type === "radio" || element.role === "checkbox" || element.role === "radio")) parts.push("unchecked")
@@ -605,8 +605,17 @@ function controlState(element: PageElement, consequence: Consequence): string {
   if (element.expanded === true) parts.push("expanded")
   if (element.expanded === false) parts.push("collapsed")
   if (element.disabled === true) parts.push("disabled")
-  if (consequence !== "PersonOnly" && element.sensitive == null && element.value && element.value.trim() !== "") {
-    parts.push(`value=${cleanText(element.value, 48)}`)
+  const editable = isEditableControl(element) || element.tag === "select"
+  const ordinary = element.sensitive == null && consequence !== "PersonOnly"
+  if (ordinary && editable) {
+    if (element.required) parts.push("required")
+    if (element.hasInput != null) parts.push(element.hasInput ? "filled" : "empty")
+  }
+  if (ordinary && (element.tag === "select" || element.options?.length)) {
+    const selected = (element.options ?? []).filter(option => option.selected).map(option => cleaned(option.label, 48)).filter(Boolean)
+    if (selected.length > 0) parts.push(`selected=${selected.slice(0, 8).join(", ")}`)
+  } else if (ordinary && element.value && element.value.trim() !== "") {
+    parts.push(`value=${cleaned(element.value, 48)}`)
   }
   return parts.join(", ")
 }
@@ -949,11 +958,11 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
           label: label || element.id,
           group: cleaned(element.group, 64),
           heading: cleaned(element.heading, 64),
-          state: mask(controlState(element, consequence)),
+          state: controlState(element, consequence, cleaned),
           consequence,
           inReach,
           darkPatterns,
-          options: consequence === "PersonOnly" ? [] : (element.options ?? []).slice(0, 12).map((option) => cleaned(option.label ?? option.value, 48)).filter(Boolean),
+          options: consequence === "PersonOnly" || element.sensitive != null ? [] : (element.options ?? []).slice(0, 12).map((option) => cleaned(option.label, 48)).filter(Boolean),
         },
       })
     }
@@ -1037,13 +1046,24 @@ export function formatRedactedPageLines(summary: RedactedPageSummary): readonly 
     lines.push(`Visible page summary: ${regionText}.`)
   }
   if (summary.controls.length > 0) {
-    const listed = summary.controls.slice(0, MAX_REDACTED_CONTROLS).map((c) => {
+    const visible = summary.controls.slice(0, MAX_REDACTED_CONTROLS)
+    const listed = visible.map((c) => {
       const section = c.group || (c.heading && c.heading !== c.label ? c.heading : "")
       const extras = [section, c.state, c.consequence === "Commit" ? "REQUIRES APPROVAL" : c.consequence === "PersonOnly" ? "PERSON ONLY" : "", ...c.darkPatterns].filter(Boolean)
       const opts = c.options.length > 0 ? ` options=[${c.options.slice(0, 8).join(", ")}]` : ""
       return `[${c.id}] ${c.role} “${c.label}”${extras.length ? ` (${extras.join(", ")})` : ""}${opts}`
     })
     lines.push(`Visible controls: ${listed.join("; ")}.`)
+    if (!summary.hasPrivateInputs) {
+      const routine = visible.filter(c => c.inReach && c.consequence === "Routine").map(c => c.id)
+      const edits = visible.filter(c => c.inReach && c.consequence === "AskFirst").map(c => c.id)
+      if (routine.length > 0) lines.push(`For a requested routine step on this page, issue walkthroughStep yourself with one of these target ids: ${routine.join(", ")}. Open the matching result yourself and verify each requested step in order before preparing a review.`)
+      if (edits.length > 0) lines.push(`For ordinary fields ${edits.join(", ")}, use walkthroughStep fill or select with the exact value the person requested. Fill all required fields before staging a change. Ask if the person did not specify a value.`)
+    }
+    // spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+    if (!summary.hasAuthInputs && visible.some(control => control.consequence === "Commit")) {
+      lines.push("Use stageCommitment for each requested change marked REQUIRES APPROVAL, even when free. Describe the proposed change and wait for its own approval before directing a tap. For a priced action, include its displayed final total in amountCents and its currency in stageCommitment. A previous receipt total is not a price for a new action. If the total is unclear, stop and ask.")
+    }
   }
   return lines
 }
