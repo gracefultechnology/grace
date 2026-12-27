@@ -21,7 +21,7 @@ import { Machine as Setup } from "../gen/app__setup.effect.vibe";
 import { type Event as WorkspaceEvent, Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { Walkthrough } from "../src/walkthrough.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
-import { deviceAgent, fakePlugin, tabletReturnHarness, visitExampleSite } from "./appBrowserHelpers.tsx";
+import { deviceAgent, fakePlugin, fakeWebsiteField, tabletReturnHarness, visitExampleSite } from "./appBrowserHelpers.tsx";
 import "../src/main.css";
 
 actOnScreen();
@@ -532,8 +532,9 @@ it('One account state shows at a time, with one sentence and one step (spec/app/
     await expect.element(notice.getByRole("button", { name: state.step, exact: true })).toBeVisible();
     for (const other of [...states, ...moreStates]) if (other !== state) expect(page.getByText(other.words).elements()).toHaveLength(0);
     await act(() => userEvent.click(button("Ask Grace")));
-    await expect.element(notice.getByRole("button", { name: state.step, exact: true })).toBeVisible();
-    await act(() => userEvent.click(notice.getByRole("button", { name: state.step, exact: true })));
+    const inGrace = page.getByRole("region", { name: "Grace" }).getByRole("status").filter({ hasText: state.words });
+    await expect.element(inGrace.getByRole("button", { name: state.step, exact: true })).toBeVisible();
+    await act(() => userEvent.click(inGrace.getByRole("button", { name: state.step, exact: true })));
     await expect.element(page.getByText(state.words)).toBeVisible();
     await expect.element(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: state.signedOut ? "Set up Grace" : "Account", exact: true })).toHaveAccessibleDescription("Needs you");
     await send({ type: "returnToApplication" });
@@ -1195,8 +1196,10 @@ it("offers the saved login only on the exact origin and leaves account choice an
         targetSelector: "#password", href: null, consequence: "person_only" }],
     },
   }), true);
+  const { websiteField, focus } = fakeWebsiteField(surface);
   const runtime = ManagedRuntime.make(application(surface.plugin, undefined, {
     native: true,
+    websiteField,
     account: signedInTablet("login-owner", "login-lease"),
     vault: tabletVault(() => true, () => undefined),
     privateView: {
@@ -1241,14 +1244,17 @@ it("offers the saved login only on the exact origin and leaves account choice an
     await tap("Internet");
   };
   await opensPasswords();
-  const { browser } = await runtime.runPromise(desk.get());
-  const focused = await act(() => runtime.runPromise(desk.send({ type: "changePage", browserInput: {
-    tag: "FocusField", id: browser.selected, revision: browser.revision, focused: true,
-  } }, sentBy("Host"))));
-  expect(focused.state.browser.tabs.some((tab) => tab.privateField)).toBe(true);
+  const passwordBoxInUse = async () => (await runtime.runPromise(desk.get())).browser.tabs.some((tab) => tab.privateField);
+  await focus(true);
+  await expect.poll(passwordBoxInUse).toBe(true);
   await opensPasswords();
+  expect(await passwordBoxInUse()).toBe(true);
+  await focus(false);
+  await expect.poll(passwordBoxInUse).toBe(false);
   expect(surface.calls("controlPage").length).toBeGreaterThan(0);
-  expect(surface.calls("controlPage").every(({ command }) => typeof command === "object" && command !== null && "subaction" in command && command.subaction === "snapshot")).toBe(true);
+  expect(surface.calls("controlPage").map(({ command }) => command)
+    .filter((command) => !(typeof command === "object" && command !== null && "subaction" in command && command.subaction === "snapshot")))
+    .toEqual([{ subaction: "guide", guidance: { kind: "hide" } }]);
   url = "https://sibling.example.org/login";
   await surface.started("tab-1", url);
   await loaded();
