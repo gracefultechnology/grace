@@ -1713,12 +1713,17 @@ describe("Browser guidance through the eight local website emulators", () => {
       expect((await fetchTwinState(twin)).state.recentSearches).toEqual(["david.holloway", "sarah.holloway", "nasa", "portland.gardens"]);
       await s.takeStep("Grace", (el) => /^home$/iu.test(elementLabel(el)), "Close Search drawer to Home");
 
+      const firstLike = s.page.locator('[data-action="like"]').first();
+      await expect.poll(() => firstLike.getAttribute("aria-label")).toBe("Like");
       await s.takeStep("Grace", (el) => /^like$/iu.test(elementLabel(el)), "Like Instagram post");
       await expect.poll(async () => ((await fetchTwinState(twin)).state.posts as { liked: boolean }[])[0]?.liked).toBe(true);
+      await expect.poll(() => firstLike.getAttribute("aria-label")).toBe("Unlike");
       await s.takeStep("Grace", (el) => /^unlike$/iu.test(elementLabel(el)), "Unlike Instagram post");
       await expect.poll(async () => ((await fetchTwinState(twin)).state.posts as { liked: boolean }[])[0]?.liked).toBe(false);
+      await expect.poll(() => firstLike.getAttribute("aria-label")).toBe("Like");
       await s.takeStep("Grace", (el) => /^like$/iu.test(elementLabel(el)), "Re-like Instagram post");
       await expect.poll(async () => ((await fetchTwinState(twin)).state.posts as { liked: boolean }[])[0]?.liked).toBe(true);
+      await expect.poll(() => firstLike.getAttribute("aria-label")).toBe("Unlike");
 
       await s.gracePointAndPersonTap((el) => /^share post$/iu.test(elementLabel(el)), { expectedConsequence: "Commit", title: "Open Instagram Share dialog" });
       await s.takeStep("Grace", (el) => el.role === "tab" && /^repost$/iu.test(elementLabel(el)), "Open the Repost tab");
