@@ -1,4 +1,5 @@
-// spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Get connected says what went wrong with the Wi-Fi in Grace's words"
+// spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Get connected says what went wrong with the Wi-Fi in Grace's words"; spec/app/setup.md, "Leaving mid-way resumes at the same step"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"
+import { Effect } from "effect";
 import { act } from "react";
 import { expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
@@ -6,14 +7,19 @@ import "../src/main.css";
 import { mountSetupTablet, registerSetupPlugins } from "./setupFixtures.ts";
 
 const tablet = registerSetupPlugins({ speaks: false, bssidDigit: "7" });
+const tap = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
 
-it("shows the Wi-Fi password as she types it, hides it on Hide, keeps spoken passwords as dots in native memory, and keeps the keyboard", async () => {
-  await mountSetupTablet(false);
-  const tap = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
+async function openWifiStep() {
+  const runtime = await mountSetupTablet(false);
   await tap("Yes");
   await expect.element(page.getByText("Is this easy to read?").first(), { timeout: 30000 }).toBeVisible();
   await tap("That’s good");
   await expect.element(page.getByText("Which one is your Wi‑Fi?").first(), { timeout: 60000 }).toBeVisible();
+  return runtime;
+}
+
+it("shows the Wi-Fi password as she types it, hides it on Hide, keeps spoken passwords as dots in native memory, and keeps the keyboard", async () => {
+  await openWifiStep();
   const unsure = page.getByRole("button", { name: "I don’t know", exact: true });
   await expect.element(unsure, { timeout: 30000 }).toBeVisible();
   const overlay = document.querySelector(".fixed.inset-0.z-25");
@@ -110,4 +116,43 @@ it("shows the Wi-Fi password as she types it, hides it on Hide, keeps spoken pas
   await act(() => Promise.resolve(tablet.spelled?.({ count: 5, kind: "DONE" })));
   await expect.poll(() => tablet.joins, { timeout: 30000 }).toEqual([{ password: undefined, spoken: true }]);
   await expect.poll(() => tablet.cleared > 0, { timeout: 10000 }).toBe(true);
+}, 120000);
+
+it("clears spoken Wi-Fi password and stops listening on Close, then restarts cleanly on Carry on and Run set-up again", async () => {
+  tablet.ssid = null;
+  tablet.joins.length = 0;
+  const runtime = await openWifiStep();
+  await act(() => userEvent.click(page.getByRole("button", { name: /Synthetic Home/u })));
+  const box = page.getByRole("textbox", { name: "Wi‑Fi password" });
+  await expect.element(box, { timeout: 30000 }).toBeVisible();
+  await expect.poll(() => tablet.spelled !== undefined && tablet.listening > 0, { timeout: 30000 }).toBe(true);
+  await act(() => Promise.resolve(tablet.spelled?.({ count: 4, kind: "ADDED" })));
+  await expect.poll(() => document.querySelector<HTMLInputElement>("form input")?.value, { timeout: 5000 }).toBe("••••");
+  const clearedBefore = tablet.cleared;
+  const stoppedBefore = tablet.stopped;
+  await tap("Close");
+  await expect.element(page.getByRole("region", { name: "Setting up" })).not.toBeInTheDocument();
+  await expect.poll(() => tablet.cleared, { timeout: 10000 }).toBeGreaterThan(clearedBefore);
+  await expect.poll(() => tablet.stopped, { timeout: 10000 }).toBeGreaterThan(stoppedBefore);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Carry on setting up" })));
+  await expect.element(page.getByRole("region", { name: "Setting up" })).toBeVisible();
+  await expect.element(page.getByText("Which one is your Wi‑Fi?").first(), { timeout: 60000 }).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: /Synthetic Home/u })));
+  await expect.element(box, { timeout: 30000 }).toBeVisible();
+  expect(document.querySelector<HTMLInputElement>("form input")?.value).toBe("");
+  const { SetupOnboarding } = await import("../src/setupOnboarding.vibe");
+  const { Machine: Setup } = await import("../gen/app__setup.effect.vibe");
+  await act(() => runtime.runPromise(Effect.gen(function* () {
+    const setup = yield* Setup;
+    const onboarding = yield* SetupOnboarding;
+    yield* setup.send({ type: "connectivityChanged", online: true });
+    yield* setup.send({ type: "cloudChanged", usable: true });
+    yield* setup.send({ type: "accountChanged", connected: true });
+    yield* setup.send({ type: "nameChanged", named: true });
+    yield* onboarding.skip("TogetherStep");
+  })));
+  await expect.element(page.getByRole("region", { name: "Setting up" })).not.toBeInTheDocument();
+  await act(() => runtime.runPromise(Effect.flatMap(SetupOnboarding, (s) => s.runAgain())));
+  await expect.element(page.getByRole("region", { name: "Setting up" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Yes", exact: true }), { timeout: 30000 }).toBeVisible();
 }, 120000);

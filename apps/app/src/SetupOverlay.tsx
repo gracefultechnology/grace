@@ -136,7 +136,7 @@ function EndingScreen({ failed, canRetry, onRetry, onLeave }: { failed: boolean;
           <AnswerChip data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="retryEnd" onClick={onRetry}>Try again</AnswerChip>
         </AnswerChips>
       )}
-      <button type="button" data-story='spec/app/setup.md, "Leaving mid-way resumes at the same step"' data-quint="leave" onClick={onLeave} className={cn(focusRing, backButton, outlined, "absolute top-12 right-16 px-5")}>
+      <button type="button" data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="leave" onClick={onLeave} className={cn(focusRing, backButton, outlined, "absolute top-12 right-16 px-5")}>
         Close
       </button>
     </section>
@@ -271,7 +271,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
               <Switch size="sm" checked={ctx.voice} onCheckedChange={() => speech((s) => s.toggleVoice())} aria-label="Grace’s voice" />
             </label>
             {!sheet && (
-              <button type="button" data-story='spec/app/setup.md, "Leaving mid-way resumes at the same step"' data-quint="leave" onClick={leave} className={cn(focusRing, backButton, outlined, "px-5")}>
+              <button type="button" data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="leave" onClick={leave} className={cn(focusRing, backButton, outlined, "px-5")}>
                 Close
               </button>
             )}

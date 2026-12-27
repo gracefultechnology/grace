@@ -330,7 +330,11 @@ effect function listen(d: TurnDeps) {
     try d.apply(step, false)
     return
   }
-  if (node.home || !t.live.voice) {
+  if (node.home) {
+    try d.update((now) => ({ ...now, started: false, status: "idle" }))
+    return
+  }
+  if (!t.live.voice) {
     try d.update((now) => ({ ...now, status: "idle" }))
     return
   }
@@ -371,6 +375,29 @@ effect function waitForReply(update: (f: (t: Talk) => Talk) => void!!, chip: str
   try Effect.sleep(answerLeavesMs(filled) - (filled ? answerFillMs : 0))
   try update((now) => ({ ...now, reply: now.reply === undefined ? undefined : { ...now.reply, phase: "leave" } }))
   try Effect.sleep(answerMovesMs(filled) - answerLeavesMs(filled))
+}
+
+function wifiChangesStream() {
+  return Stream.callback<number>((queue) => acquireRelease(
+    Effect.sync(() => {
+      const leave = deviceWifiStore.subscribe(() => { Queue.offerUnsafe(queue, 0) })
+      const unwatch = deviceWifiStore.watch(() => { Queue.offerUnsafe(queue, 0) })
+      return () => {
+        unwatch()
+        leave()
+      }
+    }),
+    (release) => Effect.sync(() => release()),
+  ))
+}
+
+effect function watchDeviceTaps(setup: Setup.Shape) {
+  const device = deviceVoice
+  if (device === undefined) return
+  try fork.scoped Stream.runForEach(Stream.fromEventListener(webView.document, "click"), effect (event) => {
+    const label = try calc(() => tapLabel(event))
+    if (label !== undefined && showsSetUp(try setup.get())) tryPromise(() => device.noteTap(label)) catch () => undefined
+  })
 }
 
 export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect {
@@ -515,6 +542,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
   }
 
   const recorded = try calc(() => recordedVoice())
+  if (recorded !== undefined) try addFinalizer(() => Effect.sync(() => { recorded.close() }))
   const deps: TurnDeps = { talk, jobs, events, io, recorded, status, workspace, scope, m, update, apply, answer, openGoogle: () => openGoogle(services, talk, jobs) }
 
   effect function run(job: Job) {
@@ -549,19 +577,8 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     else try heard(event.words.trim())
   })
 
-  const wifiChanges = Stream.callback<number>((queue) => acquireRelease(
-    Effect.sync(() => {
-      const leave = deviceWifiStore.subscribe(() => { Queue.offerUnsafe(queue, 0) })
-      const unwatch = deviceWifiStore.watch(() => { Queue.offerUnsafe(queue, 0) })
-      return () => {
-        unwatch()
-        leave()
-      }
-    }),
-    (release) => Effect.sync(() => release()),
-  ))
   try fork.scoped Stream.runForEach(Stream.mergeAll([
-    Stream.as(wifiChanges, 0),
+    Stream.as(wifiChangesStream(), 0),
     Stream.as(Stream.changes(Stream.map(workspace.changes, (w) => `${w.preferences.session.voiceOutput}|${w.preferences.session.volume}|${w.preferences.session.textSize}|${w.preferences.session.pace}`)), 0),
     Stream.as(setup.changes, 0),
   ], { concurrency: "unbounded" }), effect () => {
@@ -569,7 +586,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     const state = try setup.get()
     const t = try SubscriptionRef.get(talk)
     const shown = showsSetUp(state) && state.phase === "Answering"
-    if (shown && !t.started) {
+    if (shown && (!t.started || ((try calc(() => lastOf(t))).id === "done" && state.progress.step !== "HandOverStep"))) {
       const live = try liveNow()
       const at = try calc(() => entryOf(state.progress.step, { ...lastOf(t).ctx, ...live }))
       try SubscriptionRef.set(talk, { ...(try calc(() => startTalk(live, at))), started: true, status: "talking", line: "" })
@@ -577,15 +594,20 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
       try Queue.offer(jobs, { kind: "turn" })
       return
     }
+    if (!shown && t.started) {
+      const handingOver = (try calc(() => lastOf(t))).id === "done" && state.progress.step === "HandOverStep" && state.phase !== "Unstarted"
+      if (io !== undefined) tryPromise(() => io.clearSpelled()) catch () => undefined
+      if (!handingOver) {
+        try update((now) => ({ ...now, started: false, status: "idle", line: "", reply: undefined }))
+        try Queue.offer(jobs, { kind: "quiet" })
+      }
+      return
+    }
     if (!t.started || t.reply !== undefined) return
     if (t.live.voice !== handled) return try toggle(t.live.voice)
   })
 
-  const device = deviceVoice
-  if (device !== undefined) try fork.scoped Stream.runForEach(Stream.fromEventListener(webView.document, "click"), effect (event) => {
-    const label = try calc(() => tapLabel(event))
-    if (label !== undefined && showsSetUp(try setup.get())) tryPromise(() => device.noteTap(label)) catch () => undefined
-  })
+  try watchDeviceTaps(setup)
 
   effect function skip() {
     const t = try SubscriptionRef.get(talk)

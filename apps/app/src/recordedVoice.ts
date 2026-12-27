@@ -19,6 +19,7 @@ export function recordingsFor(text: string, offline: readonly string[] | undefin
 export interface RecordedVoice {
   play(file: string, rate: number, volume: number, started: () => void): Promise<boolean>;
   stop(): void;
+  close(): void;
 }
 
 export function recordedVoice(): RecordedVoice | undefined {
@@ -64,6 +65,13 @@ export function recordedVoice(): RecordedVoice | undefined {
       playing?.abort();
       playing = undefined;
       audio.pause();
+    },
+    close() {
+      playing?.abort();
+      playing = undefined;
+      audio.pause();
+      release();
+      audio.remove();
     },
   };
 }
