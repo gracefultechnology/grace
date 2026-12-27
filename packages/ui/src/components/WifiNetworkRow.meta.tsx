@@ -16,12 +16,13 @@ export const meta: ComponentMeta<WifiNetworkRowProps> = {
   states: {
     Connected: { name: "Home Network", signal: 3, state: "connected" },
     Connecting: { name: "NETGEAR-4F2", state: "connecting", onClick: undefined },
+    Failed: { name: "Home Network", state: "failed", onRetry: retry, onClick: undefined },
     "No internet": { name: "Home Network", state: "noInternet", onGetHelp: getHelp, onClick: undefined },
     "Sign-in needed": { name: "Riverside Library Guest", state: "signInNeeded", onClick: undefined },
   },
   decorator: settingsPage,
   play: {
-    "State Failed": tapCalls("Try again", retry),
+    Failed: tapCalls("Try again", retry),
     "No internet": tapCalls("Get help", getHelp),
   },
 };

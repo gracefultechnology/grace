@@ -180,7 +180,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
   if (setup.phase === "Ending" || setup.phase === "EndFailed") {
     const failed = setup.phase === "EndFailed";
     return (
-      <div data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="answer" className="fixed inset-0 z-25 flex flex-col items-center justify-center gap-9 overflow-hidden bg-gradient-frame-soft font-sans text-grace-ink">
+      <div role="region" aria-label="Setting up" data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="answer" className="fixed inset-0 z-25 flex flex-col items-center justify-center gap-9 overflow-hidden bg-gradient-frame-soft font-sans text-grace-ink">
         <GraceOrb glow="rest" size={88} />
         <h1 className="m-0 text-display font-semibold text-foreground">{failed ? "Your set-up couldn’t be saved yet." : "Saving…"}</h1>
         {failed && canRetryEnd(setup) && (
@@ -239,7 +239,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const bubbles = chipList.length > 0 && found.length === 0 && !cornerWays;
 
   return (
-    <div data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="answer" className="fixed inset-0 z-25 overflow-hidden bg-gradient-frame-soft font-sans text-grace-ink">
+    <div role="region" aria-label="Setting up" data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="answer" className="fixed inset-0 z-25 overflow-hidden bg-gradient-frame-soft font-sans text-grace-ink">
       <div className={cn("absolute inset-0 flex flex-col items-center px-16 pt-12 pb-12 transition-[padding] duration-300", sheet && "pr-[calc(50vw+40px)] pl-10")}>
         <div className="flex w-full flex-none items-center gap-6 [transform:translateZ(0)] isolate">
           <div className="flex min-w-max flex-1 basis-0">

@@ -1445,7 +1445,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     const accepted = workspace.send({ type: "detectWake", detection }, sentBy("Host")) catch () => undefined
     if (!accepted || accepted.state.wake.phase !== "AwaitingSpeech") return
     const exchange = accepted.state.wake
-    if ((try voiceNoticeScope(native, setup)) === undefined) return try failWake(workspace, exchange, wakeNeedsAccount)
+    if (native && (try voiceNoticeScope(native, setup)) === undefined) return try failWake(workspace, exchange, wakeNeedsAccount)
     const current = try workspace.get()
     if (current.wake.generation !== exchange.generation || !current.assistant.conversation.voice || !(try pageVisible())) return
     if (!(try remoteStop.suspend())) {

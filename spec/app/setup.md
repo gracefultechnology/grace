@@ -848,14 +848,17 @@ pure def alwaysAwayMeansSetUpWentAway(s: Setup): bool = s.phase == Away implies 
 
 From any started state where Grace can think, set-up ends, as long as she
 answers, puts off, carries on or retries a failed save whenever she can,
-goes Back only so many times, and the store acknowledges a request it is
-given, unless Grace stops being able to think on the way. Set-up counts
-each Back, so a run that goes Back for ever is not one she keeps going on. Nothing promises the internet, the account or the cloud, so
-this is the only end set-up can promise.
+goes Back only so many times, returns from Google's sign-in whenever it is
+open, and the store acknowledges a request it is given, unless Grace stops
+being able to think on the way. Set-up counts each Back, so a run that
+goes Back for ever is not one she keeps going on. Nothing promises the
+internet, the account or the cloud, so this is the only end set-up can
+promise.
 
 ```quint
 pure val fair_answer = "strong"
 pure val fair_skip = "strong"
+pure val fair_googleReturned = "strong"
 pure val fair_resume = "strong"
 pure val fair_retryEnd = "strong"
 pure val fair_endSaved = "strong"
