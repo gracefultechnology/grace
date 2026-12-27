@@ -22,7 +22,7 @@ import { CarePlatform } from "../src/carePlatform.vibe";
 import { ManagedReads } from "../src/managedReads.vibe";
 import { NativePage, type PagePointer } from "../src/nativePage.vibe";
 import { PageId } from "../src/nativePage.schema.ts";
-import type { GraceDesktopHost, WebsiteFieldPlugin } from "../src/surfacePlugin.ts";
+import type { GraceDesktopHost } from "../src/surfacePlugin.ts";
 import { approveSave, create, initial as newEntry, noReminder, save } from "../gen/app__calendar.ts";
 import type { PasswordVault } from "../src/passwords.vibe";
 import type { GraceAction } from "../src/agent.vibe";
@@ -30,7 +30,7 @@ import { client, modelTurns, photos, reply, script, signIn, turns } from "./clou
 import { pageCommand } from "@elizaos/os/browser/runtime/page-command.mjs";
 import readVisiblePage from "@elizaos/os/android/browser-surface/resources/read-page.js?raw";
 import { actOnScreen, browserAccountResponse, browserBillingSnapshot, emergencyJourney, emergencyMoments, expectPhoneAdviceWithoutModel, homeCalendarLauncher, mount, tapHomeCalendar, tabletView, wakeBoundary } from "./screen.tsx";
-import { askForPasswords, cloudReadPlan, deviceAgent, fakePlugin, foregroundVault, graceWindow, hello, pressBack, revealAndEditPassword, sentTurn, shown, visitExampleSite } from "./appBrowserHelpers.tsx";
+import { askForPasswords, cloudReadPlan, deviceAgent, fakePlugin, fakeWebsiteField, foregroundVault, graceWindow, hello, pressBack, revealAndEditPassword, sentTurn, shown, visitExampleSite } from "./appBrowserHelpers.tsx";
 import { builtInCalendar, seededCareBoundary, testCircleFixture } from "./careFixtures.ts";
 import "../src/main.css";
 
@@ -431,9 +431,6 @@ it("Use the website under Grace's controls", async () => {
 
 // spec/app/browser.md, "Story: Sign in on the website I am on"; spec/app/browser.md, "The browser knows when a password or code box has focus, and each change of focus changes the page"
 it("Grace reads and points at nothing while a password box has focus", async () => {
-  const listeners = new Map<string, (event: unknown) => void>();
-  const field = { supported: true, focused: false, changes: 0 };
-  const expected: unknown[] = [];
   const protects: { view: string; active: boolean }[] = [];
   let during = () => {};
   const snapshot = { documentId: "bank", frameScope: "main", result: {
@@ -444,21 +441,7 @@ it("Grace reads and points at nothing while a password box has focus", async () 
     during();
     return Schema.is(Schema.Struct({ subaction: Schema.Literal("snapshot") }))(command) ? snapshot : { documentId: "bank", frameScope: "main", result: { accepted: true, completed: true } };
   }, true, () => ({ url: "https://example.org/", title: "Bank", text: "Welcome", truncated: false }));
-  const tell = (focused: boolean) => {
-    if (field.focused !== focused) field.changes++;
-    field.focused = focused;
-    const { owner, session, epoch, id } = native.calls("createSurface")[0];
-    listeners.get("websiteFieldChanged")!({ owner, session, epoch, id, focused });
-  };
-  const focus = (focused: boolean) => act(() => { tell(focused); return Promise.resolve(); });
-  const websiteField: WebsiteFieldPlugin = {
-    expectWebsite: (website) => { expected.push([website.id, native.calls("createSurface").length]); return Promise.resolve(); },
-    websiteField: ({ id }) => Promise.resolve(id === "tab-1" ? { ...field } : { supported: false, focused: true, changes: 0 }),
-    addListener: (event, listener) => {
-      listeners.set(event, listener as (event: unknown) => void);
-      return Promise.resolve({ remove: () => Promise.resolve() });
-    },
-  };
+  const { websiteField, field, expected, tell, focus } = fakeWebsiteField(native);
   const host: GraceDesktopHost = { surface: native.plugin, cloud: { url: inject("cloud"), key: "test-key" }, privateView: {
     protect: (input) => { protects.push(input); return Promise.resolve(); },
     openVerificationApp: () => Promise.resolve(),

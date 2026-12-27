@@ -8,7 +8,7 @@ import { personSays } from "../src/agentTurn.ts";
 import { application } from "../src/app.vibe";
 import { Conversation } from "../src/conversation.vibe";
 import type { PasswordVault } from "../src/passwords.vibe";
-import type { SurfacePlugin } from "../src/surfacePlugin.ts";
+import type { SurfacePlugin, WebsiteFieldPlugin } from "../src/surfacePlugin.ts";
 import { fixtureListener, tabletView } from "./screen.tsx";
 
 export const hello = () => openingLine(false, new Date().getHours());
@@ -75,6 +75,28 @@ export function fakePlugin(controlPage?: (options: Record<string, unknown>) => u
     crashed: (id: string) => emit("surfaceCrashed", { id }),
     purged: (clean: boolean) => act(() => { purges.shift()!(clean); return Promise.resolve(); }),
   };
+}
+
+export function fakeWebsiteField(native: ReturnType<typeof fakePlugin>) {
+  const listeners = new Map<string, (event: unknown) => void>();
+  const field = { supported: true, focused: false, changes: 0 };
+  const expected: unknown[] = [];
+  const tell = (focused: boolean) => {
+    if (field.focused !== focused) field.changes++;
+    field.focused = focused;
+    const { owner, session, epoch, id } = native.calls("createSurface")[0];
+    listeners.get("websiteFieldChanged")!({ owner, session, epoch, id, focused });
+  };
+  const websiteField: WebsiteFieldPlugin = {
+    expectWebsite: (website) => { expected.push([website.id, native.calls("createSurface").length]); return Promise.resolve(); },
+    websiteField: ({ id }) => Promise.resolve(id === "tab-1" ? { ...field } : { supported: false, focused: true, changes: 0 }),
+    addListener: (event, listener) => {
+      listeners.set(event, listener as (event: unknown) => void);
+      return Promise.resolve({ remove: () => Promise.resolve() });
+    },
+  };
+  const focus = (focused: boolean) => act(() => { tell(focused); return Promise.resolve(); });
+  return { websiteField, field, expected, tell, focus };
 }
 
 export const shown = (locator: Locator) => locator.query()?.checkVisibility({ visibilityProperty: true }) ?? false;
