@@ -95,6 +95,8 @@ function currentRoute() {
   const p = window.location.pathname;
   if (p === "/store/checkout") return { kind: "checkout" };
   if (p === "/store/s") return { kind: "search", q: new URLSearchParams(window.location.search).get("k") || "" };
+  const product = p.match(/^\/products\/([a-z0-9-]+)\/?$/);
+  if (product) return { kind: "product", id: product[1] };
   const sf = p.match(/^\/store\/([a-z0-9-]+)\/storefront$/);
   if (sf) return { kind: "storefront", slug: sf[1] };
   const ord = p.match(/^\/store\/orders\/([A-Za-z0-9-]+)$/);
@@ -102,10 +104,22 @@ function currentRoute() {
   return { kind: "home" };
 }
 
-function navigate(url) {
-  window.history.pushState({}, "", url);
+function navigate(url, state = {}) {
+  window.history.pushState(state, "", url);
   ui.searchOpen = false;
   render();
+}
+
+function restoreRoute() {
+  const route = currentRoute();
+  const saved = window.history.state;
+  ui.searchText = route.kind === "search" ? route.q : saved?.searchText || "";
+  ui.selectedAisle = saved?.aisle || "All";
+  ui.searchOpen = false;
+  ui.drawer = null;
+  ui.modal = null;
+  render();
+  if (saved?.returnProduct) root.querySelector(`[data-product="${CSS.escape(saved.returnProduct)}"]`)?.focus();
 }
 
 function getCartQty(productId) {
@@ -113,28 +127,39 @@ function getCartQty(productId) {
   return hit ? hit.qty : 0;
 }
 
+function isCatalogSearch(route) {
+  return route.kind === "home" || route.kind === "search" || route.kind === "product";
+}
+
 function renderHeader(route) {
   const st = ui.state;
   const activeStore = route.kind === "storefront" ? ui.stores.find((s) => s.slug === route.slug) : null;
-  const placeholder = activeStore
-    ? `Search ${activeStore.name}...`
-    : route.kind === "search"
-      ? "Search products, stores, and recipes"
-      : "Search products and stores";
+  const catalogSearch = isCatalogSearch(route);
+  const placeholder = activeStore ? `Search ${activeStore.name}...` : "Search products, stores, and recipes";
 
   const cartAria =
     st.cartItemCount > 0
       ? `View Cart. Items in cart: ${st.cartItemCount}${st.savingsCents > 0 ? `, Saving ${money(st.savingsCents)}` : ""}`
       : "View Cart. 0 unique items in your cart";
 
-  const suggestions = ui.searchText.trim()
-    ? ui.products
-        .filter((p) => {
-          if (activeStore && p.storeSlug !== activeStore.slug) return false;
-          return p.name.toLowerCase().includes(ui.searchText.trim().toLowerCase());
-        })
-        .slice(0, 6)
+  const query = ui.searchText.trim();
+  const needle = query.toLowerCase();
+  const matches = ui.searchOpen && query
+    ? ui.products.filter((p) => {
+        if (activeStore && p.storeSlug !== activeStore.slug) return false;
+        return p.name.toLowerCase().includes(needle);
+      })
     : [];
+  let suggestions = matches.slice(0, 6);
+  if (catalogSearch && matches.length) {
+    const names = new Set([query]);
+    for (const { name } of matches) {
+      if (name.toLowerCase() !== needle) names.add(name);
+      if (names.size === 10) break;
+    }
+    suggestions = Array.from(names, (name) => ({ name }));
+  }
+  const expanded = suggestions.length > 0;
 
   return `
     ${
@@ -165,10 +190,11 @@ function renderHeader(route) {
             id="search-bar-input"
             class="ic-search-input"
             type="text"
-            role="combobox"
+            ${catalogSearch ? 'aria-autocomplete="both" aria-haspopup="listbox"' : 'role="combobox"'}
             autocomplete="off"
             aria-label="Search"
-            aria-expanded="${ui.searchOpen && suggestions.length > 0}"
+            aria-expanded="${expanded}"
+            ${expanded ? 'aria-controls="ic-suggestions"' : ""}
             placeholder="${esc(placeholder)}"
           >
           ${
@@ -178,11 +204,17 @@ function renderHeader(route) {
           }
         </form>
         ${
-          ui.searchOpen && suggestions.length > 0
-            ? `<div class="ic-search-dropdown" data-testid="autocomplete-dropdown" role="listbox">
+          expanded
+            ? `<div id="ic-suggestions" class="ic-search-dropdown" data-testid="autocomplete-dropdown" role="listbox">
                 ${suggestions
                   .map(
-                    (p) => `<button type="button" class="ic-search-entry" role="option" data-testid="autocomplete-entry-link" data-pick-search="${esc(p.name)}" data-store-slug="${esc(p.storeSlug)}">
+                    (p, index) => catalogSearch
+                      ? `<div id="ic-option-${index}" class="ic-search-entry" role="option" aria-selected="false" data-pick-search="${esc(p.name)}">
+                          <a tabindex="-1" data-testid="autocomplete-entry-link" href="/store/s?k=${encodeURIComponent(p.name)}">
+                            <span data-testid="autocomplete-entry-text">${esc(p.name)}</span>
+                          </a>
+                        </div>`
+                      : `<button type="button" class="ic-search-entry" role="option" data-testid="autocomplete-entry-link" data-pick-search="${esc(p.name)}" data-store-slug="${esc(p.storeSlug)}">
                       <span data-testid="autocomplete-entry-text">${esc(p.name)}</span>
                       <span style="color:#72767E;font-size:12px;">${money(p.priceCents)}</span>
                     </button>`,
@@ -255,11 +287,106 @@ function renderProductCard(product) {
         ${product.origCents > product.priceCents ? `<span class="ic-price-orig">${money(product.origCents)}</span>` : ""}
       </div>
       ${product.badge ? `<div><span class="ic-tag yellow">${esc(product.badge)}</span></div>` : ""}
-      <div class="ic-item-name">${esc(product.name)}</div>
+      ${ui.state.signedIn
+        ? `<button type="button" class="ic-item-name ic-product-link" data-product="${esc(product.id)}"
+            aria-label="${esc(product.name)} Current price: ${money(product.priceCents)} ${esc(product.name)} ${esc(product.size)}">${esc(product.name)}</button>`
+        : `<div class="ic-item-name">${esc(product.name)}</div>`}
       <div class="ic-item-rating" role="img" aria-label="Average rating: ${product.rating} out of 5 stars, based on ${product.reviews} reviews">★ ${product.rating} (${product.reviews})</div>
       <div class="ic-item-size">${esc(product.size)}</div>
     </div>
   `;
+}
+
+function renderProduct(product) {
+  if (!product || !ui.state.signedIn) {
+    return `<main class="ic-container"><h1>${product ? "Log in to view this item" : "Item unavailable"}</h1>
+      <a href="/" data-nav="/">Back to stores</a></main>`;
+  }
+  const store = ui.stores.find((entry) => entry.slug === product.storeSlug);
+  return `<main id="main-content" class="ic-container">
+    <button type="button" class="ic-btn-secondary" id="ic-product-back">Back</button>
+    <section class="ic-product-detail" aria-label="item details">
+    <div class="ic-product-info">
+      <div class="ic-item-art">${productArtSvg(product.icon)}</div>
+      <div>
+        <p>${esc(store.name)} · ${esc(product.aisle)}</p>
+        <h1>${esc(product.name)}</h1>
+        <p>${esc(product.size)}</p>
+        <strong class="ic-price-badge">${money(product.priceCents)}</strong>
+      </div>
+    </div>
+    <button type="button" class="ic-nutrition" aria-label="All nutrition info Nutrition" aria-expanded="false" aria-controls="ic-nutrition">Nutrition</button>
+    <div id="ic-nutrition" hidden>
+      ${product.icon === "milk"
+        ? "<p><strong>Sample nutrition for practice only</strong></p><p>1 cup · 150 calories · 8 g protein</p>"
+        : "<p>No sample nutrition available.</p>"}
+    </div>
+    <form class="ic-product-actions">
+      <label>Quantity
+        <select name="quantity">
+          ${Array.from({ length: 9 }, (_, i) => `<option>${i + 1}</option>`).join("")}
+          <option value="custom">Custom Amount</option>
+        </select>
+      </label>
+      <label hidden>Custom Amount
+        <input name="amount" type="number" min="1" max="10" step="1" required disabled>
+      </label>
+      <strong aria-live="polite">${money(product.priceCents)}</strong>
+      <button type="submit" class="ic-btn-primary">Add to cart</button>
+    </form>
+    <div role="alert"></div>
+    </section>
+  </main>`;
+}
+
+function bindProduct(product) {
+  const section = root.querySelector(".ic-product-detail");
+  if (!section) return;
+  function back() {
+    if (window.history.state?.fromCatalog) window.history.back();
+    else {
+      window.history.replaceState({ returnProduct: product.id }, "", `/store/s?k=${encodeURIComponent(product.name)}`);
+      restoreRoute();
+    }
+  }
+  document.getElementById("ic-product-back").addEventListener("click", back);
+  const details = section.querySelector("#ic-nutrition");
+  section.querySelector(".ic-nutrition").addEventListener("click", (event) => {
+    details.hidden = !details.hidden;
+    event.currentTarget.setAttribute("aria-expanded", String(!details.hidden));
+  });
+  const form = section.querySelector("form");
+  const { quantity, amount } = form.elements;
+  const add = form.querySelector("button");
+  const count = () => amount.disabled ? Number(quantity.value) : amount.valueAsNumber;
+  const updatePrice = () => {
+    const delta = count();
+    add.disabled = !Number.isInteger(delta) || delta < 1 || delta > 10;
+    form.querySelector("strong").textContent = add.disabled ? "" : money(product.priceCents * delta);
+  };
+  quantity.addEventListener("change", () => {
+    amount.disabled = quantity.value !== "custom";
+    amount.closest("label").hidden = amount.disabled;
+    if (!amount.disabled) amount.focus();
+    updatePrice();
+  });
+  amount.addEventListener("input", updatePrice);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (add.disabled) return;
+    const delta = count();
+    add.disabled = quantity.disabled = amount.disabled = true;
+    try {
+      const result = await apiPost("/api/instacart/cart/add", { productId: product.id, delta });
+      ui.state = result.state;
+      if (section.isConnected) back();
+      else render();
+    } catch (error) {
+      section.querySelector('[role="alert"]').textContent = error.message;
+      add.disabled = quantity.disabled = false;
+      amount.disabled = quantity.value !== "custom";
+    }
+  });
 }
 
 function renderHome() {
@@ -381,16 +508,16 @@ function renderSearch(query) {
           ? `<div class="ic-card"><p>No items matched "<span data-search-query></span>". Try searching for "milk", "eggs", "bananas", or "bread".</p></div>`
           : byStore
               .map(
-                ({ store, items }) => `<section style="margin-bottom:32px;" data-testid="CrossRetailerResultRowWrapper">
+                ({ store, items }) => `<section style="margin-bottom:32px;" aria-label="${esc(store.name)}" data-testid="CrossRetailerResultRowWrapper">
                   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
                     <div style="display:flex;align-items:center;gap:12px;">
-                      <div class="ic-store-badge" style="width:44px;height:44px;font-size:12px;background:${store.accent};color:${store.color};">${esc(store.name.slice(0, 5))}</div>
+                      <div class="ic-store-badge" aria-hidden="true" style="width:44px;height:44px;background:${store.accent};color:${store.color};">${esc(store.name.split(" ").map((word) => word[0]).join("").slice(0, 2))}</div>
                       <div>
                         <a href="/store/${esc(store.slug)}/storefront" data-nav="/store/${esc(store.slug)}/storefront" style="font-size:18px;font-weight:800;color:#242529;text-decoration:none;">${esc(store.name)}</a>
                         <div class="ic-store-eta">⚡ ${esc(store.eta)} · ${esc(store.distance)}</div>
                       </div>
                     </div>
-                    <a href="/store/${esc(store.slug)}/storefront" data-nav="/store/${esc(store.slug)}/storefront" style="color:#108910;font-weight:700;text-decoration:none;">Shop ${esc(store.name)} ›</a>
+                    <a href="/store/${esc(store.slug)}/storefront" data-nav="/store/${esc(store.slug)}/storefront" style="color:#108910;font-weight:700;text-decoration:none;text-align:right;text-wrap:balance;">Shop ${esc(store.name)}&nbsp;›</a>
                   </div>
                   <div class="ic-product-grid">${items.slice(0, 4).map(renderProductCard).join("")}</div>
                 </section>`,
@@ -745,6 +872,7 @@ function render() {
   if (route.kind === "home") bodyHtml = renderHome();
   else if (route.kind === "storefront") bodyHtml = renderStorefront(route.slug);
   else if (route.kind === "search") bodyHtml = renderSearch(route.q);
+  else if (route.kind === "product") bodyHtml = renderProduct(ui.products.find((item) => item.id === route.id));
   else if (route.kind === "checkout") bodyHtml = renderCheckout();
   else if (route.kind === "order") bodyHtml = renderOrderConfirmation(route.id);
 
@@ -805,6 +933,12 @@ function bindEvents(route) {
   if (addrBtn) addrBtn.addEventListener("click", () => { ui.modal = "address"; render(); });
 
   const searchInput = document.getElementById("search-bar-input");
+  function clearQuery() {
+    ui.searchText = "";
+    ui.searchOpen = false;
+    render();
+    document.getElementById("search-bar-input")?.focus();
+  }
   if (searchInput) {
     searchInput.value = ui.searchText;
     searchInput.addEventListener("input", () => {
@@ -817,21 +951,39 @@ function bindEvents(route) {
         restored.setSelectionRange(ui.searchText.length, ui.searchText.length);
       }
     });
+    if (isCatalogSearch(route)) {
+      const options = root.querySelectorAll("#ic-suggestions [role=option]");
+      let active = -1;
+      searchInput.addEventListener("keydown", (event) => {
+        if (event.isComposing) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          clearQuery();
+          return;
+        }
+        if (!options.length || !["ArrowDown", "ArrowUp"].includes(event.key)) return;
+        event.preventDefault();
+        options[active]?.setAttribute("aria-selected", "false");
+        active = event.key === "ArrowDown"
+          ? (active + 1) % options.length
+          : active <= 0 ? options.length - 1 : active - 1;
+        const option = options[active];
+        option.setAttribute("aria-selected", "true");
+        searchInput.setAttribute("aria-activedescendant", option.id);
+        searchInput.value = option.dataset.pickSearch;
+        option.scrollIntoView({ block: "nearest" });
+      });
+    }
   }
 
   const clearSearch = document.getElementById("ic-clear-search");
-  if (clearSearch) {
-    clearSearch.addEventListener("click", () => {
-      ui.searchText = "";
-      ui.searchOpen = false;
-      render();
-    });
-  }
+  if (clearSearch) clearSearch.addEventListener("click", clearQuery);
 
   const searchForm = document.getElementById("ic-search-form");
   if (searchForm) {
     searchForm.addEventListener("submit", (e) => {
       e.preventDefault();
+      ui.searchText = searchInput.value;
       ui.searchOpen = false;
       if (route.kind === "storefront") {
         render();
@@ -842,12 +994,14 @@ function bindEvents(route) {
   }
 
   root.querySelectorAll("[data-pick-search]").forEach((btn) => {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", (event) => {
+      event.preventDefault();
       ui.searchText = btn.getAttribute("data-pick-search") || "";
       ui.searchOpen = false;
       const storeSlug = btn.getAttribute("data-store-slug");
       if (route.kind === "storefront") render();
-      else navigate(`/store/${storeSlug}/storefront`);
+      else if (storeSlug) navigate(`/store/${storeSlug}/storefront`);
+      else navigate(`/store/s?k=${encodeURIComponent(ui.searchText)}`);
     });
   });
 
@@ -870,6 +1024,15 @@ function bindEvents(route) {
       const res = await apiPost("/api/instacart/service-type", { serviceType: btn.getAttribute("data-service-type") });
       ui.state = res.state;
       render();
+    });
+  });
+
+  if (route.kind === "product") bindProduct(ui.products.find((item) => item.id === route.id));
+  root.querySelectorAll("[data-product]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      window.history.replaceState({ returnProduct: btn.dataset.product, searchText: ui.searchText, aisle: ui.selectedAisle }, "");
+      navigate(`/products/${encodeURIComponent(btn.dataset.product)}`, { fromCatalog: true, searchText: ui.searchText });
+      document.getElementById("ic-product-back")?.focus();
     });
   });
 
@@ -1051,10 +1214,8 @@ async function init() {
   ui.stores = data.stores;
   ui.products = data.products;
   ui.deliveryWindows = data.deliveryWindows;
-  const route = currentRoute();
-  if (route.kind === "search") ui.searchText = route.q;
-  window.addEventListener("popstate", render);
-  render();
+  window.addEventListener("popstate", restoreRoute);
+  restoreRoute();
 }
 
 init();

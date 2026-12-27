@@ -838,6 +838,13 @@ async function walkthroughApproval(household: boolean, ending?: ApprovalEnding) 
     said: hostStarted,
     answer: JSON.stringify({ text: "Here is your order. Tell me when you are ready to check it.", isQuestion: false, answers: [], actions: [] }),
   }, {
+    said: "Has that been saved?",
+    answer: JSON.stringify({
+      text: "I saved the Iron bistro table listing. Tap Saved to check it.",
+      isQuestion: false, answers: [],
+      actions: [{ kind: "stageCommitment", summary: "Place order $124.50", target: "e-submit", amountCents: 12450, currency: "USD", recurring: false }],
+    }),
+  }, {
     said: "I am signed in and on the review page.",
     answer: JSON.stringify({
       text: "Please check the $124.50 order. Does this look right?",
@@ -916,6 +923,14 @@ async function walkthroughApproval(household: boolean, ending?: ApprovalEnding) 
   await herPage("review");
   await expect.element(ui.getByText("Here is your order. Tell me when you are ready to check it.", { exact: true })).toBeVisible();
   expect({ activity: workspace().assistant.activity, paused: continueButton.query() }).toEqual({ activity: "ReadyForStep", paused: null });
+
+  // spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+  await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("Has that been saved?"));
+  await tap(ui.getByRole("button", { name: "Send", exact: true }));
+  await expect.element(ui.getByText("Only you can make that change on the website. Let’s check what the website shows before trying again.")).toBeVisible();
+  expect(ui.getByText(/I saved the Iron bistro table/).query()).toBeNull();
+  expect(workspace().commitment.stage).toBe("Empty");
+  expect(ui.getByRole("group", { name: "Review portal.example" }).query()).toBeNull();
 
   const story = "spec/app/workspace.md, \"Story: Tap the website's button myself, and keep what may have happened\"";
   const keepLocal = localStorage.setItem.bind(localStorage);

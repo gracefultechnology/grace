@@ -1877,8 +1877,9 @@ function classifyObservedOutcome(
   const visible = outcomeVisibleText(after, rawText)
   const prior = pending.priorText.toLowerCase().replace(/\s+/gu, " ")
   const fresh = visible.split(/[\r\n]+/u).filter((line) => !prior.includes(line.trim().toLowerCase().replace(/\s+/gu, " "))).join("\n")
-  const reference = referenceNumbers(fresh).find((ref) => !prior.includes(ref.toLowerCase())) ?? ""
   const cancellation = cancellationActionPattern.test(pending.label)
+  const reference = referenceNumbers(fresh).find((ref) => !prior.includes(ref.toLowerCase())) ??
+    (cancellation && cancelledOutcomePattern.test(fresh) ? referenceNumbers(visible)[0] : undefined) ?? ""
   const hasScheduled = !cancellation && scheduledOutcomePattern.test(fresh)
   const words = outcomeWords(fresh, after.cardCodeLabels)
   const saysDone = cancellation ? cancelledOutcomePattern.test(fresh)

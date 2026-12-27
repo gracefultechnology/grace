@@ -7,8 +7,8 @@ import { DatabaseSync } from "node:sqlite";
 import { startLoopbackTlsProxy } from "../app-sim-host.ts";
 import { normalizeOrigin, type WebArenaSiteName } from "../webarena-catalog.ts";
 
-export type RunningWebArenaSite = {
-  readonly site: WebArenaSiteName;
+export type RunningWebArenaSite<Site extends string = WebArenaSiteName> = {
+  readonly site: Site;
   readonly origin: string;
   readonly httpOrigin: string;
   readonly external: boolean;
@@ -252,13 +252,13 @@ ${opts.extraScript ? `<script>${opts.extraScript}</script>` : ""}
 </html>`;
 }
 
-export async function startSiteWithTlsProxy(args: {
-  readonly site: WebArenaSiteName;
+export async function startSiteWithTlsProxy<Site extends string>(args: {
+  readonly site: Site;
   readonly handleRequest: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void> | void;
   readonly resetEpisode: () => void;
   readonly closeStore: () => void;
   readonly frameAncestorOrigin?: string;
-}): Promise<RunningWebArenaSite> {
+}): Promise<RunningWebArenaSite<Site>> {
   const server = http.createServer((req, res) => {
     Promise.resolve(args.handleRequest(req, res)).catch((err: unknown) => {
       if (!res.headersSent) {

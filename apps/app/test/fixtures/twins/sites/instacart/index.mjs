@@ -121,6 +121,7 @@ const PRODUCTS = Object.freeze([
   { id: "ic-soup", storeSlug: "wegmans", name: "Amy's Organic Lentil Vegetable Soup", size: "14.5 oz", aisle: "Pantry", priceCents: 379, origCents: 429, rating: 4.8, reviews: "420", badge: "", icon: "pantry" },
   { id: "ic-icecream", storeSlug: "wegmans", name: "Haagen-Dazs Vanilla Bean Ice Cream", size: "14 fl oz", aisle: "Frozen", priceCents: 529, origCents: 649, rating: 4.9, reviews: "780", badge: "18% off", icon: "frozen" },
   { id: "ic-yogurt", storeSlug: "wegmans", name: "Chobani Plain Non-Fat Greek Yogurt", size: "32 oz", aisle: "Dairy & Eggs", priceCents: 629, origCents: 699, rating: 4.8, reviews: "1.5K", badge: "", icon: "milk" },
+  { id: "ic-milk-hood", storeSlug: "wegmans", name: "Hood Whole Milk", size: "0.5 gal", aisle: "Dairy & Eggs", priceCents: 449, origCents: 449, rating: 4.7, reviews: "125", badge: "", icon: "milk" },
 
   { id: "fb-milk-horizon", storeSlug: "food-bazaar", name: "Horizon Organic Whole Milk Half Gallon", size: "64 fl oz", aisle: "Dairy & Eggs", priceCents: 799, origCents: 899, rating: 4.7, reviews: "133", badge: "Best seller", icon: "milk" },
   { id: "fb-milk-ov", storeSlug: "food-bazaar", name: "Organic Valley Whole Milk", size: "64 fl oz", aisle: "Dairy & Eggs", priceCents: 699, origCents: 849, rating: 4.8, reviews: "1.04K", badge: "Great price", icon: "milk" },
@@ -522,6 +523,7 @@ export async function handleRequest(req, res, state, ctx) {
     (pathname === "/" ||
       pathname === "/store/s" ||
       pathname === "/store/checkout" ||
+      (pathname.startsWith("/products/") && findProduct(pathname.slice("/products/".length))) ||
       /^\/store\/[a-z0-9-]+\/storefront$/.test(pathname) ||
       /^\/store\/orders\/[A-Za-z0-9-]+$/.test(pathname))
   ) {

@@ -1368,7 +1368,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     const cacheSeed = "accountId" in access ? access.accountId : (access.url || "direct")
     const cacheHex = try Effect.catchDefect(digest.digestHex(Digest.sha256, new TextEncoder().encode(cacheSeed)), () => Effect.succeed("direct"))
     const cacheKey = `grace-chat-v1:${cacheHex}`
-    const streamScreener = try Effect.orDie(Effect.try(() => createStreamingScreener()))
+    const streamScreener = try Effect.orDie(Effect.try(() => createStreamingScreener(w.execution.phase !== "Idle")))
     const result = try Effect.ensuring(
       effect {
         return Effect.timeout(ask(access, [staticSystem, ...wireMessages], cacheKey, effect (raw) => {

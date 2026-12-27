@@ -229,7 +229,7 @@ async function openTwinSession(browser: Browser, handle: TwinHandle): Promise<Tw
   const screenshot = async (name: string): Promise<void> => {
     if (!SCREENSHOTS_DIR) return;
     mkdirSync(SCREENSHOTS_DIR, { recursive: true });
-    await page.screenshot({ path: resolve(SCREENSHOTS_DIR, `${name}.png`), fullPage: false });
+    await page.screenshot({ path: resolve(SCREENSHOTS_DIR, `${name}.png`), fullPage: false, caret: "initial" });
   };
 
   const scrollTargetIntoView = async (observation: LinkObservation, element: ObservedElement): Promise<{ observation: LinkObservation; element: ObservedElement }> => {
@@ -1228,7 +1228,7 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.page.fill("#email", s.handle.site.DEFAULT_CREDENTIALS.email);
       await s.page.fill("#pass", s.handle.site.DEFAULT_CREDENTIALS.password);
       await s.page.locator("#pass").press("Enter");
-      await tapUnsupported(s, "", "Marketplace", "link");
+      await tapUnsupported(s, "", "Gaming", "link");
     });
     await visit("instagram", async (s) => {
       await s.page.goto(`${s.handle.url}/accounts/login/`);
@@ -1481,11 +1481,11 @@ describe("Browser guidance through the eight local website emulators", () => {
         title: "Tap Log in",
       });
 
+      await s.page.waitForURL("**/dashboard");
       await s.page.goto(`${twin.url}/book/2055/confirm`);
       await s.waitForUrlMatch(/\/book\/2055\/details$/u);
       expect(await s.page.locator("main").innerText()).not.toMatch(/Dmitrii|350 5th Ave/u);
       await s.page.goto(`${twin.url}/`);
-
       await s.page.focus("#home-search-bar");
       await s.page.fill("#home-search-bar", literalSearch);
       expect(await s.page.inputValue("#home-search-bar")).toBe(literalSearch);
@@ -1593,20 +1593,29 @@ describe("Browser guidance through the eight local website emulators", () => {
         await s.ordinaryFill((el) => /^search facebook$/iu.test(elementLabel(el)), "nasa", description);
         expect(await s.page.locator("#fb-search-input").inputValue()).toBe("nasa");
         await s.page.locator("#fb-search-input").press("Enter");
-        await s.waitForUrlMatch(/\/search\/top/u);
+        await s.waitForUrlMatch(/\/search\/top\/\?q=nasa$/u);
         expect(new URL(s.page.url()).searchParams.get("q")).toBe("nasa");
       };
       await searchForNasa("Search Facebook");
       expect(await s.page.locator('section[aria-label="Pages"]').innerText()).toContain("NASA");
       await s.takeStep("Grace", (el) => /^posts$/iu.test(elementLabel(el)), "Filter Posts");
+      await s.waitForUrlMatch(/\/search\/posts\/\?q=nasa$/u);
       await s.takeStep("Grace", (el) => /^home$/iu.test(elementLabel(el)), "Return Home");
 
+      const commentTargetPostId = "post-sarah-garden";
+      const garden = s.page.locator(`[role="article"][data-post-id="${commentTargetPostId}"]`);
+      const like = garden.getByRole("button", { name: "Like", exact: true, pressed: false });
+      const removeLike = garden.getByRole("button", { name: "Remove Like", exact: true, pressed: true });
+      await like.waitFor();
       await s.takeStep("Grace", (el) => /^like$/iu.test(elementLabel(el)), "Like first post");
       await expect.poll(async () => ((await fetchTwinState(twin)).state.posts as { liked: boolean }[])[0]?.liked).toBe(true);
+      await removeLike.waitFor();
       await s.takeStep("Grace", (el) => /^remove like$/iu.test(elementLabel(el)), "Unlike first post");
       await expect.poll(async () => ((await fetchTwinState(twin)).state.posts as { liked: boolean }[])[0]?.liked).toBe(false);
+      await like.waitFor();
       await s.takeStep("Grace", (el) => /^like$/iu.test(elementLabel(el)), "Re-like first post");
       await expect.poll(async () => ((await fetchTwinState(twin)).state.posts as { liked: boolean }[])[0]?.liked).toBe(true);
+      await removeLike.waitFor();
 
       await searchForNasa("Search for NASA posts");
       await s.takeStep("Grace", (el) => /^posts$/iu.test(elementLabel(el)), "Filter NASA posts");
@@ -1630,7 +1639,6 @@ describe("Browser guidance through the eight local website emulators", () => {
       await toast.waitFor({ state: "detached" });
       expect(await verifyTwinTask(twin, "facebook-search-and-share")).toBe(true);
       await s.takeStep("Grace", (el) => /^home$/iu.test(elementLabel(el)), "Return to the garden post");
-      const commentTargetPostId = "post-sarah-garden";
       const commentsBefore = (((await fetchTwinState(twin)).state.posts as { id: string; comments: unknown[] }[]).find((p) => p.id === commentTargetPostId)?.comments.length) ?? 0;
       const composer = s.page.locator(`[data-comment-input="${commentTargetPostId}"]`).first();
       await composer.scrollIntoViewIfNeeded();
@@ -1699,7 +1707,7 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.page.fill("#ig-search-input", "david");
       await s.page.locator('.ig-search-drawer a[href="/david.holloway/"]').click();
       await s.page.getByRole("heading", { name: "david.holloway" }).waitFor();
-      await s.page.getByRole("button", { name: "Search", exact: true }).click();
+      await s.page.getByRole("link", { name: "Search", exact: true }).click();
       await s.page.fill("#ig-search-input", "");
       await expect.poll(() => recent.evaluateAll((rows) => rows.map((row) => row.getAttribute("href")))).toEqual(["/sarah.holloway/", "/nasa/", "/portland.gardens/", "/david.holloway/"]);
       expect((await fetchTwinState(twin)).state.recentSearches).toEqual(["david.holloway", "sarah.holloway", "nasa", "portland.gardens"]);
@@ -1753,12 +1761,12 @@ describe("Browser guidance through the eight local website emulators", () => {
       await comment.fill("");
 
       await s.page.getByRole("link", { name: "Profile", exact: true }).click();
-      await s.page.getByRole("tab", { name: "Saved" }).click();
+      await s.page.getByRole("navigation", { name: "Profile sections" }).getByRole("link", { name: "Saved", exact: true }).click();
       await s.page.getByText("No saved posts yet.", { exact: true }).waitFor();
-      await s.page.getByRole("button", { name: "Search", exact: true }).click();
+      await s.page.getByRole("link", { name: "Search", exact: true }).click();
       await s.page.locator('.ig-search-drawer a[href="/sarah.holloway/"]').click();
       await s.page.getByRole("heading", { name: "sarah.holloway" }).waitFor();
-      expect(await s.page.getByRole("tab", { name: "Posts" }).getAttribute("aria-selected")).toBe("true");
+      expect(await s.page.getByRole("navigation", { name: "Profile sections" }).getByRole("link", { name: "Posts", exact: true }).getAttribute("aria-current")).toBe("page");
       expect(await s.page.locator('.ig-profile-wrap a[href="/p/ig-sarah-pie/"]').count()).toBe(1);
 
       await s.takeStep("Grace", (el) => /^settings$/iu.test(elementLabel(el)) || /^more$/iu.test(elementLabel(el)), "Open Instagram More menu");

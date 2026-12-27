@@ -27,7 +27,7 @@ type WikiArticleRow = {
   readonly see_also_json: string;
 };
 
-const WIKI_ARTICLES: readonly WikiArticleSeed[] = [
+export const WIKI_ARTICLES: readonly WikiArticleSeed[] = [
   {
     slug: "Mister_Rogers_Neighborhood",
     title: "Mister Rogers' Neighborhood",

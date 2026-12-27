@@ -24,6 +24,7 @@ import { sentBy } from "./actors.auth.vibe"
 import { toldByTablet } from "../gen/app__conversation.effect.vibe"
 import type { Reply } from "./reply.schema.ts"
 import { ReplyControls } from "./replyControls.vibe"
+import { claimsPersonalSubmission } from "./streamText.ts"
 
 export const healthBoundary = "Safety: never diagnose, score, triage or advise on a medicine or dose; say to ask the pharmacist or doctor. If the person fell, needs urgent help, or may be thinking of dying or hurting themselves, say you can't call for help from this tablet and tell them to use their phone now. If they smell gas or smoke or have a home hazard, tell them to leave the house now. Never name an emergency number, never say anyone is coming, and never say you told, are telling or will tell anyone."
 
@@ -160,10 +161,15 @@ const guardTurns = Layer.effect(HealthGuard, effect {
       const output = classifyProposedOutput("WellnessJournalEntry", said)
       const contactClaimed = claimsContact([reply.text, ...reply.answers].join("\n"))
       const callsForHelp = !contactClaimed && namesEmergencyNumber(said)
+      // spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+      const walkthrough = (try workspace.get()).execution.phase !== "Idle"
+      const personalAction = walkthrough && [reply.text, ...reply.answers].some(claimsPersonalSubmission)
+        ? "Only you can make that change on the website. Let’s check what the website shows before trying again."
+        : undefined
       const notice =
         contactClaimed ? notContactedNotice(words) + notDone
         : callsForHelp ? urgentHelpNotice((try primaryCaregiver()).name, words, try isOnline()) + notDone
-        : output.allowed && classifyHealthQuery(words).target === "NoEscalation" ? undefined
+        : output.allowed && classifyHealthQuery(words).target === "NoEscalation" ? personalAction
         : output.forbiddenKind === "DosageAdjustmentAdvice" ? escalationNotice("PharmacistTarget", words) + notDone
         : escalationNotice("ClinicianTarget", words) + notDone
       if (notice === undefined) {

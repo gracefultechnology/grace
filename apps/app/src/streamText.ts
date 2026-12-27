@@ -112,11 +112,17 @@ export function extractStreamingReplyText(raw: string): string | undefined {
   return undefined;
 }
 
-export function screenStreamingText(extracted: string): string | undefined {
+// spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+export function claimsPersonalSubmission(text: string): boolean {
+  return /\b(?:I|we)(?:['’]ve|\s+have)?\s+(?:(?:already|just|now|successfully)\s+)*(?:saved|booked|ordered|purchased|paid|submitted|subscribed|posted|liked|hired|cancelled|canceled|sent|placed\s+(?:(?:the|your|an?)\s+)?order|requested\s+(?:(?:your|the|a)\s+)?ride)\b/iu.test(text);
+}
+
+export function screenStreamingText(extracted: string, walkthrough = false): string | undefined {
   const trimmed = extracted.trim();
   if (trimmed === "") return undefined;
   if (withhold({ text: trimmed, passwords: [] }) !== trimmed) return undefined;
   if (claimsContact(trimmed) || namesEmergencyNumber(trimmed)) return undefined;
+  if (walkthrough && claimsPersonalSubmission(trimmed)) return undefined;
   if (!classifyProposedOutput("WellnessJournalEntry", trimmed).allowed) return undefined;
   return trimmed;
 }
@@ -145,7 +151,7 @@ function findSafeWindowStart(text: string, target: number): number {
   return space > 0 ? space + 1 : 0;
 }
 
-export function createStreamingScreener(): StreamingScreener {
+export function createStreamingScreener(walkthrough = false): StreamingScreener {
   let safeOffset = 0;
   let verifiedPrefix = "";
   let lastInput: string | undefined;
@@ -158,11 +164,11 @@ export function createStreamingScreener(): StreamingScreener {
       if (trimmed === lastInput) return lastOutput;
       let passed: boolean;
       if (safeOffset > 0 && trimmed.length >= safeOffset && trimmed.startsWith(verifiedPrefix)) {
-        passed = screenStreamingText(trimmed.slice(safeOffset)) !== undefined;
+        passed = screenStreamingText(trimmed.slice(safeOffset), walkthrough) !== undefined;
       } else {
         safeOffset = 0;
         verifiedPrefix = "";
-        passed = screenStreamingText(trimmed) !== undefined;
+        passed = screenStreamingText(trimmed, walkthrough) !== undefined;
       }
       lastInput = trimmed;
       if (!passed) {

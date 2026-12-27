@@ -311,6 +311,17 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
           id: `e-quote-${index}`, targetSelector: `#quote-${index}`, tag: "button", type: "submit",
           submits: true, label, href: null, inViewport: true, consequence: "commit",
         })),
+        { id: "e-start", tag: "input", type: "text", label: "Pickup", href: null, inViewport: true, required: true, hasInput: false },
+        { id: "e-end", tag: "input", type: "text", label: "Destination", href: null, inViewport: true, required: true, hasInput: true },
+        { id: "e-extra", tag: "input", type: "text", label: "Directions", href: null, inViewport: true },
+        { id: "e-time", tag: "select", label: "Start time", href: null, inViewport: true, required: true, hasInput: true, value: "internal-9", options: [
+          { label: "Tomorrow at 2 PM", disabled: false, selected: false },
+          { label: "Tomorrow at 9 AM", disabled: false, selected: true, value: "internal-9" },
+          { label: null, disabled: false, selected: false, value: "internal-10" },
+        ] },
+        { id: "e-private", tag: "select", label: "Personal choice", href: null, inViewport: true, consequence: "person_only", hasInput: true, options: [
+          { label: "Personal detail", disabled: false, selected: true },
+        ] },
         { id: "e-navigate", tag: "button", type: "button", label: "Review task", href: null, inViewport: true, consequence: "navigate" },
       ],
     }),
@@ -330,12 +341,18 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
     const preview = try guide.step({ operation: "click", target: "See prices" })
     const after = try desk.get()
     try Effect.try(() => assert.deepStrictEqual({
+      pickup: summary?.controls.find(item => item.id === "e-start")?.state,
+      destination: summary?.controls.find(item => item.id === "e-end")?.state,
+      unknown: summary?.controls.find(item => item.id === "e-extra")?.state,
+      choices: summary?.controls.filter(item => item.tag === "select").map(item => [item.state, item.options]),
       personal: summary?.controls.filter(item => item.consequence === "PersonOnly").map(item => item.label),
       guarded: summary?.controls.filter(item => item.consequence === "Commit").map(item => item.label),
       navigation: summary?.targets.find(item => item.id === "e-navigate")?.consequence,
       unreachable, request: request.kind, preview: preview.kind, dispatched: executed.length - before, stage: after.commitment.stage,
     }, {
-      personal: previews, guarded: commitments, navigation: "Routine",
+      pickup: "required, empty", destination: "required, filled", unknown: "",
+      choices: [["required, filled, selected=Tomorrow at 9 AM", ["Tomorrow at 2 PM", "Tomorrow at 9 AM"]], ["", []]],
+      personal: [...previews, "Personal choice"], guarded: commitments, navigation: "Routine",
       unreachable: { kind: "Refused", reason: "Grace can’t use this control on the website. Ask the person to tap it themselves." },
       request: "NeedsCommitApproval", preview: "NeedsPerson", dispatched: 0, stage: "Empty",
     }))
@@ -624,7 +641,7 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
           ? [{ id: "e-signin-link", tag: "a", role: "link", label: "Sign in", href: "https://secure.portal.example/auth/login", inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "header a#signin", consequence: "commit", actionTier: "commit" }]
           : stage === "signin"
             ? [
-                { id: "e-pw", tag: "input", type: "password", label: "Password", href: null, inViewport: true, disabled: false, sensitive: "password", form: { index: 0, name: "logon" }, frame: { index: 0 }, targetSelector: "#pw", consequence: "person_only" },
+                { id: "e-pw", tag: "input", type: "password", required: true, hasInput: true, label: "Password", href: null, inViewport: true, disabled: false, sensitive: "password", form: { index: 0, name: "logon" }, frame: { index: 0 }, targetSelector: "#pw", consequence: "person_only" },
                 { id: "e-signin-btn", tag: "button", type: "submit", role: "button", label: "Sign in", submits: true, href: null, inViewport: true, disabled: false, sensitive: null, form: { index: 0, name: "logon" }, frame: { index: 0 }, targetSelector: "#signin-button", consequence: "commit", actionTier: "commit" },
                 { id: "e-sms-code", tag: "button", role: "button", label: "Get a text Send a 6-digit code to (***) ***-0194", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#get-text", consequence: "commit", actionTier: "commit" },
               ]
@@ -673,6 +690,19 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
     const movedToVerify = try guide.step({ operation: "click", target: "e-next" })
     const traceAfterVerify = try guide.trajectory()
     const verifySummary = try guide.currentSummary()
+    // spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+    try Effect.try(() => {
+      assert.ok(verifySummary)
+      assert.match(formatRedactedPageLines(verifySummary).join(" "), /final total in amountCents and its currency/u)
+      assert.ok(!signinLines.includes("final total in amountCents"))
+      assert.ok(!payLines.includes("final total in amountCents"))
+      assert.match(payLines, /requested routine step[^.]*e-next/u)
+      assert.match(payLines, /ordinary fields e-amount/u)
+      assert.ok(!signinLines.includes("ordinary fields"))
+      assert.ok(!signinLines.includes("requested routine step"))
+      assert.ok(paySummary)
+      assert.ok(!formatRedactedPageLines({ ...paySummary, hasPrivateInputs: true }).join(" ").includes("ordinary fields"))
+    })
     const review = buildWalkthroughReview({
       workspace: try desk.get(),
       summaryPage: verifySummary,
@@ -707,6 +737,7 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
       followedSubaction: executed[0]?.subaction,
       followedPolicyAction: executed[0]?.taskPolicy?.targets[0]?.action,
       hasPrivateNotice: signinLines.includes("Private fields on page:") && signinLines.includes("PERSON ONLY"),
+      privateState: signinSummary?.controls.find(item => item.id === "e-pw")?.state ?? "",
       signinBtnPersonOnly: signinLines.includes("[e-signin-btn] button “Sign in” (PERSON ONLY)") && !signinLines.includes("REQUIRES APPROVAL"),
       smsCodePersonOnly: signinSummary?.targets.find((item) => item.id === "e-sms-code")?.consequence === "PersonOnly" && signinLines.includes("[e-sms-code] button “Get a text"),
       signinBtnStepKind: signinBtnStep.kind,
@@ -730,6 +761,7 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
       followedSubaction: "follow",
       followedPolicyAction: "follow",
       hasPrivateNotice: true,
+      privateState: "",
       signinBtnPersonOnly: true,
       smsCodePersonOnly: true,
       signinBtnStepKind: "NeedsPerson",
