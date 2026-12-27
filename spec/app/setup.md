@@ -690,8 +690,9 @@ pure def stepSetUpEndsOnlyWhileGraceCanThink(before: Setup, after: Setup): bool 
 Wi-Fi and the steps before it, and the Grace account, are not spoken by
 her cloud voice. From Email and calendar on, while set-up shows, the
 tablet is online, her Grace account is usable and cloud speech reports it
-is available, Grace speaks each line exactly as it is written, and Talk is
-the dock's main button; otherwise Type is the main button. An email
+is available, Grace can speak through cloud speech; otherwise set-up
+continues with her bundled Cartesia recordings and on-device listening,
+with no Talk/Type dock shown during set-up. An email
 account is not needed for her to speak. The hand-over's line is spoken the
 same way. Whenever her cloud voice does not speak a line, from the very
 first screen, Grace says it in her recorded voice: recordings of her

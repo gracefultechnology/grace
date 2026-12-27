@@ -7,7 +7,7 @@ import { mountSetupTablet, registerSetupPlugins } from "./setupFixtures.ts";
 
 const tablet = registerSetupPlugins({ speaks: false, bssidDigit: "7" });
 
-it("shows the Wi-Fi password as she types or says it, hides it on Hide, and keeps the keyboard", async () => {
+it("shows the Wi-Fi password as she types it, hides it on Hide, keeps spoken passwords as dots in native memory, and keeps the keyboard", async () => {
   await mountSetupTablet(false);
   const tap = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
   await tap("Yes");

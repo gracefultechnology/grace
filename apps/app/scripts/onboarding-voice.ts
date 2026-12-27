@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import setupPrompts from "../src/setupPrompts.json" with { type: "json" };
@@ -289,13 +289,20 @@ if (unrecorded.length) {
   process.exit(1);
 }
 
+const readJsonIfPresent = <T>(file: string): T | undefined => {
+  try { return JSON.parse(readFileSync(file, "utf8")) as T; }
+  catch { return undefined; }
+};
 const manifestPath = path.join(out, "manifest.json");
-const previous = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, "utf8")) as { voice: typeof voice; clips: Record<string, Clip> } : undefined;
+const previous = readJsonIfPresent<{ voice: typeof voice; clips: Record<string, Clip> }>(manifestPath);
 const existing = isDeepStrictEqual(previous?.voice, voice) ? previous?.clips ?? {} : {};
 const cache = path.join(appRoot, ".cache/onboarding-voice", sha(JSON.stringify(voice)));
 const fileFor = (id: string) => `clips/${id}.ogg`;
-const reusable = (entry: Clip | undefined, text: string, file: string) =>
-  entry?.sha256 === sha(text) && entry.text === text && entry.audioSha256 !== undefined && existsSync(file) && sha(readFileSync(file)) === entry.audioSha256;
+const reusable = (entry: Clip | undefined, text: string, file: string) => {
+  if (entry?.sha256 !== sha(text) || entry.text !== text || entry.audioSha256 === undefined) return false;
+  try { return sha(readFileSync(file)) === entry.audioSha256; }
+  catch { return false; }
+};
 
 const paddingOf = (file: string) => {
   const seconds = Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]).toString().trim());
@@ -394,9 +401,9 @@ const record = async (clip: { id: string; text: string; spelled: boolean }): Pro
   if (reuse && kept && reusable(kept, clip.text, path.join(out, file))) return { ...kept, ...paddingOf(path.join(out, file)) };
   const target = path.join(cache, `${clip.id}.ogg`);
   const checkpoint = path.join(cache, `${clip.id}.json`);
-  if (reuse && existsSync(checkpoint)) {
-    const saved = JSON.parse(readFileSync(checkpoint, "utf8")) as Clip;
-    if (reusable(saved, clip.text, target)) return saved;
+  if (reuse) {
+    const saved = readJsonIfPresent<Clip>(checkpoint);
+    if (saved !== undefined && reusable(saved, clip.text, target)) return saved;
   }
   const wav = path.join(work, `${clip.id}.wav`);
   const ogg = path.join(work, `${clip.id}.ogg`);

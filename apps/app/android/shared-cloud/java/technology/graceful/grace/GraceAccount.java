@@ -388,7 +388,6 @@ public final class GraceAccount extends ElizaSignInPlugin {
       finishEnrollment(call);
       return;
      }
-     if (!hasGooglePlayServices()) { call.reject("Google sign-in is unavailable on this tablet"); return; }
      lease = new Enrollment(GracePasswordsOwner.beginEnrollment(getContext()), null);
      enrollment = lease;
     }
@@ -398,7 +397,7 @@ public final class GraceAccount extends ElizaSignInPlugin {
       if (!"signed-in-as".equals(data.optString("verdict"))) { call.reject("Cloud sign-in could not complete"); return; }
       ACCOUNT.execute(() -> finishEnrollment(call));
      }, lease);
-     super.startGoogle(requested);
+     super.startGoogleInBrowser(requested);
     } catch (RuntimeException refused) {
      closeEnrollment(lease);
      throw refused;
