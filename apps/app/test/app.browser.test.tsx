@@ -9,13 +9,13 @@ import { expect, inject, it, onTestFinished, vi } from "vitest";
 import { commands, page, userEvent } from "vitest/browser";
 import { allowedUse, chooseProvider, initial as initialAccounts, sheetResult } from "../gen/app__accounts.ts";
 import { activeTab, tabUrl } from "../gen/app__browser.ts";
-import { machineOver, Machine as Workspaces, type GuidedCheckpoint } from "../gen/app__workspace.effect.vibe";
+import { machine as workspacesMachine, machineOver, Machine as Workspaces, type GuidedCheckpoint } from "../gen/app__workspace.effect.vibe";
 import { agentTextLimit, personSays, tabletShows } from "../src/agentTurn.ts";
 import { PasswordsClientError } from "@elizaos/os-bridges";
 import { App } from "../src/App.tsx";
 import { application } from "../src/app.vibe";
 import { guidedRecovery, GuidedRecovery } from "../src/guidedRecovery.vibe";
-import { healthBoundary } from "../src/healthGuard.vibe";
+import { healthBoundary, healthGuard, HealthGuard } from "../src/healthGuard.vibe";
 import { FileCatalog, FileLease, FileStorage } from "../src/files.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
@@ -775,6 +775,52 @@ it("With no family member known, Grace answers a fall or a problem at home witho
   await expect.poll(lastSaid).toBe("I can't call for help from this tablet. Please use your phone now. I can't reach your family without the internet. Please call them from a phone.");
   await say("Me caí");
   await expect.poll(lastSaid).toBe("No puedo pedir ayuda desde esta tableta. Por favor use su teléfono ahora. No puedo comunicarme con su familia sin internet. Por favor llámelos desde un teléfono.");
+});
+
+// spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"
+it("An urgent call button skips a revoked primary caregiver and offers the active one, and without CarePlatform falls back to your family", async () => {
+  const base = testCircleFixture();
+  const circle = {
+    ...base,
+    knownIds: ["senior", "primary", "beth"],
+    roles: { senior: base.roles.senior, primary: "PrimaryCaregiver" as const, beth: "PrimaryCaregiver" as const },
+    statuses: { senior: "ActiveMember" as const, primary: "RevokedMember" as const, beth: "ActiveMember" as const },
+    people: { senior: base.people.senior, primary: base.people.primary, beth: { ...base.people.primary, name: "Beth" } },
+  };
+  const { agent } = deviceAgent();
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent, care: seededCareBoundary(undefined, { videoCallingEnabled: true, circle }) }));
+  const { workspace, say } = await openChat(runtime);
+  const lastSaid = () => Effect.runSync(workspace.get()).assistant.conversation.messages.at(-1)?.text ?? "";
+
+  await say("I fell");
+  await expect.poll(lastSaid).toBe("I can't call for help from this tablet. Please use your phone now. I'm letting Beth know.");
+  await expect.element(page.getByRole("button", { name: "Video call Beth", exact: true })).toBeVisible();
+  expect(page.getByRole("button", { name: "Video call Susan", exact: true }).query()).toBeNull();
+
+  const noCareReplies = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const ws = yield* Workspaces;
+        const guard = yield* HealthGuard;
+        yield* ws.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host"));
+        yield* ws.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: false, observation: false } }, sentBy("Host"));
+        yield* ws.send({ type: "openGrace" }, sentBy("Person"));
+        const ask = (text: string) => Effect.gen(function* () {
+          yield* ws.send({ type: "interact", input: { tag: "TypeIntoChat" } }, sentBy("Person"));
+          const draft = yield* ws.send({ type: "interact", input: { tag: "EditDraft", text } }, sentBy("Person"));
+          const sent = yield* ws.send({ type: "interact", input: { tag: "SendDraft", revision: draft.state.assistant.conversation.draftRevision } }, sentBy("Person"));
+          const answered = yield* guard.answersQuestion(sent.state.assistant.conversation.generation);
+          const last = (yield* ws.get()).assistant.conversation.messages.at(-1)?.text ?? "";
+          return { answered, last };
+        });
+        return { en: yield* ask("I fell"), es: yield* ask("Me caí") };
+      }).pipe(Effect.provide(Layer.provideMerge(healthGuard, workspacesMachine()))),
+    ),
+  );
+  expect(noCareReplies).toEqual({
+    en: { answered: true, last: "I can't call for help from this tablet. Please use your phone now. I'm letting your family know." },
+    es: { answered: true, last: "No puedo pedir ayuda desde esta tableta. Por favor use su teléfono ahora. Le estoy avisando a su familia." },
+  });
 });
 
 // spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"

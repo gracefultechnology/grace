@@ -2059,6 +2059,56 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
           enclave: { ok: true, zoneOk: true, cfProxyDetected: false },
         },
       });
+
+      const requestedStagingOrigins = new Set<string>();
+      const realFetch = globalThis.fetch;
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+        const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        const parsed = new URL(rawUrl);
+        requestedStagingOrigins.add(parsed.origin);
+        if (
+          parsed.origin === "https://api-staging.graceforseniors.com"
+          || parsed.origin === "https://app-staging.graceforseniors.com"
+        ) {
+          return realFetch(`${base}${parsed.pathname}${parsed.search}`, init);
+        }
+        return Promise.reject(new Error(`Unexpected staging origin probed: ${parsed.origin}`));
+      });
+      try {
+        const bareStaging = createRecorder();
+        expect(await runCli({
+          argv: ["verify-live", "--stage", "staging", "--json"],
+          commands,
+          rootDir: templateRoot,
+          cwd: templateRoot,
+          io: bareStaging.io,
+        })).toBe(0);
+        const bareStagingPayload = parseJson(bareStaging.out()) as {
+          readonly ok: boolean;
+          readonly command: string;
+          readonly data: Record<string, unknown>;
+        };
+        expect(bareStagingPayload).toMatchObject({
+          ok: true,
+          command: "verify-live",
+          data: {
+            stage: "staging",
+            apiOrigin: "https://api-staging.graceforseniors.com",
+            webOrigin: "https://app-staging.graceforseniors.com",
+            api: { ok: true },
+            web: { ok: true },
+          },
+        });
+        expect(bareStagingPayload.data.companion).toBeUndefined();
+        expect(bareStagingPayload.data.concierge).toBeUndefined();
+        expect(bareStagingPayload.data.enclave).toBeUndefined();
+        expect([...requestedStagingOrigins].sort()).toEqual([
+          "https://api-staging.graceforseniors.com",
+          "https://app-staging.graceforseniors.com",
+        ]);
+      } finally {
+        fetchSpy.mockRestore();
+      }
       emitEnclaveCfRay = true;
       const enclaveProxyFail = createRecorder();
       expect(await runCli({
