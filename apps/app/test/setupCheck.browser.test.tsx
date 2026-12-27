@@ -270,7 +270,7 @@ async function walk(online: boolean, journey: (step: Step, tools: Tools) => Prom
   });
   await journey(step, { tap, type, seen, boxed, results, script });
   results.push({ step: "voice", rule: "her recorded voice played, every sentence late", ok: plays > 0, seen: `${String(plays)} clips` });
-  slow.mockRestore();
+  slow?.mockRestore();
   return { results, script };
 }
 
