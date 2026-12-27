@@ -68,7 +68,10 @@ export const meta: ComponentMeta<GraceDockProps> = {
       const field = within(canvasElement).getByRole("textbox", { name: "Message to Grace" });
       await expect(field.getAttribute("placeholder")).toBe("Talk or tap to type a message");
       const faded: string[] = [];
-      for (let at: Element | null = field; at && at !== canvasElement; at = at.parentElement) if (getComputedStyle(at).opacity !== "1") faded.push(at.tagName);
+      for (let at: Element | null = field; at && at !== canvasElement; at = at.parentElement) {
+        const opacity = getComputedStyle(at).opacity;
+        if ((opacity !== "" && Number(opacity) < 1) || /(?:^|\s)opacity-(?!100\b)\d+\b/u.test(at.getAttribute("class") ?? "")) faded.push(at.tagName);
+      }
       await expect(faded).toEqual([]);
     },
     "Mic unavailable": async ({ canvasElement }: { canvasElement: HTMLElement }) => {

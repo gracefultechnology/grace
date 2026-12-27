@@ -126,6 +126,23 @@ function VoiceBars({ active }: { active: boolean }) {
   );
 }
 
+function EndingScreen({ failed, canRetry, onRetry, onLeave }: { failed: boolean; canRetry: boolean; onRetry: () => void; onLeave: () => void }) {
+  return (
+    <section aria-label="Setting up" data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="answer" className="fixed inset-0 z-25 flex flex-col items-center justify-center gap-9 overflow-hidden bg-gradient-frame-soft font-sans text-grace-ink">
+      <GraceOrb glow="rest" size={88} />
+      <h1 className="m-0 text-display font-semibold text-foreground">{failed ? "Your set-up couldn’t be saved yet." : "Saving…"}</h1>
+      {failed && canRetry && (
+        <AnswerChips className="justify-center">
+          <AnswerChip data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="retryEnd" onClick={onRetry}>Try again</AnswerChip>
+        </AnswerChips>
+      )}
+      <button type="button" data-story='spec/app/setup.md, "Leaving mid-way resumes at the same step"' data-quint="leave" onClick={onLeave} className={cn(focusRing, backButton, outlined, "absolute top-12 right-16 px-5")}>
+        Close
+      </button>
+    </section>
+  );
+}
+
 function SetupScreen({ setup }: { setup: Setup }) {
   const runtime = useRuntime();
   const talk = useSetupTalk();
@@ -177,18 +194,15 @@ function SetupScreen({ setup }: { setup: Setup }) {
     if (!keepTypedPassword) setTyped(field && field !== "password" ? String(ctx[field] ?? "") : "");
   }
 
+  const leave = () => { void runtime.runPromise(Effect.flatMap(SetupOnboarding, (s) => s.leave())); };
   if (setup.phase === "Ending" || setup.phase === "EndFailed") {
-    const failed = setup.phase === "EndFailed";
     return (
-      <div role="region" aria-label="Setting up" data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="answer" className="fixed inset-0 z-25 flex flex-col items-center justify-center gap-9 overflow-hidden bg-gradient-frame-soft font-sans text-grace-ink">
-        <GraceOrb glow="rest" size={88} />
-        <h1 className="m-0 text-display font-semibold text-foreground">{failed ? "Your set-up couldn’t be saved yet." : "Saving…"}</h1>
-        {failed && canRetryEnd(setup) && (
-          <AnswerChips className="justify-center">
-            <AnswerChip data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="retryEnd" onClick={() => void runtime.runPromise(Effect.flatMap(SetupOnboarding, (s) => s.retryEnd()))}>Try again</AnswerChip>
-          </AnswerChips>
-        )}
-      </div>
+      <EndingScreen
+        failed={setup.phase === "EndFailed"}
+        canRetry={canRetryEnd(setup)}
+        onRetry={() => { void runtime.runPromise(Effect.flatMap(SetupOnboarding, (s) => s.retryEnd())); }}
+        onLeave={leave}
+      />
     );
   }
 
@@ -239,9 +253,9 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const bubbles = chipList.length > 0 && found.length === 0 && !cornerWays;
 
   return (
-    <div role="region" aria-label="Setting up" data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="answer" className="fixed inset-0 z-25 overflow-hidden bg-gradient-frame-soft font-sans text-grace-ink">
+    <section aria-label="Setting up" data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="answer" className="fixed inset-0 z-25 overflow-hidden bg-gradient-frame-soft font-sans text-grace-ink">
       <div className={cn("absolute inset-0 flex flex-col items-center px-16 pt-12 pb-12 transition-[padding] duration-300", sheet && "pr-[calc(50vw+40px)] pl-10")}>
-        <div className="flex w-full flex-none items-center gap-6 [transform:translateZ(0)] isolate">
+        <div className="flex w-full flex-none items-center gap-4 [transform:translateZ(0)] isolate">
           <div className="flex min-w-max flex-1 basis-0">
             {canGoBack(talk) && (
               <button type="button" data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="back" onClick={() => !reply && speech((s) => s.back())} className={cn(focusRing, backButton, outlined)}>
@@ -250,12 +264,17 @@ function SetupScreen({ setup }: { setup: Setup }) {
             )}
           </div>
           <Progress value={at + 1} max={steps.length} aria-label="Set-up progress" aria-valuetext={`${steps[at] ?? ""}, step ${String(at + 1)} of ${String(steps.length)}`} className="h-3 w-[440px] min-w-0 shrink bg-primary/20 [&>*]:will-change-transform" />
-          <div className="flex min-w-max flex-1 basis-0 justify-end gap-3">
+          <div className="flex min-w-max flex-1 basis-0 justify-end gap-2">
             <label className={cn(backButton, outlined, "gap-4 pr-4 pl-5")}>
               {ctx.voice ? <Volume2 aria-hidden className={cn(buttonIcon, "-mr-[5px]")} strokeWidth={2.4} /> : <VolumeX aria-hidden className={cn(buttonIcon, "-mr-[5px]")} strokeWidth={2.4} />}
               Voice
               <Switch size="sm" checked={ctx.voice} onCheckedChange={() => speech((s) => s.toggleVoice())} aria-label="Grace’s voice" />
             </label>
+            {!sheet && (
+              <button type="button" data-story='spec/app/setup.md, "Leaving mid-way resumes at the same step"' data-quint="leave" onClick={leave} className={cn(focusRing, backButton, outlined, "px-5")}>
+                Close
+              </button>
+            )}
           </div>
         </div>
         <div data-column className="flex min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-start gap-6 text-center">
@@ -372,6 +391,6 @@ function SetupScreen({ setup }: { setup: Setup }) {
         <LowerNav answers={cornerWays && !reply?.held ? chipList.map((chip) => chip.label) : []} skipping={skipping && !reply?.held} shown={answering && !alone} chosen={reply ? (reply.chip ?? "") : undefined} pick={pick} />
         <div className="sr-only"><span aria-live="polite" /></div>
       </div>
-    </div>
+    </section>
   );
 }

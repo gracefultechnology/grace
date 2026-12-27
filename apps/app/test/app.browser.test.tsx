@@ -676,8 +676,7 @@ it.each([false, true])('Ask for email help (spec/app/conversation.md, "A turn ma
   try {
     if (paused) {
       const setup = page.getByRole("region", { name: "Setting up" });
-      await expect.element(setup).toBeVisible();
-      await act(() => { window.dispatchEvent(new Event("launcher-home")); return Promise.resolve(); });
+      await act(() => setup.getByRole("button", { name: "Close", exact: true }).click());
       await expect.element(setup).not.toBeInTheDocument();
     }
     const workspace = await runtime.runPromise(Workspaces);
