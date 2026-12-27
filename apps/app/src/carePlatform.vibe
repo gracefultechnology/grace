@@ -104,6 +104,7 @@ import {
   type RunCareEffect,
   ReminderTooLate,
   type VideoClipInfo,
+  knownHelperIdOf,
   knownHelperNameOf,
   noteRidesNotReceived,
   primaryHelperNameOf,
@@ -132,7 +133,7 @@ import { activeScreenCapture, type PrivateViewPlugin, type ScreenCapturePlugin }
 
 export type { CarePlatformSnapshot, RideBookingDraft, RemoteHelpRequest, NewMedicineInput, NewReminderInput, VideoClipInfo }
 export { isRemoteSessionStoppable, isRemoteStopPillVisible } from "./care/remote.vibe"
-export { knownHelperNameOf, primaryHelperNameOf, resolveCircleMemberId }
+export { knownHelperIdOf, knownHelperNameOf, primaryHelperNameOf, resolveCircleMemberId }
 
 export type CareBoundary = {
   readonly enclave?: EnclaveSyncClient

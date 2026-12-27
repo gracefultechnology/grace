@@ -974,12 +974,17 @@ it("A bill kept for later waits in Reminders, and its due sheet names the websit
   const put = await act(() => runtime.runPromise(Effect.all([
     later.keep({ task: "PayBill", title: "Pay the water bill", site: "https://water.example", timeLabel: "8:01 am" }),
     later.keep({ task: "WebWalkthrough", title: "Order the cat food", site: "https://shop.example" }),
+    later.keep({ task: "WebWalkthrough", title: "Check the garden club", site: "garden.invalid" }),
   ])));
-  expect(put).toEqual([true, true]);
+  expect(put).toEqual([true, true, true]);
   await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (w) => w.send({ type: "visit", destination: "Reminders" }, sentBy("Person")))));
   await expect.element(bill.getByText(/^water\.example · .* at 8:01 am$/)).toBeVisible();
   const catFood = list.getByRole("group", { name: "Order the cat food" });
   await expect.element(catFood.getByText("shop.example · No reminder", { exact: true })).toBeVisible();
+  const garden = list.getByRole("group", { name: "Check the garden club" });
+  await expect.element(garden.getByText("garden.invalid · No reminder", { exact: true })).toBeVisible();
+  await act(() => userEvent.click(garden.getByRole("button", { name: "Remove" })));
+  await expect.element(garden).not.toBeInTheDocument();
   const remove = catFood.getByRole("button", { name: "Remove" });
   await expect.element(remove).toHaveAttribute("data-story", 'spec/app/intents.md, "Story: Come back to something I asked for"');
   await expect.element(remove).toHaveAttribute("data-quint", "removeThing");
