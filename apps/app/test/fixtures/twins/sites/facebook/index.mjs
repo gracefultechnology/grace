@@ -51,7 +51,8 @@ const SPA_ROUTES = new Set([
 ]);
 
 function isSpaRoute(pathname) {
-  return SPA_ROUTES.has(pathname) || pathname.startsWith('/search/');
+  return SPA_ROUTES.has(pathname) || pathname.startsWith('/search/') || pathname.startsWith('/pages/') ||
+    /^\/marketplace(?:\/(?:local\/search|saved|item\/[\w-]+))?\/?$/.test(pathname);
 }
 
 function requireSignedIn(state, cookies) {
@@ -149,6 +150,15 @@ export async function handleRequest(req, res, state, ctx) {
     const result = state.sharePost(decodeURIComponent(shareMatch[1]), body.caption || '');
     if (!result.ok) throw new HttpFault(result.error, 404);
     sendJson(res, result, 201);
+    return true;
+  }
+
+  const listingMatch = pathname.match(/^\/api\/facebook\/marketplace\/([\w-]+)\/(save|unsave)$/);
+  if (req.method === 'POST' && listingMatch) {
+    requireSignedIn(state, cookies);
+    const result = state.setListingSaved(listingMatch[1], listingMatch[2] === 'save');
+    if (!result.ok) throw new HttpFault(result.error, 404);
+    sendJson(res, result);
     return true;
   }
 

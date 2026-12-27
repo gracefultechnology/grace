@@ -140,6 +140,7 @@ export type WalkthroughOptions = {
   readonly allowSameSiteSubdomains?: boolean;
   readonly ignoreHttpsErrors?: boolean;
   readonly humanHandoff?: (context: HumanHandoffContext) => Promise<boolean>;
+  readonly answerQuestion?: (context: HumanHandoffContext) => Promise<string | undefined>;
   readonly onPageReady?: (page: PlaywrightPage) => Promise<void>;
 };
 
@@ -385,7 +386,7 @@ function requirePlaywright(rootDir: string): unknown {
 export function loadPlaywright<TPage = PlaywrightPage>(rootDir: string): PlaywrightModule<TPage> {
   const loaded = requirePlaywright(rootDir);
   if (!isRecord(loaded) || !isRecord(loaded.chromium) || typeof loaded.chromium.launch !== "function") {
-    throw new Error("Playwright chromium launcher could not be loaded from workspace root.");
+    throw new Error("Playwright chromium launcher could not be loaded from the CLI package.");
   }
   return loaded as PlaywrightModule<TPage>;
 }
@@ -641,6 +642,19 @@ function redactWalkthroughTrajectory(
   });
 }
 
+const MEDIA_PLAYBACK_CONSTRAINT =
+  "For media playback, verify the requested track or video is playing (Playing status or Pause control) before pausing, and verify it is paused (Paused status) before saving it to a playlist. If the player says playback needs a personal tap, emit request_handoff with handoffKind NeedsUserDisambiguation targeting Play and stop until playback is observed; never save or continue without observing playback and pause first.";
+
+// spec/app/workspace.md, "Story: Follow one reviewed plan across apps"
+export function isPersonalTapHandoff(handoff: { readonly summary: string; readonly targetLabel?: string }): boolean {
+  const summary = handoff.summary ?? "";
+  if (/\b(?:personal\s+tap|user\s+activation|playback\s+needs\s+a\s+personal\s+tap)\b/iu.test(summary)) {
+    return true;
+  }
+  const label = (handoff.targetLabel ?? "").trim();
+  return /^play$/iu.test(label) && /\b(?:tap|click|press|play|playback|audio|activation)\b/iu.test(summary);
+}
+
 export async function runWalkthrough(options: WalkthroughOptions): Promise<WalkthroughResult> {
   const startedAt = Date.now();
   const secrets = options.secretValues ?? [];
@@ -714,7 +728,10 @@ export async function runWalkthrough(options: WalkthroughOptions): Promise<Walkt
     const engine = eliza.createWalkthroughEngine({
       goal: {
         instruction: redactPii(options.goal, secrets),
-        constraints: options.nonSecretContext ? [redactPii(options.nonSecretContext, secrets)] : [],
+        constraints: [
+          MEDIA_PLAYBACK_CONSTRAINT,
+          ...(options.nonSecretContext ? [redactPii(options.nonSecretContext, secrets)] : []),
+        ],
         allowedOrigins,
         allowSameSiteSubdomains,
         maxSteps: options.maxSteps,
@@ -752,6 +769,16 @@ export async function runWalkthrough(options: WalkthroughOptions): Promise<Walkt
               },
             };
           }
+          const handoffContext = () => ({
+            page, url: page.url(), handoffKind: handoff.kind, targetRef: targetSelector, targetLabel, reason: handoff.summary,
+          });
+          if (handoff.kind === "NeedsUserDisambiguation" && options.answerQuestion) {
+            const answer = await options.answerQuestion(handoffContext());
+            return answer?.trim() ? { kind: "approved", approved: true, answer } : { kind: "pause", reason: handoff.summary };
+          }
+          if (handoff.kind === "NeedsUserDisambiguation" && isPersonalTapHandoff({ summary: handoff.summary, targetLabel })) {
+            return { kind: "pause", reason: handoff.summary };
+          }
           if (handoff.kind === "NeedsUserDisambiguation" && options.autoApproveCommits) {
             return {
               kind: "approved",
@@ -770,14 +797,7 @@ export async function runWalkthrough(options: WalkthroughOptions): Promise<Walkt
             options.humanHandoff &&
             (handoff.kind === "NeedsPrivateSignIn" || handoff.kind === "NeedsMFA" || handoff.kind === "NeedsFileUpload")
           ) {
-            const handled = await options.humanHandoff({
-              page,
-              url: page.url(),
-              handoffKind: handoff.kind,
-              targetRef: targetSelector,
-              targetLabel,
-              reason: handoff.summary,
-            });
+            const handled = await options.humanHandoff(handoffContext());
             if (handled) {
               return { kind: "approved", approved: true, humanCompleted: true };
             }

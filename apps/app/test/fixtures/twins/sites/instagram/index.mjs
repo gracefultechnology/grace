@@ -69,6 +69,10 @@ function isKnownSpaRoute(pathname, state) {
     }
     return state.hasPost(postId) ? 'ok' : 'not-found';
   }
+  const tabMatch = pathname.match(/^\/([a-zA-Z0-9._]+)\/(reels|tagged|saved)\/?$/);
+  if (tabMatch) {
+    return state.hasProfile(tabMatch[1]) ? 'ok' : 'not-found';
+  }
   const handleMatch = pathname.match(/^\/([a-zA-Z0-9._]+)\/?$/);
   if (handleMatch && pathname !== '/stub' && pathname !== '/stub/') {
     return state.hasProfile(handleMatch[1]) ? 'ok' : 'not-found';

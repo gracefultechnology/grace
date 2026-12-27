@@ -10,6 +10,7 @@
 //   apps openssl                            the system binary test/tls.ts runs for a local TLS certificate
 //   apps ffmpeg, ffprobe                    system media binaries scripts/onboarding-voice.ts runs to encode and time the offline voice
 //   cli ffmpeg, ffprobe                     system media binaries packages/cli/src/lib/video-media.ts invokes for H.264 showcase recordings
+//   cli entry test/{service,mediawiki}-*.ts standalone verification scripts invoked directly by node and Python Browser Use runners
 import vibelang from "vibelang/knip"
 
 export default {
@@ -52,6 +53,15 @@ export default {
       ]
     },
     "packages/cli": {
+      "entry": [
+        "test/mediawiki-app.ts",
+        "test/mediawiki-planner.ts",
+        "test/service-episodes.ts",
+        "test/service-guide.ts",
+        "test/service-listener.ts",
+        "test/service-preview.ts",
+        "test/service-repeat.ts"
+      ],
       "project": [
         "src/**/*.{ts,vibe,vibex}",
         "test/**/*.{ts,vibe,vibex}"

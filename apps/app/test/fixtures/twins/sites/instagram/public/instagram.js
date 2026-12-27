@@ -45,7 +45,6 @@ const app = {
   shareRecipients: new Set(),
   shareMessage: '',
   commentDrafts: {},
-  profileTab: 'posts',
   loginError: '',
   toast: '',
   toastTimer: null,
@@ -93,29 +92,31 @@ function parseRoute() {
   if (p === '/explore' || p === '/explore/') return { view: 'explore', handle: null, postId: null };
   const postMatch = p.match(/^\/p\/([^/]+)\/?$/);
   if (postMatch) return { view: 'post', handle: null, postId: decodeURIComponent(postMatch[1]) };
-  const handleMatch = p.match(/^\/([a-zA-Z0-9._]+)\/?$/);
+  const handleMatch = p.match(/^\/([a-zA-Z0-9._]+)(?:\/(reels|tagged|saved))?\/?$/);
   if (handleMatch && handleMatch[1] !== 'stub') {
-    return { view: 'profile', handle: handleMatch[1], postId: null };
+    return { view: 'profile', handle: handleMatch[1], tab: handleMatch[2] || 'posts', postId: null };
   }
   return { view: 'home', handle: null, postId: null };
 }
 
-function navigate(path, push = true) {
-  const prev = app.route;
-  if (push) window.history.pushState({}, '', path);
+function navigate(path, push = true, search = false) {
+  const previous = app.route;
+  if (push) window.history.pushState({ search, fromProfile: previous.view === 'profile' && path.startsWith('/p/') }, '', path);
   app.route = parseRoute();
-  if (app.route.view !== 'profile' || app.route.handle !== prev.handle) {
-    app.profileTab = 'posts';
-  }
-  app.searchOpen = false;
+  app.searchOpen = app.route.view === 'explore' && window.history.state?.search !== false;
   app.moreOpen = false;
+  app.sharePostId = null;
   app.postMenuId = null;
   render();
+  if (!push && previous.view === 'post' && app.route.view === 'profile') {
+    document.querySelector(`.ig-grid-tile[href="/p/${CSS.escape(previous.postId)}/"]`)?.focus();
+  }
 }
 
 async function refreshState() {
   app.state = await api('/api/instagram/state');
   app.route = parseRoute();
+  app.searchOpen = app.route.view === 'explore' && window.history.state?.search !== false;
   if (!app.state.signedIn) {
     if (app.route.view !== 'login') {
       window.history.replaceState({}, '', '/accounts/login/');
@@ -189,16 +190,16 @@ function renderSidebar() {
     <nav class="ig-sidebar ${app.searchOpen ? 'narrow' : ''}" aria-label="Primary navigation">
       <div>
         <a class="ig-sidebar-brand" href="/" data-nav="/" aria-label="Instagram">
-          ${app.searchOpen ? SVG_IG_CAMERA : SVG_INSTAGRAM}
+          ${SVG_IG_CAMERA}${SVG_INSTAGRAM}
         </a>
         <div class="ig-nav-list">
           <a class="ig-nav-item ${view === 'home' && !app.searchOpen ? 'active' : ''}" href="/" data-nav="/" aria-label="Home" ${view === 'home' ? 'aria-current="page"' : ''}>
             ${SVG_HOME}<span class="ig-nav-label">Home</span>
           </a>
-          <div class="ig-nav-item ${app.searchOpen ? 'active' : ''}" role="button" tabindex="0" aria-label="Search" aria-expanded="${app.searchOpen ? 'true' : 'false'}" data-action="toggle-search">
+          <a class="ig-nav-item ${app.searchOpen ? 'active' : ''}" href="/explore/" aria-label="Search" aria-expanded="${app.searchOpen}" data-action="toggle-search">
             ${SVG_SEARCH}<span class="ig-nav-label">Search</span>
-          </div>
-          <a class="ig-nav-item ${view === 'explore' ? 'active' : ''}" href="/explore/" data-nav="/explore/" aria-label="Explore" ${view === 'explore' ? 'aria-current="page"' : ''}>
+          </a>
+          <a class="ig-nav-item" href="/explore/" data-nav="/explore/" aria-label="Explore" ${view === 'explore' && !app.searchOpen ? 'aria-current="page"' : ''}>
             ${SVG_EXPLORE}<span class="ig-nav-label">Explore</span>
           </a>
           <a class="ig-nav-item" href="/stub/reels" aria-label="Reels">
@@ -275,8 +276,9 @@ function renderSearchDrawer() {
           accounts.length > 0
             ? accounts
                 .map(
-                  (p) => `<a class="ig-search-row" href="/${esc(p.handle)}/" data-nav="/${esc(p.handle)}/" data-recent="${esc(p.handle)}">
-                    <img src="${esc(p.avatar)}" alt="${esc(p.handle)}">
+                  (p) => `<a class="ig-search-row" href="/${esc(p.handle)}/" data-nav="/${esc(p.handle)}/" data-recent="${esc(p.handle)}"
+                    aria-label="${esc(p.handle)} ${p.verified ? 'Verified ' : ''}${esc(p.fullName)}">
+                    <img src="${esc(p.avatar)}" alt="">
                     <div>
                       <div style="font-weight:600;display:flex;align-items:center;gap:4px;">
                         <span>${esc(p.handle)}</span>${p.verified ? SVG_VERIFIED : ''}
@@ -309,6 +311,16 @@ function renderSearchDrawer() {
   `;
 }
 
+function localDialog(id, title, content) {
+  return `<dialog class="ig-dialog ig-local-dialog" id="${id}" aria-label="${title}">
+    <div class="ig-dialog-head"><h2>${title}</h2></div>
+    <form method="dialog">
+      <div class="ig-dialog-body">${content}</div>
+      <button class="ig-more-item" type="submit">Cancel</button>
+    </form>
+  </dialog>`;
+}
+
 function renderArticle(post) {
   const draft = app.commentDrafts[post.id] || '';
   const hasDraft = draft.trim().length > 0;
@@ -329,17 +341,10 @@ function renderArticle(post) {
             ${post.location ? `<div class="ig-post-location">${esc(post.location)}</div>` : ''}
           </div>
         </div>
-        <div
-          class="ig-icon-btn"
-          role="button"
-          tabindex="0"
-          aria-label="More options"
-          aria-haspopup="dialog"
-          data-action="open-post-menu"
-          data-post-id="${esc(post.id)}"
-        >
+        <button class="ig-icon-btn" type="button" aria-label="More options" aria-haspopup="dialog"
+          data-action="open-post-menu" data-post-id="${esc(post.id)}">
           ${SVG_MORE_OPTIONS}
-        </div>
+        </button>
       </header>
 
       <div class="ig-media-frame">
@@ -348,17 +353,17 @@ function renderArticle(post) {
 
       <div class="ig-action-bar">
         <div class="ig-action-left">
-          <div class="ig-icon-btn ${post.liked ? 'liked' : ''}" role="button" tabindex="0" data-action="like" data-post-id="${esc(post.id)}">
+          <div class="ig-icon-btn ${post.liked ? 'liked' : ''}" role="button" tabindex="0" aria-label="${post.liked ? 'Unlike' : 'Like'}" data-action="like" data-post-id="${esc(post.id)}">
             ${post.liked ? SVG_UNLIKE : SVG_LIKE}
           </div>
-          <div class="ig-icon-btn" role="button" tabindex="0" data-action="focus-comment" data-post-id="${esc(post.id)}">
+          <div class="ig-icon-btn" role="button" tabindex="0" aria-label="Comment" data-action="focus-comment" data-post-id="${esc(post.id)}">
             ${SVG_COMMENT}
           </div>
-          <div class="ig-icon-btn" role="button" tabindex="0" data-action="open-share" data-post-id="${esc(post.id)}">
+          <div class="ig-icon-btn" role="button" tabindex="0" aria-label="Share Post" data-action="open-share" data-post-id="${esc(post.id)}">
             ${SVG_SHARE_POST}
           </div>
         </div>
-        <div class="ig-icon-btn" role="button" tabindex="0" data-action="save" data-post-id="${esc(post.id)}">
+        <div class="ig-icon-btn" role="button" tabindex="0" aria-label="${post.saved ? 'Remove' : 'Save'}" data-action="save" data-post-id="${esc(post.id)}">
           ${post.saved ? SVG_REMOVE_SAVE : SVG_SAVE}
         </div>
       </div>
@@ -368,6 +373,8 @@ function renderArticle(post) {
       <div class="ig-caption">
         <a href="/${esc(post.authorHandle)}/" data-nav="/${esc(post.authorHandle)}/"><strong>${esc(post.authorHandle)}</strong></a>
         <span> ${esc(post.caption)}</span>
+        ${(post.tagged || []).map((handle) =>
+          `<a href="/${esc(handle)}/" data-nav="/${esc(handle)}/">@${esc(handle)}</a>`).join(' ')}
       </div>
 
       ${
@@ -457,27 +464,71 @@ function renderNotFound(heading = "Sorry, this page isn't available.") {
   `;
 }
 
+function bindReel() {
+  const video = document.getElementById('ig-reel');
+  if (!video) return;
+  const toggle = video.nextElementSibling;
+  const canvas = document.createElement('canvas');
+  canvas.width = 360;
+  canvas.height = 540;
+  const ctx = canvas.getContext('2d');
+  const earth = ctx.createRadialGradient(180, 730, 160, 180, 730, 416);
+  for (const [offset, color] of [[0, '#041c41'], [.76, '#1154aa'], [.9, '#5ed6ff'], [.92, '#d8fff9'], [.94, '#449efe'], [1, '#050e28']])
+    earth.addColorStop(offset, color);
+  let frame;
+  function draw() {
+    ctx.fillStyle = earth;
+    ctx.fillRect(0, 0, 360, 540);
+    ctx.fillStyle = '#f5fbff';
+    for (let i = 1; i <= 84; i++) ctx.fillRect((i * 173) % 360, (i * i * 17) % 300, i % 3 || 1, 1);
+    const angle = Math.sin(video.currentTime * .55) * .27;
+    ctx.save();
+    ctx.translate(180, 730);
+    ctx.rotate(angle);
+    ctx.translate(0, -505);
+    ctx.fillRect(-54, -2, 108, 4);
+    ctx.fillRect(-12, -18, 24, 36);
+    ctx.fillStyle = '#deac59';
+    ctx.fillRect(-10, -11, 20, 20);
+    ctx.fillStyle = '#63a1fc';
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 4; i++) ctx.fillRect(side * (22 + i * 10) - 4, -13, 8, 26);
+    }
+    ctx.restore();
+    if (!video.paused && video.isConnected) frame = requestAnimationFrame(draw);
+  }
+  video.srcObject = canvas.captureStream(24);
+  draw();
+  video.poster = canvas.toDataURL();
+  toggle.onclick = () => video.paused ? video.play() : video.pause();
+  video.onplay = () => {
+    toggle.textContent = 'Pause';
+    draw();
+  };
+  video.onpause = () => {
+    cancelAnimationFrame(frame);
+    toggle.textContent = 'Play';
+  };
+  return () => {
+    cancelAnimationFrame(frame);
+    video.srcObject.getTracks().forEach((track) => track.stop());
+    video.srcObject = null;
+  };
+}
+
+let releaseReel;
+
 function renderProfile(handle) {
   const profile = app.state.profiles.find((p) => p.handle === handle);
-  if (!profile) {
-    return renderNotFound("Sorry, this page isn't available.");
-  }
+  if (!profile) return renderNotFound("Sorry, this page isn't available.");
   const userPosts = app.state.posts.filter((p) => p.authorHandle === profile.handle);
-  const savedPosts = profile.isSelf ? app.state.posts.filter((p) => p.saved) : [];
-  const taggedPosts = app.state.posts.filter(
-    (p) => Array.isArray(p.taggedHandles) && p.taggedHandles.includes(profile.handle),
-  );
-  const activeTab = profile.isSelf
-    ? app.profileTab === 'saved'
-      ? 'saved'
-      : 'posts'
-    : app.profileTab === 'tagged'
-      ? 'tagged'
-      : 'posts';
-  app.profileTab = activeTab;
-  const visiblePosts = activeTab === 'saved' ? savedPosts : activeTab === 'tagged' ? taggedPosts : userPosts;
-  const emptyMessage =
-    activeTab === 'tagged' ? 'No tagged photos yet.' : activeTab === 'saved' ? 'No saved posts yet.' : 'No posts yet.';
+  const sections = profile.isSelf
+    ? [['Posts', SVG_POSTS], ['Saved', SVG_SAVE]]
+    : [['Posts', SVG_POSTS], ['Reels', SVG_REELS], ['Tagged', SVG_TAGGED]];
+  const tab = app.route.tab || 'posts';
+  const visiblePosts = tab === 'posts' ? userPosts : app.state.posts.filter((p) =>
+    tab === 'saved' ? profile.isSelf && p.saved : tab === 'tagged' && (p.tagged?.includes(handle) || p.taggedHandles?.includes(handle)));
+  const empty = { posts: 'No posts yet.', reels: 'No reels yet.', tagged: 'No tagged photos yet.', saved: 'No saved posts yet.' };
   document.title = `${profile.fullName} (@${profile.handle}) • Instagram`;
 
   return `
@@ -491,13 +542,17 @@ function renderProfile(handle) {
             ${
               profile.isSelf
                 ? `<a class="ig-follow-btn following" href="/stub/help">Edit profile</a>`
-                : `<button class="ig-follow-btn ${profile.isFollowed ? 'following' : ''}" type="button" data-action="toggle-follow" data-handle="${esc(profile.handle)}">
+                : `<button class="ig-follow-btn ${profile.isFollowed ? 'following' : ''}" type="button" data-action="toggle-follow" data-handle="${esc(profile.handle)}" aria-pressed="${profile.isFollowed}">
                     ${profile.isFollowed ? 'Following' : 'Follow'}
-                  </button>`
+                  </button>
+                  <button type="button" class="ig-follow-btn following" data-action="open-dialog" aria-controls="ig-message" aria-haspopup="dialog">Message</button>
+                  ${localDialog('ig-message', 'Message', `
+                    <p>Draft to @${esc(profile.handle)}. Nothing will be sent.</p>
+                    <textarea autofocus aria-label="Message" class="ig-dialog-input" rows="3" placeholder="Message…"></textarea>`)}`
             }
           </div>
           <div class="ig-profile-stats">
-            <span><strong>${userPosts.length}</strong> posts</span>
+            <span><strong>${userPosts.length}</strong> ${userPosts.length === 1 ? 'post' : 'posts'}</span>
             <span><strong>${fmtNum(profile.followers)}</strong> followers</span>
             <span><strong>${profile.following}</strong> following</span>
           </div>
@@ -506,23 +561,23 @@ function renderProfile(handle) {
         </div>
       </header>
 
-      <div class="ig-profile-tabs" role="tablist">
-        <div class="ig-profile-tab" role="tab" tabindex="0" aria-selected="${activeTab === 'posts' ? 'true' : 'false'}" data-action="profile-tab" data-tab="posts">
-          ${SVG_POSTS}<span>Posts</span>
-        </div>
-        ${
-          profile.isSelf
-            ? `<div class="ig-profile-tab" role="tab" tabindex="0" aria-selected="${activeTab === 'saved' ? 'true' : 'false'}" data-action="profile-tab" data-tab="saved">
-                ${SVG_SAVE}<span>Saved</span>
-              </div>`
-            : `<div class="ig-profile-tab" role="tab" tabindex="0" aria-selected="${activeTab === 'tagged' ? 'true' : 'false'}" data-action="profile-tab" data-tab="tagged">
-                ${SVG_TAGGED}<span>Tagged</span>
-              </div>`
-        }
-      </div>
+      <nav class="ig-profile-tabs" aria-label="Profile sections">
+        ${sections.map(([label, icon]) => {
+          const slug = label.toLowerCase();
+          const href = `/${esc(profile.handle)}/${slug === 'posts' ? '' : slug + '/'}`;
+          return `<a class="ig-profile-tab" href="${href}" data-nav="${href}" data-tab="${slug}" aria-label="${label}"
+            aria-selected="${tab === slug ? 'true' : 'false'}" ${tab === slug ? 'aria-current="page"' : ''}>${icon}<span>${label}</span></a>`;
+        }).join('')}
+      </nav>
 
       ${
-        visiblePosts.length > 0
+        tab === 'reels' && profile.reel
+          ? `<figure class="ig-reel">
+              <video id="ig-reel" aria-label="${esc(profile.reel)}" muted playsinline></video>
+              <button type="button" class="ig-follow-btn following" aria-controls="ig-reel">Play</button>
+              <figcaption>${esc(profile.reel)}</figcaption>
+            </figure>`
+          : visiblePosts.length > 0
           ? `<div class="ig-grid-3" data-testid="profile-posts-grid">
               ${visiblePosts
                 .map(
@@ -532,7 +587,7 @@ function renderProfile(handle) {
                 )
                 .join('')}
             </div>`
-          : `<p data-testid="profile-empty-state" style="text-align:center;color:var(--ig-secondary-text);padding:32px 0;">${esc(emptyMessage)}</p>`
+          : `<p data-testid="profile-empty-state" style="text-align:center;color:var(--ig-secondary-text);padding:32px 0;">${empty[tab]}</p>`
       }
     </div>
   `;
@@ -571,8 +626,15 @@ function renderPostOptionsDialog() {
   if (!post) return '';
   return `
     <div class="ig-dialog-backdrop" data-action="close-post-menu-backdrop">
-      <div class="ig-dialog" role="dialog" aria-modal="true" aria-label="Post options" data-testid="post-options-menu" style="max-width:360px;">
+      <div class="ig-dialog" role="dialog" aria-modal="true" aria-label="More options" data-testid="post-options-menu" style="max-width:360px;">
         <div role="menu" style="display:flex;flex-direction:column;">
+          <a
+            class="ig-more-item"
+            role="menuitem"
+            style="justify-content:center;padding:14px;border-bottom:1px solid var(--ig-border,#DBDBDB);"
+            href="/${esc(post.authorHandle)}/"
+            data-nav="/${esc(post.authorHandle)}/"
+          >View profile</a>
           <button
             type="button"
             class="ig-more-item"
@@ -675,6 +737,8 @@ function renderShareDialog() {
 function render() {
   const root = document.getElementById('mount_0_0_ig');
   if (!root || !app.state) return;
+  releaseReel?.();
+  releaseReel = undefined;
   if (!app.state.signedIn) {
     root.innerHTML = renderLogin();
     bindEvents();
@@ -697,6 +761,7 @@ function render() {
     ${renderPostOptionsDialog()}
     ${app.toast ? `<div class="ig-toast" role="status">${esc(app.toast)}</div>` : ''}
   `;
+  releaseReel = bindReel();
   bindEvents();
 }
 
@@ -734,7 +799,7 @@ function bindEvents() {
       e.preventDefault();
       navigate(el.getAttribute('data-nav'));
       const handle = el.getAttribute('data-recent');
-      if (!handle) return;
+      if (!handle || (app.state.recentSearches || []).includes(handle)) return;
       const { recentSearches } = await api('/api/instagram/search/recent', { method: 'POST', body: JSON.stringify({ handle }) });
       app.state.recentSearches = recentSearches;
     });
@@ -743,8 +808,11 @@ function bindEvents() {
   const searchInput = document.getElementById('ig-search-input');
   if (searchInput) {
     searchInput.addEventListener('input', async () => {
-      app.searchQuery = searchInput.value;
-      app.searchResults = await api(`/api/instagram/search?q=${encodeURIComponent(app.searchQuery)}`);
+      const query = searchInput.value;
+      app.searchQuery = query;
+      const results = await api(`/api/instagram/search?q=${encodeURIComponent(query)}`);
+      if (!searchInput.isConnected || app.searchQuery !== query) return;
+      app.searchResults = results;
       render();
       const el = document.getElementById('ig-search-input');
       if (el) {
@@ -790,11 +858,17 @@ function bindEvents() {
     const act = el.getAttribute('data-action');
     const run = async (e) => {
       if ((act === 'close-share-backdrop' || act === 'close-post-menu-backdrop') && e.target !== el) return;
-      if (act === 'toggle-search') {
-        app.searchOpen = !app.searchOpen;
-        app.moreOpen = false;
-        render();
-        if (app.searchOpen) document.getElementById('ig-search-input')?.focus();
+      if (act === 'open-dialog') {
+        const dialog = document.getElementById(el.getAttribute('aria-controls'));
+        dialog.querySelector('form').reset();
+        dialog.showModal();
+      } else if (act === 'toggle-search') {
+        e.preventDefault();
+        if (app.searchOpen) closeSearch();
+        else {
+          navigate(el.getAttribute('href'), true, true);
+          document.getElementById('ig-search-input')?.focus();
+        }
       } else if (act === 'clear-search') {
         app.searchQuery = '';
         app.searchResults = null;
@@ -899,14 +973,25 @@ function bindEvents() {
   });
 }
 
+function closeSearch() {
+  window.history.replaceState({ search: false }, '', window.location.pathname);
+  app.searchOpen = false;
+  render();
+  document.querySelector('[data-action="toggle-search"]')?.focus();
+}
+
 window.addEventListener('popstate', () => navigate(window.location.pathname, false));
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && (app.sharePostId || app.moreOpen || app.searchOpen || app.postMenuId)) {
+  if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+  if (app.sharePostId || app.moreOpen || app.postMenuId) {
     app.sharePostId = null;
     app.moreOpen = false;
-    app.searchOpen = false;
     app.postMenuId = null;
     render();
+  } else if (app.searchOpen) {
+    closeSearch();
+  } else if (app.route.view === 'post' && window.history.state?.fromProfile) {
+    window.history.back();
   }
 });
 

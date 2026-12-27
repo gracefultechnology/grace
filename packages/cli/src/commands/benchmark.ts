@@ -16,6 +16,7 @@ import {
   completePrivateEntryWithKeyboard,
   runAppSimWalkthrough,
   type AppSimEntryMode,
+  type AppSimWalkthroughOptions,
   type AppSimWalkthroughResult,
   type ChatTranscriptMessage,
 } from "../lib/app-sim-runner.ts";
@@ -52,6 +53,7 @@ import {
   type WalkthroughVideoResult,
 } from "../lib/walkthrough-runner.ts";
 import { writeHumanLines } from "./parse.ts";
+import type { ServiceAction } from "../lib/service-sites/person.ts";
 
 type BenchmarkSuite =
   | "showcase"
@@ -60,6 +62,7 @@ type BenchmarkSuite =
   | "senior-portals"
   | "fleet"
   | "live-portals"
+  | "services"
   | "webarena-senior"
   | "all";
 type BenchmarkMode = "engine" | "app";
@@ -76,6 +79,8 @@ type TaskReportIdentity = WebArenaGradeFields & {
 };
 
 type TaskReport = TaskReportIdentity & {
+  readonly serviceTrajectoryDigest?: string;
+  readonly serviceActions?: readonly ServiceAction[];
   readonly entryMode?: AppSimEntryMode;
   readonly walkthroughStatus: string;
   readonly handoffKind?: string;
@@ -155,13 +160,14 @@ function parseSuite(raw: string | undefined): BenchmarkSuite {
     raw === "senior-portals" ||
     raw === "fleet" ||
     raw === "live-portals" ||
+    raw === "services" ||
     raw === "webarena-senior" ||
     raw === "all"
   ) {
     return raw;
   }
   throw new Error(
-    `Unsupported suite "${raw}". Expected showcase, chase, senior-portals, billworld, fleet, live-portals, webarena-senior, or all.`,
+    `Unsupported suite "${raw}". Expected showcase, chase, senior-portals, billworld, fleet, services, live-portals, webarena-senior, or all.`,
   );
 }
 
@@ -477,6 +483,7 @@ function runConfiguredWalkthrough(args: {
   readonly entryMode: AppSimEntryMode;
   readonly siteName?: string;
   readonly existingHost?: AppSimHost;
+  readonly testPerson?: AppSimWalkthroughOptions["testPerson"];
   readonly trajectoryPath: string;
   readonly videoBasename: string;
   readonly secretValues: readonly string[];
@@ -499,6 +506,7 @@ function runConfiguredWalkthrough(args: {
       maxTurns: Math.max(args.opts.maxSteps, 24),
       entryMode: args.entryMode,
       ...(args.siteName ? { siteName: args.siteName } : {}),
+      testPerson: args.testPerson,
       ...(args.existingHost ? { existingHost: args.existingHost } : {}),
       trajectoryPath: args.trajectoryPath,
       visualGuidance: args.opts.visualGuidance,
@@ -899,6 +907,53 @@ const livePortalCases: readonly LivePortalCase[] = [
   },
 ];
 
+// spec/app/workspace.md, "Story: Follow one reviewed plan across apps"
+async function runServiceTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
+  if (args.entryMode === "email" || args.perturbSeed !== undefined)
+    throw new Error("The services suite supports direct entry and fixed seeds only.");
+  const { serviceTasks, serviceTrajectory, startServiceEpisode } = await import("../lib/service-sites/episode.ts");
+  const { createTestPerson, verifiedServiceActions } = await import("../lib/service-sites/person.ts");
+  const tasks = serviceTasks.filter(task => matchesTaskFilter(args.taskFilter, { ...task, releasedId: task.taskId }));
+  const mode: ShowcaseRunMode = args.mode === "app" ? "full-app" : "engine";
+  return runWithConcurrency(tasks.slice(0, args.limit), args.concurrency, async ({ taskId, siteName, siteId, goal, signedInGoal, appGoal }) => {
+    const trajectoryPath = path.join(args.outputDir, `${taskId}.trajectory.jsonl`);
+    const goalSummary = args.mode === "app" ? appGoal : goal;
+    const identity = { suite: args.suite, mode, taskId, siteName, siteId, goalSummary, started: Date.now(), trajectoryPath };
+    let person: ReturnType<typeof createTestPerson> | undefined;
+    const evidence = (report: TaskReport): TaskReport => person ? {
+      ...report, serviceActions: person.actions,
+      commitsApproved: person.actions.filter(event => event.kind === "approved").length,
+    } : report;
+    try {
+      const episode = await startServiceEpisode(taskId);
+      try {
+        person = args.mode === "app" ? createTestPerson(episode.task) : undefined;
+        const walk = await runConfiguredWalkthrough({
+          opts: args, url: args.mode === "app" ? episode.httpOrigin : episode.origin,
+          goal: args.mode === "app" ? signedInGoal : goal, testPerson: person,
+          entryMode: "direct", siteName, trajectoryPath, videoBasename: taskId,
+          secretValues: [], ignoreHttpsErrors: true,
+        });
+        const grade = episode.grade({ url: walk.finalUrl, text: walk.answer });
+        const completed = walk.status === "completed";
+        const reviews = person ? { verified_reviews: person.reviewsVerified() && verifiedServiceActions(taskId, person.actions) } : {};
+        const report = finalizeGradedReport({
+          ...identity, walk,
+          gradeObj: { success: grade.success && completed && Object.values(reviews).every(Boolean), checks: { ...grade.checks, ...reviews, completed } },
+        });
+        const contents = existsSync(trajectoryPath) ? readFileSync(trajectoryPath, "utf8") : "";
+        if (!contents && !report.passed) return evidence(report);
+        const { digest } = serviceTrajectory(taskId, person ? "app" : "engine", contents);
+        return evidence({ ...report, serviceTrajectoryDigest: digest });
+      } finally {
+        await episode.close();
+      }
+    } catch (error) {
+      return evidence(buildErrorTaskReport({ ...identity, error }));
+    }
+  });
+}
+
 async function runLivePortals(args: Omit<RunSuiteOptions, "billworldDir" | "suite">): Promise<TaskReport[]> {
   const filtered = livePortalCases.filter((item) => !args.taskFilter || item.taskId === args.taskFilter || item.siteId === args.taskFilter);
   const selected = args.limit ? filtered.slice(0, args.limit) : filtered;
@@ -1175,14 +1230,14 @@ export function shouldIncludeWebArenaSuite(args: {
 
 export const benchmarkCommand = defineCommand({
   name: "benchmark",
-  summary: "Run blind real-LLM trajectories against BillWorld, Fleet, Senior WebArena, or live portals in engine or full Grace app mode with real emulated Gmail/Cloud and optional video showcase recording",
+  summary: "Run blind real-LLM trajectories against BillWorld, Fleet, local services, Senior WebArena, or live portals in engine or full Grace app mode with real emulated Gmail/Cloud and optional video showcase recording",
   usage:
-    "pnpm cli benchmark [--suite showcase|chase|senior-portals|billworld|fleet|live-portals|webarena-senior|all] [--mode engine|app] [--entry-mode email|direct] [--billworld-dir <dir>] [--app-dist <dir>] [--webarena-upstream <dir>] [--webarena-python <path>] [--webarena-shopping-url <url>] [--webarena-map-url <url>] [--webarena-wikipedia-url <url>] [--webarena-reddit-url <url>] [--provider cerebras|openai|ollama|cloudflare-clef|cloudflare-qwen] [--model <id>] [--task <id>] [--limit <n>] [--max-steps <n>] [--concurrency <1..4>] [--record-video <dir>] [--visual-guidance] [--action-pause-ms <ms>] [--user-dwell-ms <ms>] [--perturb-seed <n>] [--output-dir <dir>] [--json]",
+    "pnpm cli benchmark [--suite showcase|chase|senior-portals|billworld|fleet|services|live-portals|webarena-senior|all] [--mode engine|app] [--entry-mode email|direct] [--billworld-dir <dir>] [--app-dist <dir>] [--webarena-upstream <dir>] [--webarena-python <path>] [--webarena-shopping-url <url>] [--webarena-map-url <url>] [--webarena-wikipedia-url <url>] [--webarena-reddit-url <url>] [--provider cerebras|openai|ollama|cloudflare-clef|cloudflare-qwen] [--model <id>] [--task <id>] [--limit <n>] [--max-steps <n>] [--concurrency <1..4>] [--record-video <dir>] [--visual-guidance] [--action-pause-ms <ms>] [--user-dwell-ms <ms>] [--perturb-seed <n>] [--output-dir <dir>] [--json]",
   flags: {
     suite: {
       kind: "string",
       short: "s",
-      description: "Suite: showcase (29-portal flagships), chase (default), senior-portals, billworld (all 183 tasks), fleet, live-portals, webarena-senior (18 senior flows), or all",
+      description: "Suite: showcase (29-portal flagships), chase (default), senior-portals, billworld (all 183 tasks), fleet, services (eight local apps), live-portals, webarena-senior (18 senior flows), or all",
     },
     mode: {
       kind: "string",
@@ -1343,6 +1398,7 @@ export const benchmarkCommand = defineCommand({
     if (suite === "fleet" || suite === "all") {
       reports.push(...await runFleetTasks({ ...commonOpts, suite: "fleet" }));
     }
+    if (suite === "services") reports.push(...await runServiceTasks({ ...commonOpts, suite }));
     if (suite === "live-portals" || suite === "all") {
       reports.push(...await runLivePortals(commonOpts));
     }

@@ -138,7 +138,8 @@ it.each(inject("browserBenchmarks"))('Follow Grace to a benchmark link $titleId 
     const initial = await read();
     outcome.start = { url: initial.url, documentId: initial.documentId };
     expect(initial.url).toBe(new URL(startUrl).href);
-    await userEvent.click(page.getByRole("button", { name: "Ask Grace" }));
+    // spec/app/workspace.md, "Her question about the page lets Grace read it until she leaves the browser or closes Grace"
+    await userEvent.click(page.getByRole("button", { name: "Ask Grace", exact: true }));
     expect(workspace().device.observationAllowed).toBe(false);
     await expect.element(page.getByRole("button", { name: "Allow Grace to read this browser", exact: true })).not.toBeInTheDocument();
     await userEvent.fill(page.getByRole("textbox", { name: "Message to Grace" }), intent);
@@ -166,6 +167,8 @@ it.each(inject("browserBenchmarks"))('Follow Grace to a benchmark link $titleId 
     const panel = page.getByRole("region", { name: "Grace", exact: true });
     await expect.element(panel).toHaveAttribute("data-size", "compact");
     await expect.element(panel).not.toHaveAttribute("data-moving");
+    await expect.element(page.getByRole("button", { name: "Expand", exact: true })).toBeVisible();
+    await expect.poll(() => panel.query()?.getAnimations().length).toBe(0);
     await userEvent.click(page.getByRole("button", { name: "Start read plan" }));
     const showLink = page.getByRole("button", { name: "Show me the link" });
     const plan = page.getByRole("region", { name: "Task plan" });
@@ -419,6 +422,16 @@ it.each(inject("browserBenchmarks"))('Follow Grace to a benchmark link $titleId 
       const checked = finished.query() !== null;
       const reason = continuing.query()?.textContent;
       hops.push({ url: landed.url, documentId: landed.documentId, checked, checkResultWaitMs: Math.round(performance.now() - checkReturnedAt), reason });
+      if (taskId === "guest-uber-private-form" || taskId === "guest-taskrabbit-private-form") {
+        expect(new URL(startUrl).hostname).toBe("127.0.0.1");
+        const path = taskId === "guest-uber-private-form" ? "/guest/library" : "/guest/furniture-assembly";
+        expect(landed.url).toBe(new URL(path, startUrl).href);
+        expect(checked).toBe(false);
+        expect(reason).toBe(privateFormRecovery);
+        expect(workspace().plan.receipts).toHaveLength(0);
+        outcome.guidanceRecovery = guidanceRecovery(reason ?? "");
+        return;
+      }
       if (checked && record) {
         const receipts = workspace().plan.receipts;
         if (!bound || bound.documentId !== previous.documentId || bound.documentId === landed.documentId ||

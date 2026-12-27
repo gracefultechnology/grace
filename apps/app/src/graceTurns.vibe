@@ -258,9 +258,9 @@ effect function reportInterruptions(embedded: EmbeddedAgent, workspace: Workspac
   })
 }
 
-effect function replyShower(turns: Conversation.Shape, token: number, restoreLocal: (value: string) => string) {
-  const replyScreener = try Effect.orDie(Effect.try(() => createStreamingScreener()))
-  const activityScreener = try Effect.orDie(Effect.try(() => createStreamingScreener()))
+effect function replyShower(turns: Conversation.Shape, token: number, restoreLocal: (value: string) => string, walkthrough = false) {
+  const replyScreener = try Effect.orDie(Effect.try(() => createStreamingScreener(walkthrough)))
+  const activityScreener = try Effect.orDie(Effect.try(() => createStreamingScreener(walkthrough)))
   return effect (update: StreamUpdate) => {
     const { activity, raw, acting } = update
     if ((acting === true || raw !== undefined) && !(try turns.beginReply(token))) return
@@ -446,7 +446,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
       const safePage = page === undefined ? undefined : try safely(page)
       const safeHelp = help === undefined ? undefined : try safely(help)
       const prompt = safeWords !== undefined ? `${personSays} ${JSON.stringify([...redactedEarlier, safeWords].join("\n"))}` : safePage !== undefined ? `${safePage}\n${hostStarted}` : `${safeHelp}\n${helpAsked}`
-      const showReply = try replyShower(turns, token, restoreLocal)
+      const showReply = try replyShower(turns, token, restoreLocal, scene.execution.phase !== "Idle")
       const ask = effect () => {
         const held = try Ref.get(room)
         const conversation = held.conversation ?? (try timeout(createConversation(embedded), turnTimeout))

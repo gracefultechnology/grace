@@ -230,7 +230,7 @@
         "emulators/websites.ts"
       ],
       "status": "unverified",
-      "contractHash": "c656fa31820b303d2e3529d5f2c0af4ee68f608160cba9f10a562142deec16b5",
+      "contractHash": "2f8900f3831b93afdbc5b940c266f9d97fc72c5985e0c0cd204f664fa3b1056d",
       "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
     },
     {
@@ -385,7 +385,7 @@
         "emulators/websites.ts"
       ],
       "status": "unverified",
-      "contractHash": "8876eb682aabf3bbbf7287dce214bebc308a6233e8b3821a6d107670df1f0e29",
+      "contractHash": "0448cbd5036e8b841d8eeaf050b1a6b9a68342585470beedcc32366abcc45bc9",
       "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
     },
     {
@@ -408,7 +408,7 @@
         "emulators/websites.ts"
       ],
       "status": "unverified",
-      "contractHash": "6a764f0f8be95d477ded9ab48355d3198dca607f357bca8467afabb597a544d6",
+      "contractHash": "902d14ba32cea33b7d06c7c4f0faa9b33c32fe8fafd27460820f1114cc066581",
       "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
     },
     {
@@ -744,7 +744,7 @@
         "emulators/websites.ts"
       ],
       "status": "unverified",
-      "contractHash": "c16def09811a093aa28dfbb3b4e4bc5a5026efed717b63ba3a1bed01b082837f",
+      "contractHash": "1b85c988f714ed065989a80f7d76ff6829c445b5a5766c7d3a468fb555778f79",
       "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
     },
     {
