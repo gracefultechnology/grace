@@ -20,7 +20,7 @@ import { Machine as Setup } from "../gen/app__setup.effect.vibe";
 import { type Event as WorkspaceEvent, Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { Walkthrough } from "../src/walkthrough.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
-import { deviceAgent, fakePlugin, visitExampleSite } from "./appBrowserHelpers.tsx";
+import { deviceAgent, fakePlugin, fakeWebsiteField, visitExampleSite } from "./appBrowserHelpers.tsx";
 import "../src/main.css";
 
 actOnScreen();
@@ -1267,8 +1267,10 @@ it("offers the saved login only on the exact origin and leaves account choice an
         targetSelector: "#password", href: null, consequence: "person_only" }],
     },
   }), true);
+  const { websiteField, focus } = fakeWebsiteField(surface);
   const runtime = ManagedRuntime.make(application(surface.plugin, undefined, {
     native: true,
+    websiteField,
     account: signedInTablet("login-owner", "login-lease"),
     vault: tabletVault(() => true, () => undefined),
     privateView: {
@@ -1313,14 +1315,17 @@ it("offers the saved login only on the exact origin and leaves account choice an
     await tap("Internet");
   };
   await opensPasswords();
-  const { browser } = await runtime.runPromise(desk.get());
-  const focused = await act(() => runtime.runPromise(desk.send({ type: "changePage", browserInput: {
-    tag: "FocusField", id: browser.selected, revision: browser.revision, focused: true,
-  } }, sentBy("Host"))));
-  expect(focused.state.browser.tabs.some((tab) => tab.privateField)).toBe(true);
+  const passwordBoxInUse = async () => (await runtime.runPromise(desk.get())).browser.tabs.some((tab) => tab.privateField);
+  await focus(true);
+  await expect.poll(passwordBoxInUse).toBe(true);
   await opensPasswords();
+  expect(await passwordBoxInUse()).toBe(true);
+  await focus(false);
+  await expect.poll(passwordBoxInUse).toBe(false);
   expect(surface.calls("controlPage").length).toBeGreaterThan(0);
-  expect(surface.calls("controlPage").every(({ command }) => typeof command === "object" && command !== null && "subaction" in command && command.subaction === "snapshot")).toBe(true);
+  expect(surface.calls("controlPage").map(({ command }) => command)
+    .filter((command) => !(typeof command === "object" && command !== null && "subaction" in command && command.subaction === "snapshot")))
+    .toEqual([{ subaction: "guide", guidance: { kind: "hide" } }]);
   url = "https://sibling.example.org/login";
   await surface.started("tab-1", url);
   await loaded();

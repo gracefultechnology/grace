@@ -82,6 +82,7 @@ function stubNativePage(
     visibleMenuChild: () => Effect.succeed(false),
     pointAt: () => Effect.succeed(true),
     clearGuide: () => Effect.void,
+    privateField: () => false,
     claim: () => Effect.void,
     create: () => Effect.void,
     place: () => Effect.void,

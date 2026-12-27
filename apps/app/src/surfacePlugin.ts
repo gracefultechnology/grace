@@ -7,6 +7,7 @@ import { Effect, Schema } from "effect";
 import type { PluginListenerHandle } from "@capacitor/core";
 import { type AccountClient, accountPlugin } from "./accountPlugin.ts";
 import type { FilesClient } from "./filesPlugin.ts";
+import type { WebsiteFieldChanged } from "./nativePage.schema.ts";
 import type { KnownSecretRedactionResult, LocalPiiPort } from "./localPiiSession.ts";
 import { createPasswordsClient, type ElizaPasswordsPlugin, type ElizaSurfaceManagerPlugin, type PasswordsClient, type WiFiPlugin } from "@elizaos/os-bridges";
 
@@ -108,6 +109,12 @@ export type ScreenCapturePlugin = {
   addListener?(event: "remoteSessionTerminated", listener: (event: RemoteSessionTerminatedEvent) => void): Promise<PluginListenerHandle>;
   addListener?(event: "remoteActionResult", listener: (event: RemoteActionResultEvent) => void): Promise<PluginListenerHandle>;
   addListener?(event: "remoteSessionStatus", listener: (event: RemoteSessionStatus) => void): Promise<PluginListenerHandle>;
+};
+
+export type WebsiteFieldPlugin = {
+  expectWebsite(input: { owner: string; session: string; epoch: number; id: string }): Promise<void>;
+  websiteField(input: { id: string }): Promise<unknown>;
+  addListener(event: "websiteFieldChanged", listener: (event: typeof WebsiteFieldChanged.Encoded) => void): Promise<PluginListenerHandle>;
 };
 
 export type PrivateViewClient = PrivateViewPlugin & {
@@ -248,7 +255,7 @@ export const passwordClient = Capacitor.isPluginAvailable("ElizaPasswords")
 
 export const androidHost = Capacitor.isNativePlatform();
 export const paymentCardsAvailable = Capacitor.getPlatform() === "android" && Capacitor.isPluginAvailable("GracePrivateView");
-export const privateViewPlugin = androidHost ? registerPlugin<PrivateViewClient>("GracePrivateView") : undefined;
+export const privateViewPlugin = androidHost ? registerPlugin<PrivateViewClient & WebsiteFieldPlugin>("GracePrivateView") : undefined;
 export const screenCapturePlugin = androidHost && Capacitor.isPluginAvailable("GraceScreenCapture")
   ? registerPlugin<ScreenCapturePlugin>("GraceScreenCapture")
   : undefined;
