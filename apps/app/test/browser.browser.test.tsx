@@ -1,14 +1,21 @@
-// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/browser.md, "Story: Enter a website and understand loading or failure"; spec/app/browser.md, "A load that ends at another address records where the page really is"; spec/app/browser.md, "A load that never starts or never ends becomes the failure view with Reload"; spec/app/browser.md, "The padlock shows only on a page that loaded over a secure connection"; spec/app/websiteRequests.md, "When the app or browser I confirmed does not open, I am told"; spec/app/browser.md, "A page that moves by itself keeps the address the person is typing"; spec/app/browser.md, "Load results must match the tab and request that produced them"; spec/app/browser.md, "Back and Forward stay within the selected tab's history"; spec/app/browser.md, "Overflow retains the selected tab and the most recently used other tabs in opening order"; spec/app/browser.md, "Address entry preserves a draft and empty Go gives a visible explanation"; spec/app/browser.md, "Recent websites can be removed individually or cleared after one confirmation"; spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"; spec/app/browser.md, "Stay on a leave-page warning keeps the page she was on"; spec/app/websiteRequests.md, "A website message is answered once with OK, Cancel or typed text"; spec/app/websiteRequests.md, "Story: Save a file a website offers"; spec/app/websiteRequests.md, "Story: Choose a file to send to a website"; spec/app/websiteRequests.md, "Story: Sign in with Google or Facebook on a website"
+// spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/browser.md, "Story: Enter a website and understand loading or failure"; spec/app/browser.md, "A load that ends at another address records where the page really is"; spec/app/browser.md, "A load that never starts or never ends becomes the failure view with Reload"; spec/app/browser.md, "The padlock shows only on a page that loaded over a secure connection"; spec/app/websiteRequests.md, "When the app or browser I confirmed does not open, I am told"; spec/app/browser.md, "A page that moves by itself keeps the address the person is typing"; spec/app/browser.md, "Load results must match the tab and request that produced them"; spec/app/browser.md, "Back and Forward move through the selected tab's history"; spec/app/browser.md, "Overflow retains the selected tab and the most recently used other tabs in opening order"; spec/app/browser.md, "Address entry preserves a draft and empty Go gives a visible explanation"; spec/app/browser.md, "Recent websites can be removed individually or cleared after one confirmation"; spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"; spec/app/browser.md, "Stay on a leave-page warning keeps the page she was on"; spec/app/websiteRequests.md, "A website message is answered once with OK, Cancel or typed text"; spec/app/websiteRequests.md, "Story: Save a file a website offers"; spec/app/websiteRequests.md, "Story: Choose a file to send to a website"; spec/app/websiteRequests.md, "Story: Sign in with Google or Facebook on a website"
 import { Effect, Schema } from "effect";
 import { TestClock } from "effect/testing";
-import { expect, inject, it, onTestFinished } from "vitest";
+import { expect, inject, it, onTestFinished, vi } from "vitest";
 import { commands, page, userEvent } from "vitest/browser";
 import { loadWaitSeconds } from "../gen/app__browser.ts";
 import { Machine as PageLayers } from "../gen/app__surface.effect.vibe";
+import { Machine as Setup, planNotRead } from "../gen/app__setup.effect.vibe";
+import { initial as noAccounts } from "../gen/app__accounts.ts";
+import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { Machine as WebsiteRequests } from "../gen/app__websiteRequests.effect.vibe";
+import { sentBy } from "../src/actors.auth.vibe";
+import { Instances } from "../src/instances.vibe";
+import type { FilesPort } from "../src/filesPlugin.ts";
+import { localMailDraft } from "../src/managedReads.vibe";
 import { client, script, signIn } from "./cloud.vibe";
 import { androidPagePluginAtItsBoundary, BrowserControl, decisionCloud, launch, SelectorRead, startBrowserReadPlan, typedAddress } from "./journey.tsx";
-import { startQaProbes } from "./screen.tsx";
+import { browserBillingSnapshot, connected, signInToGrace, startQaProbes } from "./screen.tsx";
 
 const topmost = (element: Element) => {
   const { left, top, width, height } = element.getBoundingClientRect();
@@ -162,7 +169,8 @@ it('Browse and return to the page I left (spec/app/browser.md, "Story: Browse an
   await expect.poll(frames).toEqual([]);
 });
 
-it(`Enter a website and understand loading or failure (spec/app/browser.md, "Story: Enter a website and understand loading or failure"; spec/app/websiteRequests.md, "While Grace is pinned, a website's link opens no other app")`, async () => {
+// spec/app/browser.md, "Story: Enter a website and understand loading or failure"; spec/app/websiteRequests.md, "While Grace is pinned, a website's link opens no other app"
+it("Enter a website and understand loading or failure", async () => {
   const unavailable = Object.assign(new Error("No app on this device opens this link"), { code: "EXTERNAL_APP_UNAVAILABLE" });
   let opening = (): Promise<{ status: "dispatched" }> => Promise.reject(unavailable);
   const device = androidPagePluginAtItsBoundary({ openExternalLink: () => opening() });
@@ -207,8 +215,16 @@ it(`Enter a website and understand loading or failure (spec/app/browser.md, "Sto
   await expect.poll(() => count("goBack")).toBe(1);
   await arrive("https://example.com/b");
 
+  // spec/app/browser.md, "Story: Adjust the page without stale assistance"
+  const zooms = () => device.called("setTextZoom").map(({ id, percent }) => ({ id, percent }));
+  expect(zooms()).toEqual([]);
+  await runtime.runPromise(Effect.flatMap(Workspaces, (item) => item.send({ type: "changePreferences", settings: { ...workspace().preferences.session, textSize: "Larger" } }, sentBy("Person"))));
+  await expect.poll(zooms).toEqual([{ id: "tab-1", percent: 125 }]);
+  await expect.poll(() => tab().zoomPercent).toBe(125);
+
   device.crashed();
   await expect.poll(() => device.called("createSurface").at(-1)?.url).toBe("https://example.com/b");
+  await expect.poll(zooms).toEqual([{ id: "tab-1", percent: 125 }, { id: "tab-1", percent: 125 }]);
   device.started();
   device.finished("https://example.com/b");
   await userEvent.click(page.getByRole("button", { name: "Back" }));
@@ -288,6 +304,17 @@ it(`Enter a website and understand loading or failure (spec/app/browser.md, "Sto
   device.finished("https://example.com/ask");
   await expect.poll(at).toEqual({ url: "https://example.com/ask", load: "Loaded", address: "https://example.com/ask" });
 
+  // spec/app/websiteRequests.md, "A website message is answered once with OK, Cancel or typed text"
+  const answerBox = question.getByRole("textbox", { name: "Your answer" });
+  device.ask("dialogRequested", { dialogId: "tickets-1", kind: "prompt", message: "How many tickets?", defaultText: "2" });
+  await expect.element(answerBox).toHaveValue("2");
+  await userEvent.click(question.getByRole("button", { name: "OK" }));
+  await expect.poll(() => device.called("answerDialog").at(-1)).toMatchObject({ dialogId: "tickets-1", accept: true, text: "2" });
+  device.ask("dialogRequested", { dialogId: "tickets-2", kind: "prompt", message: "How many tickets?", defaultText: "3" });
+  await expect.element(answerBox).toHaveValue("3");
+  await userEvent.click(question.getByRole("button", { name: "Cancel" }));
+  await expect.poll(() => device.called("answerDialog").at(-1)).toMatchObject({ dialogId: "tickets-2", accept: false, text: "" });
+
   const kept = tab().history;
   await go("example.com/away", "https://example.com/away");
   device.ask("dialogRequested", { dialogId: "leave-1", kind: "beforeunload", message: "" });
@@ -313,13 +340,18 @@ it(`Enter a website and understand loading or failure (spec/app/browser.md, "Sto
   await expect.poll(() => workspace().device.connectivity).toBe("Offline");
   await userEvent.click(page.getByRole("button", { name: "Internet" }));
   await expect.element(offlinePage).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("region", { name: "Internet" }).getByRole("button", { name: "Connect", exact: true })).toBeVisible();
   await go("example.com/later", "https://example.com/later");
   await expect.element(offlinePage).toBeVisible();
   await later(loadWaitSeconds);
   await expect.poll(at).toEqual({ url: "https://example.com/later", load: "LoadFailed", address: "https://example.com/later" });
   await expect.element(offlinePage).toBeVisible();
   const asked = count("reloadSurface") + count("navigate");
+  await runtime.runPromise(Effect.flatMap(Effect.service(Workspaces), (m) => m.send({ type: "setAvailability",
+    availability: { connection: "CaptivePortal", reasoning: workspace().device.reasoningAvailable, microphone: workspace().device.microphoneAllowed, observation: workspace().device.observationAllowed } }, sentBy("Host"))));
+  await expect.poll(() => workspace().device.connectivity).toBe("CaptivePortal");
+  await expect.element(offlinePage).toBeVisible();
+  expect(count("reloadSurface") + count("navigate")).toBe(asked);
   network.online = true;
   window.dispatchEvent(new Event("online"));
   await expect.element(offlinePage).not.toBeInTheDocument();
@@ -354,7 +386,8 @@ it(`Enter a website and understand loading or failure (spec/app/browser.md, "Sto
   await offer(fallback);
   await expect.poll(() => ({ navigated: count("navigate"), openings: openings() })).toEqual({ navigated: before + 1, openings: [] });
 
-  const expectFailedOffer = async (url: string) => {
+  const expectOpenFailed = async (url: string, error: Error) => {
+    opening = () => Promise.reject(error);
     await offer(url);
     await expect.poll(() => openings().map((o) => o.failed)).toEqual([true]);
     expect(count("navigate")).toBe(before + 1);
@@ -362,16 +395,26 @@ it(`Enter a website and understand loading or failure (spec/app/browser.md, "Sto
     await expect.poll(openings).toEqual([]);
   };
 
-  opening = () => Promise.reject(Object.assign(new Error("Android refused the link"), { code: "EXTERNAL_LINK_DENIED" }));
-  await expectFailedOffer(fallback);
-
-  opening = () => Promise.reject(unavailable);
-  await expectFailedOffer("http://example.com/pay");
+  await expectOpenFailed(fallback, Object.assign(new Error("Android refused the link"), { code: "EXTERNAL_LINK_DENIED" }));
+  await expectOpenFailed("http://example.com/pay", unavailable);
 
   opening = () => Promise.resolve({ status: "dispatched" });
+  // spec/app/websiteRequests.md, "Another app opens only after my tap and my confirmation"
+  const letter = { url: "mailto:billing@power.localhost", handoff: "send-to", fallbackUrl: null };
+  device.ask("externalLinkRequested", letter);
+  await expect.element(question.getByText("Open an app to send a message?")).toBeVisible();
+  await userEvent.click(question.getByRole("button", { name: "Continue" }));
+  await expect.poll(() => device.called("openExternalLink").at(-1)?.url).toBe(letter.url);
+  await expect.element(question).not.toBeInTheDocument();
+  expect({ surface: workspace().device.surface, openings: openings() }).toEqual({ surface: "Browser", openings: [] });
+
   const dialed = count("openExternalLink");
   const call = { url: "tel:5551234", handoff: "dial", fallbackUrl: null };
   lockTask.active = true;
+  device.ask("externalLinkRequested", letter);
+  await expect.element(question.getByText("This link can't open here.")).toBeVisible();
+  await userEvent.click(question.getByRole("button", { name: "Close" }));
+  await expect.element(question).not.toBeInTheDocument();
   device.ask("externalLinkRequested", call);
   await expect.element(question.getByText("This link can't open here.")).toBeVisible();
   await expect.element(question.getByRole("button", { name: "Open" })).not.toBeInTheDocument();
@@ -386,27 +429,213 @@ it(`Enter a website and understand loading or failure (spec/app/browser.md, "Sto
   expect(count("openExternalLink")).toBe(dialed);
 }, 180_000);
 
-it("Website downloads, file chooser, and blocked sign-in", async () => {
-  const verifyQa = await startQaProbes('spec/app/websiteRequests.md, "Story: Save a file a website offers"');
+it(`Write to an address I tapped on a website (spec/app/websiteRequests.md, "Another app opens only after my tap and my confirmation")`, async () => {
+  const cloud = inject("cloud");
+  const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
+  localStorage.clear();
+  localStorage.setItem("accounts", JSON.stringify(connected(noAccounts, "Gmail", "owner@grace.test", "Gmail")));
+  onTestFinished(() => localStorage.clear());
   const device = androidPagePluginAtItsBoundary();
-  const { workspace } = await launch(device.plugin);
-  const address = page.getByRole("textbox", { name: "Address" });
-  const question = page.getByRole("alertdialog");
-
+  const { runtime, workspace } = await launch(device.plugin, { url: cloud, key: secret });
+  const mailbox = () => runtime.runPromise(Effect.flatMap(Effect.flatMap(Effect.service(Instances), (shelf) => shelf.mail(1)), (box) => box.get()));
+  const openings = () => runtime.runSync(Effect.flatMap(Effect.service(WebsiteRequests), (m) => m.get())).openings;
+  await expect.poll(async () => { const { connection, canSend } = await mailbox(); return { connection, canSend }; }, { timeout: 30_000 }).toEqual({ connection: "Connected", canSend: true });
   await userEvent.click(page.getByRole("button", { name: "Internet" }));
-  await userEvent.type(address, "example.com/portal{Enter}");
+  await userEvent.type(page.getByRole("textbox", { name: "Address" }), "power.example{Enter}");
+  await expect.poll(() => device.called("createSurface")).toHaveLength(1);
+  device.started("https://power.example/");
+  device.finished("https://power.example/");
+  await expect.poll(() => workspace().browser.tabs[0].load).toBe("Loaded");
+
+  const question = page.getByRole("alertdialog");
+  const tap = async (url: string) => {
+    device.ask("externalLinkRequested", { url, handoff: "send-to", fallbackUrl: null });
+    await expect.element(question.getByText("Open Email to write to this address?")).toBeVisible();
+    await userEvent.click(question.getByRole("button", { name: "Continue" }));
+  };
+  await tap("mailto:billing@power.localhost?subject=Pay%20now");
+  await expect.poll(() => workspace().device.surface).toBe("Email");
+  const written = await mailbox();
+  expect({ composing: written.composeVisible, to: written.draft.to, subject: written.draft.subject, send: written.sendStatus }).toEqual({ composing: true, to: "billing@power.localhost", subject: "", send: "Composing" });
+  expect(device.called("openExternalLink")).toEqual([]);
+
+  await runtime.runPromise(Effect.flatMap(Effect.service(Workspaces), (m) => m.send({ type: "visit", destination: "Browser" }, sentBy("Person"))));
+  await tap("mailto:other@power.localhost");
+  await expect.poll(() => openings().map((o) => o.failed)).toEqual([true]);
+  expect({ to: (await mailbox()).draft.to, surface: workspace().device.surface }).toEqual({ to: "billing@power.localhost", surface: "Browser" });
+}, 120_000);
+
+// spec/app/setup.md, "A managed draft can be sent only through the current owner grant"
+it.each([true, false])(`Write to a tapped address from my Google mail, may send: %s (spec/app/websiteRequests.md, "Another app opens only after my tap and my confirmation")`, async (maySend) => {
+  const person = { id: "mail-owner", email: "margaret@example.test" };
+  const browserFetch = window.fetch.bind(window);
+  const network = vi.spyOn(window, "fetch").mockImplementation((input, init) => {
+    const { pathname } = new URL(input instanceof Request ? input.url : input, window.location.origin);
+    const respond = (body: unknown) => Promise.resolve(Response.json(body));
+    switch (pathname) {
+      case "/api/auth/session": return respond({ account: person });
+      case "/api/v1/billing/limits": return respond(browserBillingSnapshot());
+      case "/api/v1/eliza/google/status": return respond({
+        accountId: person.id, provider: "google", side: "owner", mode: "cloud_managed", configured: true, connected: true,
+        identity: { email: person.email }, connectionId: "grant-1",
+        grantedCapabilities: ["google.gmail.triage", ...maySend ? ["google.gmail.send"] : []],
+      });
+      case "/api/v1/eliza/google/gmail/triage": return respond({ accountId: person.id, messages: [], nextPageToken: null });
+      default: return browserFetch(input, init);
+    }
+  });
+  localStorage.clear();
+  sessionStorage.clear();
+  localStorage.setItem("accounts", JSON.stringify(connected(noAccounts, "Gmail", "old@grace.test", "Gmail")));
+  onTestFinished(() => {
+    network.mockRestore();
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+  const device = androidPagePluginAtItsBoundary();
+  const { runtime, workspace } = await launch(device.plugin, { native: false });
+  await expect.poll(() => runtime.runSync(Effect.flatMap(Effect.service(Setup), (m) => m.get())).googleLink.tag, { timeout: 30_000 }).toBe("GoogleLinkConnected");
+  await openPortal(device, workspace);
+
+  const question = page.getByRole("alertdialog");
+  const tap = async (url: string, asked: string) => {
+    device.ask("externalLinkRequested", { url, handoff: "send-to", fallbackUrl: null });
+    await expect.element(question.getByText(asked)).toBeVisible();
+    await userEvent.click(question.getByRole("button", { name: "Continue" }));
+  };
+  if (!maySend) {
+    await tap("mailto:billing@power.localhost", "Open an app to send a message?");
+    await expect.poll(() => device.called("openExternalLink").at(-1)?.url).toBe("mailto:billing@power.localhost");
+    expect(workspace().device.surface).toBe("Browser");
+    return;
+  }
+  await tap("mailto:billing@power.localhost?subject=Pay%20now", "Open Email to write to this address?");
+  await expect.poll(() => workspace().device.surface).toBe("Email");
+  await userEvent.click(page.getByRole("button", { name: "Continue draft" }));
+  await expect.element(page.getByRole("textbox", { name: "To" })).toHaveValue("billing@power.localhost");
+  await expect.element(page.getByRole("textbox", { name: "Subject" })).toHaveValue("");
+  expect(device.called("openExternalLink")).toEqual([]);
+
+  await runtime.runPromise(Effect.flatMap(Effect.service(Workspaces), (m) => m.send({ type: "visit", destination: "Browser" }, sentBy("Person"))));
+  await tap("mailto:other@power.localhost", "Open Email to write to this address?");
+  await expect.poll(() => runtime.runSync(Effect.flatMap(Effect.service(WebsiteRequests), (m) => m.get())).openings.map((o) => o.failed)).toEqual([true]);
+  expect(workspace().device.surface).toBe("Browser");
+  expect(await runtime.runPromise(localMailDraft(person.id, person.email))).toMatchObject({ recipient: "billing@power.localhost" });
+}, 120_000);
+
+it(`Websites follow my text size (spec/app/browser.md, "Manual page changes and zoom invalidate observations without restyling the website")`, async () => {
+  const seen: (number | "page")[] = [];
+  let refuses = false;
+  const device = androidPagePluginAtItsBoundary({
+    createSurface: () => { seen.push("page"); return Promise.resolve(); },
+    setTextZoom: ({ percent }: { percent: number }) => {
+      if (refuses) return Promise.reject(new Error("Device unavailable"));
+      seen.push(percent);
+      return Promise.resolve();
+    },
+  });
+  const { runtime, workspace } = await launch(device.plugin, { native: false });
+  const choose = (textSize: "Larger" | "Largest") => runtime.runPromise(Effect.flatMap(Effect.service(Workspaces), (m) =>
+    m.send({ type: "changePreferences", settings: { ...workspace().preferences.session, textSize } }, sentBy("Person"))));
+  const address = page.getByRole("textbox", { name: "Address" });
+  await userEvent.click(page.getByRole("button", { name: "Internet" }));
+  await userEvent.type(address, "example.com{Enter}");
+  await expect.poll(() => seen).toEqual(["page"]);
+  await choose("Largest");
+  await expect.poll(() => ({ seen, zoom: workspace().browser.tabs[0].zoomPercent })).toEqual({ seen: ["page", 150], zoom: 150 });
+  await userEvent.click(page.getByRole("button", { name: "Open a new tab" }));
+  await userEvent.type(address, "example.com/next{Enter}");
+  await expect.poll(() => seen).toEqual(["page", 150, "page", 150]);
+  refuses = true;
+  await choose("Larger");
+  await Effect.runPromise(Effect.sleep("500 millis"));
+  expect({ seen, size: workspace().preferences.session.textSize, zoom: workspace().browser.tabs[1].zoomPercent }).toEqual({ seen: ["page", 150, "page", 150], size: "Larger", zoom: 100 });
+}, 60_000);
+
+function websiteLibrary() {
+  const statement = { id: crypto.randomUUID(), kind: "pdf", name: "statement.pdf", savedAt: Date.now(), pages: 1, website: "https://example.com", from: "example.com" };
+  const kept: { files: (typeof statement)[]; imports: { name: string; type: string; website: string; since: number }[]; committed: () => Promise<unknown> } = {
+    files: [], imports: [], committed: () => Promise.resolve(),
+  };
+  const lease = crypto.randomUUID();
+  const unused = () => Promise.reject(new Error("Not part of this journey"));
+  const files: FilesPort = {
+    open: () => Promise.resolve({ lease }),
+    close: () => Promise.resolve(),
+    list: () => Promise.resolve({ entries: kept.files }),
+    preview: unused,
+    content: unused,
+    saveAttachments: unused,
+    remove: unused,
+    restore: unused,
+    forget: unused,
+    importDownload: ({ name, type, website, since }) => {
+      kept.imports.push({ name, type, website, since });
+      return name === statement.name ? Promise.resolve(statement) : Promise.reject(Object.assign(new Error("This kind of file is not kept"), { code: "not_supported" }));
+    },
+    commit: async ({ id }) => {
+      kept.files = [statement];
+      await kept.committed();
+      return { id };
+    },
+  };
+  return { statement, kept, files };
+}
+
+async function openPortal(device: ReturnType<typeof androidPagePluginAtItsBoundary>, workspace: Awaited<ReturnType<typeof launch>>["workspace"]) {
+  await userEvent.click(page.getByRole("button", { name: "Internet" }));
+  await userEvent.type(page.getByRole("textbox", { name: "Address" }), "example.com/portal{Enter}");
   await expect.poll(() => device.called("createSurface").length).toBe(1);
   device.started("https://example.com/portal");
   device.finished("https://example.com/portal");
   await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
+}
+
+// spec/app/websiteRequests.md, "A download is saved with a visible status or visibly not saved"
+it("A paper her library kept is said to be in Documents even when the account changes as it is saved", async () => {
+  const device = androidPagePluginAtItsBoundary();
+  const { statement, kept, files } = websiteLibrary();
+  const { runtime, workspace } = await launch(device.plugin, { native: false, files });
+  await signInToGrace(runtime);
+  await openPortal(device, workspace);
+  kept.committed = () => runtime.runPromise(Effect.flatMap(Setup, (setup) => setup.send({ type: "reportGraceService",
+    report: { tag: "GraceSignedIn", accountId: "someone-else", email: "someone.else@example.com", name: "", plan: planNotRead }, link: { tag: "GoogleLinkUnknown" } })));
+  device.ask("downloadRequested", { requestId: "dl-1", fileName: statement.name });
+  await userEvent.click(page.getByRole("alertdialog").getByRole("button", { name: "Save", exact: true }));
+  await expect.poll(() => device.called("saveDownload").length).toBe(1);
+  device.ask("downloadFinished", { requestId: "dl-1", status: "saved", fileName: statement.name, mimeType: "application/pdf" });
+  await expect.poll(() => runtime.runSync(Effect.flatMap(Effect.service(WebsiteRequests), (m) => m.get())).downloads.map((d) => d.status)).toEqual(["SavedInDocuments"]);
+  expect(kept.files).toEqual([statement]);
+});
+
+it("Website downloads, file chooser, and blocked sign-in", async () => {
+  const verifyQa = await startQaProbes('spec/app/websiteRequests.md, "Story: Save a file a website offers"');
+  const device = androidPagePluginAtItsBoundary({
+    saveDownload: ({ requestId }) => requestId === "dl-blob"
+      ? Promise.reject(Object.assign(new Error("This file exists only inside the page and cannot be saved here"), { code: "DOWNLOAD_UNSUPPORTED" }))
+      : Promise.resolve(),
+  });
+  const { statement, kept, files } = websiteLibrary();
+  const { runtime, workspace } = await launch(device.plugin, { native: false, files });
+  await signInToGrace(runtime);
+  const question = page.getByRole("alertdialog");
+
+  await openPortal(device, workspace);
 
   device.ask("downloadRequested", { requestId: "dl-1", fileName: "statement.pdf" });
   await expect.element(question).toBeVisible();
   await expect.element(question.getByText("Save statement.pdf?")).toBeVisible();
   await userEvent.click(question.getByRole("button", { name: "Save", exact: true }));
   await expect.poll(() => device.called("saveDownload").map((item) => item.requestId)).toEqual(["dl-1"]);
-  device.ask("downloadFinished", { requestId: "dl-1", status: "saved" });
+  device.ask("downloadFinished", { requestId: "dl-1", status: "saved", fileName: "statement.pdf", mimeType: "application/pdf" });
   await expect.element(page.getByText("statement.pdf", { exact: true })).toBeVisible();
+  // spec/app/files.md, "A file a website gave keeps that website as its source"
+  await expect.element(page.getByText("Saved in Documents.")).toBeVisible();
+  expect(kept.imports).toMatchObject([{ name: "statement.pdf", type: "application/pdf", website: "https://example.com" }]);
+  expect(kept.files).toEqual([statement]);
+  const openSaved = page.getByRole("button", { name: "Open", exact: true });
+  await expect.element(openSaved).toHaveAttribute("data-story", 'spec/app/workspace.md, "Story: Leave and return without hidden work"');
+  await expect.element(openSaved).toHaveAttribute("data-quint", "visit");
   await userEvent.click(page.getByRole("button", { name: "Close", exact: true }));
   await expect.element(page.getByText("statement.pdf", { exact: true })).not.toBeInTheDocument();
 
@@ -417,30 +646,172 @@ it("Website downloads, file chooser, and blocked sign-in", async () => {
   await expect.element(page.getByText("promo.pdf", { exact: true })).toBeVisible();
   await userEvent.click(page.getByRole("button", { name: "Close", exact: true }));
 
-  device.ask("fileChooserRequested", { requestId: "fc-1" });
-  await expect.element(question.getByText("Choose a file to send?")).toBeVisible();
+  for (const [requestId, status, line] of [["dl-3", "saved", "Saved in this tablet’s Downloads, not in Documents."], ["dl-4", "failed", undefined]] as const) {
+    device.ask("downloadRequested", { requestId, fileName: "forms.zip" });
+    await userEvent.click(question.getByRole("button", { name: "Save", exact: true }));
+    await expect.poll(() => device.called("saveDownload").at(-1)?.requestId).toBe(requestId);
+    device.ask("downloadFinished", { requestId, status, fileName: "forms.zip", mimeType: "application/zip" });
+    if (line) await expect.element(page.getByText(line)).toBeVisible();
+    else await expect.element(page.getByLabelText("Not saved")).toBeVisible();
+    await expect.element(openSaved).not.toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Close", exact: true }));
+  }
+  expect(kept.imports).toHaveLength(2);
+  expect(kept.files).toEqual([statement]);
+
+  device.ask("downloadRequested", { requestId: "dl-blob", fileName: "letter.pdf" });
+  await userEvent.click(question.getByRole("button", { name: "Save", exact: true }));
+  await expect.element(page.getByText("letter.pdf", { exact: true })).toBeVisible();
+  await expect.element(page.getByLabelText("Not saved")).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Close", exact: true }));
+  expect(kept.imports).toHaveLength(2);
+
+  // spec/app/websiteRequests.md, "A website gets only the file she chose, once"
+  device.ask("fileChooserRequested", { requestId: "fc-1", acceptTypes: ["application/pdf"], acceptTypesComplete: true, multiple: false, capture: false });
+  await expect.element(question.getByText("example.com wants a document")).toBeVisible();
+  await expect.element(question.getByRole("button", { name: "Choose a document", exact: true })).toBeVisible();
   await userEvent.click(question.getByRole("button", { name: "Cancel", exact: true }));
   await expect.poll(() => device.called("answerFileChooser").at(-1)).toMatchObject({ requestId: "fc-1", open: false });
 
-  device.ask("fileChooserRequested", { requestId: "fc-2" });
-  await expect.element(question.getByText("Choose a file to send?")).toBeVisible();
-  await userEvent.click(question.getByRole("button", { name: "Choose a file", exact: true }));
+  device.ask("fileChooserRequested", { requestId: "fc-2", acceptTypes: ["image/*"], acceptTypesComplete: true, multiple: true, capture: false });
+  await expect.element(question.getByText("example.com wants a photo")).toBeVisible();
+  await userEvent.click(question.getByRole("button", { name: "Choose a photo", exact: true }));
   await expect.poll(() => device.called("answerFileChooser").at(-1)).toMatchObject({ requestId: "fc-2", open: true });
+  expect(device.called("answerFileChooser").map((item) => item.requestId)).toEqual(["fc-1", "fc-2"]);
 
-  device.ask("identityProviderRequested", { requestId: "idp-1", provider: "google" });
+  for (const [requestId, reported] of [["fc-mixed", { acceptTypes: ["image/*"] }], ["fc-partial", { acceptTypes: ["application/pdf"], acceptTypesComplete: false }]] as const) {
+    device.ask("fileChooserRequested", { requestId, ...reported });
+    await expect.element(question.getByText("example.com wants a photo or document")).toBeVisible();
+    await userEvent.click(question.getByRole("button", { name: "Choose a file", exact: true }));
+    await expect.poll(() => device.called("answerFileChooser").at(-1)).toMatchObject({ requestId, open: true });
+  }
+
+  device.ask("fileChooserRequested", { requestId: "fc-3" });
+  await expect.element(question.getByText("example.com wants a photo or document")).toBeVisible();
+  device.started("https://example.com/portal/next");
+  await expect.element(question).not.toBeInTheDocument();
+  await expect.poll(() => device.called("answerFileChooser").at(-1)).toMatchObject({ requestId: "fc-3", open: false });
+
+  device.ask("identityProviderRequested", { requestId: "idp-1", provider: "google", openUrl: "https://example.com/portal/next", browserAvailable: true });
   await expect.element(question.getByText("Google sign-in opens in your browser.")).toBeVisible();
   await userEvent.click(question.getByRole("button", { name: "Cancel", exact: true }));
   expect(device.called("openIdentityProvider")).toEqual([]);
 
-  device.ask("identityProviderRequested", { requestId: "idp-2", provider: "facebook" });
+  device.ask("identityProviderRequested", { requestId: "idp-2", provider: "facebook", openUrl: "https://example.com/portal/next", browserAvailable: true });
   await expect.element(question.getByText("Facebook sign-in opens in your browser.")).toBeVisible();
   await userEvent.click(question.getByRole("button", { name: "Continue", exact: true }));
   await expect.poll(() => device.called("openIdentityProvider").map((item) => item.requestId)).toEqual(["idp-2"]);
 
+  for (const reported of [{ openUrl: "https://example.com/portal/next", browserAvailable: false }, { openUrl: null, browserAvailable: true }]) {
+    device.ask("identityProviderRequested", { requestId: "idp-3", provider: "google", ...reported });
+    await expect.element(question.getByText("This link can't open here.")).toBeVisible();
+    await expect.element(question.getByRole("button", { name: "Continue", exact: true })).not.toBeInTheDocument();
+    await userEvent.click(question.getByRole("button", { name: "Close", exact: true }));
+    await expect.element(question).not.toBeInTheDocument();
+  }
+  expect(device.called("openIdentityProvider")).toHaveLength(1);
+
+  device.ask("downloadRequested", { requestId: "dl-5", fileName: "statement.pdf" });
+  await userEvent.click(question.getByRole("button", { name: "Save", exact: true }));
+  await expect.poll(() => device.called("saveDownload").at(-1)?.requestId).toBe("dl-5");
+  kept.files = [];
+  device.ask("downloadFinished", { requestId: "dl-5", status: "saved", fileName: "statement.pdf", mimeType: "application/pdf" });
+  await userEvent.click(openSaved);
+  await expect.element(page.getByRole("region", { name: "Documents", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /statement\.pdf/ })).toBeVisible();
+
   await verifyQa();
 });
 
-it.each(["later winner", "earlier winner", "tied latest", "changed scope", "mismatched detail", "wrong record kind", "ambiguous collection", "conflicting counts", "unclear count", "conflicting account", "private form", "newsletter list", "unverified account", "same-name account switch", "short dates", "public list"] as const)('Check the latest item across record pages ($0) (spec/app/workspace.md, "Story: Follow one reviewed plan across apps")', async (scenario) => {
+// spec/app/websiteRequests.md, "Story: Sign in with Google or Facebook on a website"
+it("Finishing a website's sign-in in the tablet's browser leaves Grace's tab signed out, where the website's email form still signs in", async () => {
+  const site = commands.signInSite;
+  const { url } = await site({ kind: "open" });
+  onTestFinished(() => site({ kind: "close" }).then(() => undefined));
+  const finished: string[] = [];
+  const device = androidPagePluginAtItsBoundary({
+    async openIdentityProvider() {
+      finished.push((await site({ kind: "continue" })).status);
+      return { status: "dispatched", reportsClosing: false };
+    },
+  });
+  const { runtime, workspace } = await launch(device.plugin);
+  const website = () => runtime.runSync(Effect.flatMap(Effect.service(WebsiteRequests), (m) => m.get()));
+  const question = page.getByRole("alertdialog");
+  await userEvent.click(page.getByRole("button", { name: "Internet" }));
+  await userEvent.fill(page.getByRole("textbox", { name: "Address" }), url);
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => device.called("createSurface").map((item) => item.url)).toEqual([url]);
+  device.started(url);
+  device.finished(url);
+  await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
+  expect(await site({ kind: "status" })).toEqual({ status: "You are not signed in." });
+
+  const journeys = [
+    { role: "link", name: "Continue with Practice ID" },
+    { role: "button", name: "Continue in a small window" },
+    { role: "button", name: "Start in a small window" },
+    { role: "button", name: "Check and continue in a small window" },
+    { role: "link", name: "Members' offers" },
+  ] as const;
+  for (const [index, { role, name }] of journeys.entries()) {
+    expect(await site({ kind: "tap", role, name })).toEqual({ status: "You are not signed in." });
+    device.ask("identityProviderRequested", { requestId: `refused-${index}`, provider: "google", openUrl: url, browserAvailable: true });
+    await expect.element(question.getByText("Google sign-in opens in your browser.")).toBeVisible();
+    expect(finished).toHaveLength(index);
+    await userEvent.click(question.getByRole("button", { name: "Continue", exact: true }));
+    await expect.poll(() => finished.length, { timeout: 15_000 }).toBe(index + 1);
+    expect(finished.at(-1)).toBe("Signed in as Margaret Holloway");
+    expect(device.called("openIdentityProvider").at(-1)?.requestId).toBe(`refused-${index}`);
+    await expect.poll(() => ({ requests: website().requests, openings: website().openings })).toEqual({ requests: [], openings: [] });
+    expect(await site({ kind: "status" })).toEqual({ status: "You are not signed in." });
+  }
+  expect(await site({ kind: "email" })).toEqual({ status: "Signed in as Margaret Holloway" });
+  expect(finished).toHaveLength(journeys.length);
+}, 120_000);
+
+// spec/app/surface.md, "Story: Watch a website's video fullscreen"
+it("A website's video fills the screen until the website, or Grace appearing, ends it", async () => {
+  const device = androidPagePluginAtItsBoundary();
+  const { runtime, workspace } = await launch(device.plugin);
+  const video = () => {
+    const { shown, fullscreen } = runtime.runSync(Effect.flatMap(Effect.service(PageLayers), (m) => m.get()));
+    return { shown, fullscreen };
+  };
+  await userEvent.click(page.getByRole("button", { name: "Internet" }));
+  await userEvent.type(page.getByRole("textbox", { name: "Address" }), "example.com/video{Enter}");
+  await expect.poll(() => device.called("createSurface").length).toBe(1);
+  device.started("https://example.com/video");
+  device.finished("https://example.com/video");
+  await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
+  await expect.poll(video).toEqual({ shown: true, fullscreen: false });
+
+  const fullscreen = async (active: boolean) => {
+    device.ask("fullscreenChanged", { active });
+    await expect.poll(video).toEqual({ shown: true, fullscreen: active });
+  };
+  await fullscreen(true);
+  await fullscreen(false);
+
+  await fullscreen(true);
+  await userEvent.click(page.getByRole("button", { name: "Ask Grace" }));
+  await expect.poll(video).toEqual({ shown: false, fullscreen: false });
+  device.ask("fullscreenChanged", { active: true });
+  device.ask("fileChooserRequested", { requestId: "fc-covered" });
+  await expect.poll(() => device.called("answerFileChooser")).toMatchObject([{ requestId: "fc-covered", open: false }]);
+  expect(video()).toEqual({ shown: false, fullscreen: false });
+
+  await userEvent.click(page.getByRole("button", { name: "Collapse" }));
+  await userEvent.click(page.getByRole("button", { name: "Close Grace" }));
+  await expect.poll(video).toEqual({ shown: true, fullscreen: false });
+  await fullscreen(true);
+  const [pauses, resumes] = [device.called("pauseSurface").length, device.called("resumeSurface").length];
+  await userEvent.click(page.getByRole("button", { name: "Ask Grace" }));
+  await expect.poll(video).toEqual({ shown: true, fullscreen: false });
+  await expect.poll(() => [device.called("pauseSurface").length, device.called("resumeSurface").length]).toEqual([pauses + 1, resumes + 1]);
+});
+
+it.each(["later winner", "earlier winner", "tied latest", "changed scope", "mismatched detail", "wrong record kind", "ambiguous collection", "conflicting counts", "unclear count", "conflicting account", "private form", "newsletter list", "unverified account", "same-name account switch", "short dates", "public list", "deeply nested list"] as const)('Check the latest item across record pages ($0) (spec/app/workspace.md, "Story: Follow one reviewed plan across apps")', async (scenario) => {
   localStorage.clear();
   const status = scenario === "earlier winner" ? "cancelled" : "completed";
   const requested = `Show the most recent ${status} order`;
@@ -534,7 +905,7 @@ it.each(["later winner", "earlier winner", "tied latest", "changed scope", "mism
     expect(await route({ kind: "requests" })).toEqual({ count: 0, leaked: false });
     return;
   }
-  if (scenario === "public list") {
+  if (scenario === "public list" || scenario === "deeply nested list") {
     await point();
     await follow("/view/1");
     await userEvent.click(check);

@@ -99,6 +99,23 @@ lemma CalendarChanged(c: app__calendar_Calendar, command: OccurrenceAction, by_:
   ensures !changeEntry(c, command).phase.Empty? ==> changeEntry(c, command).identity == c.identity
   ensures changeEntry(c, command).phase.Empty? ==> command.CancelEditing? && !c.hasSaved
 {
+  if (command.ShowDueReminder? || command.SnoozeReminder? || command.DismissReminder? || command.RemindAgain? || command.MarkMissed? || command.MarkDone? || command.SkipReminder?) {
+    CalendarReminderChanged(c, command, by_);
+  } else {
+    CalendarEntryChanged(c, command, by_);
+  }
+}
+
+lemma CalendarEntryChanged(c: app__calendar_Calendar, command: OccurrenceAction, by_: ViewActor)
+  requires validStored(c) && !c.phase.Deleted?
+  requires mayChangeEntry(c, command, by_)
+  requires !(command.ShowDueReminder? || command.SnoozeReminder? || command.DismissReminder? || command.RemindAgain? || command.MarkMissed? || command.MarkDone? || command.SkipReminder?)
+  ensures app__calendar_validState(changeEntry(c, command))
+  ensures changeEntry(c, command).phase.Empty? || validStored(changeEntry(c, command))
+  ensures !changeEntry(c, command).phase.Deleted?
+  ensures !changeEntry(c, command).phase.Empty? ==> changeEntry(c, command).identity == c.identity
+  ensures changeEntry(c, command).phase.Empty? ==> command.CancelEditing? && !c.hasSaved
+{
   assert app__calendar_inv(c);
   match command {
     case BeginEditing => app__calendar_beginEdit_ensures(c, app__calendar_CalendarActor.CalendarUser);
@@ -110,9 +127,62 @@ lemma CalendarChanged(c: app__calendar_Calendar, command: OccurrenceAction, by_:
       else { app__calendar_saveFailed_ensures(c, revision, app__calendar_CalendarActor.CalendarStore); }
     case EntryOutdated(revision, latest, version) => app__calendar_saveOutdated_ensures(c, revision, latest, version, app__calendar_CalendarActor.CalendarStore);
     case AdvanceClock(now) => app__calendar_advanceTime_ensures(c, now, app__calendar_CalendarActor.CalendarClock);
+    case ShowDueReminder => {}
+    case SnoozeReminder(until) => {}
+    case DismissReminder => {}
+    case RemindAgain => {}
+    case MarkMissed => {}
+    case MarkDone(how) => {}
+    case SkipReminder(skipHow) => {}
+    case ChooseGettingThere(way) => app__calendar_chooseGettingThere_ensures(c, way, app__calendar_CalendarActor.CalendarUser);
+    case RideLinked(pickUpAt) => app__calendar_linkRide_ensures(c, pickUpAt, app__calendar_CalendarActor.CalendarStore);
+    case RideUnlinked => app__calendar_unlinkRide_ensures(c, app__calendar_CalendarActor.CalendarStore);
+  }
+}
+
+lemma CalendarReminderChanged(c: app__calendar_Calendar, command: OccurrenceAction, by_: ViewActor)
+  requires validStored(c) && !c.phase.Deleted?
+  requires mayChangeEntry(c, command, by_)
+  requires (command.ShowDueReminder? || command.SnoozeReminder? || command.DismissReminder? || command.RemindAgain? || command.MarkMissed? || command.MarkDone? || command.SkipReminder?)
+  ensures app__calendar_validState(changeEntry(c, command))
+  ensures changeEntry(c, command).phase.Empty? || validStored(changeEntry(c, command))
+  ensures !changeEntry(c, command).phase.Deleted?
+  ensures !changeEntry(c, command).phase.Empty? ==> changeEntry(c, command).identity == c.identity
+  ensures changeEntry(c, command).phase.Empty? ==> command.CancelEditing? && !c.hasSaved
+{
+  assert app__calendar_inv(c);
+  match command {
+    case BeginEditing => {}
+    case ChangeDetails(details) => {}
+    case CancelEditing => {}
+    case ApproveEntry(revision) => {}
+    case EntryStored(revision, succeeded) => {}
+    case EntryOutdated(revision, latest, version) => {}
+    case AdvanceClock(now) => {}
     case ShowDueReminder => app__calendar_showReminder_ensures(c, app__calendar_CalendarActor.CalendarClock);
     case SnoozeReminder(until) => app__calendar_snooze_ensures(c, until, app__calendar_CalendarActor.CalendarUser);
     case DismissReminder => app__calendar_dismissReminder_ensures(c, app__calendar_CalendarActor.CalendarUser);
+    case RemindAgain => app__calendar_remindAgain_ensures(c, app__calendar_CalendarActor.CalendarClock);
+    case MarkMissed => app__calendar_markMissed_ensures(c, app__calendar_CalendarActor.CalendarClock);
+    case MarkDone(how) =>
+      if by_.ViewUser? {
+        app__calendar_markDone_ensures(c, how, app__calendar_CalendarActor.CalendarUser);
+      } else {
+        assert app__calendar_markDone(c, how, app__calendar_CalendarActor.CalendarUser) ==
+          app__calendar_markDone(c, how, app__calendar_CalendarActor.CalendarStore);
+        app__calendar_markDone_ensures(c, how, app__calendar_CalendarActor.CalendarStore);
+      }
+    case SkipReminder(skipHow) =>
+      if by_.ViewUser? {
+        app__calendar_skipReminder_ensures(c, skipHow, app__calendar_CalendarActor.CalendarUser);
+      } else {
+        assert app__calendar_skipReminder(c, skipHow, app__calendar_CalendarActor.CalendarUser) ==
+          app__calendar_skipReminder(c, skipHow, app__calendar_CalendarActor.CalendarStore);
+        app__calendar_skipReminder_ensures(c, skipHow, app__calendar_CalendarActor.CalendarStore);
+      }
+    case ChooseGettingThere(way) => {}
+    case RideLinked(pickUpAt) => {}
+    case RideUnlinked => {}
   }
 }
 
@@ -261,6 +331,9 @@ lemma SeriesMember(v: CalendarView, receipt: SeriesReceipt, by_: ViewActor, c: a
     if c.identity.occurrenceId == v.selectedId {
       CalendarSameKey(v, c, selected);
       if receipt.persisted {
+        assert c == selected;
+        assert scheduleFor(receipt.schedules, c.identity.occurrenceId).include_;
+        assert app__calendar_fitsKind(c.identity.kind, c.draft);
         app__calendar_save_ensures(c, receipt.revision, true, app__calendar_CalendarActor.CalendarStore);
       } else {
         app__calendar_saveFailed_ensures(c, receipt.revision, app__calendar_CalendarActor.CalendarStore);
@@ -278,6 +351,7 @@ lemma SeriesMember(v: CalendarView, receipt: SeriesReceipt, by_: ViewActor, c: a
       } else {
         var details := selected.draft.(startAt := schedule.startAt, endAt := schedule.endAt);
         assert app__calendar_validDetails(details);
+        assert app__calendar_fitsKind(c.identity.kind, details);
         app__calendar_beginEdit_ensures(c, app__calendar_CalendarActor.CalendarUser);
         var began := app__calendar_beginEdit(c, app__calendar_CalendarActor.CalendarUser);
         app__calendar_edit_ensures(began, details, app__calendar_CalendarActor.CalendarUser);
@@ -589,7 +663,7 @@ lemma deletionResult_ensures(v: CalendarView, generation: int, succeeded: bool, 
     {
       var i :| 0 <= i < |after.entries| && after.entries[i] == c;
       var prior := v.entries[i];
-      assert c == (if deleteMatches(v, prior) then deletedOccurrence(prior) else prior);
+      assert c == (if deleteMatches(v, prior) then deletedOccurrence(prior, v.scope) else prior);
       if c.committed.seriesId in after.deletedSeries && !(c.committed.seriesId in v.deletedSeries) {
         ProofLib.FilterMember((set_x: string) => !((set_x in v.deletedSeries)), [selectedOccurrence(v).committed.seriesId], c.committed.seriesId);
       }
@@ -891,6 +965,33 @@ lemma changeOccurrence_ensures(v: CalendarView, id: string, command: OccurrenceA
   }
 }
 
+lemma RemainingEntriesView(v: CalendarView, receipt: SeriesReceipt)
+  ensures remainingEntries(v, receipt) ==
+    (if stopsRepeating(v, receipt) then ProofLib.Filter((c: app__calendar_Calendar) => (!returnsIfRepeated(v, c)), v.entries) else v.entries)
+{
+}
+
+lemma RemainingEntries(v: CalendarView, receipt: SeriesReceipt)
+  requires alwaysOccurrenceIsUnique(v)
+  requires selectedOccurrence(v) in v.entries
+  ensures ProofLib.DistinctBy(remainingEntries(v, receipt), (c: app__calendar_Calendar) => (c.identity.owner, c.identity.calendarId, c.identity.occurrenceId))
+  ensures selectedOccurrence(v) in remainingEntries(v, receipt)
+  ensures forall c :: c in remainingEntries(v, receipt) ==> c in v.entries
+{
+  RemainingEntriesView(v, receipt);
+  CalendarUniqueDistinct(v);
+  if stopsRepeating(v, receipt) {
+    ProofLib.FilterKeepsDistinctBy((c: app__calendar_Calendar) => (!returnsIfRepeated(v, c)), v.entries,
+      (c: app__calendar_Calendar) => (c.identity.owner, c.identity.calendarId, c.identity.occurrenceId));
+    ProofLib.FilterMember((c: app__calendar_Calendar) => (!returnsIfRepeated(v, c)), v.entries, selectedOccurrence(v));
+    forall c | c in remainingEntries(v, receipt)
+      ensures c in v.entries
+    {
+      ProofLib.FilterMember((c: app__calendar_Calendar) => (!returnsIfRepeated(v, c)), v.entries, c);
+    }
+  }
+}
+
 lemma SaveSeriesBasics(v: CalendarView, receipt: SeriesReceipt, by_: ViewActor)
   requires inv(v) && canSaveSeries(v, receipt, by_)
   ensures alwaysEntriesBelongToCalendar(saveSeries(v, receipt, by_))
@@ -911,12 +1012,13 @@ lemma SaveSeriesBasics(v: CalendarView, receipt: SeriesReceipt, by_: ViewActor)
     }
     SeriesPut(v, after, definition);
   }
-  CalendarUniqueDistinct(v);
-  forall i | 0 <= i < |v.entries|
-    ensures after.entries[i].identity == v.entries[i].identity
+  var remaining := remainingEntries(v, receipt);
+  RemainingEntries(v, receipt);
+  forall i | 0 <= i < |remaining|
+    ensures after.entries[i].identity == remaining[i].identity
     ensures validStored(after.entries[i])
   {
-    SeriesMember(v, receipt, by_, v.entries[i]);
+    SeriesMember(v, receipt, by_, remaining[i]);
   }
   forall i, j | 0 <= i < |after.entries| && 0 <= j < |after.entries| && i != j
     ensures (after.entries[i].identity.owner, after.entries[i].identity.calendarId, after.entries[i].identity.occurrenceId) !=
@@ -925,19 +1027,19 @@ lemma SaveSeriesBasics(v: CalendarView, receipt: SeriesReceipt, by_: ViewActor)
   }
   CalendarDistinctUnique(after);
   assert alwaysEntriesBelongToCalendar(after);
-  var at :| 0 <= at < |v.entries| && v.entries[at] == selected;
+  var at :| 0 <= at < |remaining| && remaining[at] == selected;
   CalendarEntryFind(after, after.entries[at]);
   forall prior, laterEntry | prior in v.entries && laterEntry in after.entries && app__calendar_sameOccurrence(prior, laterEntry)
     ensures prior.identity == laterEntry.identity
   {
     var k :| 0 <= k < |after.entries| && after.entries[k] == laterEntry;
-    CalendarSameKey(v, prior, v.entries[k]);
+    CalendarSameKey(v, prior, remaining[k]);
   }
 }
 
 lemma SaveSeriesEntryUsesSeries(v: CalendarView, receipt: SeriesReceipt, by_: ViewActor, i: int)
   requires inv(v) && canSaveSeries(v, receipt, by_)
-  requires 0 <= i < |v.entries|
+  requires 0 <= i < |remainingEntries(v, receipt)|
   ensures var after := saveSeries(v, receipt, by_);
     var c := after.entries[i];
     (c.phase.Editing? ==> c.identity.occurrenceId == v.selectedId) &&
@@ -956,7 +1058,8 @@ lemma SaveSeriesEntryUsesSeries(v: CalendarView, receipt: SeriesReceipt, by_: Vi
     }
     SeriesPut(v, after, definition);
   }
-  var prior := v.entries[i];
+  RemainingEntries(v, receipt);
+  var prior := remainingEntries(v, receipt)[i];
   SeriesMember(v, receipt, by_, prior);
   assert after.entries[i] == seriesMemberResult(v, prior, receipt);
   if receipt.persisted && seriesMemberAffected(v, prior) {
@@ -1140,8 +1243,10 @@ lemma lawComingUpShowsSavedEvents_ensures(v: CalendarView, query: app__calendar_
   ensures (lawComingUpShowsSavedEvents(v, query) == true)
 {
   forall c | c in upcomingOccurrences(v, query.fromTime, query.untilTime)
-    ensures c.hasSaved && !c.phase.Deleted? && c.identity.owner == v.owner && c.identity.calendarId == v.calendarId
+    ensures c.hasSaved && !c.phase.Deleted? && c.identity.owner == v.owner && c.identity.calendarId == v.calendarId && !c.identity.kind.Reminder?
   {
+    var visible := app__calendar_visibleEntries(v.entries, v.owner, v.calendarId, query.fromTime, query.untilTime);
+    ProofLib.FilterMember((c: app__calendar_Calendar) => (!c.identity.kind.Reminder?), visible, c);
     ProofLib.FilterMember((c: app__calendar_Calendar) => app__calendar_inView(c, v.owner, v.calendarId, query.fromTime, query.untilTime), v.entries, c);
   }
 }
@@ -1445,6 +1550,7 @@ lemma storeCreatedSeries_ensures(v: CalendarView, receipt: SeriesReceipt, provid
   if inv(v) && canStoreCreatedSeries(v, receipt, providerId, by_) {
     var saved := saveSeries(v, receipt, by_);
     saveSeries_ensures(v, receipt, by_);
+    RemainingEntriesView(v, receipt);
     forall i | 0 <= i < |v.entries|
       ensures saved.entries[i].identity == v.entries[i].identity
     { SeriesMember(v, receipt, by_, v.entries[i]); }
@@ -1481,6 +1587,7 @@ lemma lawCreatedSeriesReceiptIsSpent_ensures(v: CalendarView, receipt: SeriesRec
     var id := receipt.occurrenceId;
     var saved := saveSeries(v, receipt, ViewActor.ViewStore);
     var after := storeCreatedSeries(v, receipt, providerId, ViewActor.ViewStore);
+    RemainingEntriesView(v, receipt);
     forall c | c in after.entries && c.identity.occurrenceId == id && !c.phase.Deleted?
       ensures c.hasSaved
     {

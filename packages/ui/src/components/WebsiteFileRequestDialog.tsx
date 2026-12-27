@@ -1,7 +1,6 @@
+import type { ComponentProps } from "react";
 import { FileUp, FolderOpen } from "lucide-react";
-import { Button } from "./Button.tsx";
-import { BrowserDialog } from "./BrowserNoticeDialog.tsx";
-import { PageText } from "./PageHeading.tsx";
+import { BrowserActionDialog } from "../lib/BrowserActionDialog.tsx";
 
 export type WebsiteFileAccept = "photos" | "documents" | "any";
 
@@ -12,7 +11,7 @@ export type WebsiteFileRequestLabels = {
   cancel: string;
 };
 
-export type WebsiteFileRequestDialogProps = {
+export type WebsiteFileRequestDialogProps = Omit<ComponentProps<"div">, "title" | "children" | "ref"> & {
   /** The website, as the address shows it. */
   site: string;
   accept?: WebsiteFileAccept;
@@ -26,7 +25,6 @@ export type WebsiteFileRequestDialogProps = {
   modal?: boolean;
   /** Words to replace, for another language; the rest keep their defaults. */
   labels?: Partial<WebsiteFileRequestLabels>;
-  className?: string;
 };
 
 const wanted: Record<WebsiteFileAccept, string> = { photos: "a photo", documents: "a document", any: "a photo or document" };
@@ -44,27 +42,22 @@ const defaultLabels: WebsiteFileRequestLabels = {
  * @model spec/app/websiteRequests.md
  * @design packages/design-system/design.md#windows
  */
-export function WebsiteFileRequestDialog({ site, accept = "any", onChoose, onCancel, open = true, modal = true, labels: words, className }: WebsiteFileRequestDialogProps) {
+export function WebsiteFileRequestDialog({ site, accept = "any", onChoose, onCancel, open = true, modal = true, labels: words, className, ...props }: WebsiteFileRequestDialogProps) {
   const labels = { ...defaultLabels, ...words };
   return (
-    <BrowserDialog
+    <BrowserActionDialog
       open={open}
       modal={modal}
       title={labels.title(site, accept)}
       icon={<FileUp size={28} strokeWidth={2} />}
-      onEscape={onCancel}
+      body={labels.note}
+      primaryIcon={<FolderOpen size={22} strokeWidth={2.2} aria-hidden />}
+      primaryLabel={labels.choose}
+      cancelLabel={labels.cancel}
+      onPrimary={onChoose}
+      onCancel={onCancel}
       className={className}
-      actions={
-        <>
-          <Button variant="prominent" size="pill" onClick={onChoose}>
-            <FolderOpen size={22} strokeWidth={2.2} aria-hidden />
-            {labels.choose}
-          </Button>
-          <Button variant="tinted" size="pill" onClick={onCancel}>{labels.cancel}</Button>
-        </>
-      }
-    >
-      <PageText className="mt-3.5">{labels.note}</PageText>
-    </BrowserDialog>
+      {...props}
+    />
   );
 }

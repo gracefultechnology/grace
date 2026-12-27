@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import { Download, FileText } from "lucide-react";
 import { Button } from "./Button.tsx";
 import { BrowserDialog } from "./BrowserNoticeDialog.tsx";
@@ -17,7 +18,7 @@ export type WebsiteDownloadLabels = {
   decline: string;
 };
 
-export type WebsiteDownloadDialogProps = {
+export type WebsiteDownloadDialogProps = Omit<ComponentProps<"div">, "title" | "children" | "ref"> & {
   offer: WebsiteDownloadOffer;
   /** Called by Save: the person's choice to download it. */
   onSave: () => void;
@@ -29,7 +30,6 @@ export type WebsiteDownloadDialogProps = {
   modal?: boolean;
   /** Words to replace, for another language; the rest keep their defaults. */
   labels?: Partial<WebsiteDownloadLabels>;
-  className?: string;
 };
 
 const defaultLabels: WebsiteDownloadLabels = {
@@ -45,7 +45,7 @@ const defaultLabels: WebsiteDownloadLabels = {
  * @model spec/app/websiteRequests.md
  * @design packages/design-system/design.md#windows
  */
-export function WebsiteDownloadDialog({ offer, onSave, onDecline, open = true, modal = true, labels: words, className }: WebsiteDownloadDialogProps) {
+export function WebsiteDownloadDialog({ offer, onSave, onDecline, open = true, modal = true, labels: words, className, ...props }: WebsiteDownloadDialogProps) {
   const labels = { ...defaultLabels, ...words };
   return (
     <BrowserDialog
@@ -64,6 +64,7 @@ export function WebsiteDownloadDialog({ offer, onSave, onDecline, open = true, m
           <Button variant="tinted" size="pill" onClick={onDecline}>{labels.decline}</Button>
         </>
       }
+      {...props}
     >
       <Panel className="mt-3.5 flex items-center gap-4 px-5 py-4">
         <FileText size={30} strokeWidth={2} aria-hidden className="shrink-0 text-primary" />

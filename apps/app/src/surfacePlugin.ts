@@ -7,6 +7,7 @@ import { Effect, Schema } from "effect";
 import type { PluginListenerHandle } from "@capacitor/core";
 import { type AccountClient, accountPlugin } from "./accountPlugin.ts";
 import type { FilesClient } from "./filesPlugin.ts";
+import type { KnownSecretRedactionResult, LocalPiiPort } from "./localPiiSession.ts";
 import { createPasswordsClient, type ElizaPasswordsPlugin, type ElizaSurfaceManagerPlugin, type PasswordsClient, type WiFiPlugin } from "@elizaos/os-bridges";
 
 export type { AccountClient } from "./accountPlugin.ts";
@@ -28,13 +29,88 @@ export type DesktopGuideDecision = (
 export type PasswordVaultClient = Pick<
   PasswordsClient,
   "status" | "unlock" | "lock" | "list" | "anySaved" | "openEditor" | "remove" | "reveal" | "copy" | "openAutofillSettings"
->;
+> & {
+  readonly redactKnownSecrets?: (text: string) => Promise<KnownSecretRedactionResult>;
+};
 
 export type PrivateVerificationApp = "email" | "messages";
+export type PrivateViewKind = "vault" | "browser" | "account" | "remoteRedacted";
+export type RemoteKillTrigger = "StopSafeZonePill" | "HardwareVolumeChord1s" | "LocalVoiceStopCommand";
+export type RemoteKillSwitchEvent = { readonly trigger: RemoteKillTrigger; readonly teardownMs: number };
+export type FilePickerEvent = { readonly open: boolean };
+export type GraceInFrontEvent = { readonly inFront: boolean };
+type PrivateViewEvents = { readonly remoteKillSwitch: RemoteKillSwitchEvent; readonly filePickerChanged: FilePickerEvent; readonly graceInFrontChanged: GraceInFrontEvent };
 
-export type PrivateViewClient = {
-  protect(input: { view: "vault" | "browser" | "account"; active: boolean }): Promise<void>;
+export type PrivateViewPlugin = {
+  matchingLogin?(input: { origin: string }): Promise<unknown>;
+  redactKnownSecrets?(input: { text: string }): Promise<KnownSecretRedactionResult>;
+  managePaymentCards?(options?: { dismiss: boolean }): Promise<void>;
+  protect(input: { view: PrivateViewKind; active: boolean }): Promise<void>;
   setHostSurface?(input: { transparent: boolean }): Promise<void>;
+  terminateRemoteSession?(input: { trigger: RemoteKillTrigger }): Promise<{ teardownMs: number }>;
+  addListener?<Name extends keyof PrivateViewEvents>(event: Name, listener: (event: PrivateViewEvents[Name]) => void): Promise<PluginListenerHandle>;
+};
+
+export type RemoteSessionStatus = {
+  readonly active: boolean;
+  readonly paused: boolean;
+  readonly pauseReason: string;
+  readonly videoCallingEnabled: boolean;
+  readonly remoteControlEnabled: boolean;
+  readonly remoteAgentInstalled: boolean;
+  readonly lastTeardownMs: number;
+  readonly lastKillTrigger: string;
+};
+
+export type NativeRemoteActionInput = {
+  readonly kind: "tap" | "longPress" | "drag" | "scroll" | "typeText" | "pressKey" | "navigate";
+  readonly actionId?: string;
+  readonly normalized?: boolean;
+  readonly x?: number;
+  readonly y?: number;
+  readonly x2?: number;
+  readonly y2?: number;
+  readonly dx?: number;
+  readonly dy?: number;
+  readonly durationMs?: number;
+  readonly text?: string;
+  readonly keyCode?: number | string;
+  readonly navigateTarget?: string;
+  readonly safeZoneRect?: readonly [number, number, number, number];
+};
+
+export type RemoteSessionTerminatedEvent = {
+  readonly trigger: string;
+  readonly teardownMs: number;
+  readonly slaMet: boolean;
+};
+
+export type RemoteActionResultEvent = {
+  readonly actionId: string;
+  readonly accepted: boolean;
+  readonly reason: string;
+  readonly elapsedMs: number;
+};
+
+export type ScreenCapturePlugin = {
+  startRemoteSession(input: {
+    readonly videoCallingEnabled: boolean;
+    readonly remoteControlEnabled: boolean;
+    readonly sessionToken?: string;
+    readonly width?: number;
+    readonly height?: number;
+    readonly dpi?: number;
+  }): Promise<RemoteSessionStatus & { readonly sessionToken?: string; readonly width?: number; readonly height?: number }>;
+  stopRemoteSession(input?: { readonly trigger?: string }): Promise<{ readonly stopped: boolean; readonly trigger: string; readonly teardownMs: number; readonly slaMet: boolean }>;
+  injectRemoteAction(input: NativeRemoteActionInput): Promise<{ readonly accepted: boolean; readonly actionId: string; readonly kind: string; readonly reason?: string }>;
+  getRemoteSessionStatus(): Promise<RemoteSessionStatus>;
+  pauseForProtectedScreen(input: { readonly paused: boolean; readonly reason?: string }): Promise<RemoteSessionStatus>;
+  addListener?(event: "remoteSessionTerminated", listener: (event: RemoteSessionTerminatedEvent) => void): Promise<PluginListenerHandle>;
+  addListener?(event: "remoteActionResult", listener: (event: RemoteActionResultEvent) => void): Promise<PluginListenerHandle>;
+  addListener?(event: "remoteSessionStatus", listener: (event: RemoteSessionStatus) => void): Promise<PluginListenerHandle>;
+};
+
+export type PrivateViewClient = PrivateViewPlugin & {
   openVerificationApp(input: { app: PrivateVerificationApp }): Promise<void>;
 };
 
@@ -45,7 +121,9 @@ export type GraceDesktopHost = {
   readonly vault?: PasswordVaultClient;
   readonly files?: FilesClient;
   readonly privateView?: PrivateViewClient;
+  readonly screenCapture?: ScreenCapturePlugin;
   readonly account?: AccountClient;
+  readonly localPii?: LocalPiiPort;
   readonly allowExtraOrigins?: readonly string[];
 };
 
@@ -107,6 +185,8 @@ function isFilesClient(value: unknown): value is FilesClient {
     typeof value.content === "function" &&
     typeof value.saveAttachments === "function" &&
     typeof value.remove === "function" &&
+    typeof value.restore === "function" &&
+    typeof value.forget === "function" &&
     isOptionalFunction(value.pick) &&
     isOptionalFunction(value.capture) &&
     isOptionalFunction(value.commit) &&
@@ -132,6 +212,14 @@ function isAccountClient(value: unknown): value is AccountClient {
     typeof value.addListener === "function";
 }
 
+function isLocalPiiPort(value: unknown): value is LocalPiiPort {
+  return isRecord(value) &&
+    typeof value.warmPii === "function" &&
+    typeof value.unloadPii === "function" &&
+    isOptionalFunction(value.createSession) &&
+    isOptionalFunction(value.redactKnownSecrets);
+}
+
 function isGraceDesktopHost(value: unknown): value is GraceDesktopHost {
   return isRecord(value) &&
     isSurfacePlugin(value.surface) &&
@@ -141,6 +229,7 @@ function isGraceDesktopHost(value: unknown): value is GraceDesktopHost {
     (value.files === undefined || isFilesClient(value.files)) &&
     (value.privateView === undefined || isPrivateViewClient(value.privateView)) &&
     (value.account === undefined || isAccountClient(value.account)) &&
+    (value.localPii === undefined || isLocalPiiPort(value.localPii)) &&
     (value.allowExtraOrigins === undefined || isStringArray(value.allowExtraOrigins));
 }
 
@@ -157,14 +246,21 @@ export const devicePlugin = Capacitor.isNativePlatform() ? registerPlugin<ElizaS
 export const passwordClient = Capacitor.isPluginAvailable("ElizaPasswords")
   ? createPasswordsClient(registerPlugin<ElizaPasswordsPlugin>("ElizaPasswords")) : undefined;
 
-export type OpenPrivateVerificationApp = PrivateViewClient["openVerificationApp"];
-
 export const androidHost = Capacitor.isNativePlatform();
+export const paymentCardsAvailable = Capacitor.getPlatform() === "android" && Capacitor.isPluginAvailable("GracePrivateView");
 export const privateViewPlugin = androidHost ? registerPlugin<PrivateViewClient>("GracePrivateView") : undefined;
+export const screenCapturePlugin = androidHost && Capacitor.isPluginAvailable("GraceScreenCapture")
+  ? registerPlugin<ScreenCapturePlugin>("GraceScreenCapture")
+  : undefined;
 
 /** @throws {never} */
 export function activePrivateView(): PrivateViewClient | undefined {
   return privateViewPlugin ?? desktopHost()?.privateView;
+}
+
+/** @throws {never} */
+export function activeScreenCapture(): ScreenCapturePlugin | undefined {
+  return screenCapturePlugin ?? desktopHost()?.screenCapture;
 }
 
 /** @throws {never} */
@@ -177,15 +273,21 @@ export type PasswordBackupPlugin = {
   passwordBackupStatus(): Promise<{ ready: boolean }>;
   openBackupRecovery(): Promise<{ status: "opened" | "unavailable" }>;
   dismissPasswordRecovery?(): Promise<void>;
+  unlinkedPasswords?(): Promise<boolean>;
+  linkPasswords?(): Promise<"opened" | "signInNeeded">;
 };
 
 const backupReady = Schema.decodeUnknownSync(Schema.Struct({ ready: Schema.Boolean }));
+const passwordLink = Schema.decodeUnknownSync(Schema.Struct({ unlinked: Schema.Boolean }));
+const passwordLinking = Schema.decodeUnknownSync(Schema.Struct({ status: Schema.Literals(["opened", "signInNeeded"]) }));
 const recoveryAccount = accountPlugin;
 export const passwordBackupPlugin: PasswordBackupPlugin | undefined = recoveryAccount && {
   addListener: (_event, changed) => recoveryAccount.addListener("sessionChanged", changed),
   passwordBackupStatus: async () => backupReady(await recoveryAccount.passwordRecoveryStatus()),
   openBackupRecovery: async () => { await recoveryAccount.showPasswordRecovery(); return { status: "opened" }; },
   dismissPasswordRecovery: () => recoveryAccount.dismissPasswordRecovery(),
+  unlinkedPasswords: async () => passwordLink(await recoveryAccount.passwordLinkStatus()).unlinked,
+  linkPasswords: async () => passwordLinking(await recoveryAccount.linkPasswords()).status,
 };
 
 /** The Wi-Fi plugin, which only the launcher registers; elsewhere the WebView's own online state is all there is. */
@@ -197,7 +299,12 @@ export const identity = { owner: "grace-browser", session: crypto.randomUUID(), 
 
 /** The WebView's own view of the network (app.vibe, connectivity): whether it has one, whether the interface is hidden, and
  * the targets of their change events. */
-export const webView = { online: Effect.sync(() => navigator.onLine), hidden: () => document.hidden, window, document };
+export const webView = {
+  online: Effect.sync(() => (typeof navigator === "undefined" ? true : navigator.onLine)),
+  hidden: () => (typeof document === "undefined" ? false : document.hidden),
+  get window(): Window & typeof globalThis { return globalThis.window; },
+  get document(): Document { return globalThis.document; },
+};
 
 export function supportsPointerHover() {
   return typeof window !== "undefined" && window.matchMedia("(any-hover: hover)").matches

@@ -1,5 +1,5 @@
 import * as Redacted from "effect/Redacted";
-import { resolveCloudflareClefModel } from "./cloudflare-ai.ts";
+import { resolveCloudflareClefModel, stripTrailingSlashes } from "./cloudflare-ai.ts";
 
 export type LlmProvider = "cerebras" | "openai" | "ollama" | "cloudflare-clef" | "cloudflare-qwen";
 
@@ -51,7 +51,7 @@ export function resolveLlmConfig(options: {
     const isGptOss = /gpt-oss/iu.test(model);
     return {
       provider,
-      baseUrl: (options.baseUrl ?? process.env.CEREBRAS_BASE_URL ?? "https://api.cerebras.ai/v1").replace(/\/+$/u, ""),
+      baseUrl: stripTrailingSlashes(options.baseUrl ?? process.env.CEREBRAS_BASE_URL ?? "https://api.cerebras.ai/v1"),
       apiKey: Redacted.make(process.env.CEREBRAS_API_KEY ?? ""),
       model,
       maxTokens: options.maxTokens ?? 2048,
@@ -63,7 +63,7 @@ export function resolveLlmConfig(options: {
     const spec = resolveCloudflareClefModel(options.model ?? process.env.GRACE_LLM_MODEL);
     return {
       provider,
-      baseUrl: (options.baseUrl ?? process.env.CLOUDFLARE_API_BASE_URL ?? "https://api.cloudflare.com/client/v4").replace(/\/+$/u, ""),
+      baseUrl: stripTrailingSlashes(options.baseUrl ?? process.env.CLOUDFLARE_API_BASE_URL ?? "https://api.cloudflare.com/client/v4"),
       apiKey: Redacted.make(""),
       model: spec.modelId,
       maxTokens: options.maxTokens ?? 1024,
@@ -75,7 +75,7 @@ export function resolveLlmConfig(options: {
     const model = options.model ?? process.env.GRACE_LLM_MODEL ?? "@cf/qwen/qwen3.8-27b";
     return {
       provider,
-      baseUrl: (options.baseUrl ?? process.env.CLOUDFLARE_API_BASE_URL ?? "https://api.cloudflare.com/client/v4").replace(/\/+$/u, ""),
+      baseUrl: stripTrailingSlashes(options.baseUrl ?? process.env.CLOUDFLARE_API_BASE_URL ?? "https://api.cloudflare.com/client/v4"),
       apiKey: Redacted.make(""),
       model,
       maxTokens: options.maxTokens ?? 1024,
@@ -86,7 +86,7 @@ export function resolveLlmConfig(options: {
     const model = options.model ?? process.env.GRACE_LLM_MODEL ?? "gpt-4o-mini";
     return {
       provider,
-      baseUrl: (options.baseUrl ?? process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1").replace(/\/+$/u, ""),
+      baseUrl: stripTrailingSlashes(options.baseUrl ?? process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1"),
       apiKey: Redacted.make(process.env.OPENAI_API_KEY ?? ""),
       model,
       maxTokens: options.maxTokens ?? 2048,
@@ -95,7 +95,7 @@ export function resolveLlmConfig(options: {
   }
   return {
     provider,
-    baseUrl: (options.baseUrl ?? process.env.OLLAMA_BASE_URL ?? "http://127.0.0.1:11434/v1").replace(/\/+$/u, ""),
+    baseUrl: stripTrailingSlashes(options.baseUrl ?? process.env.OLLAMA_BASE_URL ?? "http://127.0.0.1:11434/v1"),
     apiKey: Redacted.make(process.env.OLLAMA_API_KEY ?? "ollama"),
     model: options.model ?? process.env.GRACE_LLM_MODEL ?? "qwen2.5:14b",
     maxTokens: options.maxTokens ?? 2048,

@@ -1,0 +1,261 @@
+// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/shell.md, "Offline, a card fed by the internet keeps what it last showed and never shows something happening now"; spec/shared/calling.md, "Story: See video calling on Home"; spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "Story: See the radio on Home"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/videos.md, "Story: See videos on Home"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
+import { rideGlance } from "@repo/concierge";
+import { othersOnCall, personOf } from "@repo/shared";
+import type { HomeMusicCardProps, HomeServiceCardProps } from "@repo/ui";
+import { rideLineIsLive } from "../gen/app__shell.ts";
+import { musicGlance } from "../gen/app__music.ts";
+import { videoGlance } from "../gen/app__videos.ts";
+import { type CarePlatformSnapshot, primaryHelperNameOf } from "./carePlatform.vibe";
+import { ridesAt } from "./care/model.vibe";
+import { reminderSummary, reminderTabletStatus } from "./care/reminders.ts";
+import { dayOf } from "./calendarWindow.vibe";
+import type { FileHome } from "./fileLibrary.vibe";
+
+export function greetingNameOf(snapshot: CarePlatformSnapshot): string | undefined {
+  const fact = snapshot.savedDetails.facts.find((f) => f.factKey === "name" && f.status === "Stored");
+  return fact && fact.value.trim() !== "" ? fact.value.trim() : undefined;
+}
+
+export function activeCallNameOf(snapshot: CarePlatformSnapshot): string {
+  const { remote, circle } = snapshot;
+  const others = othersOnCall(remote);
+  const named = others.length > 0 ? others : [remote.withWhom].filter((id) => id !== "");
+  return named.map((id) => {
+    if (id === "graceHelp") return "Grace Help";
+    return personOf(circle, id).name || id.charAt(0).toUpperCase() + id.slice(1);
+  }).join(", ") || "Family";
+}
+
+export function buildVideoCallingCard(
+  snapshot: CarePlatformSnapshot,
+  online: boolean,
+  open: { readonly disabled: boolean; readonly onClick: () => void },
+): HomeServiceCardProps {
+  const { remote, circle } = snapshot;
+  if (online && remote.phase === "Live") {
+    const name = activeCallNameOf(snapshot);
+    return {
+      title: "Video calling",
+      status: `On call with ${name}`,
+      badge: "On call",
+      badgeTone: "ok",
+      rows: [{ id: "live", label: name, detail: "Tap to return to your call", badge: "Live", badgeTone: "ok" }],
+      ...open,
+    };
+  }
+  if (remote.missedFrom !== "") {
+    const missedName = personOf(circle, remote.missedFrom).name;
+    const name = missedName !== "" ? missedName : remote.missedFrom;
+    return {
+      title: "Video calling",
+      status: `Missed call from ${name}`,
+      badge: "Missed",
+      badgeTone: "signal",
+      rows: [{ id: remote.missedFrom, label: name, detail: "Tap to call back" }],
+      ...open,
+    };
+  }
+  const names = remote.callable.map((id) => {
+    const label = personOf(circle, id).name;
+    return label !== "" ? label : id;
+  });
+  return {
+    title: "Video calling",
+    status: !online ? "Last updated a few minutes ago" : names.length > 0 ? `${names.slice(0, 2).join(" & ")} · ready` : "Not set up",
+    rows: names.slice(0, 2).map((name, idx) => ({
+      id: remote.callable[idx] ?? name,
+      label: name,
+      detail: "Tap to video call",
+    })),
+    ...open,
+  };
+}
+
+// spec/app/calendars.md, "Story: See today's reminders at a glance on Home"
+export function buildRemindersCard(
+  snapshot: CarePlatformSnapshot,
+  open: { readonly disabled: boolean; readonly onClick: () => void },
+  today = dayOf(Date.now()),
+): HomeServiceCardProps {
+  const helperName = primaryHelperNameOf(snapshot.circle);
+  const { glance } = reminderSummary(snapshot.reminders, today, today);
+  const focus = "id" in glance ? snapshot.reminders.filter((r) => r.id === glance.id) : [];
+  const status = glance.tag === "NoRemindersYet" || glance.tag === "NoRemindersToday" ? snapshot.reminders.length ? "Nothing today" : "No reminders yet"
+    : glance.tag === "AllRemindersDone" ? "All done"
+    : glance.tag === "ReminderDueNow" ? "Due now"
+    : glance.tag === "ReminderNotDoneYet" ? "Not done yet"
+    : glance.tag === "ReminderAsksAgain" ? "Asks again later"
+    : glance.more === 0 ? "Last one today" : `${glance.more} more today`;
+  return {
+    title: "Reminders",
+    status,
+    badge: glance.tag === "ReminderDueNow" ? "Due" : undefined,
+    badgeTone: "signal",
+    rows: focus.map((r) => ({
+      id: r.id,
+      label: r.title,
+      detail: reminderTabletStatus(r, helperName),
+      badge: r.outcome === "Done" ? "Done" : r.outcome === "Reminded" ? "Due" : undefined,
+      badgeTone: r.outcome === "Done" ? "ok" : "warn",
+    })),
+    ...open,
+  };
+}
+
+export function buildMusicCard(
+  snapshot: CarePlatformSnapshot,
+  online: boolean,
+  open: { readonly onClick: () => void },
+  onTogglePlay: () => void,
+): HomeMusicCardProps {
+  const { music } = snapshot;
+  const station = music.stations.find((s) => s.id === music.station) ?? music.stations[0];
+  if (!online) {
+    return {
+      title: "Music",
+      status: "Last updated a few minutes ago",
+      playing: false,
+      toggleDisabled: true,
+      onClick: open.onClick,
+      onTogglePlay,
+    };
+  }
+  const glance = musicGlance(music);
+  if (glance.tag === "MusicNotSetUp") {
+    return {
+      title: "Music",
+      status: "Not set up",
+      detail: glance.tryAgain ? "Can’t load your stations" : undefined,
+      playing: false,
+      toggleDisabled: true,
+      onClick: open.onClick,
+      onTogglePlay,
+    };
+  }
+  if (glance.tag === "MusicStarting") {
+    return {
+      title: "Music",
+      status: station?.name ?? "Radio",
+      detail: "Starting…",
+      playing: true,
+      toggleDisabled: true,
+      onClick: open.onClick,
+      onTogglePlay,
+    };
+  }
+  if (glance.tag === "StationNotWorking") {
+    return {
+      title: "Music",
+      status: station?.name ?? "Radio",
+      detail: "This station isn’t working",
+      playing: false,
+      toggleDisabled: music.inCall,
+      onClick: open.onClick,
+      onTogglePlay,
+    };
+  }
+  const playing = glance.tag === "MusicPlaying";
+  return {
+    title: "Music",
+    status: station?.name ?? "Radio",
+    detail: playing
+      ? (glance.title ? `Playing · ${glance.title}` : "Playing")
+      : glance.tag === "MusicPausedForCall"
+        ? "Paused for a call"
+        : glance.tag === "MusicPausedForVideo"
+          ? "Paused for video"
+          : glance.tag === "MusicPaused"
+            ? "Paused"
+            : "Not playing",
+    playing,
+    toggleDisabled: music.inCall,
+    onClick: open.onClick,
+    onTogglePlay,
+  };
+}
+
+export function buildVideosCard(
+  snapshot: CarePlatformSnapshot,
+  online: boolean,
+  open: { readonly disabled: boolean; readonly onClick: () => void },
+): HomeServiceCardProps {
+  const { videos, clipsMeta } = snapshot;
+  const glance = videoGlance(videos);
+  if (glance.tag === "VideosNotSetUp") {
+    return { title: "Videos", status: "Not set up", rows: [], ...open };
+  }
+  if (glance.tag === "NoVideos") {
+    return {
+      title: "Videos",
+      status: "No videos yet",
+      rows: [{ id: "empty-videos", label: "Videos your family sends will appear here.", detail: "" }],
+      ...open,
+    };
+  }
+  if (glance.tag === "LatestVideo") {
+    const info = clipsMeta[glance.clip];
+    const fallbackLabel = glance.clip.replace(/^clip-/, "").replace(/-/g, " ");
+    const display = info?.title ?? (fallbackLabel.charAt(0).toUpperCase() + fallbackLabel.slice(1));
+    return {
+      title: "Videos",
+      status: glance.isNew ? "New from family" : display,
+      badge: glance.isNew ? "New" : undefined,
+      badgeTone: "info",
+      rows: [{ id: glance.clip, label: display, detail: info?.sender ? `From ${info.sender}` : "Family clip" }],
+      ...open,
+    };
+  }
+  const show = videos.shows.find((s) => s.id === glance.show);
+  return {
+    title: "Videos",
+    status: online ? (show?.title ?? glance.show) : "Last updated a few minutes ago",
+    rows: show ? [{ id: show.id, label: show.title, detail: `Added by ${show.addedBy}` }] : [],
+    ...open,
+  };
+}
+
+export function buildDocumentsCard(
+  files: FileHome | undefined,
+  open: { readonly disabled: boolean; readonly onClick: () => void },
+): HomeServiceCardProps {
+  const doc = files?.document;
+  return {
+    title: "Documents",
+    status: doc ? doc.name : "No documents yet",
+    rows: doc ? [{ id: doc.name, label: doc.name, detail: "Saved paper" }] : [],
+    ...open,
+  };
+}
+
+type OpenCard = { readonly disabled: boolean; readonly onClick: () => void };
+
+// spec/app/shell.md, "Offline, Rides, Delivery, Services and Video calling hide every line that says something is happening now"
+function offlineServiceCard(title: string, live: boolean, open: OpenCard): HomeServiceCardProps {
+  return { title, status: live ? "Last updated a few minutes ago" : "Needs the internet", rows: [], ...open };
+}
+
+// spec/concierge/ridePlanning.md, "Story: See my ride on Home and on my calendar"
+export function buildRidesCard(
+  snapshot: CarePlatformSnapshot,
+  online: boolean,
+  open: OpenCard,
+  now: number,
+): HomeServiceCardProps {
+  const helperName = primaryHelperNameOf(snapshot.circle);
+  const glance = rideGlance(ridesAt(snapshot.rides, now));
+  if (!online && (glance.rank === 0 || rideLineIsLive(glance.kind))) return offlineServiceCard("Rides", rideLineIsLive(glance.kind), open);
+  const ride = snapshot.rides.rides.find((item) => item.id === glance.rideId);
+  const status = {
+    GlanceNotSetUp: "Where to?", GlanceIdle: "No rides booked", GlanceOffer: "Ride available",
+    GlanceArrived: "Got there", GlanceBooked: "Ride booked", GlanceBooking: "Booking your ride…",
+    GlanceCarComing: "Car on the way", GlanceOnTheWay: "On your way", GlanceCaregiverSaidNo: `${helperName} said not now`,
+    GlanceWaitingForCaregiver: `Waiting for ${helperName}`, GlanceDoesNotFit: "Check the pickup time",
+    GlanceNotBooked: "Ride not booked", GlanceNoCar: "No car came", GlanceCarHere: "Your car is here",
+  }[glance.kind];
+  return {
+    title: "Rides", status,
+    badge: glance.kind === "GlanceNotSetUp" ? "Not set up" : undefined,
+    rows: ride ? [{ id: ride.id, label: ride.destination, detail: ride.driver.firstName ? `Driver: ${ride.driver.firstName}` : status }] : [],
+    ...open,
+  };
+}

@@ -37,14 +37,14 @@ type PageLayer = {
   shown: bool, hostVisible: bool, page: Rect, drawn: List[Rect],
   routed: List[Rect], requested: List[Rect],
   routingReady: bool, pending: bool, version: int,
-  keyboard: int, reclaimed: Set[int], privateBack: Set[int], privateForward: Set[int],
+  keyboard: int, reclaimed: Set[int],
   fullscreen: bool
 }
 pure val noRect: Rect = { x: 0, y: 0, width: 0, height: 0 }
 pure val initial: PageLayer = {
   shown: false, hostVisible: true, page: noRect, drawn: List(), routed: List(), requested: List(),
   routingReady: false, pending: false, version: 0,
-  keyboard: 0, reclaimed: Set(), privateBack: Set(), privateForward: Set(),
+  keyboard: 0, reclaimed: Set(),
   fullscreen: false
 }
 pure def covers(r: Rect, p: Point): bool =
@@ -55,30 +55,6 @@ pure def alwaysRectsAreWellFormed(l: PageLayer): bool =
   wellFormed(l.page) and l.drawn.every(r => wellFormed(r)) and
   l.routed.every(r => wellFormed(r)) and l.requested.every(r => wellFormed(r))
 pure def alwaysVersionIsNonnegative(l: PageLayer): bool = l.version >= 0
-```
-
-### A private page reports which history directions are available
-
-Each live private tab reports whether Android can go Back or Forward. Only
-these two permissions are kept for the lifetime of its native surface. Going
-back or forward runs in that surface, including between pages at one origin.
-
-```quint
-type PrivateHistory = { tab: int, back: bool, forward: bool }
-pure def historyFor(l: PageLayer, tab: int): PrivateHistory =
-  { tab: tab, back: l.privateBack.contains(tab), forward: l.privateForward.contains(tab) }
-pure def withTab(tabs: Set[int], tab: int, present: bool): Set[int] =
-  if (present) tabs.union(Set(tab)) else tabs.exclude(Set(tab))
-pure def canReportHistory(l: PageLayer, history: PrivateHistory): bool =
-  history.tab > 0 and historyFor(l, history.tab) != history
-pure def reportHistory(l: PageLayer, history: PrivateHistory): PageLayer = {
-  ...l, privateBack: withTab(l.privateBack, history.tab, history.back),
-  privateForward: withTab(l.privateForward, history.tab, history.forward)
-}
-pure def lawHistoryAppliesOnlyToItsTab(l: PageLayer, history: PrivateHistory, tab: int): bool =
-  historyFor(reportHistory(l, history), tab) == (if (tab == history.tab) history else historyFor(l, tab))
-pure val historyValues = Set({ tab: 2, back: false, forward: false }, { tab: 2, back: true, forward: false },
-  { tab: 2, back: false, forward: true }, { tab: 2, back: true, forward: true })
 ```
 
 ### A touch reaches the website only on the shown page and outside every routed control
@@ -326,14 +302,15 @@ pure val addressValues = Set("", "https://example.org/")
 ### Only a running page's video fills the screen over Grace
 
 A website asks for fullscreen from its own page, which must be shown and
-running. Android then draws the video over Grace's whole window, and the
-video takes every touch: neither the page under it nor any Grace control
-takes one, so Ask Grace cannot be tapped until the video leaves. Each touch
-has exactly one taker: the video, the page or Grace. Grace's controls stay
-drawn and routed beneath the video and are there again when it ends, unless
-the page was recreated, after which the next request routes them again.
-Fullscreen ends whenever the page stops running: hidden, in the background,
-asleep or recreated.
+running. The surface reports it with `fullscreenChanged`, whose `active` is
+true when a video fills the screen and false when it leaves. Android then
+draws the video over Grace's whole window, and the video takes every touch:
+neither the page under it nor any Grace control takes one, so Ask Grace
+cannot be tapped until the video leaves. Each touch has exactly one taker:
+the video, the page or Grace. Grace's controls stay drawn and routed beneath
+the video and are there again when it ends, unless the page was recreated,
+after which the next request routes them again. Fullscreen ends whenever the
+page stops running: hidden, in the background, asleep or recreated.
 
 ```quint
 pure def canEnterFullscreen(l: PageLayer): bool = pageRuns(l) and not(l.fullscreen)
@@ -355,7 +332,9 @@ an assistant change opens her window or starts her listening or speaking,
 whether "Hey Grace", Ask Grace or her own reply caused it. The interface applies
 each assistant change to the layer through `appearGrace`, which leaves
 fullscreen first whenever Grace appears, so she never appears under a
-fullscreen video, and leaves the layer as it was otherwise.
+fullscreen video, and leaves the layer as it was otherwise. The surface has
+no call that only leaves fullscreen, but pausing a page ends it, so the
+interface pauses the page and, if it is still shown, lets it run again.
 
 ```quint
 pure def canLeaveFullscreen(l: PageLayer): bool = l.fullscreen
@@ -373,8 +352,7 @@ pure def lawAppearingChangesOnlyTheVideosSize(l: PageLayer, a: A::Assistant, lat
   m.shown == l.shown and m.hostVisible == l.hostVisible and m.page == l.page and m.drawn == l.drawn and
     m.routed == l.routed and m.requested == l.requested and m.routingReady == l.routingReady and
     m.pending == l.pending and m.version == l.version and m.keyboard == l.keyboard and
-    sameTabs(m.reclaimed, l.reclaimed) and sameTabs(m.privateBack, l.privateBack) and
-    sameTabs(m.privateForward, l.privateForward)
+    sameTabs(m.reclaimed, l.reclaimed)
 pure def lawAskGraceMakesHerAppear(a: A::Assistant): bool =
   A::canOpen(a, C::ConversationUser) implies graceAppears(a, A::open(a, C::ConversationUser))
 pure val speakingAssistant: A::Assistant =

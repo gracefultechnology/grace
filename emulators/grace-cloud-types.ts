@@ -6,11 +6,13 @@ import {
   buildRenderedSmsOtp,
   SEED_AUTH,
   SEED_CONTACTS,
+  SEED_USERS,
   type RenderedOtpEmail,
   type RenderedSmsOtp,
   type SeedContact,
 } from "./seed-data.ts";
 import { requestCorsHeaders, requestOrigin } from "./shared.ts";
+import type { SpeechTurnStep } from "./speech-turns.ts";
 
 export type GraceCloudLlmUpstreamMode = "cerebras-live" | "openai-live" | "ollama-live" | "emulator";
 
@@ -92,6 +94,8 @@ export interface GraceCloudSpeechSession {
   readonly expiresAt: string;
   readonly revoked: boolean;
   readonly opened: boolean;
+  readonly heardPcmBytes: number;
+  readonly lostPcmBytes: number;
 }
 
 export interface GraceCloudArrivalCursor {
@@ -125,11 +129,33 @@ export interface GraceCloudSentRecord {
 }
 
 export interface GraceCloudConnectionSession {
+  readonly accountId: string;
+  readonly proof?: string;
   readonly sessionId: string;
   readonly provider: string;
   readonly loginHint: string;
   readonly status: "pending" | "allowed" | "cancelled" | "refused";
   readonly address: string;
+}
+
+export type ConnectionPolls = Map<GraceCloudConnectionSession, { namespace: string; finish: () => void }>;
+
+export const connectionPolls = new WeakMap<GraceCloudEmulatorState, ConnectionPolls>();
+
+export function settleConnection(
+  state: GraceCloudEmulatorState, sessionId: string, status: "allowed" | "refused" | "cancelled", address = "",
+): boolean {
+  const session = state.connectionSessions[sessionId];
+  if (session?.status !== "pending") return false;
+  state.connectionSessions[sessionId] = { ...session, status, address };
+  if (status === "allowed" && session.provider !== "google") {
+    const slug = session.provider;
+    state.connectedProviders[slug] = {
+      accountId: session.accountId, grantId: makeUuid(++state.seq), address, name: slug.charAt(0).toUpperCase() + slug.slice(1),
+    };
+  }
+  connectionPolls.get(state)?.get(session)?.finish();
+  return true;
 }
 
 export interface GraceCloudScriptedDecision {
@@ -142,9 +168,10 @@ export interface GraceCloudCalendarReminder {
   readonly grantId: string;
   readonly occurrenceId: string;
   readonly version: string;
-  readonly status: "saved" | "cancelled";
-  readonly minutes?: number;
-  readonly fireAt?: number;
+  readonly title: string;
+  readonly seriesId?: string;
+  readonly minutes: number;
+  readonly fireAt: number;
 }
 
 export interface GraceCloudDeviceAuthRecord {
@@ -187,6 +214,8 @@ export interface GraceCloudEmulatorState {
   speechConsentGranted: boolean;
   speechDailySessionsUsed: number;
   speechMode: GraceCloudSpeechMode;
+  speechConnectedAfterMs: number;
+  speechTurns: readonly SpeechTurnStep[];
   speechSessions: Record<string, GraceCloudSpeechSession>;
   llmMode: GraceCloudLlmMode;
   llmIdempotency: Record<string, { readonly status: number; readonly body: string; readonly contentType: string }>;
@@ -212,7 +241,7 @@ export interface GraceCloudEmulatorState {
   calendarReminders: Record<string, GraceCloudCalendarReminder>;
   contacts: SeedContact[];
   connectionSessions: Record<string, GraceCloudConnectionSession>;
-  connectedProviders: Record<string, { readonly grantId: string; readonly address: string; readonly name: string }>;
+  connectedProviders: Record<string, { readonly accountId: string; readonly grantId: string; readonly address: string; readonly name: string }>;
   scriptedReplies: string[];
   scriptedDecision?: GraceCloudScriptedDecision;
   scriptedDecisions: GraceCloudScriptedDecision[];
@@ -349,6 +378,8 @@ export function defaultGraceCloudState(options: GraceCloudEmulatorOptions = {}):
     speechConsentGranted: false,
     speechDailySessionsUsed: 0,
     speechMode: "normal",
+    speechConnectedAfterMs: 0,
+    speechTurns: [],
     speechSessions: {},
     llmMode: "normal",
     llmIdempotency: {},
@@ -365,9 +396,7 @@ export function defaultGraceCloudState(options: GraceCloudEmulatorOptions = {}):
     calendarReminders: {},
     contacts: [...SEED_CONTACTS],
     connectionSessions: {},
-    connectedProviders: {
-      outlook: { grantId: makeUuid(2), address: "member@outlook.example", name: "Outlook" },
-    },
+    connectedProviders: {},
     scriptedReplies: [],
     scriptedDecisions: [],
   };
@@ -410,8 +439,11 @@ export function issueSessionPair(
   const token = makeSessionToken(state.seq);
   const refreshToken = makeRefreshToken(state.seq);
   const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
-  const accountId = opts.accountId ?? `acct-grace-${String(state.seq)}`;
-  const displayName = opts.displayName ?? "Grace Member";
+  const address = email.toLowerCase();
+  const known = Object.values(state.refreshTokens).find((entry) => entry.email.toLowerCase() === address);
+  const seeded = SEED_USERS.find((user) => user.email === address);
+  const accountId = opts.accountId ?? known?.accountId ?? seeded?.accountId ?? `acct-grace-${String(state.seq)}`;
+  const displayName = opts.displayName ?? known?.displayName ?? seeded?.name ?? "Grace Member";
   const session: GraceCloudSession = {
     token,
     refreshToken,

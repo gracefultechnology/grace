@@ -1,0 +1,571 @@
+// spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Outlook’s access is asked for, used and erased by the tablet’s own code outside the page"; spec/app/accounts.md, "Removing an email also ends Grace’s access to it at its company"; spec/app/email.md, "Each search or content read needs current access and the user's choice"; spec/app/email.md, "Only the current approved draft may dispatch and an unknown send cannot retry"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"; spec/app/calendarView.md, "A provider's create receipt names the saved occurrence"; spec/app/calendarView.md, "A change at the company names the revision it read and never overwrites a newer one"
+import { Digest } from "effect/crypto"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { graceAccountBeginMailSignInCall, graceAccountCancelMailSignInCall, graceAccountForgetMailCall, graceAccountKeepOnlyMailCall, graceAccountMailRequestCall, Machine as Accounts, type Provider, type SheetReport, type Use } from "../gen/app__accounts.effect.vibe"
+import { settledSend, type SentProof } from "../gen/app__email.effect.vibe"
+import type { Folder } from "../gen/app__emailItem.effect.vibe"
+import type { AttachmentContent, DraftRead, Feed, ReadResponse, WireAttachment } from "./connector.schema.ts"
+import { type Abilities, type AccountRef, attachmentLimit, calendarCreates, type CalendarSource, connectedCalendar, connectedMail, Connector, type ConnectorFailure, type Contact, knownZones, type MailSource, fingerprint, type Message, NeedsSignIn, type OutgoingDraft, type Part, type Proposal, type ProviderEvent, ProviderRefused, type Receipt, type ShownPage, type SignInRequest, Unreachable } from "./connector.vibe"
+import { nativePlatformFor, runNativeCall } from "./kinds/nativeBridge.vibe"
+import { GraphAttachment, GraphAttachments, GraphContacts, GraphEmpty, GraphEvent, GraphEvents, GraphFolder, GraphMessage, GraphMessages, GraphReply, MailSignInAnswer, SendClaim } from "./microsoft.schema.ts"
+import type { GraphRequest, MicrosoftPlugin } from "./microsoftPlugin.ts"
+
+type Item = typeof GraphMessage.Type
+type Claim = typeof SendClaim.Type
+type Listed = Exclude<Folder, "PurgedFolder">
+type Reach = <A>(request: GraphRequest, schema: Schema.Decoder<A>) => A!ConnectorFailure
+
+const everything: Abilities = { read: true, send: true, calendar: true, contacts: true }
+const nothing: Abilities = { read: false, send: false, calendar: false, contacts: false }
+const ungranted: Use = { mail: false, calendar: false, contacts: false }
+const offered: readonly Provider[] = ["Outlook"]
+const signInHost = "login.microsoftonline.com"
+
+const folders: Record<Listed, { readonly path: string; readonly label: string }> = {
+  InboxFolder: { path: "inbox", label: "INBOX" }, SentFolder: { path: "sentitems", label: "SENT" },
+  DraftsFolder: { path: "drafts", label: "DRAFT" }, TrashFolder: { path: "deleteditems", label: "TRASH" }
+}
+const everyFolder = Object.values(folders)
+const graceProperties = "{6f0f5a3e-3b0c-4a4e-9d0b-6b0a1c7f4d52}"
+const property = (name: string) => `String ${graceProperties} Name ${name}`
+const draftProperty = property("GraceDraft")
+const bodyProperty = property("GraceDraftBody")
+const requestProperty = property("GraceRequest")
+const answersProperty = "String 0x1042"
+const messageFields = "id,subject,from,replyTo,toRecipients,ccRecipients,bccRecipients,receivedDateTime,lastModifiedDateTime,isRead,isDraft,hasAttachments,bodyPreview,parentFolderId,changeKey,internetMessageId"
+const eventFields = "id,changeKey,subject,body,location,start,end,isAllDay,isCancelled,originalStartTimeZone,seriesMasterId,isReminderOn,reminderMinutesBeforeStart,attendees,organizer"
+const answered = `singleValueExtendedProperties($filter=id eq '${answersProperty}')`
+const drafted = `singleValueExtendedProperties($filter=id eq '${bodyProperty}' or id eq '${answersProperty}')`
+const madeBy = (id: string, value: string) => `singleValueExtendedProperties/Any(ep: ep/id eq '${id}' and ep/value eq '${value.replace(/'/g, "''")}')`
+const graphId = /^[A-Za-z0-9_=-]{40,512}$/
+const maxWait = 10
+const maxPages = 20
+const maxClaims = 100
+
+const zones: Readonly<Record<string, string>> = {
+  "UTC": "UTC", "Eastern Standard Time": "America/New_York", "US Eastern Standard Time": "America/Indiana/Indianapolis",
+  "Central Standard Time": "America/Chicago", "Mountain Standard Time": "America/Denver", "US Mountain Standard Time": "America/Phoenix",
+  "Pacific Standard Time": "America/Los_Angeles", "Alaskan Standard Time": "America/Anchorage", "Hawaiian Standard Time": "Pacific/Honolulu",
+  "Atlantic Standard Time": "America/Halifax", "SA Western Standard Time": "America/Puerto_Rico"
+}
+
+const plain = (text: string) => text.replace(/\r\n?/g, "\n").trimEnd()
+const at = (id: string) => encodeURIComponent(id).replaceAll("%3D", "=")
+const addressOf = (person: { readonly emailAddress?: { readonly address?: string | null } } | null | undefined) => person?.emailAddress?.address ?? ""
+const addressesOf = (people: Item["toRecipients"]) => (people ?? []).map(addressOf).filter((a) => a !== "")
+const recipients = (addresses: readonly string[]) => addresses.map((address) => ({ emailAddress: { address } }))
+const valueOf = (item: Item, id: string) => (item.singleValueExtendedProperties ?? []).find((p) => p.id.toLowerCase() === id.toLowerCase())?.value ?? undefined
+
+function nextOf(link: string | undefined) {
+  const asked = link === undefined ? undefined : URL.parse(link)?.searchParams
+  const token = asked?.get("$skiptoken")
+  if (token) return `$skiptoken=${token}`
+  const skip = asked?.get("$skip")
+  return skip ? `$skip=${skip}` : undefined
+}
+
+function paging(token: string | undefined): Record<string, string> {
+  const cut = token?.indexOf("=") ?? -1
+  return token === undefined || cut < 0 ? {} : { [token.slice(0, cut)]: token.slice(cut + 1) }
+}
+
+function messageOf(item: Item, labels: readonly string[]): Message {
+  const from = item.from?.emailAddress
+  return {
+    externalId: item.id, subject: item.subject ?? "", from: from?.name || (from?.address ?? ""), fromEmail: from?.address ?? null,
+    replyTo: addressesOf(item.replyTo)[0] ?? null, to: addressesOf(item.toRecipients), snippet: item.bodyPreview ?? "",
+    receivedAt: item.receivedDateTime ?? item.lastModifiedDateTime ?? "", isUnread: item.isRead === false && item.isDraft !== true,
+    hasAttachments: item.hasAttachments ?? false, labels: [...labels],
+    metadata: { historyId: item.changeKey ?? null, messageIdHeader: item.internetMessageId ?? null, referencesHeader: valueOf(item, answersProperty) ?? null }
+  }
+}
+
+const sizeOf = (base64: string) => Math.floor(base64.length * 3 / 4) - (base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0)
+const contentOf = (attachment: typeof GraphAttachment.Type): typeof AttachmentContent.Type => {
+  const dataBase64 = attachment.contentBytes ?? ""
+  return { mimeType: (attachment.contentType ?? "").split(";")[0].trim().toLowerCase(), dataBase64, size: sizeOf(dataBase64) }
+}
+const sentFile = ({ name, mimeType, dataBase64 }: Part) => ({ "@odata.type": "#microsoft.graph.fileAttachment", name, contentType: mimeType, contentBytes: dataBase64 })
+
+function momentOf({ dateTime, timeZone }: { readonly dateTime: string; readonly timeZone?: string | null }, allDay: boolean) {
+  if (allDay) return dateTime.slice(0, 10)
+  const text = dateTime.replace(/(\.\d{3})\d+$/, "$1")
+  return /(?:[zZ]|[+-]\d\d:\d\d)$/.test(text) ? text : timeZone === undefined || timeZone === null || zones[timeZone] === "UTC" || timeZone.toLowerCase().endsWith("/utc") ? `${text}Z` : ""
+}
+
+function eventOf(address: string, e: typeof GraphEvent.Type): ProviderEvent {
+  const allDay = e.isAllDay ?? false
+  const zone = e.originalStartTimeZone ?? ""
+  const people = [...e.organizer === undefined || e.organizer === null ? [] : [e.organizer], ...e.attendees ?? []]
+  return {
+    calendarId: "primary", externalId: e.id, title: e.subject ?? "", description: plain(e.body?.content ?? ""), location: e.location?.displayName ?? "",
+    startAt: momentOf(e.start, allDay), endAt: momentOf(e.end, allDay), isAllDay: allDay, timezone: zones[zone] ?? (zone.includes("/") && !zone.includes(":") ? zone : null),
+    etag: e["@odata.etag"] ?? e.changeKey ?? null, seriesId: e.seriesMasterId ?? null,
+    attendees: people.map((p) => ({ email: addressOf(p) || null, displayName: p.emailAddress?.name ?? null, self: addressOf(p).toLowerCase() === address.toLowerCase() })),
+    reminders: { useDefault: false, overrides: e.isReminderOn === true ? [{ method: "popup", minutes: Math.round(e.reminderMinutesBeforeStart ?? 0) }] : [] }
+  }
+}
+
+function localTime(instant: string, timeZone: string) {
+  const clock = DateTime.makeZoned(instant, { timeZone })
+  const local = Option.isSome(clock) ? DateTime.formatIsoZoned(clock.value).slice(0, 19) : undefined
+  const back = local === undefined ? undefined : Option.getOrUndefined(DateTime.makeZoned(`${local}Z`, { timeZone, adjustForTimeZone: true }))
+  return local !== undefined && back !== undefined && DateTime.toEpochMillis(back) === Date.parse(instant)
+    ? { dateTime: local, timeZone } : { dateTime: new Date(instant).toISOString().slice(0, 19), timeZone: "UTC" }
+}
+
+type EventInput = { readonly title?: string; readonly description?: string; readonly location?: string; readonly startAt?: string; readonly endAt?: string; readonly timeZone?: string }
+
+function eventBody(input: EventInput, before?: ProviderEvent) {
+  const zone = input.timeZone ?? "UTC"
+  return {
+    ...input.title === undefined || input.title === before?.title ? {} : { subject: input.title },
+    ...input.description === undefined || input.description === before?.description ? {} : { body: { contentType: "text", content: input.description } },
+    ...input.location === undefined || input.location === before?.location ? {} : { location: { displayName: input.location } },
+    ...input.startAt === undefined || input.endAt === undefined ? {} : { start: localTime(input.startAt, zone), end: localTime(input.endAt, zone), isAllDay: false }
+  }
+}
+
+export function reachOf(plugin: MicrosoftPlugin, account: AccountRef): Reach {
+  const { instance } = graceAccountMailRequestCall
+  effect function once(request: GraphRequest) {
+    if (account.provider !== "Outlook") throw new NeedsSignIn()
+    const raw = runNativeCall(instance, nativePlatformFor(instance), () => tryPromise(() => plugin.mailRequest({ ...request, address: account.address }))) catch effect () => { throw new Unreachable({}) }
+    return Schema.decodeUnknownEffect(GraphReply)(raw) catch effect () => { throw new Unreachable({}) }
+  }
+  return effect (request, schema) => {
+    let reply = try once(request)
+    for (let tries = 0; reply.status === 429 && tries < 2; tries++) {
+      try sleep(`${Math.min(maxWait, Math.max(1, Math.ceil(reply.retryAfter ?? 1)))} seconds`)
+      reply = try once(request)
+    }
+    const { status, body } = reply
+    if (status === 401) throw new NeedsSignIn()
+    if (status === 429 || status >= 500) throw new Unreachable({ status })
+    if (status < 200 || status >= 300) throw new ProviderRefused({ status })
+    const parsed = Effect.try((): unknown => body.trim() === "" ? {} : JSON.parse(body)) catch effect () => { throw new Unreachable({}) }
+    return Schema.decodeUnknownEffect(schema)(parsed) catch effect () => { throw new ProviderRefused({ status: 502 }) }
+  }
+}
+
+const get = (path: string, query: Record<string, string> = {}, text = false): GraphRequest => ({ method: "GET", path, query, ...text ? { text } : {} })
+const post = (path: string, body: object = {}): GraphRequest => ({ method: "POST", path, body })
+const done = (requestId: string, messageId: string, historyId: string | null): Receipt => ({ requestId, reviewDigest: requestId, state: "succeeded", rejectionCode: null, providerResult: { messageId, historyId } })
+const claimPrefix = (address: string) => `microsoft-send:${address.toLowerCase()}:`
+
+effect function sentAt(reach: Reach, messageId: string): SentProof!ConnectorFailure {
+  const found = reach(get(`me/messages/${at(messageId)}`, { $select: "id,isDraft" }), GraphMessage) catch effect (e) => {
+    if (e instanceof NeedsSignIn) throw e
+    return undefined
+  }
+  return found === undefined ? "NothingFound" : found.isDraft === false ? "FoundSent" : "FoundDraft"
+}
+
+function sending(reach: Reach, account: AccountRef, store: KeyValueStore.KeyValueStore) {
+  const journal = KeyValueStore.toSchemaStore(store, SendClaim)
+  const prefix = claimPrefix(account.address)
+  const keyOf = (requestId: string) => prefix + requestId
+
+  effect function claimAt(requestId: string) {
+    return Effect.map(journal.get(keyOf(requestId)), Option.getOrUndefined) catch effect () => { throw new Unreachable({}) }
+  }
+
+  effect function keep(requestId: string, claim: Omit<Claim, "at">) {
+    journal.set(keyOf(requestId), { ...claim, at: try Clock.currentTimeMillis }) catch effect () => { throw new Unreachable({}) }
+  }
+
+  effect function erase(messageId: string) {
+    reach({ method: "DELETE", path: `me/messages/${at(messageId)}` }, GraphEmpty) catch effect (e) => { if (!(e instanceof ProviderRefused && e.status === 404)) throw e }
+  }
+
+  effect function discard(messageId: string) {
+    return Effect.as(erase(messageId), true) catch () => false
+  }
+
+  effect function leftFrom(requestId: string, claim: Claim) {
+    if (claim.messageId !== undefined) return [claim.messageId]
+    const found = try reach(get("me/mailFolders/drafts/messages", { $select: "id", $filter: madeBy(requestProperty, requestId) }), GraphMessages)
+    return found.value.map((item) => item.id)
+  }
+
+  effect function erased(requestId: string, claim: Claim) {
+    const left = leftFrom(requestId, claim) catch () => undefined
+    let gone = left !== undefined
+    for (const id of left ?? []) gone = (try discard(id)) && gone
+    return gone
+  }
+
+  effect function tidy(current?: string) {
+    const claims: { key: string; claim: Claim }[] = []
+    for (const key of store.keys catch () => [] as readonly string[]) {
+      if (!key.startsWith(prefix) || (current !== undefined && key === keyOf(current))) continue
+      const claim = Effect.map(journal.get(key), Option.getOrUndefined) catch () => undefined
+      if (claim === undefined) continue
+      const unasked = claim.state === "ready" || claim.state === "writing"
+      const clean = (claim.leftover ?? unasked) && (try erased(key.slice(prefix.length), claim))
+      const now: Claim = !clean ? claim : unasked ? { state: "writing", leftover: false, at: claim.at } : { ...claim, leftover: false }
+      if (clean) journal.set(key, now) catch () => undefined
+      claims.push({ key, claim: now })
+    }
+    const over = claims.filter(({ claim }) => claim.state === "sent" || claim.leftover === false).toSorted((a, b) => a.claim.at - b.claim.at)
+    for (const { key } of over.slice(0, Math.max(0, claims.length - maxClaims))) store.remove(key) catch () => undefined
+  }
+
+  effect function refuse(requestId: string, claim: Claim, reason: string) {
+    const leftover = !(try erased(requestId, claim))
+    const refused = { ...claim, state: "refused" as const, reason, leftover }
+    try keep(requestId, refused)
+    return refused
+  }
+
+  function receiptOf(requestId: string, claim: Claim): Receipt {
+    const base = { requestId, reviewDigest: requestId, rejectionCode: null, providerResult: null }
+    return match (claim.state) {
+      when "sent": done(requestId, claim.messageId ?? "", null);
+      when "refused": { ...base, state: "rejected", rejectionCode: claim.reason ?? "" };
+      when "asked": { ...base, state: "outcome-unknown" };
+      when "ready": { ...base, state: "prepared" };
+      when "writing": { ...base, state: "prepared" };
+    }
+  }
+
+  effect function settle(requestId: string, claim: Claim) {
+    if (claim.state === "sent" || claim.state === "refused") return receiptOf(requestId, claim)
+    const asked = claim.state === "asked"
+    const proof = asked && claim.messageId !== undefined ? try sentAt(reach, claim.messageId) : "NothingFound"
+    const now = settledSend(asked, proof)
+    if (now === "SendFailed") return receiptOf(requestId, try refuse(requestId, claim, "not-asked"))
+    if (now !== "Sent") return receiptOf(requestId, claim)
+    const sent: Claim = { ...claim, state: "sent" }
+    try keep(requestId, sent)
+    return receiptOf(requestId, sent)
+  }
+
+  effect function write(requestId: string, proposal: Extract<Proposal, { kind: "send" }>) {
+    const message = {
+      subject: proposal.subject, body: { contentType: "text", content: proposal.bodyText },
+      toRecipients: recipients(proposal.to), ccRecipients: recipients(proposal.cc), bccRecipients: recipients(proposal.bcc)
+    }
+    const reply = proposal.mode === "reply" && proposal.replyMessageId !== undefined
+    const made = reply
+      ? try reach(post(`me/messages/${at(proposal.replyMessageId ?? "")}/createReply`), GraphMessage)
+      : try reach(post("me/messages", { ...message, singleValueExtendedProperties: [{ id: requestProperty, value: requestId }] }), GraphMessage)
+    try keep(requestId, { state: "writing", messageId: made.id })
+    if (reply) try reach({ method: "PATCH", path: `me/messages/${at(made.id)}`, body: message }, GraphEmpty)
+    for (const part of proposal.attachments ?? []) try reach(post(`me/messages/${at(made.id)}/attachments`, sentFile(part)), GraphEmpty)
+    try keep(requestId, { state: "ready", messageId: made.id })
+  }
+
+  effect function settledNow(requestId: string, claim: Claim) {
+    return settle(requestId, claim) catch effect (e) => {
+      if (e instanceof NeedsSignIn && claim.state === "asked") return receiptOf(requestId, claim)
+      throw e
+    }
+  }
+
+  effect function begin(requestId: string, proposal: Extract<Proposal, { kind: "send" }>) {
+    const known = try claimAt(requestId)
+    if (known?.state === "ready") return receiptOf(requestId, known)
+    if (known !== undefined && known.state !== "writing") return try settledNow(requestId, known)
+    if (known !== undefined) for (const id of try leftFrom(requestId, known)) try erase(id)
+    try tidy(requestId)
+    try keep(requestId, { state: "writing" })
+    write(requestId, proposal) catch effect (cause) => {
+      const claim = try claimAt(requestId)
+      if (cause instanceof ProviderRefused && (claim?.messageId === undefined || (try discard(claim.messageId)))) store.remove(keyOf(requestId)) catch () => undefined
+      throw cause
+    }
+    return receiptOf(requestId, { state: "ready", at: 0 })
+  }
+
+  effect function dispatch(requestId: string) {
+    const claim = try claimAt(requestId)
+    if (claim?.messageId === undefined) throw new ProviderRefused({ status: 404 })
+    if (claim.state !== "ready") return try settledNow(requestId, claim)
+    const asked: Claim = { ...claim, state: "asked" }
+    try keep(requestId, asked)
+    const failed = Effect.flip(reach(post(`me/messages/${at(claim.messageId)}/send`), GraphEmpty)) catch () => undefined
+    if (failed === undefined) {
+      const sent: Claim = { ...asked, state: "sent" }
+      keep(requestId, sent) catch () => undefined
+      return receiptOf(requestId, sent)
+    }
+    if (failed instanceof Unreachable && failed.status !== 429) return try settledNow(requestId, asked)
+    if (failed instanceof NeedsSignIn) {
+      try keep(requestId, { ...claim, state: "refused", reason: "needs-sign-in", leftover: true })
+      throw failed
+    }
+    return receiptOf(requestId, try refuse(requestId, claim, `refused:${failed.status ?? 429}`))
+  }
+
+  effect function receipt(requestId: string) {
+    const claim = try claimAt(requestId)
+    if (claim === undefined) throw new ProviderRefused({ status: 404 })
+    return try settle(requestId, claim)
+  }
+  return { begin, dispatch, receipt, tidy }
+}
+
+export function microsoftMail(account: AccountRef, reach: Reach, store: KeyValueStore.KeyValueStore): MailSource {
+  const grant = () => account.provider === "Outlook" ? Effect.succeed(`microsoft:${account.address.toLowerCase()}`) : Effect.fail(new NeedsSignIn())
+  const held = { folders: new Map<string, string>() }
+  const sends = sending(reach, account, store)
+  const operations = { "mark-read": true, "mark-unread": false } as const
+
+  effect function folderIds() {
+    if (held.folders.size < everyFolder.length) {
+      for (const { path, label } of everyFolder) held.folders.set((try reach(get(`me/mailFolders/${path}`, { $select: "id" }), GraphFolder)).id, label)
+    }
+    return held.folders
+  }
+
+  const labelsOf = effect (item: Item) => {
+    const label = (try folderIds()).get(item.parentFolderId ?? "")
+    return label === undefined ? item.isDraft === true ? ["DRAFT"] : [] : [label]
+  }
+
+  effect function pagesOf(data: string) {
+    const { PDFDocument } = tryPromise(() => import("pdf-lib")) catch effect () => { throw new Unreachable({}) }
+    return tryPromise(async () => (await PDFDocument.load(data)).getPageCount()) catch () => 0
+  }
+
+  effect function attachmentAt(ref: string, partId: string) {
+    return try reach(get(`me/messages/${at(ref)}/attachments/${at(partId)}`), GraphAttachment)
+  }
+
+  effect function attachmentsOf(ref: string) {
+    const { value } = try reach(get(`me/messages/${at(ref)}/attachments`, { $select: "id,name,contentType,size,isInline", $top: "100" }), GraphAttachments)
+    return try Effect.forEach(value, effect (a) => {
+      const mimeType = (a.contentType ?? "").split(";")[0].trim().toLowerCase()
+      const listed: typeof WireAttachment.Type = { partId: a.id, attachmentId: a.id, filename: a.name ?? "", mimeType, size: a.size ?? 0 }
+      return mimeType === "application/pdf" && listed.size <= attachmentLimit ? { ...listed, pages: try pagesOf((try attachmentAt(ref, a.id)).contentBytes ?? "") } : listed
+    })
+  }
+
+  effect function read(ref: string) {
+    const item = try reach(get(`me/messages/${at(ref)}`, { $select: `${messageFields},body`, $expand: answered }, true), GraphMessage)
+    const attachments = try attachmentsOf(ref)
+    return { message: messageOf(item, try labelsOf(item)), bodyText: plain(item.body?.content ?? ""), attachments } satisfies typeof ReadResponse.Type
+  }
+
+  effect function draftOf(draftId: string) {
+    const { value } = try reach(get("me/mailFolders/drafts/messages", { $select: "id", $filter: madeBy(draftProperty, draftId) }), GraphMessages)
+    if (value.length > 0 || !graphId.test(draftId)) return value[0]?.id
+    const item = reach(get(`me/messages/${at(draftId)}`, { $select: "id,isDraft" }), GraphMessage) catch effect (e) => {
+      if (e instanceof ProviderRefused && e.status === 404) return undefined
+      throw e
+    }
+    return item?.isDraft === true ? item.id : undefined
+  }
+
+  effect function saveDraft(draft: OutgoingDraft) {
+    const message = {
+      subject: draft.subject, body: { contentType: "text", content: draft.bodyText },
+      toRecipients: recipients(draft.to), ccRecipients: recipients(draft.cc), bccRecipients: recipients(draft.bcc),
+      singleValueExtendedProperties: [{ id: draftProperty, value: draft.draftId }, { id: bodyProperty, value: fingerprint(plain(draft.bodyText)) }]
+    }
+    const known = try draftOf(draft.draftId)
+    const before = known === undefined ? [] : (try reach(get(`me/messages/${at(known)}/attachments`, { $select: "id", $top: "100" }), GraphAttachments)).value
+    const saved = known === undefined ? try reach(post("me/messages", message), GraphMessage)
+      : try reach({ method: "PATCH", path: `me/messages/${at(known)}`, body: message }, GraphMessage)
+    for (const part of draft.attachments) try reach(post(`me/messages/${at(saved.id)}/attachments`, sentFile(part)), GraphEmpty)
+    for (const old of before) try reach({ method: "DELETE", path: `me/messages/${at(saved.id)}/attachments/${at(old.id)}` }, GraphEmpty)
+    return draft.draftId
+  }
+
+  effect function change(requestId: string, proposal: Exclude<Proposal, { kind: "send" }>) {
+    const path = `me/messages/${at(proposal.messageId)}`
+    const item = reach(get(path, { $select: messageFields }), GraphMessage) catch effect (e) => {
+      if (e instanceof ProviderRefused && e.status === 404 && proposal.kind === "purge") return undefined
+      throw e
+    }
+    if (item === undefined) return done(requestId, proposal.messageId, null)
+    const trashed = (try labelsOf(item)).includes("TRASH")
+    const reading = proposal.kind === "mark-read" || proposal.kind === "mark-unread" ? operations[proposal.kind] : undefined
+    const already = reading === undefined ? proposal.kind === "trash" ? trashed : proposal.kind === "untrash" && !trashed : item.isRead === reading
+    if (already) return done(requestId, item.id, item.changeKey ?? null)
+    if (item.changeKey !== proposal.expectedHistoryId || (proposal.kind === "purge" && !trashed)) throw new ProviderRefused({ status: 409 })
+    if (proposal.kind === "purge") {
+      try reach(post(`${path}/permanentDelete`), GraphEmpty)
+      return done(requestId, item.id, null)
+    }
+    if (reading !== undefined) {
+      const marked = try reach({ method: "PATCH", path, body: { isRead: reading } }, GraphMessage)
+      return done(requestId, marked.id, marked.changeKey ?? null)
+    }
+    const own = addressOf(item.from).toLowerCase() === account.address.toLowerCase()
+    const destinationId = proposal.kind === "trash" ? folders.TrashFolder.path : item.isDraft === true ? folders.DraftsFolder.path : own ? folders.SentFolder.path : folders.InboxFolder.path
+    const moved = try reach(post(`${path}/move`, { destinationId }), GraphMessage)
+    return done(requestId, moved.id, moved.changeKey ?? null)
+  }
+
+  effect function contacts(query: string) {
+    const wanted = query.trim().toLowerCase()
+    const found = new Map<string, Contact>()
+    let next: string | undefined = undefined
+    for (let page = 0; page === 0 || (next !== undefined && page < maxPages); page++) {
+      const listed = try reach(get("me/contacts", { $select: "displayName,emailAddresses", $top: "200", ...paging(next) }), GraphContacts)
+      for (const person of listed.value) for (const { address, name } of person.emailAddresses ?? []) {
+        const called = person.displayName || name || address || ""
+        if (address && !found.has(address.toLowerCase()) && (wanted === "" || called.toLowerCase().includes(wanted) || address.toLowerCase().includes(wanted)))
+          found.set(address.toLowerCase(), { name: called, address })
+      }
+      next = nextOf(listed["@odata.nextLink"])
+    }
+    return [...found.values()]
+  }
+
+  return {
+    grant,
+    list: effect (folder, text) => {
+      const { path, label } = folders[folder]
+      const words = text.split(/\s+/).map((w) => w.replace(/["\\]/g, "")).filter((w) => w !== "")
+      const order = folder === "DraftsFolder" ? "lastModifiedDateTime desc" : "receivedDateTime desc"
+      const found = try reach(get(`me/mailFolders/${path}/messages`, { $select: messageFields, $expand: answered, $top: "50", ...words.length > 0 ? { $search: `"${words.join(" ")}"` } : { $orderby: order } }), GraphMessages)
+      return found.value.map((item) => messageOf(item, [label]))
+    },
+    read,
+    attachment: effect (ref, partId, version) => {
+      const item = try reach(get(`me/messages/${at(ref)}`, { $select: "id,changeKey" }), GraphMessage)
+      if (item.changeKey !== version) throw new ProviderRefused({ status: 409 })
+      return contentOf(try attachmentAt(ref, partId))
+    },
+    drafts: effect (_grantId, pageToken) => {
+      const listed = try reach(get("me/mailFolders/drafts/messages", { $select: "id", $top: "100", ...paging(pageToken) }), GraphMessages)
+      return { drafts: listed.value.map(({ id }) => ({ draftId: id, messageId: id })), nextPageToken: nextOf(listed["@odata.nextLink"]) ?? null }
+    },
+    draft: effect (draftId) => {
+      const item = try reach(get(`me/messages/${at(draftId)}`, { $select: `${messageFields},body`, $expand: drafted }, true), GraphMessage)
+      if (item.isDraft !== true) throw new ProviderRefused({ status: 404 })
+      const { value } = try reach(get(`me/messages/${at(draftId)}/attachments`, { $select: "id", $top: "100" }), GraphAttachments)
+      const bodyText = plain(item.body?.content ?? "")
+      return {
+        id: item.id, messageId: item.id,
+        content: { to: addressesOf(item.toRecipients), cc: addressesOf(item.ccRecipients), bcc: addressesOf(item.bccRecipients), subject: item.subject ?? "", bodyText, plainText: valueOf(item, bodyProperty) === fingerprint(bodyText), threaded: (valueOf(item, answersProperty) ?? "") !== "", attachmentCount: value.length }
+      } satisfies typeof DraftRead.Type
+    },
+    contacts,
+    begin: (requestId, proposal) => proposal.kind === "send" ? sends.begin(requestId, proposal)
+      : Effect.succeed({ requestId, reviewDigest: requestId, state: "prepared", rejectionCode: null, providerResult: null } satisfies Receipt),
+    dispatch: (requestId, _reviewDigest, proposal) => proposal.kind === "send" ? sends.dispatch(requestId) : change(requestId, proposal),
+    receipt: sends.receipt,
+    saveDraft,
+    deleteDraft: effect (draftId) => {
+      const known = try draftOf(draftId)
+      if (known === undefined) throw new ProviderRefused({ status: 404 })
+      try reach({ method: "DELETE", path: `me/messages/${at(known)}` }, GraphEmpty)
+    }
+  }
+}
+
+export function microsoftCalendar(account: AccountRef, reach: Reach): CalendarSource {
+  const grant = () => account.provider === "Outlook" ? Effect.succeed(`microsoft:${account.address.toLowerCase()}`) : Effect.fail(new NeedsSignIn())
+  const own = (e: typeof GraphEvent.Type) => eventOf(account.address, e)
+  const mine = effect (calendarId: string) => { if (calendarId !== "primary") throw new ProviderRefused({ status: 404 }) }
+  const eventPath = (id: string) => `me/events/${at(id)}`
+  const eventAt = (id: string) => Effect.map(reach(get(eventPath(id), { $select: eventFields }, true), GraphEvent), own)
+
+  effect function unchanged(id: string, version: string) {
+    const now = try eventAt(id)
+    if (version === "" || now.etag !== version) throw new ProviderRefused({ status: 412 })
+    return now
+  }
+
+  return {
+    service: "https://graph.microsoft.com",
+    grant,
+    feed: effect ({ calendarId, timeMin, timeMax }, _grantId, pageToken) => {
+      try mine(calendarId)
+      const listed = try reach(get("me/calendarView", { startDateTime: timeMin, endDateTime: timeMax, $select: eventFields, $top: "100", ...paging(pageToken) }, true), GraphEvents)
+      return { events: listed.value.filter((e) => e.isCancelled !== true).map(own), nextPageToken: nextOf(listed["@odata.nextLink"]) ?? null } satisfies typeof Feed.Type
+    },
+    event: effect (id, calendarId) => {
+      try mine(calendarId)
+      return try eventAt(id)
+    },
+    repeats: true,
+    created: effect (calendarId, key) => {
+      try mine(calendarId)
+      const listed = try reach(get("me/events", { $select: eventFields, $filter: madeBy(requestProperty, key) }, true), GraphEvents)
+      return listed.value.length === 0 ? undefined : own(listed.value[0])
+    },
+    create: effect (body, key) => {
+      try mine(body.calendarId)
+      return own(try reach({ ...post("me/events", { ...eventBody(body), transactionId: key, singleValueExtendedProperties: [{ id: requestProperty, value: key }] }), text: true }, GraphEvent))
+    },
+    change: effect (id, version, body) => {
+      try mine(body.calendarId)
+      const before = try unchanged(id, version)
+      const next = eventBody(body, before)
+      return Object.keys(next).length === 0 ? before : own(try reach({ method: "PATCH", path: eventPath(id), body: next, version, text: true }, GraphEvent))
+    },
+    remove: effect (id, calendarId, version) => {
+      try mine(calendarId)
+      try unchanged(id, version)
+      try reach({ method: "DELETE", path: eventPath(id), version }, GraphEmpty)
+    }
+  }
+}
+
+export const microsoftConnector = (plugin: MicrosoftPlugin, locks: Parameters<typeof calendarCreates>[1]) => Layer.effect(Connector, effect {
+  const store = try KeyValueStore.KeyValueStore
+  const creates = try calendarCreates("https://graph.microsoft.com", locks)
+  const zoneNames = try knownZones()
+  const shown = try SubscriptionRef.make<ShownPage | undefined>(undefined)
+  const registry = try Accounts
+  const begins = graceAccountBeginMailSignInCall.instance
+  const cancels = graceAccountCancelMailSignInCall.instance
+  const forgets = graceAccountForgetMailCall.instance
+  const keeps = graceAccountKeepOnlyMailCall.instance
+
+  effect function keepOnlyKnown() {
+    const { accounts, leaving } = try registry.get()
+    const addresses = [...accounts, ...leaving].filter((a) => a.provider === "Outlook").map((a) => a.address)
+    runNativeCall(keeps, nativePlatformFor(keeps), () => tryPromise(() => plugin.keepOnlyMail({ addresses }))) catch () => undefined
+  }
+  try keepOnlyKnown()
+
+  effect function disconnect(account: AccountRef): boolean!! {
+    if (account.provider !== "Outlook") return true
+    timeout(sending(reachOf(plugin, account), account, store).tidy(), "10 seconds") catch () => undefined
+    const gone = Effect.as(runNativeCall(forgets, nativePlatformFor(forgets), () => tryPromise(() => plugin.forgetMail({ address: account.address }))), true) catch () => false
+    if (gone) for (const key of store.keys catch () => [] as readonly string[]) if (key.startsWith(claimPrefix(account.address))) store.remove(key) catch () => undefined
+    return gone
+  }
+
+  effect function visit({ attempt, renewing }: SignInRequest) {
+    const cancel = effect () => {
+      runNativeCall(cancels, nativePlatformFor(cancels), () => tryPromise(() => plugin.cancelMailSignIn())) catch () => undefined
+      try keepOnlyKnown()
+    }
+    const waited = ensuring(effect {
+      try SubscriptionRef.set(shown, { url: `https://${signInHost}/`, host: signInHost, inSheet: false })
+      const raw = try runNativeCall(begins, nativePlatformFor(begins), () => tryPromise(() => plugin.beginMailSignIn({ address: renewing })))
+      return try Schema.decodeUnknownEffect(MailSignInAnswer)(raw)
+    }, SubscriptionRef.set(shown, undefined))
+    const answer = try onInterrupt(waited, cancel)
+    const report: SheetReport = match (answer.kind) {
+      when "allowed": { attempt, outcome: "Allowed", address: answer.address, granted: answer.granted };
+      when "cancelled": { attempt, outcome: "Cancelled", address: "", granted: ungranted };
+      when "needsApproval": { attempt, outcome: "NeedsApproval", address: "", granted: ungranted };
+      when "refused": { attempt, outcome: "Refused", address: "", granted: ungranted };
+    }
+    return report
+  }
+
+  return {
+    offered,
+    can: ({ provider }) => Effect.succeed(provider === "Outlook" ? everything : nothing),
+    disconnect,
+    signIn: effect (request) => {
+      const refused: SheetReport = { attempt: request.attempt, outcome: "Refused", address: "", granted: ungranted }
+      return request.provider === "Outlook" ? (visit(request) catch () => refused) : refused
+    },
+    connectOther: (form) => Effect.succeed({ attempt: form.attempt, outcome: "OtherRefused", address: "" }),
+    connectServers: (form) => Effect.succeed({ attempt: form.attempt, outcome: "OtherRefused", address: "" }),
+    ownerName: () => Effect.succeed(""),
+    shown: SubscriptionRef.changes(shown),
+    mail: (account) => connectedMail(account, microsoftMail(account, reachOf(plugin, account), store)),
+    calendar: (account) => connectedCalendar(account, zoneNames, creates, microsoftCalendar(account, reachOf(plugin, account)))
+  }
+}).pipe(Layer.provide(Digest.layerWebCrypto))

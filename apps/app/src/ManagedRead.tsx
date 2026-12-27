@@ -1,18 +1,23 @@
-// spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/email.md, "Story: Write or reply and confirm before sending"
+// spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/files.md, "A file that cannot be added says why in one plain line"
 import { Alert, BrowserDialog, BrowserDialogText, Button, CalendarEventRow, CalendarMonth, CalendarNav, CalendarWeekStrip, EmptyState, Input, MailAttachment, MailFolderNav, MailLink, MailMessageRow, PageHeading, PageText, RetryNotice, SearchField, SegmentedControl, Textarea } from "@repo/ui";
 import { Effect, Exit } from "effect";
 import { type ReactNode, useMemo, useState, useTransition } from "react";
 import type { Recurrence } from "../gen/app__calendar.ts";
 import { emptyContent, initial as initialMailbox, step as stepMailbox, worthPreserving, type DraftContent, type Mailbox } from "../gen/app__email.ts";
-import { type GraceAccount, type Setup, managedReadAccountId, mayChangeManaged, mayReadManaged, maySendManagedMail, skipsMonthsWithoutItsDay } from "../gen/app__setup.ts";
+import { isRefusal, refusalLine } from "../gen/app__files.ts";
+import { accountNeedAction, accountNeedWords, type GraceAccount, type Setup, tabletSignInRejected, managedReadAccountId, mayChangeManaged, mayReadManaged, maySendManagedMail, skipsMonthsWithoutItsDay } from "../gen/app__setup.ts";
 import { actionableMailBody, inboxTrashVersion, keepMailDraft, localMailDraft, ManagedReads, type EventRow, type LocalMailDraft, type MailReply, type ManagedFolder, type ManagedSnapshot, type ManagedWrite, type AppointmentChange, type ReadView } from "./managedReads.vibe";
 import { messageLinkParts } from "./messageLinks.vibe";
 import { calendarGrid } from "./calendarDisplay.ts";
+import { CalendarReminderRow } from "./Calendar.tsx";
+import { EmailBill } from "./EmailBill.tsx";
+import { useFamilyCalendar } from "./useFamilyCalendar.tsx";
+import { navigation } from "./calendar.vibe";
 import { createDayStarts, dayOf, instant, shownDays } from "./calendarWindow.vibe";
 import type { Navigation } from "../gen/app__calendarView.ts";
 import { webOrigin } from "./graceAccount.vibe";
 import { NoticeHost } from "./notices.vibe";
-import { senderName, useManagedReadsSnapshot, useRuntime, useSetupSelector } from "./useApp.ts";
+import { senderName, useCalendar, useCalendarActions, useManagedReadsSnapshot, useRuntime, useSetupSelector } from "./useApp.ts";
 
 const calendarDay = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
@@ -97,7 +102,7 @@ function MailDraft({ accountId, email, grant, reply, open, onEditing }: {
     let opId = current.operationId;
     let opGrant = approvedGrant;
     if (!checkOnly) {
-      opId = current.operationId || crypto.randomUUID();
+      opId = crypto.randomUUID();
       opGrant = grant;
       const approved = stepMailbox(current, { type: "approveDraft", revision: current.revision }, "MailUser");
       current = stepMailbox(approved, { type: "sendDraft", operationId: opId, recipientValid: true, persisted: true }, "MailHost");
@@ -116,21 +121,37 @@ function MailDraft({ accountId, email, grant, reply, open, onEditing }: {
       Effect.flatMap(ManagedReads, (reads) => reads.sendMail({ accountId, email, grant, draft: payload, checkOnly, replyTo: reply?.source })),
     );
     setNoticeReviewing(false);
-    if (Exit.isSuccess(result) && result.value) {
+    const answer = Exit.isSuccess(result) ? result.value : "unknown";
+    if (answer === "sent") {
       await onEditing?.(false);
+      setSaveFailed(false);
       setApprovedGrant(undefined);
       setMailbox((box) => stepMailbox(box, { type: "sendResult", operationId: opId, resultStatus: "Sent", evidence: opId, persisted: true }, "MailConnector"));
+    } else if (answer === "notSent") {
+      setApprovedGrant(undefined);
+      setMailbox((box) => {
+        const failed = stepMailbox(box, { type: "sendResult", operationId: opId, resultStatus: "SendFailed", evidence: "refused", persisted: true }, "MailConnector");
+        return stepMailbox(failed, { type: "editDraft", content: failed.draft }, "MailUser");
+      });
     } else {
       setMailbox((box) => stepMailbox(box, { type: "sendResult", operationId: opId, resultStatus: "SendUnknown", evidence: "", persisted: false }, "MailConnector"));
     }
   });
+  const clear = () => startTransition(async () => {
+    const nothing: LocalMailDraft = { recipient: "", subject: "", text: "" };
+    await runtime.runPromiseExit(keepMailDraft(accountId, email, null, reply?.source));
+    await onEditing?.(false);
+    setSaveFailed(false);
+    setApprovedGrant(undefined);
+    setMailbox(initManagedMailbox(accountId, email, nothing, false));
+  });
   const edit = (opened: boolean) => startTransition(async () => {
     await onEditing?.(opened);
     if (opened) {
-      const saved = readSaved();
+      const content = saveFailed ? mailbox.draft : draftContentOf(readSaved());
       setMailbox((box) => {
         const started = stepMailbox(box, { type: "startDraft", reply: false }, "MailUser");
-        return stepMailbox(started, { type: "editDraft", content: draftContentOf(saved) }, "MailUser");
+        return stepMailbox(started, { type: "editDraft", content }, "MailUser");
       });
     } else {
       setMailbox((box) => {
@@ -168,6 +189,7 @@ function MailDraft({ accountId, email, grant, reply, open, onEditing }: {
     </>}
     <label>Message<Textarea required maxLength={8192} value={mailbox.draft.body}
       onChange={(event) => update({ text: event.target.value })} /></label>
+    {mailbox.sendEvidence !== "" && <RetryNotice role="alert">This email wasn’t sent.</RetryNotice>}
     {(saveFailed || mailbox.draftStorage === "DraftStoreFailed") && <RetryNotice role="alert">This browser couldn’t keep the draft.</RetryNotice>}
     <div className="flex gap-3">
       <Button type="button" variant="tinted" size="pill" onClick={() => edit(false)}>Close draft</Button>
@@ -186,18 +208,29 @@ function MailDraft({ accountId, email, grant, reply, open, onEditing }: {
           setNoticeReviewing(false);
           setMailbox((box) => stepMailbox(box, { type: "editDraft", content: box.draft }, "MailUser"));
         }}>Edit draft</Button>
-        <Button variant="prominent" size="pill" loading={pending} onClick={() => send(false)}>Confirm and send</Button>
+        <Button
+          variant="prominent"
+          size="pill"
+          loading={pending}
+          data-story='spec/app/setup.md, "Story: Read the Google mail and calendar I connected"'
+          data-quint="maySendManagedMail"
+          data-tablet-only="true"
+          onClick={() => send(false)}
+        >
+          Confirm and send
+        </Button>
       </div>
     ) : <>
       <RetryNotice role="status">Grace couldn’t confirm whether Gmail accepted this email. Check Sent before sending another copy.</RetryNotice>
       {approvedGrant === grant && <Button variant="tinted" size="pill" loading={pending} onClick={() => send(true)}>Check send status</Button>}
+      <Button variant="tinted" size="pill" disabled={pending} onClick={clear}>I checked Sent. Clear this draft</Button>
     </>}
   </section>;
 }
 
 type AppointmentDraft = { title: string; start: string; end: string; location: string };
-const repeatLabels = { Once: "Never", Weekly: "Every week", Monthly: "Every month" } satisfies Record<Recurrence, string>;
-const repeatOptions = Object.entries(repeatLabels).map(([value, label]) => ({ value, label }));
+const repeatLabels = { Once: "Never", Daily: "Every day", OnDays: "Some days", Weekly: "Every week", Monthly: "Every month" } satisfies Record<Recurrence, string>;
+const repeatOptions = Object.entries(repeatLabels).filter(([value]) => value !== "Daily" && value !== "OnDays").map(([value, label]) => ({ value, label }));
 
 function dateInput(time: Date) {
   return new Date(time.getTime() - time.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -272,7 +305,7 @@ function AppointmentEditor({ event, selectedDay, seriesFor, proposal, reviewing,
       <PageText>{shown?.location}</PageText>
       <div className="flex flex-wrap gap-3">
         <Button variant="tinted" size="pill" disabled={pending} onClick={() => review(undefined)}>Back</Button>
-        <Button variant={removing ? "tinted-warn" : "prominent"} size="pill" loading={pending} onClick={() => write(reviewing)}>
+        <Button data-tablet-only="true" variant={removing ? "tinted-warn" : "prominent"} size="pill" loading={pending} onClick={() => write(reviewing)}>
           {removing ? "Confirm removal" : "Confirm appointment"}
         </Button>
       </div>
@@ -337,34 +370,60 @@ function instantOf(value: string) {
   return Date.parse(value.length === 10 ? value + "T00:00:00" : value);
 }
 
-type ParsedEvent = { readonly row: EventRow; readonly startMs: number; readonly endMs: number };
+// spec/app/calendars.md, "Story: See every calendar together and know where each appointment lives"
+type AgendaRow = EventRow & { tablet?: boolean; shared?: boolean };
+type ParsedEvent = { readonly row: AgendaRow; readonly startMs: number; readonly endMs: number };
 
 function Agenda({ calendar, today, move, open, busy, children }: {
-  calendar: Extract<ManagedSnapshot, { kind: "calendar" }>;
+  calendar: Pick<Extract<ManagedSnapshot, { kind: "calendar" }>, "window" | "rows">;
   today: number;
   move: (kind: Navigation, day: number) => void;
   open: (id: string) => void;
   busy: boolean;
   children: ReactNode;
 }) {
-  const selected = calendar.window.selectedDay;
-  const week = calendar.window.mode === "WeekView";
+  const tablet = useCalendar(0);
+  const actions = useCalendarActions();
+  const { family, open: showFamily, dialog } = useFamilyCalendar();
+  const window = tablet?.state.opened ? tablet.state.window : calendar.window;
+  const selected = window.selectedDay;
+  const week = window.mode === "WeekView";
   const parsed = useMemo(() => {
     const list: ParsedEvent[] = calendar.rows.map((row) => ({
       row,
       startMs: instantOf(row.startAt),
       endMs: instantOf(row.endAt),
     }));
+    for (const event of family) {
+      list.push({
+        row: {
+          externalId: event.key, title: event.title, location: event.place, description: event.author, isAllDay: false, shared: true,
+          startAt: new Date(event.at).toISOString(), endAt: new Date(event.at + 1).toISOString(),
+        },
+        startMs: event.at, endMs: event.at + 1,
+      });
+    }
+    for (const c of tablet?.state.entries ?? []) {
+      if (!c.hasSaved || c.phase === "Deleted" || c.identity.kind === "Reminder") continue;
+      const { title, location, notes, allDay, startAt, endAt } = c.committed;
+      list.push({
+        row: {
+          externalId: c.identity.occurrenceId, title, location, description: notes, isAllDay: allDay, tablet: true,
+          startAt: new Date(startAt).toISOString(), endAt: new Date(endAt).toISOString(),
+        },
+        startMs: startAt, endMs: endAt,
+      });
+    }
     list.sort((a, b) => a.startMs - b.startMs);
     return list;
-  }, [calendar.rows]);
+  }, [calendar.rows, tablet, family]);
 
   const { buckets, selectedEvents, upcomingEvents } = useMemo(() => {
-    const days = shownDays(calendar.window.mode, calendar.window.anchorDay);
+    const days = shownDays(window.mode, window.anchorDay);
     const minDay = Math.min(days[0] ?? selected, selected);
     const maxDay = Math.max(days.at(-1) ?? selected, selected);
     const startOfDay = createDayStarts();
-    const byDay = new Map<number, EventRow[]>();
+    const byDay = new Map<number, AgendaRow[]>();
     for (const item of parsed) {
       const first = Math.max(minDay, dayOf(item.startMs) - 1);
       const last = Math.min(maxDay, dayOf(Math.max(item.startMs, item.endMs - 1)) + 1);
@@ -380,11 +439,12 @@ function Agenda({ calendar, today, move, open, busy, children }: {
     const nextEnd = startOfDay(selected + 15);
     const up = week ? parsed.filter((item) => item.startMs >= nextStart && item.startMs < nextEnd).map((item) => item.row) : [];
     return { buckets: byDay, selectedEvents: byDay.get(selected) ?? [], upcomingEvents: up };
-  }, [parsed, calendar.window.mode, calendar.window.anchorDay, selected, week]);
+  }, [parsed, window.mode, window.anchorDay, selected, week]);
 
-  const grid = calendarGrid(calendar.window, today, (from) => buckets.get(from)?.[0], (kind, chosen = today) => () => move(kind, chosen));
-  const rows = (list: readonly EventRow[]) => list.map((event) => <CalendarEventRow key={event.externalId} title={event.title || "Untitled appointment"} dayLabel={day(event.startAt)}
-    startLabel={start(event)} where={event.location || undefined} disabled={busy} onClick={() => open(event.externalId)} />);
+  const grid = calendarGrid(window, today, (from) => buckets.get(from)?.[0], (kind, chosen = today) => () => move(kind, chosen));
+  const rows = (list: readonly AgendaRow[]) => list.map((event) => <CalendarEventRow key={`${event.shared ? "family" : event.tablet ? "tablet" : "google"}/${event.externalId}`} title={event.title || "Untitled appointment"} dayLabel={day(event.startAt)}
+    startLabel={start(event)} where={event.location || undefined} tag={event.shared ? "Companion" : event.tablet ? "On this tablet" : "Google"}
+    disabled={busy} onClick={() => event.shared ? showFamily(event.externalId) : event.tablet ? actions?.open(0, event.externalId, "Occurrence") : open(event.externalId)} />);
   return <section data-sensitive="true" className="flex flex-col gap-4" aria-busy={busy || undefined}>
     <div className="flex flex-wrap items-center gap-3">
       <CalendarNav {...grid.nav} mode={week ? "week" : "month"} />
@@ -392,13 +452,27 @@ function Agenda({ calendar, today, move, open, busy, children }: {
     </div>
     {week ? <CalendarWeekStrip days={grid.week} onSelect={grid.onSelectDay} /> : <CalendarMonth {...grid.month} onSelect={grid.onSelectDay} />}
     {children}
+    {dialog}
+    {actions && <Button variant="tinted" size="pill" disabled={busy} onClick={() => actions.add(Math.max(today, selected))}>Add on this tablet</Button>}
     {week && <>
       <PageHeading>{grid.dayHeading}</PageHeading>
+      <CalendarReminderRow selected={selected} today={today} />
       {selectedEvents.length ? rows(selectedEvents) : <PageText>No appointments this day.</PageText>}
       <PageHeading>Upcoming</PageHeading>
       {upcomingEvents.length ? rows(upcomingEvents) : <EmptyState title="No upcoming appointments." />}
     </>}
   </section>;
+}
+
+function TabletAgenda({ today, children }: { today: number; children: ReactNode }) {
+  const tablet = useCalendar(0);
+  if (!tablet) return children;
+  const window = tablet.state.window;
+  return <Agenda calendar={{ rows: [], window }} today={today} busy={false} open={() => undefined}
+    move={(kind, chosen) => {
+      const event = { type: "navigate", report: navigation(window, kind, chosen) } as const;
+      if (tablet.can(event)) void tablet.send(event);
+    }}>{children}</Agenda>;
 }
 
 type ReadCommand = Parameters<ManagedReads.Shape["send"]>[0];
@@ -419,13 +493,20 @@ function dedupeAttachments<T extends { readonly partId: string; readonly name: s
   return Array.from(seen.entries());
 }
 
-function WaitingView({ view, reason, pending, failed, run }: {
+function WaitingView({ view, reason, rejected, pending, failed, run }: {
+  rejected: boolean;
   view: ReadView;
   reason: Extract<ManagedSnapshot, { kind: "waiting" }>["reason"];
   pending: boolean;
   failed: boolean;
   run: (command: ReadCommand) => void;
 }) {
+  if (rejected) {
+    return <EmptyState title={accountNeedWords("SignInAgainNeeded")}>
+      <Button variant="prominent" size="pill" loading={pending} data-story='spec/app/setup.md, "Story: Know when my Grace account needs me"' data-quint="accountNeedAction" onClick={() => run({ kind: "account" })}>{accountNeedAction("SignInAgainNeeded")}</Button>
+      {failed && <RetryNotice role="alert">Grace couldn’t finish that request.</RetryNotice>}
+    </EmptyState>;
+  }
   if (reason === "leaseUpgrade") {
     return <EmptyState title="Sign in again to use email and calendar">
       <Button variant="prominent" size="pill" loading={pending} onClick={() => run({ kind: "account" })}>Go to Account</Button>
@@ -467,6 +548,11 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
     () => (selectedMail?.bodyTextAvailable ? messageLinkParts(selectedMail.bodyText) : undefined),
     [selectedMail],
   );
+  const billMail = useMemo(() => {
+    const read = actionableMailBody(selectedMail);
+    return read && { ref: `${read.accountId}/${read.message.externalId}`, from: read.message.from, fromAddress: read.message.fromEmail ?? "", subject: read.message.subject,
+      body: read.bodyText, spam: read.message.labels?.includes("SPAM") === true, authentication: read.authenticationResults };
+  }, [selectedMail]);
   const uniqueAttachments = useMemo(() => dedupeAttachments(selectedMail?.attachments), [selectedMail]);
 
   const person = account?.graceAccount;
@@ -488,9 +574,15 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
       : "Grace couldn’t save that reminder choice." });
     else if (!Exit.isSuccess(result) || !result.value) setFailed({
       key: projection, retry: command.kind === "mailFolder" ? command : undefined,
-      text: command.kind === "saveAttachment" || command.kind === "savePhotos" ? "Grace couldn’t save that to Files. Try again." : "Grace couldn’t open that. Try again.",
+      text: "Grace couldn’t open that. Try again.",
     });
     else setFailed(undefined);
+  });
+  const save = (allPhotos: boolean) => startTransition(async () => {
+    setFailed(undefined);
+    const result = await runtime.runPromiseExit(Effect.flatMap(ManagedReads, (reads) => reads.saveShown(allPhotos)));
+    const outcome = Exit.isSuccess(result) ? result.value : "WriteFailed";
+    if (outcome !== "FilesSaved") setFailed({ key: projection, text: isRefusal(outcome) && outcome !== "AddFailed" ? refusalLine(outcome) : "Grace couldn’t save that. Try again." });
   });
   const notice = writeNotice?.key === projection ? writeNotice : undefined;
   const exact = editor?.key === projection ? editor : undefined;
@@ -529,11 +621,13 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
   </div>;
 
   if (snapshot.kind === "waiting" && snapshot.view === view && snapshot.reason !== "checking") {
-    return <WaitingView view={view} reason={snapshot.reason} pending={pending} failed={failed !== undefined} run={run} />;
+    const waiting = <WaitingView view={view} reason={snapshot.reason} rejected={person !== undefined && tabletSignInRejected(person)} pending={pending} failed={failed !== undefined} run={run} />;
+    return view === "Calendar" ? <TabletAgenda today={today}>{waiting}</TabletAgenda> : waiting;
   }
 
   if (snapshot.kind === "failed" && snapshot.view === view) {
-    return <RetryNotice role="status" retrying={pending} onRetry={() => run({ kind: "refresh" })}>{view === "Email" ? "Your inbox couldn’t load." : "Your calendar couldn’t load."}</RetryNotice>;
+    const error = <RetryNotice role="status" retrying={pending} onRetry={() => run({ kind: "refresh" })}>{view === "Email" ? "Your inbox couldn’t load." : "Your calendar couldn’t load."}</RetryNotice>;
+    return view === "Calendar" ? <TabletAgenda today={today}>{error}</TabletAgenda> : error;
   }
 
   if (!authorized || (snapshot.kind !== "mail" && snapshot.kind !== "calendar") ||
@@ -572,6 +666,7 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
         <PageText>{selected.message.from || "Unknown sender"}</PageText>
         <PageText tone="secondary">{day(selected.message.receivedAt)}</PageText>
         {selected.message.labels?.includes("SPAM") && <Alert variant="caution">Gmail marked this message as spam.{selected.message.fromEmail && ` It was sent by ${selected.message.fromEmail}.`}</Alert>}
+        {billMail && snapshot.folder === "inbox" && <EmailBill key={billMail.ref} shown={billMail} />}
         <PageText className="w-full whitespace-pre-wrap">{mailBodyParts ? mailBodyParts.map((part) => {
           if (typeof part === "string") return part;
           const { href } = part;
@@ -591,9 +686,9 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
               openLabel="Open original" onOpen={() => run({ kind: "openAttachment", partId: part.partId })} />
           ))}
           {photos.length > 1 && selected.historyId && !isAndroid() && (snapshot.photosSaved
-            ? <PageText role="status">{snapshot.photosSaved} photos saved to Files</PageText>
-            : <Button variant="tinted" size="pill" disabled={pending || photos.some((part) => !part.supported || part.size > 5 * 1024 * 1024)}
-                onClick={() => run({ kind: "savePhotos" })}>Save all photos to Files</Button>)}
+            ? <PageText role="status">{snapshot.photosSaved} photos saved to Photos</PageText>
+            : <Button variant="tinted" size="pill" disabled={pending || photos.some((part) => !part.supported)}
+                onClick={() => save(true)}>Save all photos to Photos</Button>)}
           {snapshot.attachment && <section aria-label="Original attachment" className="flex flex-col items-start gap-3">
             <PageHeading>{snapshot.attachment.name}</PageHeading>
             {snapshot.attachment.mimeType.startsWith("image/") &&
@@ -611,11 +706,11 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
                 <a href={snapshot.attachment.url} download={snapshot.attachment.name}>Download original</a>
               </Button>
               {snapshot.attachment.file && !isAndroid() && (snapshot.attachment.file.saved
-                ? <PageText role="status">Saved to Files</PageText>
-                : <Button variant="tinted" size="pill" disabled={pending} onClick={() => run({ kind: "saveAttachment" })}>Save to Files</Button>)}
+                ? <PageText role="status">{snapshot.attachment.mimeType.startsWith("image/") ? "Saved to Photos" : "Saved to Documents"}</PageText>
+                : <Button variant="tinted" size="pill" disabled={pending} onClick={() => save(false)}>{snapshot.attachment.mimeType.startsWith("image/") ? "Save to Photos" : "Save to Documents"}</Button>)}
               {snapshot.attachment.deviceTransfer && isAndroid() &&
                 <Button variant="tinted" size="pill" asChild>
-                  <a href={`${webOrigin}/android/files/import#${snapshot.attachment.deviceTransfer}`} referrerPolicy="no-referrer">Save to Grace Files</a>
+                  <a href={`${webOrigin}/android/files/import#${snapshot.attachment.deviceTransfer}`} referrerPolicy="no-referrer">{snapshot.attachment.mimeType.startsWith("image/") ? "Save to Photos" : "Save to Documents"}</a>
                 </Button>}
               <Button variant="tinted" size="pill" onClick={() => run({ kind: "closeAttachment" })}>Close attachment</Button>
             </div>
@@ -683,6 +778,7 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
   ) : (
     <Agenda calendar={snapshot} today={today} busy={pending} move={(move, dayArg) => run({ kind: "calendarWindow", accountId, grant, move, day: dayArg })} open={(id) => run({ kind: "open", id })}>
       {showNotice}
+      {snapshot.stale && <RetryNotice role="status" retrying={pending} onRetry={() => run({ kind: "refresh" })}>Google Calendar couldn’t update. Some appointments may be missing.</RetryNotice>}
       {canSchedule && <Button variant="prominent" size="pill" onClick={() => setEditor({ key: projection })}>New appointment</Button>}
       {problem}
       {more}

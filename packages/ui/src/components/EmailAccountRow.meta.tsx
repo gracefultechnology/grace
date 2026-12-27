@@ -11,6 +11,7 @@ export const meta: ComponentMeta<EmailAccountRowProps> = {
   args: { address: "margaret.h@gmail.com", provider: "gmail", uses: allUses, status: "connected", colour: 1, onOpen: open },
   examples: {
     "Needs sign in": { address: "margaret@outlook.com", provider: "outlook", colour: 2, status: "needsSignIn" },
+    "Not ready yet": { address: "margaret@outlook.com", provider: "outlook", colour: 2, status: "notReady" },
     "Nothing turned on": { uses: { mail: false, calendar: false, contacts: false } },
     "Grace points at it": { status: "needsSignIn", address: "margaret@outlook.com", provider: "outlook", colour: 2, guide: { kind: "instruction", title: "Tap your Outlook email", onClose: fn() } },
     "Other email": { address: "margaret@riverview.net", provider: "other", colour: 3, uses: { ...allUses, calendar: false } },
@@ -26,5 +27,7 @@ export const meta: ComponentMeta<EmailAccountRowProps> = {
     },
     "Needs sign in": ({ canvasElement }: { canvasElement: HTMLElement }) =>
       expect(within(canvasElement).getByRole("button", { name: /margaret@outlook\.com/ })).toHaveTextContent("Outlook · Needs you to sign in again"),
+    "Not ready yet": ({ canvasElement }: { canvasElement: HTMLElement }) =>
+      expect(within(canvasElement).getByRole("button", { name: /margaret@outlook\.com/ })).toHaveTextContent("Outlook · Not ready yet"),
   },
 };

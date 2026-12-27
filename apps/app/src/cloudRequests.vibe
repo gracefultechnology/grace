@@ -22,7 +22,7 @@ export const accountRequests = {
 export type AccountRequest = keyof typeof accountRequests
 
 export const googleRoute = "/api/v1/eliza/google/"
-export const inboxArrivalRoute = "gmail/inbox-v1/arrival"
+const inboxArrivalRoute = "gmail/inbox-v1/arrival"
 const tabletGoogleReads = ["status", "gmail/triage", "gmail/read", "calendar/feed"] as const
 export type TabletGoogleRead = typeof tabletGoogleReads[number]
 export const googleReads = [inboxArrivalRoute, ...tabletGoogleReads, "gmail/attachment", "gmail/send/status", "calendar/series", "calendar/reminder/event"] as const

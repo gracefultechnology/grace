@@ -1,9 +1,10 @@
 //@ backend dafny
-// spec/app/calendarView.md, "Navigation clears detail and only accepts a validated calendar interval"; spec/app/calendarView.md, "Saving a repeating event updates its whole series through the same form"
+// spec/app/calendarView.md, "Navigation clears detail and only accepts a validated calendar interval"; spec/app/calendarView.md, "Saving a repeating event updates its whole series through the same form"; spec/app/calendar.md, "A reminder has a time, a plan and its days, and no end"; spec/app/wholeNumbers.md, "Months and weeks before the start count back whole years and weeks"; spec/app/wholeNumbers.md, "The days left after whole weeks name the day of the week"; spec/app/wholeNumbers.md, "Every fourth year is a leap year, except a century that 400 does not divide"
+import { daysPastWeeks, leapYear, wholeWeeks, wholeYears } from "../gen/app__wholeNumbers.ts";
 
 export type Mode = "WeekView" | "MonthView";
 export type Move = "Today" | "Earlier" | "Later" | "SelectDay" | "SwitchMode";
-export type Repeat = "Once" | "Weekly" | "Monthly";
+export type Repeat = "Once" | "Daily" | "OnDays" | "Weekly" | "Monthly";
 
 export interface Civil { year: number; month: number; day: number }
 export interface Days { mode: Mode; anchorDay: number; selectedDay: number }
@@ -11,14 +12,14 @@ export interface Shown { first: number; until: number }
 export interface Member { id: string; placed: boolean; place: number }
 export interface Planned { id: string; include: boolean; moved: boolean; day: number }
 export interface Repetition { place: number; day: number }
-export interface SeriesAnchor { repeat: Repeat; day: number; place: number }
+export interface SeriesAnchor { repeat: Repeat; day: number; place: number; weekdays: number[] }
 export type RepetitionWindow =
   | { kind: "DateRange"; first: number; until: number }
   | { kind: "FromPlace"; first: number; blocked: number };
 
 //@ pure
 export function leap(year: number): boolean {
-  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  return leapYear(year);
 }
 
 //@ pure
@@ -66,7 +67,7 @@ export function dayNumber(year: number, month: number, day: number): number {
 //@ pure
 export function monday(n: number): number {
   //@ ensures n >= 0 ==> n - 6 <= \result && \result <= n
-  return n - (n + 3) % 7;
+  return n - daysPastWeeks(n + 3);
 }
 
 //@ pure
@@ -122,9 +123,11 @@ export function moved(w: Days, kind: Move, chosen: number): Days {
 export function shifted(repeat: Repeat, day: number, k: number): number {
   //@ ensures k === 0 ==> \result === day
   //@ ensures k !== 0 && repeat === "Once" ==> \result === -1
+  //@ ensures k !== 0 && (repeat === "Daily" || repeat === "OnDays") ==> \result === (day + k >= 0 ? day + k : -1)
   //@ ensures k !== 0 && repeat === "Weekly" ==> \result === (day + 7 * k >= 0 ? day + 7 * k : -1)
   return k === 0 ? day
     : repeat === "Once" ? -1
+    : repeat === "Daily" || repeat === "OnDays" ? (day + k >= 0 ? day + k : -1)
     : repeat === "Weekly" ? (day + 7 * k >= 0 ? day + 7 * k : -1)
     : monthly(civilOf(day), civilOf(day).month + k);
 }
@@ -132,8 +135,8 @@ export function shifted(repeat: Repeat, day: number, k: number): number {
 //@ pure
 export function monthly(from: Civil, index: number): number {
   //@ ensures \result >= -1
-  const year = from.year + Math.floor(index / 12);
-  const month = index - 12 * Math.floor(index / 12);
+  const year = from.year + wholeYears(index);
+  const month = index - 12 * wholeYears(index);
   return year >= 1970 && from.day >= 1 && 0 <= month && month < 12 && from.day <= monthLength(year, month) ? dayNumber(year, month, from.day) : -1;
 }
 
@@ -171,12 +174,18 @@ function boundPlace(anchor: SeriesAnchor, day: number): number {
     const to = civilOf(day);
     return anchor.place + 12 * (to.year - from.year) + to.month - from.month;
   }
-  return anchor.place + Math.floor((day - anchor.day + 6) / 7);
+  return anchor.repeat === "Daily" || anchor.repeat === "OnDays" ? anchor.place + day - anchor.day : anchor.place + wholeWeeks(day - anchor.day + 6);
 }
 
 //@ pure
-function includesRepetition(window: RepetitionWindow, place: number, day: number): boolean {
-  return day >= 0 && (window.kind === "FromPlace" ? place >= window.first : window.first <= day && day < window.until);
+function weekday(day: number): number {
+  return daysPastWeeks(day + 4);
+}
+
+//@ pure
+function includesRepetition(anchor: SeriesAnchor, window: RepetitionWindow, place: number, day: number): boolean {
+  return day >= 0 && (anchor.repeat !== "OnDays" || anchor.weekdays.includes(weekday(day))) &&
+    (window.kind === "FromPlace" ? place >= window.first : window.first <= day && day < window.until);
 }
 
 interface PositionRange { first: number; until: number }
@@ -188,7 +197,7 @@ function positions(anchor: SeriesAnchor, window: RepetitionWindow): PositionRang
   const earliest = window.kind === "DateRange" ? boundPlace(anchor, Math.max(0, window.first)) : Math.max(window.first, boundPlace(anchor, 0));
   const first = Math.max(0, anchor.repeat === "Once" ? anchor.place : earliest);
   const until = anchor.repeat === "Once" ? anchor.place + 1
-    : window.kind === "FromPlace" ? first + (anchor.repeat === "Monthly" ? 2 : 1) * (Math.max(0, window.blocked) + 1)
+    : window.kind === "FromPlace" ? first + (anchor.repeat === "Monthly" ? 2 : anchor.repeat === "OnDays" ? 7 : 1) * (Math.max(0, window.blocked) + 1)
     : anchor.repeat === "Monthly" ? boundPlace(anchor, window.until - 1) + 1
     : boundPlace(anchor, window.until);
   return { first, until };
@@ -200,18 +209,18 @@ function occurrenceAt(anchor: SeriesAnchor, place: number): Repetition {
 }
 
 export function repetitions(anchor: SeriesAnchor, window: RepetitionWindow): Repetition[] {
-  //@ ensures forall(i, 0 <= i && i < \result.length ==> \result[i].place >= 0 && \result[i].day === shifted(anchor.repeat, anchor.day, \result[i].place - anchor.place) && includesRepetition(window, \result[i].place, \result[i].day))
-  //@ ensures forall(p, positions(anchor, window).first <= p && p < positions(anchor, window).until && includesRepetition(window, p, occurrenceAt(anchor, p).day) ==> \result.includes(occurrenceAt(anchor, p)))
+  //@ ensures forall(i, 0 <= i && i < \result.length ==> \result[i].place >= 0 && \result[i].day === shifted(anchor.repeat, anchor.day, \result[i].place - anchor.place) && includesRepetition(anchor, window, \result[i].place, \result[i].day))
+  //@ ensures forall(p, positions(anchor, window).first <= p && p < positions(anchor, window).until && includesRepetition(anchor, window, p, occurrenceAt(anchor, p).day) ==> \result.includes(occurrenceAt(anchor, p)))
   const range = positions(anchor, window);
   const out: Repetition[] = [];
   let n = range.first;
   while (n < range.until) {
     //@ invariant n >= 0
-    //@ invariant forall(i, 0 <= i && i < out.length ==> out[i].place >= 0 && out[i].day === shifted(anchor.repeat, anchor.day, out[i].place - anchor.place) && includesRepetition(window, out[i].place, out[i].day))
-    //@ invariant forall(p, range.first <= p && p < n && includesRepetition(window, p, occurrenceAt(anchor, p).day) ==> out.includes(occurrenceAt(anchor, p)))
+    //@ invariant forall(i, 0 <= i && i < out.length ==> out[i].place >= 0 && out[i].day === shifted(anchor.repeat, anchor.day, out[i].place - anchor.place) && includesRepetition(anchor, window, out[i].place, out[i].day))
+    //@ invariant forall(p, range.first <= p && p < n && includesRepetition(anchor, window, p, occurrenceAt(anchor, p).day) ==> out.includes(occurrenceAt(anchor, p)))
     //@ decreases range.until - n
     const at = occurrenceAt(anchor, n);
-    if (includesRepetition(window, n, at.day)) out.push(at);
+    if (includesRepetition(anchor, window, n, at.day)) out.push(at);
     n = n + 1;
   }
   return out;

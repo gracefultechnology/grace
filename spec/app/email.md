@@ -1,7 +1,7 @@
 # Email
 
 Email uses the same account, consent, private-data and interruption rules as
-browser assistance. `prototype/index.html:1996–2038,2317–2346` is
+browser assistance. `prototype/grace.js` (`mailView`, `mailCompose`) is
 the source for Inbox, Sent, Drafts and Trash, message and attachment readers,
 recipient selection, composing, replying, forwarding and draft preservation.
 The earlier PRD's ACC-01–06 supply connector/read requirements. Provider
@@ -62,7 +62,7 @@ type Mailbox = {
   connection: Connection, canRead: bool, canSend: bool,
   view: MailView, folder: I::Folder, query: str, readStatus: ReadStatus, readKind: ReadKind,
   requestedRef: str, messageRef: str, attachmentRef: str,
-  messages: List[I::MessageRecord], messageRefs: Set[str], assets: List[F::SavedFile],
+  messages: List[I::MessageRecord], messageRefs: Set[str], goneFromInbox: List[str], assets: List[F::SavedFile],
   draft: DraftContent, autoSubject: str, replyTo: str,
   draftAttachments: List[F::SavedFile], draftId: str, draftVersion: int, retiredDrafts: str -> int, composeVisible: bool, draftStorage: DraftStorage, storedRevision: int, draftRequest: int,
   choosing: ComposeChoice, ccOpen: bool, sentDrafts: Set[str],
@@ -81,7 +81,7 @@ pure val initial: Mailbox = {
   connection: Disconnected, canRead: false, canSend: false,
   view: Inbox, folder: I::InboxFolder, query: "", readStatus: ReadIdle, readKind: Search,
   requestedRef: "", messageRef: "", attachmentRef: "",
-  messages: List(), messageRefs: Set(), assets: List(),
+  messages: List(), messageRefs: Set(), goneFromInbox: List(), assets: List(),
   draft: emptyContent, autoSubject: "", replyTo: "",
   draftAttachments: List(), draftId: "", draftVersion: 0, retiredDrafts: Map(), composeVisible: false, draftStorage: DraftUnstored, storedRevision: -1, draftRequest: 0,
   choosing: NoChoice, ccOpen: false, sentDrafts: Set(),
@@ -177,6 +177,8 @@ A metadata search is distinct from opening a body or attachment. Search text may
 be empty to show the inbox. An attachment read retains its parent message. An
 error preserves the previous view and can be retried explicitly. Returning to
 the inbox is a local navigation action and does not read the provider again.
+While the inbox shows no search, it is listed again when the internet comes
+back and every five minutes, so new mail appears by itself.
 
 Discovered by the proof: a pending content read retains the validated selection
 that started it. Without that fact, a successful result could open an empty
@@ -184,7 +186,7 @@ message or attachment even though the request guard validated its reference.
 
 Mail already on the tablet stays readable while the account's sign-in has
 expired or been revoked: "Your Gmail emails are still here. New ones arrive
-once you sign in." (`prototype/index.html:2119`). The connector then
+once you sign in." (`prototype/grace.js` `mailView`). The connector then
 answers listings, searches and opens from the tablet's copy, and new mail waits
 for the person to sign in again. `readable` is that fact: a live connection
 with read access, or a bound mailbox whose sign-in expired or was revoked.
@@ -222,6 +224,7 @@ pure def canReceiveMessage(m: Mailbox, scope: ListingScope, listing: I::Metadata
 pure def receiveMessage(m: Mailbox, scope: ListingScope, listing: I::MetadataReceipt, by: MailActor): Mailbox =
   val record = messageRecord(m, listing.seed.identity.ref)
   { ...m, messageRefs: m.messageRefs.union(Set(listing.seed.identity.ref)),
+    goneFromInbox: m.goneFromInbox.select(ref => ref != listing.seed.identity.ref),
     messages: if (not(hasMessage(m, listing.seed.identity.ref))) putMessage(m.messages, I::loadMessage(I::initial, listing.seed, I::MessageProvider))
       else if (I::canRefreshMetadata(record, listing, I::MessageProvider)) putMessage(m.messages, I::refreshMetadata(record, listing, I::MessageProvider))
       else m.messages }
@@ -234,6 +237,7 @@ pure def canReadResult(m: Mailbox, readReceipt: ReadReceipt, by: MailActor): boo
     else readReceipt.assets == List())
 pure def readResult(m: Mailbox, readReceipt: ReadReceipt, by: MailActor): Mailbox =
   { ...m, readStatus: if (readReceipt.succeeded) ReadIdle else ReadFailed,
+    goneFromInbox: if (listsTheInbox(m, readReceipt)) unlistedInInbox(m) else m.goneFromInbox,
     messages: if (readReceipt.succeeded and m.readKind == OpenMessage and
       I::canChangeMessage(messageRecord(m, m.requestedRef), I::ReadMessage, I::MessageUser))
       putMessage(m.messages, I::changeMessage(messageRecord(m, m.requestedRef), I::ReadMessage, I::MessageUser)) else m.messages,
@@ -269,7 +273,7 @@ pure def sometimesReadWhileSignInExpired(m: Mailbox): bool = retainedOnly(m) and
 ### Grace's mail actions run the person's own guards and never approve, send, delete for good or open a link
 
 When the person asks, Grace lists, searches and opens mail from any screen
-(`prototype/index.html:2244,2277–2280`), writes or answers an email
+(`prototype/grace.js` `applyMail`), writes or answers an email
 for the person to check, and tidies it. Each of her actions is one
 `assistMail` event naming what she does, and each runs exactly the guard and
 transition the person's own tap would, so she can do nothing the person could
@@ -295,7 +299,7 @@ this spec refuses her without it but cannot itself establish it.
   look at or move an open message while the same send operation continues.
 
 This departs from the prototype on purpose in two places. The prototype's open
-and search drop an open composer (`prototype/index.html:2278–2279`);
+and search drop an open composer (`prototype/grace.js` `applyMail`);
 here she is refused while a composer is open, so she never discards what the
 person is writing. The prototype's search always clears the open message; here
 a search from Inbox keeps the selection reference and its success returns to
@@ -372,6 +376,8 @@ a different folder cancels the previous content read, clears its selection and
 search, and requests that folder's listing. An empty successful listing is
 distinct from loading or failure. Search covers the chosen folder; provider
 results must echo the exact owner, account, folder, query and generation.
+A listing names only the folder and her words; how a company writes that
+search is that company's own and never reaches this mailbox.
 Opening a Drafts row resumes its saved draft through `restoreDraft`; other rows
 use the message reader. The message registry owns unread and Trash metadata,
 so folder changes never fabricate a read, delete or restore operation.
@@ -380,6 +386,15 @@ The list shows `listedMessages`: the registry's records that the current listing
 returned, and nothing else, so a search result is always the current query's.
 A folder's unread badge is `folderUnread`, emailItem's `unreadCount` over this
 mailbox's records in that folder.
+
+An email she or a relative deletes or moves on another device leaves the
+Inbox here too. Each time the whole Inbox has been listed (Inbox open, no
+search, and the listing succeeded), `goneFromInbox` names the Inbox records it
+no longer returned. `currentMessages` leaves those out, so the unread badge,
+Home and what Grace is shown are the emails the Inbox list shows. Nothing is
+erased: the record stays, and counts again as soon as a listing or a search
+returns it, or the provider confirms it was moved back to Inbox. A failed
+listing, a search and a listing of another folder take nothing off the count.
 
 ```quint
 pure def canChooseFolder(m: Mailbox, folder: I::Folder, by: MailActor): bool =
@@ -393,7 +408,21 @@ pure def chooseFolder(m: Mailbox, folder: I::Folder, by: MailActor): Mailbox = {
 pure def listedMessages(m: Mailbox): List[I::MessageRecord] =
   m.messages.select(record => m.messageRefs.contains(record.identity.ref))
 pure def folderUnread(m: Mailbox, folder: I::Folder): int =
-  I::unreadCount(m.messages, messageIdentity(m, ""), folder)
+  I::unreadCount(currentMessages(m), messageIdentity(m, ""), folder)
+pure def listsTheInbox(m: Mailbox, readReceipt: ReadReceipt): bool =
+  readReceipt.succeeded and m.readKind == Search and m.folder == I::InboxFolder and m.query == ""
+pure def missingFromInbox(m: Mailbox, record: I::MessageRecord): bool =
+  record.folder == I::InboxFolder and not(m.messageRefs.contains(record.identity.ref))
+pure def unlistedInInbox(m: Mailbox): List[str] =
+  m.messages.select(record => missingFromInbox(m, record)).listMap(record => record.identity.ref)
+pure def stillInFolder(m: Mailbox, record: I::MessageRecord): bool =
+  record.folder != I::InboxFolder or not(m.goneFromInbox.includes(record.identity.ref))
+pure def currentMessages(m: Mailbox): List[I::MessageRecord] =
+  m.messages.select(record => stillInFolder(m, record))
+pure def lawAnEmailTheInboxNoLongerListsIsNotCounted(m: Mailbox, readReceipt: ReadReceipt, by: MailActor): bool =
+  (canReadResult(m, readReceipt, by) and listsTheInbox(m, readReceipt)) implies
+    currentMessages(readResult(m, readReceipt, by)).every(record =>
+      record.folder == I::InboxFolder implies m.messageRefs.contains(record.identity.ref))
 pure def alwaysMessageRegistry(m: Mailbox): bool =
   m.messages.every(record => record.loaded and record.identity == messageIdentity(m, record.identity.ref) and
     I::validMessageRecord(record) and m.messages.select(other => other.identity.ref == record.identity.ref).length() == 1)
@@ -414,7 +443,7 @@ pure def sometimesDraftsFolder(m: Mailbox): bool = m.folder == I::DraftsFolder
 ### Drafts shows the provider's count of saved drafts, whichever folder is open
 
 The Drafts row in the folder list shows how many drafts the account has
-saved (`prototype/index.html:2030–2038`), before she ever opens Drafts.
+saved (`prototype/grace.js` `mailView`), before she ever opens Drafts.
 The mailbox keeps that number as the provider reports it: the connector
 reports the account's draft count with each listing, and again after a draft
 is saved, deleted or removed after its email went, for the mailbox's current
@@ -454,10 +483,12 @@ per-message operation revision even after the user opens another message.
 
 Undo appears only after the provider acknowledges the move to Trash, never while
 it is pending, and stays available until the toast closes (ten seconds in
-`prototype/index.html:1826`), the next listing refresh, or another
+`prototype/grace.js` `toast`), the next listing refresh, or another
 change to that message, whichever comes first. The host reports the toast
 closing, by its timer or the person's dismissal, through `closeUndoToast`,
-which withdraws that Undo and nothing else.
+which withdraws that Undo and nothing else. Only the newest move to Trash
+keeps its Undo: when another email reaches Trash, in this mailbox or another
+of hers, the host closes the earlier toast.
 
 Successful moves and purges cannot leave a stale Reply, Forward, attachment,
 link or bill-source action. The affected selection and any content read are invalidated
@@ -503,7 +534,8 @@ pure def completeMessageChange(m: Mailbox, messageReceipt: I::ChangeReceipt, by:
   val folderChange = changingFolder(record)
   val affected = folderChange and (m.messageRef == ref or (m.readStatus == Reading and m.readKind == OpenMessage and m.requestedRef == ref))
   clearSelection(affected, { ...m, messages: putMessage(m.messages, I::completeChange(record, messageReceipt, I::MessageProvider)),
-    messageRefs: if (folderChange) m.messageRefs.exclude(Set(ref)) else m.messageRefs })
+    messageRefs: if (folderChange) m.messageRefs.exclude(Set(ref)) else m.messageRefs,
+    goneFromInbox: if (folderChange) m.goneFromInbox.select(gone => gone != ref) else m.goneFromInbox })
 pure def stepMessageRecordsAreRetained(before: Mailbox, after: Mailbox): bool =
   before.messages.every(prior => after.messages.some(record => record.identity == prior.identity and
     record.revision >= prior.revision and (prior.folder == I::PurgedFolder implies record.folder == I::PurgedFolder)))
@@ -528,7 +560,8 @@ Extraction creates a candidate. Only a user-confirmed bill and independently
 verified destination/account become a handoff. Opening another message or attachment, or returning a search result,
 clears that handoff. The caller passes these references to the shared payment
 ledger under the unique provider invoice/cycle identity; calendar occurrence IDs
-do not split the ledger for the same bill. Reading an email supplies neither
+do not split the ledger for the same bill. Her yes also puts the bill on her one
+[list of bills](./bills.md); Not now keeps it off. Reading an email supplies neither
 payment consent nor evidence that the bill is paid.
 
 Discovered by a guarded trace: a verified replacement candidate for the same
@@ -582,7 +615,7 @@ pure def sometimesBillReady(m: Mailbox): bool = billReady(m)
 
 The message reader shows "Grace thinks this email is a scam. Don't tap its
 links." above a suspicious message, with the sender's real address
-(`prototype/index.html:1960–1961`). The warning comes only from the
+(`prototype/grace.js` `mailView`). The warning comes only from the
 connector's classifier evidence in the read that opened that message, bound to
 its reference and read generation; rendered text cannot raise or clear it.
 Opening another message, choosing a folder, moving the message or reconnecting
@@ -592,12 +625,12 @@ clearing it: the warning shows only beside the message on screen, and a link
 held behind it cannot be confirmed from the list.
 
 Links in a flagged message never open from a single tap. The prototype draws the
-link as plain text (`prototype/index.html:1962`); here a tap holds it
+link as plain text (`prototype/grace.js` `mailView`); here a tap holds it
 behind the warning, and only the person's separate confirmation of that same
 link releases it to the host, which hands it to the Browser. The mailbox must
 still be connected with read access when she confirms. Cancel drops it.
 A link in an unflagged message is released at once. Grace never taps a link
-(`prototype/index.html:2107`): only the person opens or confirms one.
+(`prototype/grace.js` `mailView`): only the person opens or confirms one.
 A flagged message cannot become a bill source, so a scam's payment request never
 reaches the payment ledger.
 
@@ -633,6 +666,26 @@ pure def sometimesScamWarningShown(m: Mailbox): bool = showsScamWarning(m)
 pure def sometimesFlaggedLinkHeld(m: Mailbox): bool = m.link.status == LinkHeld
 ```
 
+### A confirmed bill never flagged as a scam shows one bill row with Help me pay this bill
+
+Under the subject of a bill email, one calm row says "A bill from
+Riverside Electric · $84.20 due Dec 12". Whether there is a row, what it asks or
+warns, and whether Help me pay this bill stands beside it is decided in one place
+for every mailbox, [my bills](./bills.md), so a receipt has no row. Her Yes there
+also confirms the bill on this email. A
+message flagged as a scam shows the warning and never a bill row. An email
+about an appointment shows instead the calendar's row, "In your calendar ·
+Tomorrow at 10 am" or Add to calendar, as [calendars](./calendars.md) decides;
+it never saves anything on its own.
+
+```quint
+pure def allowsBillRow(m: Mailbox): bool = not(showsScamWarning(m)) and m.warning.evidence == ""
+pure def showsBillRow(m: Mailbox): bool = billReady(m) and allowsBillRow(m)
+pure def lawAFlaggedMessageShowsNoBillRow(m: Mailbox): bool =
+  m.warning.evidence != "" implies (not(allowsBillRow(m)) and not(showsBillRow(m)))
+pure def sometimesABillRowIsShown(m: Mailbox): bool = showsBillRow(m)
+```
+
 ## Story: Write or reply and confirm before sending
 
 > As a user, I want to review the actual recipient and message, correct them,
@@ -657,7 +710,7 @@ reply and forwarding are unavailable until that message is restored. Her own
 email in Sent offers Forward and never Reply, an email she sent to herself
 offers Forward and never Reply in Inbox too (next rule), and a saved draft in Drafts is
 never replied to, so neither she nor Grace replies to what she wrote herself; the prototype offers
-Reply on a sent email (`prototype/index.html:2023`), and the owner
+Reply on a sent email (`prototype/grace.js` `mailView`), and the owner
 chose Forward only.
 
 ```quint
@@ -716,10 +769,10 @@ pure def currentDraft(m: Mailbox): DraftSnapshot = {
 ### The composer remembers who she is choosing for, Cc and Bcc, and where she attaches from
 
 What the composer is asking her is the mailbox's, so Grace is told it too
-(`prototype/index.html:2228`): the recipient picker and which row
+(`prototype/grace.js` `mailCompose`): the recipient picker and which row
 it fills, whether she tapped Add next to "Cc/Bcc", and whether she is
 choosing a photo or a file to attach (lines 2016–2021, 2329–2340). Write,
-Forward (Grace's too) and Share from Files open the new email at its
+Forward (Grace's too) and Share from Photos or Documents open the new email at its
 recipient picker (`PickNewEmail`). Otherwise only the person opens or closes
 them, only while she can edit the draft: + next to To, Cc or Bcc opens the
 picker for that row, and Back closes it. Choosing or giving a recipient
@@ -756,13 +809,13 @@ pure def sometimesChoosingAFile(m: Mailbox): bool = m.composeVisible and m.choos
 ### A reply is addressed to the selected message's verified reply-to
 
 Reply opens the composer already addressed, with the "Re:" subject and no
-recipient picker (`prototype/index.html:2197`). The connector reads the
+recipient picker (`prototype/grace.js` `mailCompose`). The connector reads the
 reply address of the message on screen; its header names the message it was
 read from and the read generation it belongs to, and is accepted only when that
 is the open message at the current read generation. The host then dispatches
 `replyToMessage`. The prototype
 addresses every reply to the sender (`m.from`,
-`prototype/index.html:2142,2197`); this spec deliberately follows the
+`prototype/grace.js` `mailCompose`); this spec deliberately follows the
 message's own reply-to header instead, which may name a different address, as
 mail clients do, and the connector supplies whichever address that header
 names. The recipient therefore never arrives as an edit the person
@@ -772,7 +825,7 @@ as an email she sent to herself has, opens no reply, so that email in Inbox
 offers Forward only, as her email in Sent does; the connector gives her own
 address exactly as her account spells it.
 The automatic subject is remembered, so it alone does not make the composer
-worth keeping (`prototype/index.html:2199`).
+worth keeping (`prototype/grace.js` `mailCompose`).
 
 ```quint
 type ReplyHeader = { ref: str, generation: int, address: str, subject: str, verified: bool }
@@ -794,13 +847,13 @@ pure def sometimesReplyAddressed(m: Mailbox): bool = m.composeVisible and m.repl
 
 When the person asks Grace to answer the email on screen, Grace writes the body
 in the person's voice and the reply opens with her words in it; she points at
-Send and never sends (`prototype/index.html:2244,2280`). Her request
+Send and never sends (`prototype/grace.js` `applyMail`). Her request
 first opens an ordinary reply through `replyToMessage`, so the connector, not
 Grace, supplies its recipient and subject from the verified header; Grace then
 adds only the body to that open, still empty draft (`assistMail` with
 `AssistFill`). She cannot change who it goes to, and she never writes over
 words the person typed. Unlike the prototype, which builds the whole reply from
-Grace's request in one step (`prototype/index.html:2280`), nothing
+Grace's request in one step (`prototype/grace.js` `applyMail`), nothing
 Grace sends can address an email. Her draft is visible in the composer, at a
 new revision and with no approval. Only the person's Send tap
 (`confirmVisibleSend`) or explicit approval (`approveDraft`) at that exact
@@ -844,7 +897,8 @@ send that email again instead of waiting on one that never left.
 Timeout, disconnect or crash leaves SendUnknown. Reconciliation must inspect the
 same operation and produce actual provider evidence; it cannot treat a missing
 confirmation as proof of failure. A failed draft requires edit/review/approval
-again. The operation identifier is fresh across persisted sends; `issuedSends` retains
+again. Pressing Send again on a failed email makes a new revision with the same
+words and approves that one. The operation identifier is fresh across persisted sends; `issuedSends` retains
 used identifiers even after a draft is discarded. `operationId` identifies the
 current attempt. A provider-confirmed Sent/SendFailed result remains visible
 when saving its evidence fails; `sendResultSaved == false` then reports a local
@@ -857,7 +911,29 @@ terminal evidence still belongs to an issued operation, and unsaved Sent must
 not have retired its draft; those facts preserve the unknown-send fence after
 a process loses the unsaved result.
 
+Outlook gives no receipt for a send, so the tablet keeps one itself. It
+saves the approved email at Microsoft as a draft, writes down that draft and
+that it is about to ask, and only then asks Microsoft to send that draft. A
+draft it never asked to send is a certain non-send and is erased. When the
+answer to saving that draft was lost, the tablet finds the draft by the mark
+it put on it, and one it could not look for or erase yet is tried again with
+the account’s next email and when the account is removed. Trying the same
+email again erases such a draft first, and saves no second one until the first
+is gone. A reply is the exception: Microsoft makes its draft and the tablet
+can only mark it afterwards, so when the answer to making it was lost the
+tablet cannot find it. That draft was never sent and has none of her words,
+and it can stay in her Outlook drafts. After a lost answer to sending it
+looks at that same email: no longer a draft means sent, and a draft still
+there or nothing found leaves the send unknown. It never asks a second time by
+itself.
+
 ```quint
+type SentProof = FoundSent | FoundDraft | NothingFound
+pure def settledSend(asked: bool, proof: SentProof): SendStatus =
+  if (not(asked)) SendFailed else if (proof == FoundSent) Sent else SendUnknown
+pure def lawASendIsSettledOnlyByProof(asked: bool, proof: SentProof): bool =
+  (settledSend(asked, proof) == Sent iff (asked and proof == FoundSent)) and
+  (settledSend(asked, proof) == SendFailed iff not(asked))
 pure def canSendDraft(m: Mailbox, operationId: str, recipientValid: bool, persisted: bool, by: MailActor): bool =
   (by == MailHost) and not(draftStoreBusy(m)) and m.connection == Connected and m.canSend and m.sendStatus == Reviewing and
   m.approvedRevision == m.revision and operationId != "" and not(m.issuedSends.contains(operationId)) and recipientValid and persisted
@@ -911,7 +987,7 @@ pure def sometimesSendFailed(m: Mailbox): bool = m.sendStatus == SendFailed
 
 When the person taps Send while the tablet cannot reach her email company, the
 email waits in Outbox and goes by itself when the tablet is back online
-(`prototype/index.html:2118,2342`). The person's Send approves the
+(`prototype/grace.js` `mailSend`). The person's Send approves the
 exact draft as always; the host then persists the send intent with a fresh
 operation identifier, as for a direct send, and `queueSend` puts a snapshot of
 that approved draft in Outbox and closes the composer, which is free for
@@ -940,7 +1016,7 @@ it, so an email in Outbox goes at most once. That waiting entries go by
 themselves is the host's duty, since reachability is not in this state.
 
 The prototype moves Outbox mail to Sent the moment the tablet is online
-(`prototype/index.html:2193`) and tells Grace the email was sent when
+(`prototype/grace.js` `mailSend`) and tells Grace the email was sent when
 it was only queued (line 2342); here it leaves Outbox only on the provider's
 evidence, and queued is never reported as sent.
 
@@ -1049,16 +1125,16 @@ atomically fences writes by that serial and retains deletion tombstones, so a
 delayed older Save cannot resurrect a deleted draft after restart. The composer may
 close while storage is pending but another draft cannot overwrite it. Failure
 reopens the recoverable draft. Saving gives the provider each attachment's own
-bytes, a photo taken on the tablet or a file from Files included, so the saved
+bytes, a photo taken on the tablet or a file from Photos or Documents included, so the saved
 draft holds them. Saving prepares the attachments as sending does, so a draft
-holding one that cannot be sent (its bytes gone from Files, or a kind or size
+holding one that cannot be sent (its bytes gone from the library, or a kind or size
 email cannot carry) is never saved without it: the save fails, the draft stays
 on the tablet exactly as it was and reopens, and the composer names each
 attachment that cannot go and why: a kind email cannot carry or bytes no longer
 on the tablet, an attachment that could not be read again from the email it
 came from, or, when together they are too large, each of the largest that must
 come out for the rest to fit, so she can remove them and save the rest. The
-prototype saves every draft (`prototype/index.html:2337`); here no
+prototype saves every draft (`prototype/grace.js` `mailSaveDraft`); here no
 saved draft silently lacks what she attached. Reopening Drafts reads the selected provider draft
 and restores all recipients and attachments as that draft's own, so a saved
 draft can be open in the composer again and sends with what it holds. Discard of an existing draft awaits durable deletion; the
@@ -1116,7 +1192,7 @@ pure def sometimesSavedDraftReopened(m: Mailbox): bool = m.composeVisible and m.
 
 A composer is worth keeping when it already has a stored draft, a body, an
 attachment, or a subject the person typed rather than the automatic "Re:" or
-"Fwd:" one. The prototype's Back (`prototype/index.html:2199`) keeps a
+"Fwd:" one. The prototype's Back (`prototype/grace.js` `mailCompose`) keeps a
 body, an attachment, or a typed subject on a new message only. This spec
 departs from it in three ways, on purpose. A subject the person typed is kept
 on a reply too, where the prototype drops any reply subject (`!c.replyTo`), so
@@ -1124,7 +1200,7 @@ words the person wrote are never lost. A composer reopened from a stored draft
 counts even when emptied, so closing it never silently abandons that stored
 draft; only Discard removes it. Back and Close both use this one test, so a
 typed subject is kept on Close too, where the prototype's Close
-(`prototype/index.html:2156`) would drop it. A
+(`prototype/grace.js` `axClose`) would drop it. A
 composer worth keeping is preserved (`preserveDraft`); any other closes without
 being stored (`closeEmptyComposer`), as the prototype drops it. A composer worth
 keeping never ends with no draft except through the person's Discard: at once
@@ -1170,7 +1246,8 @@ independent. `revision` orders local edits for exact-content approval;
 when content is unchanged. None substitutes for another.
 
 Startup hydrates this mailbox's durable state before dispatching `restartMailbox`;
-`initial` is only for a mailbox with no history. Restart preserves account binding,
+`initial` is only for a mailbox with no history, or whose saved state cannot be
+read whole, which is never used in part. Restart preserves account binding,
 retired versions, drafts and issued operation IDs. An older saved mailbox without a
 draft count starts with the initial count until the provider reports one. An
 already stored count survives restart. Restart invalidates read callbacks
@@ -1228,7 +1305,7 @@ pure def sometimesDraftRetired(m: Mailbox): bool = m.draftId != "" and retiredVe
 ### Sending a saved draft takes it out of Drafts
 
 A draft she saved, or reopened from Drafts, leaves the provider's Drafts once
-its email goes, as in the prototype (`prototype/index.html:2342`):
+its email goes, as in the prototype (`prototype/grace.js` `mailSend`):
 only once the provider's Sent is durably recorded, for an email sent at once
 or one that waited in Outbox, is its draft ID put in `sentDrafts`; sending,
 waiting in Outbox, uncertainty or failure never removes it. While the tablet is online the host
@@ -1258,7 +1335,7 @@ pure def sometimesSentDraftAwaitsRemoval(m: Mailbox): bool = m.sentDrafts.size()
 The gallery shows the selected photo and moves only within this message's
 ordered photos; after it moves past the first photo, Back still returns to its
 message. PDF Back returns to its message. Save one, Save all, Forward and
-Files sharing carry immutable source/content IDs. File names are
+sharing from Photos or Documents carry immutable source/content IDs. File names are
 labels. The atomic message-read manifest supplies all assets in provider order, with
 unique immutable IDs and sources. Forwarding a whole message always copies this
 complete manifest; individual-attachment forwarding copies only the selection,
@@ -1275,9 +1352,12 @@ and stays editable. The person can remove or replace incompatible attachments
 before saving to the provider or sending. Grace keeps the original filenames
 and formats.
 
-Saving is dispatched to [Files](./files.md). `mayExportAttachments`
-is the source authorization check before the host constructs its `FileImport`;
-only Files' durable acknowledgment permits “Saved to Files”. There is no Print:
+Saving is dispatched to the library ([files](./files.md)): a photo goes to
+Photos and any other attachment to Documents, so Save all is "Save all to
+Photos" for photos, a photo's button is "Save to Photos" and a PDF's "Save to
+Documents". `mayExportAttachments` is the source authorization check before
+the host constructs its `FileImport`; only the library's durable
+acknowledgment permits "Saved to Photos" or "Saved to Documents". There is no Print:
 the prototype offers none. Preview uses actual content, pages and errors, not the
 prototype's fixed two-page sample. Dangerous links/content cannot authorize an
 action, including when a scam warning is displayed.
@@ -1338,6 +1418,17 @@ pure def sometimesBackFromLaterPhoto(m: Mailbox): bool =
 pure def sometimesForwardedViewedAttachment(m: Mailbox): bool =
   m.composeVisible and m.view == Attachment and m.draftVersion == 0 and
   m.draftAttachments.length() == 1 and m.draftAttachments == selectedAssets(m, Set(m.attachmentRef))
+```
+
+### A saved photo goes to Photos and any other saved attachment to Documents
+
+The save button names where the file will go, and the notice after the
+library's acknowledgment names the same place.
+
+```quint
+type SavedTo = ToPhotos | ToDocuments
+pure def savedTo(asset: F::SavedFile): SavedTo = if (asset.kind == F::Photo) ToPhotos else ToDocuments
+pure def lawOnlyAPhotoIsSavedToPhotos(asset: F::SavedFile): bool = (savedTo(asset) == ToPhotos) iff (asset.kind == F::Photo)
 ```
 
 ### A mailbox is valid when it meets every rule above

@@ -14,13 +14,13 @@ import { App } from "../src/App.tsx";
 import { createAppRuntime } from "../src/runtime.ts";
 import { PasswordBackupConsent } from "../src/PasswordBackupConsent.tsx";
 import { application } from "../src/app.vibe";
+import { Agent } from "../src/agent.vibe";
 import { Conversation } from "../src/conversation.vibe";
 import { AccountActions, apiOrigin } from "../src/graceAccount.vibe";
-import { webView } from "../src/surfacePlugin.ts";
 import type { PasswordVault } from "../src/passwords.vibe";
 import { client, modelTurns, otherPassword, outage, reply, script, signIn } from "./cloud.vibe";
 import { actOnScreen, browserAccountResponse, browserBillingSnapshot, mount, signInToGrace, tapHomeCalendar, tabletView } from "./screen.tsx";
-import { askForPasswords, cloudReadPlan, deviceAgent, fakePlugin, foregroundVault, hello, revealAndEditPassword, routedControls, sentTurn, signInPrivately, visitExampleSite } from "./appBrowserHelpers.tsx";
+import { askForPasswords, cloudReadPlan, deviceAgent, fakePlugin, foregroundVault, hello, revealAndEditPassword, routedControls, sentTurn, tabletReturnHarness, visitExampleSite } from "./appBrowserHelpers.tsx";
 import "../src/main.css";
 
 actOnScreen();
@@ -122,7 +122,8 @@ it('Find a saved file and replace the request before Files loads (spec/app/files
   const lease = "6809777f-9d01-4857-8b5f-5ed6d7376f62";
   const previous = { id: "5860d0a8-b810-4c0e-ad5f-efeaf0d19f7f", kind: "pdf", name: "Lunch notes.pdf", savedAt: 1, pages: 1 };
   const current = { id: "85b46188-fb54-4a7e-a7b8-1f706e7a3b86", kind: "pdf", name: "Garden notes.pdf", savedAt: 2, pages: 1 };
-  type Catalog = { entries: (typeof current)[] };
+  type Catalog = { entries: (typeof current & { from?: string; subject?: string })[] };
+  const kept: { catalog?: Catalog } = {};
   const reads: Array<{ promise: Promise<Catalog>; resolve: (catalog: Catalog) => void }> = [];
   const releases: string[] = [];
   let ownerScope = "a".repeat(64);
@@ -142,6 +143,7 @@ it('Find a saved file and replace the request before Files loads (spec/app/files
       close: () => Promise.resolve(),
       list: (request) => {
         expect(request).toEqual({ lease });
+        if (kept.catalog) return Promise.resolve(kept.catalog);
         let resolve!: (catalog: Catalog) => void;
         const promise = new Promise<Catalog>((resolveCatalog) => { resolve = resolveCatalog; });
         reads.push({ promise, resolve });
@@ -153,6 +155,8 @@ it('Find a saved file and replace the request before Files loads (spec/app/files
       },
       content: () => Promise.reject(new Error("Search does not read file bytes")),
       remove: () => Promise.reject(new Error("Search does not remove files")),
+      restore: () => Promise.reject(new Error("Search does not restore files")),
+      forget: () => Promise.reject(new Error("Search does not remove files")),
     },
   }));
   await mount(runtime);
@@ -166,22 +170,24 @@ it('Find a saved file and replace the request before Files loads (spec/app/files
   const tap = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
   await tap("Ask Grace");
   const request = 'Find the file "Lunch notes".';
-  const offer = async (index: number) => {
+  const lunchNotes = { kind: "findFile", tab: "Documents", query: "Lunch notes" };
+  const offer = async (index: number, actions: (typeof lunchNotes & { person?: string })[]) => {
     await act(() => userEvent.fill(page.getByRole("textbox", { name: "Message to Grace" }), request));
     await tap("Send");
     await expect.poll(() => sentTurn(requests[index]?.body).said).toBe(request);
     await answer(index, { text: "You can find it in Files.", isQuestion: false, answers: [],
-      actions: [{ kind: "findFile", tab: "Documents", query: "Lunch notes" }] });
+      actions });
     await expect.element(page.getByRole("button", { name: "Find in Files", exact: true })).toBeVisible();
   };
-  await offer(0);
+  await offer(0, [lunchNotes]);
   ownerScope = "b".repeat(64);
   await tap("Find in Files");
   await expect.element(page.getByRole("button", { name: "Find in Files", exact: true })).not.toBeInTheDocument();
   expect(runtime.runSync(workspace.get()).device.surface).toBe("Home");
   expect(reads).toHaveLength(1);
   ownerScope = "a".repeat(64);
-  await offer(1);
+  // spec/app/files.md, "Grace's file search reply action binds only the person-admitted search step"
+  await offer(1, [lunchNotes, { ...lunchNotes, query: "Tax return" }, { ...lunchNotes, person: "David" }]);
   expect(reads).toHaveLength(1);
   await tap("Find in Files");
   await expect.poll(() => reads.length).toBe(3);
@@ -203,7 +209,75 @@ it('Find a saved file and replace the request before Files loads (spec/app/files
   await expect.poll(resultIsSelected).toBe(true);
   expect(page.getByRole("button", { name: /Lunch notes/ }).query()).toBeNull();
   expect(releases).toEqual([]);
-});
+
+  const now = new Date();
+  const wednesday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay() - 4, 12);
+  const longAgo = now.getTime() - 500 * 24 * 60 * 60 * 1000;
+  const saved = (number: number, kind: "photo" | "pdf", name: string, savedAt: number, from: string, subject?: string) => ({
+    id: `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`, kind, name, savedAt, pages: kind === "pdf" ? 1 : 0, from, ...(subject ? { subject } : {}),
+  });
+  kept.catalog = { entries: [
+    ...Array.from({ length: 8 }, (_, index) => saved(index + 1, "pdf", `Church letter ${index + 1}.pdf`, now.getTime() - index * 1000, "Church")),
+    saved(9, "pdf", "PSEG_bill_2026.pdf", now.getTime() - 60_000, "PSEG", "Your electric statement"),
+    saved(10, "photo", "IMG_2042.jpg", wednesday.getTime() + 2000, "David"),
+    saved(11, "photo", "IMG_2041.jpg", wednesday.getTime() + 1000, "Susan"),
+    saved(12, "pdf", "Recipe card.pdf", wednesday.getTime(), "Susan"),
+    saved(13, "photo", "IMG_1007.jpg", longAgo + 1000, "Susan"),
+    saved(14, "pdf", "TaxReturn2025.pdf", longAgo, "Main St Accounting"),
+  ] };
+  const file = (name: string) => page.getByRole("button", { name: new RegExp(name) });
+  const isFound = (name: string) => () => Boolean(file(name).query()?.closest('[aria-current="true"]'));
+  const find = async (words: string) => {
+    await act(() => userEvent.fill(page.getByRole("textbox", { name: "Find a file" }), words));
+    await tap("Find");
+  };
+  await tap("Close Documents");
+  // spec/app/files.md, "Grace's file search reply action binds only the person-admitted search step"
+  const lastWednesday = wednesday.toLocaleDateString("en-CA");
+  await act(() => runtime.runPromise(Effect.gen(function* () {
+    const { assistant } = yield* (yield* Workspaces).get();
+    const [found] = yield* (yield* Agent).apply([{ kind: "findFile", tab: "Documents", query: "last Wednesday", person: "Susan",
+      since: lastWednesday, until: lastWednesday, fileKind: "Photo" }], {
+      origin: "Typed", generation: assistant.conversation.generation, workVersion: assistant.workVersion,
+    });
+    expect(found?.outcome).toBe("Applied");
+  })));
+  await expect.element(page.getByRole("region", { name: "Photos", exact: true })).toBeVisible();
+  await expect.poll(isFound("IMG_2041")).toBe(true);
+  expect(isFound("IMG_2042")()).toBe(false);
+  expect(isFound("IMG_1007")()).toBe(false);
+
+  // spec/app/files.md, "Find help distinguishes one match, multiple matches and no match"
+  await find("letters");
+  await expect.element(page.getByRole("region", { name: "Documents", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("region", { name: "Which one?" })).toBeVisible();
+  await expect.element(page.getByText("2 more matched. Add a word to find them.")).toBeVisible();
+  const taxReturn = file("TaxReturn2025");
+  await expect.element(taxReturn).not.toBeInViewport();
+  await find("taxes");
+  await expect.poll(isFound("TaxReturn2025")).toBe(true);
+  await expect.element(taxReturn).toBeInViewport();
+
+  // spec/app/files.md, "She can narrow the list on screen by who sent it, when it was saved and what it is"
+  const filters = page.getByRole("group", { name: "Show only" });
+  await expect.element(filters).toHaveAttribute("data-story", 'spec/app/files.md, "Story: Find and open something I saved"');
+  await expect.element(filters).toHaveAttribute("data-quint", "narrowedTo");
+  await tap("Saved: All dates");
+  await act(() => userEvent.click(page.getByRole("menuitemradio", { name: "This week", exact: true })));
+  await expect.element(taxReturn).not.toBeInTheDocument();
+  await tap("Find");
+  await expect.poll(isFound("TaxReturn2025")).toBe(true);
+  await expect.element(taxReturn).toBeInViewport();
+  await expect.element(page.getByRole("button", { name: "Saved: All dates" })).toBeVisible();
+
+  // spec/app/files.md, "Ordinary words find a file by its name, who sent it, what it was about, its kind and when it was saved"
+  await find("electric bill");
+  await expect.poll(isFound("PSEG_bill_2026")).toBe(true);
+  await find("the photo from Susan last week");
+  await expect.element(page.getByRole("region", { name: "Photos", exact: true })).toBeVisible();
+  await expect.poll(isFound("IMG_2041")).toBe(true);
+  expect(isFound("IMG_2042")()).toBe(false);
+}, 30_000);
 
 it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and remove the chosen file")', async () => {
   const lease = "6809777f-9d01-4857-8b5f-5ed6d7376f62";
@@ -216,6 +290,7 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
   let entries: (typeof photo | typeof attachment)[] = [photo];
   const transfers: string[] = [];
   const removals: string[] = [];
+  const forgotten: string[] = [];
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
     files: {
@@ -256,26 +331,40 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
         entries = [];
         return Promise.resolve();
       },
+      restore: () => Promise.reject(new Error("No photo is restored in this journey")),
+      forget: (request) => {
+        expect(request).toEqual({ lease, id: photo.id });
+        forgotten.push(request.id);
+        return Promise.resolve();
+      },
     },
   }));
   await mount(runtime);
   await signInToGrace(runtime);
   await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (workspace) =>
-    workspace.send({ type: "chooseHomePage", page: "FilesCard" }, sentBy("Person")))));
+    workspace.send({ type: "chooseHomePage", page: "PhotosAndMusic" }, sentBy("Person")))));
   await expect.poll(() => document.querySelector(`img[alt="${photo.name}"]`)).not.toBeNull();
-  await act(() => userEvent.click(page.getByRole("button", { name: /^Files\b/ })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Photos\b/ })));
   const tap = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
   await tap("Garden.jpg");
   await tap("Delete");
+  await tap("Delete photo");
   await expect.element(page.getByText("This photo wasn’t deleted.")).toBeVisible();
   await expect.element(page.getByRole("img", { name: photo.name })).toBeVisible();
   await tap("Try again");
   await expect.poll(() => removals).toEqual([photo.id, photo.id]);
-  await expect.element(page.getByRole("button", { name: "Import photo" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Add a photo" })).toBeVisible();
   expect(page.getByRole("button", { name: photo.name }).query()).toBeNull();
+  // spec/app/files.md, "Delete takes the photo or paper away at once, with Undo, and does not delete its source email"
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  await expect.element(undo).toBeVisible();
+  expect(forgotten).toEqual([]);
+  await expect.poll(() => forgotten, { timeout: 15_000 }).toEqual([photo.id]);
+  await expect.element(undo).not.toBeInTheDocument();
 
   const handoff = () => act(() => { incoming = request; notify(); return Promise.resolve(); });
-  await tap("Close Files");
+  await tap("Close Photos");
+  await tap("Page 3");
   await expect.element(page.getByText("No photos yet")).toBeVisible();
   await handoff();
   await tap("Cancel");
@@ -285,23 +374,30 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
   await expect.element(page.getByRole("status").filter({ hasText: "The attachment couldn’t be saved." })).toBeVisible();
   expect(entries).toEqual([]);
   await tap("Save attachment");
-  await expect.element(page.getByRole("button", { name: "Import photo" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Add a file" })).toBeVisible();
   await handoff();
   await tap("Save attachment");
-  await expect.element(page.getByRole("button", { name: "Import photo" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Add a file" })).toBeVisible();
   expect(entries).toEqual([attachment]);
   expect(transfers).toEqual([request, request, request]);
-});
+  // spec/app/notices.md, "A notice stays its whole lifetime unless the person closes it or acts"
+  const savedNote = page.getByText(/^Saved in (Files|Photos|Documents)\.$/);
+  await expect.element(savedNote).toBeVisible();
+  await expect.element(savedNote, { timeout: 15_000 }).not.toBeInTheDocument();
+}, 45_000);
 
 it('Use a standalone vault and private typed guidance (spec/app/index.md, "Story: Manage my saved passwords privately")', async () => {
   let lockRequests = 0;
   let needsMigration = true;
+  let lostKey = false;
   let saved = { id: "first-login", revision: 4, updatedAt: 1, label: "Utility account", username: "Pat", bindings: [] };
   let shown = false;
   const vault: PasswordVault = {
     status: () => Promise.resolve(needsMigration
-      ? { ...foregroundVault, locked: true, reason: "legacy-authorization-required" }
-      : foregroundVault),
+      ? { ...foregroundVault, locked: true, reason: "key-authorization-required" }
+      : lostKey
+        ? { ...foregroundVault, locked: true, reason: "stored-key-unavailable" }
+        : foregroundVault),
     lock: () => { lockRequests += 1; return Promise.resolve(); },
     unlock: () => {
       if (!needsMigration) return Promise.reject(new Error("The existing sign-in was already migrated"));
@@ -359,10 +455,19 @@ it('Use a standalone vault and private typed guidance (spec/app/index.md, "Story
   await expect.element(page.getByRole("button", { name: /^Passwords\b/ })).not.toBeInTheDocument();
   await swipe("left");
   await expect.element(page.getByRole("button", { name: "Page 3", exact: true })).toHaveAttribute("aria-current", "true");
-  await expect.element(page.getByRole("button", { name: /^Files\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Photos\b/ })).toBeVisible();
+  await swipe("left");
+  await expect.element(page.getByRole("button", { name: "Page 4", exact: true })).toHaveAttribute("aria-current", "true");
+  await swipe("left");
+  await expect.element(page.getByRole("button", { name: "Page 5", exact: true })).toHaveAttribute("aria-current", "true");
+  await swipe("left");
+  await expect.element(page.getByRole("button", { name: "Page 6", exact: true })).toHaveAttribute("aria-current", "true");
+  await expect.element(page.getByRole("button", { name: /^Passwords\b/ })).not.toBeInTheDocument();
+  await swipe("left");
+  await expect.element(page.getByRole("button", { name: "Page 7", exact: true })).toHaveAttribute("aria-current", "true");
   await expect.element(page.getByRole("button", { name: /^Passwords\b/ })).toBeVisible();
   await swipe("right");
-  await expect.element(filesPage).toHaveAttribute("aria-current", "true");
+  await expect.element(page.getByRole("button", { name: "Page 6", exact: true })).toHaveAttribute("aria-current", "true");
   await act(() => userEvent.click(page.getByRole("button", { name: "More apps" })));
   await act(() => userEvent.click(page.getByRole("button", { name: /^Passwords\b/ })));
   await expect.element(page.getByRole("button", { name: "Add password" })).toBeEnabled();
@@ -372,84 +477,12 @@ it('Use a standalone vault and private typed guidance (spec/app/index.md, "Story
   await act(() => userEvent.type(draft, "Open passwords"));
   await act(() => userEvent.click(page.getByRole("button", { name: "Send", exact: true })));
   await expect.element(page.getByRole("button", { name: "Add password" })).toBeEnabled();
-});
-
-it('Use private sign-in in the standalone browser (spec/app/browser.md, "Story: Sign in privately on a website")', async () => {
-  // spec/app/browserControls.md, "A new-mail hint belongs to one approved private visit"
-  const native = fakePlugin();
-  const cloud = inject("cloud");
-  const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
-  const headers = { Authorization: `Bearer ${secret}` };
-  const status = await fetch(new URL("/api/v1/eliza/google/status", cloud), { headers });
-  const connected = Schema.decodeUnknownSync(Schema.Struct({ connectionId: Schema.String, identity: Schema.Struct({ email: Schema.String }) }))(await status.json());
-  const account = { id: "sign-in-help-owner", email: connected.identity.email };
-  const browserFetch = window.fetch.bind(window);
-  const deliver = async (subject: string) => {
-    const delivered = await browserFetch(new URL("/fake/gmail/incoming", cloud), {
-      method: "POST", headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify({ to: account.email, from: "Synthetic delivery", fromEmail: "arrivals@grace.test",
-        subject, body: "Your appointment details are available." }),
-    });
-    expect(delivered.ok).toBe(true);
-  };
-  const grant = connected.connectionId;
-  const configuredApi: unknown = apiOrigin;
-  const api = typeof configuredApi === "string" && configuredApi ? new URL(configuredApi, window.location.href).origin : window.location.origin;
-  const requests: { grant: string | null; since: string | null; arrived: boolean; cursor: string }[] = [];
-  const provider = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
-    const url = new URL(input instanceof Request ? input.url : input, window.location.href);
-    if (url.origin !== api) return browserFetch(input, init);
-    switch (url.pathname) {
-      case "/api/auth/session": return Response.json({ account });
-      case "/api/v1/billing/limits": return Response.json(browserBillingSnapshot());
-      case "/api/v1/eliza/google/status": return Response.json({
-        accountId: account.id, provider: "google", side: "owner", mode: "cloud_managed", configured: true, connected: true,
-        identity: { email: account.email }, connectionId: grant, grantedCapabilities: ["google.gmail.triage"],
-      });
-      case "/api/v1/eliza/google/gmail/triage": {
-        const search = new URL("/api/v1/eliza/google/gmail/search", cloud);
-        search.searchParams.set("query", "in:inbox");
-        search.searchParams.set("grantId", grant);
-        const result = await browserFetch(search, { headers, signal: init?.signal });
-        if (!result.ok) return result;
-        const inbox = Schema.decodeUnknownSync(Schema.Struct({
-          messages: Schema.Array(Schema.Unknown), nextPageToken: Schema.NullOr(Schema.String),
-        }))(await result.json());
-        return Response.json({ accountId: account.id, ...inbox });
-      }
-      case "/api/v1/eliza/google/gmail/inbox-v1/arrival": {
-        expect(init?.method).toBe("GET");
-        expect(init?.body).toBeUndefined();
-        const result = await browserFetch(new URL(url.pathname + url.search, cloud), { headers, signal: init?.signal });
-        if (!result.ok) return result;
-        const { arrived, cursor } = Schema.decodeUnknownSync(Schema.Struct({ arrived: Schema.Boolean, cursor: Schema.String }))(await result.json());
-        requests.push({ grant: url.searchParams.get("grantId"), since: url.searchParams.get("cursor"), arrived, cursor });
-        return Response.json({ arrived, cursor });
-      }
-      default: return url.pathname.startsWith("/api/") ? new Response(null, { status: 404 }) : browserFetch(input, init);
-    }
-  });
-  try {
-    await deliver("Already delivered to Grace Email");
-    await signInPrivately(native, async (field, text) => {
-      await act(() => userEvent.clear(field));
-      await act(() => userEvent.type(field, text));
-    }, { native: false }, async () => {
-      await expect.poll(() => requests.some(({ since, arrived }) => since !== null && !arrived), { timeout: 12000 }).toBe(true);
-      await expect.element(page.getByRole("status").filter({ hasText: "Watching for new mail in your connected inbox." })).toBeVisible();
-      expect(page.getByText("New mail arrived", { exact: true }).query()).toBeNull();
-      await deliver("Ordinary inbox arrival");
-    });
-    const baseline = requests[0]?.cursor;
-    expect(requests.map(({ grant }) => grant)).toEqual(requests.map(() => grant));
-    expect(requests.map(({ since, arrived }) => ({ since, arrived }))).toEqual([
-      { since: null, arrived: false }, { since: null, arrived: false },
-      { since: baseline, arrived: false }, { since: baseline, arrived: true },
-    ]);
-    expect(requests.at(-1)?.cursor).not.toBe(baseline);
-  } finally {
-    provider.mockRestore();
-  }
+  lostKey = true;
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Passwords" })));
+  await askForPasswords();
+  await expect.element(page.getByText("This tablet can no longer open these saved passwords. Use each website’s password recovery.")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Add password" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Open saved passwords" })).not.toBeInTheDocument();
 });
 
 const passwordBackupApproval = {
@@ -466,45 +499,29 @@ function approvedBackupReturn() {
 }
 
 it('A tablet sign-in always goes through Google, never Grace\'s Settings (spec/app/setup.md, "Story: Sign in to Grace and manage my subscription")', async () => {
-  const original = location.href;
-  const saved = ["grace-device-sign-in", "grace-tablet-visit"].map((key) => [key, sessionStorage.getItem(key)] as const);
+  const authorized: unknown[] = [];
+  let webSignedIn = true;
+  let loggedOut = 0;
+  const googleStart = new URL(`${apiOrigin}/api/auth/google/start`, location.href).href;
+  const { original, went, runtimes, root } = await tabletReturnHarness(
+    ["*/api/auth/google/start*", "https://app.graceforseniors.com/android/auth/callback*"],
+    async (path, input, init, network) => {
+      if (path === "/api/auth/session") return Response.json({ account: webSignedIn ? { id: "tablet-owner", email: "tablet-owner@example.test" } : null });
+      if (path === "/api/auth/providers") return Response.json({ google: true, email: false, sms: false });
+      if (path === "/api/auth/refresh") return Response.json({ error: "authentication_required" }, { status: 401 });
+      if (path === "/api/auth/logout") { loggedOut += 1; webSignedIn = false; return new Response(null, { status: 204 }); }
+      if (path === "/api/auth/device/authorize") {
+        authorized.push(await new Response(init?.body).json());
+        return Response.json({ redirectUrl: "https://example.test/elsewhere" });
+      }
+      return network(input, init);
+    },
+  );
   const destination = new URL(original);
   destination.searchParams.set("device_challenge", "a".repeat(43));
   destination.searchParams.set("device_state", "b".repeat(43));
   destination.hash = "account";
   history.replaceState(null, "", destination);
-  const went: string[] = [];
-  const browser = webView.window;
-  const navigation = { get href() { return location.href; }, assign: (url: string | URL) => { went.push(String(url)); } };
-  webView.window = new Proxy(window, { get: (target, key) => (key === "location" ? navigation : Reflect.get(target, key) as unknown) });
-  const authorized: unknown[] = [];
-  let webSignedIn = true;
-  let loggedOut = 0;
-  const network = window.fetch.bind(window);
-  const service = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
-    const path = typeof input === "string" ? new URL(input, location.href).pathname : "";
-    if (path === "/api/auth/session") return Response.json({ account: webSignedIn ? { id: "tablet-owner", email: "tablet-owner@example.test" } : null });
-    if (path === "/api/auth/providers") return Response.json({ google: true, email: false, sms: false });
-    if (path === "/api/auth/refresh") return Response.json({ error: "authentication_required" }, { status: 401 });
-    if (path === "/api/auth/logout") { loggedOut += 1; webSignedIn = false; return new Response(null, { status: 204 }); }
-    if (path === "/api/auth/device/authorize") {
-      authorized.push(await new Response(init?.body).json());
-      return Response.json({ redirectUrl: "https://example.test/elsewhere" });
-    }
-    return network(input, init);
-  });
-  const runtimes: { dispose: () => Promise<void> }[] = [];
-  const host = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(host);
-  onTestFinished(async () => {
-    await act(() => Promise.resolve(root.unmount()));
-    await Promise.all(runtimes.map((one) => one.dispose()));
-    service.mockRestore();
-    webView.window = browser;
-    host.remove();
-    history.replaceState(null, "", original);
-    for (const [key, value] of saved) if (value === null) sessionStorage.removeItem(key); else sessionStorage.setItem(key, value);
-  });
 
   const visit = async (key: string) => {
     const runtime = ManagedRuntime.make(application(undefined));
@@ -512,7 +529,7 @@ it('A tablet sign-in always goes through Google, never Grace\'s Settings (spec/a
     await act(() => Promise.resolve(root.render(<App key={key} runtime={runtime} />)));
   };
   await visit("asked");
-  await expect.poll(() => went).toEqual([`${apiOrigin}/api/auth/google/start`]);
+  await expect.poll(() => went).toEqual([googleStart]);
   await expect.element(page.getByRole("button", { name: "Sign in on tablet" })).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Cancel tablet sign-in" })).not.toBeInTheDocument();
   await expect.element(page.getByRole("navigation", { name: "Settings" })).not.toBeInTheDocument();
@@ -530,7 +547,7 @@ it('A tablet sign-in always goes through Google, never Grace\'s Settings (spec/a
   signedOutAgain.hash = "account";
   history.replaceState(null, "", signedOutAgain);
   await visit("again");
-  await expect.poll(() => went).toEqual([`${apiOrigin}/api/auth/google/start`, went[1], `${apiOrigin}/api/auth/google/start`]);
+  await expect.poll(() => went).toEqual([googleStart, went[1], googleStart]);
   await expect.element(page.getByRole("button", { name: "Continue with Google" })).not.toBeInTheDocument();
 
   sessionStorage.removeItem("grace-device-sign-in");
@@ -540,7 +557,7 @@ it('A tablet sign-in always goes through Google, never Grace\'s Settings (spec/a
   connect.hash = "account";
   history.replaceState(null, "", connect);
   await visit("connect");
-  await expect.poll(() => went.slice(3)).toEqual([`${apiOrigin}/api/auth/google/start`]);
+  await expect.poll(() => went.slice(3)).toEqual([googleStart]);
 });
 
 it('Approve the shown account before returning to the tablet (spec/app/setup.md, "Story: Approve a password backup in my browser")', async () => {
@@ -561,7 +578,7 @@ it('Approve the shown account before returning to the tablet (spec/app/setup.md,
     await act(() => Promise.resolve(root.unmount()));
     element.remove();
   });
-  await act(() => Promise.resolve(root.render(<PasswordBackupConsent approval={approval} account={{ id: "owner", email: "owner@example.test", organizationId: "org-1" }} />)));
+  await act(() => Promise.resolve(root.render(<PasswordBackupConsent approval={approval} account={{ id: "owner", email: "owner@example.test" }} />)));
   expect(requests).toEqual([]);
   await act(async () => { await page.getByRole("button", { name: "Approve" }).click(); });
   await expect.element(page.getByRole("link", { name: "Return to Grace" })).toHaveAttribute("href", returned.href);
@@ -584,7 +601,7 @@ it('Refresh an email-only sign-in before approving a password backup (spec/app/s
       calls.push(pathname);
       return Response.json({});
     }
-    if (pathname === "/api/auth/session") return Response.json({ account: { id: "owner", email: "owner@example.test", organizationId: "org-1" } });
+    if (pathname === "/api/auth/session") return Response.json({ account: { id: "owner", email: "owner@example.test" } });
     if (pathname !== "/api/v1/app-auth/mobile/password-backup") return network(input, init);
     calls.push(pathname);
     if (++approves === 1) return new Response(null, { status: 401 });
@@ -596,7 +613,7 @@ it('Refresh an email-only sign-in before approving a password backup (spec/app/s
     await act(() => Promise.resolve(root.unmount()));
     element.remove();
   });
-  await act(() => Promise.resolve(root.render(<PasswordBackupConsent approval={approval} account={{ id: "owner", email: "owner@example.test", organizationId: "org-1" }}
+  await act(() => Promise.resolve(root.render(<PasswordBackupConsent approval={approval} account={{ id: "owner", email: "owner@example.test" }}
     providers={{ google: false, email: true, sms: false }} />)));
   await act(async () => { await page.getByRole("button", { name: "Approve" }).click(); });
   await act(async () => { await page.getByRole("button", { name: "Use email" }).click(); });
@@ -717,6 +734,8 @@ it('Open hosted chat and switch accounts (spec/app/conversation.md, "Story: Talk
     expect(await switching).toBe(true);
   });
 }, 60000);
+
+
 
 it('Use signed-in selections in a reviewed plan (spec/app/workspace.md, "Story: Follow one reviewed plan across apps")', async () => {
   // spec/app/setup.md, "Story: Read the Google mail and calendar I connected"
@@ -1056,11 +1075,12 @@ it('Use signed-in selections in a reviewed plan (spec/app/workspace.md, "Story: 
     await routeTo(page.getByRole("region", { name: "Review read plan" }));
     if (button("Collapse").query()) await tap(button("Collapse"));
     await tap(button("Start read plan"));
-    await tap(button("Allow Grace to read this browser"));
-    await tap(button("Resume Grace"));
+    await routeTo(page.getByRole("region", { name: "Task plan" }));
 
-    browserCookieOwner = firstOwner;
     const guide = button("Show me the link");
+    await routeTo(guide);
+    expect(await receipts()).toEqual([]);
+    browserCookieOwner = firstOwner;
     await tap(guide);
     await routeTo(page.getByRole("status", { name: "Link unavailable" }).getByText("The page or task changed. Ask me again on the page you want."));
     expect(ownerProbes).toBeGreaterThan(0);
@@ -1097,7 +1117,7 @@ it('Use signed-in selections in a reviewed plan (spec/app/workspace.md, "Story: 
     const pending = runtime.runPromise(Effect.flatMap(Conversation, (conversation) => conversation.checkGuidedRead()));
     try {
       await Effect.runPromise(probing.await);
-      await tap(button("Turn off browser reading"));
+      await tap(button("Close Grace"));
     } finally {
       resumeProbe.openUnsafe();
     }
@@ -1105,7 +1125,8 @@ it('Use signed-in selections in a reviewed plan (spec/app/workspace.md, "Story: 
     expect(await receipts()).toEqual([]);
 
     privatePage = false;
-    await tap(button("Allow Grace to read this browser"));
+    await tap(button("Ask Grace"));
+    if (button("Collapse").query()) await tap(button("Collapse"));
     await tap(button("Resume Grace"));
     await tap(button("Check page"));
     await expect.poll(receipts).toEqual(["Open page: " + browserUrl]);
@@ -1196,7 +1217,6 @@ it.each(["acknowledged", "lost"] as const)('Save a separately approved appointme
     await tap(button("Internet"));
     await visitExampleSite(native);
     await tap(button("Ask Grace"));
-    await tap(button("Allow Grace to read this browser"));
     await say(start);
     await routeTo(page.getByRole("region", { name: "Review read plan" }).getByText(start, { exact: true }));
     await tap(button("Collapse"));

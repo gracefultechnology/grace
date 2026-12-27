@@ -1,6 +1,7 @@
 // spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/mailboxes.md, "Story: Send from the right address"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"
 import { sentBy } from "../src/actors.auth.vibe";
-import { Effect, Fiber, Latch, Layer, ManagedRuntime, Schema } from "effect";
+import { Effect, Fiber, Latch, Layer, ManagedRuntime, Schema, Stream } from "effect";
+import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import { FetchHttpClient } from "effect/http";
 import { act } from "react";
 import { expect, inject, it, onTestFinished, vi } from "vitest";
@@ -11,17 +12,20 @@ import { tabUrl } from "../gen/app__browser.ts";
 import { approveSave, create, initial as emptyOccurrence, noDetails, noIdentity, save } from "../gen/app__calendar.ts";
 import { bindCalendar, initial as emptyCalendar, publishOccurrence, type CalendarView } from "../gen/app__calendarView.ts";
 import { parseStoredState as parseMail } from "../gen/app__email.ts";
-import { Machine as Setup } from "../gen/app__setup.effect.vibe";
+import { Schemas as EmailItemSchemas } from "../gen/app__emailItem.effect.vibe";
+import { Machine as Setup, planNotRead } from "../gen/app__setup.effect.vibe";
 import { type Event as WorkspaceEvent, Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { Email } from "../src/Email.tsx";
 import { RuntimeContext } from "../src/useApp.ts";
 import { application } from "../src/app.vibe";
+import { connector } from "../src/cloudConnector.vibe";
+import { browserCalendarLocks, Connector, SignInPage } from "../src/connector.vibe";
 import { FileEntry } from "../src/files.vibe";
 import { Instances } from "../src/instances.vibe";
 import { chooseMailLink } from "../src/mailLink.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
-import { client, expire, outage, script, signIn } from "./cloud.vibe";
-import { actOnScreen, allowOutlook, browserAccountResponse, connected, tabletView } from "./screen.tsx";
+import { client, expire, outage, script, signIn, visiting } from "./cloud.vibe";
+import { actOnScreen, allowOutlook, browserAccountResponse, connected, storedFiles, tabletView } from "./screen.tsx";
 import "../src/main.css";
 
 actOnScreen();
@@ -132,7 +136,7 @@ async function start(withAccounts = true, tabletCalendar?: CalendarView) {
       expect(restored.messages.map((message) => message.identity)).toEqual(expect.arrayContaining(box.messages.map((message) => message.identity)));
     },
     workspaceEvent: (event: WorkspaceEvent) => act(() => runtime.runPromise(Effect.flatMap(Workspaces, (desk) => desk.send(event, sentBy("Person"))))),
-    browserTabs: () => runtime.runPromise(Effect.flatMap(Workspaces, (desk) => Effect.map(desk.get(), (w) => w.browser.tabs.map((tab) => [tab.id, tabUrl(tab), tab.manualSignIn])))),
+    browserTabs: () => runtime.runPromise(Effect.flatMap(Workspaces, (desk) => Effect.map(desk.get(), (w) => w.browser.tabs.map((tab) => [tab.id, tabUrl(tab), tab.privateField])))),
     pendingLink: (account: number) => runtime.runPromise(Effect.gen(function*() {
       const shelf = yield* Instances;
       const box = yield* shelf.mail(account);
@@ -172,6 +176,20 @@ async function start(withAccounts = true, tabletCalendar?: CalendarView) {
   };
 }
 
+const deletedOnAnotherDevice = (secret: string, ref: string) => Effect.gen(function*() {
+  const account = { owner: outlook, provider: "Outlook", account: outlook } as const;
+  const mail = (yield* Connector).mail({ provider: "Outlook", address: outlook });
+  const listed = yield* Stream.runCollect(mail.list({ ...account, folder: "InboxFolder", query: "", generation: 1 }, () => 0));
+  const version = listed.find((m) => m.content.ref === ref)?.content.version ?? "";
+  const identity = yield* Schema.decodeUnknownEffect(EmailItemSchemas.ValidIdentity)({ ...account, ref });
+  return (yield* mail.change({ identity, change: "TrashMessage", revision: 0, version })).result;
+}).pipe(
+  Effect.provide(connector({ url: cloud, key: secret }, browserCalendarLocks(navigator)).pipe(
+    Layer.provide(Layer.effect(SignInPage, visiting([]))), Layer.provide(KeyValueStore.layerMemory),
+  )),
+  Effect.provide(client), Effect.runPromise,
+);
+
 const click = (target: Parameters<typeof userEvent.click>[0]) => act(() => userEvent.click(target));
 const folders = () => page.getByRole("navigation", { name: "Folders" });
 const row = (name: string) => folders().getByRole("button", { name: new RegExp(`^${name}`) });
@@ -183,6 +201,25 @@ const library = (owner: string, version: number) => new Promise<IDBDatabase>((re
   request.onsuccess = () => resolve(request.result);
   request.onerror = () => reject(new Error("The test could not open the file library", { cause: request.error }));
 });
+const SavedRows = Schema.Array(Schema.Struct({ entry: FileEntry, data: Schema.String }));
+const onDisk = async (owner: string, interrupted?: (typeof SavedRows.Type)[number]) => {
+  const db = await library(owner, 2);
+  try {
+    return await new Promise<{ files: typeof SavedRows.Type; held: readonly IDBValidKey[] }>((resolve, reject) => {
+      const transaction = db.transaction(["files", "held"], "readwrite");
+      if (interrupted) {
+        transaction.objectStore("files").put(interrupted);
+        transaction.objectStore("held").put(true, interrupted.entry.id);
+      }
+      const files = transaction.objectStore("files").getAll();
+      const held = transaction.objectStore("held").getAllKeys();
+      transaction.oncomplete = () => resolve({ files: Schema.decodeUnknownSync(SavedRows)(files.result), held: held.result });
+      transaction.onabort = () => reject(new Error("The test could not read the file library", { cause: transaction.error }));
+    });
+  } finally {
+    db.close();
+  }
+};
 const forgotten = (owner: string) => new Promise<void>((resolve, reject) => {
   const request = indexedDB.deleteDatabase("grace-files/" + owner);
   request.onsuccess = () => resolve();
@@ -383,28 +420,28 @@ it("See all my email in one place", async () => {
   await expect.element(page.getByRole("heading", { name: "Photo 2 of 3" })).toBeVisible();
   await expect.element(page.getByRole("img", { name: "Piano.png" })).toHaveAttribute("src", expect.stringMatching(png));
   const unsaved = page.getByRole("alert");
-  const blocking = await library(libraryOwner, 2);
+  const blocking = await library(libraryOwner, 3);
   try {
-    await click(page.getByRole("button", { name: "Save to Files" }));
+    await click(page.getByRole("button", { name: "Save to Photos" }));
     await expect.element(unsaved).toBeVisible();
     await expect.element(unsaved.getByRole("button", { name: "Try again" })).toBeVisible();
     await click(page.getByRole("button", { name: "Next photo" }));
     await expect.element(page.getByRole("heading", { name: "Photo 3 of 3" })).toBeVisible();
     await expect.element(unsaved).not.toBeInTheDocument();
-    await click(page.getByRole("button", { name: "Save to Files" }));
+    await click(page.getByRole("button", { name: "Save to Photos" }));
     await expect.element(unsaved).toBeVisible();
   } finally {
     blocking.close();
   }
   await forgotten(libraryOwner);
   await click(page.getByRole("button", { name: "Try again" }));
-  await expect.element(page.getByText("Saved to Files").first()).toBeVisible();
+  await expect.element(page.getByText("Saved to Photos").first()).toBeVisible();
   await click(page.getByRole("button", { name: "Previous photo" }));
   await expect.element(page.getByRole("heading", { name: "Photo 2 of 3" })).toBeVisible();
   await expect.element(unsaved).toBeVisible();
   await click(page.getByRole("button", { name: "Back to Ruth’s email" }));
-  await click(page.getByRole("button", { name: "Save all to Files" }));
-  await expect.element(page.getByText("3 photos saved to Files")).toBeVisible();
+  await click(page.getByRole("button", { name: "Save all to Photos" }));
+  await expect.element(page.getByText("3 photos saved to Photos")).toBeVisible();
   await click(page.getByRole("button", { name: "Back to Inbox" }));
   await expect.element(row("Gmail 3")).toBeVisible();
   // spec/app/email.md, "Each search or content read needs current access and the user's choice"
@@ -416,8 +453,8 @@ it("See all my email in one place", async () => {
   await expect.element(page.getByRole("heading", { name: "Visit form.pdf" })).toBeVisible();
   await expect.poll(() => document.querySelector("object[type='application/pdf']")?.getAttribute("data")).toMatch(/^data:application\/pdf;base64,JVBERi/);
   await expect.element(page.getByText("2 pages")).toBeVisible();
-  await click(page.getByRole("button", { name: "Save to Files" }));
-  await expect.element(page.getByText("Saved to Files").first()).toBeVisible();
+  await click(page.getByRole("button", { name: "Save to Documents" }));
+  await expect.element(page.getByText("Saved to Documents").first()).toBeVisible();
   await click(page.getByRole("button", { name: "Back to Main St Clinic’s email" }));
   await expect.element(page.getByText("Visit form.pdf")).toBeVisible();
   await click(page.getByRole("button", { name: "Back to Inbox" }));
@@ -470,28 +507,32 @@ it("See all my email in one place", async () => {
   await expect.poll(async () => (await company()).boxes.flatMap((b) => b.mail.filter((m) => m.subject === "Re: Thanksgiving dinner sign-up" && m.labels.includes("SENT")).map(() => b.address)), { timeout: 60_000 })
     .toEqual([outlook]);
   // spec/app/email.md, "Only the current approved draft may dispatch and an unknown send cannot retry"; spec/app/accounts.md, "Signing in again renews the same account"
-  await opened(/St\. Mark’s Church Office/, "Thanksgiving dinner sign-up");
-  await click(page.getByRole("button", { name: "Reply" }));
-  await act(() => userEvent.type(words(), "We will bring a pie."));
-  await Effect.runPromise(Effect.provide(expire(cloud, secret, outlook), client));
-  await click(page.getByRole("button", { name: "Send" }));
-  await expect.element(page.getByText("The email wasn’t sent. Check it and press Send again.")).toBeVisible();
-  await click(page.getByRole("button", { name: "Settings", exact: true }));
-  await click(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Email & calendar" }));
-  await click(page.getByRole("button", { name: /margaret@outlook\.com/ }));
-  await click(page.getByRole("button", { name: "Sign in again" }));
-  await expect.element(sheet).toBeVisible();
-  await expect.poll(() => outlookPage.mock.calls.length).toBe(2);
-  const renewed = await fetch(String(outlookPage.mock.calls[1][0]), { method: "POST", body: new URLSearchParams({ address: outlook, choice: "allow" }) });
-  expect(renewed.ok).toBe(true);
-  await expect.element(sheet).not.toBeInTheDocument();
-  await click(page.getByRole("button", { name: "Close Settings" }));
-  await expect.element(words()).toHaveValue("We will bring a pie.");
-  await act(() => userEvent.type(words(), " And a salad."));
-  await click(page.getByRole("button", { name: "Send" }));
-  await expect.element(page.getByText(/^Sent to St\. Mark/)).toBeVisible();
-  await expect.poll(async () => (await company()).boxes.flatMap((b) => b.mail.filter((m) => m.subject === "Re: Thanksgiving dinner sign-up" && m.labels.includes("SENT")).map(() => b.address)), { timeout: 60_000 })
-    .toEqual([outlook, outlook]);
+  const sent = [outlook];
+  for (const [written, added] of [["We will bring a pie.", ""], ["We will bring rolls.", " And a salad."]]) {
+    await opened(/St\. Mark’s Church Office/, "Thanksgiving dinner sign-up");
+    await click(page.getByRole("button", { name: "Reply" }));
+    await act(() => userEvent.type(words(), written));
+    await Effect.runPromise(Effect.provide(expire(cloud, secret, outlook), client));
+    await click(page.getByRole("button", { name: "Send" }));
+    await expect.element(page.getByText("The email wasn’t sent. Check it and press Send again.")).toBeVisible();
+    await click(page.getByRole("button", { name: "Settings", exact: true }));
+    await click(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Email & calendar" }));
+    await click(page.getByRole("button", { name: /margaret@outlook\.com/ }));
+    await click(page.getByRole("button", { name: "Sign in again" }));
+    await expect.element(sheet).toBeVisible();
+    await expect.poll(() => outlookPage.mock.calls.length).toBe(sent.length + 1);
+    const renewed = await fetch(String(outlookPage.mock.calls[sent.length][0]), { method: "POST", body: new URLSearchParams({ address: outlook, choice: "allow" }) });
+    expect(renewed.ok).toBe(true);
+    await expect.element(sheet).not.toBeInTheDocument();
+    await click(page.getByRole("button", { name: "Close Settings" }));
+    await expect.element(words()).toHaveValue(written);
+    if (added) await act(() => userEvent.type(words(), added));
+    await click(page.getByRole("button", { name: "Send" }));
+    await expect.element(page.getByText(/^Sent to St\. Mark/)).toBeVisible();
+    await expect.poll(async () => (await company()).boxes.flatMap((b) => b.mail.filter((m) => m.subject === "Re: Thanksgiving dinner sign-up" && m.labels.includes("SENT")).map(() => b.address)), { timeout: 60_000 })
+      .toEqual([...sent, outlook]);
+    sent.push(outlook);
+  }
   await expect.element(page.getByText("Outlook needs you to sign in again")).not.toBeInTheDocument();
 
   // spec/app/mailboxes.md, "A switched-off or removed account shows nothing anywhere"
@@ -503,45 +544,98 @@ it("See all my email in one place", async () => {
 
   await click(page.getByRole("button", { name: "Close Email" }));
   await expect.element(card).toHaveAccessibleDescription(/Your Riverside Power bill is ready/);
-  await click(page.getByRole("button", { name: "Page 2", exact: true }));
-  await click(page.getByRole("button", { name: /^Files/ }));
-  await expect.element(page.getByText("Sign in to see your files")).toBeVisible();
+  await click(page.getByRole("button", { name: "Page 3", exact: true }));
+  await click(page.getByRole("button", { name: /^Photos/ }));
+  await expect.element(page.getByText("Sign in to see your photos")).toBeVisible();
   await changeSession(true);
   const piano = page.getByRole("button", { name: "Piano.png", exact: true });
   await expect.element(piano).toBeVisible();
   await click(piano);
   await expect.element(page.getByRole("img", { name: "Piano.png" })).toHaveAttribute("src", expect.stringMatching(png));
   await changeSession(false);
-  await expect.element(page.getByText("Sign in to see your files")).toBeVisible();
+  await expect.element(page.getByText("Sign in to see your photos")).toBeVisible();
   await expect.element(page.getByRole("img", { name: "Piano.png" })).not.toBeInTheDocument();
   await changeSession(true);
   await expect.element(piano).toBeVisible();
-  // spec/app/files.md, "Sharing a photo opens a draft without sending it"; spec/app/email.md, "Attachment actions preserve exact asset and message identity"; spec/app/email.md, "Back and Close keep a composer worth keeping and close an empty one"
+  // spec/app/files.md, "Delete takes the photo or paper away at once, with Undo, and does not delete its source email"
+  const flowers = page.getByRole("button", { name: "Flowers.png", exact: true });
+  const closePhotos = page.getByRole("button", { name: "Close Photos" });
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  const deletePhoto = page.getByRole("button", { name: "Delete", exact: true });
+  const tapUndo = async () => {
+    await expect.element(undo).toBeVisible();
+    await click(undo);
+  };
+  const deleteFlowers = async () => {
+    await expect.element(flowers).toBeVisible();
+    await click(flowers);
+    await expect.element(deletePhoto).toBeVisible();
+    await click(deletePhoto);
+    await click(page.getByRole("button", { name: "Delete photo", exact: true }));
+    await expect.element(page.getByText("Photo deleted.")).toBeVisible();
+    await expect.element(flowers).not.toBeInTheDocument();
+  };
+  const beforeDelete = await onDisk(libraryOwner);
+  expect(beforeDelete.held).toEqual([]);
+  await deleteFlowers();
+  expect((await onDisk(libraryOwner)).held).toHaveLength(1);
+  await tapUndo();
+  await expect.element(page.getByText("Restored.")).toBeVisible();
+  expect(await onDisk(libraryOwner)).toEqual(beforeDelete);
+  await click(closePhotos);
+  await click(page.getByRole("button", { name: "Page 3", exact: true }));
+  await click(page.getByRole("button", { name: /^Photos/ }));
+  await click(flowers);
+  await expect.element(page.getByRole("img", { name: "Flowers.png" })).toHaveAttribute("src", expect.stringMatching(png));
+  await click(closePhotos);
+  await deleteFlowers();
+  await tapUndo();
+  await click(closePhotos);
+  await expect.poll(() => onDisk(libraryOwner)).toEqual(beforeDelete);
+  await click(page.getByRole("button", { name: "Page 3", exact: true }));
+  await click(page.getByRole("button", { name: /^Photos/ }));
+  await deleteFlowers();
+  await click(closePhotos);
+  const withoutFlowers = { files: beforeDelete.files.filter(({ entry }) => entry.name !== "Flowers.png"), held: [] };
+  await expect.poll(() => onDisk(libraryOwner)).toEqual(withoutFlowers);
+  const interrupted = beforeDelete.files.find(({ entry }) => entry.name === "Flowers.png");
+  if (!interrupted) throw new Error("Missing the deleted photo");
+  await onDisk(libraryOwner, interrupted);
+  await click(page.getByRole("button", { name: "Page 3", exact: true }));
+  await click(page.getByRole("button", { name: /^Photos/ }));
+  await expect.element(piano).toBeVisible();
+  await expect.element(flowers).not.toBeInTheDocument();
+  await expect.poll(() => onDisk(libraryOwner)).toEqual(withoutFlowers);
+  // spec/app/files.md, "Email it to someone else opens a draft without sending it"; spec/app/email.md, "Attachment actions preserve exact asset and message identity"; spec/app/email.md, "Back and Close keep a composer worth keeping and close an empty one"
   await expect.element(page.getByText("From Ruth · Lunch on Sunday?")).toBeVisible();
-  await click(page.getByRole("radio", { name: "Documents" }));
+  await click(page.getByRole("button", { name: "Close Photos" }));
+  await click(page.getByRole("button", { name: "Page 6", exact: true }));
+  await click(page.getByRole("button", { name: /^Documents/ }));
   await expect.element(page.getByText(/^From Main St Clinic · Saved /)).toBeVisible();
-  await click(page.getByRole("radio", { name: "Photos" }));
-  await click(piano);
+  await click(page.getByRole("button", { name: "Close Documents" }));
+  await click(page.getByRole("button", { name: "Page 3", exact: true }));
   const share = page.getByRole("button", { name: "Share" });
   const recipients = page.getByRole("heading", { name: "Who is it to?" });
-  await expect.element(share).toBeVisible();
-  await click(share);
-  // spec/app/mailboxes.md, "Writing starts at Who is it to?, and Cc and Bcc show once opened or used"
-  await expect.element(recipients).toBeVisible();
+  const openPhotoEmailCompose = async () => {
+    await click(page.getByRole("button", { name: /^Photos/ }));
+    await click(piano);
+    await expect.element(share).toBeVisible();
+    await click(share);
+    await click(page.getByRole("button", { name: "Email it to someone else" }));
+    // spec/app/mailboxes.md, "Writing starts at Who is it to?, and Cc and Bcc show once opened or used"
+    await expect.element(recipients).toBeVisible();
+  };
+  await openPhotoEmailCompose();
   await click(page.getByRole("button", { name: "Back to Inbox" }));
   await expect.element(page.getByText("Email discarded")).toBeVisible();
   await expect.element(row("Inbox")).toHaveAttribute("aria-current", "page");
   await click(page.getByRole("button", { name: "Close Email" }));
-  await click(page.getByRole("button", { name: "Page 2", exact: true }));
-  await click(page.getByRole("button", { name: /^Files/ }));
-  await click(piano);
-  await expect.element(share).toBeVisible();
-  await click(share);
-  await expect.element(recipients).toBeVisible();
+  await click(page.getByRole("button", { name: "Page 3", exact: true }));
+  await openPhotoEmailCompose();
   await click(page.getByRole("button", { name: "Susan" }));
   await expect.element(subject()).toHaveValue("A photo");
   await expect.element(page.getByRole("img", { name: "Piano.png" })).toBeVisible();
-  const deviceFiles = await library(libraryOwner, 1);
+  const deviceFiles = await library(libraryOwner, 2);
   try {
     await new Promise<void>((resolve, reject) => {
       const transaction = deviceFiles.transaction("files", "readwrite");
@@ -551,7 +645,7 @@ it("See all my email in one place", async () => {
       const stored = store.getAll();
       stored.onsuccess = () => {
         try {
-          const row = Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ entry: FileEntry, data: Schema.String })))(stored.result)
+          const row = Schema.decodeUnknownSync(SavedRows)(stored.result)
             .find(({ entry }) => entry.name === "Piano.png");
           const source = row?.entry.source;
           if (!row || !source) throw new Error("Missing the saved source photo");
@@ -611,6 +705,44 @@ it("See all my email in one place", async () => {
     .toEqual([[{ filename: "Visit form.pdf" }]]);
 }, 600_000);
 
+// spec/app/email.md, "Switching folders clears the old query and starts a scoped listing"; spec/app/mailboxes.md, "The Home Email card says No email added yet, who needs to sign in, Last updated only while it can’t update, or how many are new"
+it("An email deleted on another device leaves the unread count and Home", async () => {
+  const { secret, company } = await start();
+  const card = page.getByRole("button", { name: /^Email/ });
+  const church = email(/St\. Mark’s Church Office/);
+  const search = page.getByRole("searchbox", { name: "Search email" });
+  const expectOnlyChurchGone = async () => {
+    await click(row("All inboxes"));
+    await expect.element(email(/Main St Clinic/)).toBeVisible();
+    await expect.element(church).not.toBeInTheDocument();
+    await expect.element(row("All inboxes 4")).toBeVisible();
+  };
+  await expect.element(card).toHaveAccessibleName(/5 new/);
+  await click(card);
+  await expect.element(row("Outlook 1")).toBeVisible();
+  await click(row("Sent"));
+  await expect.element(church).not.toBeInTheDocument();
+  const letter = (await company()).boxes.find((b) => b.address === outlook)?.mail.find((m) => m.labels.includes("INBOX"))?.externalId ?? "";
+  expect(await deletedOnAnotherDevice(secret, letter)).toBe("ChangeIdle");
+  await expect.element(row("All inboxes 5")).toBeVisible();
+  await expectOnlyChurchGone();
+  await expect.element(row("Outlook 1")).not.toBeInTheDocument();
+  await act(() => userEvent.fill(search, "clinic"));
+  await expect.element(email(/Ruth/)).not.toBeInTheDocument();
+  await expect.element(row("All inboxes 4")).toBeVisible();
+  await act(() => userEvent.fill(search, ""));
+  await expect.element(email(/Ruth/)).toBeVisible();
+  await click(page.getByRole("button", { name: "Close Email", exact: true }));
+  await expect.element(card).toHaveAccessibleName(/4 new/);
+
+  // spec/app/email.md, "Each search or content read needs current access and the user's choice"
+  await click(card);
+  await Effect.runPromise(Effect.provide(expire(cloud, secret, outlook), client));
+  await click(row("Sent"));
+  await expect.element(page.getByText("Outlook needs you to sign in again")).toBeVisible();
+  await expectOnlyChurchGone();
+});
+
 it("Write or reply and confirm before sending", async () => {
   const { secret, host, person, company, waitingTargets } = await start();
   const sent = async (title: string) => (await company()).boxes.flatMap((b) => b.mail.filter((m) => m.subject === title && m.labels.includes("SENT")).map((m) => ({ ...m, from: b.address })));
@@ -635,6 +767,10 @@ it("Write or reply and confirm before sending", async () => {
   // spec/app/mailboxes.md, "Changing From moves a draft never saved, whole and unapproved, and a saved draft stays"
   await writeTo("Susan");
   await act(() => userEvent.fill(subject(), "Sunday"));
+  // spec/app/email.md, "The visible Send button approves exactly the composer the user sees"
+  await act(() => userEvent.keyboard("{Enter}"));
+  await expect.element(words()).toHaveFocus();
+  await expect.element(words()).toHaveValue("");
   await act(() => userEvent.fill(words(), "See you on Sunday."));
   for (const extra of ["ann@family.test", "ben@family.test", "cleo@family.test", "dan@family.test"]) {
     await click(page.getByRole("button", { name: "Add to To" }));
@@ -655,6 +791,20 @@ it("Write or reply and confirm before sending", async () => {
   await expect.poll(async () => (await sent("Sunday")).map((m) => [m.from, m.bcc])).toEqual([[outlook, ["joan@family.test"]]]);
   // spec/app/accounts.md, "A new email comes from the account last used with that person, else the most used"
   await expect.poll(() => parseAccounts(JSON.parse(localStorage.getItem("accounts") ?? "null"))?.accounts.map((a) => [a.address, a.sent])).toEqual([[gmail, 1], [outlook, 1]]);
+
+  await writeTo("Susan");
+  await expect.element(page.getByRole("button", { name: outlook })).toBeVisible();
+  await click(page.getByRole("button", { name: "Remove Susan" }));
+  await act(() => userEvent.fill(subject(), "Not yet addressed"));
+  await act(() => userEvent.fill(words(), "Who shall I send this to?"));
+  await click(page.getByRole("button", { name: outlook }));
+  await click(page.getByRole("menuitemradio", { name: new RegExp(gmail) }));
+  await expect.element(page.getByRole("button", { name: gmail })).toBeVisible();
+  await expect.element(subject()).toHaveValue("Not yet addressed");
+  await expect.element(words()).toHaveValue("Who shall I send this to?");
+  await expect.element(page.getByRole("heading", { name: "Who is it to?" })).not.toBeInTheDocument();
+  await click(page.getByRole("button", { name: "Discard" }));
+  await expect.element(page.getByText("Email discarded")).toBeVisible();
 
   // spec/app/email.md, "Attachment actions preserve exact asset and message identity"
   await opened(/Main St Clinic/, "Reminder: your appointment tomorrow at 10 am");
@@ -869,12 +1019,13 @@ it(`Keep the latest draft count (spec/app/email.md, "Drafts shows the provider's
   const latches = () => ({ captured: Latch.makeUnsafe(), release: Latch.makeUnsafe(), settled: Latch.makeUnsafe() });
   let { captured, release, settled } = latches();
   const fetch = window.fetch.bind(window);
-  let hold = false;
+  let hold: "count" | "save" | undefined;
   const delayed: typeof fetch = async (input, init) => {
     const path = new URL(input instanceof Request ? input.url : input, location.href).pathname;
     const method = init?.method ?? (input instanceof Request ? input.method : "GET");
-    if (!hold || method !== "GET" || !path.endsWith("/inbox-v1/drafts")) return fetch(input, init);
-    hold = false;
+    const asked = method === "GET" && path.endsWith("/inbox-v1/drafts") ? "count" : method === "POST" && path.endsWith("/drafts") ? "save" : undefined;
+    if (hold === undefined || asked !== hold) return fetch(input, init);
+    hold = undefined;
     const held = { captured, release, settled };
     const reader = Fiber.getCurrent();
     if (!reader) throw new Error("The draft count has no active reader");
@@ -888,33 +1039,42 @@ it(`Keep the latest draft count (spec/app/email.md, "Drafts shows the provider's
   localStorage.setItem("accounts", JSON.stringify(connected(initial, "Gmail", gmail, "Gmail")));
   const app = application(undefined, undefined, { url: cloud, key: secret });
   const view = tabletView(ManagedRuntime.make(Layer.provide(app, Layer.succeed(FetchHttpClient.Fetch, delayed))));
-  const save = async (title: string, delayCount: boolean) => {
+  const save = async (title: string, delay?: "count" | "save") => {
     await click(page.getByRole("button", { name: "Write" }));
     const susan = page.getByRole("button", { name: "Susan", exact: true });
     await expect.element(susan).toBeVisible();
     await click(susan);
     await act(() => userEvent.fill(subject(), title));
-    hold = delayCount;
+    hold = delay;
     await click(page.getByRole("button", { name: "Back to Inbox" }));
   };
   try {
     await view.render();
     await click(page.getByRole("button", { name: /^Email/ }));
     await expect.element(email(/Main St Clinic/)).toBeVisible();
-    await save("Lunch tomorrow", true);
+    await save("Lunch tomorrow", "count");
     await Effect.runPromise(captured.await);
-    await save("Tea next week", false);
+    await save("Tea next week");
     await expect.element(row("Drafts 2")).toBeVisible();
     await act(async () => { release.openUnsafe(); await Effect.runPromise(settled.await); });
     await expect.element(row("Drafts 2")).toBeVisible();
 
     ({ captured, release, settled } = latches());
-    await save("Coffee on Monday", true);
+    await save("Coffee on Monday", "count");
     await Effect.runPromise(captured.await);
     await opened(/Main St Clinic/, "Reminder: your appointment tomorrow at 10 am");
     await act(async () => { release.openUnsafe(); await Effect.runPromise(settled.await); });
     await click(page.getByRole("button", { name: "Back to Inbox" }));
     await expect.element(row("Drafts 3")).toBeVisible();
+
+    // spec/app/email.md, "A reply is addressed to the selected message's verified reply-to"
+    ({ captured, release, settled } = latches());
+    await save("Cards on Friday", "save");
+    await Effect.runPromise(captured.await);
+    await opened(/Ruth/, "Lunch on Sunday?");
+    await expect.element(page.getByRole("button", { name: "Reply" })).not.toBeInTheDocument();
+    await act(() => { release.openUnsafe(); return Promise.resolve(); });
+    await expect.element(page.getByRole("button", { name: "Reply" })).toBeVisible();
   } finally {
     release.openUnsafe();
     await view.dispose();
@@ -1038,6 +1198,9 @@ it('Review an unsent reply (spec/app/email.md, "Only the current approved draft 
   await expect.poll(sentCopies, { timeout: 15_000 }).toHaveLength(3);
   await expect.poll(() => state()?.outbox, { timeout: 15_000 }).toEqual([]);
   await host("Offline");
+  const sentNotice = page.getByRole("status").filter({ hasText: "was sent" }).getByRole("button", { name: "Close", exact: true });
+  if (sentNotice.query()) await click(sentNotice);
+  await expect.element(page.getByRole("status").filter({ hasText: "Grace and email need it." })).not.toBeInTheDocument();
   await replyAgain("This one is refused.");
   await click(send);
   await writeTo("Susan");
@@ -1092,11 +1255,17 @@ it('Review an unsent reply (spec/app/email.md, "Only the current approved draft 
 
 it('Open a link from the email I chose (spec/app/handoffs.md, "A link Email released opens in a new Browser tab, and no other link does")', async () => {
   // spec/app/email.md, "A scam warning needs current evidence and holds that message's links"
-  const { person, company, browserTabs, pendingLink, workspaceEvent } = await start();
+  const { secret, person, company, browserTabs, pendingLink, workspaceEvent, providerComponent, restart } = await start();
   const before = await browserTabs();
   const sent = async () => (await company()).boxes.flatMap((box) => box.mail.filter((message) => message.labels.includes("SENT")).map((message) => message.externalId));
   const priorMail = await sent();
   const openEmail = () => click(page.getByRole("button", { name: /^Email/ }));
+  const reopenBill = async () => {
+    await workspaceEvent({ type: "visit", destination: "Home" });
+    await openEmail();
+    await click(page.getByRole("button", { name: "Back to Inbox" }));
+    await opened(/Riverside Power/, "Your Riverside Power bill is ready");
+  };
   const address = page.getByRole("textbox", { name: "Address", exact: true });
   const flagged = page.getByRole("link", { name: /confirm-password/ });
   const warning = page.getByRole("dialog", { name: "Open this link?" });
@@ -1132,14 +1301,7 @@ it('Open a link from the email I chose (spec/app/handoffs.md, "A link Email rele
   await expect.element(address).toHaveValue(target ?? "");
   const first = await browserTabs();
   expect(first.slice(0, -1)).toEqual(changedTabs);
-  await workspaceEvent({ type: "changePage", browserInput: { tag: "OpenPrivateSignIn", url: "https://utility.example" } });
-  await expect.element(page.getByRole("textbox", { name: "Private website address" })).toBeVisible();
-  const withPrivateTab = await browserTabs();
-  expect(withPrivateTab.at(-1)?.[2]).toBe(true);
-  await workspaceEvent({ type: "visit", destination: "Home" });
-  await openEmail();
-  await click(page.getByRole("button", { name: "Back to Inbox" }));
-  await opened(/Riverside Power/, "Your Riverside Power bill is ready");
+  await reopenBill();
   await expect.element(page.getByRole("link", { name: /\/statement\/\[print\]$/ })).toBeVisible();
   const ordinary = page.getByRole("link", { name: /\/bill\/#statement_\(journal\)$/ });
   await expect.element(ordinary).toBeVisible();
@@ -1147,10 +1309,72 @@ it('Open a link from the email I chose (spec/app/handoffs.md, "A link Email rele
   await click(ordinary);
   await expect.element(address).toHaveValue(destination ?? "");
   const after = await browserTabs();
-  expect(after.slice(0, -1)).toEqual(withPrivateTab);
+  expect(after.slice(0, -1)).toEqual(first);
   expect(after.at(-1)).toEqual([expect.any(Number), destination, false]);
   expect(await sent()).toEqual(priorMail);
-});
+
+  // spec/app/email.md, "A confirmed bill never flagged as a scam shows one bill row with Help me pay this bill"
+  // spec/app/bills.md, "Story: See a bill that came by email, and say if it is mine"
+  const deliver = (subject: string, body: string) => fetch(new URL("/fake/gmail/incoming", cloud), {
+    method: "POST", headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+    body: JSON.stringify({ to: gmail, from: "Utility Water", fromEmail: "billing@utility.example", subject, body }),
+  });
+  const due = new Date(Date.now() + 10 * 86_400_000).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+  await deliver("Your water bill payment receipt", "Thank you for your payment of $64.20. View your bill at https://utility.example/bill");
+  await deliver("Your water bill is ready", `Account ending in 4471. Amount due: $64.20. Due date: ${due}. Pay your bill at https://utility.example/pay`);
+  await deliver("Your water bill for the cottage is ready", `Account ending in 8820. Amount due: $12.10. Due date: ${due}. Pay your bill at https://utility.example/pay`);
+  await restart(() => undefined);
+  const saved = () => parseMail(JSON.parse(localStorage.getItem("mail/1") ?? "null"))?.bill;
+  const offered = page.getByRole("group", { name: "This looks like a bill from Utility Water", exact: true });
+  await openEmail();
+  await opened(/water bill payment receipt/, "Your water bill payment receipt");
+  await expect.poll(() => saved()?.origin).toBe("https://utility.example");
+  await expect.element(offered).not.toBeInTheDocument();
+  await click(page.getByRole("button", { name: "Back to Inbox" }));
+  await opened(/water bill for the cottage/, "Your water bill for the cottage is ready");
+  await click(offered.getByRole("button", { name: "Not now", exact: true }));
+  await expect.element(offered).not.toBeInTheDocument();
+  await expect.element(page.getByText(/Account ending in 8820/)).toBeVisible();
+  await click(page.getByRole("button", { name: "Back to Inbox" }));
+  await opened(/water bill is ready/, "Your water bill is ready");
+  await expect.element(offered).toHaveAttribute("data-quint", "billOffered");
+  await expect.element(offered.getByText(/\$64\.20/)).toBeVisible();
+  await expect.element(offered.getByText("Grace couldn’t check who sent this.")).toBeVisible();
+  const full = refusing((key) => key.startsWith("grace:bills:"));
+  const yes = offered.getByRole("button", { name: "Yes", exact: true });
+  await click(yes);
+  await expect.element(page.getByText("Grace couldn’t save that. Try again.", { exact: true })).toBeVisible();
+  await expect.element(yes).toBeVisible();
+  expect(saved()?.confirmed).toBe(false);
+  full.mockRestore();
+  await click(yes);
+  await expect.element(offered.getByText("To pay, ask me to open Utility Water by its name.")).toBeVisible();
+  await expect.element(yes).not.toBeInTheDocument();
+  await expect.poll(() => saved()?.confirmed).toBe(true);
+
+  await workspaceEvent({ type: "visit", destination: "Home" });
+  await openEmail();
+  await click(page.getByRole("button", { name: "Back to Inbox" }));
+  // spec/app/notices.md, "A notice stays its whole lifetime unless the person closes it or acts"
+  await opened(/Main St Clinic/, "Reminder: your appointment tomorrow at 10 am");
+  await expect.element(page.getByText("Visit form.pdf")).toBeVisible();
+  await Effect.runPromise(Effect.provide(outage(cloud, secret, true), client));
+  await click(page.getByRole("button", { name: "Open" }));
+  const unshown = page.getByText("This attachment couldn’t be shown");
+  await expect.element(unshown).toBeVisible();
+  await expect.element(unshown, { timeout: 15_000 }).not.toBeInTheDocument();
+  await Effect.runPromise(Effect.provide(outage(cloud, secret, false), client));
+  await click(page.getByRole("button", { name: "Back to Inbox" }));
+  await opened(/Riverside Power/, "Your Riverside Power bill is ready");
+  await providerComponent();
+  const ownPage = window.location.href;
+  onTestFinished(() => window.history.replaceState(undefined, "", ownPage));
+  window.history.replaceState(undefined, "", "#email");
+  await click(ordinary);
+  const unfollowed = page.getByText("This link couldn’t open.");
+  await expect.element(unfollowed).toBeVisible();
+  await expect.element(unfollowed, { timeout: 15_000 }).not.toBeInTheDocument();
+}, 90_000);
 
 it("Delete a message and recover it safely", async () => {
   const { secret, company, restart } = await start();
@@ -1176,16 +1400,19 @@ it("Delete a message and recover it safely", async () => {
   await click(page.getByRole("button", { name: "Back to Inbox" }));
 
   // spec/app/email.md, "Selected-message changes update the same canonical record and invalidate stale actions"
-  const restoreFromTrash = async (trashes: number) => {
-    await click(page.getByRole("button", { name: /^Email/ }));
-    await click(row("Trash"));
-    await expect.element(prize).toBeVisible();
-    expect((await company()).changes.filter((c) => c.receipt.kind === "trash")).toHaveLength(trashes);
+  const restorePrize = async () => {
     await opened(/Prize Desk/, "A message for Grace");
     await click(page.getByRole("button", { name: "Restore" }));
     await expect.poll(labels).toEqual([["INBOX"]]);
     await click(row("All inboxes"));
     await expect.element(prize).toBeVisible();
+  };
+  const restoreFromTrash = async (trashes: number) => {
+    await click(page.getByRole("button", { name: /^Email/ }));
+    await click(row("Trash"));
+    await expect.element(prize).toBeVisible();
+    expect((await company()).changes.filter((c) => c.receipt.kind === "trash")).toHaveLength(trashes);
+    await restorePrize();
   };
   await provider();
   await opened(/Prize Desk/, "A message for Grace");
@@ -1214,6 +1441,23 @@ it("Delete a message and recover it safely", async () => {
   await expect.poll(labels).toEqual([["INBOX"]]);
   await expect.element(prize).toBeVisible();
 
+  // spec/app/email.md, "Selected-message changes update the same canonical record and invalidate stale actions"
+  const billLabels = async () => (await company()).boxes.flatMap((b) => b.mail.filter((m) => m.externalId === "bill").map((m) => m.labels.filter((l) => l !== "UNREAD")));
+  const bill = email(/Riverside Power/);
+  await opened(/Prize Desk/, "A message for Grace");
+  await click(page.getByRole("button", { name: "Delete" }));
+  await expect.element(undo).toBeVisible();
+  await opened(/Riverside Power/, "Your Riverside Power bill is ready");
+  await click(page.getByRole("button", { name: "Delete" }));
+  await expect.poll(() => parseMail(JSON.parse(localStorage.getItem("mail/1") ?? "null"))?.messages.filter((r) => r.undoRevision !== -1).map((r) => r.identity.ref)).toEqual(["bill"]);
+  await click(undo);
+  await expect.element(bill).toBeVisible();
+  await expect.poll(billLabels).toEqual([["INBOX"]]);
+  expect(await labels()).toEqual([["TRASH"]]);
+  await expect.element(prize).not.toBeInTheDocument();
+  await click(row("Trash"));
+  await restorePrize();
+
   await openDeletedMessage();
   await click(page.getByRole("button", { name: "Restore" }));
   await expect.element(prize).not.toBeInTheDocument();
@@ -1231,21 +1475,21 @@ it('Take a photo for an email on the tablet (spec/app/files.md, "A photo taken o
   const lease = crypto.randomUUID();
   const taken = { id: crypto.randomUUID(), kind: "photo", name: "Garden.jpg", savedAt: Date.now(), pages: 0 };
   let entries: (typeof taken)[] = [];
+  let cameraAllowed = false;
   localStorage.clear();
   localStorage.setItem("accounts", JSON.stringify(connected(initial, "Gmail", gmail, "Gmail")));
   onTestFinished(() => localStorage.clear());
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true, url: cloud, key: secret,
     files: {
-      open: () => Promise.resolve({ lease }),
-      close: () => Promise.resolve(),
-      list: () => Promise.resolve({ entries }),
-      preview: ({ id, page: shown }) => Promise.resolve({ id, page: shown, image: `data:image/jpeg;base64,${jpeg}` }),
+      ...storedFiles(lease, () => entries, `data:image/jpeg;base64,${jpeg}`),
       content: ({ id }) => Promise.resolve({ id, mimeType: "image/jpeg", data: jpeg }),
-      capture: () => Promise.resolve(taken),
+      capture: () => cameraAllowed ? Promise.resolve(taken) : Promise.reject(Object.assign(new Error("Camera permission was declined"), { code: "camera_refused" })),
       commit: ({ id }) => { entries = [taken]; return Promise.resolve({ id }); },
       saveAttachments: () => Promise.reject(new Error("No mail attachment is saved in this journey")),
       remove: () => Promise.reject(new Error("No photo is removed in this journey")),
+      restore: () => Promise.reject(new Error("No photo is restored in this journey")),
+      forget: () => Promise.reject(new Error("No photo is removed in this journey")),
     },
   }));
   const view = tabletView(runtime);
@@ -1253,11 +1497,16 @@ it('Take a photo for an email on the tablet (spec/app/files.md, "A photo taken o
   await view.render();
   await expect.poll(async () => (await runtime.runPromise(Effect.flatMap(Setup, (setup) => setup.get()))).graceAccount.tag).toBe("AccountUnavailable");
   await act(() => runtime.runPromise(Effect.flatMap(Setup, (setup) => setup.send({ type: "reportGraceService",
-    report: { tag: "GraceSignedIn", accountId: "tablet-owner", email: gmail, name: "", plan: "PlanUnknown" }, link: { tag: "GoogleLinkUnknown" } }))));
+    report: { tag: "GraceSignedIn", accountId: "tablet-owner", email: gmail, name: "", plan: planNotRead }, link: { tag: "GoogleLinkUnknown" } }))));
   await click(page.getByRole("button", { name: /^Email/ }));
   await expect.element(email(/Main St Clinic/)).toBeVisible();
   await writeTo("Susan");
   await act(() => userEvent.fill(subject(), "The garden"));
+  await click(page.getByRole("button", { name: "Attach" }));
+  await click(page.getByRole("menuitem", { name: "Take a photo" }));
+  // spec/app/files.md, "A file that cannot be added says why in one plain line"
+  await expect.element(page.getByText("Grace can’t use the camera yet. Turn on Camera for Grace in the tablet’s settings.")).toBeVisible();
+  cameraAllowed = true;
   await click(page.getByRole("button", { name: "Attach" }));
   await click(page.getByRole("menuitem", { name: "Take a photo" }));
   await expect.element(page.getByRole("button", { name: "Remove Garden.jpg" })).toBeVisible();

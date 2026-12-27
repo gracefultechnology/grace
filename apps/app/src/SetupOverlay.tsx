@@ -1,11 +1,11 @@
-// spec/app/setup.md, "Inside a step, Grace follows the voice onboarding script"; spec/app/setup.md, "Working together is answered by voice alone, with no dock"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"
+// spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Inside a step, Grace follows the voice onboarding script"; spec/app/setup.md, "Working together is answered by voice alone, with no dock"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/network.md, "Story: Join the network I choose"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"
 import { AnswerChip, AnswerChips, Button, GraceOrb, Input, Progress, Spinner, Switch, UserBubble, WifiNetworkRow, cn } from "@repo/ui";
 import { Effect } from "effect";
 import { ChevronDown, ChevronLeft, ChevronUp, Volume2, VolumeX } from "lucide-react";
 import { type FormEvent, type ReactNode, useCallback, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { type Setup, canRetryEnd, showsSetUp } from "../gen/app__setup.ts";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
-import { boxed, canGoBack, chipsOf, ctxOf, lastOf, nodeNow, nodes, progressAt, sentences, steps } from "./setupScript.ts";
+import { boxed, canGoBack, chipsOf, ctxOf, keepsPassword, lastOf, nodeNow, nodes, progressAt, sentences, steps } from "./setupScript.ts";
 import { SetupSpeech } from "./setupSpeech.vibe";
 import { useRuntime, useSetupSelector, useSetupTalk } from "./useApp.ts";
 import { barWeights, voiceLevel } from "./voiceLevel.ts";
@@ -41,11 +41,11 @@ function LowerNav({ answers, skipping, shown, chosen, pick }: { answers: readonl
       {(skipping || answers.length > 0) && (
         <div style={{ visibility: shown ? undefined : "hidden" }} className={cn("flex items-center gap-4", shown && fadeIn)}>
           {answers.map((label) => (
-            <button key={label} type="button" data-label={label} onClick={() => chosen === undefined && pick(label, false)} className={cn(focusRing, backButton, outlined, "px-8 transition-opacity duration-300", chosen !== undefined && chosen !== label && "pointer-events-none opacity-0")}>
+            <button key={label} type="button" data-label={label} data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="answer" onClick={() => chosen === undefined && pick(label, false)} className={cn(focusRing, backButton, outlined, "px-8 transition-opacity duration-300", chosen !== undefined && chosen !== label && "pointer-events-none opacity-0")}>
               {label}
             </button>
           ))}
-          {skipping && <button type="button" onClick={() => chosen === undefined && pick("Skip", true)} className={cn(focusRing, backButton, outlined, "px-8 transition-opacity duration-300", chosen !== undefined && "pointer-events-none opacity-0")}>Skip</button>}
+          {skipping && <button type="button" data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="skip" onClick={() => chosen === undefined && pick("Skip", true)} className={cn(focusRing, backButton, outlined, "px-8 transition-opacity duration-300", chosen !== undefined && "pointer-events-none opacity-0")}>Skip</button>}
         </div>
       )}
     </div>
@@ -135,7 +135,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const [lessonOn, setLessonOn] = useState<string>();
   const [readyOn, setReadyOn] = useState<string>();
   const [hidden, setHidden] = useState(false);
-  const [typedFor, setTypedFor] = useState(() => ({ epoch: talk.epoch, id: lastOf(talk).id }));
+  const [typedFor, setTypedFor] = useState(() => ({ epoch: talk.epoch, id: lastOf(talk).id, network: ctxOf(talk).network }));
   const chipsRef = useRef<HTMLDivElement>(null);
   const [lift, setLift] = useState(0);
   const [, settle] = useReducer((n: number) => n + 1, 0);
@@ -169,22 +169,23 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const [partialFor, setPartialFor] = useState(talk.partial);
   if (partialFor !== talk.partial) {
     setPartialFor(talk.partial);
-    if (talk.partial !== undefined) setTyped(talk.partial);
+    if (talk.partial !== undefined && field !== "password") setTyped(talk.partial);
   }
   if (typedFor.epoch !== talk.epoch) {
-    setTypedFor({ epoch: talk.epoch, id: last.id });
-    setTyped(field ? String(ctx[field] ?? "") : "");
+    const keepTypedPassword = field === "password" && keepsPassword(typedFor.id) && typedFor.network === ctx.network;
+    setTypedFor({ epoch: talk.epoch, id: last.id, network: ctx.network });
+    if (!keepTypedPassword) setTyped(field && field !== "password" ? String(ctx[field] ?? "") : "");
   }
 
   if (setup.phase === "Ending" || setup.phase === "EndFailed") {
     const failed = setup.phase === "EndFailed";
     return (
-      <div className="fixed inset-0 z-25 flex flex-col items-center justify-center gap-9 overflow-hidden bg-gradient-frame-soft font-sans text-grace-ink">
+      <div data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="answer" className="fixed inset-0 z-25 flex flex-col items-center justify-center gap-9 overflow-hidden bg-gradient-frame-soft font-sans text-grace-ink">
         <GraceOrb glow="rest" size={88} />
         <h1 className="m-0 text-display font-semibold text-foreground">{failed ? "Your set-up couldn’t be saved yet." : "Saving…"}</h1>
         {failed && canRetryEnd(setup) && (
           <AnswerChips className="justify-center">
-            <AnswerChip onClick={() => void runtime.runPromise(Effect.flatMap(SetupOnboarding, (s) => s.retryEnd()))}>Try again</AnswerChip>
+            <AnswerChip data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="retryEnd" onClick={() => void runtime.runPromise(Effect.flatMap(SetupOnboarding, (s) => s.retryEnd()))}>Try again</AnswerChip>
           </AnswerChips>
         )}
       </div>
@@ -214,6 +215,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const quietWords = listeningWords === undefined ? undefined : listeningWords === "Listening. Say it, or type it." ? "Voice is off. Type your answer." : "Voice is off. Tap your answers.";
   const sample = last.id === "reading" || last.id === "readingAgain";
   const secret = last.id === "password";
+  const spokenDots = secret && typed === "" && ctx.spokenPasswordCount > 0 ? "•".repeat(ctx.spokenPasswordCount) : undefined;
   const typing = boxed(node);
   const numbers = node.mode === "digits";
   const showKeyboard = keyboard && typing;
@@ -229,7 +231,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     if (reply) return;
-    if (!typed.trim()) event?.currentTarget.querySelector("input")?.focus();
+    if (!typed.trim() && spokenDots === undefined) event?.currentTarget.querySelector("input")?.focus();
     speech((s) => s.submit(typed));
   };
   const at = progressAt(talk);
@@ -237,12 +239,12 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const bubbles = chipList.length > 0 && found.length === 0 && !cornerWays;
 
   return (
-    <div className="fixed inset-0 z-25 overflow-hidden bg-gradient-frame-soft font-sans text-grace-ink">
+    <div data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="answer" className="fixed inset-0 z-25 overflow-hidden bg-gradient-frame-soft font-sans text-grace-ink">
       <div className={cn("absolute inset-0 flex flex-col items-center px-16 pt-12 pb-12 transition-[padding] duration-300", sheet && "pr-[calc(50vw+40px)] pl-10")}>
         <div className="flex w-full flex-none items-center gap-6 [transform:translateZ(0)] isolate">
           <div className="flex min-w-max flex-1 basis-0">
             {canGoBack(talk) && (
-              <button type="button" onClick={() => !reply && speech((s) => s.back())} className={cn(focusRing, backButton, outlined)}>
+              <button type="button" data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="back" onClick={() => !reply && speech((s) => s.back())} className={cn(focusRing, backButton, outlined)}>
                 <ChevronLeft aria-hidden className={cn(buttonIcon, "-mr-[5px]")} strokeWidth={2.4} /> Back
               </button>
             )}
@@ -269,38 +271,44 @@ function SetupScreen({ setup }: { setup: Setup }) {
             {sample && !showKeyboard && (!alone || sizeWords) && <SampleWriting shown={sampleShown} />}
             {typing && !reply?.held && !alone && (
               <div data-lifts style={{ transform: shift ? `translateY(${String(-shift)}px)` : undefined }} onTransitionEnd={(event) => event.target === event.currentTarget && settle()} className="flex w-full max-w-[860px] flex-col items-center gap-6 transition-[transform] duration-300 ease-out">
-              <ListeningLine voice={ctx.voice} listening={listeningShown} quiet={quietWords} hearing={hearing && answering} replying={Boolean(reply)} talking={talkingView || !answering} />
-              <form ref={boxRef} onSubmit={submit} style={until(boxShown)} className={cn("flex w-full max-w-[860px] items-center gap-4", boxShown && fadeIn)}>
-                <div className="relative flex-1">
-                  <Input
-                    value={typed}
-                    disabled={busy}
-                    type={secret && hidden ? "password" : "text"}
-                    onChange={(event) => {
-                      const value = event.target.value;
-                      speech((s) => s.typing(value));
-                      setTyped(value);
-                    }}
-                    onFocus={() => speech((s) => s.typing(typed))}
-                    inputMode={numbers ? "numeric" : "text"}
-                    autoComplete="off"
-                    placeholder={node.label?.(ctx) ?? "Type your answer"}
-                    aria-label={node.label?.(ctx) ?? "Your answer"}
-                    className="h-16 w-full px-7 text-title font-semibold tracking-wide"
-                  />
-                </div>
-                {secret && (
-                  <button type="button" aria-pressed={hidden} onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()} onClick={() => setHidden((now) => !now)} className={cn(focusRing, backButton, outlined, "px-7")}>
-                    <span className="grid">
-                      <span className="col-start-1 row-start-1">{hidden ? "Show" : "Hide"}</span>
-                      <span aria-hidden className="invisible col-start-1 row-start-1">{hidden ? "Hide" : "Show"}</span>
-                    </span>
-                  </button>
-                )}
-                <Button type="submit" variant="main" size="pill" loading={busy} onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()} className="h-16 px-10 text-lead">
-                  Done
-                </Button>
-              </form>
+                <ListeningLine voice={ctx.voice} listening={listeningShown} quiet={quietWords} hearing={hearing && answering} replying={Boolean(reply)} talking={talkingView || !answering} />
+                <form ref={boxRef} onSubmit={submit} style={until(boxShown)} className={cn("flex w-full max-w-[860px] items-center gap-4", boxShown && fadeIn)}>
+                  <div className="relative flex-1">
+                    <Input
+                      value={spokenDots ?? typed}
+                      disabled={busy}
+                      type={secret && (hidden || spokenDots !== undefined) ? "password" : "text"}
+                      onChange={(event) => {
+                        const next = spokenDots !== undefined ? event.target.value.replace(/^•+/u, "") : event.target.value;
+                        speech((s) => s.typing(next));
+                        setTyped(next);
+                      }}
+                      onFocus={() => { if (spokenDots === undefined) speech((s) => s.typing(typed)); }}
+                      inputMode={numbers ? "numeric" : "text"}
+                      autoComplete="off"
+                      placeholder={node.label?.(ctx) ?? "Type your answer"}
+                      aria-label={node.label?.(ctx) ?? "Your answer"}
+                      className="h-16 w-full px-7 text-title font-semibold tracking-wide"
+                    />
+                  </div>
+                  {secret && spokenDots === undefined && (
+                    <button type="button" aria-pressed={hidden} onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()} onClick={() => setHidden((now) => !now)} className={cn(focusRing, backButton, outlined, "px-7")}>
+                      <span className="grid">
+                        <span className="col-start-1 row-start-1">{hidden ? "Show" : "Hide"}</span>
+                        <span aria-hidden className="invisible col-start-1 row-start-1">{hidden ? "Hide" : "Show"}</span>
+                      </span>
+                    </button>
+                  )}
+                  {secret ? (
+                    <Button type="submit" variant="main" size="pill" loading={busy} data-story='spec/app/network.md, "Story: Join the network I choose"' data-quint="join" onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()} className="h-16 px-10 text-lead">
+                      Done
+                    </Button>
+                  ) : (
+                    <Button type="submit" variant="main" size="pill" loading={busy} data-story='spec/app/setup.md, "Story: Set up my tablet"' data-quint="answer" onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()} className="h-16 px-10 text-lead">
+                      Done
+                    </Button>
+                  )}
+                </form>
               </div>
             )}
             {value !== undefined && !alone && (
@@ -313,7 +321,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
                 <ListeningLine voice={ctx.voice} listening={listeningShown} quiet={quietWords} hearing={hearing} replying={Boolean(reply)} talking={talkingView} under="mb-1" />
                 <NetworkList key={`${String(talk.epoch)}:${last.id}`} locked={Boolean(reply)} rows={found.map((network) => (
                   <div role="listitem" key={network.name}>
-                    <WifiNetworkRow name={network.name} signal={network.signal} locked={network.locked} onClick={() => pick(network.name, false)} chevron={false} className="bg-card shadow-sm [&_.font-bold]:font-semibold" />
+                    <WifiNetworkRow data-story='spec/app/network.md, "Story: Join the network I choose"' data-quint="choose" name={network.name} signal={network.signal} locked={network.locked} onClick={() => pick(network.name, false)} chevron={false} className="bg-card shadow-sm [&_.font-bold]:font-semibold" />
                   </div>
                 ))} />
               </div>
@@ -332,6 +340,8 @@ function SetupScreen({ setup }: { setup: Setup }) {
                         <AnswerChip
                           key={option.label}
                           data-label={option.label}
+                          data-story='spec/app/setup.md, "Story: Set up my tablet"'
+                          data-quint="answer"
                           onClick={() => !reply && pick(option.label, option.skip)}
                           className={cn(
                             "transition-[opacity,transform] duration-[400ms] ease-out [&_path]:transition-[fill,stroke] [&_path]:duration-200 [&_span]:transition-colors [&_span]:duration-200",

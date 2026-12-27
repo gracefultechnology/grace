@@ -3,7 +3,8 @@
 One machine instance owns one stable fact key in the durable local fact
 store. The store retains deleted keys as tombstones across restart; it does
 not reconstruct memory from chat. [Saved details](./savedDetails.md) holds
-these authoritative instances as the list she sees in Settings; Clear all
+these authoritative instances as the list she sees in Settings under What
+Grace remembers; Forget everything there is this model's Clear all, which
 applies the same deletion to every known key, including proposed facts, in
 one storage transaction. Provider records, browser sessions and
 unresolved payment evidence are different stores and are never parameters or

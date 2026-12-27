@@ -16,8 +16,12 @@ Grace's tablet: one indigo on lilac light and clear glass. A fixed 1280×800 pro
   ([D3](#d3-readable-by-ageing-eyes)): Grace's unspoken words are in full ink, never `pale`, which is left for decoration such as
   an empty card's icon.
 - **Meaning.** `primary` (indigo) is the one next step, the selected label and the focus ring. `guide` is
-  Grace pointing; `ok` done; `alert` today and what is due; `info` a neutral notice (the link blue);
-  `destructive` a warning about safety. `input`, a control's edge, stands 3:1 on what it sits on.
+  Grace pointing; `ok` done; `alert` today and what is due; `info` a neutral notice and Grace delivery receipt;
+  `destructive` a warning about safety; `signal` (chartreuse, paired with `signal-foreground`) live signals,
+  today/now pills and unread dots; `stop-ink` (paired with `stop-ink-foreground`) is reserved exclusively for
+  Stop Sharing and Stop Remote Help controls; `visit` marks calendar visits; `espresso` is warm title ink;
+  `surface-subtle` and `ok-soft`, `warn-soft`, `info-soft`, `destructive-soft`, `lavender-soft` provide quiet
+  tinted fills. `input`, a control's edge, stands 3:1 on what it sits on.
 - **Shape.** `radius` is 12px (`rounded-sm` 8 … `rounded-xl` 16); named radii by role: `rounded-row` 22,
   `rounded-window` 26, `rounded-card` 30, `rounded-menu` 38, `rounded-full` for every button.
 - **Type.** Figtree. Every size is a `text-*` token: `text-body` 20, `text-body-lg` 22, `text-lead` 24 (Grace's
@@ -26,7 +30,7 @@ Grace's tablet: one indigo on lilac light and clear glass. A fixed 1280×800 pro
   menus too. Compact detail text is 14px, controls are 18px and the sleep clock is 150px at the standard setting.
   A unitless line height follows the chosen size.
 - **Motion.** `press` with `ease-spring` for a tap (scale 1.05), `window` for a window changing size.
-- **Dark.** The tablet keeps its light look; `.dark` changes only the semantic colors, for tools around it.
+- **Dark.** `.dark`, or a dark system outside `.light`, flips every surface and ink so no text meets its own color; accent hues stay.
 
 Name a value by its token (`bg-primary`, `var(--primary)`), never by its value; a shadow, gradient or keyframe
 mixes its colour from one (`color-mix(in srgb, var(--primary) 12%, transparent)`). Where a literal color
@@ -259,6 +263,9 @@ icon ("Wi-Fi", "Account"), never "Settings", and the page repeats no title of it
 Grace's window: header (her name, Pause, Voice), the conversation, and the answer row (field, Send, Attach,
 Mic). Her bubbles are `bubble` with a tail; Margaret's are `user-ink`. Answer chips are Margaret's words
 not yet said: white, outlined in her ink, with her tail. While she speaks, `lavender` bars move.
+The Mic switch answers a tap at once: it says "Starting…", busy and still off, until Grace can hear, then "Mic on".
+What she attached sits above the answer row, one chip each: its name, its page and a cross. The whole chip takes it
+out again. One plain line under the chips says why something was not attached, or that a picture leaves the tablet.
 
 What the tablet says because she cannot, such as that she needs the internet, is in a grey `bubble-system` bubble and
 calls her Grace, never "I": lilac is only for her own words. Grey, not a warning colour: nothing is wrong or unsafe.
@@ -334,7 +341,7 @@ Pages that belong to someone else, such as Google's sign-in or a library's Wi‑
 
 ## Sheets
 
-A sign-in page Grace opens (an email company's, or a Wi‑Fi network's) is a sheet over the app window: `rounded-card`,
+An email company's sign-in page that Grace opens is a sheet over the app window: `rounded-card`,
 `shadow-dialog`, its header the site's name over its address with a lock, and its close on the right, where every
 Grace window closes, as a glass pill with ✕ and a word: "Close" when nothing is lost, "Cancel" when leaving stops the
 sign-in.
@@ -347,10 +354,10 @@ can talk, and her window opens over the sheet.
 ## Wi‑Fi
 
 Settings › Wi‑Fi's top card is the one network the tablet is on or joining, always the same raised card: Connecting…
-with a spinner, Connected with its signal, Couldn't connect with Try again, or Sign in when the network's page waits.
+with a spinner, Connected with its signal, Couldn't connect with Try again, or, when the network needs a sign-in page, a line that says this tablet can't open it.
 The network chosen moves up into it at once and leaves the list below. Offline, it reads "Not connected · Choose your
 network below", with no button: the networks are right there. The connected network opens to its own page, whose one
-action is Forget this network (`tinted-warn`), confirmed in a dialog. A network's sign-in page opens by itself.
+action is Forget this network (`tinted-warn`), confirmed in a dialog.
 
 The rail's Wi‑Fi mark follows the same states: the signal arcs lit to the network's strength while connected, lit
 in turn while joining, struck through in `destructive` while there is no internet.
@@ -439,59 +446,76 @@ it opens that network's page; with no internet it has no chevron, and Get help i
 
 ## Screens
 
-Each screen-level component's stories against the state of `prototype/index.html` that they show, by
-the line of the function that draws it. The prototype draws from today's date; the stories hold it at 8:56 or 8:57 PM
-on Friday, November 13, 2026. Open the story and that line side by side. Unless its row maps it, an `Empty` or
-`Placement …` story is the bare component and its props (`hdr()` 1885 draws the header's icon and title);
-"app only" marks a state the prototype does not draw, built in its look.
+Each screen-level component maps to its prototype surface across `prototype/index.html`, `prototype/grace.css`,
+`prototype/grace.js`, and the redesign layer (`prototype/layer/core.js`, `prototype/layer/layer.css`, and
+`prototype/layer/modules/*.js`, compiled into `prototype/Grace Redesign Prototype.html`). Stories hold the clock
+at 8:56 or 8:57 PM on Friday, November 13, 2026; "app only" marks a state the prototype does not draw directly,
+built in its look.
 
-| Component | Prototype state | Stories |
+### Core tablet screens
+
+| Component | Prototype source | Stories |
 | --- | --- | --- |
-| `TabletScreen` | `.device` and `#screen` (801) | Default: the bare `#screen`; In The Bezel, Device: `.device`'s 18px bezel; Background Frame: `.screen .sbg` |
-| `AppWindow` | `#awin` (1821), `axRender()` 2056, `hdr()` 1885 | Default: Email's inbox, `mailView()` 1940 at 1966–1971; Calendar: the week's Coming up list, `calView()` 1896 at 1916; With Back: an appointment, `C.detail` (1898–1899); Settings: `setView()` 2037 on `X.set.page` Text size (1809) |
-| `HomeScreen` | `render()` 1266, `homeCards()` 1874, `hmGeom()` 2297 mode G | Default: Home's first page; Layout Compact: `layout()` 1256 with Grace compact (`.home.cmp`); Page Files, Compact Page Files: `hmGo(1)` 2352; Layout Greeting: `.home.tight`, keyboard up; Reminder: `drawBanner()` 1865, `X.banner = "rem"` (2275); Offline: `X.online = false` |
-| `SleepScreen` | `drawSleep()` 2254 | Default: `X.wake`; Wake Word Off: `X.wake = false`; Nothing Next: no event ahead |
-| `StartupScreen` | app only: `.screen`, `.orb-w`, `.zzsleep` type, `.a-btn.prom` | Default, State Failed |
-| `GraceWindow` | `renderGrace()` 1173 in `.chat-white`, `dock()` 1646 | Default: Ask Grace full screen; Compact, Size Compact: `sizeCompact()` 1287; Conversation; Compact Question; Compact Question Listening: `.sugg.fade`; Compact Thinking; Compact Long Reply: `sizeCompact()`, `focusMsg()` 1290 |
-| `SetupStep` | app only, in Grace's window (`renderGrace()` 1173) | every step |
-| `BrowserWindow` | `#bwin` (819), `renderSite()` 1005 on `PAGES` (973) | Default: `PAGES.newtab`; Empty Go: app only, `PAGES.newtab` with the address bar's notice; Website Sign In: `signin`; Website Sign In Error: `signin` with `S.site.err` (1041); Website Account, Website Pay, Website Review, Website Payment Scheduled: `account`, `pay`, `review`, `done`; Grace Typing: `.addr.typing`; Loading With More Tabs, Page Failed: app only |
-| `NewTabPage` | `renderSite()` 1011, `.newtab` | Default; Recent Websites, Remove And Clear, Confirming Clear, Removable, Clearable: app only |
-| `CalendarApp` | `axRender()` 2056, `calView()` 1896 | Default, Week: `X.cal` (1799–1802); Month; Detail; Form, Form Picking A Time: `calForm()` 1918, Save ready once titled (`formsave` 2171); Form Saving: app only, `calForm()` with the Save pill's spinner; Form Save Failed: app only, `.a-caution` as `wifiPage()` 2002 shows a refusal; Tagged: each row's account, `evTag()` 2125; With Connect Banner, Month With Connect Banner: `calBanner()` 2124, the dark `acBan()` 2116 with Connect email and ✕; With A Draft: Grace's unconfirmed row, dashed `.a-new` (471), in `calView()` 1915–1916, as her draft puts it there (2134–2135); Added By Margaret: Margaret's own new appointment, which `formsave` (2172) rings with `axGuide()` 2072–2079 kind `confirm`, where saving an edit (2171) draws no ring |
-| `MailApp` | `axRender()` 2056, `mailView()` 1940 | Default: `X.mail.items`; Sent, Drafts, Trash: `X.mail.folder`; Search, Nothing Found: `.a-search`; Two Accounts, Moved To Trash: All inboxes and a row per account, `mailView()` 2035–2036, with the Moved to Trash toast and Undo; Offline, With Banners: `mailBanners()` 2117, an account to sign in to again (2119) and one still syncing (2120), while offline; Outbox: the Outbox folder while offline (2034); No Account: `mailEmpty()` 2123; Loading, Load Failed: app only |
-| `FilesApp` | `axRender()` 2056, `filesView()` 1982 | Default: `X.files` photos; Documents: `X.files.tab`; Found One Photo, Found One Document: `axGuide()` 2072–2079 kind `point` on the one match (2146); Which One, Nothing Matched, Loading, Load Failed: app only |
-| `SettingsApp` | `axRender()` 2056, `setView()` 2037 | Default: `X.set.page`; Voice; Wi Fi: `wifiPage()` 2002; Wi Fi Join: `X.wifi.join` (2004) on a network that needs an account, refused (`W.err`, 2006); Grace Points At Largest: `axGuide()` 2072–2079 kind `instruction`; No Email Yet, Add An Email, Email Account, Other Email: Email & calendar, `setView()` 2172 with `acHdr()` and `accPage()`, and `provGrid()` for Add an email (2129–2130); Not Saved, Brightness Not Changed, Account, Saved Details: app only |
-| `MailMessageView` | `mailView()` 1940 with `M.read` (1958) | Default: Susan's email from `X.mail.items` (1804) with its photos, `.a-attbar` (1963); Scam, Grace Points At The Warning: `m.scam`, `.a-caution` (1960), with `out.guide` (2148) kind `point` on that `caution`; Attachment: `m.files`, `.a-att` (1964); In Trash: Restore and Delete forever (1959); Grace Points At Save All: `out.guide` (2148) on `.a-attbar`; Loading, Couldn T Open, Photos Saved, Bill, Bill Confirmed: app only |
-| `MailCompose` | `mailView()` 1940 with `M.compose` (1945) | Default: `hdr('New email')` with Discard (1949), a photo in `.a-thumbs` (1955); Blank: nothing filled in; Attach Open: `c.menu`, `.apop` (1957); With Copies: the Cc and Bcc rows (1952); Reply: `c.replyTo` (1949); From, From Menu Open: the From row with two accounts, `fromFor()` and `c.fromMenu` (2015, 2375); Sending, Send Failed, Not Sure It Sent, Record Not Saved, Draft Not Saved: app only |
-| `MailRecipientPicker` | `mailView()` 1940 with `c.picker` (1946–1948) | Default: "Who is it to?" over `PEOPLE`; Searching: `c.pickq` (1948); A Copy: `c.pickFor` `cc` (1947) |
-| `PhotoViewer` | `mailView()` 1940 with `M.viewer` (1941–1942) | Default: the second of Susan's three photos; First, Last: the hidden arrow at either end (1942); Loading, Status Loading, Couldn T Show, Saved, Save Status Saving, Save Failed: app only |
-| `PdfViewer` | `mailView()` 1940 with `M.pdf` (1943–1944); `filesView()` 1982 with `F.pdf` (1985) | Default: the clinic's visit form from its email; From Files: a document in Files, with nothing to save (1985); Loading, Status Loading, Can T Show, Saved, Save Failed: app only |
-| `FilePhotoViewer` | `filesView()` 1982 with `X.files.view` (1983–1984) | Default: `X.files.view = 1`, the second photo of six; First, Last: the hidden arrow at either end (1984); Delete Failed: app only |
+| `TabletScreen` | `.device` and `#screen` (`prototype/index.html`, `prototype/grace.css`) | Default: the bare `#screen`; In The Bezel, Device: `.device`'s 18px bezel; Background Frame: `.screen .sbg` |
+| `AppWindow` | `#awin`, `axRender()`, `hdr()` (`prototype/grace.js`) | Default: Email's inbox (`mailView()`); Calendar: the week's Coming up list (`calView()`); With Back: an appointment (`C.detail`); Settings: `setView()` on `X.set.page` Text size |
+| `HomeScreen` | `render()`, `homeCards()`, `hmGeom()` mode G (`prototype/grace.js`, `prototype/layer/core.js`) | Default: Home's first page; Layout Compact: `.home.cmp` with Grace compact; Page Files, Compact Page Files: `hmGo(1)`; Layout Greeting: `.home.tight`, keyboard up; Reminder: `drawBanner()`; Offline: `X.online = false` |
+| `SleepScreen` | `drawSleep()` (`prototype/grace.js`) | Default: `X.wake`; Wake Word Off: `X.wake = false`; Nothing Next: no event ahead |
+| `GraceWindow` | `renderGrace()` in `.chat-white`, `dock()` (`prototype/grace.js`) | Default: Ask Grace full screen; Compact, Size Compact: `sizeCompact()`; Conversation; Compact Question; Compact Question Listening: `.sugg.fade`; Compact Thinking; Compact Long Reply: `sizeCompact()`, `focusMsg()` |
+| `SetupStep` | app only, in Grace's window (`renderGrace()`) | every step |
+| `BrowserWindow` | `#bwin`, `renderSite()` on `PAGES` (`prototype/grace.js`) | Default: `PAGES.newtab`; Empty Go: app only; Website Sign In / Error: `signin` with `S.site.err`; Website Account, Pay, Review, Payment Scheduled: `account`, `pay`, `review`, `done`; Grace Typing: `.addr.typing`; Loading With More Tabs, Page Failed: app only |
+| `NewTabPage` | `renderSite()`, `.newtab` (`prototype/grace.js`) | Default; Recent Websites, Remove And Clear, Confirming Clear, Removable, Clearable: app only |
+| `CalendarApp` | `axRender()`, `calView()` (`prototype/grace.js`, `prototype/layer/modules/calendar-additions.js`) | Default, Week, Month, Detail; Form, Form Picking A Time (`calForm()`, `formsave`); Form Saving / Save Failed: app only; Tagged (`evTag()`); With Connect Banner (`calBanner()`, `acBan()`); With A Draft (`.a-new`); Added By Margaret (`axGuide()` kind `confirm`) |
+| `MailApp` | `axRender()`, `mailView()` (`prototype/grace.js`, `prototype/layer/modules/email-additions.js`) | Default, Sent, Drafts, Trash (`X.mail.folder`); Search, Nothing Found (`.a-search`); Two Accounts, Moved To Trash (toast + Undo); Offline, With Banners (`mailBanners()`); Outbox; No Account (`mailEmpty()`); Loading, Load Failed: app only |
+| `FilesApp` | `axRender()`, `filesView()` (`prototype/grace.js`, `prototype/layer/modules/photos.js`, `documents.js`) | Default: Photos; Documents tab (`X.files.tab`); Found One Photo / Document (`axGuide()` kind `point`); Which One, Nothing Matched, Loading, Load Failed: app only |
+| `SettingsApp` | `axRender()`, `setView()` (`prototype/grace.js`, `prototype/layer/modules/settings-people.js`, `remembers.js`, `shortcuts.js`) | Default: Text size; Voice; Wi-Fi (`wifiPage()`); Wi-Fi Join (`X.wifi.join`, `W.err`); Grace Points At Largest (`axGuide()` kind `instruction`); Email & calendar (`acHdr()`, `accPage()`, `provGrid()`); Not Saved, Brightness Not Changed, Account, Saved Details: app only |
+| `MailMessageView` | `mailView()` with `M.read` (`prototype/grace.js`) | Default: Susan's email with photos (`.a-attbar`); Scam, Grace Points At The Warning (`m.scam`, `.a-caution`, `out.guide`); Attachment (`m.files`, `.a-att`); In Trash; Grace Points At Save All; Loading, Couldn't Open, Photos Saved, Bill, Bill Confirmed: app only |
+| `MailCompose` | `mailView()` with `M.compose` (`prototype/grace.js`) | Default: `hdr('New email')` with Discard and `.a-thumbs`; Blank; Attach Open (`c.menu`, `.apop`); With Copies; Reply (`c.replyTo`); From, From Menu Open (`fromFor()`, `c.fromMenu`); Sending, Send Failed, Not Sure It Sent, Record Not Saved, Draft Not Saved: app only |
+| `MailRecipientPicker` | `mailView()` with `c.picker` (`prototype/grace.js`) | Default: "Who is it to?" over `PEOPLE`; Searching (`c.pickq`); A Copy (`c.pickFor` `cc`) |
+| `PhotoViewer` | `mailView()` with `M.viewer` (`prototype/grace.js`) | Default, First, Last; Loading, Status Loading, Couldn't Show, Saved, Save Status Saving, Save Failed: app only |
+| `PdfViewer` | `mailView()` with `M.pdf`; `filesView()` with `F.pdf` (`prototype/grace.js`) | Default, From Files; Loading, Status Loading, Can't Show, Saved, Save Failed, Larger: app only |
+| `FilePhotoViewer` | `filesView()` with `X.files.view` (`prototype/grace.js`) | Default, First, Last; Larger, Delete Failed: app only |
 
-The parts below the screens copy these rules and lines of the prototype.
+### Redesign layer, Companion & Concierge screens
 
-| Component | Prototype |
+| Surface | Prototype module | Notes & UI primitives |
+| --- | --- | --- |
+| Home shortcuts (`HomeShortcutCluster`, `HomeShortcutTile`) | `prototype/layer/modules/shortcuts.js`, `shortcut-previews.js` | Two 2×2 quarter-tile clusters on the Home track (8 default web apps, up to 16 total, reflow without gaps), contextual browser toolbar pill, and Settings › Home shortcuts editor |
+| Reminders | `prototype/layer/modules/reminders.js`, `calendar-additions.js` | Home card, add/edit/detail/done/skip/snooze (15 min) flows, due-reminder wake sheet, and multi-time schedules |
+| Photos & Documents split | `prototype/layer/modules/photos.js`, `documents.js` | Dedicated Home cards over one library (`FilesApp`, `FilesCard`), photo slideshow, document scan/read-aloud/share, and bill handoff |
+| Passwords & Payment cards (`PasswordsCard`) | `prototype/layer/modules/passwords.js` | On-device password list, reveal/copy, payment cards, encrypted backup approval, and autofill |
+| Video calling & remote help (`RailCallTile`, `StopSafeZonePill`) | `prototype/layer/modules/calling.js` | Feature-flagged (`videoCallingEnabled`), 4-person cap, quiet hours, protected screens, and unoccluded `stop-ink` Stop Sharing pill |
+| Rides, Delivery & Home Services (`HomeServiceCard`) | `prototype/layer/modules/rides.js`, `delivery.js`, `services.js` | Concierge request/quote/review flows (rides, groceries & pharmacy refills, home trades) with spending limits and helper co-sign |
+| Safety / Hazard | `prototype/layer/modules/hazard.js` | Calm gas/water/smoke/urgent guidance with caregiver alert and offline relay retry |
+| People who help & What Grace remembers | `prototype/layer/modules/settings-people.js`, `remembers.js` | Care circle permissions, helper visibility, saved facts, and visited websites inside Settings |
+| Caregiver Companion (`CompanionTabBar`, `ApprovalCard`, `RemoteMirrorFrame`) | `prototype/layer/modules/companion.js`, `prototype/companion.html` | Three-tab mobile bottom bar (`Home` with sun icon, `Calendar`, `People`) with optional pending-count badges, Needs you approvals, Today digest, Care Plan on Margaret's page, and live screen mirror |
+| Cloud Concierge / Enclave Console | `prototype/concierge.html`, `prototype/concierge.js` | Operator console using shared `prototype/platform.css` semantic tokens (`--p-*`, `--font-weight-*`, `--outline-*-focus`) |
+
+### Supporting component references
+
+The parts below the screens follow these rules and selectors from `prototype/grace.css`, `prototype/grace.js`, and `prototype/layer/layer.css`.
+
+| Component | Prototype reference |
 | --- | --- |
-| `AddressBar` | `.addr` (89) in `.bz-bar` (435), whose `!important` glass outranks `.addr.typing` (273) |
-| `BrowserTab` | `.bz-tw` (82–85) |
-| `Button` | `.a-btn` capsule (474); disabled fades its label at full opacity, as `#ahdr [aria-disabled]` does (674) |
-| `CalendarApp` header | `#ahdr .pill.prom` (673), pressed `.pill:not(.prom)` (669–672), disabled keeps its indigo and white words (673–674); clear `#awin .aphdr .hgrp .pill:not(.prom)` (682); saving spinner white on the filled pill, as the filled working label's spinner (434); `axGuide()` on an `ev` row, kind `point` on Grace's draft (2136), `confirm` once she adds it (2137) and once Margaret saves a new one (`formsave` 2172) |
-| `CalendarDeleteDialog`, `CalendarApp` save error | `.a-caution` (493–494), as `wifiPage()` shows a refusal (2006) |
-| `CalendarEventForm` | `.spdo.sel` (621) over `.apop .spdo` (558, 615) |
-| `CalendarIcon` | `AXP` (1770), drawn by `axi()` (1786) |
-| `CalendarNav` | `.a-rb` (569, 659–661) |
-| `FilesApp` pointing | `axGuide()` kind `point` (2072–2079), target chosen at 2146 |
-| `MailMessageView` pointing | `axGuide()` kind `point` (2072–2079) |
-| `FilesCard` | `hmFilesInner()` (2283); compact `.home.cmp .lc[data-app="Files"]` (636–637) |
-| `HomeGreeting` | `.hgr`, `.hgr h2`, `.hgr .sub` (320–323); compact (390–392) |
-| `HomeMailRow` | compact `.home.cmp .lc[data-app="Email"] .lpanel span` (394) |
-| `HomeCalendarCard` | `.lc[data-app="Calendar"]` markup (817); compact `.home.cmp .lc[data-app="Calendar"]` (395, 400–401) |
-| `HomePager` | `hmChrome()` (2347); `.harrow`, `#hArrowL` (627–629, 653–655); `.hpager` (630–634, 648) |
-| `HomeScreen` layout | markup of `.home`, `.hgr` and the `.hgrid` cards (815–817); `.home` (230, 318), `.hgr` (320), `.hgrid` (324); beside the rail `.home`, `.hpager`, `.hfade`, `.hgr`, `.hgrid` (647–651); compact `.home.cmp` (389–401), its Files column (636); `.home.tight .hgrid` (429); transitions (389, 405–406); swipe (2361–2365) |
-| `InternetCard` | `#netThumb` in the cards' markup (817), compact (399) |
-| `LauncherCard` | `.lc` markup (817), `.lc` (325–327), its title and status (336–337), no live blur (440), `.lc .sheen` (330–331, 441–443) |
-| `MailAttachment` | `.a-att`, `.a-att .ft` (544–545) |
-| `Rail` | `.rail` (52, 305, 652) |
-| `RailPopover` | `.rpop` (506–515), drawn by `drawPop()` (1851) |
+| `AddressBar` | `.addr` in `.bz-bar` glass bar over `.addr.typing` |
+| `BrowserTab` | `.bz-tw` tab capsule |
+| `Button` | `.a-btn` capsule; disabled fades its label at full opacity (`grace-ink/38`), as `#ahdr [aria-disabled]` does |
+| `CalendarApp` header | `#ahdr .pill.prom`, pressed `.pill:not(.prom)`, clear `#awin .aphdr .hgrp .pill:not(.prom)`, saving spinner white on filled pill; `axGuide()` on an `ev` row (`point` on Grace's draft, `confirm` once added) |
+| `CalendarDeleteDialog`, `CalendarApp` save error | `.a-caution`, as `wifiPage()` shows a refusal |
+| `CalendarEventForm` | `.spdo.sel` over `.apop .spdo` |
+| `CalendarIcon` | `AXP` paths drawn by `axi()` |
+| `CalendarNav` | `.a-rb` segmented controls |
+| `FilesApp` & `MailMessageView` pointing | `axGuide()` kind `point` |
+| `FilesCard` | `hmFilesInner()`; compact `.home.cmp .lc[data-app="Files"]` |
+| `HomeGreeting` | `.hgr`, `.hgr h2`, `.hgr .sub`; compact `.home.cmp .hgr` |
+| `HomeMailRow` | compact `.home.cmp .lc[data-app="Email"] .lpanel span` |
+| `HomeCalendarCard` | `.lc[data-app="Calendar"]`; compact `.home.cmp .lc[data-app="Calendar"]` |
+| `HomePager` | `hmChrome()`, `.harrow`, `#hArrowL`, `.hpager`, `#hPager .gx-dot` |
+| `HomeScreen` layout | `.home`, `.hgr`, `.hgrid`, `.hpager`, `.hfade`; compact `.home.cmp`; `.home.tight .hgrid`; swipe handling |
+| `InternetCard` | `#netThumb` in card markup and compact mode |
+| `LauncherCard` | `.lc` title, status, no live blur, `.lc .sheen` |
+| `MailAttachment` | `.a-att`, `.a-att .ft` |
+| `Rail` | `.rail` left glass bar beside the app window |
+| `RailPopover` | `.rpop`, drawn by `drawPop()` |
 
 ## Proposals
 
@@ -680,7 +704,7 @@ this prose into tokens. To change the design, describe it, and have the change w
 | `card` | oklch(1 0 0) | oklch(0.235 0.021 297.2) |
 | `card-foreground` | oklch(0.247 0.031 273.1) | oklch(0.939 0.014 299.8) |
 | `popover` | oklch(1 0 0) | oklch(0.235 0.021 297.2) |
-| `popover-foreground` | oklch(0.191 0 0) | oklch(0.939 0.014 299.8) |
+| `popover-foreground` | oklch(0.247 0.031 273.1) | oklch(0.939 0.014 299.8) |
 | `primary` | oklch(0.346 0.088 291.7) | oklch(0.784 0.093 291.7) |
 | `primary-foreground` | oklch(1 0 0) | oklch(0.197 0.016 296.4) |
 | `secondary` | oklch(0.971 0.009 299.2) | oklch(0.288 0.029 296) |
@@ -697,98 +721,110 @@ this prose into tokens. To change the design, describe it, and have the change w
 | `ok` | oklch(0.514 0.117 153.6) | oklch(0.791 0.126 156.9) |
 | `warn` | oklch(0.521 0.138 41.8) | oklch(0.809 0.114 69.6) |
 | `info` | oklch(0.487 0.181 261.1) | oklch(0.78 0.1 261.1) |
-| `device` | oklch(0.201 0.014 298.2) | — |
-| `screen` | oklch(0.91 0.043 295.9) | — |
-| `glass` | oklch(1 0 0) | — |
-| `fade` | oklch(0.951 0.022 297.4) | — |
-| `sidebar` | oklch(0.99 0.005 297.7) | — |
-| `panel` | oklch(0.971 0.009 299.2) | — |
-| `caution` | oklch(0.975 0.012 29.9) | — |
-| `bubble` | oklch(0.917 0.045 296.6) | — |
-| `bubble-system` | oklch(0.935 0.006 297) | — |
-| `shade` | oklch(0.404 0.069 272.3) | — |
-| `scrim` | oklch(0.224 0.039 292.2) | — |
-| `chrome` | oklch(0.248 0.006 271.2) | — |
-| `chrome-muted` | oklch(0.369 0.007 240) | — |
-| `grace-ink` | oklch(0.191 0 0) | — |
-| `grace-title` | oklch(0.245 0.027 53.8) | — |
-| `user-ink` | oklch(0.294 0.022 300.3) | — |
-| `label-ink` | oklch(0.483 0.034 293.8) | — |
-| `lead-ink` | oklch(0.529 0.037 290.8) | — |
-| `subtle` | oklch(0.425 0.035 293.6) | — |
-| `greeting-sub` | oklch(0.549 0.029 268.6) | — |
-| `chevron` | oklch(0.521 0.042 293.4) | — |
-| `pale` | oklch(0.763 0.034 297) | — |
-| `site` | oklch(0.972 0.003 247.9) | — |
-| `favicon` | oklch(0.64 0.022 291.9) | — |
-| `site-brand` | oklch(0.347 0.073 256.7) | — |
-| `site-ink` | oklch(0.267 0.028 248.9) | — |
-| `site-muted` | oklch(0.458 0.027 248.4) | — |
-| `site-line` | oklch(0.926 0.007 247.9) | — |
-| `site-border` | oklch(0.852 0.012 252.1) | — |
-| `site-placeholder` | oklch(0.659 0.017 248.1) | — |
-| `site-error` | oklch(0.501 0.178 28.7) | — |
-| `site-ok` | oklch(0.514 0.117 153.6) | — |
-| `field-placeholder` | oklch(0.562 0 0) | — |
-| `dim` | oklch(0 0 0) | — |
-| `thumb-ring` | oklch(0.203 0.039 282.3) | — |
-| `calendar-shadow` | oklch(0.538 0.139 29.1) | — |
-| `guide-close` | oklch(0.409 0.043 291.4) | — |
-| `placeholder` | oklch(0.431 0.12 285) | — |
-| `address-placeholder` | oklch(0.498 0.009 253.9) | — |
-| `outside-day` | oklch(0.766 0.027 295.4) | — |
-| `link` | oklch(0.487 0.181 261.1) | — |
-| `primary-pressed` | oklch(0.411 0.131 288.3) | — |
-| `guide` | oklch(0.595 0.201 286.2) | — |
-| `lavender` | oklch(0.695 0.146 290.3) | — |
-| `unread` | oklch(0.567 0.181 292) | — |
-| `pager` | oklch(0.774 0.104 293.2) | — |
-| `rose` | oklch(0.652 0.178 8.4) | — |
-| `alert` | oklch(0.597 0.182 24.5) | — |
-| `offline` | oklch(0.551 0.19 27.2) | — |
-| `pdf` | oklch(0.915 0.015 298.5) | — |
-| `switch-off` | oklch(0.832 0.024 296.7) | — |
-| `track-off` | oklch(0.682 0.027 295.9) | — |
-| `keyboard` | oklch(0.865 0.014 295.3) | — |
-| `key-fn` | oklch(0.744 0.02 292.5) | — |
-| `key-pressed` | oklch(0.932 0.012 296.3) | — |
-| `key-mark` | oklch(0.944 0.027 297.3) | — |
-| `frame-lilac` | oklch(0.827 0.087 294) | — |
-| `frame-sky` | oklch(0.862 0.05 249.3) | — |
-| `frame-lime` | oklch(0.938 0.111 114.9) | — |
-| `frame-mauve` | oklch(0.857 0.067 303.4) | — |
-| `frame-from` | oklch(0.904 0.044 295.5) | — |
-| `frame-via` | oklch(0.92 0.023 252.2) | — |
-| `frame-to` | oklch(0.96 0.047 113.7) | — |
-| `ring-from` | oklch(0.759 0.059 295) | — |
-| `ring-via` | oklch(0.817 0.041 248.3) | — |
-| `ring-to` | oklch(0.935 0.145 113.5) | — |
-| `halo` | oklch(0.773 0.105 294.3) | — |
-| `orb-light` | oklch(0.788 0.124 298.3) | — |
-| `orb-mid` | oklch(0.688 0.172 293.2) | — |
-| `orb-deep` | oklch(0.625 0.19 290.3) | — |
-| `orb-mist` | oklch(0.927 0.04 296.7) | — |
-| `orb-blue` | oklch(0.692 0.149 257.9) | — |
-| `orb-pink` | oklch(0.713 0.172 351.8) | — |
-| `orb-haze` | oklch(0.872 0.071 296.6) | — |
-| `orb-veil` | oklch(0.908 0.051 297.7) | — |
-| `orb-violet` | oklch(0.653 0.166 288.5) | — |
-| `orb-glow` | oklch(0.764 0.125 294.2) | — |
-| `calendar-from` | oklch(0.746 0.136 37.7) | — |
-| `calendar-page` | oklch(0.955 0.014 304.1) | — |
-| `calendar-ink` | oklch(0.291 0.079 288.7) | — |
-| `calendar-ring` | oklch(0.521 0.088 311.7) | — |
-| `sleep-glow` | oklch(0.28 0.056 292.8) | — |
-| `sleep` | oklch(0.18 0.019 294.7) | — |
-| `sleep-ink` | oklch(0.943 0.016 297.5) | — |
-| `sleep-date` | oklch(0.83 0.037 296.2) | — |
-| `sleep-hint` | oklch(0.729 0.039 295.6) | — |
-| `avatar-1` | oklch(0.575 0.117 243.7) | — |
-| `avatar-2` | oklch(0.542 0.122 257.8) | — |
-| `avatar-3` | oklch(0.597 0.072 151.9) | — |
-| `avatar-4` | oklch(0.653 0.03 274.4) | — |
-| `avatar-5` | oklch(0.589 0.116 44.4) | — |
-| `avatar-6` | oklch(0.565 0.129 307.2) | — |
+| `device` | oklch(0.201 0.014 298.2) | oklch(0.14 0.014 298.2) |
+| `screen` | oklch(0.91 0.043 295.9) | oklch(0.17 0.02 296) |
+| `glass` | oklch(1 0 0) | oklch(0.262 0.025 296.5) |
+| `fade` | oklch(0.951 0.022 297.4) | oklch(0.25 0.025 297.4) |
+| `sidebar` | oklch(0.99 0.005 297.7) | oklch(0.215 0.018 297.7) |
+| `panel` | oklch(0.971 0.009 299.2) | oklch(0.262 0.024 299.2) |
+| `caution` | oklch(0.975 0.012 29.9) | oklch(0.26 0.05 29.9) |
+| `bubble` | oklch(0.917 0.045 296.6) | oklch(0.32 0.05 296.6) |
+| `bubble-system` | oklch(0.935 0.006 297) | oklch(0.28 0.008 297) |
+| `shade` | oklch(0.404 0.069 272.3) | oklch(0.08 0.02 272.3) |
+| `scrim` | oklch(0.224 0.039 292.2) | oklch(0.12 0.025 292.2) |
+| `chrome` | oklch(0.248 0.006 271.2) | oklch(0.9 0.008 271.2) |
+| `chrome-muted` | oklch(0.369 0.007 240) | oklch(0.78 0.01 240) |
+| `grace-ink` | oklch(0.215 0.02 285) | oklch(0.939 0.014 299.8) |
+| `grace-title` | oklch(0.245 0.027 53.8) | oklch(0.88 0.04 53.8) |
+| `user-ink` | oklch(0.294 0.022 300.3) | oklch(0.84 0.03 300.3) |
+| `label-ink` | oklch(0.483 0.034 293.8) | oklch(0.78 0.034 293.8) |
+| `lead-ink` | oklch(0.529 0.037 290.8) | oklch(0.76 0.037 290.8) |
+| `subtle` | oklch(0.425 0.035 293.6) | oklch(0.78 0.035 293.6) |
+| `greeting-sub` | oklch(0.549 0.029 268.6) | oklch(0.74 0.029 268.6) |
+| `chevron` | oklch(0.521 0.042 293.4) | oklch(0.72 0.042 293.4) |
+| `pale` | oklch(0.763 0.034 297) | oklch(0.6 0.03 297) |
+| `site` | oklch(0.972 0.003 247.9) | oklch(0.21 0.01 248) |
+| `favicon` | oklch(0.64 0.022 291.9) | oklch(0.68 0.022 291.9) |
+| `site-brand` | oklch(0.347 0.073 256.7) | oklch(0.78 0.07 256.7) |
+| `site-ink` | oklch(0.267 0.028 248.9) | oklch(0.92 0.01 248.9) |
+| `site-muted` | oklch(0.458 0.027 248.4) | oklch(0.75 0.02 248.4) |
+| `site-line` | oklch(0.926 0.007 247.9) | oklch(0.3 0.01 247.9) |
+| `site-border` | oklch(0.852 0.012 252.1) | oklch(0.38 0.015 252.1) |
+| `site-placeholder` | oklch(0.659 0.017 248.1) | oklch(0.66 0.017 248.1) |
+| `site-error` | oklch(0.501 0.178 28.7) | oklch(0.73 0.14 25) |
+| `site-ok` | oklch(0.514 0.117 153.6) | oklch(0.79 0.12 157) |
+| `field-placeholder` | oklch(0.562 0 0) | oklch(0.72 0 0) |
+| `dim` | oklch(0 0 0) | oklch(0 0 0) |
+| `thumb-ring` | oklch(0.203 0.039 282.3) | oklch(0.85 0.03 282.3) |
+| `calendar-shadow` | oklch(0.538 0.139 29.1) | oklch(0.28 0.09 29.1) |
+| `guide-close` | oklch(0.409 0.043 291.4) | oklch(0.78 0.043 291.4) |
+| `placeholder` | oklch(0.431 0.12 285) | oklch(0.76 0.1 285) |
+| `address-placeholder` | oklch(0.498 0.009 253.9) | oklch(0.72 0.009 253.9) |
+| `outside-day` | oklch(0.766 0.027 295.4) | oklch(0.5 0.027 295.4) |
+| `link` | oklch(0.487 0.181 261.1) | oklch(0.78 0.1 261.1) |
+| `primary-pressed` | oklch(0.411 0.131 288.3) | oklch(0.7 0.1 288.3) |
+| `guide` | oklch(0.595 0.201 286.2) | oklch(0.78 0.14 286.2) |
+| `lavender` | oklch(0.695 0.146 290.3) | oklch(0.75 0.14 290.3) |
+| `unread` | oklch(0.567 0.181 292) | oklch(0.72 0.15 292) |
+| `pager` | oklch(0.774 0.104 293.2) | oklch(0.62 0.08 293.2) |
+| `rose` | oklch(0.652 0.178 8.4) | oklch(0.74 0.16 8.4) |
+| `alert` | oklch(0.597 0.182 24.5) | oklch(0.72 0.17 24.5) |
+| `offline` | oklch(0.551 0.19 27.2) | oklch(0.72 0.17 27.2) |
+| `pdf` | oklch(0.915 0.015 298.5) | oklch(0.3 0.015 298.5) |
+| `switch-off` | oklch(0.832 0.024 296.7) | oklch(0.4 0.024 296.7) |
+| `track-off` | oklch(0.682 0.027 295.9) | oklch(0.5 0.027 295.9) |
+| `keyboard` | oklch(0.865 0.014 295.3) | oklch(0.3 0.014 295.3) |
+| `key-fn` | oklch(0.744 0.02 292.5) | oklch(0.36 0.02 292.5) |
+| `key-pressed` | oklch(0.932 0.012 296.3) | oklch(0.42 0.012 296.3) |
+| `key-mark` | oklch(0.944 0.027 297.3) | oklch(0.33 0.027 297.3) |
+| `frame-lilac` | oklch(0.827 0.087 294) | oklch(0.38 0.08 294) |
+| `frame-sky` | oklch(0.862 0.05 249.3) | oklch(0.36 0.05 249.3) |
+| `frame-lime` | oklch(0.938 0.111 114.9) | oklch(0.34 0.08 114.9) |
+| `frame-mauve` | oklch(0.857 0.067 303.4) | oklch(0.36 0.06 303.4) |
+| `frame-from` | oklch(0.904 0.044 295.5) | oklch(0.26 0.04 295.5) |
+| `frame-via` | oklch(0.92 0.023 252.2) | oklch(0.25 0.03 252.2) |
+| `frame-to` | oklch(0.96 0.047 113.7) | oklch(0.27 0.05 113.7) |
+| `ring-from` | oklch(0.759 0.059 295) | oklch(0.5 0.06 295) |
+| `ring-via` | oklch(0.817 0.041 248.3) | oklch(0.52 0.05 248.3) |
+| `ring-to` | oklch(0.935 0.145 113.5) | oklch(0.68 0.12 113.5) |
+| `halo` | oklch(0.773 0.105 294.3) | oklch(0.5 0.1 294.3) |
+| `orb-light` | oklch(0.788 0.124 298.3) | oklch(0.788 0.124 298.3) |
+| `orb-mid` | oklch(0.688 0.172 293.2) | oklch(0.688 0.172 293.2) |
+| `orb-deep` | oklch(0.625 0.19 290.3) | oklch(0.625 0.19 290.3) |
+| `orb-mist` | oklch(0.927 0.04 296.7) | oklch(0.36 0.06 296.7) |
+| `orb-blue` | oklch(0.692 0.149 257.9) | oklch(0.692 0.149 257.9) |
+| `orb-pink` | oklch(0.713 0.172 351.8) | oklch(0.713 0.172 351.8) |
+| `orb-haze` | oklch(0.872 0.071 296.6) | oklch(0.4 0.08 296.6) |
+| `orb-veil` | oklch(0.908 0.051 297.7) | oklch(0.34 0.06 297.7) |
+| `orb-violet` | oklch(0.653 0.166 288.5) | oklch(0.653 0.166 288.5) |
+| `orb-glow` | oklch(0.764 0.125 294.2) | oklch(0.764 0.125 294.2) |
+| `calendar-from` | oklch(0.746 0.136 37.7) | oklch(0.746 0.136 37.7) |
+| `calendar-page` | oklch(0.955 0.014 304.1) | oklch(0.26 0.02 304.1) |
+| `calendar-ink` | oklch(0.291 0.079 288.7) | oklch(0.9 0.05 288.7) |
+| `calendar-ring` | oklch(0.521 0.088 311.7) | oklch(0.7 0.088 311.7) |
+| `sleep-glow` | oklch(0.28 0.056 292.8) | oklch(0.28 0.056 292.8) |
+| `sleep` | oklch(0.18 0.019 294.7) | oklch(0.18 0.019 294.7) |
+| `sleep-ink` | oklch(0.943 0.016 297.5) | oklch(0.943 0.016 297.5) |
+| `sleep-date` | oklch(0.83 0.037 296.2) | oklch(0.83 0.037 296.2) |
+| `sleep-hint` | oklch(0.729 0.039 295.6) | oklch(0.729 0.039 295.6) |
+| `avatar-1` | oklch(0.575 0.117 243.7) | oklch(0.78 0.1 243.7) |
+| `avatar-2` | oklch(0.542 0.122 257.8) | oklch(0.78 0.1 257.8) |
+| `avatar-3` | oklch(0.597 0.072 151.9) | oklch(0.78 0.08 151.9) |
+| `avatar-4` | oklch(0.653 0.03 274.4) | oklch(0.78 0.03 274.4) |
+| `avatar-5` | oklch(0.589 0.116 44.4) | oklch(0.78 0.1 44.4) |
+| `avatar-6` | oklch(0.565 0.129 307.2) | oklch(0.78 0.1 307.2) |
+| `signal` | oklch(0.935 0.145 113.5) | oklch(0.892 0.145 113.5) |
+| `signal-foreground` | oklch(0.304 0.063 119.7) | oklch(0.245 0.052 119.7) |
+| `ok-soft` | oklch(0.941 0.029 159.9) | oklch(0.276 0.048 156.9) |
+| `warn-soft` | oklch(0.948 0.031 72.2) | oklch(0.292 0.052 69.6) |
+| `info-soft` | oklch(0.938 0.024 250.1) | oklch(0.278 0.048 261.1) |
+| `destructive-soft` | oklch(0.94 0.025 20.6) | oklch(0.278 0.062 25.3) |
+| `lavender-soft` | oklch(0.927 0.031 295.7) | oklch(0.286 0.048 291.7) |
+| `stop-ink` | oklch(0.191 0 0) | oklch(0.955 0 0) |
+| `stop-ink-foreground` | oklch(1 0 0) | oklch(0.191 0 0) |
+| `visit` | oklch(0.551 0.134 138.9) | oklch(0.768 0.134 138.9) |
+| `espresso` | oklch(0.347 0.038 49.7) | oklch(0.875 0.036 49.7) |
+| `surface-subtle` | oklch(0.954 0.014 299.8) | oklch(0.258 0.024 296.5) |
 
 | Token | Value |
 | --- | --- |
@@ -798,58 +834,58 @@ this prose into tokens. To change the design, describe it, and have the change w
 | `font.site` | Arial, Helvetica, sans-serif |
 | `shadow.sm` | 0 1px 2px color-mix(in srgb, var(--dim) 8%, transparent) |
 | `shadow.lg` | 0 12px 32px color-mix(in srgb, var(--dim) 18%, transparent) |
-| `shadow.float` | 0 1px 2px color-mix(in srgb, var(--primary) 5%, transparent), 0 4px 14px color-mix(in srgb, var(--primary) 6%, transparent) |
+| `shadow.float` | 0 1px 2px color-mix(in srgb, var(--shade) 5%, transparent), 0 4px 14px color-mix(in srgb, var(--shade) 6%, transparent) |
 | `shadow.elevation-glass` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 75%, transparent), inset 0 1.5px 1px color-mix(in srgb, var(--glass) 95%, transparent), inset 0 -1px 1px color-mix(in srgb, var(--glass) 35%, transparent) |
-| `shadow.glass-pressed` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 75%, transparent), inset 0 1.5px 1px color-mix(in srgb, var(--glass) 95%, transparent), inset 0 -1px 1px color-mix(in srgb, var(--glass) 35%, transparent), inset 0 0 0 1.5px color-mix(in srgb, var(--glass) 70%, transparent), 0 6px 18px color-mix(in srgb, var(--primary) 14%, transparent) |
-| `shadow.capsule` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 90%, transparent), inset 0 1.5px 1px var(--glass), 0 0 0 1px color-mix(in srgb, var(--primary) 10%, transparent), 0 4px 14px color-mix(in srgb, var(--primary) 12%, transparent) |
-| `shadow.liquid-glass` | inset 0 1.5px 0.5px color-mix(in srgb, var(--glass) 95%, transparent), inset 0 -1px 1px color-mix(in srgb, var(--glass) 55%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--glass) 45%, transparent), inset 0 -10px 18px -12px color-mix(in srgb, var(--primary) 10%, transparent), 0 0 0 0.5px color-mix(in srgb, var(--primary) 10%, transparent), 0 8px 24px color-mix(in srgb, var(--primary) 12%, transparent), 0 2px 4px color-mix(in srgb, var(--primary) 6%, transparent) |
-| `shadow.raised` | 0 1px 2px color-mix(in srgb, var(--primary) 8%, transparent), 0 4px 14px color-mix(in srgb, var(--primary) 12%, transparent) |
-| `shadow.prominent` | 0 1px 2px color-mix(in srgb, var(--primary) 10%, transparent), 0 4px 14px color-mix(in srgb, var(--primary) 18%, transparent) |
+| `shadow.glass-pressed` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 75%, transparent), inset 0 1.5px 1px color-mix(in srgb, var(--glass) 95%, transparent), inset 0 -1px 1px color-mix(in srgb, var(--glass) 35%, transparent), inset 0 0 0 1.5px color-mix(in srgb, var(--glass) 70%, transparent), 0 6px 18px color-mix(in srgb, var(--shade) 14%, transparent) |
+| `shadow.capsule` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 90%, transparent), inset 0 1.5px 1px var(--glass), 0 0 0 1px color-mix(in srgb, var(--shade) 10%, transparent), 0 4px 14px color-mix(in srgb, var(--shade) 12%, transparent) |
+| `shadow.liquid-glass` | inset 0 1.5px 0.5px color-mix(in srgb, var(--glass) 95%, transparent), inset 0 -1px 1px color-mix(in srgb, var(--glass) 55%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--glass) 45%, transparent), inset 0 -10px 18px -12px color-mix(in srgb, var(--shade) 10%, transparent), 0 0 0 0.5px color-mix(in srgb, var(--shade) 10%, transparent), 0 8px 24px color-mix(in srgb, var(--shade) 12%, transparent), 0 2px 4px color-mix(in srgb, var(--shade) 6%, transparent) |
+| `shadow.raised` | 0 1px 2px color-mix(in srgb, var(--shade) 8%, transparent), 0 4px 14px color-mix(in srgb, var(--shade) 12%, transparent) |
+| `shadow.prominent` | 0 1px 2px color-mix(in srgb, var(--shade) 10%, transparent), 0 4px 14px color-mix(in srgb, var(--shade) 18%, transparent) |
 | `shadow.elevation-panel` | 0 2px 10px color-mix(in srgb, var(--shade) 8%, transparent) |
 | `shadow.badge` | 0 1px 4px color-mix(in srgb, var(--shade) 14%, transparent) |
 | `shadow.photo` | 0 8px 30px color-mix(in srgb, var(--shade) 18%, transparent) |
-| `shadow.menu` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 85%, transparent), 0 12px 32px color-mix(in srgb, var(--primary) 18%, transparent) |
+| `shadow.menu` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 85%, transparent), 0 12px 32px color-mix(in srgb, var(--shade) 18%, transparent) |
 | `shadow.dialog` | 0 24px 60px color-mix(in srgb, var(--scrim) 30%, transparent) |
 | `shadow.field` | inset 0 0 0 1.5px color-mix(in srgb, var(--primary) 16%, transparent) |
-| `shadow.field-focus` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 90%, transparent), 0 0 0 2.5px var(--primary), 0 4px 14px color-mix(in srgb, var(--primary) 12%, transparent) |
+| `shadow.field-focus` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 90%, transparent), 0 0 0 2.5px var(--primary), 0 4px 14px color-mix(in srgb, var(--shade) 12%, transparent) |
 | `shadow.elevation-halo` | 0 0 0 8px color-mix(in srgb, var(--frame-lilac) 80%, transparent), 0 0 22px 14px color-mix(in srgb, var(--halo) 60%, transparent) |
-| `shadow.elevation-guide` | 0 0 0 4px var(--guide), 0 0 0 10px color-mix(in srgb, var(--guide) 22%, transparent), 0 8px 24px color-mix(in srgb, var(--primary) 14%, transparent) |
-| `shadow.guide-ok` | 0 0 0 4px var(--ok), 0 0 0 10px color-mix(in srgb, var(--ok) 15%, transparent), 0 8px 24px color-mix(in srgb, var(--primary) 14%, transparent) |
+| `shadow.elevation-guide` | 0 0 0 4px var(--guide), 0 0 0 10px color-mix(in srgb, var(--guide) 22%, transparent), 0 8px 24px color-mix(in srgb, var(--shade) 14%, transparent) |
+| `shadow.guide-ok` | 0 0 0 4px var(--ok), 0 0 0 10px color-mix(in srgb, var(--ok) 15%, transparent), 0 8px 24px color-mix(in srgb, var(--shade) 14%, transparent) |
 | `shadow.elevation-device` | 0 30px 60px color-mix(in srgb, var(--device) 25%, transparent) |
-| `shadow.banner` | inset 0 1.5px 0 color-mix(in srgb, var(--glass) 95%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--glass) 70%, transparent), 0 1px 2px color-mix(in srgb, var(--primary) 5%, transparent), 0 4px 14px color-mix(in srgb, var(--primary) 6%, transparent) |
-| `shadow.window` | 0 0 0 1px color-mix(in srgb, var(--primary) 6%, transparent), 0 1px 2px color-mix(in srgb, var(--primary) 5%, transparent), 0 4px 14px color-mix(in srgb, var(--primary) 6%, transparent) |
-| `shadow.elevation-popover` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 85%, transparent), 0 12px 32px color-mix(in srgb, var(--primary) 22%, transparent) |
+| `shadow.banner` | inset 0 1.5px 0 color-mix(in srgb, var(--glass) 95%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--glass) 70%, transparent), 0 1px 2px color-mix(in srgb, var(--shade) 5%, transparent), 0 4px 14px color-mix(in srgb, var(--shade) 6%, transparent) |
+| `shadow.window` | 0 0 0 1px color-mix(in srgb, var(--shade) 6%, transparent), 0 1px 2px color-mix(in srgb, var(--shade) 5%, transparent), 0 4px 14px color-mix(in srgb, var(--shade) 6%, transparent) |
+| `shadow.elevation-popover` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 85%, transparent), 0 12px 32px color-mix(in srgb, var(--shade) 22%, transparent) |
 | `shadow.tile` | 0 1px 4px color-mix(in srgb, var(--shade) 12%, transparent) |
 | `shadow.picture` | 0 2px 10px color-mix(in srgb, var(--shade) 12%, transparent) |
 | `shadow.paper` | 0 2px 14px color-mix(in srgb, var(--shade) 16%, transparent) |
 | `shadow.preview` | 0 8px 14px color-mix(in srgb, var(--shade) 16%, transparent) |
-| `shadow.thumb` | inset 0 0 0 1px color-mix(in srgb, var(--primary) 8%, transparent), 0 2px 8px color-mix(in srgb, var(--primary) 25%, transparent) |
-| `shadow.tag` | 0 1px 2px color-mix(in srgb, var(--primary) 6%, transparent), 0 8px 24px color-mix(in srgb, var(--primary) 16%, transparent) |
+| `shadow.thumb` | inset 0 0 0 1px color-mix(in srgb, var(--shade) 8%, transparent), 0 2px 8px color-mix(in srgb, var(--shade) 25%, transparent) |
+| `shadow.tag` | 0 1px 2px color-mix(in srgb, var(--shade) 6%, transparent), 0 8px 24px color-mix(in srgb, var(--shade) 16%, transparent) |
 | `shadow.cursor` | 0 0 0 6px color-mix(in srgb, var(--guide) 35%, transparent), 0 0 22px 8px color-mix(in srgb, var(--guide) 35%, transparent) |
-| `shadow.tile-pressed` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 95%, transparent), 0 4px 12px color-mix(in srgb, var(--primary) 12%, transparent) |
-| `shadow.elevation-bubble` | 0 1px 2px color-mix(in srgb, var(--primary) 6%, transparent), 0 4px 14px color-mix(in srgb, var(--primary) 8%, transparent) |
-| `shadow.strip` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 75%, transparent), 0 6px 20px color-mix(in srgb, var(--primary) 14%, transparent) |
-| `shadow.cursor-tag` | 0 8px 24px color-mix(in srgb, var(--primary) 22%, transparent) |
-| `shadow.cursor-tag-paused` | inset 0 0 0 2px var(--primary), 0 8px 24px color-mix(in srgb, var(--primary) 18%, transparent) |
+| `shadow.tile-pressed` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 95%, transparent), 0 4px 12px color-mix(in srgb, var(--shade) 12%, transparent) |
+| `shadow.elevation-bubble` | 0 1px 2px color-mix(in srgb, var(--shade) 6%, transparent), 0 4px 14px color-mix(in srgb, var(--shade) 8%, transparent) |
+| `shadow.strip` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 75%, transparent), 0 6px 20px color-mix(in srgb, var(--shade) 14%, transparent) |
+| `shadow.cursor-tag` | 0 8px 24px color-mix(in srgb, var(--shade) 22%, transparent) |
+| `shadow.cursor-tag-paused` | inset 0 0 0 2px var(--primary), 0 8px 24px color-mix(in srgb, var(--shade) 18%, transparent) |
 | `shadow.guide-tight` | 0 0 0 4px var(--guide) |
 | `shadow.guide-tight-ok` | 0 0 0 4px var(--ok) |
-| `shadow.guide-peak` | 0 0 0 6px var(--guide), 0 0 0 16px color-mix(in srgb, var(--guide) 18%, transparent), 0 8px 24px color-mix(in srgb, var(--primary) 14%, transparent) |
-| `shadow.guide-peak-ok` | 0 0 0 6px var(--ok), 0 0 0 16px color-mix(in srgb, var(--ok) 12%, transparent), 0 8px 24px color-mix(in srgb, var(--primary) 14%, transparent) |
+| `shadow.guide-peak` | 0 0 0 6px var(--guide), 0 0 0 16px color-mix(in srgb, var(--guide) 18%, transparent), 0 8px 24px color-mix(in srgb, var(--shade) 14%, transparent) |
+| `shadow.guide-peak-ok` | 0 0 0 6px var(--ok), 0 0 0 16px color-mix(in srgb, var(--ok) 12%, transparent), 0 8px 24px color-mix(in srgb, var(--shade) 14%, transparent) |
 | `shadow.guide-nudge` | 0 0 0 4px var(--guide), 0 0 0 10px color-mix(in srgb, var(--guide) 24%, transparent) |
-| `shadow.tab` | 0 -1px 12px color-mix(in srgb, var(--primary) 15%, transparent) |
+| `shadow.tab` | 0 -1px 12px color-mix(in srgb, var(--shade) 15%, transparent) |
 | `shadow.attachment` | 0 2px 8px color-mix(in srgb, var(--shade) 12%, transparent) |
 | `shadow.photo-tile` | 0 2px 10px color-mix(in srgb, var(--shade) 10%, transparent) |
-| `shadow.pane` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 65%, transparent), inset 0 1px 0 color-mix(in srgb, var(--glass) 95%, transparent), 0 0 0 1px color-mix(in srgb, var(--glass) 55%, transparent), 0 1px 2px color-mix(in srgb, var(--primary) 5%, transparent), 0 4px 14px color-mix(in srgb, var(--primary) 6%, transparent) |
-| `shadow.elevation-sidebar` | inset 0 0 0 1px var(--glass), inset 0 1.5px 2px var(--glass), 0 0 0 1px color-mix(in srgb, var(--primary) 7%, transparent), 0 2px 6px color-mix(in srgb, var(--primary) 6%, transparent), 0 12px 36px color-mix(in srgb, var(--primary) 16%, transparent) |
-| `shadow.launcher` | inset 0 1px 0 color-mix(in srgb, var(--glass) 95%, transparent), 0 1px 2px color-mix(in srgb, var(--primary) 6%, transparent), 0 8px 22px color-mix(in srgb, var(--primary) 10%, transparent) |
-| `shadow.hairline` | 0 1px 0 color-mix(in srgb, var(--primary) 10%, transparent) |
+| `shadow.pane` | inset 0 0 0 1px color-mix(in srgb, var(--glass) 65%, transparent), inset 0 1px 0 color-mix(in srgb, var(--glass) 95%, transparent), 0 0 0 1px color-mix(in srgb, var(--glass) 55%, transparent), 0 1px 2px color-mix(in srgb, var(--shade) 5%, transparent), 0 4px 14px color-mix(in srgb, var(--shade) 6%, transparent) |
+| `shadow.elevation-sidebar` | inset 0 0 0 1px var(--glass), inset 0 1.5px 2px var(--glass), 0 0 0 1px color-mix(in srgb, var(--shade) 7%, transparent), 0 2px 6px color-mix(in srgb, var(--shade) 6%, transparent), 0 12px 36px color-mix(in srgb, var(--shade) 16%, transparent) |
+| `shadow.launcher` | inset 0 1px 0 color-mix(in srgb, var(--glass) 95%, transparent), 0 1px 2px color-mix(in srgb, var(--shade) 6%, transparent), 0 8px 22px color-mix(in srgb, var(--shade) 10%, transparent) |
+| `shadow.hairline` | 0 1px 0 color-mix(in srgb, var(--shade) 10%, transparent) |
 | `shadow.arrow` | -1px 1px 0 color-mix(in srgb, var(--glass) 85%, transparent) |
-| `shadow.field-error` | 0 0 0 2.5px var(--destructive), 0 4px 14px color-mix(in srgb, var(--primary) 12%, transparent) |
-| `shadow.strip-pill` | inset 0 0 0 1px color-mix(in srgb, var(--primary) 12%, transparent), inset 0 1px 0 color-mix(in srgb, var(--glass) 80%, transparent) |
+| `shadow.field-error` | 0 0 0 2.5px var(--destructive), 0 4px 14px color-mix(in srgb, var(--shade) 12%, transparent) |
+| `shadow.strip-pill` | inset 0 0 0 1px color-mix(in srgb, var(--shade) 12%, transparent), inset 0 1px 0 color-mix(in srgb, var(--glass) 80%, transparent) |
 | `shadow.site-card` | 0 1px 3px color-mix(in srgb, var(--dim) 12%, transparent) |
 | `shadow.site-focus` | 0 0 0 2px color-mix(in srgb, var(--site-brand) 25%, transparent) |
-| `dropShadow.label` | 0 1px 2px color-mix(in srgb, var(--primary) 6%, transparent), 0 8px 18px color-mix(in srgb, var(--primary) 14%, transparent) |
-| `dropShadow.calendar` | 0 14px 18px color-mix(in srgb, var(--calendar-shadow) 28%, transparent), 0 3px 4px color-mix(in srgb, var(--primary) 12%, transparent) |
+| `dropShadow.label` | 0 1px 2px color-mix(in srgb, var(--shade) 6%, transparent), 0 8px 18px color-mix(in srgb, var(--shade) 14%, transparent) |
+| `dropShadow.calendar` | 0 14px 18px color-mix(in srgb, var(--calendar-shadow) 28%, transparent), 0 3px 4px color-mix(in srgb, var(--shade) 12%, transparent) |
 | `breakpoint.sm` | 40rem |
 | `breakpoint.md` | 48rem |
 | `breakpoint.lg` | 64rem |
@@ -889,6 +925,14 @@ this prose into tokens. To change the design, describe it, and have the change w
 | `text.display-sm` | 2.125rem |
 | `text.display` | 2.5rem |
 | `text.clock` | 9.375rem |
+| `weight.light` | 300 |
+| `weight.normal` | 400 |
+| `weight.medium` | 500 |
+| `weight.semibold` | 600 |
+| `weight.bold` | 700 |
+| `weight.extrabold` | 800 |
+| `focus.width` | 3px |
+| `focus.offset` | 2px |
 | `blur.glass` | 1.5px |
 | `blur.soft` | 3px |
 | `blur.liquid` | 12px |

@@ -1,0 +1,12 @@
+import { authenticated, type Sender } from "../gen/_machine.ts"
+import type { HardeningActor } from "../gen/platform__deviceHardening.effect.vibe"
+import type { GuardActor } from "../gen/platform__nonSamdGuardrails.effect.vibe"
+import type { EnclaveActor } from "../gen/platform__phiEnclave.effect.vibe"
+import type { EnrichmentActor } from "../gen/platform__wellnessAndEnrichment.effect.vibe"
+import type { BoundaryActor } from "../gen/platform__zoneTwoBoundary.effect.vibe"
+
+type PlatformActor = BoundaryActor | EnclaveActor | EnrichmentActor | GuardActor | HardeningActor
+
+export function sentBy<const By extends PlatformActor>(actor: By): Sender<By> {
+  return authenticated(actor)
+}

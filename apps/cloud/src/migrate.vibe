@@ -7,6 +7,7 @@ import { cutOverPrepaidTickets } from "./inferenceCutover.vibe"
 import { stripJsoncComments } from "./workerRequest.ts"
 import { migrate, readIdentity, Store } from "@elizaos/cloud-worker"
 import { NodeServices } from "@effect/platform-node"
+import { revokeGraceAppCloudReads } from "./graceMigrations.vibe"
 
 const Binding = Schema.Struct({
   CLOUD_IDENTITY_DIGEST: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
@@ -65,6 +66,7 @@ const migration = effect {
       }
     })
     const result = try migrate(options)
+    try revokeGraceAppCloudReads()
     try annotateLogs(logInfo("Grace database is ready"), { environment, migrations: result.applied })
   }
 }

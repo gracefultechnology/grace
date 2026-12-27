@@ -7,7 +7,7 @@ import { type SetupNode, accountDetails, accountName, choiceAfter, googleSetting
 export type Network = { readonly name: string; readonly locked: boolean; readonly signal: number };
 export type WifiNow = "off" | "looking" | "none" | "list";
 export type Act =
-  | { readonly kind: "choose"; readonly network: string } | { readonly kind: "join"; readonly password: string } | { readonly kind: "turnOn" } | { readonly kind: "lookAgain" }
+  | { readonly kind: "choose"; readonly network: string } | { readonly kind: "join"; readonly password: string } | { readonly kind: "joinSpoken" } | { readonly kind: "turnOn" } | { readonly kind: "lookAgain" }
   | { readonly kind: "sendCode"; readonly phone: string } | { readonly kind: "verify"; readonly code: string } | { readonly kind: "redeem"; readonly plan: string }
   | { readonly kind: "google" } | { readonly kind: "name"; readonly name: string };
 export type Outcome = "done" | "joined" | "wrong" | "far" | "failed" | "signedIn" | "left" | "closed" | "offline";
@@ -19,6 +19,7 @@ export type Ctx = {
   voice: boolean;
   start: { readonly volume: number; readonly scale: number };
   password: string;
+  spokenPasswordCount: number;
   phone: string;
   code: string;
   plan: string;
@@ -114,7 +115,7 @@ const takeOffWords = new Set(["delete", "back", "backspace", "oops", "undo", "re
 const finishTail = /(?:^|\s)(?:(?:i'm|i am|i've|i have|we're|ok|okay|all)\s+)?(?:done|finished|that's it|that's all)$/u;
 const letterWords: Record<string, string> = { cee: "c", si: "c", aye: "a", ay: "a", be: "b", bee: "b", see: "c", sea: "c", dee: "d", gee: "g", eye: "i", jay: "j", kay: "k", el: "l", ell: "l", em: "m", en: "n", pee: "p", queue: "q", cue: "q", are: "r", ess: "s", tea: "t", tee: "t", you: "u", vee: "v", ex: "x", why: "y", zed: "z", zee: "z", dash: "-", hyphen: "-", underscore: "_", at: "@", dot: ".", period: ".", space: " ", exclamation: "!", hash: "#", star: "*" };
 const pieceOf = (word: string): string | undefined =>
-  /^\d+$/u.test(word) ? word : word.length > 2 && digitWords[word] ? digitWords[word] : letterWords[word] ?? (/^[a-z]$/u.test(word) ? word : undefined);
+  /^\d+$/u.test(word) ? word : word.length >= 2 && digitWords[word] ? digitWords[word] : letterWords[word] ?? (/^[a-z]$/u.test(word) ? word : undefined);
 export function spokenSpelling(said: string): Spoken {
   const words = said.toLowerCase().replace(/[’]/gu, "'").replace(/[,.!?;:]/gu, " ").split(/\s+/u).filter(Boolean);
   const text = words.join(" ");
@@ -291,7 +292,8 @@ const signedIn = (ctx: Ctx): Step => {
     : { to: "name", say: "Your email and calendar are here." };
 };
 const signLater = (ctx: Ctx): Step => ({ to: "name", patch: { skipped: [...ctx.skipped, "email", "account"] }, say: "All right. You can add your email and calendar any time in Settings." });
-const skipComfortable = (ctx: Ctx): Step => ({ ...toName(ctx), skips: true });
+const skipComfortable = (ctx: Ctx): Step => ({ ...toName(ctx), patch: { scale: ctx.start.scale }, skips: true });
+const skipHearing = (ctx: Ctx): Step => ({ ...toName(ctx), patch: { heard: true, volume: ctx.start.volume, scale: ctx.start.scale }, skips: true });
 const skipAboutYou = (): Step => ({ to: "together", skips: true });
 const skipConnected = (ctx: Ctx, passed: string[], after: string): Step => ({ to: "email", patch: { skipped: [...ctx.skipped, ...passed] }, after, skips: true });
 const promise = (): Step => ({ to: "heard", patch: { woke: true } });
@@ -308,7 +310,7 @@ export const nodes: Record<NodeId, Node> = {
     show: () => "Can you hear me all right?",
     options: (ctx) => [...hearOptions(ctx, true), { label: "Who are you?", hidden: true, match: /who are you|what can you|what do you do|what are you/u, go: () => ({ to: "meetMore" }) }],
     again: () => "Can you hear me? Just say yes.",
-    skip: (ctx) => ({ ...skipComfortable(ctx), patch: { heard: true } }),
+    skip: skipHearing,
     hearing: true,
   },
   meetMore: {
@@ -317,7 +319,7 @@ export const nodes: Record<NodeId, Node> = {
     say: () => "Can you hear me all right?",
     show: () => "Can you hear me all right?",
     options: (ctx) => hearOptions(ctx, true),
-    skip: (ctx) => ({ ...skipComfortable(ctx), patch: { heard: true } }),
+    skip: skipHearing,
     hearing: true,
   },
   hear: {
@@ -326,7 +328,7 @@ export const nodes: Record<NodeId, Node> = {
     show: () => "Can you hear me all right?",
     options: (ctx) => hearOptions(ctx, true),
     again: () => "Can you hear me? Just say yes.",
-    skip: (ctx) => ({ ...skipComfortable(ctx), patch: { heard: true } }),
+    skip: skipHearing,
     hearing: true,
   },
   hearAgain: {
@@ -334,7 +336,7 @@ export const nodes: Record<NodeId, Node> = {
     say: (ctx) => hearQuestion(ctx),
     show: (ctx) => hearQuestion(ctx),
     options: (ctx) => hearOptions(ctx, false),
-    skip: (ctx) => ({ ...skipComfortable(ctx), patch: { heard: true } }),
+    skip: skipHearing,
     hearing: true,
   },
   soundOff: {
@@ -346,7 +348,7 @@ export const nodes: Record<NodeId, Node> = {
       { label: "Keep it off for now", match: /keep it off|off|not now|no|later|rather not/u, go: () => ({ to: "reading", patch: { heard: true }, say: "All right. I’ll show my words on the screen." }) },
     ],
     again: () => "Shall I turn my voice on?",
-    skip: (ctx) => ({ ...skipComfortable(ctx), patch: { heard: true } }),
+    skip: skipHearing,
   },
   hearLater: {
     step: 1,
@@ -446,7 +448,7 @@ export const nodes: Record<NodeId, Node> = {
     offline: { back: () => "What’s the Wi‑Fi password?", show: () => "What’s the Wi‑Fi password?" },
     label: () => "Wi‑Fi password",
     field: "password",
-    free: (said, ctx) => spellStep(said, ctx.password, "password", "password", (password) => ({ to: "email", patch: { password }, say: "You’re connected!", act: { kind: "join", password } }), (value) => value),
+    free: (said, ctx) => spellStep(said, ctx.password, "password", "password", (password) => ({ to: "email", say: "You’re connected!", act: { kind: "join", password } }), (value) => value),
     options: () => [{ label: "I don’t know it", match: /don'?t know|no idea|where is it|can'?t find/u, go: () => ({ to: "password", say: "That’s all right. It’s often on a sticker on your internet box. When you find it, say it one letter at a time, or tap Skip.", brief: true }) }],
     help: () => "Say each letter or number, like capital S, m, i, t, h. Say delete to take one off, or done when you’ve finished.",
     skip: (ctx) => offlineSkip(ctx),
@@ -460,7 +462,7 @@ export const nodes: Record<NodeId, Node> = {
     again: () => "Shall we try again?",
     options: () => [
       { label: "Try again", match: /try again|again|yes|ok|okay|sure/u, go: () => ({ to: "password", say: "Go ahead. Say delete to take a letter off, or done when it’s right.", brief: true }) },
-      { label: "Choose another network", match: /another|different|other|wrong network|choose/u, go: () => ({ to: "wifi", patch: { network: undefined, password: "" }, say: "All right. Which one is your Wi‑Fi?", brief: true }) },
+      { label: "Choose another network", match: /another|different|other|wrong network|choose/u, go: () => ({ to: "wifi", patch: { network: undefined, password: "", spokenPasswordCount: 0 }, say: "All right. Which one is your Wi‑Fi?", brief: true }) },
     ],
     skip: (ctx) => offlineSkip(ctx),
   },
@@ -472,7 +474,7 @@ export const nodes: Record<NodeId, Node> = {
     back: () => "Shall we try another network?",
     again: () => "Shall we try another network?",
     options: () => [
-      { label: "Choose another network", match: /another|different|other|yes|ok|okay|sure|choose/u, go: () => ({ to: "wifi", patch: { network: undefined, password: "" }, say: "All right. Which one is your Wi‑Fi?", brief: true }) },
+      { label: "Choose another network", match: /another|different|other|yes|ok|okay|sure|choose/u, go: () => ({ to: "wifi", patch: { network: undefined, password: "", spokenPasswordCount: 0 }, say: "All right. Which one is your Wi‑Fi?", brief: true }) },
       { label: "Try again", match: /try again|again/u, go: (ctx) => ({ to: "email", act: { kind: "choose", network: ctx.network ?? "" } }) },
     ],
     skip: (ctx) => offlineSkip(ctx),
@@ -639,6 +641,7 @@ export const emptyDone = (here: NodeId): Step => ({ to: here, say: "Type it in t
 
 export function submitted(node: Node, ctx: Ctx, typed: string): Step | undefined {
   const field = node.field;
+  if (node.mode === "password") return { to: "email", say: "You’re connected!", act: { kind: "join", password: typed } };
   return field
     ? node.mode === "digits"
       ? node.free?.(`${typed} done`, { ...ctx, [field]: "" })
@@ -711,7 +714,7 @@ export type Talk = {
   readonly busy?: boolean;
 };
 
-const blank = { password: "", phone: "", code: "", plan: "", skipped: [], heard: false };
+const blank = { password: "", spokenPasswordCount: 0, phone: "", code: "", plan: "", skipped: [], heard: false };
 export const startTalk = (live: Live, at: NodeId = "meet"): Talk => ({
   started: false,
   trail: [{ id: at, ctx: { ...live, ...blank, start: { volume: live.volume, scale: live.scale } } }],
@@ -735,9 +738,9 @@ export function moved(talk: Talk, chosen: Step, checksVolume: (target: NodeId, h
   const step: Step = chosen.voice === undefined && checksVolume(chosen.to, here.id, next.heard)
     ? { ...chosen, to: "hearLater", patch: { ...chosen.patch, resumeAt: chosen.to, resumeSay: chosen.say, resumeOffline: chosen.offline }, say: undefined, offline: undefined, after: undefined, brief: undefined }
     : chosen;
-  const kept = keepsPassword(step.to) ? talk.trail : talk.trail.map((entry) => ({ ...entry, ctx: { ...entry.ctx, password: "" } }));
+  const kept = keepsPassword(step.to) ? talk.trail : talk.trail.map((entry) => ({ ...entry, ctx: { ...entry.ctx, password: "", spokenPasswordCount: 0 } }));
   return freshTurn(talk, {
-    trail: [...kept, { id: step.to, ctx: { ...here.ctx, ...step.patch, ...(keepsPassword(step.to) ? {} : { password: "" }) } }],
+    trail: [...kept, { id: step.to, ctx: { ...here.ctx, ...step.patch, ...(keepsPassword(step.to) ? {} : { password: "", spokenPasswordCount: 0 }) } }],
     lead: step.say, leadOffline: step.offline, after: step.after, returning: false, brief: Boolean(step.brief), nudge: 0,
   });
 }
@@ -748,8 +751,10 @@ export function wentBack(talk: Talk): Talk {
   const before = talk.trail[talk.trail.length - 2];
   if (!now || !before) return talk;
   const key = answerKey(nodes[before.id]);
-  const kept: Entry = { ...before, ctx: { ...before.ctx, ...(key ? { [key]: now.ctx[key] } : {}) } };
-  return freshTurn(talk, { trail: [...talk.trail.slice(0, -2), kept], returning: true, lead: undefined, after: undefined, brief: false, nudge: 0 });
+  const keepPw = keepsPassword(before.id);
+  const trail = keepPw ? talk.trail.slice(0, -2) : talk.trail.slice(0, -2).map((entry) => ({ ...entry, ctx: { ...entry.ctx, password: "", spokenPasswordCount: 0 } }));
+  const kept: Entry = { ...before, ctx: { ...before.ctx, ...(key ? { [key]: now.ctx[key] } : {}), ...(keepPw ? { spokenPasswordCount: now.ctx.spokenPasswordCount } : { password: "", spokenPasswordCount: 0 }) } };
+  return freshTurn(talk, { trail: [...trail, kept], returning: true, lead: undefined, after: undefined, brief: false, nudge: 0 });
 }
 
 export type Toggled = { readonly talk: Talk; readonly then: "resume" | "turn" | "listen" | "hush" | "nothing" };
@@ -800,11 +805,16 @@ export const questionOf = (talk: Talk): Piece[] => asked(nodeNow(talk).say(ctxOf
 export const expand = (pieces: readonly Line[]): Piece[] => pieces.flatMap((piece) => (piece.text ? asked(piece.text, piece.offline, piece.shown, Boolean(piece.question)) : []));
 export const asksLate = (talk: Talk) => !talk.returning && !talk.brief;
 export const nudged = (talk: Talk): Talk => freshTurn(talk, { nudge: talk.nudge + 1, lead: nudgeLine(nodeNow(talk), ctxOf(talk), talk.nudge), leadOffline: nudgeLine(nodeNow(talk), ctxOf(talk), talk.nudge, true), returning: false, brief: true });
-export const landedOn = (talk: Talk, id: NodeId): Talk => ({ ...talk, trail: [...talk.trail.slice(0, -1), { ...lastOf(talk), id }] });
 export const typedInPlace = (talk: Talk, value: string): Talk => {
   const field = nodeNow(talk).field;
-  return field === undefined ? talk : { ...talk, trail: [...talk.trail.slice(0, -1), { ...lastOf(talk), ctx: { ...lastOf(talk).ctx, [field]: value } }] };
+  if (field === undefined) return talk;
+  if (field === "password") return { ...talk, trail: [...talk.trail.slice(0, -1), { ...lastOf(talk), ctx: { ...lastOf(talk).ctx, password: "", spokenPasswordCount: 0 } }] };
+  return { ...talk, trail: [...talk.trail.slice(0, -1), { ...lastOf(talk), ctx: { ...lastOf(talk).ctx, [field]: value } }] };
 };
+export const spelledCountInPlace = (talk: Talk, count: number): Talk => ({
+  ...talk,
+  trail: [...talk.trail.slice(0, -1), { ...lastOf(talk), ctx: { ...lastOf(talk).ctx, password: "", spokenPasswordCount: Math.max(0, count) } }],
+});
 export const entryOf = (stage: string, ctx: Ctx): NodeId =>
   stage === "MeetStep" ? "meet" : stage === "ComfortStep" ? "reading" : stage === "WifiStep" || stage === "AccountStep" ? connectFrom(ctx)
   : stage === "EmailStep" ? "email" : stage === "NameStep" ? "name" : stage === "TogetherStep" ? "together" : "done";
@@ -827,7 +837,7 @@ export const textSizeOf = (scale: number): DisplayPreferences["textSize"] => (sc
 export function afterOutcome(step: Step, outcome: Outcome, ctx: Ctx, here: NodeId): Step {
   const act = step.act;
   if (act === undefined || outcome === "done") return step;
-  if (act.kind === "choose" || act.kind === "join") {
+  if (act.kind === "choose" || act.kind === "join" || act.kind === "joinSpoken") {
     if (outcome === "joined") return { to: "email", say: "You’re connected!" };
     if (outcome === "wrong") return { to: "wifiWrong" };
     return here === "wifiFar" ? { to: "wifiFar", say: `I still can’t reach ${ctx.network ?? "it"}. Moving the tablet closer to your internet box can help.`, offline: "I still can’t reach it. Moving the tablet closer to your internet box can help.", brief: true } : { to: "wifiFar" };

@@ -1,13 +1,15 @@
 // spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Set-up is written, and spoken once she is connected and cloud speech is available"
 import { ManagedRuntime } from "effect";
 import { act } from "react";
-import { expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { application } from "../src/app.vibe";
 import "../src/main.css";
 import { actOnScreen, mockNetworkReach, mount } from "./screen.tsx";
 
 actOnScreen();
+beforeEach(() => localStorage.clear());
+afterEach(() => localStorage.clear());
 
 it("says the first lines in Grace’s recorded voice and stops when her voice is turned off", async () => {
   await mockNetworkReach()(false);

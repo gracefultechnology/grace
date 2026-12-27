@@ -1,19 +1,15 @@
 // spec/app/setup.md, "Story: Set up my tablet"
-import { ManagedRuntime } from "effect";
 import { act } from "react";
 import { expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { application } from "../src/app.vibe";
 import "../src/main.css";
-import { actOnScreen, mockNetworkReach, mount } from "./screen.tsx";
+import { actOnScreen } from "./screen.tsx";
+import { mountSetupTablet } from "./setupFixtures.ts";
 
 actOnScreen();
 
 it("lifts a typed box once above the keyboard and holds it there", async () => {
-  await page.viewport(1280, 740);
-  await mockNetworkReach()(true);
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, onboarding: true }));
-  await mount(runtime);
+  await mountSetupTablet(true, 740);
   await act(() => userEvent.click(page.getByRole("switch", { name: "Grace’s voice" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Keep it off for now" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "That’s good" })));

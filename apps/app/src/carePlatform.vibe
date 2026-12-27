@@ -1,0 +1,1889 @@
+import { nativePlatformFor, queryNativeCall } from "./kinds/nativeBridge.vibe"
+import { dueNoticeClears, graceRemindersClearCall, graceRemindersSyncCall } from "../gen/app__calendarView.effect.vibe"
+import { dueRecheckMs, setsReminderAlarms, type FamilyAlerts } from "../gen/app__calendar.effect.vibe"
+import { Instances, tablet } from "./instances.vibe"
+// spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/shared/calling.md, "Story: See video calling on Home"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/homeServices.md, "Story: Find and hire help"
+import {
+  type Category,
+  type Deliveries,
+  type DrugMatch,
+  DrugLookupProvider,
+  type Fulfilment,
+  type GroceryChannel,
+  GroceryService,
+  HomeServicesService,
+  type Medicines,
+  MedicationsService,
+  type PriceKind,
+  type ReturnMode,
+  type Rides,
+  RidePlanningService,
+  type RideProvider,
+  type Services,
+  type SubstitutionPolicy,
+  type TripPurpose,
+  type WhenMode,
+  billPayGuardrailLive,
+  conciergeOrchestratorLive,
+  decodeGroceryState,
+  decodeHomeServicesState,
+  decodeMedicationsState,
+  decodeRidesState,
+  groceryLive,
+  homeServicesLive,
+  humanDeskLive,
+  medicationsInitial,
+  medicationsOver,
+  outboundVoicePoolLive,
+  ridePlanningLive,
+  ridesAfterLook,
+} from "@repo/concierge"
+import {
+  type DeviceHardening,
+  DeviceHardeningService,
+  NonSamdGuardrailService,
+  WellnessRhythmService,
+  deviceHardeningLive,
+  nonSamdGuardrailLive,
+  phiEnclaveLive,
+  platformSentBy,
+  wellnessRhythmLive,
+  zoneTwoScrubberLive,
+} from "@repo/platform"
+import {
+  type ActorRole,
+  type AlertConcern,
+  AuditLogService,
+  type Call,
+  CallingService,
+  type CareCircle,
+  type CarePlanMode,
+  CareCircleService,
+  type HazardKind,
+  type KillTrigger,
+  auditLogLive,
+  callingLive,
+  careCircleLive,
+  initialCareCircle,
+  personOf,
+  roleOf,
+  sentBy as sharedSentBy,
+  statusOf,
+} from "@repo/shared"
+import type { FactProposal } from "../gen/app__memory.effect.vibe"
+import { Machine as MusicMachine, machine as musicMachine, type Music, type Station } from "../gen/app__music.effect.vibe"
+import { Machine as SavedDetailsMachine, machine as savedDetailsMachine, type SavedDetails } from "../gen/app__savedDetails.effect.vibe"
+import {
+  type CompanionJoinAnswer,
+  type HouseholdReach,
+  type PendingCompanionJoin,
+  householdAnswered,
+  householdReachFor,
+  householdRefused,
+  householdReplyApplies,
+  householdRequestAllowed,
+  joinAnswersAfter,
+  mayAnswerCompanionJoin,
+  noPendingCompanionJoin,
+  shouldPromptCompanionJoin,
+} from "../gen/app__setup.effect.vibe"
+import { Machine as VideosMachine, machine as videosMachine, type Show, type Videos } from "../gen/app__videos.effect.vibe"
+import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
+import type { ReminderPlugin } from "./accountPlugin.ts"
+import type { KeptReminderRecords, ReminderRecords } from "./preferencesPlugin.ts"
+import { sentBy } from "./actors.auth.vibe"
+import { companionSchedule, type CompanionCalendarEvent } from "./care/companionCalendar.ts"
+import { adoptHomeServices, circleHandlers, conciergeHandlers, createDocumentVaultKeyStore, mediaHandlers, memoryHandlers, noSusanAlertPosts, parseCircleMemberEntry, syncSavedStations, type DecryptedDocumentEnvelope, type StationStore } from "./care/domains.vibe"
+import { createLiveCall, type LiveCall, type LiveCallControl } from "./care/liveCall.ts"
+import { builtInStationStreams } from "./care/stations.ts"
+import {
+  type CarePlatformSnapshot,
+  type LiveKitConnection,
+  type PendingInvite,
+  type RideBookingDraft,
+  type RunCareEffect,
+  ReminderTooLate,
+  type VideoClipInfo,
+  knownHelperNameOf,
+  noteRidesNotReceived,
+  primaryHelperNameOf,
+  resolveCircleMemberId,
+} from "./care/model.vibe"
+import { type ConciergeDispatchContext, tabletConciergeProviders } from "./care/providers.vibe"
+import type { NewMedicineInput } from "./care/medicines.ts"
+import { type NewReminderInput, type TabletReminder, appointmentTimes, reminderAlarms, reminderClock } from "./care/reminders.ts"
+import { familyAlertsIn, isObject, localPlans, parseHydratedReminders, reminderPlans, serializedReminder, sharedReminders } from "./care/reminderPlans.vibe"
+import { keptReminders } from "./care/keptReminders.vibe"
+import { waitingReminders } from "./care/waitingReminders.vibe"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { type RemoteHelpRequest, WebsiteTouch, applyRemoteCallingPayload, applyScreenControl, executeKillSwitch, liveCallWanted, remoteHandlers, syncMediaCallState, visibleRemotePointer, watchShareAsks, wireWorkspaceAndKillListeners } from "./care/remote.vibe"
+import { currentDocument, type RemotePointer } from "./care/screenControl.ts"
+import { wellnessHandlers } from "./care/wellness.vibe"
+import {
+  EnclaveAccountChangedError,
+  EnclaveRequestError,
+  HouseholdEnclave,
+  createEnclaveClient,
+  type EnclavePayload,
+  type EnclaveSyncClient,
+} from "./enclaveClient.vibe"
+import { remoteControlFlag, videoCallingFlag } from "./videoCallingFlag.ts"
+import { activeScreenCapture, type PrivateViewPlugin, type ScreenCapturePlugin } from "./surfacePlugin.ts"
+
+export type { CarePlatformSnapshot, RideBookingDraft, RemoteHelpRequest, NewMedicineInput, NewReminderInput, VideoClipInfo }
+export { isRemoteSessionStoppable, isRemoteStopPillVisible } from "./care/remote.vibe"
+export { knownHelperNameOf, primaryHelperNameOf, resolveCircleMemberId }
+
+export type CareBoundary = {
+  readonly enclave?: EnclaveSyncClient
+  readonly sessionToken?: string
+  readonly householdId?: string
+  readonly pollIntervalMs?: number
+  readonly videoCallingEnabled?: boolean
+  readonly remoteControlEnabled?: boolean
+  readonly screenCapture?: ScreenCapturePlugin
+  readonly liveCall?: LiveCall
+  readonly call?: Call
+  readonly circle?: CareCircle
+  readonly music?: Music
+  readonly stationUrls?: Readonly<Record<string, string>>
+  readonly videos?: Videos
+  readonly clipsMeta?: Readonly<Record<string, VideoClipInfo>>
+  readonly savedDetails?: SavedDetails
+  readonly rides?: Rides
+  readonly deliveries?: Deliveries
+  readonly medicines?: Medicines
+  readonly services?: Services
+  readonly reminders?: readonly TabletReminder[]
+  readonly deviceHardening?: DeviceHardening
+  readonly remoteRequests?: Stream.Stream<RemoteHelpRequest>
+}
+
+export service CarePlatform {
+  readonly changes: Stream.Stream<CarePlatformSnapshot>
+  snapshot(): CarePlatformSnapshot!!
+  handleLocalVoiceStop(text: string): boolean!!
+  placeCall(callee: string, wantsScreen?: boolean): CarePlatformSnapshot!!
+  observeSfuJoined(who: string): CarePlatformSnapshot!!
+  receiveIncomingCall(who: string): CarePlatformSnapshot!!
+  answerCall(shareMode?: "talk" | "see" | "help"): CarePlatformSnapshot!!
+  declineCall(): CarePlatformSnapshot!!
+  cancelCall(): CarePlatformSnapshot!!
+  hangUp(): CarePlatformSnapshot!!
+  setCallMic(on: boolean): CarePlatformSnapshot!!
+  setCallCamera(on: boolean): CarePlatformSnapshot!!
+  inviteToCall(person: string): CarePlatformSnapshot!!
+  turnDownJoin(person: string): CarePlatformSnapshot!!
+  startScreenSharing(viewerIds: readonly string[]): CarePlatformSnapshot!!
+  letGraceHelpTap(): CarePlatformSnapshot!!
+  setQuietHours(on: boolean): CarePlatformSnapshot!!
+  approveRemoteHelp(): CarePlatformSnapshot!!
+  declineRemoteHelp(): CarePlatformSnapshot!!
+  killRemoteSession(trigger: KillTrigger): CarePlatformSnapshot!!
+  completeMorningCheckIn(mood: string): CarePlatformSnapshot!!
+  snoozeMorningCheckIn(): CarePlatformSnapshot!!
+  seniorTouched(): CarePlatformSnapshot!!
+  setCircleScreenView(memberId: string, allowed: boolean): CarePlatformSnapshot!!
+  setCircleScreenControl(memberId: string, allowed: boolean): CarePlatformSnapshot!!
+  inviteCircleMember(memberId: string, name: string, role: ActorRole): CarePlatformSnapshot!!
+  dismissCircleInvite(): CarePlatformSnapshot!!
+  revokeCircleMember(memberId: string): CarePlatformSnapshot!!
+  updateSpendingLimits(req: {
+    readonly deliveryCents: number
+    readonly servicesCents: number
+    readonly askEveryTime: boolean
+  }): CarePlatformSnapshot!!
+  setCirclePhoto(memberId: string, hash: string): CarePlatformSnapshot!!
+  answerSeniorPhoto(use: boolean): CarePlatformSnapshot!!
+  reportHomeHazard(kind: HazardKind, online: boolean): CarePlatformSnapshot!!
+  askSusanForHelp(online: boolean): CarePlatformSnapshot!!
+  observeSusanAlertConfirmed(concern: AlertConcern, alertNumber: number): CarePlatformSnapshot!!
+  closeHomeHazard(): CarePlatformSnapshot!!
+  closeHelpAlert(): CarePlatformSnapshot!!
+  playMusic(stationId: string): CarePlatformSnapshot!!
+  reportMusicPlaying(): CarePlatformSnapshot!!
+  reportMusicFailed(): CarePlatformSnapshot!!
+  reportMusicStreamFailed(): CarePlatformSnapshot!!
+  reportMusicTitle(title: string): CarePlatformSnapshot!!
+  pauseMusic(): CarePlatformSnapshot!!
+  resumeMusic(): CarePlatformSnapshot!!
+  stopMusic(): CarePlatformSnapshot!!
+  tryRadioListAgain(): CarePlatformSnapshot!!
+  reportRadioList(reached: boolean): CarePlatformSnapshot!!
+  chooseStations(stations: readonly Station[]): CarePlatformSnapshot!!
+  removeStation(stationId: string): CarePlatformSnapshot!!
+  moveStationToTop(stationId: string): CarePlatformSnapshot!!
+  observeVideoClips(clips: readonly string[]): CarePlatformSnapshot!!
+  playVideo(id: string): CarePlatformSnapshot!!
+  reportVideoPlaying(): CarePlatformSnapshot!!
+  reportVideoFailed(): CarePlatformSnapshot!!
+  pauseVideo(): CarePlatformSnapshot!!
+  resumeVideo(): CarePlatformSnapshot!!
+  endVideo(): CarePlatformSnapshot!!
+  closeVideo(): CarePlatformSnapshot!!
+  setVideoCaptions(captions: boolean): CarePlatformSnapshot!!
+  proposeSavedDetail(proposedFact: FactProposal): CarePlatformSnapshot!!
+  rememberSavedDetail(factKey: string, version: number): CarePlatformSnapshot!!
+  declineSavedDetail(factKey: string, version: number): CarePlatformSnapshot!!
+  forgetSavedDetail(factKey: string, version: number): CarePlatformSnapshot!!
+  forgetAllSavedDetails(): CarePlatformSnapshot!!
+  decryptSharedDocument(ciphertextHex: string): DecryptedDocumentEnvelope!unknown
+  shareMediaWithFamily(req: { readonly kind: "photo" | "document"; readonly id: string; readonly name: string; readonly recipientId: string; readonly content?: Uint8Array }): CarePlatformSnapshot!!
+  proposeTabletReminder(input: NewReminderInput): CarePlatformSnapshot!!
+  answerTabletReminder(id: string, input: NewReminderInput | null): CarePlatformSnapshot!!
+  addTabletReminder(input: NewReminderInput, id?: string): CarePlatformSnapshot!!
+  editTabletReminder(id: string, input: NewReminderInput): CarePlatformSnapshot!!
+  markReminderDone(id: string, doneAtLabel?: string): CarePlatformSnapshot!!
+  answerReminderAloud(id: string, action: "complete" | "snooze"): CarePlatformSnapshot!!
+  skipReminderToday(id: string): CarePlatformSnapshot!!
+  snoozeReminderLater(id: string, untilLabel?: string): CarePlatformSnapshot!!
+  deleteTabletReminder(id: string): CarePlatformSnapshot!!
+  restoreTabletReminder(reminder: TabletReminder): CarePlatformSnapshot!!
+  triggerReminderDue(id: string): CarePlatformSnapshot!!
+  dismissDueReminderSheet(): CarePlatformSnapshot!!
+  setRideBookingDraft(draft: RideBookingDraft | null): CarePlatformSnapshot!!
+  prepareAndQuoteRide(req: {
+    readonly id: string
+    readonly destination: string
+    readonly purpose: TripPurpose
+    readonly calendarRef: string
+    readonly whenMode: WhenMode
+    readonly whenMin: number
+    readonly returnMode: ReturnMode
+    readonly fareCents: number
+    readonly provider: RideProvider
+  }): CarePlatformSnapshot!!
+  bookRide(id: string): CarePlatformSnapshot!!
+  checkRideRequest(): CarePlatformSnapshot!!
+  appointmentMoved(calendarRef: string): CarePlatformSnapshot!!
+  observeRideDriver(req: {
+    readonly id: string
+    readonly firstName: string
+    readonly carModel: string
+    readonly plate: string
+    readonly etaMin: number
+  }): CarePlatformSnapshot!!
+  askCaregiverToBookRide(id: string): CarePlatformSnapshot!!
+  cancelRide(id: string): CarePlatformSnapshot!!
+  triggerReadyToGoHome(id: string, homeId: string): CarePlatformSnapshot!!
+  reportRideHereAck(id: string, status: "comingOut" | "needAMinute"): CarePlatformSnapshot!!
+  saveGrocerySetup(req: {
+    readonly channel?: GroceryChannel
+    readonly spendCapCents: number
+    readonly askEveryTime: boolean
+    readonly policy: SubstitutionPolicy
+  }): CarePlatformSnapshot!!
+  addGroceryStaple(stapleName: string, everyDays: number): CarePlatformSnapshot!!
+  removeGroceryStaple(stapleName: string): CarePlatformSnapshot!!
+  buildGroceryCart(req: {
+    readonly id: string
+    readonly channel: GroceryChannel
+    readonly itemCount: number
+    readonly deliveryNote: string
+  }): CarePlatformSnapshot!!
+  answerGroceryDidItCome(id: string, answer: "AllCame" | "SomeMissing" | "NoneCame"): CarePlatformSnapshot!!
+  cancelGroceryOrder(id: string): CarePlatformSnapshot!!
+  findMedicines(term: string): (readonly DrugMatch[] | undefined)!!
+  addMedicine(input: NewMedicineInput): CarePlatformSnapshot!!
+  correctMedicineSupply(medId: string, daysSupply: number): CarePlatformSnapshot!!
+  setPharmacyDelivers(delivers: boolean): CarePlatformSnapshot!!
+  removeMedicine(medId: string): CarePlatformSnapshot!!
+  requestMedicationRefill(medId: string, fulfilment: Fulfilment): CarePlatformSnapshot!!
+  observePharmacyResponse(medId: string, observedCopay: number, confirmationRef: string): CarePlatformSnapshot!!
+  completeMedicationRefill(medId: string): CarePlatformSnapshot!!
+  setUpHomeServices(homeAddress: string): CarePlatformSnapshot!!
+  setHomeServiceLimit(serviceCapCents: number): CarePlatformSnapshot!!
+  addHomeTrustedPro(name: string, phone: string): CarePlatformSnapshot!!
+  askForHomeService(req: {
+    readonly jobId: string
+    readonly category: Category
+    readonly summary: string
+  }): CarePlatformSnapshot!!
+  observeVendorQuote(req: {
+    readonly jobId: string
+    readonly proId: string
+    readonly priceKind: PriceKind
+    readonly priceCents: number
+    readonly priceHiCents: number
+    readonly slot: number
+    readonly evidenceRef: string
+  }): CarePlatformSnapshot!!
+  hireHomeService(jobId: string, proId: string, askCaregiver: boolean): CarePlatformSnapshot!!
+  observeServiceBooked(jobId: string, evidenceRef: string): CarePlatformSnapshot!!
+  markHomeServiceArrived(jobId: string): CarePlatformSnapshot!!
+  reportHomeServiceNoShow(jobId: string): CarePlatformSnapshot!!
+  completeHomeService(jobId: string): CarePlatformSnapshot!!
+  cancelHomeService(jobId: string): CarePlatformSnapshot!!
+  acknowledgeFamilyAppointment(household: string, id: string): CarePlatformSnapshot!!
+  answerCompanionJoin(memberId: string, yes: boolean): CarePlatformSnapshot!!
+}
+
+const snapshotKeys = [
+  "remote",
+  "remoteControlEnabled",
+  "livekit",
+  "liveCall",
+  "remotePointer",
+  "circle",
+  "auditLog",
+  "music",
+  "stationUrls",
+  "videos",
+  "clipsMeta",
+  "showLinks",
+  "savedDetails",
+  "rides",
+  "rideDraft",
+  "ridesNotReceived",
+  "deliveries",
+  "medicines",
+  "refillChannel",
+  "services",
+  "companionEvents",
+  "reminders",
+  "reminderDraft",
+  "dueReminderId",
+  "familyAlerts",
+  "unreadReminders",
+  "nonSamd",
+  "wellness",
+  "deviceHardening",
+  "morningMood",
+  "lastNotice",
+  "syncDegraded",
+  "syncError",
+  "householdReach",
+  "pendingPairing",
+  "pendingInvite",
+] as const satisfies readonly (keyof CarePlatformSnapshot)[]
+
+function hydrateClipsFromPayload(payload: Record<string, unknown> | undefined): {
+  readonly clipIds: readonly string[]
+  readonly clipsMeta: Readonly<Record<string, VideoClipInfo>>
+  readonly shows: readonly Show[]
+  readonly showLinks: Readonly<Record<string, string>>
+  readonly onTablet: readonly unknown[]
+} {
+  if (!payload) return { clipIds: [], clipsMeta: {}, shows: [], showLinks: {}, onTablet: [] }
+  const data = isObject(payload.data) ? payload.data : payload
+  const rawClips = Array.isArray(data.clips) ? data.clips : []
+  const clipIds: string[] = []
+  const clipsMeta: Record<string, VideoClipInfo> = {}
+  for (const item of rawClips) {
+    if (!isObject(item)) continue
+    const id = typeof item.id === "string" && item.id.trim() !== "" ? item.id.trim() : undefined
+    if (id === undefined) continue
+    clipIds.push(id)
+    clipsMeta[id] = {
+      title: typeof item.title === "string" && item.title.trim() !== "" ? item.title.trim() : id,
+      sender: typeof item.sender === "string" && item.sender.trim() !== "" ? item.sender.trim() : "Family",
+      senderId: typeof item.senderId === "string" && item.senderId.trim() !== "" ? item.senderId.trim() : "primary",
+      duration: typeof item.duration === "string" ? item.duration : "",
+      ...(typeof item.url === "string" && item.url.trim() !== "" ? { url: item.url.trim() } : {}),
+      ...(typeof item.captionsUrl === "string" && item.captionsUrl.trim() !== "" ? { captionsUrl: item.captionsUrl.trim() } : {}),
+    }
+  }
+  const rawShows = Array.isArray(data.shows) ? data.shows : []
+  const shows: Show[] = []
+  const showLinks: Record<string, string> = {}
+  for (const item of rawShows) {
+    if (!isObject(item)) continue
+    const id = typeof item.id === "string" ? item.id.trim() : ""
+    const title = typeof item.title === "string" ? item.title.trim() : ""
+    const addedBy = typeof item.addedBy === "string" ? item.addedBy.trim() : "Family"
+    if (id === "" || title === "") continue
+    shows.push({ id, title, addedBy })
+    if (typeof item.url === "string" && URL.parse(item.url)?.protocol === "https:") showLinks[id] = item.url
+  }
+  return { clipIds, clipsMeta, shows, showLinks, onTablet: Array.isArray(data.onTablet) ? data.onTablet : [] }
+}
+
+type ShowLinksRef = Ref.Ref<Readonly<Record<string, string>>>
+
+// spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"
+effect function receiveShows(
+  enclave: EnclaveSyncClient,
+  videos: VideosMachine.Shape,
+  showLinksRef: ShowLinksRef,
+  payload: Record<string, unknown> | undefined,
+) {
+  const { shows, showLinks, onTablet } = hydrateClipsFromPayload(payload)
+  if (shows.length === 0) return
+  if (!(try videos.get()).configured) videos.send({ type: "setUpVideos" }, sentBy("VideoHost")) catch () => undefined
+  const before = new Set((try videos.get()).shows.map((show) => show.id))
+  for (const show of shows) {
+    if (!before.has(show.id)) videos.send({ type: "addShow", show }, sentBy("VideoHost")) catch () => undefined
+  }
+  const links = try Ref.get(showLinksRef)
+  if (Object.keys(showLinks).some((id) => links[id] !== showLinks[id])) try Ref.set(showLinksRef, { ...links, ...showLinks })
+  const held = (try videos.get()).shows.map((show) => show.id).filter((id) => shows.some((show) => show.id === id))
+  if (held.some((id) => !onTablet.includes(id))) {
+    try enclave.postCompanion("media", { action: "confirmOnTablet", data: { onTablet: held } })
+  }
+}
+
+effect function syncSavedShows(enclave: EnclaveSyncClient, videos: VideosMachine.Shape, showLinksRef: ShowLinksRef) {
+  const epoch = enclave.currentEpoch()
+  const payload = try enclave.getCompanion("media")
+  if (enclave.currentEpoch() === epoch) try receiveShows(enclave, videos, showLinksRef, payload)
+}
+
+type CareDomain = {
+  readonly remote: CallingService.Shape
+  readonly circle: CareCircleService.Shape
+  readonly auditLog: AuditLogService.Shape
+  readonly music: MusicMachine.Shape
+  readonly videos: VideosMachine.Shape
+  readonly rides: RidePlanningService.Shape
+  readonly grocery: GroceryService.Shape
+  readonly medications: MedicationsService.Shape
+  readonly medicinesRef: Ref.Ref<Medicines>
+  readonly refillChannelRef: Ref.Ref<boolean>
+  readonly drugLookup: DrugLookupProvider.Shape
+  readonly homeServices: HomeServicesService.Shape
+  readonly nonSamd: NonSamdGuardrailService.Shape
+  readonly wellness: WellnessRhythmService.Shape
+  readonly deviceHardening: DeviceHardeningService.Shape
+}
+
+// spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"
+const onlyHerCircle: CareCircle = {
+  ...initialCareCircle,
+  knownIds: ["senior"],
+  roles: { senior: roleOf(initialCareCircle, "senior") },
+  statuses: { senior: statusOf(initialCareCircle, "senior") },
+  people: { senior: personOf(initialCareCircle, "senior") },
+}
+
+function buildCareDomainLayer(
+  enclave: EnclaveSyncClient,
+  dispatchContext: ConciergeDispatchContext,
+  boundary: CareBoundary,
+  medicinesRef: Ref.Ref<Medicines>,
+) {
+  const baseDeps = Layer.mergeAll(
+    nonSamdGuardrailLive(),
+    phiEnclaveLive(),
+    wellnessRhythmLive(),
+    deviceHardeningLive(boundary.deviceHardening),
+    zoneTwoScrubberLive(),
+    auditLogLive(),
+    tabletConciergeProviders(enclave, dispatchContext),
+  )
+  const voicePoolLayer = outboundVoicePoolLive()
+  const conciergeLayer = Layer.provideMerge(
+    Layer.mergeAll(
+      conciergeOrchestratorLive(),
+      voicePoolLayer,
+      humanDeskLive(),
+      Layer.provide(
+        medicationsOver(() => Ref.get(medicinesRef), (next) => Ref.set(medicinesRef, next)),
+        voicePoolLayer,
+      ),
+      ridePlanningLive(boundary.rides),
+      groceryLive(boundary.deliveries),
+      billPayGuardrailLive(),
+      Layer.provide(homeServicesLive(boundary.services), voicePoolLayer),
+    ),
+    baseDeps,
+  )
+  return Layer.mergeAll(
+    callingLive(boundary.call),
+    careCircleLive(boundary.circle ?? (enclave.configured ? onlyHerCircle : undefined)),
+    musicMachine(boundary.music),
+    videosMachine(boundary.videos),
+    conciergeLayer,
+  )
+}
+
+effect function createCareDomain(
+  enclave: EnclaveSyncClient,
+  dispatchContext: ConciergeDispatchContext,
+  boundary: CareBoundary,
+  videoCallingEnabled: boolean,
+  remoteControlEnabled: boolean,
+): CareDomain!! {
+  const medicinesRef = try Ref.make<Medicines>(boundary.medicines ?? medicationsInitial)
+  const refillChannelRef = try Ref.make<boolean>(false)
+  provide buildCareDomainLayer(enclave, dispatchContext, boundary, medicinesRef) {
+    const services = try all({
+      remote: CallingService,
+      circle: CareCircleService,
+      auditLog: AuditLogService,
+      music: MusicMachine,
+      videos: VideosMachine,
+      rides: RidePlanningService,
+      grocery: GroceryService,
+      medications: MedicationsService,
+      drugLookup: DrugLookupProvider,
+      homeServices: HomeServicesService,
+      nonSamd: NonSamdGuardrailService,
+      wellness: WellnessRhythmService,
+      deviceHardening: DeviceHardeningService,
+    })
+    const domain: CareDomain = { ...services, medicinesRef, refillChannelRef }
+    const effectiveRemote = videoCallingEnabled && remoteControlEnabled
+    if ((try domain.remote.state()).videoCallingEnabled !== videoCallingEnabled) {
+      domain.remote.send({ type: "syncVideoCallingEnabled", on: videoCallingEnabled }, sharedSentBy("CallServer")) catch () => undefined
+    }
+    if ((try domain.remote.state()).remoteControlEnabled !== effectiveRemote) {
+      domain.remote.send({ type: "syncRemoteControlEnabled", on: effectiveRemote }, sharedSentBy("CallServer")) catch () => undefined
+    }
+    if ((try domain.circle.state()).videoCallingEnabled !== videoCallingEnabled) {
+      domain.circle.setVideoCallingEnabled(videoCallingEnabled, sharedSentBy("SeniorOwner")) catch () => undefined
+    }
+    if ((try domain.circle.state()).remoteControlEnabled !== effectiveRemote) {
+      domain.circle.receiveWithReceipts({ type: "setRemoteControlEnabled", on: effectiveRemote }, sharedSentBy("SeniorOwner")) catch () => undefined
+    }
+    return domain
+  }
+}
+
+const carePlans: readonly CarePlanMode[] = ["Independent", "Collaborative", "ManagedMemorySupport"]
+
+// spec/shared/calling.md, "Sharing starts only from the senior's own tap, or after the Managed countdown for the primary caregiver"
+effect function adoptCarePlan(circle: CareCircleService.Shape, payload: Record<string, unknown>): boolean!! {
+  const plan = carePlans.find((known) => known === payload.carePlan)
+  if (plan === undefined) return false
+  return Effect.as(circle.changeCarePlan(plan, sharedSentBy("SeniorOwner")), true) catch () => false
+}
+
+function detectPendingCompanionJoin(
+  members: readonly unknown[],
+  pairingPayload: Record<string, unknown> | undefined,
+  joinAnswers: readonly CompanionJoinAnswer[],
+): readonly [PendingCompanionJoin | null, readonly CompanionJoinAnswer[]] {
+  const pairingRevision = typeof pairingPayload?.revision === "number" ? pairingPayload.revision : 0
+  const pairingData = isObject(pairingPayload?.data) ? pairingPayload.data : undefined
+  const serverAnsweredId = (pairingData?.action === "seniorAnswerJoin" || pairingData?.seniorAnswered === true)
+    && typeof pairingData?.memberId === "string"
+    ? pairingData.memberId.trim()
+    : ""
+  const answers = serverAnsweredId === "" ? joinAnswers : joinAnswersAfter([...joinAnswers], serverAnsweredId, pairingRevision)
+  for (const raw of members) {
+    const entry = parseCircleMemberEntry(raw)
+    if (entry === undefined) continue
+    const answered = answers.find((a) => a.memberId === entry.id)
+    if (shouldPromptCompanionJoin(entry.id, entry.name, entry.waiting, answered?.memberId ?? "", answered?.revision ?? -1, pairingRevision)) {
+      return [{ memberId: entry.id, name: entry.name, revision: pairingRevision }, answers]
+    }
+  }
+  return [null, answers]
+}
+
+function isAuthRefusal(err: unknown): boolean {
+  return err instanceof EnclaveRequestError && (err.status === 401 || err.status === 403)
+}
+
+error CompanionPairingUnavailable {}
+error CalendarReceiptUnavailable {}
+
+type RecordSyncDegraded = (area: string, degraded: boolean) => void!!
+
+function householdReads(enclave: EnclaveSyncClient, caller: string, epoch: number, recordSyncDegraded: RecordSyncDegraded) {
+  let authRefused = false
+  const isCurrent = () => enclave.accountBound
+    ? householdReplyApplies(caller, enclave.currentAccountId()) && enclave.currentEpoch() === epoch
+    : enclave.currentEpoch() === epoch
+
+  effect function hydrateRead<A>(area: string, op: A!unknown): (A | undefined)!! {
+    const answer = Effect.map(op, (value) => ({ value })) catch effect (err) => {
+      if (err instanceof EnclaveAccountChangedError || !isCurrent()) return undefined
+      if (isAuthRefusal(err)) authRefused = true
+      else try recordSyncDegraded(area, true)
+      return undefined
+    }
+    if (answer !== undefined && isCurrent()) try recordSyncDegraded(area, false)
+    return answer?.value
+  }
+
+  return { isCurrent, hydrateRead, wasAuthRefused: () => authRefused }
+}
+
+type RecordLook = { readonly gate: Semaphore.Semaphore; readonly conciergeActions: Ref.Ref<number> }
+
+effect function hydrateConciergeVerticals(input: {
+  readonly enclave: EnclaveSyncClient
+  readonly boundary: CareBoundary
+  readonly domain: CareDomain
+  readonly reach: HouseholdReach
+  readonly isCurrent: () => boolean
+  readonly requestAllowed: (path: string) => boolean
+  readonly hydrateRead: <A>(area: string, op: A!unknown) => (A | undefined)!!
+  readonly wasAuthRefused: () => boolean
+  readonly markRefused: () => void!!
+  readonly look: RecordLook
+  readonly receiveRides: (payload: Record<string, unknown>, actionsBefore: number) => void!!
+}): boolean!! {
+  const { enclave, boundary, domain, reach, isCurrent, requestAllowed, hydrateRead, wasAuthRefused, markRefused, look, receiveRides } = input
+  const { grocery, homeServices } = domain
+
+  function unlessActed(actionsBefore: number, adopt: () => void!!) {
+    return look.gate.withPermits(1)(effect {
+      if (isCurrent() && (try Ref.get(look.conciergeActions)) === actionsBefore) try adopt()
+    })
+  }
+
+  if (isCurrent() && requestAllowed("/api/product/enclave/concierge/grocery")) {
+    const actionsBefore = try Ref.get(look.conciergeActions)
+    const groceryPayload = try hydrateRead("grocery", enclave.getConcierge("grocery"))
+    if (!isCurrent()) return false
+    if (wasAuthRefused()) {
+      try markRefused()
+      return false
+    }
+    if (groceryPayload !== undefined && isObject(groceryPayload.state)) {
+      const record = try hydrateRead("grocery", decodeGroceryState(groceryPayload.state))
+      if (record !== undefined) try unlessActed(actionsBefore, effect () => {
+        if (!Equal.equals(record, try grocery.state())) try grocery.adoptRecord(record)
+      })
+    }
+  }
+
+  if (isCurrent() && requestAllowed("/api/product/enclave/concierge/home-services")) {
+    const actionsBefore = try Ref.get(look.conciergeActions)
+    const homePayload = try hydrateRead("home-services", enclave.getConcierge("home-services"))
+    if (!isCurrent()) return false
+    if (wasAuthRefused()) {
+      try markRefused()
+      return false
+    }
+    const enclaveServices = homePayload === undefined || !isObject(homePayload.state)
+      ? undefined
+      : try hydrateRead("home-services", decodeHomeServicesState(homePayload.state))
+    if (enclaveServices !== undefined) try unlessActed(actionsBefore, () => adoptHomeServices(homeServices, enclaveServices))
+  }
+
+  if (isCurrent() && requestAllowed("/api/product/enclave/concierge/medications")) {
+    const actionsBefore = try Ref.get(look.conciergeActions)
+    const medicinesPayload = try hydrateRead("medications", enclave.getConcierge("medications"))
+    if (!isCurrent()) return false
+    if (wasAuthRefused()) {
+      try markRefused()
+      return false
+    }
+    if (medicinesPayload !== undefined) {
+      const stored = medicinesPayload.state === undefined ? undefined : decodeMedicationsState(medicinesPayload.state) catch () => undefined
+      try unlessActed(actionsBefore, effect () => {
+        if (stored !== undefined && !Equal.equals(stored, try Ref.get(domain.medicinesRef))) try Ref.set(domain.medicinesRef, stored)
+        try Ref.set(domain.refillChannelRef, medicinesPayload.refillChannel === true)
+      })
+    }
+  }
+
+  // spec/concierge/ridePlanning.md, "Story: Susan sets up rides"
+  if (boundary.rides === undefined && isCurrent() && reach.status === "HouseholdConnected" && requestAllowed("/api/product/enclave/concierge/rides")) {
+    const actionsBefore = try Ref.get(look.conciergeActions)
+    const payload = try hydrateRead("rides", enclave.getConcierge("rides"))
+    if (!isCurrent()) return false
+    if (wasAuthRefused()) {
+      try markRefused()
+      return false
+    }
+    if (payload !== undefined) try receiveRides(payload, actionsBefore)
+  }
+
+  return true
+}
+
+effect function applyHydratedCompanionMedia(
+  mediaPayload: Record<string, unknown>,
+  videos: CareDomain["videos"],
+  clipsMetaRef: Ref.Ref<Readonly<Record<string, VideoClipInfo>>>,
+) {
+  const hydratedMedia = hydrateClipsFromPayload(mediaPayload)
+  if (hydratedMedia.clipIds.length === 0) return
+  videos.send({ type: "setUpVideos" }, sentBy("VideoHost")) catch () => undefined
+  videos.send({ type: "observeClips", clips: [...hydratedMedia.clipIds] }, sentBy("VideoHost")) catch () => undefined
+  const existingMeta = try Ref.get(clipsMetaRef)
+  try Ref.set(clipsMetaRef, { ...existingMeta, ...hydratedMedia.clipsMeta })
+}
+
+effect function applyEnclaveHealthFeatures(
+  features: { readonly videoCallingEnabled?: boolean; readonly remoteControlEnabled?: boolean },
+  boundary: CareBoundary,
+  remote: CareDomain["remote"],
+  circle: CareDomain["circle"],
+  remoteControlEnabledRef: Ref.Ref<boolean>,
+) {
+  const serverVideo = features.videoCallingEnabled
+  const serverRemote = features.remoteControlEnabled
+  if (serverVideo !== undefined && (boundary.videoCallingEnabled === undefined || serverVideo === false)) {
+    remote.send({ type: "syncVideoCallingEnabled", on: serverVideo }, sharedSentBy("CallServer")) catch () => undefined
+    circle.setVideoCallingEnabled(serverVideo, sharedSentBy("SeniorOwner")) catch () => undefined
+  }
+  const effectiveVideo = (try remote.state()).videoCallingEnabled
+  const nextRemote = effectiveVideo && (
+    serverRemote !== undefined
+      ? (boundary.remoteControlEnabled === undefined ? serverRemote : boundary.remoteControlEnabled && serverRemote)
+      : (try Ref.get(remoteControlEnabledRef))
+  )
+  try Ref.set(remoteControlEnabledRef, nextRemote)
+  if ((try remote.state()).remoteControlEnabled !== nextRemote) {
+    remote.send({ type: "syncRemoteControlEnabled", on: nextRemote }, sharedSentBy("CallServer")) catch () => undefined
+  }
+  if ((try circle.state()).remoteControlEnabled !== nextRemote) {
+    circle.receiveWithReceipts({ type: "setRemoteControlEnabled", on: nextRemote }, sharedSentBy("SeniorOwner")) catch () => undefined
+  }
+}
+
+effect function hydrateCareFromEnclave(input: {
+  readonly enclave: EnclaveSyncClient
+  readonly startCaller: string
+  readonly startEpoch: number
+  readonly boundary: CareBoundary
+  readonly domain: CareDomain
+  readonly householdIdRef: Ref.Ref<string>
+  readonly remoteControlEnabledRef: Ref.Ref<boolean>
+  readonly householdReachRef: Ref.Ref<HouseholdReach>
+  readonly pendingPairingRef: Ref.Ref<PendingCompanionJoin | null>
+  readonly answeredPairingRef: Ref.Ref<readonly CompanionJoinAnswer[]>
+  readonly livekitRef: Ref.Ref<LiveKitConnection | null>
+  readonly look: RecordLook
+  readonly receiveRides: (payload: Record<string, unknown>, actionsBefore: number) => void!!
+  readonly receiveCalendar: (payload: Record<string, unknown> | undefined) => void!!
+  readonly receiveReminders: (payload: Record<string, unknown> | null) => void!!
+  readonly restoreReminders: () => void!!
+  readonly morningMood: Ref.Ref<string | null>
+  readonly clipsMetaRef: Ref.Ref<Readonly<Record<string, VideoClipInfo>>>
+  readonly showLinksRef: ShowLinksRef
+  readonly stationStore: StationStore
+  readonly applyEnclaveMembers: (members: readonly unknown[]) => void!!
+  readonly syncCircleToCalling: () => void!!
+  readonly degradedAreas: Ref.Ref<readonly string[]>
+  readonly recordSyncDegraded: RecordSyncDegraded
+  readonly refresh: () => CarePlatformSnapshot!!
+}) {
+  const {
+    enclave,
+    startCaller,
+    startEpoch,
+    boundary,
+    domain,
+    householdIdRef,
+    remoteControlEnabledRef,
+    householdReachRef,
+    pendingPairingRef,
+    answeredPairingRef,
+    livekitRef,
+    look,
+    receiveRides,
+    receiveCalendar,
+    receiveReminders,
+    restoreReminders,
+    morningMood,
+    clipsMetaRef,
+    showLinksRef,
+    stationStore,
+    applyEnclaveMembers,
+    syncCircleToCalling,
+    degradedAreas,
+    recordSyncDegraded,
+    refresh,
+  } = input
+  const { circle, remote, music, videos, deviceHardening } = domain
+  const { isCurrent, hydrateRead, wasAuthRefused } = householdReads(enclave, startCaller, startEpoch, recordSyncDegraded)
+
+  if (!isCurrent()) return
+
+  effect function markRefused() {
+    if (!isCurrent()) return
+    const currentReach = try Ref.get(householdReachRef)
+    try Ref.set(householdReachRef, householdRefused(currentReach, startCaller))
+    enclave.markRefused()
+    try Ref.set(householdIdRef, "")
+    try receiveCalendar(undefined)
+    try receiveReminders(null)
+    try Ref.set(pendingPairingRef, null)
+    try Ref.set(degradedAreas, [])
+    try refresh()
+  }
+
+  try restoreReminders()
+
+  // spec/app/setup.md, "Household requests belong to the account signed in when they were asked"
+  let healthPayload = try hydrateRead("health", enclave.checkHealth())
+  const interval = boundary.pollIntervalMs ?? 5000
+  while (healthPayload === undefined && enclave.accountBound && interval > 0 && isCurrent() && !wasAuthRefused()) {
+    try recordSyncDegraded("health", true)
+    try refresh()
+    try sleep(Math.max(15000, interval))
+    if (!isCurrent()) return
+    try restoreReminders()
+    healthPayload = try hydrateRead("health", enclave.checkHealth())
+  }
+  if (!isCurrent()) return
+  if (wasAuthRefused()) {
+    try markRefused()
+    return
+  }
+  if (healthPayload !== undefined) {
+    if (typeof healthPayload.householdId === "string" || typeof healthPayload.householdId === "number") {
+      try Ref.set(householdIdRef, String(healthPayload.householdId))
+    }
+    if (healthPayload.features !== undefined) {
+      try applyEnclaveHealthFeatures(healthPayload.features, boundary, remote, circle, remoteControlEnabledRef)
+    }
+    const currentReach = try Ref.get(householdReachRef)
+    try Ref.set(householdReachRef, householdAnswered(currentReach, startCaller))
+    try refresh()
+  }
+
+  const reach = try Ref.get(householdReachRef)
+  const requestAllowed = (path: string) => householdRequestAllowed(reach, startCaller, path)
+
+  if (isCurrent() && requestAllowed("/api/product/enclave/circle")) {
+    const actionsBefore = try Ref.get(look.conciergeActions)
+    const circlePayload = try hydrateRead("circle", enclave.getCircle())
+    if (!isCurrent()) return
+    if (wasAuthRefused()) {
+      try markRefused()
+      return
+    }
+    if (circlePayload !== undefined) {
+      const hid = circlePayload.householdId
+      if (typeof hid === "string" || typeof hid === "number") {
+        try Ref.set(householdIdRef, String(hid))
+      }
+      const members = Array.isArray(circlePayload.members) ? circlePayload.members : []
+      try look.gate.withPermits(1)(effect {
+        if (!isCurrent()) return
+        if ((try Ref.get(look.conciergeActions)) === actionsBefore) try applyEnclaveMembers(members)
+        try adoptCarePlan(circle, circlePayload)
+        try syncCircleToCalling()
+      })
+      if (isCurrent() && requestAllowed("/api/product/enclave/companion/pairing")) {
+        const pairingPayload = enclave.getCompanion("pairing") catch () => undefined
+        if (isCurrent()) {
+          const pending = try Ref.modify(answeredPairingRef, (known) => detectPendingCompanionJoin(members, pairingPayload, known))
+          try Ref.set(pendingPairingRef, pending)
+        }
+      }
+    }
+  }
+
+  if (isCurrent() && (try remote.state()).videoCallingEnabled && requestAllowed("/api/product/enclave/calling")) {
+    const callingPayload = try hydrateRead("calling", enclave.getCalling())
+    if (!isCurrent()) return
+    if (wasAuthRefused()) {
+      try markRefused()
+      return
+    }
+    try applyRemoteCallingPayload(remote, livekitRef, callingPayload, try Ref.get(remoteControlEnabledRef))
+    try syncMediaCallState({ remote, music, videos })
+  }
+
+  if (isCurrent() && requestAllowed("/api/product/enclave/documents")) {
+    try hydrateRead("documents", enclave.getDocuments())
+    if (!isCurrent()) return
+    if (wasAuthRefused()) {
+      try markRefused()
+      return
+    }
+  }
+
+  if (!(try hydrateConciergeVerticals({
+    enclave,
+    boundary,
+    domain,
+    reach,
+    isCurrent,
+    requestAllowed,
+    hydrateRead,
+    wasAuthRefused,
+    markRefused,
+    look,
+    receiveRides,
+  }))) return
+
+  if (isCurrent() && requestAllowed("/api/product/enclave/companion/calendar")) {
+    const calendarPayload = try hydrateRead("calendar", enclave.getCompanionCalendar())
+    if (!isCurrent()) return
+    if (wasAuthRefused()) {
+      try markRefused()
+      return
+    }
+    if (calendarPayload !== undefined) try receiveCalendar(calendarPayload)
+  }
+
+  if (isCurrent() && requestAllowed("/api/product/enclave/reminders")) {
+    const remindersPayload = try hydrateRead("reminders", enclave.getReminders())
+    if (!isCurrent()) return
+    if (wasAuthRefused()) {
+      try markRefused()
+      return
+    }
+    if (remindersPayload !== undefined) try receiveReminders(remindersPayload)
+  }
+
+  if (isCurrent() && requestAllowed("/api/product/enclave/wellness")) {
+    const wellnessPayload = try hydrateRead("wellness", enclave.getWellness())
+    if (!isCurrent()) return
+    if (wasAuthRefused()) {
+      try markRefused()
+      return
+    }
+    if (wellnessPayload !== undefined && typeof wellnessPayload.morningMood === "string" && wellnessPayload.morningMood.trim() !== "") {
+      try Ref.set(morningMood, wellnessPayload.morningMood.trim())
+    }
+  }
+
+  if (isCurrent() && requestAllowed("/api/product/enclave/device/hardening")) {
+    const hardeningPayload = try hydrateRead("device-hardening", enclave.getDeviceHardening())
+    if (!isCurrent()) return
+    if (wasAuthRefused()) {
+      try markRefused()
+      return
+    }
+    const hardeningEnrolled = hardeningPayload !== undefined && (
+      hardeningPayload.enrolled === true ||
+      (isObject(hardeningPayload.state) && hardeningPayload.state.enrolled === true)
+    )
+    if (hardeningEnrolled) {
+      deviceHardening.enroll("AospGraceTablet", platformSentBy("DeviceOwnerAgent")) catch () => undefined
+    }
+  }
+
+  if (isCurrent() && requestAllowed("/api/product/enclave/companion/media")) {
+    const mediaPayload = try hydrateRead("media", enclave.getCompanion("media"))
+    if (!isCurrent()) return
+    if (wasAuthRefused()) {
+      try markRefused()
+      return
+    }
+    if (mediaPayload !== undefined) {
+      try applyHydratedCompanionMedia(mediaPayload, videos, clipsMetaRef)
+      try hydrateRead("media", receiveShows(enclave, videos, showLinksRef, mediaPayload))
+      if (!isCurrent()) return
+    }
+  }
+
+  if (isCurrent() && requestAllowed("/api/product/enclave/companion/stations")) {
+    const stationsSynced = try hydrateRead("stations", syncSavedStations(enclave, music, stationStore))
+    if (!isCurrent()) return
+    if (wasAuthRefused()) {
+      try markRefused()
+      return
+    }
+    if (boundary.music === undefined) {
+      music.send({ type: "reportRadioList", reached: stationsSynced !== undefined }, sentBy("MusicHost")) catch () => undefined
+    }
+  }
+
+  if (!isCurrent()) return
+  try refresh()
+}
+
+type CareMethods = Omit<CarePlatform.Shape, "changes" | "snapshot">
+
+function bindCarePlatformService(
+  currentMethods: () => CareMethods!!,
+  stateRef: SubscriptionRef.SubscriptionRef<CarePlatformSnapshot>,
+): CarePlatform.Shape {
+  const via = <A>(pick: (m: CareMethods) => A!!): A!! =>
+    Effect.flatMap(currentMethods(), pick)
+  return {
+    changes: SubscriptionRef.changes(stateRef),
+    snapshot: () => SubscriptionRef.get(stateRef),
+    handleLocalVoiceStop: (text) => via((m) => m.handleLocalVoiceStop(text)),
+    placeCall: (callee, wantsScreen) => via((m) => m.placeCall(callee, wantsScreen)),
+    observeSfuJoined: (who) => via((m) => m.observeSfuJoined(who)),
+    receiveIncomingCall: (who) => via((m) => m.receiveIncomingCall(who)),
+    answerCall: (shareMode) => via((m) => m.answerCall(shareMode)),
+    declineCall: () => via((m) => m.declineCall()),
+    cancelCall: () => via((m) => m.cancelCall()),
+    hangUp: () => via((m) => m.hangUp()),
+    setCallMic: (on) => via((m) => m.setCallMic(on)),
+    setCallCamera: (on) => via((m) => m.setCallCamera(on)),
+    inviteToCall: (person) => via((m) => m.inviteToCall(person)),
+    turnDownJoin: (person) => via((m) => m.turnDownJoin(person)),
+    startScreenSharing: (viewerIds) => via((m) => m.startScreenSharing(viewerIds)),
+    letGraceHelpTap: () => via((m) => m.letGraceHelpTap()),
+    setQuietHours: (on) => via((m) => m.setQuietHours(on)),
+    approveRemoteHelp: () => via((m) => m.approveRemoteHelp()),
+    declineRemoteHelp: () => via((m) => m.declineRemoteHelp()),
+    killRemoteSession: (trigger) => via((m) => m.killRemoteSession(trigger)),
+    completeMorningCheckIn: (mood) => via((m) => m.completeMorningCheckIn(mood)),
+    snoozeMorningCheckIn: () => via((m) => m.snoozeMorningCheckIn()),
+    seniorTouched: () => via((m) => m.seniorTouched()),
+    setCircleScreenView: (memberId, allowed) => via((m) => m.setCircleScreenView(memberId, allowed)),
+    setCircleScreenControl: (memberId, allowed) => via((m) => m.setCircleScreenControl(memberId, allowed)),
+    inviteCircleMember: (memberId, name, role) => via((m) => m.inviteCircleMember(memberId, name, role)),
+    dismissCircleInvite: () => via((m) => m.dismissCircleInvite()),
+    revokeCircleMember: (memberId) => via((m) => m.revokeCircleMember(memberId)),
+    updateSpendingLimits: (req) => via((m) => m.updateSpendingLimits(req)),
+    setCirclePhoto: (memberId, hash) => via((m) => m.setCirclePhoto(memberId, hash)),
+    answerSeniorPhoto: (use) => via((m) => m.answerSeniorPhoto(use)),
+    reportHomeHazard: (kind, online) => via((m) => m.reportHomeHazard(kind, online)),
+    askSusanForHelp: (online) => via((m) => m.askSusanForHelp(online)),
+    observeSusanAlertConfirmed: (concern, alertNumber) => via((m) => m.observeSusanAlertConfirmed(concern, alertNumber)),
+    closeHomeHazard: () => via((m) => m.closeHomeHazard()),
+    closeHelpAlert: () => via((m) => m.closeHelpAlert()),
+    playMusic: (stationId) => via((m) => m.playMusic(stationId)),
+    reportMusicPlaying: () => via((m) => m.reportMusicPlaying()),
+    reportMusicFailed: () => via((m) => m.reportMusicFailed()),
+    reportMusicStreamFailed: () => via((m) => m.reportMusicStreamFailed()),
+    reportMusicTitle: (title) => via((m) => m.reportMusicTitle(title)),
+    pauseMusic: () => via((m) => m.pauseMusic()),
+    resumeMusic: () => via((m) => m.resumeMusic()),
+    stopMusic: () => via((m) => m.stopMusic()),
+    tryRadioListAgain: () => via((m) => m.tryRadioListAgain()),
+    reportRadioList: (reached) => via((m) => m.reportRadioList(reached)),
+    chooseStations: (stations) => via((m) => m.chooseStations(stations)),
+    removeStation: (stationId) => via((m) => m.removeStation(stationId)),
+    moveStationToTop: (stationId) => via((m) => m.moveStationToTop(stationId)),
+    observeVideoClips: (clips) => via((m) => m.observeVideoClips(clips)),
+    playVideo: (id) => via((m) => m.playVideo(id)),
+    reportVideoPlaying: () => via((m) => m.reportVideoPlaying()),
+    reportVideoFailed: () => via((m) => m.reportVideoFailed()),
+    pauseVideo: () => via((m) => m.pauseVideo()),
+    resumeVideo: () => via((m) => m.resumeVideo()),
+    endVideo: () => via((m) => m.endVideo()),
+    closeVideo: () => via((m) => m.closeVideo()),
+    setVideoCaptions: (captions) => via((m) => m.setVideoCaptions(captions)),
+    proposeSavedDetail: (proposedFact) => via((m) => m.proposeSavedDetail(proposedFact)),
+    rememberSavedDetail: (factKey, version) => via((m) => m.rememberSavedDetail(factKey, version)),
+    declineSavedDetail: (factKey, version) => via((m) => m.declineSavedDetail(factKey, version)),
+    forgetSavedDetail: (factKey, version) => via((m) => m.forgetSavedDetail(factKey, version)),
+    forgetAllSavedDetails: () => via((m) => m.forgetAllSavedDetails()),
+    decryptSharedDocument: (ciphertextHex) => Effect.flatMap(currentMethods(), (m) => m.decryptSharedDocument(ciphertextHex)),
+    shareMediaWithFamily: (req) => via((m) => m.shareMediaWithFamily(req)),
+    proposeTabletReminder: (input) => via((m) => m.proposeTabletReminder(input)),
+    answerTabletReminder: (id, input) => via((m) => m.answerTabletReminder(id, input)),
+    addTabletReminder: (input, id) => via((m) => m.addTabletReminder(input, id)),
+    editTabletReminder: (id, input) => via((m) => m.editTabletReminder(id, input)),
+    markReminderDone: (id, doneAtLabel) => via((m) => m.markReminderDone(id, doneAtLabel)),
+    answerReminderAloud: (id, action) => via((m) => m.answerReminderAloud(id, action)),
+    skipReminderToday: (id) => via((m) => m.skipReminderToday(id)),
+    snoozeReminderLater: (id, untilLabel) => via((m) => m.snoozeReminderLater(id, untilLabel)),
+    deleteTabletReminder: (id) => via((m) => m.deleteTabletReminder(id)),
+    restoreTabletReminder: (reminder) => via((m) => m.restoreTabletReminder(reminder)),
+    triggerReminderDue: (id) => via((m) => m.triggerReminderDue(id)),
+    dismissDueReminderSheet: () => via((m) => m.dismissDueReminderSheet()),
+    setRideBookingDraft: (draft) => via((m) => m.setRideBookingDraft(draft)),
+    prepareAndQuoteRide: (req) => via((m) => m.prepareAndQuoteRide(req)),
+    bookRide: (id) => via((m) => m.bookRide(id)),
+    checkRideRequest: () => via((m) => m.checkRideRequest()),
+    appointmentMoved: (calendarRef) => via((m) => m.appointmentMoved(calendarRef)),
+    observeRideDriver: (req) => via((m) => m.observeRideDriver(req)),
+    askCaregiverToBookRide: (id) => via((m) => m.askCaregiverToBookRide(id)),
+    cancelRide: (id) => via((m) => m.cancelRide(id)),
+    triggerReadyToGoHome: (id, homeId) => via((m) => m.triggerReadyToGoHome(id, homeId)),
+    reportRideHereAck: (id, status) => via((m) => m.reportRideHereAck(id, status)),
+    saveGrocerySetup: (req) => via((m) => m.saveGrocerySetup(req)),
+    addGroceryStaple: (stapleName, everyDays) => via((m) => m.addGroceryStaple(stapleName, everyDays)),
+    removeGroceryStaple: (stapleName) => via((m) => m.removeGroceryStaple(stapleName)),
+    buildGroceryCart: (req) => via((m) => m.buildGroceryCart(req)),
+    answerGroceryDidItCome: (id, answer) => via((m) => m.answerGroceryDidItCome(id, answer)),
+    cancelGroceryOrder: (id) => via((m) => m.cancelGroceryOrder(id)),
+    findMedicines: (term) => via((m) => m.findMedicines(term)),
+    addMedicine: (input) => via((m) => m.addMedicine(input)),
+    correctMedicineSupply: (medId, daysSupply) => via((m) => m.correctMedicineSupply(medId, daysSupply)),
+    setPharmacyDelivers: (delivers) => via((m) => m.setPharmacyDelivers(delivers)),
+    removeMedicine: (medId) => via((m) => m.removeMedicine(medId)),
+    requestMedicationRefill: (medId, fulfilment) => via((m) => m.requestMedicationRefill(medId, fulfilment)),
+    observePharmacyResponse: (medId, observedCopay, confirmationRef) => via((m) => m.observePharmacyResponse(medId, observedCopay, confirmationRef)),
+    completeMedicationRefill: (medId) => via((m) => m.completeMedicationRefill(medId)),
+    setUpHomeServices: (homeAddress) => via((m) => m.setUpHomeServices(homeAddress)),
+    setHomeServiceLimit: (serviceCapCents) => via((m) => m.setHomeServiceLimit(serviceCapCents)),
+    addHomeTrustedPro: (name, phone) => via((m) => m.addHomeTrustedPro(name, phone)),
+    askForHomeService: (req) => via((m) => m.askForHomeService(req)),
+    observeVendorQuote: (req) => via((m) => m.observeVendorQuote(req)),
+    hireHomeService: (jobId, proId, askCaregiver) => via((m) => m.hireHomeService(jobId, proId, askCaregiver)),
+    observeServiceBooked: (jobId, evidenceRef) => via((m) => m.observeServiceBooked(jobId, evidenceRef)),
+    markHomeServiceArrived: (jobId) => via((m) => m.markHomeServiceArrived(jobId)),
+    reportHomeServiceNoShow: (jobId) => via((m) => m.reportHomeServiceNoShow(jobId)),
+    completeHomeService: (jobId) => via((m) => m.completeHomeService(jobId)),
+    cancelHomeService: (jobId) => via((m) => m.cancelHomeService(jobId)),
+    acknowledgeFamilyAppointment: (household, id) => via((m) => m.acknowledgeFamilyAppointment(household, id)),
+    answerCompanionJoin: (memberId, yes) => via((m) => m.answerCompanionJoin(memberId, yes)),
+  }
+}
+
+effect function watchCompanionPairingPolls(
+  enclave: EnclaveSyncClient,
+  pollIntervalMs: number,
+  householdReachRef: Ref.Ref<HouseholdReach>,
+  pendingPairingRef: Ref.Ref<PendingCompanionJoin | null>,
+  answeredPairingRef: Ref.Ref<readonly CompanionJoinAnswer[]>,
+  refresh: () => CarePlatformSnapshot!!,
+  conciergeActions: Ref.Ref<number>,
+  receiveCircle: (payload: EnclavePayload, epoch: number, actionsBefore: number) => void!!,
+) {
+  if (!enclave.configured || pollIntervalMs <= 0) return
+  try fork.scoped Stream.runForEach(Stream.tick(Duration.millis(pollIntervalMs)), () => effect {
+    const reach = try Ref.get(householdReachRef)
+    if (
+      (enclave.accountBound && reach.status !== "HouseholdConnected")
+      || !householdRequestAllowed(reach, reach.caller, "/api/product/enclave/circle")
+      || !householdRequestAllowed(reach, reach.caller, "/api/product/enclave/companion/pairing")
+    ) return
+    const pollEpoch = enclave.currentEpoch()
+    const actionsBefore = try Ref.get(conciergeActions)
+    const circlePayload = enclave.getCircle() catch () => undefined
+    if (circlePayload === undefined || enclave.currentEpoch() !== pollEpoch) return
+    try receiveCircle(circlePayload, pollEpoch, actionsBefore)
+    const pairingPayload = enclave.getCompanion("pairing") catch () => undefined
+    if (enclave.currentEpoch() !== pollEpoch) return
+    const members = Array.isArray(circlePayload.members) ? circlePayload.members : []
+    const nextPending = try Ref.modify(answeredPairingRef, (known) => detectPendingCompanionJoin(members, pairingPayload, known))
+    const prior = try Ref.get(pendingPairingRef)
+    if (prior?.memberId === nextPending?.memberId && prior?.name === nextPending?.name && prior?.revision === nextPending?.revision) return
+    try Ref.set(pendingPairingRef, nextPending)
+    try refresh()
+  })
+}
+
+effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | undefined, keptRecords: KeptReminderRecords | undefined) {
+  const sharedEnclave = try Effect.serviceOption(HouseholdEnclave)
+  const website = Option.getOrUndefined(try Effect.serviceOption(WebsiteTouch))
+  const enclave = boundary.enclave ?? (Option.isSome(sharedEnclave)
+    ? sharedEnclave.value.client
+    : createEnclaveClient(undefined, boundary.sessionToken))
+  if (boundary.sessionToken !== undefined) enclave.setSessionToken(boundary.sessionToken)
+  const dispatchContext: ConciergeDispatchContext = {}
+  const videoCallingEnabled = videoCallingFlag(boundary.videoCallingEnabled)
+  const initialRemoteControlEnabled = remoteControlFlag(boundary.remoteControlEnabled ?? boundary.call?.remoteControlEnabled, videoCallingEnabled)
+  const remoteControlEnabledRef = try Ref.make<boolean>(initialRemoteControlEnabled)
+  const screenCapture = boundary.screenCapture ?? activeScreenCapture()
+
+  const sharedSavedDetails = try Effect.serviceOption(SavedDetailsMachine)
+  const savedDetails = Option.isSome(sharedSavedDetails) && boundary.savedDetails === undefined
+    ? sharedSavedDetails.value
+    : try Effect.provide(SavedDetailsMachine, savedDetailsMachine(boundary.savedDetails))
+
+  const initialDomain = try createCareDomain(enclave, dispatchContext, boundary, videoCallingEnabled, initialRemoteControlEnabled)
+  const domainRef = try Ref.make<CareDomain>(initialDomain)
+  const initialCaller = enclave.accountBound ? enclave.currentAccountId() : (enclave.currentAccountId() || "fixture")
+  const initialEpoch = enclave.currentEpoch()
+  const householdReachRef = try Ref.make<HouseholdReach>(householdReachFor(initialCaller, enclave.configured))
+  const pendingPairingRef = try Ref.make<PendingCompanionJoin | null>(null)
+  const answeredPairingRef = try Ref.make<readonly CompanionJoinAnswer[]>([])
+  const livekitRef = try Ref.make<LiveKitConnection | null>(null)
+  const stationUrlsRef = try Ref.make<Readonly<Record<string, string>>>({ ...builtInStationStreams, ...boundary.stationUrls })
+  const stationStore: StationStore = { streams: stationUrlsRef, revision: try Ref.make(0) }
+  const clipsMetaRef = try Ref.make<Readonly<Record<string, VideoClipInfo>>>(boundary.clipsMeta ?? {})
+  const showLinksRef = try Ref.make<Readonly<Record<string, string>>>({})
+  const rideDraftRef = try Ref.make<RideBookingDraft | null>(null)
+  const ridesNotReceivedRef = try Ref.make<readonly string[]>([])
+  const storage = Option.getOrUndefined(try Effect.serviceOption(KeyValueStore.KeyValueStore))
+  const initialPlans = boundary.reminders ?? (sharedReminders(enclave) ? [] : try localPlans(storage))
+  const started = try Clock.currentTimeMillis
+  const ready = boundary.reminders ? { reminders: initialPlans, due: null } : try sync(() => reminderClock(initialPlans, started))
+  const companionEvents = try Ref.make<readonly CompanionCalendarEvent[]>([])
+  const companionRevision = try Ref.make(-1)
+  const remindersRef = try Ref.make<readonly TabletReminder[]>(ready.reminders)
+  const dueReminderRef = try Ref.make<string | null>(ready.due)
+  const reminderDraft = try Ref.make<TabletReminder | null>(null)
+  const reminderRevision = try Ref.make<number | undefined>(undefined)
+  const familyAlertsRef = try Ref.make<FamilyAlerts>("AlertsUnknown")
+  const unreadRemindersRef = try Ref.make(0)
+  const remoteOutcomes = new Map<string, string>()
+  const remoteOutcome = (r: TabletReminder) => `${r.outcomeDate ?? ""}/${r.outcome}/${r.snoozes}`
+  const householdIdRef = try Ref.make<string>(boundary.householdId ?? "")
+  const pendingInviteRef = try Ref.make<PendingInvite | null>(null)
+  const susanAlertPosts = try Ref.make(noSusanAlertPosts)
+  const documentKeyCacheRef = try Ref.make<Readonly<Record<string, string>>>({})
+  const documentKeyStore = createDocumentVaultKeyStore(householdIdRef, storage, documentKeyCacheRef)
+  const morningMood = try Ref.make<string | null>(null)
+  const lastNotice = try Ref.make<string | null>(null)
+  const degradedAreas = try Ref.make<readonly string[]>([])
+  const conciergeActions = try Ref.make(0)
+  const hydrationFiberRef = try Ref.make<Fiber.Fiber<void, never> | null>(null)
+  const scope = try Scope.Scope
+  const gate = try Semaphore.make(1)
+  const liveCall = boundary.liveCall ?? createLiveCall()
+  const remotePointerRef = try Ref.make<RemotePointer | null>(null)
+  try Effect.addFinalizer(() => sync(() => liveCall.close()))
+
+  const read = effect {
+    const d = try Ref.get(domainRef)
+    const remoteState = try d.remote.state()
+    const effectiveRemoteControl = remoteState.videoCallingEnabled && remoteState.remoteControlEnabled && (try Ref.get(remoteControlEnabledRef))
+    const rawPointer = try Ref.get(remotePointerRef)
+    return try all({
+      remote: Effect.succeed(remoteState),
+      remoteControlEnabled: Effect.succeed(effectiveRemoteControl),
+      livekit: Ref.get(livekitRef),
+      liveCall: sync(() => liveCall.view()),
+      remotePointer: Effect.succeed(visibleRemotePointer(remoteState, rawPointer, effectiveRemoteControl)),
+      circle: d.circle.state(),
+      auditLog: d.auditLog.state(),
+      music: d.music.get(),
+      stationUrls: Ref.get(stationUrlsRef),
+      videos: d.videos.get(),
+      clipsMeta: Ref.get(clipsMetaRef),
+      showLinks: Ref.get(showLinksRef),
+      savedDetails: savedDetails.get(),
+      rides: d.rides.state(),
+      rideDraft: Ref.get(rideDraftRef),
+      ridesNotReceived: Ref.get(ridesNotReceivedRef),
+      deliveries: d.grocery.state(),
+      medicines: d.medications.state(),
+      refillChannel: Ref.get(d.refillChannelRef),
+      services: d.homeServices.state(),
+      companionEvents: Ref.get(companionEvents),
+      reminders: Ref.get(remindersRef),
+      reminderDraft: Ref.get(reminderDraft),
+      dueReminderId: Ref.get(dueReminderRef),
+      familyAlerts: Ref.get(familyAlertsRef),
+      unreadReminders: Ref.get(unreadRemindersRef),
+      nonSamd: d.nonSamd.state(),
+      wellness: d.wellness.state(),
+      deviceHardening: d.deviceHardening.state(),
+      morningMood: Ref.get(morningMood),
+      lastNotice: Ref.get(lastNotice),
+      syncDegraded: Effect.map(Ref.get(degradedAreas), (areas) => areas.length > 0),
+      syncError: Effect.map(Ref.get(degradedAreas), (areas) => areas.length > 0 ? `Household enclave sync degraded (${areas.join(", ")})` : null),
+      householdReach: Ref.get(householdReachRef),
+      pendingPairing: Ref.get(pendingPairingRef),
+      pendingInvite: Ref.get(pendingInviteRef),
+    })
+  }
+  const initial: CarePlatformSnapshot = try read
+  const stateRef = try SubscriptionRef.make(initial)
+
+  effect function refresh(notice?: string | null): CarePlatformSnapshot!! {
+    if (notice !== undefined) try Ref.set(lastNotice, notice)
+    const settled: CarePlatformSnapshot = try read
+    try sync(() => liveCall.reconcile(liveCallWanted(settled.remote, settled.livekit, settled.remoteControlEnabled)))
+    const built: CarePlatformSnapshot = try read
+    const previous = try SubscriptionRef.get(stateRef)
+    if (snapshotKeys.every((key) => Object.is(previous[key], built[key]))) return previous
+    try SubscriptionRef.set(stateRef, built)
+    return built
+  }
+
+  const recordSyncDegraded: RecordSyncDegraded = (area, degraded) => Ref.update(degradedAreas, (areas) =>
+    areas.includes(area) === degraded ? areas : degraded ? [...areas, area] : areas.filter((known) => known !== area))
+  const pollIntervalMs = boundary.pollIntervalMs ?? 5000
+  const waiting = try waitingReminders({
+    enclave, household: householdIdRef, revision: reminderRevision, alerts: familyAlertsRef, storage, records,
+    kept: keptReminders(enclave, keptRecords),
+  })
+  return {
+    sharedEnclave, enclave, dispatchContext, videoCallingEnabled, remoteControlEnabledRef, screenCapture, documentKeyStore, savedDetails, initialDomain, domainRef, initialCaller,
+    initialEpoch, householdReachRef, pendingPairingRef, answeredPairingRef, livekitRef, stationStore, clipsMetaRef, showLinksRef, rideDraftRef, ridesNotReceivedRef,
+    storage, companionEvents, companionRevision, remindersRef, dueReminderRef, reminderDraft, reminderRevision, familyAlertsRef,
+    unreadRemindersRef, remoteOutcomes, remoteOutcome, householdIdRef, pendingInviteRef, susanAlertPosts, morningMood, lastNotice, degradedAreas, conciergeActions,
+    hydrationFiberRef, scope, gate, liveCall, remotePointerRef, stateRef, refresh, recordSyncDegraded, pollIntervalMs, waiting, website
+  }
+}
+
+type CareRuntime = Effect.Success<ReturnType<typeof careRuntime>>
+
+// spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
+export effect function clearDueNotice(port: ReminderPlugin | undefined): boolean!! {
+  const clear = port?.clearTabletDue
+  if (!clear) return true
+  const native = graceRemindersClearCall.instance
+  return Effect.as(timeout(queryNativeCall(native, nativePlatformFor(native), () => tryPromise(() => clear.call(port))), "5 seconds"), true) catch () => false
+}
+
+// spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
+export function tabletAlarms(port: ReminderPlugin | undefined): Stream.Stream<void> {
+  return port === undefined ? Stream.empty : Stream.callback<void>((queue) => acquireRelease(
+    Effect.option(tryPromise(() => port.addListener("tabletDue", () => { Queue.offerUnsafe(queue, undefined) }))),
+    (listener) => Option.isSome(listener) ? Effect.ignore(tryPromise(() => listener.value.remove())) : Effect.void,
+  ))
+}
+
+effect function watchCareSchedules(
+  runtime: CareRuntime,
+  boundary: CareBoundary,
+  reminderPlugin: ReminderPlugin | undefined
+) {
+  const {
+    enclave, householdReachRef, storage, companionEvents, companionRevision, remindersRef, dueReminderRef,
+    reminderRevision, familyAlertsRef, unreadRemindersRef, remoteOutcomes, remoteOutcome, householdIdRef, gate, stateRef, refresh, recordSyncDegraded, pollIntervalMs, waiting
+  } = runtime
+  // spec/app/calendar.md, "Grace asks at the time, and once more half an hour later"
+  const planChanges = Stream.changesWith(Stream.map(SubscriptionRef.changes(stateRef), (state) => state.reminders), Object.is)
+  effect function plansUnread() {
+    const reach = try Ref.get(householdReachRef)
+    if (enclave.accountBound && reach.caller !== enclave.currentAccountId()) return true
+    return sharedReminders(enclave) && reach.status !== "HouseholdDenied" && (try Ref.get(reminderRevision)) === undefined
+  }
+  // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
+  const syncAlarms = reminderPlugin?.syncTabletReminders
+  if (syncAlarms && !boundary.reminders) {
+    const instances = Option.getOrUndefined(try Effect.serviceOption(Instances))
+    const local = instances ? try Effect.orDie(instances.calendar(tablet)) : undefined
+    const appointments: Stream.Stream<readonly number[]> = local
+      ? Stream.changesWith(Stream.map(local.changes, (view) => appointmentTimes(view.entries)),
+        (a, b) => a.length === b.length && a.every((at, i) => at === b[i]))
+      : Stream.make([])
+    try fork.scoped Stream.runForEach(Stream.zipLatest(planChanges, appointments), effect ([plans, times]) => {
+      const account = enclave.currentAccountId()
+      const reach = try Ref.get(householdReachRef)
+      if ((enclave.accountBound && reach.caller !== account) || (try Ref.get(remindersRef)) !== plans) return
+      const source = !(try plansUnread()) ? "FromTheHousehold" : (try waiting.fromTablet()) ? "FromTheTablet" : "PlansUnread"
+      const preserve = !setsReminderAlarms(source, try waiting.changed())
+      const now = try Clock.currentTimeMillis
+      const alarms = try sync(() => reminderAlarms(preserve ? [] : plans, now, times))
+      const request = { account, alarms, ...preserve ? { preservePlans: true as const } : {} }
+      const native = graceRemindersSyncCall.instance
+      const scheduled = Effect.as(queryNativeCall(native, nativePlatformFor(native), () => tryPromise(() => syncAlarms.call(reminderPlugin, request))), true) catch () => false
+      if (alarms.length && !scheduled && account === enclave.currentAccountId()) {
+        try refresh("Keep Grace open for reminders. Check notification access in Android settings.")
+      }
+    })
+  }
+  // spec/app/notices.md, "A due reminder is a sheet of its own, one at a time, that wakes the screen"
+  const tabletPage = currentDocument()
+  const pageSeen: Stream.Stream<unknown> = tabletPage === undefined ? Stream.empty : Stream.fromEventListener(tabletPage, "visibilitychange")
+  const wakes = try Queue.unbounded<void>()
+  if (!boundary.reminders) try fork.scoped Stream.runForEach(Stream.merge(pageSeen, tabletAlarms(reminderPlugin)), () => Queue.offer(wakes, undefined))
+  let noticeMayStand = true
+  effect function watchDeadlines(plans: readonly TabletReminder[]) {
+    while ((try Ref.get(remindersRef)) === plans) {
+      const now = try Clock.currentTimeMillis
+      const current = try sync(() => reminderClock(plans, now))
+      if (current.reminders === plans && current.due === (try Ref.get(dueReminderRef))) {
+        const inFront = tabletPage?.hidden !== true
+        const dueUnknown = (enclave.configured && enclave.accountUnread()) || (try plansUnread())
+        if (noticeMayStand && !dueUnknown && dueNoticeClears(inFront, current.due !== null, false)) {
+          noticeMayStand = !(try clearDueNotice(reminderPlugin))
+        }
+        const untilNext = current.next - now
+        const woke = try Effect.raceFirst(
+          Effect.as(sleep(inFront ? Math.min(untilNext, dueRecheckMs) : untilNext), false),
+          Effect.as(Queue.take(wakes), true),
+        )
+        if (woke) noticeMayStand = true
+      } else {
+        try gate.withPermits(1)(effect {
+          if ((try Ref.get(remindersRef)) !== plans) return
+          if (!sharedReminders(enclave) && storage) {
+            storage.set("calendar/tablet-reminders", JSON.stringify(current.reminders)) catch () => undefined
+          }
+          try Ref.set(remindersRef, current.reminders)
+          try Ref.set(dueReminderRef, current.due)
+          try refresh()
+        })
+      }
+    }
+  }
+  if (!boundary.reminders) try fork.scoped Stream.runDrain(Stream.switchMap(planChanges, (plans) => Stream.fromEffect(watchDeadlines(plans))))
+
+  // spec/app/calendar.md, "An occurrence not answered within the hour is missed, and the family hears only of one they asked to"
+  effect function reportOutcomes(plans: readonly TabletReminder[]) {
+    const reach = try Ref.get(householdReachRef)
+    if (reach.status !== "HouseholdConnected" || (enclave.accountBound && reach.caller !== enclave.currentAccountId()) ||
+      !householdRequestAllowed(reach, reach.caller, "/api/product/enclave/reminders") ||
+      !sharedReminders(enclave) || (try Ref.get(remindersRef)) !== plans || !(try waiting.idle())) return
+    const epoch = enclave.currentEpoch()
+    for (const r of plans) {
+      if (!r.outcomeDate || (r.outcome !== "Reminded" && r.outcome !== "Missed") || remoteOutcomes.get(r.id) === remoteOutcome(r)) continue
+      const expectedRevision = try Ref.get(reminderRevision)
+      if (expectedRevision === undefined || epoch !== enclave.currentEpoch()) return
+      const payload = { action: "upsert", reminder: serializedReminder(r), expectedRevision }
+      const reply = Effect.timeout(enclave.postReminders(payload), "5 seconds") catch () => undefined
+      if (epoch !== enclave.currentEpoch() || !reply || String(reply.householdId) !== (try Ref.get(householdIdRef)) ||
+        typeof reply.revision !== "number" || reply.revision <= expectedRevision) return
+      try Ref.set(reminderRevision, reply.revision)
+      try Ref.set(familyAlertsRef, familyAlertsIn(reply))
+      remoteOutcomes.set(r.id, remoteOutcome(r))
+      try waiting.note(r)
+    }
+  }
+  // spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"
+  effect function sendWaiting() {
+    if ((try waiting.send()) === "Dropped") try refresh("Grace couldn’t save one of your reminder changes. Please check your reminders.")
+  }
+  if (enclave.configured && !boundary.reminders) try fork.scoped Stream.runForEach(planChanges, (plans) => gate.withPermits(1)(reportOutcomes(plans)))
+
+  function receiveCalendar(payload: Record<string, unknown> | undefined, epoch: number) {
+    return gate.withPermits(1)(effect {
+      if (enclave.currentEpoch() !== epoch) return
+      if (payload === undefined) {
+        try Ref.set(companionEvents, [])
+        try Ref.set(companionRevision, -1)
+      } else {
+        const householdId = try Ref.get(householdIdRef)
+        const calendar = try sync(() => companionSchedule(payload, householdId))
+        if (!calendar || calendar.revision <= (try Ref.get(companionRevision))) return
+        try Ref.set(companionEvents, calendar.events)
+        try Ref.set(companionRevision, calendar.revision)
+      }
+      try refresh()
+    })
+  }
+
+  // spec/app/calendar.md, "A tablet that starts without internet keeps the last list the household confirmed"
+  function restoreReminders(epoch: number) {
+    return gate.withPermits(1)(effect {
+      if (boundary.reminders || enclave.currentEpoch() !== epoch || !sharedReminders(enclave) || (try Ref.get(reminderRevision)) !== undefined ||
+        (try Ref.get(householdReachRef)).status === "HouseholdDenied") return
+      const kept = try waiting.restore()
+      if (!kept || enclave.currentEpoch() !== epoch) return
+      const now = try Clock.currentTimeMillis
+      const current = try sync(() => reminderClock(kept, now))
+      try Ref.set(remindersRef, current.reminders)
+      try Ref.set(dueReminderRef, current.due)
+      try refresh()
+    })
+  }
+
+  function receiveReminders(payload: Record<string, unknown> | null, epoch: number) {
+    return gate.withPermits(1)(effect {
+      if (enclave.currentEpoch() !== epoch) return
+      if (payload === null) {
+        const reach = try Ref.get(householdReachRef)
+        try Ref.set(householdReachRef, householdRefused(reach, reach.caller))
+        enclave.markRefused()
+        try Ref.set(householdIdRef, "")
+        try Ref.set(companionEvents, [])
+        try Ref.set(companionRevision, -1)
+        try Ref.set(familyAlertsRef, "AlertsUnknown")
+        if (!boundary.reminders) {
+          try Ref.set(remindersRef, [])
+          try Ref.set(unreadRemindersRef, 0)
+          try Ref.set(reminderRevision, undefined)
+          try Ref.set(dueReminderRef, null)
+          remoteOutcomes.clear()
+          try waiting.close(true)
+        }
+        try refresh()
+        try waiting.claim()
+        return
+      }
+      if (!Array.isArray(payload.reminders)) return
+      const household = try Ref.get(householdIdRef)
+      if (!household || String(payload.householdId) !== household || typeof payload.revision !== "number" || payload.revision < 0) return
+      const revision = try Ref.get(reminderRevision)
+      if (revision !== undefined && payload.revision < revision) return
+      try Ref.set(familyAlertsRef, familyAlertsIn(payload))
+      const existing = try Ref.get(remindersRef)
+      if (boundary.reminders || payload.revision === revision) {
+        if (!boundary.reminders) {
+          const reopened = try waiting.reopen(existing)
+          if (reopened !== existing) {
+            const at = try Clock.currentTimeMillis
+            const caughtUp = try sync(() => reminderClock(reopened, at))
+            try Ref.set(remindersRef, caughtUp.reminders)
+            try Ref.set(dueReminderRef, caughtUp.due)
+          }
+          try sendWaiting()
+          try reportOutcomes(try Ref.get(remindersRef))
+        }
+        try refresh()
+        return
+      }
+      const now = try Clock.currentTimeMillis
+      remoteOutcomes.clear()
+      const listed = parseHydratedReminders(payload, now)
+      try Ref.set(unreadRemindersRef, payload.reminders.length - listed.length)
+      const received = listed.map((r) => {
+        remoteOutcomes.set(r.id, remoteOutcome(r))
+        const prior = existing.find((p) => p.id === r.id)
+        if (!prior) return r
+        return { ...r, history: { ...prior.history, ...r.history }, ...prior.outcomeDate && prior.outcomeDate === r.outcomeDate && prior.outcome === r.outcome
+          ? { quiet: prior.quiet, asked: prior.asked, saidAt: prior.saidAt, doneAtLabel: r.doneAtLabel || prior.doneAtLabel } : {} }
+      })
+      const answered = try waiting.receive(listed, received)
+      if (!answered) return
+      const current = try sync(() => reminderClock(answered, now))
+      try Ref.set(remindersRef, current.reminders)
+      try Ref.set(dueReminderRef, current.due)
+      try Ref.set(reminderRevision, payload.revision)
+      try refresh()
+      try sendWaiting()
+    })
+  }
+
+  if (enclave.configured && pollIntervalMs > 0) {
+    // spec/app/calendar.md, "A sleeping tablet looks for changed reminders about every fifteen minutes"
+    const looks = Stream.merge(Stream.drop(Stream.tick(Duration.millis(Math.max(15000, pollIntervalMs))), 1), tabletAlarms(reminderPlugin))
+    try fork.scoped Stream.runForEach(looks, () => effect {
+      if (!boundary.reminders) try gate.withPermits(1)(waiting.claim())
+      const reach = try Ref.get(householdReachRef)
+      if (reach.status !== "HouseholdConnected") return
+      const epoch = enclave.currentEpoch()
+      if (!boundary.reminders && householdRequestAllowed(reach, reach.caller, "/api/product/enclave/reminders")) {
+        const revision = try Ref.get(reminderRevision)
+        const looked = revision === undefined ? undefined : try gate.withPermits(1)(waiting.looked(revision))
+        if (looked) try receiveReminders(looked, epoch)
+        const payload = enclave.getReminders() catch effect (err) => {
+          if (isAuthRefusal(err)) {
+            try receiveReminders(null, epoch)
+          } else if (enclave.currentEpoch() === epoch) {
+            try recordSyncDegraded("reminders", true)
+            try Ref.set(familyAlertsRef, "AlertsUnknown")
+            try refresh()
+          }
+          return undefined
+        }
+        if (payload !== undefined) {
+          if (enclave.currentEpoch() === epoch) try recordSyncDegraded("reminders", false)
+          try receiveReminders(payload, epoch)
+        }
+        if ((try Ref.get(householdReachRef)).status !== "HouseholdConnected") return
+      }
+      if (enclave.currentEpoch() !== epoch || !householdRequestAllowed(reach, reach.caller, "/api/product/enclave/companion/calendar")) return
+      const payload = enclave.getCompanionCalendar() catch effect (err) => {
+        if (isAuthRefusal(err)) try receiveReminders(null, epoch)
+        else if (enclave.currentEpoch() === epoch) try recordSyncDegraded("calendar", true)
+        return undefined
+      }
+      if (payload === undefined) return
+      if (enclave.currentEpoch() === epoch) try recordSyncDegraded("calendar", false)
+      try receiveCalendar(payload, epoch)
+    })
+  }
+  return { receiveCalendar, receiveReminders, restoreReminders }
+}
+
+function familyRequestHandlers(
+  { enclave, householdReachRef, companionEvents, companionRevision, householdIdRef, pendingPairingRef, answeredPairingRef }: CareRuntime,
+  run: RunCareEffect,
+) {
+  return {
+    // spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"
+    acknowledgeFamilyAppointment: (household: string, id: string) => run(effect () => {
+      const reach = try Ref.get(householdReachRef)
+      const epoch = enclave.currentEpoch()
+      const events = try Ref.get(companionEvents)
+      if (reach.status !== "HouseholdConnected" || !householdRequestAllowed(reach, reach.caller, "/api/product/enclave/companion/calendar") ||
+          household !== (try Ref.get(householdIdRef)) || !events.some((row) => row.id === id && row.householdId === household &&
+            row.graceTells && row.seenAtMin === undefined)) throw new CalendarReceiptUnavailable()
+      const now = new Date(try Clock.currentTimeMillis)
+      const atMin = now.getHours() * 60 + now.getMinutes()
+      const expectedRevision = try Ref.get(companionRevision)
+      const reply = try enclave.postCompanionCalendar({ action: "sheSawIt", expectedRevision, data: { id, atMin } })
+      const updated = try sync(() => companionSchedule(reply, household))
+      if (epoch !== enclave.currentEpoch() || !updated || updated.revision <= expectedRevision ||
+          !updated.events.some((row) => row.id === id && row.seenAtMin === atMin)) throw new CalendarReceiptUnavailable()
+      try Ref.set(companionRevision, updated.revision)
+      try Ref.set(companionEvents, updated.events)
+    }, "I couldn’t confirm the appointment with your family."),
+    answerCompanionJoin: (memberId: string, yes: boolean) => run(effect () => {
+      const pending = try Ref.get(pendingPairingRef)
+      const reach = try Ref.get(householdReachRef)
+      if (!mayAnswerCompanionJoin(pending ?? noPendingCompanionJoin, memberId)) {
+        throw new CompanionPairingUnavailable()
+      }
+      if (!householdRequestAllowed(reach, reach.caller, "/api/product/enclave/companion/pairing")) {
+        throw new CompanionPairingUnavailable()
+      }
+      const reply = try enclave.postCompanion("pairing", {
+        action: "seniorAnswerJoin",
+        data: {
+          action: "seniorAnswerJoin",
+          seniorAnswered: true,
+          memberId,
+          yes,
+        },
+      })
+      const revision = typeof reply?.revision === "number" ? reply.revision : (pending?.revision ?? 0) + 1
+      try Ref.update(answeredPairingRef, (known) => joinAnswersAfter([...known], memberId, revision))
+      try Ref.set(pendingPairingRef, null)
+    }, "Couldn’t answer that family join request right now"),
+  }
+}
+
+effect function forgetHousehold(runtime: CareRuntime, caller: string) {
+  const {
+    enclave, householdIdRef, livekitRef, remotePointerRef, stationStore, storage, companionEvents, companionRevision, remindersRef, dueReminderRef,
+    reminderDraft, unreadRemindersRef, remoteOutcomes, waiting, reminderRevision, familyAlertsRef, pendingInviteRef, susanAlertPosts, morningMood, rideDraftRef, ridesNotReceivedRef,
+    clipsMetaRef, showLinksRef, lastNotice, degradedAreas, householdReachRef, pendingPairingRef, answeredPairingRef,
+  } = runtime
+  try Ref.set(householdIdRef, "")
+  try Ref.set(livekitRef, null)
+  try Ref.set(remotePointerRef, null)
+  try Ref.set(stationStore.streams, { ...builtInStationStreams })
+  try Ref.set(stationStore.revision, 0)
+  const restoredPlans = sharedReminders(enclave) ? [] : try localPlans(storage)
+  const at = try Clock.currentTimeMillis
+  const restored = try sync(() => reminderClock(restoredPlans, at))
+  try Ref.set(companionEvents, [])
+  try Ref.set(companionRevision, -1)
+  try Ref.set(remindersRef, restored.reminders)
+  try Ref.set(unreadRemindersRef, 0)
+  try Ref.set(dueReminderRef, restored.due)
+  try Ref.set(reminderDraft, null)
+  remoteOutcomes.clear()
+  try waiting.close(caller === "" && !enclave.accountUnread())
+  try Ref.set(reminderRevision, undefined)
+  try Ref.set(familyAlertsRef, "AlertsUnknown")
+  try Ref.set(pendingInviteRef, null)
+  try Ref.set(susanAlertPosts, noSusanAlertPosts)
+  try Ref.set(morningMood, null)
+  try Ref.set(rideDraftRef, null)
+  try Ref.set(ridesNotReceivedRef, [])
+  try Ref.set(clipsMetaRef, {})
+  try Ref.set(showLinksRef, {})
+  try Ref.set(lastNotice, null)
+  try Ref.set(degradedAreas, [])
+  try Ref.set(householdReachRef, householdReachFor(caller, enclave.configured))
+  try Ref.set(pendingPairingRef, null)
+  try Ref.set(answeredPairingRef, [])
+}
+
+export const carePlatform = (
+  privacy: PrivateViewPlugin | undefined = undefined,
+  boundary: CareBoundary = {},
+  reminderPlugin: ReminderPlugin | undefined = undefined,
+  records: ReminderRecords | undefined = undefined,
+  keptRecords: KeptReminderRecords | undefined = undefined,
+) => Layer.effect(
+  CarePlatform,
+  effect {
+    const runtime = try careRuntime(boundary, records, keptRecords)
+    const {
+      sharedEnclave, enclave, dispatchContext, videoCallingEnabled, remoteControlEnabledRef, screenCapture, documentKeyStore, savedDetails, initialDomain, domainRef, initialCaller,
+      initialEpoch, householdReachRef, pendingPairingRef, answeredPairingRef, livekitRef, stationStore, clipsMetaRef, showLinksRef, rideDraftRef, ridesNotReceivedRef,
+      storage, remindersRef, dueReminderRef, reminderDraft, reminderRevision, familyAlertsRef,
+      householdIdRef, pendingInviteRef, susanAlertPosts, morningMood, degradedAreas, conciergeActions, hydrationFiberRef, scope,
+      gate, liveCall, remotePointerRef, stateRef, refresh, recordSyncDegraded, pollIntervalMs, waiting, website
+    } = runtime
+
+    const isVideoCallingEnabled = () => effect {
+      const d = try Ref.get(domainRef)
+      return (try d.remote.state()).videoCallingEnabled
+    }
+    const isRemoteControlEnabled = () => effect {
+      const d = try Ref.get(domainRef)
+      const remoteState = try d.remote.state()
+      return remoteState.videoCallingEnabled && remoteState.remoteControlEnabled && (try Ref.get(remoteControlEnabledRef))
+    }
+
+    const mayReach = (path: string) => Effect.map(Ref.get(householdReachRef), (reach) =>
+      (!enclave.accountBound || reach.status === "HouseholdConnected") && householdRequestAllowed(reach, reach.caller, path))
+
+    const run: RunCareEffect = (action, refusalNotice = "That action isn’t available right now") =>
+      gate.withPermits(1)(effect {
+        const refused = Effect.as(action(), null) catch (error) =>
+          error instanceof ReminderTooLate ? "That time has passed. Choose a later one."
+            : typeof refusalNotice === "string" ? refusalNotice : refusalNotice(error)
+        return try refresh(refused)
+      })
+
+    const runConcierge: RunCareEffect = (action, refusalNotice) =>
+      run(() => Effect.ensuring(action(), Ref.update(conciergeActions, (n) => n + 1)), refusalNotice)
+
+    const stopsUntold = try Ref.make(0)
+
+    function buildHandlers(d: CareDomain) {
+      const circleDomain = circleHandlers(d.circle, d.remote, d.homeServices, d.auditLog, householdIdRef, enclave, runConcierge, pendingInviteRef, { posts: susanAlertPosts, gate, scope, refresh })
+      return {
+        applyEnclaveMembers: circleDomain.applyEnclaveMembers,
+        syncCircleToCalling: circleDomain.syncCircleToCalling,
+        resendSusanAlerts: circleDomain.resendSusanAlerts,
+        confirmSusanAlerts: circleDomain.confirmSusanAlerts,
+        methods: {
+          ...remoteHandlers(d.remote, livekitRef, d.music, d.videos, scope, privacy, screenCapture, isRemoteControlEnabled, enclave, refresh, stopsUntold, run),
+          ...wellnessHandlers(d.wellness, d.nonSamd, morningMood, enclave, run),
+          ...circleDomain.handlers,
+          ...mediaHandlers(d.music, d.videos, enclave, stationStore, run),
+          ...memoryHandlers(savedDetails, enclave, run, documentKeyStore),
+          ...reminderPlans(remindersRef, dueReminderRef, reminderRevision, familyAlertsRef, reminderDraft, storage, enclave, boundary.reminders !== undefined, waiting, refresh, run),
+          ...conciergeHandlers(d.circle, d.rides, d.grocery, { service: d.medications, ref: d.medicinesRef, refillChannel: d.refillChannelRef, drugLookup: d.drugLookup }, d.homeServices, d.auditLog, rideDraftRef, ridesNotReceivedRef, householdIdRef, enclave, dispatchContext, runConcierge, recordSyncDegraded),
+          ...familyRequestHandlers(runtime, run),
+        },
+      }
+    }
+
+    const initialHandlers = buildHandlers(initialDomain)
+    const handlersRef = try Ref.make(initialHandlers)
+
+    // spec/concierge/ridePlanning.md, "Story: See my ride on Home and on my calendar"
+    effect function receiveRides(payload: Record<string, unknown>, domain: CareDomain, epoch: number, actionsBefore: number) {
+      if (payload.vertical !== "rides" || (typeof payload.householdId !== "string" && typeof payload.householdId !== "number")) return
+      const owner = String(payload.householdId)
+      const state = decodeRidesState(payload.state) catch () => undefined
+      if (!owner || !state) return
+      try gate.withPermits(1)(effect {
+        if (epoch !== enclave.currentEpoch() || owner !== (try Ref.get(householdIdRef)) || domain !== (try Ref.get(domainRef)) || actionsBefore !== (try Ref.get(conciergeActions))) return
+        const current = try domain.rides.state()
+        const record = { ...state, rides: ridesAfterLook(current, state) }
+        const told = try noteRidesNotReceived(ridesNotReceivedRef, payload)
+        if (!told && Equal.equals(record, current)) return
+        try domain.rides.adoptRecord(record)
+        try refresh()
+      })
+    }
+
+    try wireWorkspaceAndKillListeners(
+      () => Ref.get(domainRef),
+      livekitRef,
+      gate,
+      scope,
+      privacy,
+      screenCapture,
+      liveCall,
+      enclave,
+      refresh,
+      boundary.remoteRequests ?? Stream.empty,
+      pollIntervalMs,
+      isVideoCallingEnabled,
+      isRemoteControlEnabled,
+      () => effect { return (try isVideoCallingEnabled()) && (try mayReach("/api/product/enclave/calling")) },
+      stopsUntold,
+      recordSyncDegraded,
+      () => effect {
+        const d = try Ref.get(domainRef)
+        syncSavedShows(enclave, d.videos, showLinksRef) catch () => undefined
+        return try syncSavedStations(enclave, d.music, stationStore)
+      },
+      () => mayReach("/api/product/enclave/companion/stations"),
+    )
+    // spec/app/videos.md, "A video plays only once the player says so, and the end screen only after it ended"
+    const watching = Stream.map((try Workspaces).changes, ({ device }) => device.surface === "Videos" && device.readiness === "Ready")
+    try fork.scoped Stream.runForEach(Stream.changes(watching), (shown) => effect {
+      if (shown) return
+      const { playback } = try (try Ref.get(domainRef)).videos.get()
+      const { methods } = try Ref.get(handlersRef)
+      if (playback === "VideoPlaying") try methods.pauseVideo()
+      else if (playback === "VideoLoading") try methods.closeVideo()
+    })
+    try fork.scoped Stream.runForEach(
+      Stream.callback<void>((queue) => acquireRelease(
+        sync(() => liveCall.subscribe(() => { Queue.offerUnsafe(queue, undefined) })),
+        (stop) => sync(stop),
+      )),
+      () => Effect.asVoid(refresh()),
+    )
+    try fork.scoped Stream.runForEach(
+      Stream.callback<LiveCallControl>((queue) => acquireRelease(
+        sync(() => liveCall.onControl((control) => { Queue.offerUnsafe(queue, control) })),
+        (stop) => sync(stop),
+      )),
+      (control) => gate.withPermits(1)(effect {
+        const d = try Ref.get(domainRef)
+        const remoteOn = try isRemoteControlEnabled()
+        if (try applyScreenControl(d.remote, remotePointerRef, control, currentDocument(), scope, {
+          remoteControlEnabled: remoteOn,
+          liveCall,
+          screenCapture,
+          website,
+          onKillSwitch: (trigger) => executeKillSwitch(d.remote, scope, privacy, screenCapture, enclave, trigger, refresh, stopsUntold),
+        })) try refresh()
+      }),
+    )
+    try initialHandlers.syncCircleToCalling()
+    try watchCompanionPairingPolls(enclave, pollIntervalMs, householdReachRef, pendingPairingRef, answeredPairingRef, refresh, conciergeActions,
+      (payload, epoch, actionsBefore) => gate.withPermits(1)(effect {
+        if (enclave.currentEpoch() !== epoch) return
+        const { circle, remote } = try Ref.get(domainRef)
+        const handlers = try Ref.get(handlersRef)
+        try handlers.confirmSusanAlerts(payload)
+        const { phase } = try remote.state()
+        if (phase === "Ringing" || phase === "Live") return
+        const before = try circle.state()
+        if (Array.isArray(payload.members) && (try Ref.get(conciergeActions)) === actionsBefore) try handlers.applyEnclaveMembers(payload.members)
+        try adoptCarePlan(circle, payload)
+        if (Equal.equals(before, try circle.state())) return
+        try handlers.syncCircleToCalling()
+        try refresh()
+      }))
+    try watchShareAsks(
+      Stream.map(SubscriptionRef.changes(stateRef), (snapshot) => snapshot.remote),
+      () => Effect.map(Ref.get(domainRef), (d) => d.remote),
+      livekitRef, gate, privacy, screenCapture, isRemoteControlEnabled, enclave, refresh,
+    )
+    // spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
+    const reachable = Stream.changesWith(Stream.map((try Workspaces).changes, (w) => w.device.connectivity === "Online"), Object.is)
+    try fork.scoped Stream.runForEach(reachable, (online) => online
+      ? gate.withPermits(1)(Effect.flatMap(Ref.get(handlersRef), (handlers) => handlers.resendSusanAlerts()))
+      : Effect.void)
+    try fork.scoped Stream.runForEach(savedDetails.changes, () => Effect.asVoid(refresh()))
+
+    const { receiveCalendar, receiveReminders, restoreReminders } = try watchCareSchedules(runtime, boundary, reminderPlugin)
+
+    effect function startHydration(startCaller: string, startEpoch: number, domain: CareDomain, hydrateBoundary: CareBoundary, { applyEnclaveMembers, syncCircleToCalling }: ReturnType<typeof buildHandlers>) {
+      const previous = try Ref.get(hydrationFiberRef)
+      if (previous !== null) {
+        try Fiber.interrupt(previous)
+        try Ref.set(hydrationFiberRef, null)
+      }
+      if (!enclave.configured || (enclave.accountBound && startCaller === "")) return
+      const fiber = try fork.in(scope) hydrateCareFromEnclave({
+        enclave,
+        startCaller,
+        startEpoch,
+        boundary: hydrateBoundary,
+        domain,
+        householdIdRef,
+        remoteControlEnabledRef,
+        householdReachRef,
+        pendingPairingRef,
+        answeredPairingRef,
+        livekitRef,
+        look: { gate, conciergeActions },
+        receiveRides: (payload, actionsBefore) => receiveRides(payload, domain, startEpoch, actionsBefore),
+        receiveCalendar: (payload) => receiveCalendar(payload, startEpoch),
+        receiveReminders: (payload) => receiveReminders(payload, startEpoch),
+        restoreReminders: () => restoreReminders(startEpoch),
+        morningMood,
+        clipsMetaRef,
+        showLinksRef,
+        stationStore,
+        applyEnclaveMembers,
+        syncCircleToCalling,
+        degradedAreas,
+        recordSyncDegraded,
+        refresh,
+      })
+      try Ref.set(hydrationFiberRef, fiber)
+    }
+
+    if (enclave.configured && (!enclave.accountBound || initialCaller !== "")) {
+      try startHydration(initialCaller, initialEpoch, initialDomain, boundary, initialHandlers)
+    } else if (!enclave.configured && boundary.music === undefined) {
+      initialDomain.music.send({ type: "reportRadioList", reached: true }, sentBy("MusicHost")) catch () => undefined
+    }
+
+    // spec/concierge/ridePlanning.md, "The tablet follows the household's record of her rides, and never takes back a request still waiting for its answer"
+    if (enclave.configured && pollIntervalMs > 0) {
+      try fork.scoped Stream.runForEach(Stream.drop(Stream.tick(Duration.millis(Math.max(15000, pollIntervalMs))), 1), () => effect {
+        const reach = try Ref.get(householdReachRef)
+        if (reach.status !== "HouseholdConnected") return
+        const epoch = enclave.currentEpoch()
+        const domain = try Ref.get(domainRef)
+        const looked = try hydrateConciergeVerticals({
+          enclave,
+          boundary,
+          domain,
+          reach,
+          ...householdReads(enclave, reach.caller, epoch, recordSyncDegraded),
+          requestAllowed: (path) => householdRequestAllowed(reach, reach.caller, path),
+          markRefused: () => receiveReminders(null, epoch),
+          look: { gate, conciergeActions },
+          receiveRides: (payload, actionsBefore) => receiveRides(payload, domain, epoch, actionsBefore),
+        })
+        if (looked) try refresh()
+      })
+    }
+
+    if (enclave.accountBound && Option.isSome(sharedEnclave)) {
+      let lastHandledEpoch = initialEpoch
+      try fork.scoped Stream.runForEach(sharedEnclave.value.changes, (nextSession) => effect {
+        if (nextSession.epoch === lastHandledEpoch) return
+        lastHandledEpoch = nextSession.epoch
+        const previous = try Ref.get(hydrationFiberRef)
+        if (previous !== null) {
+          try Fiber.interrupt(previous)
+          try Ref.set(hydrationFiberRef, null)
+        }
+        const nextBundle = try gate.withPermits(1)(effect {
+          const freshDomain = try createCareDomain(enclave, dispatchContext, {}, videoCallingEnabled, try Ref.get(remoteControlEnabledRef))
+          const freshHandlers = buildHandlers(freshDomain)
+          try freshHandlers.syncCircleToCalling()
+          try Ref.set(domainRef, freshDomain)
+          try Ref.set(handlersRef, freshHandlers)
+          try forgetHousehold(runtime, nextSession.caller)
+          try refresh()
+          return { freshDomain, freshHandlers }
+        })
+        try gate.withPermits(1)(waiting.claim())
+        if (enclave.configured && nextSession.caller !== "") {
+          try startHydration(nextSession.caller, nextSession.epoch, nextBundle.freshDomain, {}, nextBundle.freshHandlers)
+        }
+      })
+    }
+
+    try refresh()
+    return bindCarePlatformService(() => Effect.map(Ref.get(handlersRef), (h) => h.methods), stateRef)
+  },
+)

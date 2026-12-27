@@ -25,7 +25,6 @@ const commented = {
 const scheduled = {
   "apps/app/scripts/android.ts": 1,
   "apps/app/src/page.vibe": 1,
-  "apps/app/test/speech.browser.test.tsx": 3,
 }
 
 export default vibestackConfig({
@@ -35,7 +34,7 @@ export default vibestackConfig({
   tsx,
   own,
   untyped,
-  ignores: ["**/test/fixture/", "**/test/fixtures/", "prototype/", "vendor/", "apps/app/artifacts/", ".worktrees/"],
+  ignores: ["**/test/fixture/", "**/test/fixtures/", "prototype/", "vendor/", "apps/app/artifacts/", "apps/companion/ios/", "apps/companion/android/", ".worktrees/"],
   commented,
   scheduled,
   plugins: { js, tseslint, vibelang, react, reactHooks, refresh, tailwind },

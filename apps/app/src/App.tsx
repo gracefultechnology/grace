@@ -1,29 +1,47 @@
 // spec/app/index.md, "Story: Manage my saved passwords privately"
+// spec/app/setup.md, "Story: Reach my household through my own account"
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
 // spec/app/shell.md, "Offline, Ask Grace opens her chat"
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/workspace.md, "Home, native controls and Close have explicit interruption semantics"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"
-import { AppWindow, AskGraceButton, besideRail, Button, CaptionStrip, type CaptionStripProps, GraceCursor, HomeScreen, type HomeScreenProps, ListRow, PortalContainerProvider, Rail, RailButton, RailPopover, SleepScreen, Slider, Spinner, TextScale, WifiSignal, WifiSlash, WorkingLabel, cn } from "@repo/ui";
+import { AppWindow, AskGraceButton, Avatar, besideRail, Button, CaptionStrip, type CaptionStripProps, cn, Dialog, DialogContent, DialogTitle, GraceCursor, HomeScreen, type HomeScreenProps, ListRow, type MailPhoto, PortalContainerProvider, Rail, RailButton, RailCallTile, RailPopover, SleepScreen, Slider, Spinner, StopSafeZonePill, TextScale, WifiSignal, WifiSlash, WorkingLabel } from "@repo/ui";
 import { Effect } from "effect";
-import { CalendarDays, Check, House, KeyRound, Mail, Settings as Gear, Volume2, VolumeX } from "lucide-react";
-import { type ReactNode, Suspense, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { CalendarDays, Check, House, Lock, Mail, Settings as Gear, Volume2, VolumeX } from "lucide-react";
+import { lazy, type ReactNode, Suspense, use, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type Assistance, keyboardCaptionVisible } from "../gen/app__assistant.ts";
 import { activeTab, tabUrl } from "../gen/app__browser.ts";
 import type { Turn } from "../gen/app__conversation.ts";
-import { type BackAction, declineChoice, deviceBack } from "../gen/app__deviceKeys.ts";
+import { type BackAction, type CallOrSheet, declineChoice, deviceBack } from "../gen/app__deviceKeys.ts";
 import { muteChoice, textScalePercent, volumeChoice } from "../gen/app__preferences.ts";
-import { greetingName } from "../gen/app__savedDetails.ts";
-import { canResume, managedReadAccountId, mayReadManaged, type Setup } from "../gen/app__setup.ts";
+import { greetingName as savedGreetingName } from "../gen/app__savedDetails.ts";
+import { canResume, managedReadAccountId, mayReadManaged, showsSetUp, type Setup, showsGoogleCopy } from "../gen/app__setup.ts";
 import type { Connectivity, RailPopover as Popover, Surface } from "../gen/app__shell.ts";
 import { sleepHint } from "../gen/app__wake.ts";
 import { type Event as WebsiteEvent, type WebsiteRequests, presented } from "../gen/app__websiteRequests.ts";
 import { canChangeLifecycle, enabled, privateSurfaceActive, type Event as WorkspaceEvent, type Workspace } from "../gen/app__workspace.ts";
 import { Browser } from "./Browser.tsx";
 import { Calendar } from "./Calendar.tsx";
-import { appointmentWeekday, hostedAppointmentDate, hostedAppointmentDisplay } from "./calendarDisplay.ts";
-import { dayOf, relative, timeLabel } from "./calendar.vibe";
+import { useFamilyCalendar } from "./useFamilyCalendar.tsx";
+import { useShortcutTile } from "./useShortcutTile.tsx";
+import { appointmentWeekday, type HostedAppointment, hostedAppointmentDate, hostedAppointmentDisplay, nextHostedAppointment } from "./calendarDisplay.ts";
+import { dayOf, horizon, relative, timeLabel } from "./calendar.vibe";
+import { remindersOn } from "./care/reminders.ts";
+import { builtInStationStreams } from "./care/stations.ts";
+import { type CarePlatformSnapshot, isRemoteStopPillVisible, primaryHelperNameOf } from "./carePlatform.vibe";
+import { DueReminderSheet } from "./DueReminderSheet.tsx";
 import { Email } from "./Email.tsx";
 import { Files } from "./Files.tsx";
 import { Grace } from "./Grace.tsx";
+import { ActiveHazardSheet } from "./HazardSheet.tsx";
+import {
+  activeCallNameOf,
+  buildDocumentsCard,
+  buildMusicCard,
+  buildRemindersCard,
+  buildRidesCard,
+  buildVideoCallingCard,
+  buildVideosCard,
+  greetingNameOf,
+} from "./homeCards.ts";
 import { ManagedRead } from "./ManagedRead.tsx";
 import { type HomeCards, ManagedReads, surfaceOwner } from "./managedReads.vibe";
 import { NetworkMark } from "./NoInternet.tsx";
@@ -33,34 +51,45 @@ import { useAddEmail, useSettingsNeedsYou } from "./needs.ts";
 import { Notices } from "./Notices.tsx";
 import { OverPage, PageBackdrop, PageMeasurer } from "./PageLayer.tsx";
 import { PasswordsApp } from "./PasswordsApp.tsx";
+import { RideHereSheet } from "./RideHereSheet.tsx";
 import { Settings } from "./Settings.tsx";
 import { SetupOverlay } from "./SetupOverlay.tsx";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
 import { signalBars } from "./wifi.vibe";
 import { wifiPlugin } from "./surfacePlugin.ts";
-import { homeFilesHint, homeFilesStatus, internetStatusShown, passwordsCard, type SavedPasswords } from "../gen/app__shell.ts";
+import { IncomingCallOverlay, VideoCalling } from "./VideoCalling.tsx";
+import { homeTrack } from "./shortcuts.vibe";
+import { clampShellHomePage, homePhotosHint, homePhotosStatus, homeSection, homeSlideMillis, homeStep, internetStatusShown, passwordsCard, type HomePage, type SavedPasswords } from "../gen/app__shell.ts";
 import {
   NoticeLayerContext,
   RuntimeContext,
   type Runtime,
   canAskGrace,
   currentPageLayer,
+  currentSetup,
   homeCalendar,
+  homeEvents,
   homeMail,
   leaveFullscreenPage,
   managedHomeCalendar,
   useSavedDetails,
   useSavedPasswords,
+  useHomeShortcuts,
   managedHomeMail,
   isRuntimePrimed,
   nextAppointment,
   primeRuntime,
+  reminderNotice,
   sameArray,
   shallowEqual,
   useAccountIds,
   useAccounts,
+  useCalendar,
   useCalendarActions,
   useCalendarKeys,
+  useCarePlatform,
+  useCarePlatformActions,
+  useCarePlatformSelector,
   useFilesHome,
   useKeyboardHeight,
   useMailContent,
@@ -73,6 +102,7 @@ import {
   useWakeStatus,
   useWorkspaceActions,
   useWorkspaceSelector,
+  carePlatformActionsFor,
   websiteRequestActionsFor,
   WithCalendars,
   WithMailboxes,
@@ -82,13 +112,20 @@ import {
 import type { GraceHand } from "./walkthrough.vibe";
 import { site } from "./origin.ts";
 
+const LazyReminders = lazy(() => import("./Reminders.tsx").then((module) => ({ default: module.Reminders })));
+const LazyMusic = lazy(() => import("./Music.tsx").then((module) => ({ default: module.Music })));
+const LazyVideos = lazy(() => import("./Videos.tsx").then((module) => ({ default: module.Videos })));
+const LazyRides = lazy(() => import("./Rides.tsx").then((module) => ({ default: module.Rides })));
+const LazyDelivery = lazy(() => import("./Delivery.tsx").then((module) => ({ default: module.Delivery })));
+const LazyServices = lazy(() => import("./Services.tsx").then((module) => ({ default: module.Services })));
+
 // spec/app/deviceKeys.md, "Each Back action is one event its guard allows"
 const websiteBackEvents: Record<"CancelClearData" | "DismissWebsiteRequest", (r: WebsiteRequests) => WebsiteEvent> = {
   CancelClearData: () => ({ type: "answerClearBrowsingData", confirmed: false }),
   DismissWebsiteRequest: (r) => ({ type: "answer", id: presented(r).id, choice: declineChoice(presented(r).ask) }),
 };
 
-const backEvents: Record<Exclude<BackAction, "Unconsumed" | "PrivatePageBack" | keyof typeof websiteBackEvents>, WorkspaceEvent> = {
+const backEvents: Record<Exclude<BackAction, "Unconsumed" | keyof typeof websiteBackEvents>, WorkspaceEvent> = {
   DismissPopover: { type: "dismissPopover" },
   DismissAddress: { type: "changePage", browserInput: { tag: "DismissAddress" } },
   DismissKeyboard: { type: "interact", input: { tag: "DismissKeyboard" } },
@@ -103,9 +140,7 @@ const railClock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: 
 const railDate = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" });
 const sleepDate = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" });
 
-const managedNext = (cards: HomeCards | undefined, now: Date) => {
-  const next = cards?.events?.[0];
-  if (!next) return undefined;
+const managedNext = (next: HostedAppointment, now: Date) => {
   const at = hostedAppointmentDate(next).getTime();
   return `${relative(dayOf(at), dayOf(now.getTime()))}: ${next.title || "Untitled appointment"}, ${next.isAllDay ? "All day" : timeLabel(at)}`;
 };
@@ -121,7 +156,13 @@ const visitHome: WorkspaceEvent = { type: "visit", destination: "Home" };
 const visitCalendar: WorkspaceEvent = { type: "visit", destination: "Calendar" };
 const visitEmail: WorkspaceEvent = { type: "visit", destination: "Email" };
 const visitBrowser: WorkspaceEvent = { type: "visit", destination: "Browser" };
-const visitFiles: WorkspaceEvent = { type: "visit", destination: "Files" };
+const visitVideoCalling: WorkspaceEvent = { type: "visit", destination: "VideoCalling" };
+const visitReminders: WorkspaceEvent = { type: "visit", destination: "Reminders" };
+const visitPhotos: WorkspaceEvent = { type: "visit", destination: "Photos" };
+const visitDocuments: WorkspaceEvent = { type: "visit", destination: "Documents" };
+const visitMusic: WorkspaceEvent = { type: "visit", destination: "Music" };
+const visitVideos: WorkspaceEvent = { type: "visit", destination: "Videos" };
+const visitRides: WorkspaceEvent = { type: "visit", destination: "Rides" };
 const visitPasswords: WorkspaceEvent = { type: "visit", destination: "Passwords" };
 const visitSettings: WorkspaceEvent = { type: "visit", destination: "DeviceSettings" };
 const openGraceEvent: WorkspaceEvent = { type: "openGrace" };
@@ -131,6 +172,7 @@ const closeGraceEvent: WorkspaceEvent = { type: "closeGrace" };
 const dismissPopoverEvent: WorkspaceEvent = { type: "dismissPopover" };
 const networkSettingsEvent: WorkspaceEvent = { type: "chooseSettingsPage", page: "NetworkSettings" };
 const showChatEvent: WorkspaceEvent = { type: "interact", input: { tag: "ShowChat" } };
+const wakeDeviceEvent: WorkspaceEvent = { type: "changeLifecycle", lifecycle: "WakeDevice" };
 
 type BatteryManager = EventTarget & { readonly level: number };
 type BatteryNavigator = Navigator & { readonly getBattery?: () => Promise<BatteryManager> };
@@ -172,8 +214,10 @@ function subscribeBattery(listener: () => void) {
   };
 }
 
+const getBatteryLevel = () => batteryLevel;
+
 function useBattery() {
-  return useSyncExternalStore(subscribeBattery, () => batteryLevel);
+  return useSyncExternalStore(subscribeBattery, getBatteryLevel);
 }
 
 function captionActivity(turn: Turn, activity: Assistance): CaptionStripProps["activity"] {
@@ -201,8 +245,6 @@ const selectHomeCardIdentity = (setup: Setup | undefined): HomeCardIdentity =>
   setup !== undefined && managedReadAccountId(setup.graceAccount) !== "" && setup.googleLink.tag === "GoogleLinkConnected"
     ? { accountId: managedReadAccountId(setup.graceAccount), grant: setup.googleLink.grant }
     : undefined;
-const sameHomeCardIdentity = (a: HomeCardIdentity, b: HomeCardIdentity) =>
-  a === b || (a !== undefined && b !== undefined && a.accountId === b.accountId && a.grant === b.grant);
 
 type ManagedReadable = { readonly mail: boolean; readonly calendar: boolean } | undefined;
 const selectManagedReadable = (setup: Setup | undefined): ManagedReadable =>
@@ -212,11 +254,16 @@ const selectManagedReadable = (setup: Setup | undefined): ManagedReadable =>
 const sameManagedReadable = (a: ManagedReadable, b: ManagedReadable) =>
   a === b || (a !== undefined && b !== undefined && a.mail === b.mail && a.calendar === b.calendar);
 
+// spec/app/setup.md, "The tablet keeps one copy of the coming Google appointments, only for the account, sign-in and permission that read it"
 function useHomeCards(): HomeCards | undefined {
-  const identity = useSetupSelector(selectHomeCardIdentity, sameHomeCardIdentity);
   const snapshot = useManagedHomeCardsSnapshot();
-  if (!identity || !snapshot) return undefined;
-  return snapshot.accountId === identity.accountId && snapshot.grant === identity.grant ? snapshot : undefined;
+  const mine = useSetupSelector(useCallback((setup: Setup | undefined) => {
+    const identity = selectHomeCardIdentity(setup);
+    if (!setup || !snapshot) return false;
+    if (identity) return snapshot.accountId === identity.accountId && snapshot.grant === identity.grant;
+    return showsGoogleCopy(setup.graceAccount, setup.googleLink, snapshot.accountId, snapshot.leaseVersion ?? "", snapshot.grant);
+  }, [snapshot]));
+  return mine ? snapshot : undefined;
 }
 
 const selectOwner = (setup: Setup | undefined) => surfaceOwner(setup, window.location.hash);
@@ -263,9 +310,18 @@ function popoverLayout(anchor: number) {
   return { top, arrowTop: anchor > 0 ? Math.max(58, anchor - top) : 58 };
 }
 
+const selectCanMuteToggle = (w: Workspace | undefined) =>
+  w !== undefined && enabled(w, { type: "changePreferences", settings: muteChoice(w.preferences.session, !w.preferences.session.muted) }, "Person");
+
+const selectCanVisitHome = (w: Workspace | undefined) =>
+  w !== undefined && enabled(w, visitHome, "Person");
+
+const selectRailCallLive = (snapshot: CarePlatformSnapshot) =>
+  snapshot.remote.videoCallingEnabled && snapshot.remote.phase === "Live" ? activeCallNameOf(snapshot) : null;
+
 function VolumePopover({ anchor }: { anchor: number }) {
   const volume = useWorkspaceSelector(selectPreferencesSession);
-  const canMuteToggle = useWorkspaceSelector((w) => w !== undefined && enabled(w, { type: "changePreferences", settings: muteChoice(w.preferences.session, !w.preferences.session.muted) }, "Person"));
+  const canMuteToggle = useWorkspaceSelector(selectCanMuteToggle);
   const { current, send } = useWorkspaceActions();
   if (!volume) return null;
   const layout = popoverLayout(anchor);
@@ -318,7 +374,7 @@ function WifiPopover({ anchor, wifiSsid, strength }: { anchor: number; wifiSsid:
       {online && <ListRow className="mt-[18px] bg-muted" leading={<Check size={30} strokeWidth={2.6} aria-hidden className="shrink-0 text-ok" />} title={wifiSsid ?? "Internet connection"}
         subtitle={strength ? `Connected · ${strength} signal` : "Connected"} chevron={wifiSsid !== null} onClick={wifiSsid === null ? undefined : () => leaveFor(networkSettingsEvent, showJoinedNetwork)} />}
       {slice.connectivity === "WifiOnly" && <ListRow className="mt-[18px] bg-muted" leading={<NetworkMark connectivity={slice.connectivity} />} title={wifiSsid ?? "Your Wi-Fi"} subtitle="Connected, but no internet" />}
-      {!online && slice.connectivity !== "WifiOnly" && <p className="mt-3 text-body leading-[26px] font-medium text-muted-foreground">{wifiWords[slice.connectivity]}</p>}
+      {!online && slice.connectivity !== "WifiOnly" && <p className="mt-3 text-body leading-[26px] font-semibold text-muted-foreground">{wifiWords[slice.connectivity]}</p>}
     </RailPopover>
   );
 }
@@ -339,8 +395,9 @@ function railWifi(connectivity: Connectivity, bars: number | undefined): { icon:
 }
 
 // spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"
-function RailSection() {
+function RailSection({ onGoHome }: { onGoHome: () => void }) {
   const slice = useWorkspaceSelector(selectRailSlice, sameOptionalSlice);
+  const liveCallName = useCarePlatformSelector(selectRailCallLive);
   const needsYou = useSettingsNeedsYou();
   const now = useMinute();
   const battery = useBattery();
@@ -378,25 +435,32 @@ function RailSection() {
   });
   return (
     <>
-      <Rail aria-label="Rail" className={slice.surface === "DeviceSettings" ? "max-sm:hidden" : undefined} battery={battery} time={time} period={period}
+      <Rail aria-label="Rail" data-story='spec/app/shell.md, "Story: Keep control through interruptions"' data-quint="conserveBattery"
+        className={slice.surface === "DeviceSettings" ? "max-sm:hidden" : undefined} battery={battery} time={time} period={period}
         date={railDate.format(now)}
-        status={<RailButton icon={wifi.icon} label="Wi-Fi" aria-label={wifi.label} {...toggle("WifiPopover", slice.canWifi)} />}
-        footer={<RailButton icon={<Gear {...tile} />} label="Settings" dot={needsYou} aria-description={needsYou ? "Needs you" : undefined} selected={!popoverOpen && !slice.covered && slice.surface === "DeviceSettings"} disabled={!slice.canSettings} onClick={() => void send(visitSettings)} />}
-        ask={slice.privateSurface ? undefined : <AskGraceButton selected={!slice.websiteKeyboard && slice.graceOpen} offline={!slice.online} glow={slice.graceOpen ? "off" : "rest"}
+        status={<RailButton icon={wifi.icon} label="Wi-Fi" aria-label={wifi.label} data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"' data-quint="togglePopover" {...toggle("WifiPopover", slice.canWifi)} />}
+        callTile={liveCallName && slice.surface !== "VideoCalling" ? (
+          <RailCallTile name={liveCallName} onClick={() => void send(visitVideoCalling)} />
+        ) : undefined}
+        footer={<RailButton icon={<Gear {...tile} />} label="Settings" dot={needsYou} aria-description={needsYou ? "Needs you" : undefined} selected={!popoverOpen && !slice.covered && slice.surface === "DeviceSettings"} disabled={!slice.canSettings} data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"' data-quint="openNative" onClick={() => void send(visitSettings)} />}
+        ask={slice.privateSurface ? undefined : <AskGraceButton selected={!slice.websiteKeyboard && slice.graceOpen} offline={!slice.online} glow={slice.graceOpen || !slice.online ? "off" : "rest"}
+          data-story='spec/app/assistant.md, "Story: Keep control of one task across windows and pauses"'
+          data-quint="open"
           onClick={() => {
             if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent);
             if (slice.canOpenGrace) void send(openGraceEvent);
             else if (enabled(current(), showChatEvent, "Person")) void send(showChatEvent);
           }} />}>
-        <RailButton icon={<House {...tile} />} label="Home" selected={!popoverOpen && !slice.covered && slice.surface === "Home"} disabled={!slice.canHome} onClick={() => void send(visitHome)} />
-        <RailButton icon={slice.muted ? <VolumeX {...tile} /> : <Volume2 {...tile} />} label="Volume" {...toggle("VolumePopover", slice.canVolume)} />
+        <RailButton icon={<House {...tile} />} label="Home" selected={!popoverOpen && !slice.covered && slice.surface === "Home"} disabled={!slice.canHome} data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"' data-quint="openSurface" onClick={onGoHome} />
+        <RailButton icon={slice.muted ? <VolumeX {...tile} /> : <Volume2 {...tile} />} label="Volume" data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"' data-quint="togglePopover" {...toggle("VolumePopover", slice.canVolume)} />
       </Rail>
       {popoverOpen && (
         <OverPage className={cn(besideRail, "inset-y-0 right-0 z-[20] bg-grace-ink/28")} onPointerDown={(event) => {
           if (event.target === event.currentTarget && enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent);
         }}>
           <div ref={bindPopoverEscape} hidden />
-          {slice.railPopover === "VolumePopover" ? <VolumePopover anchor={anchor} /> : <WifiPopover anchor={anchor} wifiSsid={wifiSsid} strength={bars ? strengthName[bars] : undefined} />}
+          {slice.railPopover === "VolumePopover" ? <VolumePopover anchor={anchor} /> :
+            <WifiPopover anchor={anchor} wifiSsid={wifiSsid} strength={bars ? strengthName[bars] : undefined} />}
         </OverPage>
       )}
     </>
@@ -462,7 +526,7 @@ function CaptionSection({ keyboard }: { keyboard: number }) {
 const selectHomeSlice = (workspace: Workspace | undefined) => {
   if (!workspace) return undefined;
   const activePage = activeTab(workspace.browser);
-  const publicUrl = activePage && !activePage.manualSignIn ? tabUrl(activePage) : "";
+  const publicUrl = activePage && !activePage.privateField ? tabUrl(activePage) : "";
   return {
     online: workspace.device.connectivity === "Online",
     connectivity: workspace.device.connectivity,
@@ -471,19 +535,25 @@ const selectHomeSlice = (workspace: Workspace | undefined) => {
     canCalendar: enabled(workspace, visitCalendar, "Person"),
     canEmail: enabled(workspace, visitEmail, "Person"),
     canBrowser: enabled(workspace, visitBrowser, "Person"),
-    canFiles: enabled(workspace, visitFiles, "Person"),
+    canVideoCalling: enabled(workspace, visitVideoCalling, "Person"),
+    canReminders: enabled(workspace, visitReminders, "Person"),
+    canPhotos: enabled(workspace, visitPhotos, "Person"),
+    canDocuments: enabled(workspace, visitDocuments, "Person"),
+    canMusic: enabled(workspace, visitMusic, "Person"),
+    canVideos: enabled(workspace, visitVideos, "Person"),
+    canRides: enabled(workspace, visitRides, "Person"),
     canPasswords: enabled(workspace, visitPasswords, "Person"),
     canAskGrace: canAskGrace(workspace),
   };
 };
 
-// spec/app/shell.md, "Passwords offers Grace’s help while none are saved, then says only that some are kept on this tablet"
+// spec/app/shell.md, "Passwords says None saved yet with Grace's offer, then only that they are kept on this tablet"
 function passwordsProps(saved: SavedPasswords, open: { disabled: boolean; onClick: () => void }): NonNullable<HomeScreenProps["passwords"]> {
   const view = passwordsCard(saved);
   switch (view) {
     case "PlainPasswords": return open;
-    case "OfferToSave": return { ...open, status: "None saved yet", offer: { message: "Grace offers to save them as you sign in", action: "Add one", onAction: open.disabled ? undefined : open.onClick } };
-    case "KeptOnTablet": return { ...open, status: "Kept only on this tablet", onAdd: open.disabled ? undefined : open.onClick };
+    case "OfferToSave": return { ...open, status: "None saved yet", offer: { message: "Grace can save them when you sign in." } };
+    case "KeptOnTablet": return { ...open, status: "Kept on this tablet" };
     default: {
       const _exhaustive: never = view;
       return _exhaustive;
@@ -493,16 +563,192 @@ function passwordsProps(saved: SavedPasswords, open: { disabled: boolean; onClic
 
 const selectResumeSetup = (setup: Setup | undefined) => setup !== undefined && canResume(setup);
 
-// spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"; spec/app/shell.md, "Home cards open their named surface without activating a microphone or controller"; spec/app/shell.md, "Files says No photos yet, and how photos arrive while it holds nothing"; spec/app/shell.md, "Offline, Internet has no status and still opens the browser"; spec/app/calendars.md, "Home’s calendar card says who needs to sign in, Last updated only while it can’t update, and otherwise what is planned"; spec/app/mailboxes.md, "The Home Email card says No email added yet, who needs to sign in, Last updated only while it can’t update, or how many are new"; spec/app/savedDetails.md, "Home and Grace greet her by her saved name and by nothing else"; spec/app/setup.md, "Story: Set up my tablet"
+const emptyPhotos: MailPhoto[] = [];
+
 // spec/app/mailboxes.md, "The Home Email card says No email added yet, who needs to sign in, Last updated only while it can’t update, or how many are new"
 function withAddEmail<T extends { notConnected?: boolean; disabled?: boolean; onClick?: () => void }>(card: T, add: ReturnType<typeof useAddEmail> | undefined): T {
   return card.notConnected && add?.canOpen ? { ...card, disabled: false, onClick: add.open } : card;
 }
 
-function HomeSurface({ bottom, docked, keyboard, covered }: { bottom: number; docked: boolean; keyboard: number; covered: boolean }) {
+type HomeSlice = NonNullable<ReturnType<typeof selectHomeSlice>>;
+type MailboxList = Parameters<Parameters<typeof WithMailboxes>[0]["children"]>[0];
+type CalendarList = Parameters<Parameters<typeof WithCalendars>[0]["children"]>[0];
+
+type HomeVisitProps = {
+  readonly calendar: { readonly disabled: boolean; readonly onClick: () => void };
+  readonly email: { readonly disabled: boolean; readonly onClick: () => void };
+  readonly browser: { readonly disabled: boolean; readonly onClick: () => void };
+  readonly videoCalling: { readonly disabled: boolean; readonly onClick: () => void };
+  readonly reminders: { readonly disabled: boolean; readonly onClick: () => void };
+  readonly photos: { readonly disabled: boolean; readonly onClick: () => void };
+  readonly documents: { readonly disabled: boolean; readonly onClick: () => void };
+  readonly music: { readonly disabled: boolean; readonly onClick: () => void };
+  readonly videos: { readonly disabled: boolean; readonly onClick: () => void };
+  readonly rides: { readonly disabled: boolean; readonly onClick: () => void };
+  readonly passwords: { readonly disabled: boolean; readonly onClick: () => void };
+};
+
+function HomeScreenConnected({
+  runtime,
+  slice,
+  owner,
+  cards,
+  accounts,
+  boxes,
+  calendars,
+  calendarActions,
+  read,
+  updated,
+  now,
+  bottom,
+  docked,
+  keyboard,
+  covered,
+  greetingName,
+  visitProps,
+  addEmail,
+  internet,
+  videoCalling,
+  reminders,
+  photosCard,
+  music,
+  videos,
+  documents,
+  rides,
+  passwords,
+  readable,
+  onAskGrace,
+  onPageChange,
+}: {
+  runtime: Runtime;
+  slice: HomeSlice;
+  owner: ReturnType<typeof selectOwner>;
+  cards: HomeCards | undefined;
+  accounts: ReturnType<typeof useAccounts>["accounts"];
+  boxes: MailboxList;
+  calendars: CalendarList;
+  calendarActions: ReturnType<typeof useCalendarActions>;
+  read: ReturnType<typeof useMailContent>;
+  updated: ReturnType<typeof useUpdated>;
+  now: Date;
+  bottom: number;
+  docked: boolean;
+  keyboard: number;
+  covered: boolean;
+  greetingName?: string;
+  visitProps: HomeVisitProps;
+  addEmail: ReturnType<typeof useAddEmail>;
+  internet: HomeScreenProps["internet"];
+  videoCalling: HomeScreenProps["videoCalling"];
+  reminders: HomeScreenProps["reminders"];
+  photosCard: HomeScreenProps["photos"];
+  music: HomeScreenProps["music"];
+  videos: HomeScreenProps["videos"];
+  documents: HomeScreenProps["documents"];
+  rides: HomeScreenProps["rides"];
+  passwords: HomeScreenProps["passwords"];
+  readable: ManagedReadable;
+  onAskGrace: (() => void) | undefined;
+  onPageChange: (page: HomePage) => boolean;
+}) {
+  // spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"
+  // spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
+  const { shortcuts, setHomePage } = useHomeShortcuts();
+  const { open: openTile, question } = useShortcutTile();
+  const { send: navigate } = useWorkspaceActions();
+  const hasPasswords = passwords !== undefined;
+  const hasVideo = videoCalling !== undefined;
+  const panels = useMemo(() => homeTrack(shortcuts.items, hasPasswords, hasVideo), [shortcuts.items, hasPasswords, hasVideo]);
+  const ours = owner === "Ours";
+  const nowMs = now.getTime();
+  const hour = now.getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const weekday = appointmentWeekday(now);
+  const day = now.getDate();
+
+  const { family, open: showFamily, dialog } = useFamilyCalendar();
+  const calendarProps = useMemo<HomeScreenProps["calendar"]>(() => {
+    const shared = family.filter((e) => e.at >= nowMs && e.at < nowMs + horizon).map((e) => ({
+      id: e.key, at: e.at, title: e.title, detail: e.place || e.author || "Companion",
+      weekday: appointmentWeekday(new Date(e.at)), time: timeLabel(e.at),
+      onClick: slice.canCalendar ? () => showFamily(e.key) : undefined,
+    }));
+    const actions = slice.canCalendar ? calendarActions : undefined;
+    const local = !ours && accounts ? [...shared, ...homeEvents(accounts, calendars.filter((v) => v.key === 0), nowMs, actions)] : shared;
+    return {
+    weekday,
+    day,
+    ...(ours && accounts
+      ? homeCalendar(accounts, calendars, slice.online, nowMs, updated, actions, shared)
+      : {
+          ...owner === "Hosted" ? managedHomeCalendar(cards, readable?.calendar, nowMs, local.map((e) => e.at)) : {},
+          events: [...local, ...(cards?.events ?? []).slice(0, 3).map((event, index) => {
+            const { date, time } = hostedAppointmentDisplay(event);
+            return {
+              id: `google/${event.externalId}`,
+              at: date.getTime(),
+              title: event.title || "Untitled appointment",
+              detail: event.location || undefined,
+              weekday: appointmentWeekday(date),
+              time,
+              next: index === 0,
+              onClick: !cards || !slice.canCalendar || !readable?.calendar ? undefined : () => void runtime.runPromise(Effect.flatMap(ManagedReads, (managed) =>
+                managed.send({ kind: "homeOccurrence", row: { accountId: cards.accountId, grant: cards.grant, id: event.externalId, version: event.etag ?? null } }))),
+            };
+          })].sort((a, b) => a.at - b.at).slice(0, 3).map(({ at: _at, ...event }) => event),
+        }),
+    ...visitProps.calendar,
+    onAskGrace,
+    };
+  }, [family, showFamily, weekday, day, ours, owner, accounts, calendars, slice.online, nowMs, updated, slice.canCalendar, calendarActions, cards, readable, runtime, visitProps.calendar, onAskGrace]);
+
+  const emailProps = useMemo<HomeScreenProps["email"]>(() => withAddEmail({
+    ...(ours && accounts
+      ? homeMail(accounts, boxes, read, slice.online, nowMs, updated)
+      : owner === "Hosted" ? managedHomeMail(cards, readable?.mail) : { messages: [] }),
+    ...visitProps.email,
+  }, ours ? addEmail : undefined), [ours, accounts, boxes, read, slice.online, nowMs, updated, owner, cards, readable, visitProps.email, addEmail]);
+
+  return (
+    <>
+    <HomeScreen className="inset-0"
+      bottomInset={Math.max(0, bottom - 6)}
+      layout={docked ? (keyboard > 0 ? "greeting" : "compact") : "full"} {...under(covered)} greeting={greeting} name={greetingName} line="Here’s your day"
+      calendar={calendarProps}
+      email={emailProps}
+      internet={internet}
+      videoCalling={videoCalling}
+      reminders={reminders}
+      photos={photosCard}
+      music={music}
+      videos={videos}
+      documents={documents}
+      rides={rides}
+      passwords={passwords}
+      panels={panels}
+      pager={{ step: homeStep }}
+      slideMillis={homeSlideMillis}
+      onOpenShortcut={(item) => void openTile(item)}
+      onEditShortcuts={() => void navigate(visitSettings).then(() => navigate({ type: "chooseSettingsPage", page: "ShortcutsSettings" }))}
+      page={clampShellHomePage(slice.homePage, shortcuts.items, hasPasswords, hasVideo)}
+      onPageChange={(page) => {
+        if (!onPageChange(page)) return false;
+        void setHomePage(homeSection(page, shortcuts.items.length));
+        return true;
+      }} />
+    {dialog}
+    {question}
+    </>
+  );
+}
+
+// spec/app/surface.md, "A Grace control is drawn over the page only after the host routes its rect to Grace"; spec/app/shell.md, "Home cards open their named surface without activating a microphone or controller"; spec/app/shell.md, "Photos says No photos yet, and how photos arrive, while it holds none"; spec/app/shell.md, "Offline, Internet has no status and still opens the browser"; spec/app/calendars.md, "Home’s calendar card says who needs to sign in, Last updated only while it can’t update, and otherwise what is planned"; spec/app/mailboxes.md, "The Home Email card says No email added yet, who needs to sign in, Last updated only while it can’t update, or how many are new"; spec/app/savedDetails.md, "Home and Grace greet her by her saved name and by nothing else"; spec/app/setup.md, "Story: Set up my tablet"
+function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; bottom: number; docked: boolean; keyboard: number; covered: boolean }) {
   const runtime = useRuntime();
   const slice = useWorkspaceSelector(selectHomeSlice, sameOptionalSlice);
   const { current, send, help } = useWorkspaceActions();
+  const care = useCarePlatform();
+  const careActions = useCarePlatformActions();
   const addEmail = useAddEmail();
   const owner = useSetupSelector(selectOwner);
   const canResumeSetup = useSetupSelector(selectResumeSetup);
@@ -518,34 +764,87 @@ function HomeSurface({ bottom, docked, keyboard, covered }: { bottom: number; do
   const read = useMailContent();
   const updated = useUpdated();
   const now = useMinute();
-  const onPageChange = useCallback((page: Workspace["device"]["homePage"]) => {
+  const onPageChange = useCallback((page: HomePage) => {
     const event: WorkspaceEvent = { type: "chooseHomePage", page };
     const allowed = enabled(current(), event, "Person");
     if (allowed) void send(event);
     return allowed;
   }, [current, send]);
   const openSurface = useCallback((destination: Surface) => () => void send({ type: "visit", destination }), [send]);
-  const visitProps = useMemo(() => ({
-    calendar: { disabled: !(slice?.canCalendar ?? false), onClick: openSurface("Calendar") },
-    email: { disabled: !(slice?.canEmail ?? false), onClick: openSurface("Email") },
-    browser: { disabled: !(slice?.canBrowser ?? false), onClick: openSurface("Browser") },
-    files: { disabled: !(slice?.canFiles ?? false), onClick: openSurface("Files") },
-    passwords: { disabled: !(slice?.canPasswords ?? false), onClick: openSurface("Passwords") },
-  }), [slice?.canCalendar, slice?.canEmail, slice?.canBrowser, slice?.canFiles, slice?.canPasswords, openSurface]);
+  const toggleHomeMusic = useCallback(() => {
+    void careActions.run((service) => {
+      const m = care.music;
+      if (m.playback === "Playing") return service.pauseMusic();
+      if (m.playback === "Paused" || m.playback === "PausedForCall" || m.playback === "PausedForVideo") return service.resumeMusic();
+      const firstId = m.station || (m.stations[0]?.id ?? "");
+      return service.playMusic(firstId);
+    });
+  }, [careActions, care.music]);
+
+  const canCalendar = slice?.canCalendar ?? false;
+  const canEmail = slice?.canEmail ?? false;
+  const canBrowser = slice?.canBrowser ?? false;
+  const canVideoCalling = slice?.canVideoCalling ?? false;
+  const canReminders = slice?.canReminders ?? false;
+  const canPhotos = slice?.canPhotos ?? false;
+  const canDocuments = slice?.canDocuments ?? false;
+  const canMusic = slice?.canMusic ?? false;
+  const canVideos = slice?.canVideos ?? false;
+  const canRides = slice?.canRides ?? false;
+  const canPasswords = slice?.canPasswords ?? false;
+  const visitProps = useMemo<HomeVisitProps>(() => ({
+    calendar: { disabled: !canCalendar, onClick: openSurface("Calendar") },
+    email: { disabled: !canEmail, onClick: openSurface("Email") },
+    browser: { disabled: !canBrowser, onClick: openSurface("Browser") },
+    videoCalling: { disabled: !canVideoCalling, onClick: openSurface("VideoCalling") },
+    reminders: { disabled: !canReminders, onClick: openSurface("Reminders") },
+    photos: { disabled: !canPhotos, onClick: openSurface("Photos") },
+    documents: { disabled: !canDocuments, onClick: openSurface("Documents") },
+    music: { disabled: !canMusic, onClick: openSurface("Music") },
+    videos: { disabled: !canVideos, onClick: openSurface("Videos") },
+    rides: { disabled: !canRides, onClick: openSurface("Rides") },
+    passwords: { disabled: !canPasswords, onClick: openSurface("Passwords") },
+  }), [canCalendar, canEmail, canBrowser, canVideoCalling, canReminders, canPhotos, canDocuments, canMusic, canVideos, canRides, canPasswords, openSurface]);
+
+  const connectivity = slice?.connectivity ?? "Offline";
+  const online = slice?.online ?? false;
+  const publicUrl = slice?.publicUrl ?? "";
+  const internetProps = useMemo<HomeScreenProps["internet"]>(() => ({
+    ...visitProps.browser,
+    "aria-label": "Internet",
+    status: !internetStatusShown(connectivity) ? undefined : publicUrl !== "" ? `${site(publicUrl)} was open` : "Open a website",
+  }), [visitProps.browser, connectivity, publicUrl]);
+
+  const photos = files?.photos ?? emptyPhotos;
+  const hasFiles = files !== undefined;
+  // spec/app/files.md, "Story: See my newest photo and papers on Home"
+  const photosCardProps = useMemo<HomeScreenProps["photos"]>(() => ({
+    title: "Photos",
+    photos,
+    status: hasFiles && homePhotosStatus(photos.length) === "NoPhotosYet" ? "No photos yet" : undefined,
+    hint: hasFiles && homePhotosHint(photos.length) ? "Photos your family sends will appear here." : undefined,
+    ...visitProps.photos,
+  }), [photos, hasFiles, visitProps.photos]);
+
+  const videoCallingProps = useMemo(
+    () => (care.remote.videoCallingEnabled ? buildVideoCallingCard(care, online, visitProps.videoCalling) : undefined),
+    [care, online, visitProps.videoCalling],
+  );
+  const remindersProps = useMemo(() => buildRemindersCard(care, visitProps.reminders, dayOf(now.getTime())), [care, visitProps.reminders, now]);
+  const musicProps = useMemo(() => buildMusicCard(care, online, visitProps.music, toggleHomeMusic), [care, online, visitProps.music, toggleHomeMusic]);
+  const videosProps = useMemo(() => buildVideosCard(care, online, visitProps.videos), [care, online, visitProps.videos]);
+  const documentsProps = useMemo(() => buildDocumentsCard(files, visitProps.documents), [files, visitProps.documents]);
+  const ridesProps = useMemo(() => buildRidesCard(care, online, visitProps.rides, now.getTime()), [care, online, visitProps.rides, now]);
+  const homeGreetingName = savedGreetingName(savedDetailsState) || greetingNameOf(care) || undefined;
+
+  const passwordsCardProps = useMemo(
+    () => passwordsProps(saved, visitProps.passwords),
+    [saved, visitProps.passwords],
+  );
 
   if (!slice) return null;
-  const ours = owner === "Ours";
-  const hour = now.getHours();
-  const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
-  const savedName = greetingName(savedDetailsState) || undefined;
-  const nowMs = now.getTime();
-  const weekday = appointmentWeekday(now);
-  const day = now.getDate();
-  const internetStatus = !internetStatusShown(slice.connectivity) ? undefined : slice.publicUrl !== "" ? `${site(slice.publicUrl)} was open` : "Open a website";
-  const photos = files?.photos ?? [];
-
   return (
-    <OverPage className={cn(lifted, "left-1.5")} style={{ bottom: 6, contain: "layout style" }}>
+    <OverPage className={cn(lifted, "left-1.5")} style={{ top, bottom: 6, contain: "layout style" }}>
       {canResumeSetup && (
         <div className="absolute top-6 right-8 z-10">
           <Button variant="prominent" size="pill" onClick={() => void runtime.runPromise(Effect.flatMap(SetupOnboarding, (onboarding) => onboarding.resume()))}>Carry on setting up</Button>
@@ -553,101 +852,327 @@ function HomeSurface({ bottom, docked, keyboard, covered }: { bottom: number; do
       )}
       <WithMailboxes ids={accountIds}>{(boxes) => (
         <WithCalendars keys={calKeys}>{(calendars) => (
-          <HomeScreen className="inset-0"
-            bottomInset={Math.max(0, bottom - 6)}
-            layout={docked ? (keyboard > 0 ? "greeting" : "compact") : "full"} {...under(covered)} greeting={greeting} name={savedName} line="Here’s your day"
-            calendar={{
-              weekday,
-              day,
-              ...ours && accounts ? homeCalendar(accounts, calendars, slice.online, nowMs, updated, slice.canCalendar ? calendarActions : undefined) : {
-                ...owner === "Hosted" ? managedHomeCalendar(cards?.events?.map((event) => hostedAppointmentDate(event).getTime()), readable?.calendar, nowMs) : {},
-                events: (cards?.events ?? []).slice(0, 3).map((event, index) => {
-                  const { date, time } = hostedAppointmentDisplay(event);
-                  return {
-                    id: event.externalId,
-                    title: event.title || "Untitled appointment",
-                    detail: event.location || undefined,
-                    weekday: appointmentWeekday(date),
-                    time,
-                    next: index === 0,
-                    onClick: !cards || !slice.canCalendar ? undefined : () => void runtime.runPromise(Effect.flatMap(ManagedReads, (managed) =>
-                      managed.send({ kind: "homeOccurrence", row: { accountId: cards.accountId, grant: cards.grant, id: event.externalId, version: event.etag ?? null } }))),
-                  };
-                }),
-              },
-              ...visitProps.calendar,
-              onAskGrace: slice.canAskGrace ? () => void help("addToCalendar") : undefined,
-            }}
-            email={withAddEmail({
-              ...ours && accounts ? homeMail(accounts, boxes, read, slice.online, nowMs, updated)
-                : owner === "Hosted" ? managedHomeMail(cards, readable?.mail) : { messages: [] },
-              ...visitProps.email,
-            }, ours ? addEmail : undefined)}
-            internet={{ ...visitProps.browser, "aria-label": "Internet", status: internetStatus }}
-            files={{
-              photos,
-              document: files?.document,
-              status: files && homeFilesStatus(photos.length) === "NoPhotosYet" ? "No photos yet" : undefined,
-              hint: files && homeFilesHint(photos.length, files.document ? 1 : 0) ? "Photos you save from email will appear here." : undefined,
-              ...visitProps.files,
-            }}
-            passwords={passwordsProps(saved, visitProps.passwords)}
-            page={slice.homePage}
-            onPageChange={onPageChange} />
+          <HomeScreenConnected
+            runtime={runtime}
+            slice={slice}
+            owner={owner}
+            cards={cards}
+            accounts={accounts}
+            boxes={boxes}
+            calendars={calendars}
+            calendarActions={calendarActions}
+            read={read}
+            updated={updated}
+            now={now}
+            bottom={bottom}
+            docked={docked}
+            keyboard={keyboard}
+            covered={covered}
+            greetingName={homeGreetingName}
+            visitProps={visitProps}
+            addEmail={addEmail}
+            internet={internetProps}
+            videoCalling={videoCallingProps}
+            reminders={remindersProps}
+            photosCard={photosCardProps}
+            music={musicProps}
+            videos={videosProps}
+            documents={documentsProps}
+            rides={ridesProps}
+            passwords={passwordsCardProps}
+            readable={readable}
+            onAskGrace={slice.canAskGrace ? () => void help("addToCalendar") : undefined}
+            onPageChange={onPageChange}
+          />
         )}</WithCalendars>
       )}</WithMailboxes>
     </OverPage>
   );
 }
 
-function CalendarSurface({ covered }: { covered: boolean }) {
+function CalendarSurface({ covered, tabletOnly }: { covered: boolean; tabletOnly?: boolean }) {
   const now = useMinute();
-  return <Calendar now={now.getTime()} {...under(covered)} />;
+  return <Calendar now={now.getTime()} tabletOnly={tabletOnly} {...under(covered)} />;
 }
 
 function SettingsSurface({ covered }: { covered: boolean }) {
   const owner = useSetupSelector(selectOwner);
   const cards = useHomeCards();
-  return <Settings {...under(covered)} hostedAppointment={owner === "Hosted" ? cards?.events?.[0] : undefined} />;
+  const now = useMinute();
+  return <Settings {...under(covered)} hostedAppointment={owner === "Hosted" ? nextHostedAppointment(cards, now) : undefined} />;
 }
 
 function ManagedSurface({ surface, covered }: { surface: "Email" | "Calendar"; covered: boolean }) {
   const owner = useSetupSelector(selectOwner);
   const today = useToday();
-  const canHome = useWorkspaceSelector((w) => w !== undefined && enabled(w, visitHome, "Person"));
+  const canHome = useWorkspaceSelector(selectCanVisitHome);
   const { send } = useWorkspaceActions();
+  const tablet = useCalendar(0);
+  if (surface === "Calendar" && tablet?.state.selectedId) return <CalendarSurface covered={covered} tabletOnly />;
+  const loading = <ListRow role="status" className="m-6" leading={<Spinner size="lg" aria-hidden />} title={`Getting your ${surface === "Email" ? "email" : "calendar"}…`} />;
   return (
     <AppWindow {...under(covered)} title={surface} icon={surface === "Email" ? <Mail size={26} /> : <CalendarDays size={26} />} closeLabel={`Close ${surface}`} onClose={canHome ? () => void send(visitHome) : undefined}>
-      {owner === "Hosted" ? <ManagedRead view={surface} today={today} />
-        : <ListRow role="status" className="m-6" leading={<Spinner size="lg" aria-hidden />} title={`Getting your ${surface === "Email" ? "email" : "calendar"}…`} />}
+      {owner === "Hosted" ? <ManagedRead view={surface} today={today} /> : loading}
     </AppWindow>
   );
 }
 
 function PasswordsSurface({ covered }: { covered: boolean }) {
-  const canHome = useWorkspaceSelector((w) => w !== undefined && enabled(w, visitHome, "Person"));
+  const canHome = useWorkspaceSelector(selectCanVisitHome);
   const { send } = useWorkspaceActions();
   return (
-    <AppWindow {...under(covered)} title="Passwords" icon={<KeyRound size={26} aria-hidden />} closeLabel="Close Passwords" onClose={canHome ? () => void send(visitHome) : undefined}>
+    <AppWindow {...under(covered)} title="Passwords" icon={<Lock size={26} aria-hidden />} closeLabel="Close Passwords" onClose={canHome ? () => void send(visitHome) : undefined}>
       <PasswordsApp />
     </AppWindow>
   );
 }
 
-function FilesSurface({ covered }: { covered: boolean }) {
+// spec/app/handoffs.md, "Story: Close an app without losing what I was doing"
+function useCloseToHome() {
   const { current, send } = useWorkspaceActions();
-  const onClose = useCallback(() => {
+  return useCallback(() => {
     if (enabled(current(), visitHome, "Person")) void send(visitHome);
   }, [current, send]);
-  return <Files {...under(covered)} onClose={onClose} />;
 }
 
-function ActiveSurface({ surface, bottom, docked, keyboard, covered, sleeping }: { surface: Surface; bottom: number; docked: boolean; keyboard: number; covered: boolean; sleeping: boolean }) {
+function FilesSurface({ mode, covered }: { mode: "photos" | "documents"; covered: boolean }) {
+  const onClose = useCloseToHome();
+  return <Files mode={mode} {...under(covered)} onClose={onClose} />;
+}
+
+function RoutedSurface({ surface, covered }: { surface: Exclude<Surface, "Home" | "Browser" | "Calendar" | "Email" | "DeviceSettings" | "Passwords" | "Photos" | "Documents">; covered: boolean }) {
+  const onClose = useCloseToHome();
+  const videoCallingEnabled = useCarePlatformSelector(selectVideoCallingEnabled);
+  const cover = under(covered);
+  switch (surface) {
+    case "VideoCalling": return videoCallingEnabled ? <VideoCalling {...cover} onClose={onClose} /> : null;
+    case "Reminders": return <LazyReminders {...cover} onClose={onClose} />;
+    case "Music": return <LazyMusic {...cover} onClose={onClose} />;
+    case "Videos": return <LazyVideos {...cover} onClose={onClose} />;
+    case "Rides": return <LazyRides {...cover} onClose={onClose} />;
+    case "Delivery": return <LazyDelivery {...cover} onClose={onClose} />;
+    case "Services": return <LazyServices {...cover} onClose={onClose} />;
+  }
+}
+
+const selectVideoCallingEnabled = (snapshot: CarePlatformSnapshot) => snapshot.remote.videoCallingEnabled;
+const selectRemoteControlEnabled = (snapshot: CarePlatformSnapshot) => snapshot.remoteControlEnabled;
+
+const selectRemoteStopSlice = (snapshot: CarePlatformSnapshot) => ({
+  remoteControlEnabled: snapshot.remoteControlEnabled,
+  phase: snapshot.remote.sharePhase,
+  countdownRemainingSec: snapshot.remote.countdownLeft,
+});
+
+function RemoteStopSafeZone({ top }: { top: number }) {
+  const slice = useCarePlatformSelector(selectRemoteStopSlice, shallowEqual);
+  const { run } = useCarePlatformActions();
+  if (!slice.remoteControlEnabled || !isRemoteStopPillVisible(slice.phase)) return null;
+  return (
+    <OverPage className="fixed left-1/2 z-50 -translate-x-1/2" style={{ top }}>
+      <StopSafeZonePill
+        kind="stop-sharing"
+        countdown={slice.phase === "ShareCountdown" ? `${slice.countdownRemainingSec}s` : undefined}
+        data-story='spec/shared/calling.md, "Story: Stop sharing at once and keep talking"'
+        data-quint="seniorKillSwitch"
+        onClick={() => void run((care) => care.killRemoteSession("StopSafeZonePill"))}
+      />
+    </OverPage>
+  );
+}
+
+const selectRemotePointerSlice = (snapshot: CarePlatformSnapshot) => ({
+  remoteControlEnabled: snapshot.remoteControlEnabled,
+  pointer: snapshot.remotePointer,
+  whoName: snapshot.remotePointer
+    ? (snapshot.circle.people[snapshot.remotePointer.who]?.name || snapshot.remotePointer.who)
+    : "",
+});
+
+function RemotePointerOverlay() {
+  const slice = useCarePlatformSelector(selectRemotePointerSlice, shallowEqual);
+  if (!slice.remoteControlEnabled || slice.pointer === null) return null;
+  return (
+    <div
+      role="status"
+      aria-label={`${slice.whoName} is pointing here`}
+      data-remote-pointer={slice.pointer.who}
+      data-story='spec/shared/calling.md, "Story: Help on the screen during a call"'
+      data-quint="sendScreenMsg"
+      className="pointer-events-none fixed z-[48] -translate-x-1/2 -translate-y-1/2"
+      style={{ left: `${slice.pointer.x}%`, top: `${slice.pointer.y}%` }}
+    >
+      <div className="flex items-center gap-2 rounded-full border-2 border-primary bg-card/95 px-3 py-1.5 text-caption font-bold text-foreground shadow-tile">
+        <span className="size-3 rounded-full bg-primary" aria-hidden />
+        <span>{slice.whoName}</span>
+      </div>
+    </div>
+  );
+}
+
+const selectPendingPairing = (snapshot: CarePlatformSnapshot) => snapshot.pendingPairing;
+
+function CompanionJoinOverlay() {
+  const pending = useCarePlatformSelector(selectPendingPairing);
+  const { run } = useCarePlatformActions();
+  const open = pending !== null;
+  const label = pending?.name ?? "Your family";
+  return (
+    <Dialog open={open} onOpenChange={(next) => { if (!next && pending !== null) void run((care) => care.answerCompanionJoin(pending.memberId, false)); }}>
+      {open && <OverPage aria-hidden className="fixed inset-0 z-[49] pointer-events-none" />}
+      <DialogContent className="gap-4" data-tablet-only="true">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <Avatar name={label} size={88} />
+          <DialogTitle>{label} wants to join</DialogTitle>
+          <p className="m-0 text-body text-foreground">
+            {label} wants to join your Grace care circle from their phone.
+          </p>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-3">
+          <Button
+            variant="prominent"
+            size="pill"
+            onClick={() => { if (pending !== null) void run((care) => care.answerCompanionJoin(pending.memberId, true)); }}
+          >
+            Yes
+          </Button>
+          <Button
+            variant="tinted"
+            size="pill"
+            onClick={() => { if (pending !== null) void run((care) => care.answerCompanionJoin(pending.memberId, false)); }}
+          >
+            Not now
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+const selectRemoteApprovalSlice = (snapshot: CarePlatformSnapshot) => ({
+  remoteControlEnabled: snapshot.remoteControlEnabled,
+  phase: snapshot.remote.sharePhase,
+  requester: snapshot.remote.shareAskedBy,
+  helperName: primaryHelperNameOf(snapshot.circle),
+  requesterName: snapshot.remote.shareAskedBy !== ""
+    ? (snapshot.circle.people[snapshot.remote.shareAskedBy]?.name || snapshot.remote.shareAskedBy)
+    : "",
+});
+
+function RemoteApprovalOverlay() {
+  const slice = useCarePlatformSelector(selectRemoteApprovalSlice, shallowEqual);
+  const { run } = useCarePlatformActions();
+  const open = slice.remoteControlEnabled && slice.phase === "ShareAsked";
+  const requesterLabel = slice.requesterName !== "" ? slice.requesterName : slice.helperName;
+  return (
+    <Dialog open={open} onOpenChange={(next) => { if (!next) void run((care) => care.declineRemoteHelp()); }}>
+      {open && <OverPage aria-hidden className="fixed inset-0 z-[49] pointer-events-none" />}
+      <DialogContent className="gap-4" data-tablet-only="true">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <Avatar name={requesterLabel} size={88} />
+          <DialogTitle>Remote Help Request</DialogTitle>
+          <p className="m-0 text-body text-foreground">
+            {requesterLabel} wants to see your screen.
+          </p>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-3">
+          <Button
+            variant="prominent"
+            size="pill"
+            data-story='spec/shared/calling.md, "Story: Help on the screen during a call"'
+            data-quint="startSharing"
+            onClick={() => void run((care) => care.approveRemoteHelp())}
+          >
+            Approve Sharing
+          </Button>
+          <Button
+            variant="tinted"
+            size="pill"
+            data-story='spec/shared/calling.md, "Story: Help on the screen during a call"'
+            data-quint="refuseShare"
+            onClick={() => void run((care) => care.declineRemoteHelp())}
+          >
+            Not now
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+const rawRadioStreamOrigin: unknown = import.meta.env.VITE_RADIO_STREAM_ORIGIN;
+const radioStreamOrigin = typeof rawRadioStreamOrigin === "string" ? rawRadioStreamOrigin.trim().replace(/\/+$/, "") : "";
+
+// spec/app/music.md, "Story: Listen to the radio"
+function MusicAudioHost() {
+  const snapshot = useCarePlatform();
+  const { run } = useCarePlatformActions();
+  const { music, stationUrls } = snapshot;
+  const streamUrl = music.station !== "" ? stationUrls[music.station] : undefined;
+  const activeUrl = radioStreamOrigin && streamUrl !== undefined && streamUrl === builtInStationStreams[music.station]
+    ? `${radioStreamOrigin}/${encodeURIComponent(music.station)}.mp3`
+    : streamUrl;
+  const shouldPlay = (music.playback === "Loading" || music.playback === "Playing") && activeUrl !== undefined;
+  const bindAudio = useCallback((el: HTMLAudioElement | null) => {
+    if (!el) return;
+    el.volume = music.ringing ? 0.3 : 1;
+    if (shouldPlay) {
+      if (el.error || el.ended) el.load();
+      void el.play().catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "NotAllowedError") void run((care) => care.reportMusicStreamFailed());
+      });
+    } else {
+      el.pause();
+    }
+  }, [shouldPlay, music.ringing, run]);
+
+  if (!activeUrl) return null;
+  return (
+    <audio
+      key={music.station}
+      ref={bindAudio}
+      data-station-id={music.station}
+      src={activeUrl}
+      preload="none"
+      aria-label="Radio audio"
+      onPlaying={() => void run((care) => care.reportMusicPlaying())}
+      onEnded={() => void run((care) => care.reportMusicStreamFailed())}
+      onError={() => void run((care) => care.reportMusicStreamFailed())}
+    />
+  );
+}
+
+function NoticesWithReminders({ keyboard }: { keyboard: number }) {
+  const owner = useSetupSelector(selectOwner);
+  const { accounts } = useAccounts();
+  const calKeys = useCalendarKeys();
+  const calendarActions = useCalendarActions();
+  const canCalendar = useWorkspaceSelector((w) => w !== undefined && enabled(w, visitCalendar, "Person"));
+  const now = useMinute();
+  if (!accounts) return <Notices keyboard={keyboard} />;
+  return (
+    <WithCalendars keys={owner === "Ours" ? calKeys : [0]}>{(calendars) => (
+      <Notices
+        keyboard={keyboard}
+        reminders={reminderNotice(accounts, calendars, now.getTime(), calendarActions, canCalendar)}
+      />
+    )}</WithCalendars>
+  );
+}
+const surfaceFallback = (
+  <div role="status" className="flex h-full w-full items-center justify-center rounded-window bg-card">
+    <Spinner size="lg" label="Opening" />
+  </div>
+);
+
+function ActiveSurface({ surface, top, bottom, docked, keyboard, covered, sleeping }: { surface: Surface; top: number; bottom: number; docked: boolean; keyboard: number; covered: boolean; sleeping: boolean }) {
   const owner = useSetupSelector(selectOwner);
   if (sleeping && surface !== "Browser") return null;
   const ours = owner === "Ours";
-  const boxStyle = { bottom, contain: "layout style" } as const;
-  if (surface === "Home") return <HomeSurface bottom={bottom} docked={docked} keyboard={keyboard} covered={covered} />;
+  const boxStyle = { top, bottom, contain: "layout style" } as const;
+  if (surface === "Home") {
+    return <HomeSurface top={top} bottom={bottom} docked={docked} keyboard={keyboard} covered={covered} />;
+  }
   return (
     <>
       {surface === "Browser" && <div className={cn(lifted, besideRail, "pointer-events-none z-[1]")} style={boxStyle}><Browser {...under(covered)} /></div>}
@@ -655,7 +1180,15 @@ function ActiveSurface({ surface, bottom, docked, keyboard, covered, sleeping }:
       {surface === "Email" && ours && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><Email {...under(covered)} /></OverPage>}
       {surface === "DeviceSettings" && <OverPage className={cn(lifted, besideRail, "z-[2] max-sm:left-1.5")} style={boxStyle}><SettingsSurface covered={covered} /></OverPage>}
       {surface === "Passwords" && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><PasswordsSurface covered={covered} /></OverPage>}
-      {surface === "Files" && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><FilesSurface covered={covered} /></OverPage>}
+      {surface === "Photos" && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><FilesSurface mode="photos" covered={covered} /></OverPage>}
+      {surface === "Documents" && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><FilesSurface mode="documents" covered={covered} /></OverPage>}
+      {(surface === "VideoCalling" || surface === "Reminders" || surface === "Music" || surface === "Videos" || surface === "Rides" || surface === "Delivery" || surface === "Services") && (
+        <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}>
+          <Suspense fallback={surfaceFallback}>
+            <RoutedSurface surface={surface} covered={covered} />
+          </Suspense>
+        </OverPage>
+      )}
       {!ours && (surface === "Email" || surface === "Calendar") && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><ManagedSurface surface={surface} covered={covered} /></OverPage>}
     </>
   );
@@ -669,6 +1202,7 @@ function SleepOverlay() {
   const cards = useHomeCards();
   const { accounts } = useAccounts();
   const calKeys = useCalendarKeys();
+  const care = useCarePlatform();
   const wakeEnabled = useWorkspaceSelector(selectWakeEnabled);
   const wakeStatus = useWakeStatus();
   const { current, send } = useWorkspaceActions();
@@ -676,7 +1210,7 @@ function SleepOverlay() {
   const { time } = clockParts(now);
   const wakeHint = sleepHint(wakeEnabled, wakeStatus.armed);
   const wake = useCallback(() => {
-    if (canChangeLifecycle(current(), "WakeDevice", "Host")) void send({ type: "changeLifecycle", lifecycle: "WakeDevice" }, "Host");
+    if (canChangeLifecycle(current(), "WakeDevice", "Host")) void send(wakeDeviceEvent, "Host");
   }, [current, send]);
   const renderSleep = (next: string | undefined) => (
     <SleepScreen role="button" tabIndex={0} aria-label="Wake Grace" aria-description={wakeHint}
@@ -687,8 +1221,19 @@ function SleepOverlay() {
         if (event.key === "Enter" || event.key === " ") { event.preventDefault(); wake(); }
       }} />
   );
-  if (!ours || !accounts) return renderSleep(managedNext(cards, now));
-  return <WithCalendars keys={calKeys}>{(calendars) => renderSleep(nextAppointment(accounts, calendars, now.getTime()))}</WithCalendars>;
+  const { family } = useFamilyCalendar();
+  const at = now.getTime();
+  const today = dayOf(at);
+  const due = remindersOn(care.reminders, today, today).find((r) => r.outcome === "Reminded" || r.outcome === "Snoozed" || r.outcome === "Missed");
+  if (due) return renderSleep(`${due.title} · not done yet`);
+  const shared = family.find((event) => event.at >= at && event.at < at + horizon);
+  const google = !ours && nextHostedAppointment(cards, now);
+  const hosted = google ? { at: hostedAppointmentDate(google).getTime(), text: managedNext(google, now) } : undefined;
+  const external = shared && (!hosted || shared.at < hosted.at)
+    ? { at: shared.at, text: `${relative(dayOf(shared.at), today)}: ${shared.title}, ${timeLabel(shared.at)}` } : hosted;
+  if (!accounts) return renderSleep(external?.text);
+  return <WithCalendars keys={ours ? calKeys : [0]}>{(calendars) =>
+    renderSleep(nextAppointment(accounts, calendars, at, external))}</WithCalendars>;
 }
 
 const selectScreenSlice = (workspace: Workspace | undefined) => {
@@ -703,16 +1248,26 @@ const selectScreenSlice = (workspace: Workspace | undefined) => {
     privateSurface,
     websiteKeyboard,
     showCaption,
-    benchmarkObservable: !privateSurface && !workspace.browser.tabs.some((tab) => tab.manualSignIn),
+    benchmarkObservable: !privateSurface && !workspace.browser.tabs.some((tab) => tab.privateField),
     covered: !privateSurface && !websiteKeyboard && assistant.presentation === "Expanded",
     docked: !privateSurface && !websiteKeyboard && assistant.presentation === "Compact",
   };
 };
 
-// spec/app/deviceKeys.md, "Back closes the nearest open thing first and leaves only from a resting Home"; spec/app/deviceKeys.md, "After launcher Home only Grace's own window is left for Back"; spec/app/assistant.md, "Story: Keep control of one task across windows and pauses"
+const selectRemoteApprovalOpen = (snapshot: CarePlatformSnapshot) =>
+  snapshot.remoteControlEnabled && snapshot.remote.sharePhase === "ShareAsked";
+
+const setUpShowing = (runtime: Runtime, now: Workspace) =>
+  now.device.readiness === "Ready" && !privateSurfaceActive(now) && showsSetUp(currentSetup(runtime));
+
+// spec/app/deviceKeys.md, "Back closes the nearest open thing first and leaves only from a resting Home"; spec/app/deviceKeys.md, "Back and Home never end a call, answer a sheet or throw away a review"; spec/app/deviceKeys.md, "After launcher Home only Grace's own window is left for Back"; spec/app/assistant.md, "Story: Keep control of one task across windows and pauses"
 function Screen() {
   const runtime = useRuntime();
   const slice = useWorkspaceSelector(selectScreenSlice, sameOptionalSlice);
+  const videoCallingEnabled = useCarePlatformSelector(selectVideoCallingEnabled);
+  const remoteControlEnabled = useCarePlatformSelector(selectRemoteControlEnabled);
+  const remoteApprovalOpen = useCarePlatformSelector(selectRemoteApprovalOpen);
+  const top = 6;
   const keyboard = useKeyboardHeight();
   const [graceHeight, setGraceHeight] = useState(260);
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
@@ -729,11 +1284,30 @@ function Screen() {
     observer.observe(element, { childList: true });
     return () => { observer.disconnect(); };
   }, []);
+  const goHome = useCallback(() => {
+    const actions = workspaceActionsFor(runtime);
+    const now = actions.current();
+    if (setUpShowing(runtime, now)) void runtime.runPromise(Effect.flatMap(SetupOnboarding, (onboarding) => onboarding.leave()));
+    if (enabled(now, visitHome, "Person")) void actions.send(visitHome);
+  }, [runtime]);
   const bindKeys = useCallback((element: HTMLDivElement | null) => {
     if (!element) return;
     const actions = workspaceActionsFor(runtime);
     const website = websiteRequestActionsFor(runtime);
+    const care = carePlatformActionsFor(runtime);
     const back = (event: Event) => {
+      const currentCare = care.current();
+      const now = actions.current();
+      const callPhase = currentCare.remote.phase;
+      if (callPhase === "Ringing") {
+        event.preventDefault();
+        return;
+      }
+      if (currentCare.remote.sharePhase === "ShareAsked") {
+        event.preventDefault();
+        void care.run((service) => service.declineRemoteHelp());
+        return;
+      }
       const modals = portalContainerRef.current?.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"], [role="menu"]');
       const modal = modals?.item(modals.length - 1);
       if (modal) {
@@ -741,55 +1315,96 @@ function Screen() {
         modal.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
         return;
       }
-      const now = actions.current();
+      if (now.device.readiness !== "Ready") return;
       const requests = website.current();
       const layer = currentPageLayer(runtime);
-      const outcome = deviceBack(now.device, now.assistant, now.browser, requests, actions.privateHistory(now.browser.selected), layer);
+      const held: CallOrSheet = callPhase === "Live" && now.device.surface === "VideoCalling"
+        ? "CallOnItsScreen"
+        : setUpShowing(runtime, now) ? "SetUpShowing" : "NoCallOrSheet";
+      const outcome = deviceBack(now.device, now.assistant, now.browser, requests, layer, held);
+      if (outcome.tag === "BackDoesNothing") {
+        event.preventDefault();
+        return;
+      }
+      if (outcome.tag === "BackLeavesTheCallScreen" || outcome.tag === "BackLeavesSetUp") {
+        event.preventDefault();
+        goHome();
+        return;
+      }
       if (outcome.tag === "LeaveFullscreen") {
         event.preventDefault();
         void leaveFullscreenPage(runtime);
         return;
       }
+      if (outcome.tag !== "TakeBackAction") return;
       const action = outcome.back;
+      if (action === "CancelClearData" || action === "DismissWebsiteRequest") {
+        event.preventDefault();
+        void website.send(websiteBackEvents[action](requests));
+        return;
+      }
+      if (action === "DismissPopover" || action === "DismissAddress" || action === "DismissKeyboard" || action === "CollapseGrace") {
+        event.preventDefault();
+        if ((action === "DismissAddress" || action === "DismissKeyboard") && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        void actions.send(backEvents[action]);
+        return;
+      }
       if (action === "Unconsumed") return;
       event.preventDefault();
-      if (action === "PrivatePageBack") return void actions.stepPrivate(now.browser.selected, "HistoryBack");
-      if (action === "CancelClearData" || action === "DismissWebsiteRequest") return void website.send(websiteBackEvents[action](requests));
-      if (action === "DismissAddress" && document.activeElement instanceof HTMLElement) document.activeElement.blur();
       void actions.send(backEvents[action]);
     };
-    const home = () => {
-      if (enabled(actions.current(), visitHome, "Person")) void actions.send(visitHome);
-    };
     window.addEventListener("hardware-back", back);
-    window.addEventListener("launcher-home", home);
+    window.addEventListener("launcher-home", goHome);
     return () => {
       window.removeEventListener("hardware-back", back);
-      window.removeEventListener("launcher-home", home);
+      window.removeEventListener("launcher-home", goHome);
     };
-  }, [runtime]);
+  }, [runtime, goHome]);
 
   if (!slice) return null;
   const bottom = keyboard + (slice.docked ? 6 + graceHeight + 6 : slice.showCaption ? 6 + 80 + 6 : 6);
 
   return (
     <TextScaleBridge>
-      <div ref={bindKeys} data-benchmark-observable={slice.benchmarkObservable} className="fixed inset-0 overflow-clip font-sans text-foreground select-none">
-        <div className="contents" {...under(slice.sleeping)}>
-          <NoticeLayerContext value={noticeLayer}><PortalContainerProvider container={portalContainer}>
+      <div
+        ref={bindKeys}
+        data-benchmark-observable={slice.benchmarkObservable}
+        className="fixed inset-0 overflow-clip font-sans text-foreground select-none"
+        onPointerDownCapture={(event) => {
+          if (!event.isTrusted || !remoteControlEnabled) return;
+          const actions = carePlatformActionsFor(runtime);
+          const remote = actions.current().remote;
+          if (remote.sharePhase === "Sharing" && remote.controller !== "senior") {
+            void actions.run((service) => service.seniorTouched());
+          }
+        }}
+      >
+        <NoticeLayerContext value={noticeLayer}><PortalContainerProvider container={portalContainer}>
+          <div className="contents" {...under(slice.sleeping || remoteApprovalOpen)}>
             <PageBackdrop className="absolute inset-0 bg-gradient-frame-soft" />
-            <RailSection />
-            <ActiveSurface surface={slice.surface} bottom={bottom} docked={slice.docked} keyboard={keyboard} covered={slice.covered} sleeping={slice.sleeping} />
-            {!slice.privateSurface && !slice.sleeping && <div ref={setNoticeLayer} className="group/notices contents"><Notices keyboard={keyboard} /></div>}
+            <RailSection onGoHome={goHome} />
+            <ActiveSurface surface={slice.surface} top={top} bottom={bottom} docked={slice.docked} keyboard={keyboard} covered={slice.covered} sleeping={slice.sleeping} />
+            {!slice.privateSurface && !slice.sleeping && <div ref={setNoticeLayer} className="group/notices contents"><NoticesWithReminders keyboard={keyboard} /></div>}
             {slice.showCaption && <CaptionSection keyboard={keyboard} />}
-            {!slice.privateSurface && !slice.websiteKeyboard && !slice.sleeping && <Grace onHeightChange={setGraceHeight} />}
+            {!slice.privateSurface && !slice.websiteKeyboard && !slice.sleeping && <Grace top={top} onHeightChange={setGraceHeight} />}
             {!slice.privateSurface && !slice.sleeping && <SetupOverlay />}
             {!slice.privateSurface && !slice.sleeping && <GraceHandLayer />}
-          </PortalContainerProvider></NoticeLayerContext>
+          </div>
           {portalActive && <OverPage aria-hidden className="fixed inset-0 z-[29] pointer-events-none" />}
           <div ref={bindPortal} className="relative z-30 isolate" />
-        </div>
-        {slice.sleeping && <SleepOverlay />}
+          <div className="contents" {...under(remoteApprovalOpen)}>
+            {slice.sleeping && <SleepOverlay />}
+          </div>
+          {videoCallingEnabled ? <IncomingCallOverlay /> : null}
+          <ActiveHazardSheet />
+          <RideHereSheet />
+          <DueReminderSheet />
+          <CompanionJoinOverlay />
+          {remoteControlEnabled ? <RemoteApprovalOverlay /> : null}
+          {remoteControlEnabled ? <RemotePointerOverlay /> : null}
+          {remoteControlEnabled ? <RemoteStopSafeZone top={16} /> : null}
+          <MusicAudioHost />
+        </PortalContainerProvider></NoticeLayerContext>
       </div>
     </TextScaleBridge>
   );
@@ -881,12 +1496,28 @@ const loadingScreen = (
   </div>
 );
 
+const priming = new WeakMap<Runtime, Promise<void>>();
+
+function PrimedScreen({ runtime }: { runtime: Runtime }) {
+  if (!isRuntimePrimed(runtime)) {
+    let pending = priming.get(runtime);
+    if (!pending) {
+      pending = primeRuntime(runtime);
+      priming.set(runtime, pending);
+    }
+    use(pending);
+  }
+  return <Screen />;
+}
+
 export function App({ runtime }: { runtime: Runtime }) {
-  const ready = isRuntimePrimed(runtime);
-  const screen = useMemo(() => (ready ? <Screen /> : primeRuntime(runtime).then(() => <Screen />)), [runtime, ready]);
   return (
     <RuntimeContext value={runtime}>
-      <PageMeasurer runtime={runtime}>{ready ? screen : <Suspense fallback={loadingScreen}>{screen}</Suspense>}</PageMeasurer>
+      <PageMeasurer runtime={runtime}>
+        <Suspense fallback={loadingScreen}>
+          <PrimedScreen runtime={runtime} />
+        </Suspense>
+      </PageMeasurer>
     </RuntimeContext>
   );
 }

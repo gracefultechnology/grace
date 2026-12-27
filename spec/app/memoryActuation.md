@@ -113,7 +113,7 @@ pure def lawSavedOperationUsesExactTaskOriginKind(f: M::PersonalFact, saved: Sav
 ### Correction and deletion revoke the old command without changing Workspace
 
 The same original receipt fails after a correction proposal, confirmed
-correction, deletion or Clear all, even if Workspace has not changed.
+correction, deletion or Forget everything, even if Workspace has not changed.
 Non-fill plans derived from memory, such as navigating to a saved provider,
 retain their original owner/key/revision dependencies. The host checks every
 dependency with `currentFactRevision` before the next external action; a stale
@@ -154,7 +154,7 @@ pure def lawClearAllRevokesReceipts(facts: List[M::PersonalFact], authorization:
 
 The fact a receipt is checked against is the one her
 [saved details](./savedDetails.md) hold under the receipt's key now, never a
-copy kept with the command. Changing that detail, deleting it or Clear all
+copy kept with the command. Changing that detail, deleting it or Forget everything
 therefore refuses the command at dispatch, even if Workspace has not changed.
 None of these touches Workspace or any commitment: a payment, a booking or a
 calendar entry made before stays as it is.
@@ -172,7 +172,7 @@ pure def lawDeletedDetailRevokesSavedCommand(w: WS::Workspace, pendingEffect: WS
   SD::canForgetDetail(d, receiptKey(saved.authorization), version, M::MemoryUser) implies
     not(currentSavedDetailEffect(w, pendingEffect, SD::forgetDetail(d, receiptKey(saved.authorization), version, M::MemoryUser), saved, by))
 pure def lawClearAllRevokesSavedCommand(w: WS::Workspace, pendingEffect: WS::WorkspaceEffect, d: SD::SavedDetails, saved: SavedFill, by: WS::WorkspaceActor): bool =
-  not(currentSavedDetailEffect(w, pendingEffect, SD::forgetAll(d, M::MemoryUser), saved, by))
+  not(currentSavedDetailEffect(w, pendingEffect, SD::forgetAll(d, SD::ForgetEverything, M::MemoryUser), saved, by))
 ```
 
 ## Story: Fill a booking or sign-up form for me
@@ -184,8 +184,9 @@ pure def lawClearAllRevokesSavedCommand(w: WS::Workspace, pendingEffect: WS::Wor
 ### A form field is filled from her own answer or from a current saved detail
 
 Each fill of a form or sign-up names one of two sources. Her answer in this
-task needs the Workspace check of the current command alone. A saved detail
-also needs the saved-value check against the detail her saved details hold
+task needs the Workspace check of the current command alone. For a saved
+detail Grace [names its kind](./savedDetails.md) and the tablet supplies the
+value; it also needs the saved-value check against the detail her saved details hold
 now. The host that resolves the value names its source: her answer only for
 what she said in this task, never a value read from a website or an old
 conversation. That naming is the host's duty; this check cannot see it.
@@ -205,15 +206,15 @@ pure def fillAllowed(w: WS::Workspace, pendingEffect: WS::WorkspaceEffect, d: SD
 pure val savedUseCheckpoint = "I filled this field using a detail you saved."
 pure def afterSavedFillReadback(w: WS::Workspace, pendingEffect: WS::WorkspaceEffect, d: SD::SavedDetails, saved: SavedFill, currentVerification: WS::CurrentVerification, by: WS::WorkspaceActor): WS::Workspace = {
   val report = { ...currentVerification, checkpoint: savedUseCheckpoint }
-  if (currentSavedDetailEffect(w, pendingEffect, d, saved, WS::Actuator) and WS::canVerify(w, report, by))
-    WS::verify(w, report, by)
+  if (currentSavedDetailEffect(w, pendingEffect, d, saved, WS::Actuator) and WS::canVerifyStep(w, report, by))
+    WS::verifyStep(w, report, by)
   else w
 }
 pure def lawOnlyVerifiedSavedUseExplains(w: WS::Workspace, pendingEffect: WS::WorkspaceEffect, d: SD::SavedDetails, saved: SavedFill, currentVerification: WS::CurrentVerification, by: WS::WorkspaceActor): bool = {
   val after = afterSavedFillReadback(w, pendingEffect, d, saved, currentVerification, by)
   val explained = after.execution.phase == X::Verified and after.assistant.workVersion > w.assistant.workVersion and after.assistant.checkpoint == savedUseCheckpoint
   val report = { ...currentVerification, checkpoint: savedUseCheckpoint }
-  explained iff (currentVerification.website.matches and currentSavedDetailEffect(w, pendingEffect, d, saved, WS::Actuator) and WS::canVerify(w, report, by))
+  explained iff (currentVerification.website.matches and currentSavedDetailEffect(w, pendingEffect, d, saved, WS::Actuator) and WS::canVerifyStep(w, report, by))
 }
 pure def lawSavedSourceNeedsTheCurrentDetail(w: WS::Workspace, pendingEffect: WS::WorkspaceEffect, d: SD::SavedDetails, saved: SavedFill, by: WS::WorkspaceActor): bool =
   fillAllowed(w, pendingEffect, d, HerSavedDetail, saved, by) implies

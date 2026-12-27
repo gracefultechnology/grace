@@ -81,7 +81,7 @@ final class GraceSpelledPassword {
 
  private static String piece(String word) {
   if (word.matches("\\d+")) return word;
-  if (word.length() > 2 && DIGITS.containsKey(word)) return DIGITS.get(word);
+  if (word.length() >= 2 && DIGITS.containsKey(word)) return DIGITS.get(word);
   if (LETTERS.containsKey(word)) return LETTERS.get(word);
   return word.matches("[a-z]") ? word : null;
  }

@@ -1,0 +1,60 @@
+// spec/cloud/index.md, "Grace Android completes email sign-in and manages its device credential"; spec/cloud/index.md, "Database connection URLs are secret and only leave into the database store layer"
+import { type CloudBindings, readIdentity, Store, StoreFailure } from "@elizaos/cloud-worker"
+import { Schemas, declassifyDatabaseUrlPresent } from "../gen/cloud.effect.vibe"
+import { openDatabaseStore } from "./db.egress.vibe"
+
+const grantsPerPage = 200
+const CodedFailure = Schema.Struct({ code: Schema.String.check(Schema.isPattern(/^[A-Z0-9_]{1,40}$/)) })
+
+error GrantsDatabaseRefused { problem: string }
+
+export effect function carryImportedDeviceGrants() {
+  const store = try Store
+  return try store.transaction(effect (tx) => {
+    try tx.query("SET LOCAL statement_timeout = '5s'")
+    const carried = try tx.query(`WITH earlier AS MATERIALIZED (
+        SELECT key FROM device_grants WHERE state->'phase'->>'tag' = 'LegacyActive' OR state->'origin'->>'tag' = 'LegacyGrant'
+        LIMIT $1 FOR UPDATE SKIP LOCKED
+      )
+      UPDATE device_grants grants SET revision = grants.revision + 1, state = grants.state
+      || CASE WHEN grants.state->'phase'->>'tag' = 'LegacyActive' THEN jsonb_build_object('phase', (grants.state->'phase') || '{"tag":"ImportedActive"}'::jsonb) ELSE '{}'::jsonb END
+      || CASE WHEN grants.state->'origin'->>'tag' = 'LegacyGrant' THEN jsonb_build_object('origin', (grants.state->'origin') || '{"tag":"ImportedGrant"}'::jsonb) ELSE '{}'::jsonb END
+      FROM earlier WHERE grants.key = earlier.key RETURNING grants.key`, [grantsPerPage])
+    return carried.length
+  })
+}
+
+effect function carryDeployedDeviceGrants(env: CloudBindings) {
+  const databaseUrl = try Schema.decodeUnknownEffect(Schemas.SecretDatabaseUrl)(env.HYPERDRIVE?.connectionString ?? env.DATABASE_URL ?? "")
+  if (!declassifyDatabaseUrlPresent(databaseUrl)) throw new GrantsDatabaseRefused({ problem: "no database is configured" })
+  provide openDatabaseStore(databaseUrl) {
+    const identity = try (try Store).transaction(readIdentity)
+    if (identity.kind !== "identified" || identity.digest !== env.CLOUD_IDENTITY_DIGEST || identity.environment !== env.CLOUD_ENVIRONMENT) {
+      throw new GrantsDatabaseRefused({ problem: "the database is not this environment's" })
+    }
+    return try carryImportedDeviceGrants()
+  }
+}
+
+function failureFacts(failure: unknown) {
+  if (failure instanceof GrantsDatabaseRefused) return { problem: failure.problem }
+  if (!(failure instanceof StoreFailure)) return { problem: "unexpected" }
+  const code = Option.getOrUndefined(Schema.decodeUnknownOption(CodedFailure)(failure.cause))?.code ?? "unknown"
+  return { problem: "the database refused", operation: failure.operation, code }
+}
+
+export effect function keepEarlierTabletsSignedIn(env: CloudBindings) {
+  const carrying = try Effect.forkDetach(carryDeployedDeviceGrants(env))
+  const carried = try exit(timeout(Fiber.join(carrying), "10 seconds"))
+  if (Exit.isSuccess(carried)) {
+    if (carried.value > 0) try annotateLogs(logInfo("Tablet sign-ins from an earlier release carried"), { carriedGrants: carried.value })
+    return
+  }
+  const failure = Cause.squash(carried.cause)
+  if (Cause.isTimeoutError(failure)) {
+    try Effect.forkDetach(Fiber.interrupt(carrying))
+    try logWarning("Tablet sign-ins from an earlier release await the next tick")
+    return
+  }
+  try annotateLogs(logError("Tablet sign-ins from an earlier release were not carried"), failureFacts(failure))
+}

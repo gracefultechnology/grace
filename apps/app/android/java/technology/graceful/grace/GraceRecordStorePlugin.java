@@ -24,7 +24,7 @@ import org.json.JSONObject;
 
 @CapacitorPlugin(name = "GraceRecords")
 public class GraceRecordStorePlugin extends Plugin {
- static final Set<String> RECORDS = new HashSet<>(Arrays.asList("commitments", "preferences", "setup", "memory", "calendar"));
+ static final Set<String> RECORDS = new HashSet<>(Arrays.asList("commitments", "preferences", "setup", "memory", "calendar", "reminders", "reminder-plans", "google-appointments"));
  private static final ExecutorService IO = Executors.newSingleThreadExecutor();
  private static final Object[] LOCKS = new Object[64];
  static {
@@ -91,11 +91,12 @@ public class GraceRecordStorePlugin extends Plugin {
   return nextRevision;
  }
 
- private File record(PluginCall call) {
-  String name = call.getString("name", "");
+ static File record(Context context, String name) {
   if (!RECORDS.contains(name) && !name.matches("guided-task-[a-f0-9]{64}")) throw new IllegalArgumentException("Unknown record " + name);
-  return new File(folder(getContext(), "records"), name + ".json");
+  return new File(folder(context, "records"), name + ".json");
  }
+
+ private File record(PluginCall call) { return record(getContext(), call.getString("name", "")); }
 
  @PluginMethod public void read(PluginCall call) {
   IO.execute(() -> {

@@ -1,41 +1,65 @@
 # Grace MVP product contract
 
-The current request includes email, calendar, Files, browser and bill payment launched from calendar. Older single-site or pitch-only exclusions do not limit this rebuild. The replacement `prototype/index.html` provides the design and application flows for Home, the rail, Email, Calendar, Files, settings, browser and compact/expanded Grace. Its actual application flows supersede the earlier bill-pay-only prototype; mock provider and storage success are replaced with explicit integration outcomes.
+The current request includes email, the calendar with reminders, Photos, Documents, Music, Videos, video calling, Rides, Delivery, Services, Passwords, the browser and bill payment launched from the calendar. Older single-site or pitch-only exclusions do not limit this rebuild. Camilla's prototype, `prototype/Grace Prototype.html`, provides the design and application flows for Home, the rail, Email, Calendar, Photos and Documents (her Files), Settings, the browser and compact and expanded Grace, and stays as she designed it; the new apps build on it in her style. Specs cite her file by function name (`homeCards`, `drawBanner`, `calView`, `calForm`, `mailView`, `filesView`, `setView`) and use her labels verbatim. Her flows supersede the earlier bill-pay-only prototype; mock provider and storage success are replaced with explicit integration outcomes, and nothing says a thing is done before its result is observed.
 
 The visual direction is the prototype's Figtree typography, soft gradient frame, glass surfaces, lilac conversation and familiar browser. Keep the calendar, email and internet previews, persistent labeled Ask Grace entry, compact bottom assistance, expanded chat, website keyboard state and caption strip. No provider page is restyled. Layout dimensions are responsive to measured usable space and native keyboard insets; prototype canvas dimensions are references, not fixed runtime assumptions. Exact tokens, visual comparison, accessible labels and hardware readability are implementation acceptance criteria.
 
+Home keeps Calendar beside Email and Internet, then optional Video calling (when
+`videoCallingEnabled` is on), Reminders, Photos, the eight default [website shortcuts](./shortcuts.md)
+(`YouTube`, `Spotify`, `Instacart`, `Uber`, `TaskRabbit`, `Facebook`, `Instagram`, `Wikipedia`),
+Documents and Passwords — 7 stops on the Home track by default (8 with Video calling enabled),
+matching `prototype/layer/core.js`. A shortcut opens its website in the browser. Only the
+person taps a website's sign-in, payment, booking, order or publishing control.
+Back from any other Home page returns to the first. Existing native services
+(`Music`, `Videos`, `Rides`, `Delivery`, `Services`) stay available by voice,
+calendar, and Companion even while the eight web shortcuts hold the Home track positions.
+Each glance reports only what its owner observed. A service
+that needs setup says “Not set up” and offers “Ask Susan to set this up”.
+Grace can prepare and read back a request. Only Margaret or an authorized
+person using Companion can submit a native service request.
+
+- [Home shortcuts and web app journeys](./shortcuts.md)
 - [Device readiness, Home and native settings](./shell.md)
+- [What this tablet lets Grace do](./deviceEdition.md)
 - [Grace updates on Grace OS and tablets](./updates.md)
 - [Set-up of a new tablet, resumable across restarts](./setup.md)
-- [Wi-Fi selection, private sign-in and connection recovery](./network.md)
+- [Wi-Fi selection, private password entry and connection recovery](./network.md)
 - [Browser tabs, navigation and current-page state](./browser.md)
 - [Browser controls and current host observations](./browserControls.md)
 - [The website drawn under Grace and touch routing](./surface.md)
 - [Website messages, downloads, file choices, site permissions and sign-ins](./websiteRequests.md)
 - [Android Back and launcher Home keys](./deviceKeys.md)
 - [Conversation, voice, typed input and reading continuity](./conversation.md)
+- [Characters she says into a box](./spokenEntry.md)
 - [Hey Grace, sleep wake and unanswered listening](./wake.md)
 - [One assistance task, compact and expanded presentation](./assistant.md)
 - [Shared conversation controls and service-result routing](./interaction.md)
-- [Toasts, banners and Android notifications](./notices.md)
+- [Notices, sheets and Android notifications](./notices.md)
 - [Approved personal memory and deletion](./memory.md)
 - [Saved details: the list she approves, sees and deletes](./savedDetails.md)
 - [Voice output, pace and readable text preferences](./preferences.md)
+- [Local personal-detail redaction on the tablet](./localPii.md)
 - [Turn requests, consent used once and who may act](./request.md)
 - [Email accounts, provider sign-in, uses and removal](./accounts.md)
 - [Email connection, reading, attachments and reviewed sending](./email.md)
 - [Message folders, read status, Trash and restoration](./emailItem.md)
-- [Calendar occurrences, recurrence and reminders](./calendar.md)
+- [Calendar occurrences, recurrence, reminders and what happened to each](./calendar.md)
 - [Week and month views, current occurrences and recurring deletion](./calendarView.md)
+- [Whole-number division for dates and card numbers](./wholeNumbers.md)
 - [The calendar question Grace is waiting on and her yes](./proposal.md)
+- [Website tasks kept for later and brought back at their time](./intents.md)
 - [All inboxes, Outbox, account banners and the From address](./mailboxes.md)
-- [Calendars together, tags, the connect banner and an appointment from an email](./calendars.md)
+- [Calendars together, tags, the connect banner, an appointment from an email and today's reminders on Home](./calendars.md)
 - [What Grace may do with email and the calendar, each action routed to its guarded event](./agentActions.md)
-- [Saved photos, documents and Email sharing](./files.md)
+- [Photos and Documents over one library, and Email sharing](./files.md)
+- [Music: radio that shows Playing only when it plays](./music.md)
+- [Videos: family clips and chosen shows](./videos.md)
 - [The vocabulary of a task: its kind, subject and terms](./task.md)
 - [The task kinds: what each needs, its facts and its fill](./taskKinds.md)
 - [A bill as a task kind: its facts and fitting payment](./billKind.md)
+- [My bills: one record each, the bill in an email, and its reminder](./bills.md)
 - [Cues on the bill payment pages: what Grace rings next](./billCues.md)
+- [Step guides for well-known websites, used only where they match the page](./siteGuides.md)
 - [A visit as a task kind: its facts and fitting booking](./bookingKind.md)
 - [Generic evidence-grounded website operations](./execution.md)
 - [Bill discovery, choices and verified preparation](./prep.md)
@@ -53,11 +77,12 @@ The application in `apps/app` is a Capacitor Android application. The MVP ships 
 
 ## Story: Manage my saved passwords privately
 
-> I can open Passwords from the last Home page, beside Files, and immediately find,
+> I can open Passwords from the last Home page and immediately find,
 > add, change or delete a saved sign-in, even if my tablet has no screen lock.
-> I can tap to show or copy a password. When I ask Grace to sign in on a website,
-> Android lets me choose a matching account. Grace can point to these controls
-> without receiving a password.
+> I can tap to show or copy a password. On a website whose sign-in I saved, a
+> Saved login button opens Passwords; I enter the sign-in on the page and tap
+> Sign in myself. Grace can point to these controls without receiving a
+> password. I can also manage payment cards privately on my tablet.
 
 ### Passwords displays sign-in details only while the vault is available
 
@@ -66,7 +91,10 @@ view for showing a password. Copy uses Android’s sensitive clipboard with
 best-effort expiration. Opening Passwords in the foreground shows sign-in
 names for the admitted tablet owner. Leaving Passwords, backgrounding Grace
 or changing owners clears those details. An older vault encrypted with a
-credential-bound key requires its owner's authorization to migrate. Web
+credential-bound key requires its owner's authorization to migrate. After
+she signs in, passwords saved before it stay closed until she links them to
+her account, and Passwords shows a Link saved passwords button. Passwords that
+belong to another account stay closed with no such button. Web
 previews describe unavailability. Vault summaries stay out of transcripts,
 agent tools and cloud requests.
 
@@ -74,24 +102,24 @@ agent tools and cloud requests.
 type VaultActor = PasswordsPerson | PasswordsHost
 type LoginBinding = { kind: str, facet: str, display: str }
 type LoginSummary = { id: str, label: str, username: str, bindings: List[LoginBinding], revision: int }
-type VaultIssue = LegacyAuthorization | UnsupportedVault | LostVaultKey | VaultClosed
-type VaultNotice = QuietVault | CancelledVaultAction | FailedVaultAction | SavedLogin | DeletedLogin | ChangedLogin | BackupUnavailable
+type VaultIssue = LegacyAuthorization | UnsupportedVault | LostVaultKey | VaultClosed | UnlinkedPasswords
+type VaultNotice = QuietVault | CancelledVaultAction | FailedVaultAction | SavedLogin | DeletedLogin | ChangedLogin | BackupUnavailable | SignInToLink
 type VaultMode = ClosedPasswords | CheckingVault | LockedVault | UnavailableVault({ reason: VaultIssue })
   | OpenVault({ entries: List[LoginSummary], selected: str })
 type PasswordGuide = NoPasswordGuide | OpenPasswordGuide | FindPasswordGuide | ShowPasswordGuide | CopyPasswordGuide | FillPasswordGuide
 type GuideMic = GuideMicIdle | GuideMicListening | GuideMicUnavailable | GuideMicNoMatch
-type PasswordView = { vault: VaultMode, generation: int, notice: VaultNotice, guide: PasswordGuide, backupReady: bool, guideMic: GuideMic, guideMicEpoch: int }
+type PasswordView = { vault: VaultMode, generation: int, notice: VaultNotice, guide: PasswordGuide, backupReady: bool, backupChecked: bool, guideMic: GuideMic, guideMicEpoch: int }
 
-pure val initial: PasswordView = { vault: ClosedPasswords, generation: 0, notice: QuietVault, guide: NoPasswordGuide, backupReady: false, guideMic: GuideMicIdle, guideMicEpoch: 0 }
+pure val initial: PasswordView = { vault: ClosedPasswords, generation: 0, notice: QuietVault, guide: NoPasswordGuide, backupReady: false, backupChecked: false, guideMic: GuideMicIdle, guideMicEpoch: 0 }
 pure def canOpenPasswords(v: PasswordView, by: VaultActor): bool =
   by == PasswordsHost and not(isCheckingVault(v.vault)) and not(isOpenVault(v.vault))
 pure def openPasswords(v: PasswordView, by: VaultActor): PasswordView =
-  { ...v, vault: CheckingVault, generation: v.generation + 1, notice: QuietVault,
+  { ...v, vault: CheckingVault, generation: v.generation + 1, notice: QuietVault, backupChecked: false,
     guideMic: GuideMicIdle, guideMicEpoch: v.guideMicEpoch + 1 }
 pure def canClosePasswords(v: PasswordView, by: VaultActor): bool =
   by == PasswordsHost and not(isClosedVault(v.vault))
 pure def closePasswords(v: PasswordView, by: VaultActor): PasswordView =
-  { ...v, vault: ClosedPasswords, generation: v.generation + 1, notice: QuietVault, guide: NoPasswordGuide, backupReady: false,
+  { ...v, vault: ClosedPasswords, generation: v.generation + 1, notice: QuietVault, guide: NoPasswordGuide, backupReady: false, backupChecked: false,
     guideMic: GuideMicIdle, guideMicEpoch: v.guideMicEpoch + 1 }
 pure def canLockPasswords(v: PasswordView, by: VaultActor): bool =
   by == PasswordsHost and not(isClosedVault(v.vault)) and not(isLockedVault(v.vault))
@@ -104,6 +132,8 @@ pure def reportUnavailable(v: PasswordView, generation: int, reason: VaultIssue,
   { ...v, vault: UnavailableVault({ reason: reason }), notice: QuietVault }
 pure def needsLegacyAuthorization(reason: VaultIssue): bool =
   match reason { | LegacyAuthorization => true | _ => false }
+pure def offersPasswordLink(v: PasswordView, by: VaultActor): bool =
+  by == PasswordsPerson and v.vault == UnavailableVault({ reason: UnlinkedPasswords })
 pure def canUnlockPasswords(v: PasswordView, by: VaultActor): bool =
   val vault = v.vault
   by == PasswordsPerson and (match vault {
@@ -158,6 +188,8 @@ pure def lawForegroundHostCanOpenPasswords(entries: List[LoginSummary]): bool = 
   canOpenPasswords(initial, PasswordsHost) and canReportLogins(checking, checking.generation, PasswordsHost) and
     isOpenVault(reportLogins(checking, checking.generation, entries, QuietVault, PasswordsHost).vault)
 }
+pure def lawOnlyUnlinkedPasswordsOfferALink(v: PasswordView, by: VaultActor): bool =
+  offersPasswordLink(v, by) implies (by == PasswordsPerson and not(isOpenVault(v.vault)) and v.vault != UnavailableVault({ reason: VaultClosed }))
 pure def sometimesPasswordsUnlock(v: PasswordView): bool = isOpenVault(v.vault)
 pure def sometimesSavedLoginIsSelected(v: PasswordView): bool = selectedLogin(v.vault) == "saved"
 pure val exampleLogin: LoginSummary = {
@@ -165,8 +197,27 @@ pure val exampleLogin: LoginSummary = {
   bindings: List({ kind: "web", facet: "https://utility.example", display: "utility.example" })
 }
 pure val entriesValues = Set(List(), List(exampleLogin))
-pure val reasonValues = Set(LegacyAuthorization, UnsupportedVault, LostVaultKey, VaultClosed)
+pure val reasonValues = Set(LegacyAuthorization, UnsupportedVault, LostVaultKey, VaultClosed, UnlinkedPasswords)
 pure val idValues = Set("", "saved", "unknown")
+~~~
+
+### Payment cards stay in the private Android vault
+
+Payment cards opens a protected native sheet from Passwords for the signed-in
+tablet owner. The sheet shows only the last four digits in the list. I can
+add a card, view or change it and confirm deletion. Android encrypts the
+number and expiration on this tablet, outside password backups. The sheet
+never collects a security code. No card data passes to Grace, the browser
+bridge, the clipboard or cloud services. When a site needs a new card, I enter
+it myself. I may also select a payment method already saved on that site.
+Leaving Passwords, changing accounts or backgrounding Grace closes the sheet.
+
+~~~quint
+pure def mayManagePaymentCards(v: PasswordView, nativeAvailable: bool, by: VaultActor): bool =
+  by == PasswordsPerson and nativeAvailable and isOpenVault(v.vault)
+pure def lawPaymentCardsNeedAPrivateVault(v: PasswordView, nativeAvailable: bool, by: VaultActor): bool =
+  mayManagePaymentCards(v, nativeAvailable, by) implies
+    (by == PasswordsPerson and nativeAvailable and isOpenVault(v.vault))
 ~~~
 
 ### Showing, copying and deleting a sign-in use the revision the person chose
@@ -183,7 +234,7 @@ pure val chosenValues = Set(exampleLogin, { ...exampleLogin, revision: 2 })
 pure val latestValues = Set(exampleLogin, { ...exampleLogin, revision: 2 })
 ~~~
 
-### Grace can describe private sign-in without operating the vault
+### Grace can describe signing in without operating the vault
 
 The regular Ask Grace field and microphone accept requests for password help.
 Grace uses the current typed request or a complete human utterance to point
@@ -199,15 +250,18 @@ During a voice conversation, a recognized password request goes
 directly from the final human utterance to password guidance. The request
 stays out of the conversation history and the reasoning agent.
 
-On the Passwords Home card the person may type a local command or explicitly
-start Cloud speech under their signed-in Grace account. The person sees the
-disclosure before first use. Cloud speech receives the microphone audio for a
-single command. Only the current complete utterance can select a known guide
-command. An unmatched or retired utterance is discarded. Neither the recording
-nor its transcript is added to the chat or sent to the reasoning agent. Leaving
-the card, changing accounts, typing, going offline or hiding Grace retires
-capture. Entering or leaving this card clears the unsent draft. When speech is
-unavailable the person can still type. The private Passwords screen keeps its microphone off.
+On the last Home page, beside the Passwords card, Grace answers as on every
+other page. A recognized password phrase, typed or spoken anywhere Grace
+listens, goes to password guidance on the tablet. The guide may listen for one
+command by Cloud speech under the signed-in Grace account, after the person
+has seen the disclosure before first use. Cloud speech receives the microphone
+audio for that single command. Only the current complete utterance can select
+a known guide command. An unmatched or retired utterance is discarded. Neither
+the recording nor its transcript is added to the chat or sent to the reasoning
+agent. Changing accounts, typing, going offline, hiding Grace or opening
+Passwords retires capture. Entering or leaving Passwords clears the unsent
+draft. When speech is unavailable the person can still type. The private
+Passwords screen keeps its microphone off.
 Password guidance recognizes a short list of spoken or typed phrases, such
 as “Open Passwords,” “Where can I find my saved passwords?”, “Show my password,”
 “Copy my password,” and “Use a saved password.” The person chooses the
@@ -262,7 +316,7 @@ pure def passwordOwnerChanged(v: PasswordView, by: VaultActor): PasswordView =
   { ...v,
     vault: if (isClosedVault(v.vault)) ClosedPasswords else CheckingVault,
     generation: v.generation + 1, guide: NoPasswordGuide, notice: QuietVault,
-    guideMic: GuideMicIdle, guideMicEpoch: v.guideMicEpoch + 1, backupReady: false }
+    guideMic: GuideMicIdle, guideMicEpoch: v.guideMicEpoch + 1, backupReady: false, backupChecked: false }
 pure def stepAccountChangeDiscardsPriorPasswordView(before: PasswordView, via: str, after: PasswordView): bool =
   via == "passwordOwnerChanged" implies not(isOpenVault(after.vault)) and after.guide == NoPasswordGuide and not(after.backupReady)
 ```
@@ -272,17 +326,24 @@ pure def stepAccountChangeDiscardsPriorPasswordView(before: PasswordView, via: s
 
 The host reports whether Backup and recovery is ready for the current
 Passwords screen. A report for an earlier screen, or while Passwords is
-closed, is refused, and closing Passwords withdraws the offer. Who is offered
+closed, is refused, and closing Passwords withdraws the offer. Once the host
+has answered that it is not ready, Passwords says under her sign-ins that Grace
+can’t back them up right now and that they are saved on this tablet. Each time
+Passwords opens, it waits for a new answer before it says so. Who is offered
 Backup and recovery, its fresh approval and restoring only into an empty
 vault are [set-up's backup rules](./setup.md#story-back-up-and-recover-my-saved-passwords).
 
 ```quint
 pure def canReportBackupReady(v: PasswordView, generation: int, ready: bool, by: VaultActor): bool =
-  by == PasswordsHost and generation == v.generation and not(isClosedVault(v.vault)) and ready != v.backupReady
+  by == PasswordsHost and generation == v.generation and not(isClosedVault(v.vault)) and (ready != v.backupReady or not(v.backupChecked))
 pure def reportBackupReady(v: PasswordView, generation: int, ready: bool, by: VaultActor): PasswordView =
-  { ...v, backupReady: ready }
+  { ...v, backupReady: ready, backupChecked: true }
+pure def passwordsHaveNoBackup(v: PasswordView): bool =
+  isOpenVault(v.vault) and v.backupChecked and not(v.backupReady)
 pure def alwaysClosedVaultHasNoBackupAction(v: PasswordView): bool =
   isClosedVault(v.vault) implies not(v.backupReady)
+pure def stepReopenedPasswordsWaitForANewBackupAnswer(before: PasswordView, via: str, after: PasswordView): bool =
+  via == "openPasswords" implies not(after.backupChecked)
 ```
 
 ### Passwords offers cloud recovery only after the native host confirms readiness

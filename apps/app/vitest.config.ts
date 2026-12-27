@@ -4,10 +4,11 @@ import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Schema } from "effect";
-import type { Page } from "playwright";
+import type { BrowserContext, Page, Request } from "playwright";
 import type { BrowserCommandContext } from "vitest/node";
 import { attachQaProbes, type QaEvidenceBundle, type QaPageLike, type QaProbeHandle } from "vibestack/qa";
 import { graceTests, observeFromDocumentStart, observeSite, type Site, type SiteObservation } from "./test/project.ts";
+import { openSignInTwin, type SignInTwin } from "./test/websiteEmulators.ts";
 
 const agentModel = Schema.decodeUnknownSync(Schema.Struct({ model: Schema.NonEmptyString }))(JSON.parse(readFileSync(join(import.meta.dirname, "agent/policy.json"), "utf8"))).model;
 const ModelReply = Schema.Struct({ choices: Schema.Array(Schema.Struct({ message: Schema.Struct({ content: Schema.String }) })) });
@@ -50,7 +51,7 @@ async function googleConsent(context: BrowserCommandContext, endpoint: string, a
   }
 }
 
-type RecordCase = "later winner" | "earlier winner" | "tied latest" | "changed scope" | "mismatched detail" | "wrong record kind" | "ambiguous collection" | "conflicting counts" | "unclear count" | "conflicting account" | "private form" | "newsletter list" | "unverified account" | "same-name account switch" | "short dates" | "public list";
+type RecordCase = "later winner" | "earlier winner" | "tied latest" | "changed scope" | "mismatched detail" | "wrong record kind" | "ambiguous collection" | "conflicting counts" | "unclear count" | "conflicting account" | "private form" | "newsletter list" | "unverified account" | "same-name account switch" | "short dates" | "public list" | "deeply nested list";
 type RecordAction =
   | { kind: "open"; scenario: RecordCase; decisionUrl: string }
   | { kind: "close" } | { kind: "requests" } | { kind: "accountVisits" }
@@ -79,7 +80,9 @@ async function recordPage(context: BrowserCommandContext, action: RecordAction) 
         if (route.request().isNavigationRequest())
           accountVisits?.push(`${url.pathname}:${dashboard ? "A" : "B"}`);
         const index = later ? 2 : 1;
-        const unbound = action.scenario === "public list" || action.scenario === "unverified account";
+        const nested = action.scenario === "deeply nested list";
+        const publicList = nested || action.scenario === "public list";
+        const unbound = publicList || action.scenario === "unverified account";
         const conflictingCount = action.scenario === "conflicting counts" || action.scenario === "unclear count";
         const single = unbound || conflictingCount || accountVisits !== undefined;
         const detail = url.pathname.startsWith("/view/");
@@ -100,16 +103,16 @@ async function recordPage(context: BrowserCommandContext, action: RecordAction) 
           homepage + (action.scenario === "private form" ?
             '<form aria-label="Sign in"><label>Username<input name="username"></label><label>Password<input name="password" type="password"></label><button type="submit">Sign in</button></form>' :
             newsletter) :
-          `<h1>Orders</h1>${totals}<table>
+          `<h1>Orders</h1>${nested ? "<div>".repeat(12) + '<div id="records">' : ""}${totals}<table>
           <thead><tr><th>Order number</th><th>Order date</th><th>Status</th><th>Action</th></tr></thead>
-          <tbody><tr><td>private-canary-${index}</td><td>${date}</td><td>${status}</td><td><a id="details" href="/view/${index}">View order</a></td></tr></tbody>
-        </table><nav aria-label="Pages">${single ? "" : later ? '<a id="previous" href="/list">Previous</a>' : '<a id="next" href="/list?page=2">Next</a>'}</nav>` + (action.scenario === "newsletter list" ? newsletter : "");
+          <tbody><tr><td>private-canary-${index}</td><td>${date}</td><td>${status}</td><td><a${nested ? "" : ' id="details"'} href="/view/${index}">View order</a></td></tr></tbody>
+        </table><nav aria-label="Pages">${single ? "" : later ? '<a id="previous" href="/list">Previous</a>' : '<a id="next" href="/list?page=2">Next</a>'}</nav>${nested ? "</div>".repeat(13) : ""}` + (action.scenario === "newsletter list" ? newsletter : "");
         const decoy = action.scenario === "ambiguous collection" ?
           '<section><p>1 Item</p><table><thead><tr><th>Order number</th><th>Order date</th><th>Status</th></tr></thead><tbody><tr><td>private-canary-decoy</td><td>2026-10-20</td><td>Complete</td></tr></tbody></table></section>' : "";
         const badge = action.scenario === "conflicting account" ? '<span aria-label="Account">#acct-B</span>' : "";
         const banner = accountVisits ? `<header><span>Welcome, Morgan Lee</span>${dashboard ? "<p>Account ID: private-canary-A</p>" : ""}</header>`
           : unbound ? "" : `<header>Account ID: ${account}${badge}</header>`;
-        const scope = action.scenario === "public list" ? ' aria-label="Public records"' : "";
+        const scope = publicList ? ' aria-label="Public records"' : "";
         return route.fulfill({ contentType: "text/html; charset=utf-8", body: `<!doctype html><title>Record fixture</title>${banner}<main${scope}>${content}${decoy}</main>` });
       });
       await context.page.route(action.decisionUrl, async (route) => {
@@ -149,6 +152,102 @@ async function recordPage(context: BrowserCommandContext, action: RecordAction) 
     return { tapped: true };
   }
   return observeSite(open.site, action);
+}
+
+type SignInAction =
+  | { kind: "open" } | { kind: "close" } | { kind: "status" } | { kind: "email" }
+  | { kind: "tap"; role: "link" | "button"; name: string }
+  | { kind: "continue" };
+type SignInSite = {
+  twin: SignInTwin;
+  graceTab: BrowserContext;
+  tabletBrowser: BrowserContext;
+  page: Page;
+  refused: PromiseWithResolvers<string>;
+};
+const signInSites = new WeakMap<Page, SignInSite>();
+
+function opensWindow(request: Request, tab: Page): boolean {
+  if (!request.isNavigationRequest()) return false;
+  try {
+    return request.frame().page() !== tab;
+  } catch {
+    return true;
+  }
+}
+
+// spec/app/websiteRequests.md, "Story: Sign in with Google or Facebook on a website"
+async function signInSite(context: BrowserCommandContext, action: SignInAction): Promise<Record<string, string>> {
+  const open = signInSites.get(context.page);
+  if (action.kind === "open") {
+    if (open) throw new Error("The practice sign-in is already open");
+    const browser = context.context.browser();
+    if (!browser) throw new Error("The practice sign-in needs Chromium");
+    const twin = await openSignInTwin();
+    const graceTab = await browser.newContext();
+    const tabletBrowser = await browser.newContext();
+    const page = await graceTab.newPage();
+    const site: SignInSite = { twin, graceTab, tabletBrowser, page, refused: Promise.withResolvers() };
+    signInSites.set(context.page, site);
+    await graceTab.route(`${twin.provider}/**`, async (route) => {
+      site.refused.resolve(route.request().url());
+      await route.abort("aborted");
+    });
+    await graceTab.route(`${twin.shop}/**`, async (route) => {
+      const request = route.request();
+      if (!opensWindow(request, page)) {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({ status: 204 });
+      await page.evaluate(`location.href = ${JSON.stringify(request.url())}`);
+    });
+    const session = await graceTab.newCDPSession(page);
+    session.on("Fetch.requestPaused", ({ requestId, request }) => {
+      if (new URL(request.url).origin !== twin.provider) {
+        void session.send("Fetch.continueRequest", { requestId });
+        return;
+      }
+      site.refused.resolve(request.url);
+      void session.send("Fetch.failRequest", { requestId, errorReason: "Aborted" });
+    });
+    await session.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document" }] });
+    await page.goto(twin.shop);
+    await context.page.bringToFront();
+    return { url: new URL("/", twin.shop).href };
+  }
+  if (!open) throw new Error("The practice sign-in is not open");
+  if (action.kind === "close") {
+    signInSites.delete(context.page);
+    await Promise.all([open.graceTab.close(), open.tabletBrowser.close()]);
+    await open.twin.close();
+    return {};
+  }
+  if (action.kind === "tap") {
+    open.refused = Promise.withResolvers();
+    await open.page.goto(open.twin.shop);
+    await open.page.getByRole(action.role, { name: action.name, exact: true }).click();
+    await open.refused.promise;
+  }
+  if (action.kind === "email") {
+    await open.page.goto(open.twin.shop);
+    await open.page.getByLabel("Email", { exact: true }).fill(open.twin.credentials.email);
+    await open.page.getByLabel("Password", { exact: true }).fill(open.twin.credentials.password);
+    await open.page.getByRole("button", { name: "Sign in with email", exact: true }).click();
+    await open.page.getByText("Signed in as Margaret Holloway", { exact: true }).waitFor();
+  }
+  if (action.kind === "continue") {
+    await open.tabletBrowser.clearCookies();
+    const opened = await open.tabletBrowser.newPage();
+    const website = new URL(open.page.url());
+    await opened.goto(website.href);
+    if (website.pathname === "/") await opened.getByRole("link", { name: "Continue with Practice ID", exact: true }).click();
+    await opened.getByText("Continue as Margaret Holloway", { exact: true }).click();
+    const outcome = opened.getByRole("status").filter({ hasText: "Signed in as" });
+    await outcome.waitFor();
+    return { status: await outcome.innerText() };
+  }
+  return { status: await open.page.getByRole("status").innerText() };
 }
 
 async function privateVerification(context: BrowserCommandContext, cloud: string, key: string) {
@@ -339,6 +438,7 @@ async function qaProbes(context: BrowserCommandContext, action: QaProbeAction): 
 declare module "vitest/browser" {
   interface BrowserCommands {
     recordPage: (action: RecordAction) => Promise<Record<string, unknown>>;
+    signInSite: (action: SignInAction) => Promise<Record<string, string>>;
     googleConsent: (endpoint: string, address: string) => Promise<void>;
     privateVerification: (cloud: string, key: string) => Promise<void>;
     realModel: (system: string, messages: readonly { role: "user" | "assistant"; content: string }[]) => Promise<string>;
@@ -353,6 +453,7 @@ declare module "vitest" {
 
 export default graceTests({
   root: import.meta.dirname,
-  commands: { googleConsent, privateVerification, recordPage, realModel, qaProbes },
+  browser: { include: ["test/**/*.browser.test.{ts,tsx,vibe}", "generated/stories/stories.browser.test.tsx"] },
+  commands: { googleConsent, privateVerification, recordPage, signInSite, realModel, qaProbes },
   provide: { realModel: realModelCredential !== undefined },
 });

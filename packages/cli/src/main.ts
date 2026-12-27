@@ -1,5 +1,6 @@
 import path from "node:path";
-import { commands, runCli } from "./index.ts";
+import { commands } from "./commands/index.ts";
+import { runCli } from "./runner.ts";
 
 const rootDir = path.resolve(import.meta.dirname, "../../..");
 

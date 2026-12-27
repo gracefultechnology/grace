@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -126,6 +126,7 @@ export type WalkthroughOptions = {
   readonly llm: LlmConfig;
   readonly maxSteps: number;
   readonly autoApproveCommits: boolean;
+  readonly expectAutonomousPass?: boolean;
   readonly trajectoryPath?: string;
   readonly recordVideoDir?: string;
   readonly videoBasename?: string;
@@ -368,21 +369,55 @@ export function sanitizeVideoBasename(raw: string, fallbackPrefix = "walkthrough
   let end = dashed.length;
   while (start < end && dashed.charCodeAt(start) === 45) start += 1;
   while (end > start && dashed.charCodeAt(end - 1) === 45) end -= 1;
-  const cleaned = dashed.slice(start, end).slice(0, 72);
+  const whole = dashed.slice(start, end);
+  const cleaned = whole.length <= 72 ? whole : `${whole.slice(0, 63)}-${createHash("sha256").update(raw).digest("hex").slice(0, 8)}`;
   return cleaned || `${fallbackPrefix}-${String(Date.now())}`;
 }
 
+function requirePlaywright(rootDir: string): unknown {
+  try {
+    return createRequire(path.join(rootDir, "package.json"))("playwright") as unknown;
+  } catch {
+    return createRequire(import.meta.url)("playwright") as unknown;
+  }
+}
+
 export function loadPlaywright<TPage = PlaywrightPage>(rootDir: string): PlaywrightModule<TPage> {
-  const req = createRequire(path.join(rootDir, "package.json"));
-  const loaded: unknown = req("playwright");
+  const loaded = requirePlaywright(rootDir);
   if (!isRecord(loaded) || !isRecord(loaded.chromium) || typeof loaded.chromium.launch !== "function") {
     throw new Error("Playwright chromium launcher could not be loaded from workspace root.");
   }
   return loaded as PlaywrightModule<TPage>;
 }
 
-async function loadElizaWalkthrough(rootDir: string): Promise<ElizaWalkthroughModule> {
-  const enginePath = path.join(rootDir, "vendor/eliza/packages/os/browser/src/walkthrough-engine.mjs");
+const ELIZA_WALKTHROUGH_ENGINE_REL = "vendor/eliza/packages/os/browser/src/walkthrough-engine.mjs";
+
+export function assertElizaWalkthroughAvailable(rootDir: string): string {
+  const enginePath = path.join(rootDir, ELIZA_WALKTHROUGH_ENGINE_REL);
+  if (!existsSync(enginePath)) {
+    throw new Error(
+      `Eliza walkthrough engine is missing at ${ELIZA_WALKTHROUGH_ENGINE_REL}. Initialize the submodule with "git submodule update --init --recursive vendor/eliza" before running walkthroughs.`,
+    );
+  }
+  return enginePath;
+}
+
+export function isWalkthroughOutcomeOk(args: {
+  readonly status: WalkthroughStatus;
+  readonly piiLeakDetected: boolean;
+  readonly videoValid: boolean;
+  readonly autoApproveCommits: boolean;
+  readonly expectAutonomousPass?: boolean;
+}): boolean {
+  if (args.piiLeakDetected || !args.videoValid) return false;
+  if (args.status === "completed") return true;
+  const autonomousExpected = args.expectAutonomousPass ?? args.autoApproveCommits;
+  if (autonomousExpected) return false;
+  return args.status === "needs_person" || args.status === "needs_commit_approval";
+}
+
+export async function loadElizaWalkthrough(rootDir: string): Promise<ElizaWalkthroughModule> {
+  const enginePath = assertElizaWalkthroughAvailable(rootDir);
   const mod: unknown = await import(pathToFileURL(enginePath).href);
   if (
     !isRecord(mod) ||
@@ -443,7 +478,7 @@ async function createPlannerBundle(args: {
 }) {
   const { llm } = args.options;
   if (llm.provider === "cloudflare-clef") {
-    const cfClient = createCloudflareClient({ rootDir: args.options.rootDir });
+    const cfClient = createCloudflareClient({ rootDir: args.options.rootDir, baseUrl: llm.baseUrl });
     const spec = resolveCloudflareClefModel(llm.clefSelector ?? llm.model);
     const clairicStats: ClairicStatsSink = { calls: 0, inputTokens: 0, outputTokens: 0, latencyMs: 0 };
     const clairicFacts: Record<string, unknown> = {};
@@ -465,7 +500,7 @@ async function createPlannerBundle(args: {
     return { planner, cfClient, clairicStats, clairicFacts };
   }
   if (llm.provider === "cloudflare-qwen") {
-    const cfClient = createCloudflareClient({ rootDir: args.options.rootDir });
+    const cfClient = createCloudflareClient({ rootDir: args.options.rootDir, baseUrl: llm.baseUrl });
     const endpoint = await cfClient.createOpenAiEndpoint();
     const planner = args.eliza.createOpenAICompatiblePlanner({
       endpoint,
@@ -588,6 +623,22 @@ export async function finalizeVideoArtifact(args: {
     ...(args.config ? { config: args.config } : {}),
   });
   return toWalkthroughVideoResult(artifact, posterPath);
+}
+
+function redactWalkthroughTrajectory(
+  telemetry: readonly TrajectoryEntry[],
+  secrets: readonly string[],
+): TrajectoryEntry[] {
+  return telemetry.map((entry) => {
+    const { narration: rawNarration, detail: rawDetail, ...rest } = entry;
+    return {
+      ...rest,
+      urlOriginPath: typeof entry.urlOriginPath === "string" ? redactPii(entry.urlOriginPath, secrets) : "",
+      targetLabel: typeof entry.targetLabel === "string" ? redactPii(entry.targetLabel, secrets) : null,
+      ...(typeof rawNarration === "string" ? { narration: redactPii(rawNarration, secrets) } : {}),
+      ...(typeof rawDetail === "string" ? { detail: redactPii(rawDetail, secrets) } : {}),
+    };
+  });
 }
 
 export async function runWalkthrough(options: WalkthroughOptions): Promise<WalkthroughResult> {
@@ -747,16 +798,7 @@ export async function runWalkthrough(options: WalkthroughOptions): Promise<Walkt
       containsSecretLeak(rawQuotes, secrets) ||
       containsSecretLeak(outcome.reason ?? "", secrets);
     const safeJsonl = redactPii(rawJsonl, secrets);
-    const safeTrajectory: TrajectoryEntry[] = telemetry.map((entry) => {
-      const { narration: rawNarration, detail: rawDetail, ...rest } = entry;
-      return {
-        ...rest,
-        urlOriginPath: typeof entry.urlOriginPath === "string" ? redactPii(entry.urlOriginPath, secrets) : "",
-        targetLabel: typeof entry.targetLabel === "string" ? redactPii(entry.targetLabel, secrets) : null,
-        ...(typeof rawNarration === "string" ? { narration: redactPii(rawNarration, secrets) } : {}),
-        ...(typeof rawDetail === "string" ? { detail: redactPii(rawDetail, secrets) } : {}),
-      };
-    });
+    const safeTrajectory = redactWalkthroughTrajectory(telemetry, secrets);
 
     if (options.trajectoryPath) {
       mkdirSync(path.dirname(options.trajectoryPath), { recursive: true });
@@ -798,7 +840,13 @@ export async function runWalkthrough(options: WalkthroughOptions): Promise<Walkt
     }
 
     return {
-      ok: (status === "completed" || status === "needs_person" || status === "needs_commit_approval") && !piiLeakDetected && (video === undefined || video.valid),
+      ok: isWalkthroughOutcomeOk({
+        status,
+        piiLeakDetected,
+        videoValid: video === undefined || video.valid,
+        autoApproveCommits: options.autoApproveCommits,
+        ...(options.expectAutonomousPass !== undefined ? { expectAutonomousPass: options.expectAutonomousPass } : {}),
+      }),
       status,
       ...(outcome.handoff?.kind ? { handoffKind: outcome.handoff.kind } : {}),
       startUrl: options.url,

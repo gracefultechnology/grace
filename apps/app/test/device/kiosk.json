@@ -1,0 +1,8 @@
+[
+  { "call": "GraceDevice.getDevice", "returns": { "osImage": false, "managed": true, "selfUpdates": false, "otherAppAccess": false, "screenCapture": false, "lockTaskActive": true } },
+  { "restart": "reboot" },
+  { "call": "GraceDevice.getDevice", "returns": { "managed": true, "lockTaskActive": true } },
+  { "tap": "Settings" },
+  { "tap": "About this tablet" },
+  { "expect": "Managed tablet" }
+]

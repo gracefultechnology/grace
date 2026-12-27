@@ -5,7 +5,7 @@ import { Button } from "./Button.tsx";
 import { Dialog, DialogActions, DialogContent, DialogTitle } from "./Dialog.tsx";
 import { PageText } from "./PageHeading.tsx";
 
-export type BrowserDialogProps = {
+export type BrowserDialogProps = Omit<ComponentProps<"div">, "title" | "children" | "ref"> & {
   /** The question or notice, the dialog's accessible name. */
   title: string;
   /** A Lucide icon (28px) on a tile before the title. */
@@ -22,7 +22,6 @@ export type BrowserDialogProps = {
   children?: ReactNode;
   /** The buttons, the one next step first, each the dialog's full width. */
   actions: ReactNode;
-  className?: string;
 };
 
 /**
@@ -31,7 +30,7 @@ export type BrowserDialogProps = {
  * website's requests.
  * @design packages/design-system/design.md#windows
  */
-export function BrowserDialog({ title, icon, tone = "plain", onEscape, open = true, modal = true, children, actions, className }: BrowserDialogProps) {
+export function BrowserDialog({ title, icon, tone = "plain", onEscape, open = true, modal = true, children, actions, className, ...props }: BrowserDialogProps) {
   const badge = icon ? (
     <span aria-hidden className={cn("flex size-14 flex-none items-center justify-center rounded-xl", tone === "caution" ? "bg-caution text-destructive inset-ring-[1.5px] inset-ring-destructive/22" : "bg-panel text-primary")}>
       {icon}
@@ -44,6 +43,7 @@ export function BrowserDialog({ title, icon, tone = "plain", onEscape, open = tr
         role="alertdialog"
         aria-label={title}
         className={cn("box-border flex w-full max-w-[624px] flex-col gap-0 rounded-screen bg-card p-8 text-foreground shadow-dialog outline-none", className)}
+        {...props}
       >
         <div className="flex items-center gap-3.5">
           {badge}
@@ -56,7 +56,7 @@ export function BrowserDialog({ title, icon, tone = "plain", onEscape, open = tr
   }
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onEscape?.()}>
-      <DialogContent className={cn("gap-0", className)} onPointerDownOutside={(event) => event.preventDefault()}>
+      <DialogContent className={cn("gap-0", className)} onPointerDownOutside={(event) => event.preventDefault()} {...props}>
         <div className="flex items-center gap-3.5">
           {badge}
           <DialogTitle className="text-title leading-[34px]">{title}</DialogTitle>
@@ -75,7 +75,7 @@ export function BrowserDialogText({ className, ...props }: BrowserDialogTextProp
   return <p className={cn("m-0 mt-2 text-body-lg leading-[30px] text-muted-foreground", className)} {...props} />;
 }
 
-export type BrowserNoticeDialogProps = {
+export type BrowserNoticeDialogProps = Omit<ComponentProps<"div">, "title" | "children" | "ref"> & {
   /** What did not happen: "Android didn’t allow the camera", "Maps didn’t open". */
   title: string;
   /** A plain explanation of it. */
@@ -90,7 +90,6 @@ export type BrowserNoticeDialogProps = {
   onAction?: () => void;
   /** The notice is showing. */
   open?: boolean;
-  className?: string;
 };
 
 /**
@@ -99,7 +98,7 @@ export type BrowserNoticeDialogProps = {
  * @model spec/app/websiteRequests.md
  * @design packages/design-system/design.md#windows
  */
-export function BrowserNoticeDialog({ title, message, onClose, closeLabel = "Close", actionLabel, onAction, open = true, className }: BrowserNoticeDialogProps) {
+export function BrowserNoticeDialog({ title, message, onClose, closeLabel = "Close", actionLabel, onAction, open = true, className, ...props }: BrowserNoticeDialogProps) {
   const retry = actionLabel && onAction;
   return (
     <BrowserDialog
@@ -109,6 +108,7 @@ export function BrowserNoticeDialog({ title, message, onClose, closeLabel = "Clo
       icon={<TriangleAlert size={28} strokeWidth={2} />}
       onEscape={onClose}
       className={className}
+      {...props}
       actions={
         <>
           {retry && (

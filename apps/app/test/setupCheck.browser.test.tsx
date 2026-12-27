@@ -1,56 +1,17 @@
 // spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Inside a step, Grace follows the voice onboarding script"
-import { registerPlugin } from "@capacitor/core";
-import type { WiFiNetwork, WiFiPlugin } from "@elizaos/os-bridges";
-import { ManagedRuntime, Schema } from "effect";
+import { Schema } from "effect";
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { commands, page, userEvent } from "vitest/browser";
 import "../src/main.css";
+import { mountSetupTablet, registerSetupPlugins } from "./setupFixtures.ts";
 
-const home: WiFiNetwork = { ssid: "Synthetic Home", bssid: "02:11:22:33:44:66", rssi: -50, frequency: 2412, capabilities: "", secured: true, security: "wpa2" };
-const nearby: WiFiNetwork[] = [home, ...["Cafe", "Library", "Garden", "Studio"].map((place, at) => ({ ...home, ssid: `Synthetic ${place}`, bssid: `02:11:22:33:44:8${String(at)}`, rssi: -60 - at * 5 }))];
-const tablet = { ssid: null as string | null, listening: 0, hears: true };
-const wifi: WiFiPlugin = {
-  checkPermissions: () => Promise.resolve({ location: "granted" }),
-  requestPermissions: () => Promise.resolve({ location: "granted" }),
-  getCapabilities: () => Promise.resolve({ sdk: 34, approvedJoin: true, internetPanel: true }),
-  openInternetPanel: () => Promise.resolve(),
-  getWifiState: () => Promise.resolve({ enabled: true, connected: tablet.ssid !== null, rssi: null }),
-  getConnectedNetwork: () => Promise.resolve({ network: tablet.ssid === null ? null : home }),
-  listAvailableNetworks: () => Promise.resolve({ networks: nearby }),
-  connectToNetwork: () => Promise.resolve({ success: false }),
-  disconnectFromNetwork: () => Promise.resolve({ success: true }),
-  getConnectivity: () => Promise.resolve({ online: tablet.ssid !== null, validated: tablet.ssid !== null, captivePortal: false, ssid: tablet.ssid }),
-  addNetworkWithApproval: () => Promise.reject(new Error("Grace joins networks herself")),
-};
-const device = {
-  getDevice: () => Promise.reject(new Error("no display on a browser test")),
-  setBrightness: () => Promise.resolve({}),
-  setVolume: () => Promise.resolve({}),
-  getWifiSignIn: () => Promise.resolve({ required: false, validated: tablet.ssid !== null, access: tablet.ssid === null ? [] : [home] }),
-  joinWifi: (options: { ssid: string; password?: string }) => {
-    if (options.password?.toLowerCase() !== "synthetic24") return Promise.resolve({ status: "wrongPassword" });
-    tablet.ssid = options.ssid;
-    return Promise.resolve({ status: "connected" });
-  },
-  turnOnWifi: () => Promise.resolve(),
-  forgetWifi: () => Promise.resolve(),
-  voiceStatus: () => Promise.resolve({ speaks: true, hears: tablet.hears }),
-  speak: () => Promise.resolve({ done: true }),
-  stopSpeaking: () => Promise.resolve(),
-  listen: () => { tablet.listening += 1; return Promise.resolve(); },
-  stopListening: () => Promise.resolve(),
-  clearSpelled: () => Promise.resolve(),
-  noteTap: () => Promise.resolve(),
-  addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
-};
+const tablet = registerSetupPlugins({ speaks: true, bssidDigit: "8", caseInsensitivePassword: true });
 const realPlay = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "play")?.value as (this: HTMLMediaElement) => Promise<void>;
 afterEach(() => {
   vi.restoreAllMocks();
   tablet.hears = true;
 });
-registerPlugin("ElizaWiFi", { web: () => wifi });
-registerPlugin("GraceDevice", { web: () => device });
 
 const rule = { centre: 4, wordsAt: 200, listeningToAnswers: 16, tolerance: 3, minButton: 64, still: 2, navBottom: 752, bar: 440, above: [16, 24] as const };
 const places: { line?: number } = {};
@@ -247,15 +208,8 @@ async function breathing() {
 }
 
 async function walk(online: boolean, journey: (step: Step, tools: Tools) => Promise<void>) {
-  const { application } = await import("../src/app.vibe");
-  const { mockNetworkReach, mount } = await import("./screen.tsx");
-  await page.viewport(1280, 800);
-  await mockNetworkReach()(online);
   let plays = 0;
-  const slow = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function playLate(this: HTMLMediaElement) {
-    plays += 1;
-    return pause(plays === 1 ? 1200 : 400).then(() => realPlay.call(this));
-  });
+  let slow: { mockRestore(): void } | undefined;
   const results: Result[] = [];
   places.line = undefined;
   const script: Record<string, string[]> = {};
@@ -265,8 +219,12 @@ async function walk(online: boolean, journey: (step: Step, tools: Tools) => Prom
     if (words && openings.at(-1) !== words && openings.length < 12) openings.push(words);
   });
   watch.observe(document.body, { subtree: true, childList: true, characterData: true });
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, onboarding: true }));
-  await mount(runtime);
+  await mountSetupTablet(online, 800, () => {
+    slow = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function playLate(this: HTMLMediaElement) {
+      plays += 1;
+      return pause(plays === 1 ? 1200 : 400).then(() => realPlay.call(this));
+    });
+  });
   const tap = (name: string | RegExp) => act(() => userEvent.click(page.getByRole("button", { name, exact: typeof name === "string" }), { timeout: 20000 }));
   const type = async (words: string) => {
     await act(() => userEvent.fill(page.getByRole("textbox"), words, { timeout: 10000 }));
@@ -406,12 +364,7 @@ const seenNow = (name: string) => [...(overlay()?.querySelectorAll("button") ?? 
 const skipShown = () => [...(overlay()?.querySelectorAll("button") ?? [])].some((button) => button.textContent.trim() === "Skip" && shown(button));
 
 async function skipThrough(online: boolean, before: readonly ((tap: (name: string | RegExp) => Promise<void>) => Promise<void>)[]) {
-  const { application } = await import("../src/app.vibe");
-  const { mockNetworkReach, mount } = await import("./screen.tsx");
-  await page.viewport(1280, 800);
-  await mockNetworkReach()(online);
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, onboarding: true }));
-  await mount(runtime);
+  await mountSetupTablet(online);
   const tap = (name: string | RegExp) => act(() => userEvent.click(page.getByRole("button", { name, exact: typeof name === "string" }), { timeout: 30000 }));
   const moves: string[] = [];
   for (let at = 0; at < 12 && stepNow() !== Number.POSITIVE_INFINITY; at += 1) {
@@ -441,17 +394,14 @@ it("leaves the whole step on Skip from screens inside a step", async () => {
 }, 300000);
 
 async function voiceOff(online: boolean, screens: readonly { readonly name: string; readonly ready: () => boolean; readonly then: (tap: (name: string | RegExp) => Promise<void>) => Promise<void> }[]) {
-  const { application } = await import("../src/app.vibe");
-  const { mockNetworkReach, mount } = await import("./screen.tsx");
-  await page.viewport(1280, 800);
-  await mockNetworkReach()(online);
   let plays = 0;
-  const counted = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function playCounted(this: HTMLMediaElement) {
-    plays += 1;
-    return realPlay.call(this);
+  let counted: { mockRestore(): void } | undefined;
+  await mountSetupTablet(online, 800, () => {
+    counted = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function playCounted(this: HTMLMediaElement) {
+      plays += 1;
+      return realPlay.call(this);
+    });
   });
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, onboarding: true }));
-  await mount(runtime);
   const tap = (name: string | RegExp) => act(() => userEvent.click(page.getByRole("button", { name, exact: typeof name === "string" }), { timeout: 30000 }));
   const flip = () => act(() => userEvent.click(page.getByRole("switch", { name: "Grace’s voice" })));
   await expect.poll(() => seenNow("Yes"), { timeout: 30000 }).toBe(true);
@@ -482,7 +432,7 @@ async function voiceOff(online: boolean, screens: readonly { readonly name: stri
     }
     await screen.then(tap);
   }
-  counted.mockRestore();
+  counted?.mockRestore();
   return seenThere;
 }
 
@@ -507,12 +457,7 @@ it("says voice is off on the account and name steps", async () => {
 
 it("keeps Voice on and the listening line with no microphone", async () => {
   tablet.hears = false;
-  const { application } = await import("../src/app.vibe");
-  const { mockNetworkReach, mount } = await import("./screen.tsx");
-  await page.viewport(1280, 800);
-  await mockNetworkReach()(false);
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, onboarding: true }));
-  await mount(runtime);
+  await mountSetupTablet(false);
   const tap = (name: string | RegExp) => act(() => userEvent.click(page.getByRole("button", { name, exact: typeof name === "string" }), { timeout: 30000 }));
   const switched = () => page.getByRole("switch", { name: "Grace’s voice" }).element().getAttribute("aria-checked");
   const seenThere: string[] = [];

@@ -12,6 +12,7 @@ export const meta: ComponentMeta<EmailAccountPageProps> = {
   args: { address: "margaret.h@gmail.com", provider: "gmail", status: "connected", uses: allUses, colour: 1, onUseChange: use, onRemove: remove, onSignInAgain: signIn },
   examples: {
     "Needs sign in": { address: "margaret@outlook.com", provider: "outlook", colour: 2, status: "needsSignIn" },
+    "Not ready yet": { address: "margaret@outlook.com", provider: "outlook", colour: 2, status: "notReady" },
     "Calendar off": { uses: { ...allUses, calendar: false } },
     Refused: { address: "margaret@outlook.com", provider: "outlook", colour: 2, status: "needsSignIn", onUseChange: undefined, onSignInAgain: undefined, onRemove: undefined },
   },
@@ -28,6 +29,12 @@ export const meta: ComponentMeta<EmailAccountPageProps> = {
     "Needs sign in": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       await userEvent.click(within(canvasElement).getByRole("button", { name: "Sign in again" }));
       await expect(signIn).toHaveBeenCalled();
+    },
+    "Not ready yet": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+      const canvas = within(canvasElement);
+      await expect(canvas.getByText("Outlook · Not ready yet")).toBeTruthy();
+      await expect(canvas.getByText(/You can still read it on its own website\.$/)).toBeTruthy();
+      await expect(canvas.queryByRole("button", { name: "Sign in again" })).toBeNull();
     },
     Refused: async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       const canvas = within(canvasElement);

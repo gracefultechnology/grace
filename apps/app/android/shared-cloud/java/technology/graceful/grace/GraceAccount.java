@@ -21,21 +21,31 @@ import android.app.Activity;
 import android.content.Context;
 import android.net.Uri;
 import android.os.CancellationSignal;
+import androidx.activity.result.ActivityResult;
+import androidx.browser.customtabs.CustomTabsClient;
+import androidx.browser.customtabs.CustomTabsIntent;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 @CapacitorPlugin(name = "GraceAccount")
 public final class GraceAccount extends ElizaSignInPlugin {
+ private static final String EPHEMERAL = "androidx.browser.customtabs.extra.ENABLE_EPHEMERAL_BROWSING";
  private static final ExecutorService ACCOUNT = Executors.newSingleThreadExecutor();
  private static final ExecutorService RECOVERY = Executors.newSingleThreadExecutor();
  private static final Object CREDENTIAL_CHANGE = new Object();
@@ -53,9 +63,14 @@ public final class GraceAccount extends ElizaSignInPlugin {
   boolean mailUpgrade() { return upgrade != null; }
  }
  private record EmailSignIn(String address, int number) {}
+ private static final class PendingSheet {
+  volatile boolean callbackSeen;
+  final CompletableFuture<Boolean> outcome = new CompletableFuture<>();
+ }
  private EmailSignIn emailSignIn;
  private long emailRequest;
  private volatile Enrollment enrollment;
+ private volatile PendingSheet pendingSheet;
  private final AtomicReference<BackupAttempt> backupAttempt = new AtomicReference<>();
  private SharedPasswordBackup passwordBackup;
  private GracePasswordRecovery recovery;
@@ -92,18 +107,34 @@ public final class GraceAccount extends ElizaSignInPlugin {
  }
 
  static boolean handles(Context context, Uri address) {
-  return address != null && CALLBACK.getScheme().equals(address.getScheme())
+  return context != null && address != null && CALLBACK.getScheme().equals(address.getScheme())
    && CALLBACK.getEncodedAuthority().equals(address.getEncodedAuthority())
    && CALLBACK.getEncodedPath().equals(address.getEncodedPath());
  }
 
+ // spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"
  static Uri hostedView(Context context, String view) throws Exception {
   if (!"email".equals(view) && !"calendar".equals(view)) throw new IllegalArgumentException("Unknown hosted account view");
-  throw new IllegalStateException("This hosted account view is unavailable on Eliza Cloud");
+  var owner = GracePasswordsOwner.stableSession(context);
+  if (owner == null || owner.accountId() == null || owner.accountId().isEmpty()) {
+   throw new IllegalStateException("Sign in to open hosted account view");
+  }
+  Uri origin = Uri.parse(BuildConfig.CLOUD_WEB_ORIGIN);
+  if (!"https".equals(origin.getScheme()) || origin.getEncodedAuthority() == null || origin.getEncodedAuthority().isEmpty()) {
+   throw new IllegalStateException("Invalid hosted account origin");
+  }
+  byte[] digest = MessageDigest.getInstance("SHA-256").digest(owner.accountId().getBytes(StandardCharsets.UTF_8));
+  StringBuilder ownerHint = new StringBuilder(64);
+  for (byte value : digest) ownerHint.append(String.format(Locale.ROOT, "%02x", value & 0xff));
+  return origin.buildUpon()
+   .path("/")
+   .appendQueryParameter("owner_hint", ownerHint.toString())
+   .fragment(view)
+   .build();
  }
 
  @Override public void load() {
-  recovery = new GracePasswordRecovery(getActivity(), this);
+  recovery = new GracePasswordRecovery(getActivity(), this::authorizePasswordBackup, this::cancelPasswordBackup, RECOVERY, this::passwordsLinked);
   guide = new GraceBrowserGuide(getContext());
   speech = new GraceCloudSpeech(getContext());
   mailReads = CloudRequests.forMailReads(getContext().getCacheDir());
@@ -162,7 +193,7 @@ public final class GraceAccount extends ElizaSignInPlugin {
    @Override public String redeem(int attempt, Environment environment, Proof proof) throws Refused {
     if (environment != expected) throw new Refused(Failure.REJECTED);
     try {
-     return changeAccount(context, () -> {
+     String redeemed = changeAccount(context, () -> {
       String credentialId = delegate.redeem(attempt, environment, proof);
       Held held = delegate.held(environment);
       boolean verified = false;
@@ -175,6 +206,8 @@ public final class GraceAccount extends ElizaSignInPlugin {
       if (!verified) throw new Refused(Failure.REJECTED);
       return credentialId;
      });
+     GracePasswordsOwner.confirmFreshSignIn(context);
+     return redeemed;
     } catch (Refused refused) { throw refused; }
     catch (Exception unavailable) { throw new Refused(Failure.UNAVAILABLE); }
    }
@@ -211,7 +244,7 @@ public final class GraceAccount extends ElizaSignInPlugin {
     recovery.accountChanged();
     return change.call();
    } finally {
-    GracePasswordsOwner.leavingAccountChange();
+    GracePasswordsOwner.leavingAccountChange(context);
     try {
      var owner = session(context);
      if (owner != null) GracePasswordsOwner.confirmVerifiedAccount(context, owner);
@@ -231,7 +264,14 @@ public final class GraceAccount extends ElizaSignInPlugin {
  }
 
  void acceptCallback(Uri data) {
-  if (handles(getContext(), data) && !CloudPasswordBackup.isBackupReturn(data)) BrowserSignIn.arrived(data.toString());
+  if (!handles(getContext(), data) || CloudPasswordBackup.isBackupReturn(data)) return;
+  PendingSheet sheet = pendingSheet;
+  if (sheet != null && data.getQueryParameters("code").size() != 1) {
+   sheet.callbackSeen = true;
+   sheet.outcome.complete("google".equals(data.getQueryParameter("ended")));
+   return;
+  }
+  BrowserSignIn.arrived(data.toString());
  }
 
  @Override protected void notifyListeners(String name, JSObject data, boolean retainUntilConsumed) {
@@ -283,6 +323,24 @@ public final class GraceAccount extends ElizaSignInPlugin {
  @PluginMethod public void accountRequest(PluginCall call) {
   GraceOwnerRead.accountRequest(getContext(), call, ACCOUNT);
  }
+
+ @PluginMethod public void openPaymentPage(PluginCall call) {
+  GraceOwnerRead.openPaymentPage(getActivity(), call);
+ }
+
+ @PluginMethod public void enclaveRequest(PluginCall call) {
+  GraceEnclaveRequest.run(getContext(), call);
+ }
+
+ @PluginMethod public void beginMailSignIn(PluginCall call) { GraceMicrosoftMail.beginSignIn(call, getActivity()); }
+
+ @PluginMethod public void cancelMailSignIn(PluginCall call) { GraceMicrosoftMail.cancelSignIn(call); }
+
+ @PluginMethod public void mailRequest(PluginCall call) { GraceMicrosoftMail.request(call, getContext()); }
+
+ @PluginMethod public void forgetMail(PluginCall call) { GraceMicrosoftMail.forget(call, getContext()); }
+
+ @PluginMethod public void keepOnlyMail(PluginCall call) { GraceMicrosoftMail.keepOnly(call, getContext()); }
 
  @PluginMethod public void connectGoogle(PluginCall call) {
   GraceGoogleConnection.connect(call, getActivity());
@@ -349,6 +407,73 @@ public final class GraceAccount extends ElizaSignInPlugin {
     publishSession();
     call.reject("Couldn't open sign-in");
    }
+  });
+ }
+
+ @PluginMethod public void openAccountPage(PluginCall call) {
+  ACCOUNT.execute(() -> {
+   try {
+    if (session(getContext()) == null) { call.reject("Sign in on this tablet first"); return; }
+    Uri page = Uri.parse(BuildConfig.CLOUD_WEB_ORIGIN).buildUpon().appendQueryParameter("connect", "google").build();
+    var activity = getActivity();
+    if (activity == null || activity.isFinishing() || activity.isDestroyed()) throw new IllegalStateException("Activity unavailable");
+    activity.runOnUiThread(() -> openSheet(call, page));
+   } catch (Exception unavailable) {
+    call.reject("Couldn't open the account page");
+   }
+  });
+ }
+
+ private void openSheet(PluginCall call, Uri start) {
+  var activity = getActivity();
+  String chrome = CustomTabsClient.getPackageName(getContext(), null);
+  if (activity == null || chrome == null) {
+   call.reject("Google sign-in is unavailable on this tablet");
+   return;
+  }
+  var window = activity.getWindow().getDecorView();
+  var sheet = new CustomTabsIntent.Builder()
+      .setInitialActivityHeightPx(window.getHeight(), CustomTabsIntent.ACTIVITY_HEIGHT_FIXED)
+      .setInitialActivityWidthPx(window.getWidth() / 2)
+      .setActivitySideSheetBreakpointDp(600)
+      .setActivitySideSheetPosition(CustomTabsIntent.ACTIVITY_SIDE_SHEET_POSITION_END)
+      .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
+      .setBookmarksButtonEnabled(false)
+      .setDownloadButtonEnabled(false)
+      .build();
+  sheet.intent.setPackage(chrome).setData(start).putExtra(EPHEMERAL, true);
+  try {
+   PendingSheet previous = pendingSheet;
+   if (previous != null) previous.outcome.complete(false);
+   pendingSheet = new PendingSheet();
+   startActivityForResult(call, sheet.intent, "sheetClosed");
+  } catch (RuntimeException unavailable) {
+   pendingSheet = null;
+   call.reject("Couldn't open the account page");
+  }
+ }
+
+ @ActivityCallback private void sheetClosed(PluginCall call, ActivityResult result) {
+  if (call == null) return;
+  PendingSheet sheet = pendingSheet;
+  RECOVERY.execute(() -> {
+   if (sheet == null) { call.reject("Closed"); return; }
+   Boolean ok = null;
+   try {
+    ok = sheet.outcome.get(300, TimeUnit.MILLISECONDS);
+   } catch (TimeoutException waiting) {
+    if (sheet.callbackSeen) {
+     try { ok = sheet.outcome.get(15, TimeUnit.SECONDS); }
+     catch (Exception failed) { ok = false; }
+    }
+   } catch (Exception failed) {
+    ok = false;
+   } finally {
+    if (pendingSheet == sheet) pendingSheet = null;
+   }
+   if (Boolean.TRUE.equals(ok)) call.resolve();
+   else if (sheet.callbackSeen) call.reject("Couldn't open the account page");
+   else call.reject("Closed");
   });
  }
 
@@ -463,7 +588,7 @@ public final class GraceAccount extends ElizaSignInPlugin {
        return;
       }
       if ("factor-asked".equals(data.optString("verdict"))) {
-       super.cancelMailLeaseUpgrade(accountCall(call, ignored -> call.reject("Mail sign-in requires additional verification"), null));
+       super.cancelMailLeaseUpgrade(accountCall(call, () -> call.reject("Mail sign-in requires additional verification"), null));
        return;
       }
       if (!"signed-in-as".equals(data.optString("verdict"))) {
@@ -487,7 +612,7 @@ public final class GraceAccount extends ElizaSignInPlugin {
   ACCOUNT.execute(() -> {
    try {
     if ("signInPending".equals(accountProjection().optString("mailLeaseUpgrade"))) {
-     super.cancelMailLeaseUpgrade(accountCall(call, ignored -> { publishSession(); call.resolve(); }, null));
+     super.cancelMailLeaseUpgrade(accountCall(call, () -> { publishSession(); call.resolve(); }, null));
     } else call.resolve();
    } catch (Exception unavailable) { call.reject("Couldn't cancel mail sign-in"); }
   });
@@ -525,7 +650,7 @@ public final class GraceAccount extends ElizaSignInPlugin {
  @Override @PluginMethod public void signOut(PluginCall call) {
   recovery.accountChanged();
   try {
-   super.signOut(accountCall(call, ignored -> {
+   super.signOut(accountCall(call, () -> {
     notifyListeners("sessionChanged", projection(null), true);
     call.resolve();
    }, null));
@@ -560,19 +685,29 @@ public final class GraceAccount extends ElizaSignInPlugin {
  private void closeEnrollment(Enrollment lease) {
   if (enrollment == lease) enrollment = null;
   lease.owner().close();
+  recovery.offerLink();
   if (lease.mailUpgrade()) publishSession();
  }
 
+ private PluginCall accountCall(PluginCall caller, Runnable resolved, Enrollment lease) {
+  return accountCall(caller, new JSObject(), null, resolved, lease);
+ }
+
  private PluginCall accountCall(PluginCall caller, Consumer<JSObject> resolved, Enrollment lease) {
-  return accountCall(caller, new JSObject(), resolved, lease);
+  return accountCall(caller, new JSObject(), resolved, null, lease);
  }
 
  private PluginCall accountCall(PluginCall caller, JSObject input, Consumer<JSObject> resolved, Enrollment lease) {
+  return accountCall(caller, input, resolved, null, lease);
+ }
+
+ private PluginCall accountCall(PluginCall caller, JSObject input, Consumer<JSObject> resolved, Runnable onResolved, Enrollment lease) {
   input.put("environment", ENVIRONMENT);
   return new PluginCall(null, caller.getPluginId(), caller.getCallbackId(), caller.getMethodName(), input) {
    @Override public void resolve(JSObject data) {
     if (lease != null) closeEnrollment(lease);
-    resolved.accept(data);
+    if (resolved != null) resolved.accept(data);
+    else if (onResolved != null) onResolved.run();
    }
    @Override public void resolve() { resolve(new JSObject()); }
    @Override public void reject(String message, String code, Exception ignored, JSObject data) {
@@ -629,6 +764,32 @@ public final class GraceAccount extends ElizaSignInPlugin {
     call.reject("Password recovery is unavailable");
    }
   });
+ }
+
+ // spec/app/setup.md, "Linking local passwords requires account verification and the person's approval"
+ @PluginMethod public void passwordLinkStatus(PluginCall call) {
+  RECOVERY.execute(() -> call.resolve(new JSObject().put("unlinked", GracePasswordsOwner.unlinked(getContext()))));
+ }
+
+ @PluginMethod public void linkPasswords(PluginCall call) {
+  RECOVERY.execute(() -> {
+   var context = getContext();
+   boolean fresh = GracePasswordsOwner.freshlySignedIn(context);
+   if (!GracePasswordsOwner.unlinked(context) || !fresh && !(passwordRecoveryReady())) {
+    call.resolve(new JSObject().put("status", "signInNeeded"));
+    return;
+   }
+   Activity activity = getActivity();
+   if (activity == null) { call.reject("Linking passwords is unavailable"); return; }
+   activity.runOnUiThread(() -> {
+    if (fresh ? recovery.linkAfterSignIn() : recovery.linkWithApproval()) call.resolve(new JSObject().put("status", "opened"));
+    else call.reject("Linking passwords is unavailable");
+   });
+  });
+ }
+
+ private void passwordsLinked() {
+  ACCOUNT.execute(this::publishSession);
  }
 
  @PluginMethod public void dismissPasswordRecovery(PluginCall call) {

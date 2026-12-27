@@ -63,7 +63,7 @@ final class SharedGraceCredentials {
   receiptSlot = "shared-ack:" + environment;
   retiringSlot = "shared-retire:" + environment;
   slots = new JsonCredentialSlots(new File(context.getNoBackupFilesDir(), "shared-cloud-account-" + BuildConfig.CLOUD_PROFILE),
-    "technology.graceful.grace.shared-account.v1." + BuildConfig.CLOUD_PROFILE, slot -> 16384);
+    "technology.graceful.grace.shared-account.v1." + BuildConfig.CLOUD_PROFILE, slot -> slot != null ? 16384 : 0);
  }
 
  Owner legacyOwner() throws Exception {
@@ -118,7 +118,7 @@ final class SharedGraceCredentials {
    verification = liveSuccessor(saved, key, receipt, now);
    if (verification == null) throw needsVerification();
   }
-  var authority = DeviceCustody.legacyCredentials(context, BuildConfig.CLOUD_API_ORIGIN);
+  var authority = DeviceCustody.storedCredentials(context, BuildConfig.CLOUD_API_ORIGIN);
   if (receipt != null && !renewal) {
    if (key.serverId() == null) throw needsVerification();
    if (key.serverId().equals(receipt.serverId())) {
@@ -202,7 +202,7 @@ final class SharedGraceCredentials {
    saved = snapshot();
   }
   if (!secrets.isEmpty()) {
-   var authority = DeviceCustody.legacyCredentials(context, BuildConfig.CLOUD_API_ORIGIN);
+   var authority = DeviceCustody.storedCredentials(context, BuildConfig.CLOUD_API_ORIGIN);
    for (String token : secrets) {
     if (!authority.revoke(token)) throw new IOException("The previous Cloud sign-out could not be confirmed");
    }

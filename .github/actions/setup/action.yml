@@ -84,7 +84,7 @@ runs:
       run: |
         echo "::warning::TURBO_TOKEN is not set; Turborepo R2 remote cache (https://vibestack-turbo-cache.shawmakesmagic.workers.dev) is disabled and CI is falling back to local cache. Provision TURBO_TOKEN in turbo-cache-read and turbo-cache-publish environments."
     - id: setup-pnpm
-      uses: pnpm/action-setup@v6
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
     - name: Install Redis for the Grace Cloud release checks
       if: runner.os == 'Linux' && (inputs.job == 'deploy-verify' || inputs.job == 'deploy-cloud')
       shell: bash

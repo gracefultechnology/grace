@@ -2,7 +2,7 @@
 
 A leaf library with no state of its own. Every owner of something Grace can
 act on or propose, Email, Calendar, the email accounts on the tablet,
-Settings, Files, the browser, memory and payment, takes the same two
+Settings, Photos and Documents, the browser, memory and payment, takes the same two
 records: a `Request`, which says which turn of the
 [conversation](./conversation.md) asked for an action and where that turn came
 from, and a `Consent`, which says that the person agreed to one revision of one
@@ -13,10 +13,10 @@ void a consent: Email's `alwaysApprovalIsCurrent`,
 `stepSendingNeedsCurrentApproval` and `stepOnlyThePersonApproves`
 ([email](./email.md)), Calendar's `alwaysSaveApprovalIsCurrent`
 ([calendar](./calendar.md)) and its whole-entry comparison in
-[calendarView](./calendarView.md), payment's `stepOnlyApprovedSubmission`
-([payment](./commitment.md)), memory's `stepFillUsesCurrentApproval`
-([memory](./memory.md)), and the workspace's `lawCorrectedSpeechCannotApprove`
-and `lawLateSpeechCannotApprove` ([workspace](./workspace.md)). No shared
+[calendarView](./calendarView.md), payment's `alwaysConfirmedOnlyAfterReadBack`,
+by which every new review takes away her yes to the read-back, and
+`stepNothingButHerTapSubmits` ([payment](./commitment.md)), and memory's
+`stepFillUsesCurrentApproval` ([memory](./memory.md)). No shared
 pending-request, saving or outcome record is built here.
 
 ## Story: Only her own words ask Grace to act

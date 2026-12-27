@@ -25,6 +25,8 @@ final class GraceCloudSpeech {
  private static final Pattern SPEECH_ID = Pattern.compile("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
  private static final class AdmissionWarming extends IOException {}
  private static final ExecutorService AUDIO = Executors.newSingleThreadExecutor();
+ private static final ExecutorService DISCLOSURE = Executors.newSingleThreadExecutor();
+ private static final ExecutorService REVOCATION = Executors.newSingleThreadExecutor();
  private static final long READY_HANDOFF_SECONDS = 25;
  private static final long READY_REFRESH_SECONDS = 35;
  private record Request(CloudDeviceAccount.Session owner, long generation, long deadline, boolean preparing) {}
@@ -78,8 +80,9 @@ final class GraceCloudSpeech {
   } finally { connection.disconnect(); }
  }
 
+ // spec/app/shell.md, "Low battery pauses background work and lets Android sleep"
  private boolean current(Request request) throws Exception {
-  return System.nanoTime() - request.deadline() < 0 && (!request.preparing() || foreground.test(context)) && !PasswordSurfaces.visible()
+  return System.nanoTime() - request.deadline() < 0 && (!request.preparing() || (!GracePower.get(context).saving() && foreground.test(context))) && !PasswordSurfaces.visible()
    && request.owner() != null && request.owner().equals(GracePasswordsOwner.stableSession(context)) && request.generation() == GracePasswordsOwner.generation();
  }
 
@@ -94,8 +97,9 @@ final class GraceCloudSpeech {
   throw new IOException("Speech request expired");
  }
 
+ // spec/app/conversation.md, "A tap on Talk is answered at once, and Mic on shows only once she is being recorded"
  void disclosure(PluginCall call, Callable<CloudDeviceAccount.Session> session) {
-  AUDIO.execute(() -> {
+  DISCLOSURE.execute(() -> {
    try { call.resolve(GracePasswordsOwner.accountStatus(session.call())); }
    catch (Exception unavailable) { call.reject("Device speech owner is unavailable"); }
   });
@@ -116,7 +120,10 @@ final class GraceCloudSpeech {
    return new JSObject().put("version", 1).put("sessionId", id).put("token", token).put("expiresAt", expires).put("wsUrl", socket);
   } catch (Exception unavailable) {
    if (minted != null) {
-    try { revoke(request.owner(), minted); } catch (Exception ignored) { }
+    String unused = minted;
+    REVOCATION.execute(() -> {
+     try { revoke(request.owner(), unused); } catch (Exception ignored) { }
+    });
    }
    throw unavailable;
   }
@@ -178,8 +185,9 @@ final class GraceCloudSpeech {
   if (!cloud.send(owner, "/session/" + id + "/revoke", null).getBoolean("revoked")) throw new IOException("Speech session is active");
  }
 
+ // spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
  void stop(PluginCall call) {
-  AUDIO.execute(() -> {
+  REVOCATION.execute(() -> {
    try {
     revoke(GracePasswordsOwner.stableSession(context), call.getString("sessionId"));
     call.resolve();

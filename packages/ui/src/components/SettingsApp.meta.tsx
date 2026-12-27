@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { House, Settings, Volume2, Wifi } from "lucide-react";
 import { expect, fn, userEvent, within } from "storybook/test";
 import type { ComponentMeta } from "vibestack/stories";
-import { AccountOverview } from "./AccountOverview.tsx";
+import { AccountFacts } from "./AccountFacts.tsx";
 import { AskGraceButton } from "./AskGraceButton.tsx";
 import { EmailAccountList } from "./EmailAccountList.tsx";
 import { twoAccounts } from "./EmailAccountList.meta.tsx";
@@ -13,8 +13,6 @@ import { ProviderGrid } from "./ProviderGrid.tsx";
 import { Rail, RailButton } from "./Rail.tsx";
 import { SettingsApp, type SettingsAppProps, type SettingsPage } from "./SettingsApp.tsx";
 import { SettingsBrightness } from "./SettingsBrightness.tsx";
-import { SettingsPrivacy } from "./SettingsPrivacy.tsx";
-import { savedDetails } from "./SettingsPrivacy.meta.tsx";
 import { SettingsTextSize } from "./SettingsTextSize.tsx";
 import { SettingsVoice } from "./SettingsVoice.tsx";
 import { ScreenSlot, TabletScreen } from "./TabletScreen.tsx";
@@ -65,7 +63,7 @@ export const textSizePreview = { greeting: "Good morning, Margaret", eventWhen: 
 
 const pick = fn();
 const retrySave = fn();
-const appPages: SettingsPage[] = ["text-size", "brightness", "voice", "wifi", "email-calendar", "account", "privacy", "about"];
+const appPages: SettingsPage[] = ["text-size", "brightness", "voice", "wifi", "email-calendar", "account", "people-who-help", "remembered", "about"];
 const emailBack = { backLabel: "Email & calendar", onBack: fn() };
 
 export const meta: ComponentMeta<SettingsAppProps> = {
@@ -112,9 +110,8 @@ export const meta: ComponentMeta<SettingsAppProps> = {
     Account: {
       page: "account",
       pages: appPages,
-      children: <AccountOverview access="active" account="margaret.s@example.com" mailConnected support="help@example.com" onSignOut={fn()} />,
+      children: <AccountFacts facts={[{ label: "Signed in", value: "margaret.s@example.com" }, { label: "Subscription", value: "Active" }, { label: "Renews on", value: "January 15, 2027" }]} />,
     },
-    "Saved details": { page: "privacy", pages: appPages, children: <SettingsPrivacy details={savedDetails} /> },
   },
   decorator: (story) => onTablet(story, "Settings"),
   play: {

@@ -78,6 +78,12 @@ lemma dayNumber_ensures(year: int, month: int, day: int)
   DaysBeforeBounds(year, month);
 }
 
+lemma monday_ensures(n: int)
+  ensures ((n >= 0) ==> (((n - 6) <= monday(n)) && (monday(n) <= n)))
+{
+  lawDaysPastWeeksAreWithinAWeek_ensures((n + 3));
+}
+
 lemma monthStart_ensures(n: int)
   ensures ((n >= 0) ==> (((0 <= monthStart(n)) && (monthStart(n) <= n)) && ((n - 30) <= monthStart(n))))
 {
@@ -144,8 +150,8 @@ lemma moved_ensures(w: Days, kind: Move, chosen: int)
 lemma monthly_ensures(from: Civil, index: int)
   ensures (monthly(from, index) >= -1)
 {
-  var year := (from.year + JSFloorDiv(index, 12));
-  var month := (index - (12 * JSFloorDiv(index, 12)));
+  var year := (from.year + wholeYears(index));
+  var month := (index - (12 * wholeYears(index)));
   if (year >= 1970) && (from.day >= 1) && (0 <= month) && (month < 12) {
     DaysBeforeBounds(year, month);
   }
@@ -154,6 +160,7 @@ lemma monthly_ensures(from: Civil, index: int)
 lemma shifted_ensures(repeat: Repeat, day: int, k: int)
   ensures ((k == 0) ==> (shifted(repeat, day, k) == day))
   ensures ((k != 0) ==> repeat.Once? ==> (shifted(repeat, day, k) == -1))
+  ensures ((k != 0) ==> (repeat.Daily? || repeat.OnDays?) ==> (shifted(repeat, day, k) == (if ((day + k) >= 0) then (day + k) else -1)))
   ensures ((k != 0) ==> repeat.Weekly? ==> (shifted(repeat, day, k) == (if ((day + (7 * k)) >= 0) then (day + (7 * k)) else -1)))
 {
   monthly_ensures(civilOf(day), (civilOf(day).month + k));

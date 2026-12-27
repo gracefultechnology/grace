@@ -35,7 +35,12 @@ public class GraceRemindersPlugin extends ReminderPlugin {
   return foreground != null && context.getSystemService(PowerManager.class).isInteractive();
  }
 
- static void managedDueChanged() {
+ static void managedDueChanged() { tell("managedDueChanged"); }
+
+ // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
+ static void tabletDue() { tell("tabletDue"); }
+
+ private static void tell(String event) {
   var active = foreground;
   if (active == null) return;
   Activity activity = active.getActivity();
@@ -43,7 +48,7 @@ public class GraceRemindersPlugin extends ReminderPlugin {
   activity.runOnUiThread(() -> {
    Activity current = active.getActivity();
    if (foreground == active && current != null && !current.isFinishing() && !current.isDestroyed()) {
-    active.notifyListeners("managedDueChanged", new JSObject());
+    active.notifyListeners(event, new JSObject());
    }
   });
  }
@@ -52,6 +57,29 @@ public class GraceRemindersPlugin extends ReminderPlugin {
   super.handleOnResume();
   foreground = this;
   managedDueChanged();
+  tabletDue();
+ }
+
+ @PluginMethod public void clearTabletDue(PluginCall call) {
+  TabletReminderAlarms.clearNotice(getContext());
+  call.resolve();
+ }
+
+ // spec/app/notices.md, "A due reminder chimes softly once each time it asks, even on a muted tablet"
+ @PluginMethod public void chimeDue(PluginCall call) {
+  FOREGROUND_IO.execute(() -> {
+   GraceDueChime.sheet(getContext());
+   call.resolve();
+  });
+ }
+
+ @PluginMethod public void keepDueChime(PluginCall call) {
+  Boolean on = call.getBoolean("on");
+  if (on == null) { call.reject("Invalid chime choice"); return; }
+  FOREGROUND_IO.execute(() -> {
+   GraceDueChime.keep(getContext(), on);
+   call.resolve();
+  });
  }
 
  @Override protected void handleOnPause() {
@@ -146,6 +174,31 @@ public class GraceRemindersPlugin extends ReminderPlugin {
   });
  }
 
+ // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
+ @PluginMethod public void syncTabletReminders(PluginCall call) {
+  var alarms = call.getArray("alarms");
+  if (alarms == null || call.getString("account") == null) { call.reject("Invalid schedule"); return; }
+  if (alarms.length() > 0 && Build.VERSION.SDK_INT >= 33 && getPermissionState("notifications") == PermissionState.PROMPT) {
+   requestPermissionForAlias("notifications", call, "tabletPermissionResult");
+   return;
+  }
+  tabletPermissionResult(call);
+ }
+
+ @PermissionCallback private void tabletPermissionResult(PluginCall call) {
+  FOREGROUND_IO.execute(() -> {
+   try {
+    var alarms = call.getArray("alarms");
+    TabletReminderAlarms.sync(getContext(), call.getString("account"), alarms, Boolean.TRUE.equals(call.getBoolean("preservePlans", false)));
+    if (alarms.length() > 0 && !reminderEngine(getContext()).notificationsAllowed()) {
+     call.reject("Android notifications are unavailable");
+     return;
+    }
+    call.resolve();
+   } catch (Exception unavailable) { call.reject("Reminders are unavailable"); }
+  });
+ }
+
  @PluginMethod public void enableManagedReminders(PluginCall call) {
   try {
    if (GracePasswordsOwner.stableSession(getContext()) == null) { call.reject("Sign in to use Calendar reminders"); return; }
@@ -190,16 +243,29 @@ public class GraceRemindersPlugin extends ReminderPlugin {
 
   private static void dispatch(Context context, Intent intent) {
    String id = intent.getStringExtra(CONFIGURATION.idExtra);
+   if (id == null) {
+    try {
+     GraceDueWake.bringForward(context, TabletReminderAlarms.receive(context));
+    }
+    catch (Exception unavailable) { Log.w("GraceReminders", "Tablet reminders unavailable"); }
+    if (TabletReminderAlarms.ACTION.equals(intent.getAction())) return;
+   }
+   if (forwarded(context, intent, id)) GraceDueWake.bringForward(context, TabletReminderAlarms.Due.APPOINTMENT);
+  }
+
+  private static boolean forwarded(Context context, Intent intent, String id) {
    synchronized (GracePasswordsOwner.class) {
     var engine = reminderEngine(context);
     if (id == null) {
      try { ManagedCalendarReminders.pruneOtherOwners(context, engine); }
-     catch (Exception unavailable) { return; }
+     catch (Exception unavailable) { return false; }
     }
-    if (!ManagedCalendarReminders.allowed(context, id)) return;
-    if (id != null && id.startsWith(ManagedCalendarReminders.PREFIX) &&
-        CONFIGURATION.remindAction.equals(intent.getAction()) && isForeground(context)) managedDueChanged();
-    else engine.dispatch(intent);
+    if (!ManagedCalendarReminders.allowed(context, id)) return false;
+    var delivery = id != null && id.startsWith(ManagedCalendarReminders.PREFIX) && CONFIGURATION.remindAction.equals(intent.getAction())
+     ? GraceDueWake.delivery(context) : GraceDueWake.Delivery.ANDROID_NOTIFICATION;
+    if (delivery == GraceDueWake.Delivery.ANDROID_NOTIFICATION) engine.dispatch(intent);
+    else managedDueChanged();
+    return delivery == GraceDueWake.Delivery.BRING_FORWARD;
    }
   }
  }

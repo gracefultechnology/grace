@@ -276,6 +276,7 @@ export async function replyDispatchedInboxOperation(args: {
   readonly state: GraceCloudEmulatorState;
   readonly key: string;
   readonly reviewDigest: string;
+  readonly from: string;
   readonly proposalOverride: Record<string, unknown> | undefined;
   readonly execute: (
     proposal: Record<string, unknown>,
@@ -286,7 +287,10 @@ export async function replyDispatchedInboxOperation(args: {
     jsonReply(args.req, args.res, 404, { error: "Operation not found" });
     return;
   }
-  if (prepared.reviewDigest !== args.reviewDigest) {
+  const sentDigest = args.proposalOverride
+    ? sha256Hex(JSON.stringify({ ...args.proposalOverride, from: args.from }))
+    : prepared.reviewDigest;
+  if (prepared.reviewDigest !== args.reviewDigest || prepared.reviewDigest !== sentDigest) {
     jsonReply(args.req, args.res, 409, { error: "Review changed", code: "stale_revision" });
     return;
   }
@@ -294,17 +298,20 @@ export async function replyDispatchedInboxOperation(args: {
     jsonReply(args.req, args.res, 200, { version: 1, receipt: prepared, providerExactlyOnce: false });
     return;
   }
+  const dispatched: GraceCloudInboxOperation = { ...prepared, state: "dispatched", dispatchedAt: new Date().toISOString() };
+  args.state.inboxOperations[args.key] = dispatched;
   const executed = await args.execute(args.proposalOverride ?? { ...prepared.proposal });
+  const finishedAt = new Date().toISOString();
   if (!executed.ok) {
+    const state = executed.status < 500 ? "rejected" : "outcome-unknown";
+    args.state.inboxOperations[args.key] = { ...dispatched, state, finishedAt };
     jsonReply(args.req, args.res, executed.status, { error: executed.error });
     return;
   }
-  const nowIso = new Date().toISOString();
   const updated: GraceCloudInboxOperation = {
-    ...prepared,
+    ...dispatched,
     state: "succeeded",
-    dispatchedAt: nowIso,
-    finishedAt: nowIso,
+    finishedAt,
     providerResult: executed.providerResult,
   };
   args.state.inboxOperations[args.key] = updated;
@@ -537,8 +544,9 @@ export function googleCalendarEventToWire(raw: unknown, fallbackCalendarId = "pr
   const startDate = asString(start?.date);
   const endDate = asString(end?.date);
   const isAllDay = Boolean(startDate && !asString(start?.dateTime));
-  const startAt = asString(start?.dateTime) ?? (startDate ? `${startDate}T00:00:00.000Z` : new Date().toISOString());
-  const endAt = asString(end?.dateTime) ?? (endDate ? `${endDate}T00:00:00.000Z` : startAt);
+  const startAt = asString(start?.dateTime) ?? startDate;
+  const endAt = asString(end?.dateTime) ?? endDate;
+  if (!startAt || !endAt || !(Date.parse(startAt) < Date.parse(endAt))) return undefined;
   const timezone = asString(start?.timeZone) ?? asString(end?.timeZone) ?? "UTC";
   const etag = asString(rec.etag) ?? '"1"';
   const attendeesRaw = Array.isArray(rec.attendees) ? rec.attendees : [];
@@ -556,6 +564,8 @@ export function googleCalendarEventToWire(raw: unknown, fallbackCalendarId = "pr
       };
     })
     .filter((item): item is NonNullable<typeof item> => item !== undefined);
+  const ownerEditable = asRecord(rec.organizer)?.self === true && rec.eventType === "default" && !attendees.length && rec.status === "confirmed";
+  const repeats = Array.isArray(rec.recurrence) && rec.recurrence.length > 0;
   return {
     externalId: id,
     calendarId: asString(rec.calendarId) ?? fallbackCalendarId,
@@ -568,7 +578,8 @@ export function googleCalendarEventToWire(raw: unknown, fallbackCalendarId = "pr
     isAllDay,
     timezone,
     etag,
-    editable: true,
+    editable: ownerEditable && !repeats,
+    seriesEditable: ownerEditable && repeats,
     seriesId: asString(rec.recurringEventId) ?? null,
     ...(Array.isArray(rec.recurrence) ? { recurrence: rec.recurrence } : {}),
     htmlLink: asString(rec.htmlLink) ?? null,

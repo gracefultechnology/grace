@@ -5,8 +5,10 @@ import type { Driver, Options } from "../../gen/cloud.conformance.ts";
 import type { CloudActor } from "../../gen/cloud.ts";
 import {
   gatewayMachineLayer,
+  gatewayRoutes,
   handleGatewayRequest,
   readGateway,
+  receiveGateway,
   routeTargetForEvent,
   type GraceCloud,
 } from "../../src/worker.vibe";
@@ -24,9 +26,27 @@ const driverEnv: GraceCloud = {
 };
 
 const sessionCookieHeader = "__Host-eliza-session=eliza_session_" + "s".repeat(43);
+const sessionBearerHeader = "Bearer eliza_session_" + "s".repeat(43);
+const nativeAuthPaths = new Set<string>([
+  "/api/v1/auth/email/code/send",
+  "/api/v1/auth/email/code/verify",
+  "/api/v1/app-auth/connect",
+  "/api/v1/app-auth/mobile/token",
+  "/api/v1/app-auth/mobile/renew",
+  "/api/v1/auth/logout",
+  "/api/v1/api-keys/current",
+]);
 
-function headersForActor(actor: CloudActor): Record<string, string> {
+function servesPublicCaller(target: { readonly method: string; readonly path: string }): boolean {
+  return gatewayRoutes.some(({ endpoint }) =>
+    endpoint.as === "PublicCaller" && endpoint.method.toUpperCase() === target.method && endpoint.path === target.path);
+}
+
+function headersForActor(actor: CloudActor, path: string): Record<string, string> {
   if (actor === "SignedInBrowser") {
+    if (nativeAuthPaths.has(path)) {
+      return { authorization: sessionBearerHeader };
+    }
     return { origin: driverEnv.WEB_ORIGIN, cookie: sessionCookieHeader };
   }
   if (actor === "StripeWebhookSender") {
@@ -45,11 +65,14 @@ const stepGateway = (key: string, raw: unknown, by?: unknown) => {
   if (!isCloudActor(by)) return Effect.succeed("refused" as const);
   return routeTargetForEvent(raw).pipe(
     Effect.flatMap((target) => {
+      if (by !== "PublicCaller" && servesPublicCaller(target)) {
+        return Effect.map(receiveGateway(raw, by), ({ receipts }) => ({ response: new Response(null), receipts }));
+      }
       const hasBody = target.method !== "GET" && target.method !== "HEAD" && target.method !== "DELETE";
       const request = new Request(driverEnv.PUBLIC_API_ORIGIN + target.path, {
         method: target.method,
         headers: {
-          ...headersForActor(by),
+          ...headersForActor(by, target.path),
           ...(hasBody ? { "content-type": "application/json" } : {}),
         },
         ...(hasBody ? { body: "{}" } : {}),
@@ -64,6 +87,7 @@ const stepGateway = (key: string, raw: unknown, by?: unknown) => {
     Effect.catchTags({
       NoGatewayRoute: () => Effect.succeed("refused" as const),
       NotAnEvent: () => Effect.succeed("refused" as const),
+      NotThisSender: () => Effect.succeed("refused" as const),
     }),
   );
 };
@@ -116,6 +140,24 @@ export const options: Options = {
     verifySmsCode: ["/api/auth/sms/verify"],
     exchangeMobileGoogle: ["/api/v1/app-auth/mobile/google"],
     acknowledgeMobileAuth: ["/api/v1/app-auth/mobile/ack"],
+    sendMobileEmailCode: ["/api/v1/auth/email/code/send"],
+    verifyMobileEmailCode: ["/api/v1/auth/email/code/verify"],
+    connectMobileDevice: ["/api/v1/app-auth/connect"],
+    exchangeMobileDeviceGrant: ["/api/v1/app-auth/mobile/token"],
+    renewMobileDeviceGrant: ["/api/v1/app-auth/mobile/renew"],
+    closeMobileSignInSession: ["/api/v1/auth/logout"],
+    revokeMobileDeviceKey: ["/api/v1/api-keys/current"],
+    refreshMobileMailLease: ["/api/v1/app-auth/mobile/lease"],
+    endMobileMailLease: ["/api/v1/app-auth/mobile/lease"],
+    startMobileGoogleSignIn: ["/api/v1/auth/google/native/challenge"],
+    exchangeDeviceApproval: ["/api/auth/device/exchange"],
+    acknowledgeDeviceApproval: ["/api/auth/device/ack"],
+    refreshDeviceMailLease: ["/api/auth/device/lease"],
+    renewDeviceApproval: ["/api/auth/device/renew"],
+    revokeDeviceApproval: ["/api/auth/device/revoke"],
+    exchangePasswordBackupApproval: ["/api/v1/app-auth/mobile/password-backup/exchange"],
+    savePasswordBackup: ["/api/v1/app-auth/mobile/password-backup"],
+    deletePasswordBackup: ["/api/v1/app-auth/mobile/password-backup"],
     deliverStripeWebhook: ["/api/v1/billing/webhook"],
   },
 };

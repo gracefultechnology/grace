@@ -23,13 +23,14 @@ import {
   type SeedProviderEvent,
   type SeedProviderMessage,
 } from "./seed-data.ts";
-import { requestOrigin } from "./shared.ts";
+import { parseReminders } from "./calendar.ts";
+import { readFormOrJson, requestOrigin } from "./shared.ts";
 
 export type MailProviderSlug = "outlook" | "yahoo" | "icloud" | "aol" | "other";
 export type ProviderAccount = SeedProviderAccount;
 export type ProviderMessage = SeedProviderMessage;
 export type ProviderDraft = SeedProviderDraft;
-export type ProviderEvent = SeedProviderEvent;
+export type ProviderEvent = SeedProviderEvent & { readonly mailbox?: string; readonly reminders?: ReturnType<typeof parseReminders> };
 
 export interface MailProvidersEmulatorState {
   seq: number;
@@ -37,6 +38,7 @@ export interface MailProvidersEmulatorState {
   messages: ProviderMessage[];
   drafts: ProviderDraft[];
   events: ProviderEvent[];
+  outlookSessions: Record<string, string>;
 }
 
 const VALID_SLUGS = new Set<string>(["outlook", "yahoo", "icloud", "aol", "other"]);
@@ -52,6 +54,7 @@ function defaultMailProvidersState(): MailProvidersEmulatorState {
     messages: createSeedProviderMessages(),
     drafts: createSeedProviderDrafts(),
     events: createSeedProviderEvents(),
+    outlookSessions: {},
   };
 }
 
@@ -112,7 +115,7 @@ function handleGraphAndConnectionRoutes(
   if (req.method === "GET" && req.pathname === "/v1.0/me/events") {
     sendJson(res, 200, {
       value: state.events
-        .filter((e) => e.provider === "outlook")
+        .filter((e) => e.provider === "outlook" && e.mailbox === req.headers["x-grace-calendar-owner"])
         .map((e) => ({ id: e.id, subject: e.title, start: { dateTime: e.start }, end: { dateTime: e.end } })),
     });
     return true;
@@ -126,12 +129,22 @@ function handleGraphAndConnectionRoutes(
       sendHtml(
         res,
         200,
-        `<!doctype html><html><head><title>Connect ${provider}</title></head><body><h1>Sign in with ${provider}</h1><form method="POST" action="/oauth/${provider}?session=${encodeURIComponent(session)}"><button type="submit">Allow Grace</button></form></body></html>`,
+        `<!doctype html><html><head><title>Connect ${provider}</title></head><body><h1>Sign in with ${provider}</h1><form method="POST" action="/oauth/${provider}?session=${encodeURIComponent(session)}"><button name="choice" value="allow">Allow Grace</button><button name="choice" value="refuse">Decline</button></form></body></html>`,
       );
       return true;
     }
     if (req.method === "POST") {
-      sendJson(res, 200, { ok: true, provider, session, status: "allowed" });
+      const { choice } = readFormOrJson(req.body, req.rawBody);
+      const target = state.outlookSessions[session];
+      if (provider !== "outlook" || typeof target !== "string" || (choice !== "allow" && choice !== "refuse")) {
+        sendJson(res, 400, { error: "invalid_consent" });
+        return true;
+      }
+      delete state.outlookSessions[session];
+      const next = new URL(target);
+      next.searchParams.set("choice", choice);
+      res.writeHead(303, { location: next.href });
+      res.end();
       return true;
     }
   }
@@ -141,6 +154,11 @@ function handleGraphAndConnectionRoutes(
     const provider = connSession[1] as MailProviderSlug;
     const sessionId = randomToken(`conn_${provider}`, 8);
     const origin = requestOrigin(req);
+    const callback = URL.parse(asString(asRecord(req.body)?.callback) ?? "");
+    if (provider === "outlook" && callback?.protocol === "http:" && callback.hostname === "127.0.0.1" &&
+        callback.pathname === "/connect/outlook" && !callback.username && !callback.password) {
+      state.outlookSessions[sessionId] = callback.href;
+    }
     sendJson(res, 200, { sessionId, provider, authorizeUrl: `${origin}/oauth/${provider}?session=${sessionId}` });
     return true;
   }
@@ -324,11 +342,12 @@ function handleMailProviderCalendarRoutes(
   res: ServerResponse,
   state: MailProvidersEmulatorState,
 ): boolean {
+  const mailbox = req.headers["x-grace-calendar-owner"];
   const calEventSingle = /^\/api\/v1\/eliza\/calendar\/([^/]+)\/events\/([^/]+)$/.exec(req.pathname);
   if (calEventSingle && isProviderSlug(calEventSingle[1] ?? "")) {
     const provider = calEventSingle[1] as MailProviderSlug;
     const eventId = decodeURIComponent(calEventSingle[2] ?? "");
-    const idx = state.events.findIndex((e) => e.provider === provider && e.id === eventId);
+    const idx = state.events.findIndex((e) => e.provider === provider && e.mailbox === mailbox && e.id === eventId);
     if (idx < 0) {
       sendJson(res, 404, { error: "Event not found" });
       return true;
@@ -352,6 +371,9 @@ function handleMailProviderCalendarRoutes(
         location: asString(body?.location) ?? current.location,
         start: asString(body?.start) ?? current.start,
         end: asString(body?.end) ?? current.end,
+        timezone: asString(body?.timezone) ?? current.timezone,
+        isAllDay: asBoolean(body?.isAllDay) ?? current.isAllDay,
+        reminders: parseReminders(body?.reminders) ?? current.reminders,
         etag: `"${String(state.seq)}"`,
       };
       state.events[idx] = updated;
@@ -369,7 +391,7 @@ function handleMailProviderCalendarRoutes(
   if (calRoot && isProviderSlug(calRoot[1] ?? "")) {
     const provider = calRoot[1] as MailProviderSlug;
     if (req.method === "GET") {
-      sendJson(res, 200, { events: state.events.filter((e) => e.provider === provider) });
+      sendJson(res, 200, { events: state.events.filter((e) => e.provider === provider && e.mailbox === mailbox) });
       return true;
     }
     if (req.method === "POST") {
@@ -377,6 +399,7 @@ function handleMailProviderCalendarRoutes(
       state.seq += 1;
       const evt: ProviderEvent = {
         id: `pevt-${provider}-${String(state.seq)}`,
+        mailbox,
         provider,
         title: asString(body?.title) ?? "Event",
         description: asString(body?.description) ?? "",
@@ -385,6 +408,7 @@ function handleMailProviderCalendarRoutes(
         end: asString(body?.end) ?? "2026-12-14T16:00:00Z",
         isAllDay: asBoolean(body?.isAllDay) ?? false,
         timezone: asString(body?.timezone) ?? "UTC",
+        reminders: parseReminders(body?.reminders),
         etag: `"${String(state.seq)}"`,
       };
       state.events.push(evt);

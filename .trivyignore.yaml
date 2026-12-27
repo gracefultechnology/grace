@@ -1,0 +1,11 @@
+misconfigurations:
+  - id: AVD-AWS-0053
+    paths:
+      - "hipaa-enclave/main.tf"
+      - "infra/hipaa-enclave/main.tf"
+    statement: "Intentional by architecture: Zone-1 HIPAA Enclave API ALB must be internet-facing behind gray-cloud DNS for direct TLS 1.3 without Cloudflare MITM, protected by WAF, invalid-header drop, deletion protection, and access logging."
+  - id: AVD-AWS-0132
+    paths:
+      - "hipaa-enclave/monitoring.tf"
+      - "infra/hipaa-enclave/monitoring.tf"
+    statement: "AWS service limitation: AWS ALB access logging requires SSE-S3 AES256 and rejects SSE-KMS buckets."

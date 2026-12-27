@@ -9,9 +9,17 @@ const Heard = Schema.Struct({ text: Schema.String });
 const Sentence = Schema.Struct({ index: Schema.Number });
 const Capturing = Schema.Struct({ on: Schema.Boolean });
 const Level = Schema.Struct({ level: Schema.Number });
+const SpelledKind = Schema.Literals(["ADDED", "TAKEN_OFF", "STARTED_OVER", "DONE", "NOTHING_YET", "UNCHANGED"]);
+const Spelled = Schema.Struct({ count: Schema.Number, kind: SpelledKind });
 
+export type SpelledKind = typeof SpelledKind.Type;
 export type DeviceVoiceStatus = typeof Status.Type;
-export type Hearing = { readonly heard: (words: string) => void; readonly partial: (words: string) => void; readonly capturing: (on: boolean) => void };
+export type Hearing = {
+  readonly heard: (words: string) => void;
+  readonly partial: (words: string) => void;
+  readonly capturing: (on: boolean) => void;
+  readonly spelled?: (count: number, kind: SpelledKind) => void;
+};
 
 export interface DeviceVoice {
   status(): Promise<DeviceVoiceStatus>;
@@ -62,6 +70,10 @@ const fromPort = (port: DeviceVoicePort): DeviceVoice => ({
       const heard = Schema.decodeUnknownOption(Level)(event);
       if (heard._tag === "Some") voiceLevel.heard(heard.value.level);
     });
+    const spelled = await port.addListener("spelled", (event) => {
+      const next = Schema.decodeUnknownOption(Spelled)(event);
+      if (next._tag === "Some") hearing.spelled?.(next.value.count, next.value.kind);
+    });
     await port.listen({ spell });
     return async () => {
       await port.stopListening();
@@ -69,6 +81,7 @@ const fromPort = (port: DeviceVoicePort): DeviceVoice => ({
       await sofar.remove();
       await capture.remove();
       await loudness.remove();
+      await spelled.remove();
       voiceLevel.rest();
       hearing.capturing(false);
     };

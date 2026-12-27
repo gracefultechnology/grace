@@ -14,7 +14,15 @@ export function VoiceNoticeDialog({ notice, continueWith, cancel }: {
         <DialogTitle>Talk to Grace</DialogTitle>
         <PageText>{voiceDisclosure}</PageText>
         {notice?.use === "command" && <PageText>Say a Passwords command, such as “Open Passwords.” Keep saved passwords and codes private. Grace uses this recording to recognize the command.</PageText>}
-        <Button variant="tinted" size="pill" onClick={() => { if (notice) continueWith(notice); }}>Continue to Talk</Button>
+        <Button
+          variant="tinted"
+          size="pill"
+          data-story='spec/app/conversation.md, "Story: Talk or type without losing the conversation"'
+          data-quint="talk"
+          onClick={() => { if (notice) continueWith(notice); }}
+        >
+          Continue to Talk
+        </Button>
         <Button variant="plain" size="pill" onClick={cancel}>Cancel</Button>
       </DialogContent>
     </Dialog>

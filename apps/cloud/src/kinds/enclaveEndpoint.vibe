@@ -1,0 +1,42 @@
+// spec/kinds/enclaveEndpoint.md, "Every enclave endpoint operates in Zone 1 with an executed BAA and an audit category"; spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"
+import type { Accepted, Bound, Sender } from "../../gen/_machine.ts"
+import { type Endpoint, type Route, matchesEndpoint, route } from "./endpoint.vibe"
+
+export interface EnclaveEndpoint extends Endpoint {
+  readonly zone: "Zone1" | "Zone2"
+  readonly baaRequired: boolean
+  readonly auditCategory: string
+  readonly allowAnonymous: boolean
+}
+
+export function enclaveRouteKey(method: string, pathname: string): string {
+  return `${method.toUpperCase()} ${pathname}`
+}
+
+export function matchesEnclaveEndpoint(endpoint: EnclaveEndpoint, method: string, pathname: string): boolean {
+  return matchesEndpoint(endpoint, method, pathname)
+}
+
+export function buildEnclaveDispatchTable<Handler>(
+  bindings: ReadonlyArray<readonly [EnclaveEndpoint, Handler]>,
+): ReadonlyMap<string, { readonly endpoint: EnclaveEndpoint; readonly handler: Handler }> {
+  return new Map(
+    bindings.map(([endpoint, handler]) => [enclaveRouteKey(endpoint.method, endpoint.path), { endpoint, handler }]),
+  )
+}
+
+export function bindEnclaveMutation<
+  I extends EnclaveEndpoint,
+  In,
+  Ev extends { readonly type: string },
+  Proof extends Accepted<I["machine"]["spec"], Extract<Ev, { readonly type: I["does"] }>>,
+  Undecoded,
+  Refused,
+  Needs,
+>(
+  bound: Bound<I, In, Ev, I["machine"]["spec"]>,
+  decode: (input: unknown) => Ev!Undecoded,
+  send: (event: Extract<Ev, { readonly type: I["does"] }>, by: Sender<I["as"]>) => Proof!Refused!Needs,
+): Route<I, Proof, Undecoded | Refused, Needs> {
+  return route(bound, decode, send)
+}

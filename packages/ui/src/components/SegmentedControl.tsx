@@ -35,7 +35,7 @@ export function SegmentedControl({ options, value, defaultValue, onValueChange, 
       onValueChange={onValueChange}
       disabled={disabled}
       rovingFocus={!disabled}
-      className={cn("flex gap-2.5 rounded-segment bg-panel", size === "md" ? "p-2" : "p-1.5", disabled && "opacity-40", className)}
+      className={cn("flex w-full min-w-0 rounded-segment bg-panel", size === "md" ? "gap-2.5 p-2" : "gap-1 p-1.5", disabled && "opacity-40", className)}
       {...props}
     >
       {options.map((option) => (
@@ -45,12 +45,12 @@ export function SegmentedControl({ options, value, defaultValue, onValueChange, 
           onClick={(event) => event.currentTarget.dataset.state === "on" && event.preventDefault()}
           className={cn(
             focusRing,
-            "flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-full bg-transparent font-bold whitespace-nowrap text-grace-ink data-[state=on]:bg-card data-[state=on]:text-primary data-[state=on]:shadow-raised",
-            size === "md" ? "h-14 px-[22px] text-body" : "h-14 px-2.5 text-control",
+            "flex min-w-0 flex-1 cursor-pointer items-center justify-center overflow-hidden rounded-full bg-transparent font-bold whitespace-nowrap text-grace-ink data-[state=on]:bg-card data-[state=on]:text-primary data-[state=on]:shadow-raised",
+            size === "md" ? "h-14 gap-2 px-[22px] text-body" : "h-12 gap-1.5 px-2 text-detail sm:h-14 sm:px-2.5 sm:text-control",
           )}
         >
           {option.icon}
-          {option.label}
+          <span className="min-w-0 truncate">{option.label}</span>
         </ToggleGroup.Item>
       ))}
     </ToggleGroup.Root>

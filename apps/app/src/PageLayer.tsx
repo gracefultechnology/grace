@@ -23,7 +23,7 @@ export function PageMeasurer({ runtime, children }: { runtime: Runtime; children
 const area = Part.Area();
 
 export function PageArea({ className }: { className?: string }) {
-  return <div ref={useWatch(area)} aria-hidden className={className} />;
+  return <div ref={useWatch(area)} data-page-area="" aria-hidden className={className} />;
 }
 
 function createControlStore() {

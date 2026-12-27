@@ -33,7 +33,16 @@ export type SwitchProps = Omit<ComponentProps<typeof SwitchPrimitive.Root>, "chi
  */
 export function Switch({ size = "md", className, ...props }: SwitchProps) {
   return (
-    <SwitchPrimitive.Root className={cn(focusRing, track({ size }), "cursor-pointer disabled:cursor-not-allowed disabled:opacity-40", className)} {...props}>
+    <SwitchPrimitive.Root
+      className={cn(
+        focusRing,
+        track({ size }),
+        "relative cursor-pointer after:absolute after:inset-x-0 disabled:cursor-not-allowed disabled:opacity-40",
+        size === "sm" ? "after:-inset-y-[9px]" : "after:-inset-y-[3px]",
+        className,
+      )}
+      {...props}
+    >
       <SwitchPrimitive.Thumb className={knob({ size })} />
     </SwitchPrimitive.Root>
   );

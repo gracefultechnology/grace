@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { ExternalLink, Mail, MapPin, MessageSquare, Phone, ShoppingBag } from "lucide-react";
 import { Button } from "./Button.tsx";
 import { BrowserDialog } from "./BrowserNoticeDialog.tsx";
@@ -16,7 +16,7 @@ export type ExternalAppLabels = {
   close: string;
 };
 
-export type ExternalAppDialogProps = {
+export type ExternalAppDialogProps = Omit<ComponentProps<"div">, "title" | "children" | "ref"> & {
   kind: ExternalAppKind;
   /** What the link names: a phone number, an email address, a place or an app. */
   target: string;
@@ -32,7 +32,6 @@ export type ExternalAppDialogProps = {
   modal?: boolean;
   /** Words to replace, for another language; the rest keep their defaults. */
   labels?: Partial<ExternalAppLabels>;
-  className?: string;
 };
 
 const questions: Record<ExternalAppKind, (target: string) => string> = {
@@ -70,7 +69,7 @@ const shown: ExternalAppKind[] = ["map", "store", "other"];
  * @model spec/app/websiteRequests.md
  * @design packages/design-system/design.md#windows
  */
-export function ExternalAppDialog({ kind, target, canOpen, onContinue, onCancel, open = true, modal = true, labels: words, className }: ExternalAppDialogProps) {
+export function ExternalAppDialog({ kind, target, canOpen, onContinue, onCancel, open = true, modal = true, labels: words, className, ...props }: ExternalAppDialogProps) {
   const labels = { ...defaultLabels, ...words };
   if (!canOpen)
     return (
@@ -83,6 +82,7 @@ export function ExternalAppDialog({ kind, target, canOpen, onContinue, onCancel,
         onEscape={onCancel}
         className={className}
         actions={<Button variant="prominent" size="pill" onClick={onCancel}>{labels.close}</Button>}
+        {...props}
       >
         <PageText className="mt-3.5">{labels.cannotMessage}</PageText>
       </BrowserDialog>
@@ -101,6 +101,7 @@ export function ExternalAppDialog({ kind, target, canOpen, onContinue, onCancel,
           <Button variant="tinted" size="pill" onClick={onCancel}>{labels.cancel}</Button>
         </>
       }
+      {...props}
     >
       {shown.includes(kind) && (
         <Panel className="mt-3.5 px-5 py-4">

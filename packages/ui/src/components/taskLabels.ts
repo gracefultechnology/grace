@@ -51,21 +51,6 @@ export const bookingCheckLabels: OutcomeCheckLabels = {
   status: bookingStatusLabels,
 };
 
-export type PaymentAmountChoiceLabels = {
-  question: string;
-  use: string;
-  keep: string;
-  failed: string;
-  tryAgain: string;
-};
-
-export const paymentAmountChoiceLabels: Omit<PaymentAmountChoiceLabels, "question"> = {
-  use: "Use this amount",
-  keep: "Keep the bill amount",
-  failed: "I couldn't change the amount.",
-  tryAgain: "Shall we try again?",
-};
-
 export type SecretFieldLabels = {
   placeholder: string;
   show: string;
@@ -82,61 +67,6 @@ export const secretFieldLabels: SecretFieldLabels = {
   showName: "Show password",
   hideName: "Hide password",
   send: "Send",
-};
-
-export type TaskStatus = "paused" | "waiting" | "done";
-
-export type TaskCardLabels = Record<TaskStatus, string> & {
-  resume: string;
-  ask: string;
-  stop: string;
-  remove: string;
-  stopQuestion: string;
-  confirmStop: string;
-  keep: string;
-  removeQuestion: string;
-  confirmRemove: string;
-};
-
-export const taskCardLabels: TaskCardLabels = {
-  paused: "Paused",
-  waiting: "Waiting",
-  done: "Done",
-  resume: "Resume",
-  ask: "Ask Grace",
-  stop: "Stop this task",
-  remove: "Remove from list",
-  stopQuestion: "Stop this task? Grace won’t carry on with it. Anything already done on the website stays done.",
-  confirmStop: "Yes, stop it",
-  keep: "Keep it",
-  removeQuestion: "Remove this task from the list?",
-  confirmRemove: "Yes, remove it",
-};
-
-export type TaskFactsLabels = {
-  outcome: string;
-  noOutcome: string;
-  unknown: string;
-  open: string;
-  recheck: string;
-  status: PaymentStatusLabels;
-};
-
-export const billFactsLabels: TaskFactsLabels = {
-  outcome: "Payment",
-  noOutcome: "No payment scheduled",
-  unknown: "Not shown on the website",
-  open: "Open bill",
-  recheck: "Check website again",
-  status: paymentStatusLabels,
-};
-
-export const bookingFactsLabels: TaskFactsLabels = {
-  ...billFactsLabels,
-  outcome: "Booking",
-  noOutcome: "Nothing booked yet",
-  open: "Open website",
-  status: bookingStatusLabels,
 };
 
 export type TaskReviewLabels = {

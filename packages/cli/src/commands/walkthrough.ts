@@ -3,6 +3,7 @@ import { defineCommand } from "../runner.ts";
 import { parseBoundedInt } from "../lib/guards.ts";
 import { resolveLlmConfig } from "../lib/llm.ts";
 import { runWalkthrough } from "../lib/walkthrough-runner.ts";
+import { writeHumanLines } from "./parse.ts";
 
 export const walkthroughCommand = defineCommand({
   name: "walkthrough",
@@ -58,7 +59,8 @@ export const walkthroughCommand = defineCommand({
       description: "Optional file path for zero-PII trajectory.jsonl output",
     },
   },
-  run: async ({ flags }, { rootDir, cwd }) => {
+  run: async ({ flags }, ctx) => {
+    const { rootDir, cwd } = ctx;
     const url = flags.url?.trim() ?? "";
     const goal = flags.goal?.trim() ?? "";
     if (!url || !URL.canParse(url)) {
@@ -104,6 +106,7 @@ export const walkthroughCommand = defineCommand({
     ];
     const data = { provider: llm.provider, model: llm.model, ...result };
     if (!result.ok || result.piiLeakDetected || (result.video && !result.video.valid)) {
+      writeHumanLines(ctx, lines);
       return {
         ok: false,
         message: result.piiLeakDetected

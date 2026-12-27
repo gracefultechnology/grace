@@ -49,6 +49,10 @@ export const deviceWifiStore = (() => {
       const runtime = active;
       if (runtime) await runtime.runPromise(Effect.flatMap(Effect.service(WifiPage), (page) => page.join(Schema.decodeUnknownSync(NetworkSchemas.SecretWifiPassword)(password))));
     },
+    joinSpoken: async () => {
+      const runtime = active;
+      if (runtime) await runtime.runPromise(Effect.flatMap(Effect.service(WifiPage), (page) => page.joinSpoken()));
+    },
     lookAgain: async () => {
       const runtime = active;
       if (runtime) await runtime.runPromise(Effect.flatMap(Effect.service(Machine), (machine) => Effect.ignore(machine.send({ type: "rescan" }, sentBy("Person")))));
@@ -61,8 +65,10 @@ export const deviceWifiStore = (() => {
       const runtime = active;
       if (!runtime) return false;
       return runtime.runPromise(Effect.flatMap(Effect.service(WifiPage), (page) => {
-        const heard = said.toLowerCase();
-        const offer = page.offers.current().nearby.find((o) => o.name.trim() !== "" && heard.includes(o.name.toLowerCase()));
+        const heard = said.trim().toLowerCase();
+        const named = page.offers.current().nearby.filter((o) => o.name.trim() !== "");
+        const offer = named.find((o) => o.name.trim().toLowerCase() === heard)
+          ?? named.find((o) => heard.includes(o.name.toLowerCase()));
         return offer === undefined ? Effect.succeed(false) : Effect.as(page.choose(offer), true);
       }));
     },

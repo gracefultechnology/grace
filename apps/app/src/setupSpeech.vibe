@@ -2,7 +2,7 @@
 import { Machine as Setup, Schemas as SetupSchemas, answerFillMs, answerLeavesMs, answerMovesMs, beforeListeningMs, accountReadyMs, accountSlowMs, canOpenGoogle, checksVolumeFirst, mayStartGoogleSignIn, gapBetweenRecordingsMs, nudgeAfterMs, nudgeLimit, orderOf, quietMoveMs, readingMs, sentenceGapMs, showsSetUp, stageOfNode, waitingScreenMs, quietWaitingScreenMs } from "../gen/app__setup.effect.vibe"
 import { speechRatePercent, volumeChoice } from "../gen/app__preferences.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
-import { type DeviceVoice, deviceVoice, tapLabel } from "./deviceVoice.ts"
+import { type DeviceVoice, type SpelledKind, deviceVoice, tapLabel } from "./deviceVoice.ts"
 import { browserVoice } from "./browserVoice.ts"
 import { type RecordedVoice, paddingOf, recordedVoice, recordingsFor } from "./recordedVoice.ts"
 import { deviceWifiStore } from "./wifiStore.ts"
@@ -10,7 +10,7 @@ import { AccountActions } from "./graceAccount.vibe"
 import { Conversation } from "./conversation.vibe"
 import { SavedDetailsService } from "./savedDetails.vibe"
 import { SetupOnboarding } from "./setupOnboarding.vibe"
-import { type Act, type NodeId, type Outcome, type Piece, type Step, type Talk, afterOutcome, asksLate, heardInPlace, canGoBack, googleOpensDirectly, chatter, heardSoFar, ctxOf, decide, emptyDone, entryOf, expand, joinOutcome, lastOf, liveOf, moved, nodeNow, nodeOf, nudged, sentences, pacePercentOf, piecesOf, questionOf, replyAlone, spellsAloud, spokenText, startTalk, submitted, textSizeOf, toggled, typedInPlace, wentBack, wordCount } from "./setupScript.ts"
+import { type Act, type NodeId, type Outcome, type Piece, type Step, type Talk, afterOutcome, asksLate, heardInPlace, canGoBack, googleOpensDirectly, chatter, heardSoFar, ctxOf, decide, emptyDone, entryOf, expand, joinOutcome, keepsPassword, lastOf, liveOf, moved, nodeNow, nodeOf, nudged, sentences, pacePercentOf, piecesOf, questionOf, replyAlone, spelledCountInPlace, spellsAloud, spokenText, startTalk, submitted, textSizeOf, toggled, typedInPlace, wentBack, wordCount } from "./setupScript.ts"
 import { webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 
@@ -26,7 +26,7 @@ export service SetupSpeech {
 
 type Resume = { parts: readonly Piece[]; index: number; late: boolean }
 type Job = { kind: "turn"; from?: Resume } | { kind: "go"; step: Step | "back"; chip?: string; quiet: boolean } | { kind: "quiet" } | { kind: "outcome"; step: Step }
-type Heard = { kind: "heard"; words: string } | { kind: "partial"; words: string } | { kind: "capturing"; on: boolean } | { kind: "caption"; line: string | undefined; asked: boolean }
+type Heard = { kind: "heard"; words: string } | { kind: "partial"; words: string } | { kind: "capturing"; on: boolean } | { kind: "caption"; line: string | undefined; asked: boolean } | { kind: "spelled"; count: number; spelledKind: SpelledKind }
 
 const calc = <A>(f: () => A) => Effect.orDie(Effect.try(f))
 
@@ -40,8 +40,15 @@ type Services = {
 }
 
 effect function waitForJoin() {
+  const already = try calc(() => joinOutcome(deviceWifiStore.network()))
+  if (already !== undefined) return already
   const changes = Stream.callback<Outcome | undefined>((queue) => acquireRelease(
-    Effect.sync(() => deviceWifiStore.watch(() => { Queue.offerUnsafe(queue, joinOutcome(deviceWifiStore.network())) })),
+    Effect.sync(() => {
+      const unwatch = deviceWifiStore.watch(() => { Queue.offerUnsafe(queue, joinOutcome(deviceWifiStore.network())) })
+      const now = joinOutcome(deviceWifiStore.network())
+      if (now !== undefined) Queue.offerUnsafe(queue, now)
+      return unwatch
+    }),
     (unwatch) => Effect.sync(() => unwatch()),
   ))
   const first = try Effect.timeoutOrElse(Stream.runHead(Stream.filter(changes, (o) => o !== undefined)), { duration: 45_000, orElse: () => Effect.succeed(Option.none()) })
@@ -68,24 +75,28 @@ effect function perform(s: Services, act: Act, step: Step, phone: string) {
     tryPromise(() => deviceWifiStore.join(act.password)) catch () => undefined
     return try waitForJoin()
   }
+  if (act.kind === "joinSpoken") {
+    tryPromise(() => deviceWifiStore.joinSpoken()) catch () => undefined
+    return try waitForJoin()
+  }
   if (act.kind === "sendCode") {
-    const sent = s.accounts.run({ kind: "sendCode", provider: "sms", address: `+1${act.phone}` }) catch () => false
+    const sent = try s.accounts.run({ kind: "sendCode", provider: "sms", address: `+1${act.phone}` })
     return (sent ? "done" : "failed") as Outcome
   }
   if (act.kind === "verify") {
     const code = try calc(() => Schema.decodeUnknownSync(SetupSchemas.SecretSignInCode)(act.code))
-    const verified = s.accounts.run({ kind: "verifyCode", provider: "sms", address: `+1${phone}`, code }) catch () => false
+    const verified = try s.accounts.run({ kind: "verifyCode", provider: "sms", address: `+1${phone}`, code })
     return (verified ? "done" : "failed") as Outcome
   }
   if (act.kind === "redeem") {
     const account = (try s.setup.get()).graceAccount
     if (account.tag !== "GraceSignedIn") return "failed" as Outcome
     const code = try calc(() => Schema.decodeUnknownSync(SetupSchemas.SecretRedemptionCode)(act.plan))
-    const redeemed = s.accounts.run({ kind: "redeemMembershipCode", code, expectedAccountId: account.accountId }) catch () => false
+    const redeemed = try s.accounts.run({ kind: "redeemMembershipCode", code, expectedAccountId: account.accountId })
     return (redeemed ? "done" : "failed") as Outcome
   }
   if (act.kind === "name") {
-    const saved = s.details.saveName(act.name) catch () => false
+    const saved = try s.details.saveName(act.name)
     return (saved ? "done" : "failed") as Outcome
   }
   return "done" as Outcome
@@ -107,11 +118,11 @@ effect function openGoogle(s: Services, talk: SubscriptionRef.SubscriptionRef<Ta
   const opened = s.setup.send({ type: "openGoogle" }) catch () => undefined
   if (opened === undefined) return try googleEnded(s, talk, jobs, "failed")
   if (mayStartGoogleSignIn("TabletGoogleEntry", "ChromeSignInSheet", before.graceAccount)) {
-    const returned = s.accounts.run({ kind: "signIn" }) catch () => false
+    const returned = try s.accounts.run({ kind: "signIn" })
     if (returned) {
       s.setup.send({ type: "googleReturned" }) catch () => undefined
       try SubscriptionRef.update(talk, (now) => ({ ...now, waiting: "account" as const }))
-      s.accounts.run({ kind: "refresh" }) catch () => false
+      try s.accounts.run({ kind: "refresh" })
     }
     const signedOut = (try s.setup.get())
     if (!returned || mayStartGoogleSignIn("TabletGoogleEntry", "ChromeSignInSheet", signedOut.graceAccount)) {
@@ -130,10 +141,15 @@ effect function openGoogle(s: Services, talk: SubscriptionRef.SubscriptionRef<Ta
   }
   const current = try s.setup.get()
   const direct = try calc(() => googleOpensDirectly(current))
-  const connected = direct && (s.accounts.run({ kind: "openAccountPage" }) catch () => false)
+  let openedSecond = false
+  if (direct && !current.googleOpen && canOpenGoogle(current)) {
+    openedSecond = (s.setup.send({ type: "openGoogle" }) catch () => undefined) !== undefined
+    if (openedSecond) try SubscriptionRef.update(talk, (now) => ({ ...now, waiting: undefined }))
+  }
+  const connected = direct && (current.googleOpen || openedSecond) && (try s.accounts.run({ kind: "openAccountPage" }))
   const after = try s.setup.get()
   const outcome: Outcome = connected && after.googleLink.tag === "GoogleLinkConnected" ? "signedIn" : after.facts.online ? (direct ? "closed" : "failed") : "offline"
-  s.setup.send({ type: "googleReturned" }) catch () => undefined
+  if (after.googleOpen) s.setup.send({ type: "googleReturned" }) catch () => undefined
   try googleEnded(s, talk, jobs, outcome)
 }
 
@@ -326,6 +342,7 @@ effect function listen(d: TurnDeps) {
       heard: (words) => { Queue.offerUnsafe(d.events, { kind: "heard", words }) },
       partial: (words) => { Queue.offerUnsafe(d.events, { kind: "partial", words }) },
       capturing: (on) => { Queue.offerUnsafe(d.events, { kind: "capturing", on }) },
+      spelled: (count, spelledKind) => { Queue.offerUnsafe(d.events, { kind: "spelled", count, spelledKind }) },
     }, spell)) catch () => undefined
   }
   if (t.nudge < nudgeLimit && last.id !== "emailSignIn") {
@@ -342,6 +359,18 @@ effect function listen(d: TurnDeps) {
     }
   }
   try Effect.never
+}
+
+effect function waitForReply(update: (f: (t: Talk) => Talk) => void!!, chip: string | undefined, quiet: boolean) {
+  if (quiet) return try Effect.sleep(quietMoveMs)
+  const filled = chip !== undefined
+  if (filled) {
+    try Effect.sleep(answerFillMs)
+    try update((now) => ({ ...now, reply: now.reply === undefined ? undefined : { ...now.reply, phase: "fly" } }))
+  }
+  try Effect.sleep(answerLeavesMs(filled) - (filled ? answerFillMs : 0))
+  try update((now) => ({ ...now, reply: now.reply === undefined ? undefined : { ...now.reply, phase: "leave" } }))
+  try Effect.sleep(answerMovesMs(filled) - answerLeavesMs(filled))
 }
 
 export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect {
@@ -389,6 +418,9 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
       try setPrefs(workspace, { volume: patch.volume, scale: patch.scale, pace: patch.pace, voice: step.voice })
     }
     const landed = try calc(() => lastOf(moving))
+    if (io !== undefined && !(try calc(() => keepsPassword(landed.id))) && ((try calc(() => keepsPassword(from))) || before.trail.some((e) => e.ctx.spokenPasswordCount > 0))) {
+      tryPromise(() => io.clearSpelled()) catch () => undefined
+    }
     try syncStage(services, from, landed.id, step !== "back" && step.skips === true, landed.ctx.skipped)
     try refreshLive()
     const now = try SubscriptionRef.get(talk)
@@ -417,22 +449,12 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     const act = step === "back" ? undefined : step.act
     const acting = act === undefined || step === "back" ? undefined : (try fork.in(scope) perform(services, act, step, phone))
     if (acting !== undefined) try update((now) => ({ ...now, busy: true }))
-    if (quiet) try Effect.sleep(quietMoveMs)
-    else {
-      const filled = chip !== undefined
-      if (filled) {
-        try Effect.sleep(answerFillMs)
-        try update((now) => ({ ...now, reply: now.reply === undefined ? undefined : { ...now.reply, phase: "fly" } }))
-      }
-      try Effect.sleep(answerLeavesMs(filled) - (filled ? answerFillMs : 0))
-      try update((now) => ({ ...now, reply: now.reply === undefined ? undefined : { ...now.reply, phase: "leave" } }))
-      try Effect.sleep(answerMovesMs(filled) - answerLeavesMs(filled))
-    }
+    try waitForReply(update, chip, quiet)
     if (acting === undefined || step === "back") return try onward(step, here, false)
     const outcome = try Fiber.join(acting)
     const latest = try SubscriptionRef.get(talk)
     const ctx = try calc(() => ctxOf(latest))
-    try onward(try calc(() => afterOutcome(step, outcome, ctx, here)), here, act?.kind === "join" || act?.kind === "choose")
+    try onward(try calc(() => afterOutcome(step, outcome, ctx, here)), here, act?.kind === "join" || act?.kind === "joinSpoken" || act?.kind === "choose")
   }
 
   effect function onward(step: Step | "back", here: NodeId, joining: boolean) {
@@ -505,6 +527,17 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
 
   try fork.scoped Stream.runDrain(Stream.switchMap(Stream.fromQueue(jobs), (job) => Stream.fromEffect(Effect.ignore(scoped(run(job))))))
 
+  effect function heardSpelled(count: number, spelledKind: SpelledKind) {
+    const t = try SubscriptionRef.get(talk)
+    if (t.reply !== undefined || !t.started || (try calc(() => lastOf(t))).id !== "password") return
+    m.heardHere += 1
+    try update((now) => spelledCountInPlace(now, count))
+    if (spelledKind === "DONE") return try go({ to: "email", say: "You’re connected!", act: { kind: "joinSpoken" } }, "", undefined, true)
+    if (spelledKind === "NOTHING_YET") return try go({ to: "password", say: "I haven’t got any letters yet. Go ahead.", brief: true }, "", undefined, true)
+    if (spelledKind === "TAKEN_OFF") return try go({ to: "password", say: "Taken off.", brief: true }, "", undefined, true)
+    if (spelledKind === "STARTED_OVER") return try go({ to: "password", say: "Let’s start again. Go ahead.", brief: true }, "", undefined, true)
+  }
+
   try fork.scoped Stream.runForEach(Stream.fromQueue(events), effect (event) => {
     if (event.kind === "caption") try update((t) => ({ ...t, line: event.line, asked: t.asked === true || event.asked, ...(m.alone ? { alone: true, status: "talking" } : {}) }))
     else if (event.kind === "capturing") try update((t) => ({ ...t, status: event.on && t.status !== "talking" && t.reply === undefined ? "listening" : t.status === "listening" ? "idle" : t.status }))
@@ -512,6 +545,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
       m.heardHere += 1
       try update((t) => heardSoFar(t, event.words))
     }
+    else if (event.kind === "spelled") try heardSpelled(event.count, event.spelledKind)
     else try heard(event.words.trim())
   })
 
@@ -579,16 +613,23 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     const t = try SubscriptionRef.get(talk)
     const words = typed.trim()
     if (t.reply !== undefined) return
-    if (words === "") return try go(try calc(() => emptyDone(lastOf(t).id)), "", undefined, true)
     const node = try calc(() => nodeNow(t))
+    if (node.mode === "password" && words === "" && (try calc(() => ctxOf(t))).spokenPasswordCount > 0) {
+      return try go({ to: "email", say: "You’re connected!", act: { kind: "joinSpoken" } }, "", undefined, true)
+    }
+    if (words === "") return try go(try calc(() => emptyDone(lastOf(t).id)), "", undefined, true)
     const step = try calc(() => submitted(node, ctxOf(t), node.mode === "password" ? typed : words))
-    if (step !== undefined) try go(step, words, undefined, true)
+    if (step !== undefined) try go(step, node.mode === "password" ? "" : words, undefined, true)
     else try answer(words, false)
   }
 
   effect function typed(value: string) {
     m.typingNow = true
-    try update((t) => typedInPlace(t, value))
+    const t = try SubscriptionRef.get(talk)
+    if (io !== undefined && (try calc(() => nodeNow(t))).mode === "password" && (try calc(() => ctxOf(t))).spokenPasswordCount > 0) {
+      tryPromise(() => io.clearSpelled()) catch () => undefined
+    }
+    try update((now) => typedInPlace(now, value))
   }
 
   return {

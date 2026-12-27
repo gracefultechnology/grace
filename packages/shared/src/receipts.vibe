@@ -1,0 +1,19 @@
+// spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/vaultCrypto.md, "Story: Pair the senior tablet and enforce zero-knowledge secret isolation"; spec/shared/documentVault.md, "Story: Ingest, sanitize, quarantine secrets, and verify household documents"; spec/shared/calling.md, "Story: Call someone from the tablet"
+import { fileReceipt, type Accepted, type Receipt } from "../gen/_machine.ts"
+import type { Event as AuditEvent } from "../gen/shared__auditLog.effect.vibe"
+
+function sharedRecorder<Spec extends string, Name extends string>(spec: Spec, fixedName: Name) {
+  return <E extends { readonly type: string }>(proof: Accepted<Spec, E>): Receipt<Spec, Name, E["type"]>!! =>
+    Effect.orDie(Effect.try({ try: () => fileReceipt(spec, fixedName, proof), catch: (cause) => cause }))
+}
+
+export const recordAuditLogReceipt = <E extends AuditEvent>(
+  name: "audit-worm-append" | "audit-batch-seal",
+  proof: Accepted<"shared__auditLog", E>,
+): Receipt<"shared__auditLog", "audit-worm-append" | "audit-batch-seal", E["type"]>!! =>
+  Effect.orDie(Effect.try({ try: () => fileReceipt("shared__auditLog", name, proof), catch: (cause) => cause }))
+
+export const recordCareCircleReceipt = sharedRecorder("shared__careCircle", "circle-grant-change")
+export const recordVaultCryptoReceipt = sharedRecorder("shared__vaultCrypto", "vault-envelope-commit")
+export const recordDocumentVaultReceipt = sharedRecorder("shared__documentVault", "doc-visibility-change")
+export const recordCallingReceipt = sharedRecorder("shared__calling", "call-ring-connect")

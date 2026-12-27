@@ -2,7 +2,9 @@
 
 A call across a native bridge from Grace's UI or shell to a host Capacitor
 plugin, adopting Vibestack's `NativeCall` kind (`vibestack/std/kinds/nativeBridge.md`)
-and restricting plugin names to Grace's 11 registered Capacitor plugins. Each
+and restricting plugin names to Grace's 21 registered Capacitor plugins (14 on the
+tablet — including `GraceUpdater`, `GraceScreenCapture`, and `GraceAttestation` —
+and 7 on the Companion — including `GraceScanner`). Each
 owning machine spec declares its bridge calls as instances via
 `import nativeBridge.* from "../kinds/nativeBridge"`, and gen checks every
 instance against the rules below before emitting code.
@@ -38,13 +40,25 @@ pure val gracePlugins: Set[str] = Set(
   "GraceDevice",
   "GracePrivateView",
   "GraceWake",
+  "GraceUpdater",
+  "GraceScreenCapture",
+  "GraceAttestation",
   "ElizaSurfaceManager",
   "ElizaPasswords",
   "ElizaWiFi",
+  "GraceCall",
+  "GraceVoip",
+  "GraceRtc",
+  "GraceVault",
+  "GraceAlerts",
+  "GraceScanner",
+  "Camera",
 )
 ```
 
-### Every native call targets one of Grace's 11 registered Capacitor plugins
+### Every native call targets one of Grace's 21 registered Capacitor plugins
+
+`gracePlugins` holds all 21 active Capacitor plugins across the tablet (`GraceAccount`, `GraceReminders`, `EmbeddedAgent`, `GraceFiles`, `GraceRecords`, `GraceDevice`, `GracePrivateView`, `GraceWake`, `GraceUpdater`, `GraceScreenCapture`, `GraceAttestation`, `ElizaSurfaceManager`, `ElizaPasswords`, `ElizaWiFi`) and the Companion (`GraceCall`, `GraceVoip`, `GraceRtc`, `GraceVault`, `GraceAlerts`, `GraceScanner`, `Camera`).
 
 ```quint
 pure def wfKnownPlugin(c: NativeCall): Set[(str, str)] =

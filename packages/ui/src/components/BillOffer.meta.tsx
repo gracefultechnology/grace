@@ -13,6 +13,7 @@ export const meta: ComponentMeta<BillOfferProps> = {
   args: { ...waterBill, onConfirm: confirm, onDismiss: fn(), onOpen: open },
   examples: {
     Confirmed: { confirmed: true, status: <PaymentStatusBadge status="unknown" /> },
+    PaysItself: { confirmed: true, onOpen: undefined, note: "This one is paid automatically." },
   },
   decorator: (story) => <div className="w-[860px] bg-background p-6">{story()}</div>,
   play: {

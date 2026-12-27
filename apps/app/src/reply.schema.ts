@@ -7,8 +7,21 @@ import type { Recurrence } from "../gen/app__calendar.effect.vibe"
 import type { DeleteScope } from "../gen/app__calendarView.effect.vibe"
 import type { Folder } from "../gen/app__emailItem.effect.vibe"
 import type { GuidedStep } from "../gen/app__workspace.effect.vibe"
-import type { FileTab } from "../gen/app__files.effect.vibe"
-import { WalkthroughStepOperation, WalkthroughTaskKind } from "./walkthrough.schema.ts"
+import type { LibraryApp } from "../gen/app__files.effect.vibe"
+import type { FactKind } from "../gen/app__memory.effect.vibe"
+
+export const WalkthroughTaskKind = Schema.Literals(["PayBill", "BookAppointment", "WebWalkthrough"])
+export type WalkthroughTaskKind = typeof WalkthroughTaskKind.Type
+
+export const WalkthroughStepOperation = Schema.Literals([
+  "click",
+  "fill",
+  "select",
+  "scroll",
+  "follow",
+  "dismissBlocker",
+])
+export type WalkthroughStepOperation = typeof WalkthroughStepOperation.Type
 
 const Words = Schema.Trimmed.check(Schema.isMinLength(1))
 const Day = Schema.String.annotate({ description: "a date written YYYY-MM-DD" }).check(
@@ -18,6 +31,8 @@ const Day = Schema.String.annotate({ description: "a date written YYYY-MM-DD" })
 const Clock = Schema.String.annotate({ description: "a time written HH:MM on a 24-hour clock" }).check(Schema.isPattern(/^([01]\d|2[0-3]):[0-5]\d$/))
 const of = <T extends string>() => <const L extends readonly [T, ...T[]]>(literals: L) => Schema.Literals(literals)
 const Repeat = of<Recurrence>()(["Once", "Weekly", "Monthly"])
+// spec/app/savedDetails.md, "Grace is told which kinds of detail are saved, not what they say"
+const SavedKind = of<FactKind>()(["Name", "ContactEmail", "Phone", "Address", "Preference", "ProviderAssociation", "SignInIdentifier"])
 export const Remind = Schema.Literals(["NoReminder", "HourBefore", "DayBefore"])
 const appointment = {
   title: Words, day: Day, time: Clock, until: Schema.optionalKey(Clock), place: Schema.optionalKey(Words), who: Schema.optionalKey(Words), remind: Schema.optionalKey(Remind),
@@ -26,9 +41,81 @@ const appointment = {
 const action = <const Kind extends string, const Fields extends Schema.Struct.Fields>(kind: Kind, fields: Fields) =>
   Schema.Struct({ kind: Schema.Literal(kind), ...fields })
 
+const Weekdays = Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 }))).annotate({ description: "weekdays for OnDays, Sunday 0 through Saturday 6" })
+
+const careActions = [
+  action("morningCheckIn", { mood: Schema.Literals(["Feeling Well", "A Little Tired", "Need Check-In"]) }),
+  action("approveRemoteHelp", {}),
+  action("stopRemoteSharing", {}),
+  action("playMusic", { station: Schema.optionalKey(Words), stationId: Schema.optionalKey(Words) }),
+  action("pauseMusic", {}),
+  action("removeStation", { station: Words }),
+  action("placeCall", { callee: Words }),
+  action("callFamily", { who: Words }),
+  action("reportHomeHazard", { hazard: Schema.Literals(["GasSmell", "WaterWontStop", "SmokeOrSparks"]) }),
+  action("askSusanForHelp", {}),
+  action("askFamilyForHelp", {}),
+  action("addReminder", {
+    title: Words,
+    timeLabel: Schema.optionalKey(Words),
+    startDate: Schema.optionalKey(Day),
+    days: Schema.optionalKey(Weekdays),
+    notes: Schema.optionalKey(Words),
+    recurrence: Schema.optionalKey(Schema.Literals(["Daily", "OnDays", "Once"])),
+    tellFamily: Schema.optionalKey(Schema.Boolean),
+  }),
+  action("changeReminder", {
+    reminder: Words,
+    timeLabel: Schema.optionalKey(Words),
+    startDate: Schema.optionalKey(Day),
+    days: Schema.optionalKey(Weekdays),
+    recurrence: Schema.optionalKey(Schema.Literals(["Daily", "OnDays", "Once"])),
+  }),
+  action("deleteReminder", { reminder: Words }),
+] as const
+
+export type CareAction = (typeof careActions)[number]["Type"]
+
+export const tapOnlyCareActions = [
+  "approveRemoteHelp",
+  "removeStation",
+  "placeCall",
+  "callFamily",
+  "reportHomeHazard",
+  "askSusanForHelp",
+  "askFamilyForHelp",
+  "changeReminder",
+  "deleteReminder",
+] as const satisfies readonly CareAction["kind"][]
+export const tapOnlyActions = [...tapOnlyCareActions, "keepForLater"] as const
+
+export const ReadPlanStep = Schema.Union([
+  of<GuidedStep["tag"]>()(["ReadMail", "ReadBrowser", "ReadChangedBrowser", "ReadStatement", "ReadCalendar", "SaveMailAppointment"]),
+  action("ReachNamedPage", { target: Words.check(Schema.isMaxLength(128)) }),
+  action("SortPublicListing", {
+    target: Words.check(Schema.isMaxLength(128)),
+    direction: Schema.Literals(["PriceAscending", "PriceDescending"])
+  }),
+  action("SearchPublicSite", { query: Words.check(Schema.isMaxLength(128)) }),
+  action("ReadLatestRecord", {
+    collection: Words.check(Schema.isMaxLength(40), Schema.isPattern(/^[\p{L}]+(?: [\p{L}]+){0,2}$/u)),
+    status: Words.check(Schema.isMaxLength(40), Schema.isPattern(/^[\p{L}]+(?: [\p{L}]+){0,2}$/u)),
+  }),
+])
+
+export const GraceScreen = of<Surface>()([
+  "Home", "Calendar", "Email", "Browser", "Photos", "Documents", "DeviceSettings",
+  "VideoCalling", "Reminders", "Music", "Videos", "Rides", "Delivery", "Services", "Passwords",
+])
+
 export const Action = Schema.Union([
-  action("open", { surface: of<Surface>()(["Home", "Calendar", "Email", "Browser", "Files", "DeviceSettings"]) }),
-  action("showSetting", { page: of<SettingsPage>()(["TextSizeSettings", "BrightnessSettings", "VoiceSettings", "NetworkSettings", "AccountSettings", "EmailCalendarSettings", "AboutSettings"]) }),
+  action("open", { surface: GraceScreen }),
+  action("showSetting", {
+    page: of<SettingsPage>()([
+      "TextSizeSettings", "BrightnessSettings", "VoiceSettings", "NetworkSettings", "AccountSettings",
+      "EmailCalendarSettings", "PeopleWhoHelpSettings", "ShortcutsSettings", "RememberedSettings", "AboutSettings",
+    ]),
+  }),
   action("setTextSize", { size: of<TextSize>()(["Smaller", "StandardText", "Larger", "Largest"]) }),
   action("setPace", { pace: of<Pace>()(["Slower", "Normal", "Faster"]) }),
   action("setVolume", { volume: Schema.Int }),
@@ -38,7 +125,6 @@ export const Action = Schema.Union([
   action("undoSetting", {}),
   action("navigate", { url: Words }),
   action("browse", { control: of<BrowserInput["tag"]>()(["Back", "Forward", "Reload", "NewTab"]) }),
-  action("privateSignIn", {}),
   action("guide", { target: Words, emphasis: Schema.Literals(["point", "instruction", "confirm"]), title: Words, detail: Schema.optionalKey(Words) }),
   action("searchMail", { query: Words }),
   action("openMessage", { message: Words }),
@@ -68,12 +154,17 @@ export const Action = Schema.Union([
   action("dismissReminder", { entry: Words }),
   action("confirmProposal", {}),
   action("cancelProposal", {}),
-  action("findFile", { tab: of<FileTab>()(["Photos", "Documents"]), query: Words }),
+  action("findFile", {
+    tab: of<LibraryApp>()(["Photos", "Documents"]), query: Words, person: Schema.optionalKey(Words), since: Schema.optionalKey(Day), until: Schema.optionalKey(Day),
+    fileKind: Schema.optionalKey(Schema.Literals(["Photo", "Video", "Paper"])),
+  }),
+  action("keepForLater", { task: WalkthroughTaskKind, title: Words, site: Schema.optionalKey(Words), startDate: Schema.optionalKey(Day), timeLabel: Schema.optionalKey(Words) }),
   action("beginTask", { task: WalkthroughTaskKind, goal: Schema.optionalKey(Words), site: Schema.optionalKey(Words), name: Schema.optionalKey(Words), watch: Schema.optionalKey(Schema.Boolean) }),
   action("walkthroughStep", {
     operation: WalkthroughStepOperation,
     target: Words,
     value: Schema.optionalKey(Words),
+    saved: Schema.optionalKey(SavedKind),
     option: Schema.optionalKey(Words),
     direction: Schema.optionalKey(Schema.Literals(["up", "down"])),
   }),
@@ -87,20 +178,9 @@ export const Action = Schema.Union([
   }),
   action("approveCommitment", {}),
   action("declineCommitment", {}),
-  action("proposeReadPlan", { steps: Schema.NonEmptyArray(Schema.Union([
-    of<GuidedStep["tag"]>()(["ReadMail", "ReadBrowser", "ReadChangedBrowser", "ReadStatement", "ReadCalendar", "SaveMailAppointment"]),
-    action("ReachNamedPage", { target: Words.check(Schema.isMaxLength(128)) }),
-    action("SortPublicListing", {
-      target: Words.check(Schema.isMaxLength(128)),
-      direction: Schema.Literals(["PriceAscending", "PriceDescending"])
-    }),
-    action("SearchPublicSite", { query: Words.check(Schema.isMaxLength(128)) }),
-    action("ReadLatestRecord", {
-      collection: Words.check(Schema.isMaxLength(40), Schema.isPattern(/^[\p{L}]+(?: [\p{L}]+){0,2}$/u)),
-      status: Words.check(Schema.isMaxLength(40), Schema.isPattern(/^[\p{L}]+(?: [\p{L}]+){0,2}$/u)),
-    }),
-  ])) }),
+  action("proposeReadPlan", { steps: Schema.NonEmptyArray(ReadPlanStep) }),
   action("fill", { target: Schema.optionalKey(Words), value: Schema.optionalKey(Words) }),
+  ...careActions,
 ])
 
 const [fewest, most] = [2, 3]

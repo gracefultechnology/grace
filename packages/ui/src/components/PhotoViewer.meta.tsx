@@ -21,10 +21,10 @@ export const meta: ComponentMeta<PhotoViewerProps> = {
   decorator: mailScreen,
   play: {
     Default: tapCalls("Next photo", next, { rest: true }),
-    "Couldn’t show": retriesUnshown("Save to Files", retry),
+    "Couldn’t show": retriesUnshown("Save to Photos", retry),
     "Save and Forward refused": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       const canvas = within(canvasElement);
-      await expect(canvas.getByRole("button", { name: "Save to Files" })).toBeDisabled();
+      await expect(canvas.getByRole("button", { name: "Save to Photos" })).toBeDisabled();
       await expect(canvas.queryByRole("button", { name: "Forward" })).toBeNull();
     },
   },

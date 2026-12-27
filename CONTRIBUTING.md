@@ -314,7 +314,7 @@ generated models, which the tools' tarball does not contain.
 The three tool selftest jobs in `ci.yml` run only the listed `vibestack#build` task and generate their scratch
 projects on demand. The packaged CLI test rebuilds from a clean copy of the
 workspace. The nightly check builds the tools during install and generates the
-application in its nightly task graph. Other GitHub Actions jobs use the same strict root
+application in a build step of its own before it checks. Other GitHub Actions jobs use the same strict root
 `gen` task as verification, so a successful install warms the task cache. A failed generation leaves the
 remaining checks runnable and is retried by verification. Generated stories,
 browser build artifacts, compiler declarations and successful test receipts
@@ -491,7 +491,7 @@ configured scopes are in `knip.config.js`, `.madgerc`, `.jscpd.json` and
 | When | Runs |
 |---|---|
 | Pull request or push to `develop` or `main` | All `pnpm verify` tasks on four runners. The product runner checks the application, documents and examples. Each tool shard has its own runner. After a failure, independent tasks still run and tasks with a failed prerequisite stop. The `verify` status requires all four to pass. |
-| Nightly | Every check fresh under the fixed nightly profile; saved counterexamples become a pull request into the checked branch. Scheduled runs check `develop`. Manual runs check the requested branch, or the default branch for a tag. |
+| Nightly | Every check fresh under the fixed nightly profile, its rules and its property tests on separate runners. The application, CLI, package, component browser and type suites and six application browser shards each run afresh on a runner of their own. A failed build leaves the checks and suites running and still fails the job. The counterexamples the rules check saves become one pull request into the checked branch, and each failing job keeps its traces and screenshots as an artifact named after its suite. Scheduled runs check `develop`. Manual runs check the requested branch, or the default branch for a tag. |
 | Changes to Android build inputs on a pull request or push to `develop` or `main` | `.github/workflows/android.yml` builds the APKs for each ABI and stages the x86_64 launcher and browser for Cuttlefish |
 
 Each row's budget is in [Seeds and budgets](#seeds-and-budgets). A failing

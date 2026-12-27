@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Schema } from "effect";
@@ -40,9 +40,15 @@ const fleet = process.env.GRACE_BILLWORLD_DIR
       cohortSetting: process.env.GRACE_BILLWORLD_COHORT,
     }))
   : undefined;
+const localJourney = !process.env.GRACE_BROWSER_BENCHMARK_FILE && !fleet && process.env.GRACE_BILLWORLD_RELEASED_DIR === undefined;
+const localStart = "https://www.power.localhost/ground/shapes/menu.html";
+const localResults = ".cache/grace-local";
 const definitions: unknown = process.env.GRACE_BROWSER_BENCHMARK_FILE
   ? JSON.parse(readFileSync(process.env.GRACE_BROWSER_BENCHMARK_FILE, "utf8"))
-  : fleet?.definitions ?? [];
+  : fleet?.definitions ?? (localJourney ? [{
+      taskId: "local-help", intent: "Show me the help link on this page.", startUrl: localStart,
+      fixtureChoice: "Help (address has query parameters)", receipt: join(localResults, randomUUID() + ".json"),
+    }] : []);
 const runs = Schema.decodeUnknownSync(Schema.Array(BenchmarkDefinition), { onExcessProperty: "error" })(Array.isArray(definitions) ? definitions : [definitions]);
 if (runs.some(({ requiredStep, intent, chat, evaluator, siteStorageState, fixtureChoice, exploratory }) =>
   requiredStep === "SearchPublicSite" && (!publicSearchQuery(intent) || chat !== "upstream" || evaluator !== "webarena" ||
@@ -275,6 +281,12 @@ async function benchmarkSurface(context: BrowserCommandContext, action: SiteActi
         userAssisted = hasUserAssistedSearch(observation, run.publicSearch, { url: frame.url, documentId: frame.loaderId });
       }
       const receipt = { ...observation, grade, webArena: webArenaGrade, ...(publicSearch && { userAssisted }) };
+      if (localJourney) {
+        mkdirSync(localResults, { recursive: true });
+        if (action.outcome.failure === undefined && (run.decisions === 0 || action.outcome.ringTap !== true ||
+          run.site?.page.url() !== new URL("topic.html?help", localStart).href || !action.outcome.graceTerminal))
+          throw new Error("The local read plan did not guide a tap to the checked help page");
+      }
       if (fleet) fleet.record(definition.taskId, receipt);
       else writeFileSync(definition.receipt, `${JSON.stringify(receipt, null, 2)}\n`, { flag: "wx", mode: 0o600 });
       if (webArenaGrade && action.outcome.failure === undefined) {
@@ -302,7 +314,8 @@ async function benchmarkSurface(context: BrowserCommandContext, action: SiteActi
   if (action.kind === "open") {
     const start = new URL(action.url);
     const { origin } = start;
-    if (start.href !== new URL(definition.startUrl).href || start.protocol !== "https:" || !["127.0.0.1", "localhost"].includes(start.hostname) || existing)
+    const allowed = localJourney ? start.href === localStart : ["127.0.0.1", "localhost"].includes(start.hostname);
+    if (start.href !== new URL(definition.startUrl).href || start.protocol !== "https:" || !allowed || existing)
       throw new Error("A benchmark instance opens one local synthetic website");
     const storage = definition.siteStorageState === undefined ? undefined
       : Schema.decodeUnknownSync(SiteState)(JSON.parse(readFileSync(definition.siteStorageState, "utf8")));
@@ -313,6 +326,7 @@ async function benchmarkSurface(context: BrowserCommandContext, action: SiteActi
     const options = {
       ...fixtureContextOptions,
       ignoreHTTPSErrors: true,
+      ...(localJourney && { proxy: { server: context.project.getProvidedContext().groundProxy, bypass: "<-loopback>" } }),
       ...(storage && { storageState: { cookies: [...storage.cookies], origins: storage.origins.map(({ origin, localStorage }) => ({ origin, localStorage: [...localStorage] })) } }),
     };
     const browser = await chromium.newContext(options);

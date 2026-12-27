@@ -1,0 +1,182 @@
+// spec/companion/vaultManager.md, "Face ID on a verified phone opens the switches, and a failed attestation closes them at once"; spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"; spec/companion/vaultManager.md, "The Activity log opens on a verified phone, and its record only grows"
+import {
+  canEditHouseholdParity,
+  canInspectAuditLog,
+  canUnlockVault,
+  vaultAuthenticateBiometric,
+  vaultVerifyAttestation,
+  type Machine,
+} from "../../gen/companion__vaultManager.effect.vibe"
+import { attestationHostSender } from "../actors.auth.vibe"
+import {
+  EDITOR_ROLES,
+  PRIMARY_ROLES,
+  newId,
+  type CompanionAboutHerState,
+  type CompanionActivityLogState,
+  type CompanionHouseholdParityState,
+  type SavedDetailItem,
+  type TabletAccessibilityPrefs,
+} from "../companionTypes.ts"
+import { recordVaultManagerReceipt } from "../receipts.vibe"
+import { invokeNativeCall } from "../kinds/nativeBridge.vibe"
+import type { CompanionNativeBridge } from "../nativePlugins.ts"
+import type { EnclaveClient } from "../enclaveClient.vibe"
+import { ActionRefused, actorFor, ensureAllowed, type CompanionSession } from "./session.vibe"
+import type { ReactiveStore } from "./reactiveStore.ts"
+
+export service ActivityLogStore {
+  static readonly key = "@repo/companion/ActivityLogStore"
+  readonly store: ReactiveStore<CompanionActivityLogState>
+}
+
+export service HouseholdParityStore {
+  static readonly key = "@repo/companion/HouseholdParityStore"
+  readonly store: ReactiveStore<CompanionHouseholdParityState>
+}
+
+export service AboutHerStore {
+  static readonly key = "@repo/companion/AboutHerStore"
+  readonly store: ReactiveStore<CompanionAboutHerState>
+}
+
+interface SaveDetailInput {
+  readonly id?: string
+  readonly label: string
+  readonly value: string
+}
+
+const UNREADABLE = "Couldn't read what's already saved, so nothing was changed."
+
+export function makeVaultActions(
+  sessionSvc: CompanionSession.Shape,
+  bridge: CompanionNativeBridge,
+  vault: Machine.Shape,
+  activityLogStore: ReactiveStore<CompanionActivityLogState>,
+  parityStore: ReactiveStore<CompanionHouseholdParityState>,
+  aboutHerStore: ReactiveStore<CompanionAboutHerState>,
+  enclave: EnclaveClient.Shape,
+) {
+  effect function attest() {
+    const attested = try invokeNativeCall(vaultVerifyAttestation, () => bridge.vault.verifyDeviceAttestation())
+    const host = attestationHostSender(attested)
+    if (host === undefined) throw new ActionRefused({ reason: "This device couldn't be verified." })
+    if ((try vault.get()).attestation !== attested.status) {
+      try vault.send({ type: "reportAttestation", nextAttestation: attested.status }, host)
+    }
+  }
+
+  effect function readSaved() {
+    const session = try sessionSvc.get()
+    const saved = try enclave.fetchCircle()
+    try ensureAllowed(
+      session.kind === "Connected" && (!session.householdId || saved.householdId === session.householdId) &&
+        (try sessionSvc.get()) === session,
+      "The signed-in account changed.",
+    )
+    return saved.parity
+  }
+
+  effect function commitSavedDetails(transform: (items: readonly SavedDetailItem[]) => readonly SavedDetailItem[]) {
+    const by = try actorFor(sessionSvc, "vault", EDITOR_ROLES)
+    if ((try vault.get()).attestation !== "AttestationVerified") try attest()
+    try ensureAllowed(
+      canEditHouseholdParity(try vault.get(), "ManageSavedDetails", by),
+      "This device couldn't be verified.",
+    )
+    const { savedDetails } = try readSaved()
+    if (savedDetails === undefined) throw new ActionRefused({ reason: UNREADABLE })
+    const nextDetails = transform(savedDetails)
+    try enclave.syncCircleAction({
+      action: "editHouseholdParity",
+      section: "ManageSavedDetails",
+      data: { savedDetails: nextDetails },
+    })
+    try vault.send({ type: "editHouseholdParity", section: "ManageSavedDetails" }, by)
+    try sync(() => parityStore.update((prev) => ({ ...prev, savedDetails: nextDetails })))
+  }
+
+  return {
+    effect unlockVault() {
+      const by = try actorFor(sessionSvc, "vault", EDITOR_ROLES)
+      try attest()
+      try ensureAllowed(canUnlockVault(try vault.get(), by), "This device couldn't be verified.")
+      const auth = try invokeNativeCall(vaultAuthenticateBiometric, () =>
+        bridge.vault.authenticateBiometric({ reason: "Unlock Grace Household Vault" }),
+      )
+      try ensureAllowed(auth.verified, "Biometric verification was cancelled or failed")
+      const proven = try vault.send({ type: "unlockVault" }, by)
+      try recordVaultManagerReceipt("unlock-vault", proven)
+    },
+    effect lockVault() {
+      const by = try actorFor(sessionSvc, "vault", EDITOR_ROLES)
+      try vault.send({ type: "lockVault" }, by)
+    },
+    effect saveSavedDetail(input: SaveDetailInput) {
+      const label = input.label.trim()
+      const value = input.value.trim()
+      try ensureAllowed(label !== "" && value !== "", "Enter both a label and detail.")
+      const id = input.id && input.id.trim() !== "" ? input.id.trim() : `detail-${newId()}`
+      const nextItem: SavedDetailItem = { id, label, value }
+      try commitSavedDetails((items) =>
+        items.some((item) => item.id === id) ? items.map((item) => (item.id === id ? nextItem : item)) : [...items, nextItem],
+      )
+      return id
+    },
+    effect deleteSavedDetail(detailId: string) {
+      try commitSavedDetails((items) => items.filter((item) => item.id !== detailId))
+    },
+    effect updateTabletAccessibility(patch: Partial<TabletAccessibilityPrefs>) {
+      const by = try actorFor(sessionSvc, "vault", EDITOR_ROLES)
+      if ((try vault.get()).attestation !== "AttestationVerified") try attest()
+      try ensureAllowed(
+        canEditHouseholdParity(try vault.get(), "ManageTabletAccessibility", by),
+        "This device couldn't be verified.",
+      )
+      const { accessibility } = try readSaved()
+      if (accessibility === undefined) throw new ActionRefused({ reason: UNREADABLE })
+      const nextAccessibility: TabletAccessibilityPrefs = { ...accessibility, ...patch }
+      try enclave.syncCircleAction({
+        action: "editHouseholdParity",
+        section: "ManageTabletAccessibility",
+        data: {
+          textSize: nextAccessibility.textSize,
+          speechPace: nextAccessibility.speechPace,
+          quietHoursEnabled: nextAccessibility.quietHoursEnabled,
+          quietHoursStart: nextAccessibility.quietHoursStart,
+          quietHoursEnd: nextAccessibility.quietHoursEnd,
+        },
+      })
+      try vault.send({ type: "editHouseholdParity", section: "ManageTabletAccessibility" }, by)
+      try sync(() => parityStore.update((prev) => ({ ...prev, accessibility: nextAccessibility })))
+    },
+    effect updateAboutHer(patch: Partial<CompanionAboutHerState>) {
+      const by = try actorFor(sessionSvc, "vault", EDITOR_ROLES)
+      if ((try vault.get()).attestation !== "AttestationVerified") try attest()
+      try ensureAllowed(
+        canEditHouseholdParity(try vault.get(), "ManageAboutHer", by),
+        "This device couldn't be verified.",
+      )
+      const { aboutHer } = try readSaved()
+      if (aboutHer === undefined) throw new ActionRefused({ reason: UNREADABLE })
+      const nextAboutHer: CompanionAboutHerState = { ...aboutHer, ...patch }
+      try enclave.syncCircleAction({
+        action: "editHouseholdParity",
+        section: "ManageAboutHer",
+        data: { ...nextAboutHer },
+      })
+      try vault.send({ type: "editHouseholdParity", section: "ManageAboutHer" }, by)
+      try sync(() => aboutHerStore.set(nextAboutHer))
+    },
+    effect readActivityLog() {
+      const by = try actorFor(sessionSvc, "vault", PRIMARY_ROLES)
+      if ((try vault.get()).attestation !== "AttestationVerified") try attest()
+      try ensureAllowed(canInspectAuditLog(try vault.get(), by), "This device couldn't be verified.")
+      const records = try enclave.fetchAuditChain()
+      const proven = try vault.send({ type: "inspectAuditLog" }, by)
+      try sync(() => activityLogStore.set({ records }))
+      try recordVaultManagerReceipt("inspect-audit-log", proven)
+      return records
+    },
+  }
+}

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import type { DeploymentReceipt, StageTarget } from "vibestack/alchemy";
+import type { DeploymentReceipt, StageTarget, verifyDeploymentEndpoints } from "vibestack/alchemy";
 import { defineCommand } from "../runner.ts";
 import { resolveBinCommand, type ResolvedBin } from "../workspace.ts";
 
@@ -17,6 +17,31 @@ interface DeploySummary {
   readonly output?: string;
 }
 
+function hasOkHealthPayload(payload: unknown): boolean {
+  return Boolean(payload && typeof payload === "object" && (payload as Record<string, unknown>).status === "ok");
+}
+
+async function verifyHealthEndpoint(
+  verifyEndpoints: typeof verifyDeploymentEndpoints,
+  baseUrl: string,
+): Promise<DeploymentReceipt> {
+  const apiHealth = await verifyEndpoints(
+    baseUrl,
+    [{ path: "/api/health", expectedStatus: 200, expectJson: hasOkHealthPayload }],
+    { throwOnFailure: false },
+  );
+  if (apiHealth.ok) return apiHealth;
+  if (apiHealth.probes[0]?.status === 404) {
+    const rootHealth = await verifyEndpoints(
+      baseUrl,
+      [{ path: "/health", expectedStatus: 200, expectJson: hasOkHealthPayload }],
+      { throwOnFailure: false },
+    );
+    if (rootHealth.ok) return rootHealth;
+  }
+  return apiHealth;
+}
+
 const MAX_SUMMARY_OUTPUT = 8192;
 
 function resolveAlchemyConfig(rootDir: string): string | undefined {
@@ -28,9 +53,13 @@ function resolveAlchemyConfig(rootDir: string): string | undefined {
 }
 
 function isAppUrl(candidate: string): boolean {
-  return !candidate.includes("alchemy.run")
-    && !candidate.includes("cloudflare.com/client/v4")
-    && !candidate.includes("dash.cloudflare.com");
+  const parsed = URL.parse(candidate);
+  if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) return false;
+  const host = parsed.hostname.toLowerCase();
+  if (host === "alchemy.run" || host.endsWith(".alchemy.run")) return false;
+  if (host === "dash.cloudflare.com") return false;
+  if ((host === "cloudflare.com" || host.endsWith(".cloudflare.com")) && parsed.pathname.startsWith("/client/v4")) return false;
+  return true;
 }
 
 function extractDeployedUrl(output: string): string | undefined {
@@ -144,11 +173,7 @@ export const deployCommand = defineCommand({
     const target = resolveStage({ stage: flags.stage, cwd: ctx.rootDir });
 
     if (flags.verify && flags.url && !flags.destroy && !flags["dry-run"]) {
-      const receipt = await verifyDeploymentEndpoints(
-        flags.url,
-        [{ path: "/", expectedStatus: 200 }],
-        { throwOnFailure: false },
-      );
+      const receipt = await verifyHealthEndpoint(verifyDeploymentEndpoints, flags.url);
       const data: DeploySummary = {
         action: "deploy",
         stage: target.stage,
@@ -167,7 +192,7 @@ export const deployCommand = defineCommand({
       return { ok: false, message: `No alchemy.run.ts found in ${ctx.rootDir}.`, exitCode: 1 };
     }
 
-    const alchemyBin = resolveBinCommand(ctx.rootDir, "alchemy", "alchemy");
+    const alchemyBin = resolveBinCommand(path.dirname(configPath), "alchemy", "alchemy");
     if (!alchemyBin) {
       return { ok: false, message: "alchemy binary not found in node_modules/.bin. Run pnpm install.", exitCode: 1 };
     }
@@ -222,11 +247,7 @@ export const deployCommand = defineCommand({
           exitCode: 1,
         };
       }
-      receipt = await verifyDeploymentEndpoints(
-        detectedUrl,
-        [{ path: "/api/health", expectedStatus: 200 }],
-        { throwOnFailure: false },
-      );
+      receipt = await verifyHealthEndpoint(verifyDeploymentEndpoints, detectedUrl);
     }
 
     const data: DeploySummary = {

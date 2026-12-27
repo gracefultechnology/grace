@@ -1,7 +1,9 @@
 package technology.graceful.grace;
 
 import ai.eliza.plugins.securestore.nativeonly.CloudDeviceAccount;
+import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.net.Uri;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PluginCall;
@@ -18,6 +20,7 @@ final class GraceOwnerRead {
   REMINDERS("/api/v1/calendar-reminders/device"), INBOX_ARRIVAL("/api/v1/eliza/google/gmail/inbox-v1/arrival"),
   PROFILE("/api/v1/user"), BILLING("/api/v1/billing/limits"), PLANS("/api/v1/subscriptions/plans"),
   MOBILE_CONFIG("/api/v1/app-auth/mobile/config"), REDEEM("/api/v1/subscription/redeem", true),
+  CHECKOUT("/api/v1/subscriptions/checkout", true),
   CONNECT_GOOGLE("/api/v1/eliza/google/connect/native", true), DISCONNECT_GOOGLE("/api/v1/eliza/google/disconnect", true);
   final String path;
   final boolean post;
@@ -84,9 +87,10 @@ final class GraceOwnerRead {
      case "billing" -> Endpoint.BILLING;
      case "plans" -> Endpoint.PLANS;
      case "redeem" -> Endpoint.REDEEM;
+     case "checkout" -> Endpoint.CHECKOUT;
      default -> throw new IllegalArgumentException("Invalid account request");
     };
-    int fieldCount = switch (endpoint) { case PROFILE -> 1; case REDEEM -> 4; default -> 2; };
+    int fieldCount = switch (endpoint) { case PROFILE -> 1; case CHECKOUT -> 3; case REDEEM -> 4; default -> 2; };
     if (input.length() != fieldCount) throw new IllegalArgumentException("Invalid account request");
     long generation = GracePasswordsOwner.generation();
     var owner = GracePasswordsOwner.stableSession(context);
@@ -100,6 +104,11 @@ final class GraceOwnerRead {
       throw new IllegalArgumentException("Invalid membership code request");
      payload = new JSONObject().put("code", code).put("idempotencyKey", key).put("expectedAccountId", owner.accountId());
     }
+    if (endpoint == Endpoint.CHECKOUT) {
+     if (!(input.opt("idempotencyKey") instanceof String key) || !key.matches("[A-Za-z0-9._:-]{8,128}"))
+      throw new IllegalArgumentException("Invalid checkout request");
+     payload = new JSONObject().put("planKey", "plus_monthly").put("idempotencyKey", key).put("presentation", "shared");
+    }
     Reply reply = request(endpoint, payload, owner);
     if (endpoint == Endpoint.PROFILE && reply.status() == 200) {
      var profile = new JSONObject(reply.body()).getJSONObject("data");
@@ -110,6 +119,23 @@ final class GraceOwnerRead {
      throw new IllegalStateException("The device account changed");
     call.resolve(new JSObject().put("status", reply.status()).put("body", reply.body()));
    } catch (Exception unavailable) { call.reject("Couldn't read the device account"); }
+  });
+ }
+
+ // spec/app/setup.md, "Paying happens on Stripe's own page, which only her tap opens"
+ static void openPaymentPage(Activity activity, PluginCall call) {
+  var input = call.getData();
+  if (activity == null || input.length() != 1 || !(input.opt("url") instanceof String address)
+      || !(address.startsWith("https://checkout.stripe.com/") || address.equals(BuildConfig.CLOUD_WEB_ORIGIN + "/#account"))) {
+   call.reject("This payment page can't be opened");
+   return;
+  }
+  activity.runOnUiThread(() -> {
+   try {
+    if (activity.isFinishing() || activity.isDestroyed()) throw new IllegalStateException();
+    activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(address)).addCategory(Intent.CATEGORY_BROWSABLE));
+    call.resolve();
+   } catch (Exception unavailable) { call.reject("Couldn't open the payment page"); }
   });
  }
 
@@ -136,7 +162,7 @@ final class GraceOwnerRead {
   connection.setInstanceFollowRedirects(false);
   connection.setUseCaches(false);
   connection.setConnectTimeout(3000);
-  connection.setReadTimeout(5000);
+  connection.setReadTimeout(endpoint == Endpoint.CHECKOUT ? 30_000 : 5000);
   connection.setRequestProperty("Accept", "application/json");
   if (endpoint != Endpoint.MOBILE_CONFIG) connection.setRequestProperty("Authorization", "Bearer " + owner.token());
   return connection;

@@ -1,0 +1,676 @@
+// spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/companion/servicesHub.md, "Story: See Margaret's services and my spending limits on My page"
+import {
+  approveNeedsFaceId,
+  billSheetOf,
+  companionMayStart,
+  hireSheetOf,
+  orderSheetOf,
+  rideSheetOf,
+  spendingLimits,
+} from "../../gen/companion__servicesHub.effect.vibe"
+import {
+  gettingThereFor,
+  rideRefFor,
+  type Machine as SharedCalendarMachine,
+} from "../../gen/companion__sharedCalendar.effect.vibe"
+import { canResolveNeed, type Machine as TodayDigestMachine } from "../../gen/companion__todayDigest.effect.vibe"
+import { vaultAuthenticateBiometric } from "../../gen/companion__vaultManager.effect.vibe"
+import {
+  canCaregiverCoSignBill,
+  canConfigureBillPolicy,
+  canHaltBillPayment,
+  type Machine as BillPayMachine,
+} from "../../gen/concierge__billPayGuardrails.effect.vibe"
+import {
+  canApproveGroceryCart,
+  canCancelGroceryOrder,
+  canConfigureGroceryPolicy,
+  canDeclineGroceryCart,
+  canSetStaple,
+  canSetUpStore,
+  type DeliveryKind,
+  type GroceryChannel,
+  type Machine as DeliveriesMachine,
+  type SubstitutionPolicy,
+} from "../../gen/concierge__groceryAndErrands.effect.vibe"
+import {
+  askOf,
+  canAddTrustedPro,
+  canCancelService,
+  canCompleteService,
+  canDeclineVendorQuote,
+  canMarkArrived,
+  canReleaseAddressAndDispatch,
+  canSetServiceCap,
+  canSetUpServices,
+  priceCeiling,
+  Schemas as HomeServicesSchemas,
+  type Machine as ServicesMachine,
+} from "../../gen/concierge__homeServices.effect.vibe"
+import {
+  canBookRide,
+  canCancelRide,
+  canConfigureRides,
+  canDeclineRide,
+  canPrepareRide,
+  canSetUpRideVendor,
+  homeLegNeeded,
+  Schemas as RideSchemas,
+  type Machine as RidesMachine,
+  type Mobility,
+  type RideProvider,
+  type RiderPhone,
+} from "../../gen/concierge__ridePlanning.effect.vibe"
+import {
+  EDITOR_ROLES,
+  PRIMARY_ROLES,
+  isDateAndTime,
+  newId,
+  type BillCoSignItem,
+  type CompanionBillState,
+  type CompanionCalendarMeta,
+  type CompanionUiMetaState,
+  type HouseholdSession,
+} from "../companionTypes.ts"
+import type { Machine as CareCircleMachine } from "../../gen/shared__careCircle.effect.vibe"
+import { cloudRelayAckSender } from "../actors.auth.vibe"
+import type { EnclaveAck } from "../enclaveAck.ts"
+import type { EnclaveClient } from "../enclaveClient.vibe"
+import { usPhoneNumberFrom } from "@repo/shared"
+import { invokeNativeCall } from "../kinds/nativeBridge.vibe"
+import type { CompanionNativeBridge } from "../nativePlugins.ts"
+import { PLACE_IT, appointmentOn, minutesUntil } from "./calendar.vibe"
+import type { ReactiveStore } from "./reactiveStore.ts"
+import { ActionRefused, actorFor, ensureAllowed, type CompanionSession, type HouseholdRecords } from "./session.vibe"
+import type { TodaySync } from "./today.vibe"
+
+export service BillCoSignStore {
+  static readonly key = "@repo/companion/BillCoSignStore"
+  readonly store: ReactiveStore<CompanionBillState>
+}
+
+interface SetupRideServiceInput {
+  readonly provider: RideProvider
+  readonly riderPhone: RiderPhone
+  readonly mobility: Mobility
+}
+
+interface UpdateSpendingLimitsInput {
+  readonly ridesCents?: number | undefined
+  readonly deliveryCents?: number | undefined
+  readonly servicesCents?: number | undefined
+  readonly askEveryTime?: boolean | undefined
+  readonly billLimitCents?: number | undefined
+}
+
+interface BookAppointmentRideInput {
+  readonly id?: string
+  readonly eventId?: string | undefined
+  readonly destination: string
+  readonly travelMin: number
+  readonly driverNote?: string
+}
+
+const BILL_ROW = "bill"
+
+// spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"
+export function makeServicesReceiver(
+  sessionSvc: CompanionSession.Shape,
+  rides: RidesMachine.Shape,
+  deliveries: DeliveriesMachine.Shape,
+  services: ServicesMachine.Shape,
+  billPay: BillPayMachine.Shape,
+  records: HouseholdRecords.Shape,
+  todaySync: TodaySync,
+  uiMetaStore: ReactiveStore<CompanionUiMetaState>,
+  billStore: ReactiveStore<CompanionBillState>,
+  enclave: EnclaveClient.Shape,
+) {
+  effect function waitingForOk() {
+    return [
+      ...(try rides.get()).rides.filter((ride) => rideSheetOf(ride) === "NeedsYourOk").map((ride) => ride.id),
+      ...(try deliveries.get()).orders.filter((order) => orderSheetOf(order) === "NeedsYourOk").map((order) => order.id),
+      ...(try services.get()).jobs.filter((job) => hireSheetOf(job) === "NeedsYourOk").map((job) => job.id),
+      ...(billSheetOf(try billPay.get()) === "NeedsYourOk" ? [BILL_ROW] : []),
+    ]
+  }
+  return effect function receiveServices(session: HouseholdSession, circleRead: boolean): boolean!! {
+    if (session.kind !== "Connected" || !session.areas.includes("services") ||
+        !EDITOR_ROLES.some((role) => role === session.role)) return false
+    const { householdId } = session
+    effect function receive<R extends { readonly householdId: string }>(
+      read: R!unknown,
+      install: (record: R) => void!!,
+    ) {
+      const record = read catch effect () => undefined
+      if (record === undefined || (householdId && record.householdId !== householdId) ||
+          (try sessionSvc.get()) !== session) return undefined
+      try install(record)
+      return record
+    }
+    const before = try sync(() => billStore.get().websiteReview)
+    const ridesRead = try receive(enclave.fetchRides(), (record) => records.replaceRides(record.state))
+    const deliveriesRead = try receive(enclave.fetchDeliveries(), (record) => records.replaceDeliveries(record.state))
+    const servicesRead = try receive(enclave.fetchHomeServices(), (record) => records.replaceServices(record.state))
+    const billsRead = try receive(enclave.fetchBills(), (record) => records.replaceBills(record.state))
+    if ((try sessionSvc.get()) !== session) return false
+    const now = try Clock.currentTimeMillis
+    const review = billsRead?.websiteReview
+    const websiteReview = review && review.expiresAt > now && review.expiresAt <= now + 15 * 60 * 1000 &&
+      review.state.phase === "AwaitingCaregiverCoSign" ? review : undefined
+    try sync(() => billStore.update((previous) => ({
+      ...previous,
+      websiteReview: previous.websiteReview === before ? websiteReview : previous.websiteReview,
+      billLimitCents: billsRead?.state.householdAutoLimitCents ?? previous.billLimitCents,
+    })))
+    if (circleRead && ridesRead && deliveriesRead && servicesRead && billsRead) {
+      try sync(() => uiMetaStore.update((meta) => ({ ...meta, servicesRead: true })))
+    }
+    const answered = ridesRead ?? deliveriesRead ?? servicesRead ?? billsRead
+    if (answered === undefined) return false
+    try todaySync.receiveCoSigns(session, waitingForOk, answered.enclaveAck)
+    return true
+  }
+}
+
+export type ServicesReceiver = ReturnType<typeof makeServicesReceiver>
+
+effect function coSignAnswered(today: TodayDigestMachine.Shape, refId: string, ack: EnclaveAck) {
+  const relay = cloudRelayAckSender(ack)
+  if (relay !== undefined && canResolveNeed(try today.get(), "CoSignNeed", refId, relay)) {
+    try today.send({ type: "resolveNeed", kind: "CoSignNeed", refId }, relay)
+  }
+}
+
+effect function requireBiometricFaceId(bridge: CompanionNativeBridge, reason: string) {
+  const auth = try invokeNativeCall(vaultAuthenticateBiometric, () =>
+    bridge.vault.authenticateBiometric({ reason }),
+  )
+  try ensureAllowed(auth.verified, "Face ID verification was cancelled or failed.")
+}
+
+interface ServiceMachines {
+  readonly rides: RidesMachine.Shape
+  readonly deliveries: DeliveriesMachine.Shape
+  readonly services: ServicesMachine.Shape
+  readonly billPay: BillPayMachine.Shape
+}
+
+function makeBillCoSignActions(
+  sessionSvc: CompanionSession.Shape,
+  bridge: CompanionNativeBridge,
+  { rides, deliveries, services, billPay }: ServiceMachines,
+  today: TodayDigestMachine.Shape,
+  billStore: ReactiveStore<CompanionBillState>,
+  enclave: EnclaveClient.Shape,
+) {
+  return {
+    // spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"
+    effect decideWebsiteBill(requestId: string, approve: boolean) {
+      const session = try sessionSvc.get()
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      const review = try sync(() => billStore.get().websiteReview)
+      if (!review || review.requestId !== requestId || review.state.phase !== "AwaitingCaregiverCoSign" ||
+          session.kind !== "Connected" || (session.householdId && session.householdId !== review.householdId)) {
+        throw new ActionRefused({ reason: "This bill changed. Review the latest request." })
+      }
+      const { state } = review
+      try ensureAllowed(approve ? canCaregiverCoSignBill(state, by) : canHaltBillPayment(state, by), "No bill is waiting for your OK.")
+      if (approve && (state.askEveryTime || state.serverRecord.amountCents > state.householdAutoLimitCents)) {
+        try requireBiometricFaceId(bridge, "Approve bill over your spending limit")
+      }
+      try ensureAllowed((try sessionSvc.get()) === session && review.expiresAt > (try Clock.currentTimeMillis) &&
+        (try sync(() => billStore.get().websiteReview?.requestId)) === requestId, "This bill changed. Review the latest request.")
+      const ack = try enclave.reviewWebsiteBill(requestId, approve)
+      try ensureAllowed((try sessionSvc.get()) === session && ack.householdId === review.householdId &&
+        ack.requestId === requestId && ack.expiresAt === review.expiresAt && ack.expiresAt > (try Clock.currentTimeMillis) &&
+        ack.state.householdAutoLimitCents === state.householdAutoLimitCents && ack.state.askEveryTime === state.askEveryTime &&
+        ack.state.carePlan === state.carePlan && ack.state.serverRecord.payeeRef === state.serverRecord.payeeRef &&
+        ack.state.serverRecord.amountCents === state.serverRecord.amountCents, "I couldn’t verify the bill decision.")
+      try sync(() => billStore.update((previous) =>
+        previous.websiteReview?.requestId === requestId ? { ...previous, websiteReview: undefined } : previous,
+      ))
+    },
+    effect stageBillForCoSign(item: BillCoSignItem) {
+      try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      try sync(() => billStore.update((current) => ({
+        ...current,
+        bills: [...current.bills.filter((existing) => existing.id !== item.id), item],
+      })))
+    },
+    effect approveBill(billId?: string) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      const currentBills = try sync(() => billStore.get())
+      const staged = billId !== undefined
+        ? currentBills.bills.find((item) => item.id === billId && item.status === "NeedsYourOk")
+        : undefined
+      if (staged !== undefined) {
+        const limits = spendingLimits(try rides.get(), try deliveries.get(), try services.get())
+        if (limits.askEveryTime || staged.amountCents > currentBills.billLimitCents) {
+          try requireBiometricFaceId(bridge, "Approve bill over your spending limit")
+        }
+        try enclave.syncBillDecision({ action: "caregiverCoSignBill" })
+        try sync(() => billStore.update((state) => ({
+          ...state,
+          bills: state.bills.map((item) => (item.id === billId ? { ...item, status: "Approved" } : item)),
+        })))
+        if (canCaregiverCoSignBill(try billPay.get(), by)) {
+          try billPay.send({ type: "caregiverCoSignBill" }, by)
+        }
+        return
+      }
+      const current = try billPay.get()
+      try ensureAllowed(canCaregiverCoSignBill(current, by), "No bill is waiting for your OK.")
+      if (current.askEveryTime || current.serverRecord.amountCents > current.householdAutoLimitCents) {
+        try requireBiometricFaceId(bridge, "Approve bill over your spending limit")
+      }
+      const ack = try enclave.syncBillDecision({ action: "caregiverCoSignBill" })
+      try billPay.send({ type: "caregiverCoSignBill" }, by)
+      try coSignAnswered(today, BILL_ROW, ack)
+    },
+    effect declineBill(billId?: string) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      const staged = billId !== undefined
+        ? (try sync(() => billStore.get())).bills.find((item) => item.id === billId && item.status === "NeedsYourOk")
+        : undefined
+      if (staged !== undefined) {
+        try enclave.syncBillDecision({ action: "haltBillPayment" })
+        try sync(() => billStore.update((state) => ({
+          ...state,
+          bills: state.bills.map((item) => (item.id === billId ? { ...item, status: "Declined" } : item)),
+        })))
+        if (canHaltBillPayment(try billPay.get(), by)) {
+          try billPay.send({ type: "haltBillPayment" }, by)
+        }
+        return
+      }
+      try ensureAllowed(canHaltBillPayment(try billPay.get(), by), "No bill is waiting for your OK.")
+      const ack = try enclave.syncBillDecision({ action: "haltBillPayment" })
+      try billPay.send({ type: "haltBillPayment" }, by)
+      try coSignAnswered(today, BILL_ROW, ack)
+    },
+  }
+}
+
+function makeCoSignActions(
+  sessionSvc: CompanionSession.Shape,
+  bridge: CompanionNativeBridge,
+  { rides, deliveries, services, billPay }: ServiceMachines,
+  calendar: SharedCalendarMachine.Shape,
+  calendarMetaStore: ReactiveStore<CompanionCalendarMeta>,
+  today: TodayDigestMachine.Shape,
+  billStore: ReactiveStore<CompanionBillState>,
+  enclave: EnclaveClient.Shape,
+) {
+  return {
+    effect approveRide(rideId: string, homeId?: string) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      const rs = try rides.get()
+      const ds = try deliveries.get()
+      const ss = try services.get()
+      const ride = rs.rides.find((item) => item.id === rideId)
+      if (ride === undefined) throw new ActionRefused({ reason: "That ride isn't available anymore." })
+      const totalCents = ride.quote.fareMaxCents + (ride.returnMode === "NoReturn" ? 0 : ride.quote.returnFareCents)
+      if (approveNeedsFaceId("ARide", totalCents, spendingLimits(rs, ds, ss))) {
+        try requireBiometricFaceId(bridge, "Approve ride over your spending limit")
+      }
+      const nextHomeId = homeLegNeeded(ride) ? (homeId && homeId.trim() !== "" ? homeId.trim() : `${rideId}-home`) : ""
+      try ensureAllowed(canBookRide(rs, rideId, nextHomeId, by), "That ride can't be booked right now.")
+      const ack = try enclave.syncRide({ action: "bookRide", id: rideId })
+      try rides.send({ type: "bookRide", id: rideId, homeId: nextHomeId }, by)
+      try coSignAnswered(today, rideId, ack)
+    },
+    effect declineRide(rideId: string) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      try ensureAllowed(canDeclineRide(try rides.get(), rideId, by), "That ride isn't waiting for your OK.")
+      const ack = try enclave.syncRide({ action: "declineRide", id: rideId })
+      try rides.send({ type: "declineRide", id: rideId }, by)
+      try coSignAnswered(today, rideId, ack)
+    },
+    effect cancelRide(rideId: string) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      try ensureAllowed(canCancelRide(try rides.get(), rideId, by), "That ride can't be cancelled now.")
+      try enclave.syncRide({ action: "cancelRide", id: rideId })
+      try rides.send({ type: "cancelRide", id: rideId }, by)
+    },
+    // spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment"
+    effect bookAppointmentRide(input: BookAppointmentRideInput) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      const rs = try rides.get()
+      const { id: eventId, event, way, date, time } = try appointmentOn(calendar, calendarMetaStore, input.eventId)
+      const shown = gettingThereFor(way, rs, rideRefFor(rs, eventId ?? "", event.title))
+      try ensureAllowed(companionMayStart("ARide", shown), "A ride can't be booked for this appointment right now.")
+      try ensureAllowed(isDateAndTime(date, time), PLACE_IT)
+      const { tabletZone } = try sync(() => calendarMetaStore.get())
+      const whenMin = Date.parse(`${date}T${time}:00Z`) / 60_000
+      const clock = whenMin - minutesUntil(date, time, tabletZone, try Clock.currentTimeMillis)
+      const returnAtMin = whenMin + 90
+      const calendarRef = eventId ?? event.title
+      const id = input.id && input.id.trim() !== "" ? input.id.trim() : `ride-${newId()}`
+      const destination = input.destination.trim()
+      const driverNote = input.driverNote?.trim() || "Front door"
+      try ensureAllowed(
+        canPrepareRide(
+          { ...rs, clock },
+          id,
+          "MedicalAppointment",
+          destination,
+          calendarRef,
+          "ArriveBy",
+          whenMin,
+          input.travelMin,
+          "ReturnAt",
+          returnAtMin,
+          by,
+        ),
+        "Check the appointment time and ride setup before booking.",
+      )
+      const rideParams = {
+        id,
+        purpose: "MedicalAppointment" as const,
+        destination,
+        calendarRef,
+        whenMode: "ArriveBy" as const,
+        whenMin,
+        travelMin: input.travelMin,
+        returnMode: "ReturnAt" as const,
+        returnAtMin,
+        driverNote,
+      }
+      try enclave.syncRide({ action: "prepareRide", ...rideParams })
+      try rides.send(
+        {
+          type: "prepareRide",
+          ...rideParams,
+          medicalNote: Schema.decodeUnknownSync(RideSchemas.SecretMedicalNote)(""),
+        },
+        by,
+      )
+      return id
+    },
+    effect approveOrder(orderId: string) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      const rs = try rides.get()
+      const ds = try deliveries.get()
+      const ss = try services.get()
+      const order = ds.orders.find((item) => item.id === orderId)
+      if (order === undefined) throw new ActionRefused({ reason: "That order isn't available anymore." })
+      if (approveNeedsFaceId("AnOrder", order.totalCents, spendingLimits(rs, ds, ss))) {
+        try requireBiometricFaceId(bridge, "Approve order over your spending limit")
+      }
+      try ensureAllowed(
+        canApproveGroceryCart(ds, orderId, order.revision, by),
+        "That order isn't waiting for your OK.",
+      )
+      const ack = try enclave.syncDelivery({ action: "approveGroceryCart", id: orderId, rev: order.revision })
+      try deliveries.send({ type: "approveGroceryCart", id: orderId, rev: order.revision }, by)
+      try coSignAnswered(today, orderId, ack)
+    },
+    effect declineOrder(orderId: string) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      try ensureAllowed(canDeclineGroceryCart(try deliveries.get(), orderId, by), "That order isn't waiting for your OK.")
+      const ack = try enclave.syncDelivery({ action: "declineGroceryCart", id: orderId })
+      try deliveries.send({ type: "declineGroceryCart", id: orderId }, by)
+      try coSignAnswered(today, orderId, ack)
+    },
+    effect cancelOrder(orderId: string) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      try ensureAllowed(canCancelGroceryOrder(try deliveries.get(), orderId, by), "That order can't be cancelled here.")
+      try enclave.syncDelivery({ action: "cancelGroceryOrder", id: orderId })
+      try deliveries.send({ type: "cancelGroceryOrder", id: orderId }, by)
+    },
+    effect approveHire(jobId: string, proId: string) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      const rs = try rides.get()
+      const ds = try deliveries.get()
+      const ss = try services.get()
+      const job = ss.jobs.find((item) => item.id === jobId)
+      if (job === undefined) throw new ActionRefused({ reason: "That service request isn't available anymore." })
+      try ensureAllowed(job.phase === "AwaitingCoSign", "That hire isn't waiting for your OK.")
+      const ask = askOf(ss, jobId, proId)
+      const totalCents = priceCeiling(ask.priceKind, ask.priceCents, ask.priceHiCents)
+      if (approveNeedsFaceId("AHire", totalCents, spendingLimits(rs, ds, ss))) {
+        try requireBiometricFaceId(bridge, "Approve home service over your spending limit")
+      }
+      try ensureAllowed(canReleaseAddressAndDispatch(ss, jobId, proId, by), "That hire can't be approved right now.")
+      const ack = try enclave.syncHomeService({ action: "releaseAddressAndDispatch", jobId, proId })
+      try services.send({ type: "releaseAddressAndDispatch", jobId, proId }, by)
+      try coSignAnswered(today, jobId, ack)
+    },
+    effect declineHire(jobId: string) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      try ensureAllowed(canDeclineVendorQuote(try services.get(), jobId, by), "That hire isn't waiting for your OK.")
+      const ack = try enclave.syncHomeService({ action: "declineVendorQuote", jobId })
+      try services.send({ type: "declineVendorQuote", jobId }, by)
+      try coSignAnswered(today, jobId, ack)
+    },
+    effect markServiceArrived(jobId: string) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      try ensureAllowed(canMarkArrived(try services.get(), jobId, by), "That visit isn't booked right now.")
+      try enclave.syncHomeService({ action: "markArrived", jobId })
+      try services.send({ type: "markArrived", jobId }, by)
+    },
+    effect completeServiceVisit(jobId: string, invoiceRef?: string) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      const resolvedInvoice = invoiceRef?.trim() ?? ""
+      try ensureAllowed(canCompleteService(try services.get(), jobId, resolvedInvoice, by), "Mark that they arrived first.")
+      try enclave.syncHomeService({ action: "completeService", jobId, invoiceRef: resolvedInvoice })
+      try services.send({ type: "completeService", jobId, invoiceRef: resolvedInvoice }, by)
+    },
+    effect cancelServiceVisit(jobId: string) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      try ensureAllowed(canCancelService(try services.get(), jobId, by), "That visit can't be cancelled now.")
+      try enclave.syncHomeService({ action: "cancelService", jobId })
+      try services.send({ type: "cancelService", jobId }, by)
+    },
+    ...makeBillCoSignActions(
+      sessionSvc,
+      bridge,
+      { rides, deliveries, services, billPay },
+      today,
+      billStore,
+      enclave,
+    ),
+  }
+}
+
+function makeServiceSetupActions(
+  sessionSvc: CompanionSession.Shape,
+  { rides, deliveries, services, billPay }: ServiceMachines,
+  circle: CareCircleMachine.Shape,
+  uiMetaStore: ReactiveStore<CompanionUiMetaState>,
+  billStore: ReactiveStore<CompanionBillState>,
+  enclave: EnclaveClient.Shape,
+) {
+  effect function requireServicesRead() {
+    try ensureAllowed(try sync(() => uiMetaStore.get().servicesRead), "Couldn't load the current limits. Try again.")
+  }
+  return {
+    effect setupRideService(input: SetupRideServiceInput) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      try requireServicesRead()
+      const rs = try rides.get()
+      try ensureAllowed(input.riderPhone !== "NoRiderPhone", "Choose a phone the driver can reach.")
+      if (canSetUpRideVendor(rs, input.provider, by)) {
+        try enclave.syncRide({ action: "setUpRideVendor", provider: input.provider })
+        try rides.send({ type: "setUpRideVendor", provider: input.provider }, by)
+      }
+      const updated = try rides.get()
+      try ensureAllowed(
+        canConfigureRides(updated, updated.fareCapCents, updated.askEveryTime, input.mobility, input.riderPhone, by),
+        "Rides couldn't be configured.",
+      )
+      try enclave.syncRide({
+        action: "configureRides",
+        fareCapCents: updated.fareCapCents,
+        askEveryTime: updated.askEveryTime,
+        mobility: input.mobility,
+        riderPhone: input.riderPhone,
+      })
+      try rides.send(
+        {
+          type: "configureRides",
+          fareCapCents: updated.fareCapCents,
+          askEveryTime: updated.askEveryTime,
+          mobility: input.mobility,
+          riderPhone: input.riderPhone,
+        },
+        by,
+      )
+    },
+    effect setupDeliveryStore(kind: DeliveryKind, channel: GroceryChannel) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      try ensureAllowed(canSetUpStore(try deliveries.get(), kind, channel, by), "That store is already connected.")
+      try enclave.syncDelivery({ action: "setUpStore", kind, channel })
+      try deliveries.send({ type: "setUpStore", kind, channel }, by)
+    },
+    effect addGroceryStaple(stapleName: string, everyDays: number) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      const trimmed = stapleName.trim()
+      try ensureAllowed(canSetStaple(try deliveries.get(), trimmed, everyDays, by), "Enter a new grocery item and frequency.")
+      try enclave.syncDelivery({ action: "setStaple", stapleName: trimmed, everyDays })
+      try deliveries.send({ type: "setStaple", stapleName: trimmed, everyDays }, by)
+    },
+    effect setDeliverySubstitution(policy: SubstitutionPolicy) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      try requireServicesRead()
+      const ds = try deliveries.get()
+      try ensureAllowed(
+        canConfigureGroceryPolicy(ds, ds.spendCapCents, ds.askEveryTime, policy, by),
+        "Couldn't update delivery preference.",
+      )
+      try enclave.syncDelivery({
+        action: "configureGroceryPolicy",
+        spendCapCents: ds.spendCapCents,
+        askEveryTime: ds.askEveryTime,
+        policy,
+      })
+      try deliveries.send(
+        { type: "configureGroceryPolicy", spendCapCents: ds.spendCapCents, askEveryTime: ds.askEveryTime, policy },
+        by,
+      )
+    },
+    effect setupHomeServices(homeAddress: string) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      const trimmed = homeAddress.trim()
+      try ensureAllowed(trimmed !== "", "Enter her home address to turn on Services.")
+      try ensureAllowed(canSetUpServices(try services.get(), by), "Services are already set up.")
+      try enclave.syncHomeService({ action: "setUpServices", homeAddress: trimmed })
+      try services.send(
+        { type: "setUpServices", homeAddress: Schema.decodeUnknownSync(HomeServicesSchemas.SecretHomeAddress)(trimmed) },
+        by,
+      )
+      try sync(() => uiMetaStore.update((meta) => ({ ...meta, serviceHomeAddress: trimmed })))
+    },
+    effect addTrustedPro(proId: string, phoneInput: string) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      const trimmed = proId.trim()
+      const phone = usPhoneNumberFrom(phoneInput) ?? ""
+      try ensureAllowed(phone !== "", "Enter the business's US phone number.")
+      try ensureAllowed(canAddTrustedPro(try services.get(), trimmed, phone, by), "That pro is already on your trusted list.")
+      try enclave.syncHomeService({ action: "addTrustedPro", proId: trimmed, phone })
+      try services.send({ type: "addTrustedPro", proId: trimmed, phone }, by)
+    },
+    effect updateSpendingLimits(input: UpdateSpendingLimitsInput) {
+      const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
+      try requireServicesRead()
+      const rs = try rides.get()
+      const ds = try deliveries.get()
+      const ss = try services.get()
+      const bp = try billPay.get()
+      const ride = { capCents: input.ridesCents ?? rs.fareCapCents, ask: input.askEveryTime ?? rs.askEveryTime }
+      const delivery = { capCents: input.deliveryCents ?? ds.spendCapCents, ask: input.askEveryTime ?? ds.askEveryTime }
+      const service = { capCents: input.servicesCents ?? ss.serviceCapCents, ask: input.askEveryTime ?? ss.askEveryTime }
+      const { carePlan } = try circle.get()
+      const primary = actorFor(sessionSvc, "services", PRIMARY_ROLES) catch effect () => undefined
+      try ensureAllowed(primary !== undefined || input.billLimitCents === undefined, "Your role in this household can't do that.")
+      const bill = {
+        autoLimitCents: input.billLimitCents ?? bp.householdAutoLimitCents,
+        askEveryTime: input.askEveryTime ?? (ds.askEveryTime && ss.askEveryTime),
+        carePlan,
+      }
+      const billChanged = primary !== undefined &&
+        (bill.autoLimitCents !== bp.householdAutoLimitCents || bill.askEveryTime !== bp.askEveryTime)
+      const billSettable = primary !== undefined &&
+        canConfigureBillPolicy(bp, bill.autoLimitCents, bill.askEveryTime, carePlan, primary)
+      const ridesConfigured = rs.riderPhone !== "NoRiderPhone"
+      const ridesChanged = ride.capCents !== rs.fareCapCents || ride.ask !== rs.askEveryTime
+      const ridesValid = ridesConfigured
+        ? canConfigureRides(rs, ride.capCents, ride.ask, rs.mobility, rs.riderPhone, by)
+        : Number.isInteger(ride.capCents) && ride.capCents >= 0
+      const deliveryChanged = delivery.capCents !== ds.spendCapCents || delivery.ask !== ds.askEveryTime
+      const serviceChanged = service.capCents !== ss.serviceCapCents || service.ask !== ss.askEveryTime
+      try ensureAllowed(
+        ridesValid &&
+          canConfigureGroceryPolicy(ds, delivery.capCents, delivery.ask, ds.substitution, by) &&
+          canSetServiceCap(ss, service.capCents, service.ask, by) &&
+          (input.billLimitCents === undefined || input.billLimitCents > 0),
+        "Enter valid spending limits above $0.",
+      )
+      const saved: string[] = []
+      const unsaved = [
+        ...(billChanged && billSettable ? ["bills"] : []),
+        ...(ridesConfigured && ridesChanged ? ["rides"] : []),
+        ...(deliveryChanged ? ["delivery"] : []),
+        ...(serviceChanged ? ["services"] : []),
+      ]
+      effect function save<E>(name: string, change: void!E) {
+        if (!unsaved.includes(name)) return
+        change catch effect (cause) => {
+          if (saved.length === 0) throw cause
+          const names = new Intl.ListFormat("en")
+          throw new ActionRefused({
+            reason: `Your choices for ${names.format(saved)} were saved, but not for ${names.format(unsaved)}. Try again.`,
+          })
+        }
+        saved.push(...unsaved.splice(unsaved.indexOf(name), 1))
+      }
+      try save("bills", effect {
+        if (primary === undefined) return
+        try enclave.syncBillDecision({ action: "configureBillPolicy", ...bill })
+        try billPay.send({ type: "configureBillPolicy", ...bill }, primary)
+        try sync(() => billStore.update((prev) => ({ ...prev, billLimitCents: bill.autoLimitCents })))
+      })
+      try save("rides", effect {
+        const configured = {
+          fareCapCents: ride.capCents, askEveryTime: ride.ask, mobility: rs.mobility, riderPhone: rs.riderPhone,
+        }
+        try enclave.syncRide({ action: "configureRides", ...configured })
+        try rides.send({ type: "configureRides", ...configured }, by)
+      })
+      try save("delivery", effect {
+        const configured = { spendCapCents: delivery.capCents, askEveryTime: delivery.ask, policy: ds.substitution }
+        try enclave.syncDelivery({ action: "configureGroceryPolicy", ...configured })
+        try deliveries.send({ type: "configureGroceryPolicy", ...configured }, by)
+      })
+      try save("services", effect {
+        const configured = { serviceCapCents: service.capCents, askEveryTime: service.ask }
+        try enclave.syncHomeService({ action: "setServiceCap", ...configured })
+        try services.send({ type: "setServiceCap", ...configured }, by)
+      })
+      const billsAsked = input.billLimitCents !== undefined || input.askEveryTime !== undefined
+      return {
+        ridesSaved: ridesConfigured || !ridesChanged,
+        billsSaved: billSettable || !billChanged || !billsAsked,
+      }
+    },
+  }
+}
+
+export function makeServicesHubActions(
+  sessionSvc: CompanionSession.Shape,
+  bridge: CompanionNativeBridge,
+  machines: ServiceMachines,
+  calendar: SharedCalendarMachine.Shape,
+  calendarMetaStore: ReactiveStore<CompanionCalendarMeta>,
+  today: TodayDigestMachine.Shape,
+  circle: CareCircleMachine.Shape,
+  uiMetaStore: ReactiveStore<CompanionUiMetaState>,
+  billStore: ReactiveStore<CompanionBillState>,
+  enclave: EnclaveClient.Shape,
+) {
+  return {
+    ...makeCoSignActions(sessionSvc, bridge, machines, calendar, calendarMetaStore, today, billStore, enclave),
+    ...makeServiceSetupActions(sessionSvc, machines, circle, uiMetaStore, billStore, enclave),
+  }
+}

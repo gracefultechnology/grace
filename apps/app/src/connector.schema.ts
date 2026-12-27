@@ -46,12 +46,12 @@ export const WireEvent = Schema.Struct({
   attendees: Schema.Array(Schema.Struct({ email: NullableText, displayName: NullableText, self: Flag })),
   seriesId: optional(NullableText), reminders: optional(Schema.Struct({ useDefault: Flag, overrides: optional(Reminders) })),
 })
-export const Feed = Schema.Struct({ events: Schema.Array(WireEvent), defaultReminders: optional(Reminders), nextPageToken: optional(NullableText) })
+export const Feed = Schema.Struct({ events: Schema.Array(WireEvent), supportsReminderOverrides: optional(Flag), defaultReminders: optional(Reminders), nextPageToken: optional(NullableText) })
 export const Stored = Schema.Struct({ event: WireEvent })
 const SessionId = Text.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,128}$/))
 export const Session = Schema.Struct({ sessionId: SessionId, pageUrl: Text, embeddable: optional(Flag) })
 export const SessionOutcome = Schema.Struct({
-  status: Schema.Literals(["allowed", "cancelled", "refused"]), address: optional(Text),
+  status: Schema.Literals(["allowed", "cancelled", "refused", "needsApproval"]), address: optional(Text),
   granted: optional(Schema.Struct({ mail: Flag, calendar: Flag, contacts: Flag })),
 })
-export const OtherCheck = Schema.Struct({ outcome: Schema.Literals(["allowed", "passwordRefused", "needsServers", "refused"]), address: Text })
+export const OtherCheck = Schema.Struct({ outcome: Schema.Literals(["allowed", "passwordRefused", "needsServers", "refused"]), reason: optional(Text), address: Text })

@@ -95,6 +95,17 @@ export function instant(n: number, minutes: number, timeZone?: string) {
   return gapShift > 0 ? desired - offsetBefore : second
 }
 
+// spec/app/calendar.md, "Story: Keep repeating entries distinct"
+export function firstOccurrenceTime(n: number, minutes: number, timeZone: string) {
+  const at = instant(n, minutes, timeZone)
+  const fmt = formatterFor(timeZone)
+  if (fmt === undefined) return at
+  const wall = wallUtcMs(at, fmt)
+  const previous = at - day
+  const earlier = wall - (wallUtcMs(previous, fmt) - previous)
+  return earlier < at && wallUtcMs(earlier, fmt) === wall ? earlier : at
+}
+
 export function hasLocalTime(n: number, minutes: number, timeZone?: string): boolean {
   const dayOffset = Math.floor(minutes / 1440)
   const rem = ((minutes % 1440) + 1440) % 1440

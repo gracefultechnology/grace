@@ -1,0 +1,34 @@
+// spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/humanDesk.md, "Story: Verify FIDO2 and VDI posture and grant JIT task-scoped context"; spec/concierge/fulfillment.md, "Story: Dispatch an approved provider write exactly once"
+import { fileReceipt, type Accepted, type Receipt } from "../gen/_machine.ts"
+import {
+  Machine as FulfillmentMachine,
+  decodeEvent as decodeFulfillmentEvent,
+  machine as fulfillmentMachine,
+  type FulfillmentActor,
+} from "../gen/concierge__fulfillment.effect.vibe"
+import { sentBy } from "./actors.auth.vibe"
+
+function conciergeRecorder<Spec extends string, Name extends string>(spec: Spec) {
+  return <E extends { readonly type: string }>(name: Name, proof: Accepted<Spec, E>): Receipt<Spec, Name, E["type"]>!! =>
+    Effect.orDie(Effect.try({ try: () => fileReceipt(spec, name, proof), catch: (cause) => cause }))
+}
+
+export const recordBillPayReceipt = conciergeRecorder<"concierge__billPayGuardrails", "bill-pay-dispatch" | "bill-pay-confirm">("concierge__billPayGuardrails")
+export const recordOutboundVoiceReceipt = conciergeRecorder<"concierge__outboundVoice", "voice-dial" | "voice-bridge" | "voice-hangup">("concierge__outboundVoice")
+export const recordMedicationsReceipt = conciergeRecorder<"concierge__medicationsAndRefills", "rx-refill-request" | "rx-label-lookup">("concierge__medicationsAndRefills")
+export const recordRideReceipt = conciergeRecorder<"concierge__ridePlanning", "ride-book" | "ride-cancel">("concierge__ridePlanning")
+export const recordGroceryReceipt = conciergeRecorder<"concierge__groceryAndErrands", "grocery-order" | "grocery-confirm">("concierge__groceryAndErrands")
+export const recordHomeServicesReceipt = conciergeRecorder<"concierge__homeServices", "home-service-dispatch" | "home-service-cancel">("concierge__homeServices")
+export const recordOrchestrationReceipt = conciergeRecorder<"concierge__orchestration", "concierge-task-submit" | "concierge-human-escalate">("concierge__orchestration")
+export const recordHumanDeskReceipt = conciergeRecorder<"concierge__humanDesk", "human-desk-jit-grant" | "human-desk-ticket-close">("concierge__humanDesk")
+
+export const fulfillmentDriverLayer = fulfillmentMachine()
+export effect function readFulfillmentDriver() {
+  return try (try FulfillmentMachine).get()
+}
+export effect function receiveFulfillmentDriver(raw: unknown, actor: FulfillmentActor) {
+  const m = try FulfillmentMachine
+  const event = try decodeFulfillmentEvent(raw)
+  const proven = try m.receive(event, sentBy(actor))
+  return { state: proven, receipts: [] as readonly [] }
+}

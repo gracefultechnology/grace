@@ -3,8 +3,7 @@
 The new prototype's Voice menu and Settings control audible output separately
 from the microphone, with Slower, Normal and Faster choices. Settings also
 provides four text sizes, display brightness and optional night dimming. The
-Volume rail controls device sound and mute. These follow the new prototype
-(lines 1832–1858, 2040–2050 and 2210–2215) and VOICE 03 accessibility rules.
+Volume rail controls device sound and mute. These follow the prototype's Settings controls (`prototype/grace.js` `setView`) and VOICE 03 accessibility rules.
 These preferences are kept on the tablet; set-up may offer them too. Grace's
 voice is her cloud speech service in English with one voice, so there is no
 language switch or voice catalog, and pace is the only voice choice.
@@ -12,7 +11,11 @@ The user-approved “Hey Grace” preference controls whether the separate wake
 lifecycle may detect the wake phrase, including on Grace’s sleep screen. Voice
 Settings offers microphone permission when the Android detector is available.
 Conversation still owns active request capture; the wake model owns detection,
-permission and transient wake state. The UI uses design tokens
+permission and transient wake state. The durable `localPiiRedaction` preference
+controls whether Grace loads its lightweight on-device PII redaction model
+([localPii](./localPii.md)) to replace personal details before cloud requests
+and restore them on replies; turning it off immediately unloads the model while
+leaving deterministic secret withholding active. The UI uses design tokens
 and measures legibility on hardware; this model does not prescribe new pixels.
 
 ## Story: Adjust Grace without losing my choices
@@ -37,7 +40,7 @@ not browser execution speed. The prototype's three rates are 80%, 100% and
 type PreferenceActor = PreferenceUser | PreferenceStore
 type Pace = Slower | Normal | Faster
 type TextSize = Smaller | StandardText | Larger | Largest
-type DisplayPreferences = { voiceOutput: bool, pace: Pace, textSize: TextSize, volume: int, muted: bool, brightness: int, nightDimming: bool, wakeEnabled: bool }
+type DisplayPreferences = { voiceOutput: bool, pace: Pace, textSize: TextSize, volume: int, muted: bool, brightness: int, nightDimming: bool, wakeEnabled: bool, localPiiRedaction: bool }
 type SavePhase = NoSave | Saving | SaveFailed
 type Preferences = {
   session: DisplayPreferences, durable: DisplayPreferences,
@@ -45,7 +48,7 @@ type Preferences = {
 }
 type PreferenceEffect = PlaySample({ pace: Pace, volume: int, muted: bool })
 type PreferenceResult = { state: Preferences, out: List[PreferenceEffect] }
-pure val defaults: DisplayPreferences = { voiceOutput: true, pace: Normal, textSize: StandardText, volume: 60, muted: false, brightness: 100, nightDimming: true, wakeEnabled: true }
+pure val defaults: DisplayPreferences = { voiceOutput: true, pace: Normal, textSize: StandardText, volume: 60, muted: false, brightness: 100, nightDimming: true, wakeEnabled: true, localPiiRedaction: true }
 pure val initial: Preferences = {
   session: defaults, durable: defaults, snapshot: defaults, previous: defaults, canUndo: false,
   revision: 0, requestedRevision: 0, saving: NoSave
@@ -73,7 +76,7 @@ pure def canPreview(p: Preferences, settings: DisplayPreferences, by: Preference
 pure def preview(p: Preferences, settings: DisplayPreferences, by: PreferenceActor): Preferences =
   { ...p, previous: p.session, canUndo: true, session: settings, revision: p.revision + 1 }
 pure def stepOnlyPreviewChangesSession(before: Preferences, via: str, after: Preferences): bool =
-  (via != "preview" and via != "undo" and via != "restart") implies after.session == before.session
+  (via != "preview" and via != "undo" and via != "restart" and via != "readStored") implies after.session == before.session
 ```
 
 ### Saving or retrying requests the current choice as one versioned snapshot
@@ -100,7 +103,8 @@ pure def save(p: Preferences, by: PreferenceActor): Preferences =
 ### Only the current storage acknowledgement confirms persistence
 
 Acknowledging a pending snapshot changes the durable options, never the
-possibly newer session preview. A failed save keeps the session's choice,
+possibly newer session preview. Reading back what the store holds is the only
+other thing that changes them. A failed save keeps the session's choice,
 exposes Retry and preserves the previous durable options; Grace also tries a
 failed save again each minute, wherever the choice was made. Callbacks from
 superseded writes or a previous session are refused.
@@ -115,7 +119,7 @@ pure def canSaveFailed(p: Preferences, saveToken: int, by: PreferenceActor): boo
 pure def saveFailed(p: Preferences, saveToken: int, by: PreferenceActor): Preferences =
   { ...p, saving: SaveFailed }
 pure def stepOnlyAcknowledgementChangesDurable(before: Preferences, via: str, after: Preferences): bool =
-  via != "saved" implies after.durable == before.durable
+  (via != "saved" and via != "readStored") implies after.durable == before.durable
 ```
 
 ### Restart restores confirmed preferences and invalidates pending acknowledgements
@@ -137,6 +141,43 @@ pure def alwaysSettingsAreValid(p: Preferences): bool =
   validSettings(p.session) and validSettings(p.durable) and validSettings(p.snapshot) and validSettings(p.previous)
 pure def lawSpeechRatesAreBounded(settings: DisplayPreferences): bool =
   speechRatePercent(settings) >= 80 and speechRatePercent(settings) <= 115
+```
+
+### Settings that could not be read are never replaced
+
+If the tablet cannot read the saved settings when it starts, Grace uses her
+starting settings for now and writes nothing over the saved ones. She tries to
+read them again each minute and before every save. Once they are read they come
+back, with only what the person changed meanwhile on top, and that is saved.
+Undo then still takes back only the last change. Muting keeps the saved volume;
+unmuting or choosing a volume brings the level the person hears. A saved
+record that is damaged and holds no settings counts as nothing saved.
+
+```quint
+pure def withChanges(stored: DisplayPreferences, start: DisplayPreferences, now: DisplayPreferences): DisplayPreferences =
+  val newLevel = now.volume != start.volume
+  val newMute = now.muted != start.muted
+  {
+    voiceOutput: if (now.voiceOutput != start.voiceOutput) now.voiceOutput else stored.voiceOutput,
+    pace: if (now.pace != start.pace) now.pace else stored.pace,
+    textSize: if (now.textSize != start.textSize) now.textSize else stored.textSize,
+    volume: if (newLevel or (newMute and not(now.muted))) now.volume else stored.volume,
+    muted: if (newLevel or newMute) now.muted else stored.muted,
+    brightness: if (now.brightness != start.brightness) now.brightness else stored.brightness,
+    nightDimming: if (now.nightDimming != start.nightDimming) now.nightDimming else stored.nightDimming,
+    wakeEnabled: if (now.wakeEnabled != start.wakeEnabled) now.wakeEnabled else stored.wakeEnabled,
+    localPiiRedaction: if (now.localPiiRedaction != start.localPiiRedaction) now.localPiiRedaction else stored.localPiiRedaction
+  }
+pure def canReadStored(p: Preferences, settings: DisplayPreferences, by: PreferenceActor): bool =
+  by == PreferenceStore and validSettings(settings) and settings != p.durable
+pure def readStored(p: Preferences, settings: DisplayPreferences, by: PreferenceActor): Preferences =
+  { ...p, durable: settings, snapshot: settings, saving: NoSave, revision: p.revision + 1,
+    session: withChanges(settings, p.durable, p.session), previous: withChanges(settings, p.durable, p.previous) }
+pure def lawReadingKeepsStoredSettingsUnderHerChanges(p: Preferences, settings: DisplayPreferences): bool =
+  val after = readStored(p, settings, PreferenceStore)
+  after.durable == settings and (p.session == p.durable implies after.session == settings) and
+    after.session.textSize == (if (p.session.textSize != p.durable.textSize) p.session.textSize else settings.textSize) and
+    after.session.brightness == (if (p.session.brightness != p.durable.brightness) p.session.brightness else settings.brightness)
 ```
 
 ### Undo restores the last setting choice without changing the microphone
@@ -208,6 +249,37 @@ pure def sample(p: Preferences, by: PreferenceActor): PreferenceResult =
   { state: p, out: List(PlaySample({ pace: p.session.pace, volume: p.session.volume, muted: p.session.muted })) }
 ```
 
+### At every text size, a card's status line ends in "…" and no number or title shrinks to fit
+
+Every word on a Home card and in an app grows with the chosen text size, up
+to Largest at 130 percent. A card keeps its title and big numbers, an arrival
+time or a reminder's time, at the chosen size and never shrinks them to fit;
+a status line that no longer fits stays one line and ends in "…", and its
+full words are its accessible name.
+
+```quint
+type CardText = CardTitle | StatusText | BigNumber
+pure def shownPercent(text: CardText, settings: DisplayPreferences): int = textScalePercent(settings)
+pure def endsInEllipsisWhenLong(text: CardText): bool = text == StatusText
+pure def lawOnlyAStatusLineIsCutAndNothingShrinks(text: CardText, settings: DisplayPreferences): bool =
+  shownPercent(text, settings) == textScalePercent(settings) and shownPercent(text, settings) >= 90 and
+    (endsInEllipsisWhenLong(text) iff text == StatusText)
+```
+
+### Every tablet control is at least 64 pixels, with 16 between neighbours
+
+A button, row, card or page dot Margaret taps on the tablet is at least 64
+pixels in each direction, and at least 16 pixels from the next control; a
+page dot smaller to the eye gets a 64-pixel area to tap.
+
+```quint
+pure def tabletTargetFits(sizePx: int, gapPx: int): bool = sizePx >= 64 and gapPx >= 16
+pure def lawASmallOrCrowdedTargetDoesNotFit(sizePx: int, gapPx: int): bool =
+  (sizePx < 64 or gapPx < 16) iff not(tabletTargetFits(sizePx, gapPx))
+pure val sizePxValues = Set(44, 63, 64, 80)
+pure val gapPxValues = Set(8, 15, 16, 24)
+```
+
 ### Preview, persistence and a recoverable save failure are reachable
 
 The samples describe test choices only; generated preferences accept every
@@ -218,7 +290,7 @@ pure val amountValues = Set(-1, 0, 20, 50, 60, 100, 101)
 pure val hourValues = Set(0, 6, 7, 20, 21, 23, 24)
 pure val settingsValues = Set(
   defaults,
-  { ...defaults, voiceOutput: false, wakeEnabled: false },
+  { ...defaults, voiceOutput: false, wakeEnabled: false, localPiiRedaction: false },
   { ...defaults, pace: Slower, textSize: Larger, brightness: 40 },
   { ...defaults, brightness: 21 },
   { ...defaults, pace: Faster, textSize: Largest, volume: 0, muted: true },
@@ -228,6 +300,7 @@ pure val settingsValues = Set(
 )
 pure def sometimesEnlargedPreview(p: Preferences): bool = (p.session.textSize == Larger or p.session.textSize == Largest) and needsSaving(p)
 pure def sometimesVoiceOffSaved(p: Preferences): bool = not(p.durable.voiceOutput)
+pure def sometimesLocalPiiOffSaved(p: Preferences): bool = not(p.durable.localPiiRedaction)
 pure def sometimesRecoverableFailure(p: Preferences): bool = p.saving == SaveFailed
 pure def sometimesChangedWhileSaving(p: Preferences): bool = p.saving == Saving and p.session != p.snapshot
 pure def sometimesRevertedWhileSaving(p: Preferences): bool =

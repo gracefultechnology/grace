@@ -1,7 +1,6 @@
 Grace is a tablet assistant with a Grace-owned interface, on-device agent and
-dedicated cloud. Start with the [product contract](spec/index.md), the
-[Eliza integration inventory and launch criteria](docs/implementation-acceptance.md)
-and the [validation record](docs/validation-status.md).
+dedicated cloud. Start with the [product contract](spec/index.md) and the
+[Eliza integration inventory and launch criteria](docs/implementation-acceptance.md).
 
 ## Run Grace Cloud
 
@@ -74,7 +73,8 @@ prepaid ticket reconciliation. Keep the old scheduled reconciliation running
 until it has settled and pruned every ticket. Apply the pinned database migrations with
 the ordinary migration command. The Worker Redis user needs its existing commands
 plus `MGET`, `ZCARD`, `ZREMRANGEBYSCORE`, `ZREVRANGE` and `ZSCORE` on the
-single deployment namespace returned by `inferenceCacheFor`. The separate
+single deployment namespace returned by `inferenceCacheFor`. The retire command
+below also needs `HSCAN` there. The Worker does not. The separate
 `replay-inventory` Redis user has `SCAN` on this dedicated cache and `GET` on
 the previous ledger and archived epoch. With the reviewed environment's database
 and inference cache bindings, run
@@ -104,7 +104,12 @@ the same environment and run
 The operation checks the database identity and confirms the previous cache admission
 is paused. It imports and verifies client replay receipts, keeps settled realtime
 speech windows in their original SQL audit rows and rotates the SQL epoch so a
-previous Worker cannot reactivate it. A retry resumes the same transfer. Keep traffic paused if the transfer
+previous Worker cannot reactivate it. A retry resumes the same transfer. It also
+carries replay receipts from the archive name an earlier release used to the name
+the current Worker reads. Where an earlier release already retired the tickets,
+nothing needs to run again. Grace gives every request a new random name, holds it
+in memory only while it retries, and had no request open when the tickets were
+retired, so no request can match those receipts. Keep traffic paused if the transfer
 fails. After it succeeds, send traffic only to the read-only Worker and run
 its scheduled accounting against the same database and cache. Redeploying the
 prepaid Worker requires a separate recovery of its admission epoch and SQL fence.
@@ -122,6 +127,30 @@ sign-in. Existing active devices and browser sessions can continue after the
 upgrade. Restart any tablet pairing that was still in progress. If the new
 Worker has accepted writes, preserve them and reconcile any provider effects
 before recovering.
+
+The Worker rewrites device grants stored under an earlier release's names by
+itself. Each minute its scheduled work takes up to 200 of them and logs the number
+as `carriedGrants`, so a deployment needs no count, pause or command first. A tablet
+whose grant is not rewritten yet is answered with `503` and tries again, usually for
+less than a minute. While an old Worker is still being replaced it cannot read a
+rewritten grant, and any grant it writes is rewritten a minute later. Putting only
+the Worker back to an earlier release leaves it unable to read the rewritten grants.
+The migration command does not rewrite grants, because an old Worker that still
+serves could not read them.
+
+If the Worker logs `Tablet sign-ins from an earlier release were not carried` or
+`await the next tick` for more than a few minutes, those tablets keep getting `503`
+until the cause is fixed. The first line names it. `code` is PostgreSQL's own
+error code: `42501` means the Worker's database role lacks `SELECT` on `cloud_identity`
+or `SELECT` and `UPDATE` on `device_grants`. A database that is not this environment's
+means the `HYPERDRIVE` binding or `CLOUD_IDENTITY_DIGEST` is wrong. The second line
+means the database did not answer within ten seconds. Once the cause is fixed, the
+next minute's run rewrites the grants without a command.
+
+A push to `develop` that changes `vendor/eliza`, `apps/app` or `apps/cloud` deploys
+staging by itself and runs no migration. Production is started by hand. A retry of a
+request whose hold an earlier release imported as `legacy-chargeable`, `legacy-free`
+or `legacy-conflict` is refused after the update. Send it as a new request.
 
 The reference documentation for Vibestack follows.
 
@@ -147,6 +176,20 @@ off.
 </div>
 
 ---
+
+### Shared website twins
+
+Start [vibestack-emulators](https://github.com/SlopDotCash/vibestack-emulators) in a trusted checkout with `pnpm install --frozen-lockfile` and `pnpm start`. On the same machine in Grace with the pinned `vendor/eliza` submodule initialized, run
+
+```sh
+export VIBESTACK_EMULATORS_DIR=/absolute/path/to/vibestack-emulators
+pnpm cli emulate twins gmail gcal --run grace-demo --json
+pnpm cli emulate twins --browse --json
+```
+
+Omit site names to list the entire catalog. The command imports QA code from the specified checkout and returns browser and API links in `data.sites`. Set `VIBESTACK_TWINS_URL` or pass `--url` to use another local origin. The default is `http://127.0.0.1:4319`. With `--browse`, Grace's Eliza walkthrough engine drives Chromium using a deterministic planner. Each search runs in a separate synthetic session after demo sign-in and verification. The driver checks the visible result and API state, resets the temporary session and reports the verified sites. It needs no model key.
+
+To use a configured model, pass a returned URL to `pnpm cli walkthrough --url 'http://127.0.0.1:4319/sites/gmail/?run=grace-demo' --goal 'Find the Search control and describe it'`. Use the demo sign-in and keep approvals with the person. Grace's local service fixtures stay available with `pnpm cli emulate serve`.
 
 ## Quickstart
 

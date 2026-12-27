@@ -39,7 +39,7 @@ export function DialogContent({ closeLabel, container, className, children, ...p
         <DialogPrimitive.Overlay className="fixed inset-0 bg-scrim/32" />
         <DialogPrimitive.Content
           aria-describedby={undefined}
-          className={cn("fixed top-1/2 left-1/2 z-10 box-border flex w-[calc(100%-2rem)] max-w-[624px] -translate-1/2 flex-col gap-2 rounded-screen bg-card p-8 text-foreground shadow-dialog outline-none", className)}
+          className={cn("fixed top-1/2 left-1/2 z-10 box-border flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-[624px] -translate-1/2 flex-col gap-2 overflow-y-auto rounded-screen bg-card p-8 text-foreground shadow-dialog outline-none", className)}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             (event.currentTarget as HTMLElement).focus();
@@ -62,7 +62,7 @@ export function DialogContent({ closeLabel, container, className, children, ...p
 
 /** The dialog's heading and accessible name (prototype `.a-h`). */
 export function DialogTitle({ className, ...props }: DialogTitleProps) {
-  return <DialogPrimitive.Title className={cn("text-title-lg leading-[38px] font-bold text-chrome", className)} {...props} />;
+  return <DialogPrimitive.Title className={cn("pr-14 text-title-lg leading-[38px] font-bold text-chrome", className)} {...props} />;
 }
 
 /** The dialog's buttons, a column of full-width capsules 24px under its words (prototype `.a-dlg .a-btns`, `.a-dlg .a-btn`). */

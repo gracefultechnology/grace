@@ -38,7 +38,8 @@ type Interaction = TypeIntoChat | StopVoice | ReadLatest | ShowChat | DismissKey
   | BargeIn({ token: int, spoken: int, owner: C::AudioOwner })
   | Respond({ token: int, text: str, isQuestion: bool, answers: List[str], audible: bool }) | FinishSpeech({ token: int, played: bool })
   | ServiceFailure({ token: int, text: str }) | SpeechFailure({ token: int, failure: C::SpeechFailure }) | Silence({ token: int })
-  | UnusableSpeech({ token: int, text: str, owner: C::AudioOwner })
+  | TellLostWords({ token: int, lostIn: int, failure: C::SpeechFailure })
+  | UnusableSpeech({ token: int, text: str, owner: C::AudioOwner, audible: bool })
   | DismissGuidance({ revision: int }) | ShowGuidance({ revision: int })
   | HostTurn({ turnOrigin: C::TurnOrigin })
   | KeepHeard({ token: int, text: str }) | AnswerAgain({ token: int })
@@ -48,7 +49,7 @@ pure def canInteract(a: A::Assistant, input: Interaction, by: C::ConversationAct
   | DismissGuidance(data) => A::canDismissGuidance(a, data.revision, by)
   | ShowGuidance(data) => A::canShowGuidance(a, data.revision, by)
   | TypeIntoChat => A::canChooseType(a, by)
-  | StopVoice => by == C::ConversationUser and A::canQuiet(a, by)
+  | StopVoice => A::canStopVoice(a, by)
   | EditDraft(data) => A::canEditDraft(a, data.text, by)
   | SendDraft(data) => A::canSendDraft(a, data.revision, by)
   | ChooseAnswer(data) => A::canChooseAnswer(a, data.token, data.text, by)
@@ -67,6 +68,7 @@ pure def canInteract(a: A::Assistant, input: Interaction, by: C::ConversationAct
   | FinishSpeech(data) => A::canFinishSpeech(a, data.token, data.played, by)
   | ServiceFailure(data) => A::canServiceFailure(a, data.token, data.text, by)
   | SpeechFailure(data) => A::canSpeechFailure(a, data.token, data.failure, by)
+  | TellLostWords(data) => A::canTellLostWords(a, data.token, data.lostIn, data.failure, by)
   | Silence(data) => A::canSilence(a, data.token, by)
   | UnusableSpeech(data) => A::canUnusableSpeech(a, data.token, data.text, data.owner, by)
   | HostTurn(data) => A::canHostTurn(a, data.turnOrigin, by)
@@ -80,7 +82,7 @@ pure def interact(a: A::Assistant, input: Interaction, by: C::ConversationActor)
   | DismissGuidance(data) => A::dismissGuidance(a, data.revision, by)
   | ShowGuidance(data) => A::showGuidance(a, data.revision, by)
   | TypeIntoChat => A::chooseType(a, by)
-  | StopVoice => A::quiet(a, by)
+  | StopVoice => A::stopVoice(a, by)
   | EditDraft(data) => A::editDraft(a, data.text, by)
   | SendDraft(data) => A::sendDraft(a, data.revision, by)
   | ChooseAnswer(data) => A::chooseAnswer(a, data.token, data.text, by)
@@ -99,8 +101,9 @@ pure def interact(a: A::Assistant, input: Interaction, by: C::ConversationActor)
   | FinishSpeech(data) => A::finishSpeech(a, data.token, data.played, by)
   | ServiceFailure(data) => A::serviceFailure(a, data.token, data.text, by)
   | SpeechFailure(data) => A::speechFailure(a, data.token, data.failure, by)
+  | TellLostWords(data) => A::tellLostWords(a, data.token, data.lostIn, data.failure, by)
   | Silence(data) => A::silence(a, data.token, by)
-  | UnusableSpeech(data) => A::unusableSpeech(a, data.token, data.text, data.owner, by)
+  | UnusableSpeech(data) => A::unusableSpeech(a, data.token, data.text, data.owner, data.audible, by)
   | HostTurn(data) => A::hostTurn(a, data.turnOrigin, by)
   | KeepHeard(data) => A::keepHeard(a, data.token, data.text, by)
   | AnswerAgain(data) => A::answerAgain(a, data.token, by)
@@ -117,11 +120,13 @@ pure def lawInteractionPreservesAssistant(a: A::Assistant, input: Interaction, b
 Submitting human content supersedes prior conversational intent. Layout and
 keyboard ownership alter the observed browser geometry. Draft editing and
 reading alone do not submit a new request. A turn the host starts submits
-nothing but, like a request, needs Grace's reasoning. Type must preserve an already
+nothing but, like a request, needs Grace's reasoning. A voice ending stops or repeats Grace's
+speech, ends listening, or tells her that listening ended while Grace was
+thinking, without a turn of hers. Type and stopping voice must preserve an already
 submitted response while muting it; stopping voice is distinct from stopping
 the entire website task. Whether a reply is spoken follows the person's voice
 output setting, never the host's word: `withAudible` puts that setting into a
-Respond or Repeat before it is applied.
+Respond, Repeat or UnusableSpeech before it is applied.
 
 ```quint
 pure def needsCurrentGuidance(input: Interaction): bool = match input {
@@ -144,6 +149,20 @@ pure def changesGeometry(input: Interaction): bool = match input {
   | FocusWebsite => true
   | _ => false
 }
+pure def isVoiceEnding(input: Interaction): bool = match input {
+  | StopVoice => true
+  | PauseSpeech => true
+  | ResumeSpeech => true
+  | RepeatReply(data) => true
+  | BargeIn(data) => true
+  | FinishSpeech(data) => true
+  | ServiceFailure(data) => true
+  | SpeechFailure(data) => true
+  | TellLostWords(data) => true
+  | Silence(data) => true
+  | UnusableSpeech(data) => true
+  | _ => false
+}
 pure def needsReasoning(input: Interaction): bool = match input {
   | SendDraft(data) => true
   | ChooseAnswer(data) => true
@@ -160,6 +179,7 @@ pure def targetsWebsite(input: Interaction): bool = match input {
 pure def withAudible(input: Interaction, audible: bool): Interaction = match input {
   | Respond(data) => Respond({ token: data.token, text: data.text, isQuestion: data.isQuestion, answers: data.answers, audible: audible })
   | RepeatReply(data) => RepeatReply({ audible: audible })
+  | UnusableSpeech(data) => UnusableSpeech({ token: data.token, text: data.text, owner: data.owner, audible: audible })
   | _ => input
 }
 pure val aValues = {
@@ -176,6 +196,7 @@ pure val inputValues = Set(DismissGuidance({ revision: 1 }), ShowGuidance({ revi
   ChooseAnswer({ token: 1, text: "Yes" }), ChooseAnswer({ token: 2, text: "Please explain" }),
   ReadEarlier({ position: 0 }), Resize({ expanded: true }), Resize({ expanded: false }),
   Hear({ token: 1, text: "Hello", owner: C::HumanAudio }), Hear({ token: 1, text: "Hello", owner: C::GraceAudio }),
+  Hear({ token: 2, text: "And ring Anne", owner: C::HumanAudio }), BargeIn({ token: 2, spoken: 0, owner: C::HumanAudio }),
   Respond({ token: 1, text: "How can I help?", isQuestion: true, answers: List(), audible: true }),
   Respond({ token: 1, text: "Shall I explain?", isQuestion: true, answers: List("Yes", "Please explain"), audible: false }),
   Respond({ token: 2, text: "Here is the explanation.", isQuestion: false, answers: List(), audible: true }),
@@ -184,8 +205,38 @@ pure val inputValues = Set(DismissGuidance({ revision: 1 }), ShowGuidance({ revi
   FinishSpeech({ token: 1, played: true }), FinishSpeech({ token: 2, played: false }),
   ServiceFailure({ token: 1, text: "Voice is unavailable." }), SpeechFailure({ token: 1, failure: C::ServiceBusy }),
   SpeechFailure({ token: 0, failure: C::MicrophoneProblem }), Silence({ token: 1 }),
-  UnusableSpeech({ token: 1, text: "", owner: C::HumanAudio }), UnusableSpeech({ token: 2, text: "Call Anne", owner: C::HumanAudio }),
+  TellLostWords({ token: 0, lostIn: 0, failure: C::ServiceBusy }),
+  UnusableSpeech({ token: 1, text: "Maybe", owner: C::HumanAudio, audible: true }), UnusableSpeech({ token: 2, text: "Call Anne", owner: C::HumanAudio, audible: false }),
   HostTurn({ turnOrigin: C::PageEvent }), HostTurn({ turnOrigin: C::HerRequest }),
   KeepHeard({ token: 0, text: "And remind me" }), AnswerAgain({ token: 0 }),
   WaitToSend({ revision: 1 }), RemoveWaiting({ position: 0, text: "Hello" }), ForgetOutage({ token: 0 }))
+```
+
+## Story: Grace knows what is on my screen, and nothing private on it
+
+> As Margaret, I want Grace to know in one line what I am looking at
+> ("Rides: ride to Dr. Patel, Friday at 9:20 am, not booked yet."), so she
+> can help with it, without ever being told a password, a card number, or a
+> medicine name on a screen I keep private.
+
+### Grace's description of the screen never carries a password or card number, or a medicine name on a protected screen
+
+With every turn the host gives Grace one line describing the screen and the
+full rules only of the app on it, with the rules every app shares: Grace
+never submits, an app that is not connected says Not set up, and nothing is
+called done before its result is seen. The line is built from what the
+screen shows, through this check: a password or card number never goes in
+it, and a medicine name goes in only while the screen is not protected (as
+[handoffs](./handoffs.md) names protected screens).
+
+```quint
+type ScreenDetail = PasswordDetail | CardNumberDetail | MedicineName | OrdinaryDetail
+pure def mayDescribe(detail: ScreenDetail, protectedScreen: bool): bool =
+  if (detail == PasswordDetail or detail == CardNumberDetail) false
+  else if (detail == MedicineName) not(protectedScreen)
+  else true
+pure def lawNoPasswordOrCardEverReachesGrace(detail: ScreenDetail, protectedScreen: bool): bool =
+  (detail == PasswordDetail or detail == CardNumberDetail) implies not(mayDescribe(detail, protectedScreen))
+pure def lawAProtectedScreenNamesNoMedicine(detail: ScreenDetail): bool =
+  detail == MedicineName implies not(mayDescribe(detail, true))
 ```

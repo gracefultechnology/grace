@@ -39,6 +39,8 @@ import {
   sessionAndRefreshCookies,
   sha256Hex,
   sha256Parts,
+  connectionPolls,
+  type ConnectionPolls,
   type GraceCloudBillingStatus,
   type GraceCloudEmulatorOptions,
   type GraceCloudEmulatorState,
@@ -54,6 +56,7 @@ import {
   SEED_AUTH,
 } from "./seed-data.ts";
 import { handleScriptControl, requestOrigin } from "./shared.ts";
+import { parseSpeechTurns } from "./speech-turns.ts";
 
 export {
   ASSETLINKS_FINGERPRINT,
@@ -472,7 +475,11 @@ function handleSessionAndDeviceAuthRoutes(
   if (req.method === "GET" && req.pathname === "/api/v1/user") {
     const session = resolveSession(req, state);
     if (!session) {
-      jsonReply(req, res, 401, { error: "authentication_required" });
+      jsonReply(req, res, 401, {
+        error: "authentication_required",
+        errorDescription: "Sign in required.",
+        retryable: false,
+      });
       return true;
     }
     jsonReply(req, res, 200, {
@@ -711,6 +718,11 @@ async function handleBillingRoutes(
   }
 
   if (req.method === "GET" && req.pathname === "/api/v1/subscriptions/plans") {
+    const session = resolveSession(req, state);
+    if (!session) {
+      jsonReply(req, res, 401, { error: "authentication_required" });
+      return true;
+    }
     jsonReply(req, res, 200, {
       plans: [{ key: "plus_monthly", id: "plus_monthly", name: "Grace Plus", priceCents: 1900, interval: "month" }],
     });
@@ -805,6 +817,11 @@ async function handleBillingRoutes(
   }
 
   if (req.method === "POST" && STRIPE_WEBHOOK_PATHS.has(req.pathname)) {
+    const signature = typeof req.headers["stripe-signature"] === "string" ? req.headers["stripe-signature"].trim() : "";
+    if (!signature) {
+      jsonReply(req, res, 400, { error: "missing_stripe_signature" });
+      return true;
+    }
     const type = asString(body?.type) ?? "customer.subscription.updated";
     const dataObj = asRecord(asRecord(body?.data)?.object);
     const subStatus = asString(dataObj?.status);
@@ -846,7 +863,6 @@ function handleGraceCloudControl(
   if (handleScriptControl(req, res, ctx)) return true;
   const state = ctx.getState();
   const body = asRecord(req.body);
-
   if (req.method === "POST" && req.pathname === "/__control/decision") {
     if (Array.isArray(body?.decisions)) {
       const queued: GraceCloudScriptedDecision[] = [];
@@ -964,12 +980,26 @@ function handleGraceCloudControl(
     if (consentGranted !== undefined) state.speechConsentGranted = consentGranted;
     const dailySessionsUsed = asNumber(body?.dailySessionsUsed);
     if (dailySessionsUsed !== undefined) state.speechDailySessionsUsed = dailySessionsUsed;
+    const connectedAfterMs = asNumber(body?.connectedAfterMs);
+    if (connectedAfterMs !== undefined) state.speechConnectedAfterMs = Math.max(0, connectedAfterMs);
     jsonReply(req, res, 200, {
       ok: true,
       mode: state.speechMode,
       speechConsentGranted: state.speechConsentGranted,
       speechDailySessionsUsed: state.speechDailySessionsUsed,
+      connectedAfterMs: state.speechConnectedAfterMs,
     });
+    return true;
+  }
+
+  if (req.method === "POST" && req.pathname === "/__control/speech-turns") {
+    const turns = parseSpeechTurns(body?.turns);
+    if (turns === undefined) {
+      jsonReply(req, res, 400, { error: "invalid speech turns" });
+      return true;
+    }
+    state.speechTurns = turns;
+    jsonReply(req, res, 200, { ok: true, queued: turns.length });
     return true;
   }
 
@@ -979,12 +1009,27 @@ function handleGraceCloudControl(
 export async function createGraceCloudEmulator(
   options: GraceCloudEmulatorOptions = {},
 ): Promise<RunningEmulator<GraceCloudEmulatorState>> {
+  const polls: ConnectionPolls = new Map();
+  const release = (namespace?: string) => {
+    for (const poll of polls.values()) if (!namespace || namespace === poll.namespace) poll.finish();
+  };
   return createEmulatorServer<GraceCloudEmulatorState>({
     options,
-    createInitial: () => defaultGraceCloudState(options),
+    createInitial: (namespace) => {
+      release(namespace);
+      return defaultGraceCloudState(options);
+    },
+    onReset: (params) => {
+      if (params.all === true || params.all === "true") release();
+    },
     onControl: handleGraceCloudControl,
     onRequest: async (req, res, ctx) => {
       const state = ctx.getState();
+
+      if (req.pathname.startsWith("/api/product/enclave/")) {
+        jsonReply(req, res, 403, { error: "enclave_route_not_served_here" });
+        return;
+      }
 
       if (req.method === "GET" && req.pathname === "/api/health") {
         jsonReply(req, res, 200, { ok: true, status: "ok", service: "grace-cloud-emulator" });
@@ -1036,6 +1081,7 @@ export async function createGraceCloudEmulator(
       if (await handleBillingRoutes(req, res, state, options)) return;
       if (await handleLlmRoutes(req, res, state, options)) return;
       if (handleSpeechHttpRoutes(req, res, state)) return;
+      connectionPolls.set(state, polls);
       if (await handleGoogleAndGmailRoutes(req, res, state, options)) return;
       if (await handleCalendarAndProviderRoutes(req, res, state, options)) return;
 

@@ -1,0 +1,19 @@
+// spec/cloud/enclave.md, "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks"
+import { HttpClientRequest } from "effect/http"
+import {
+  declassifyToEnclaveBearerHeader,
+  declassifyToEnclaveCallerDigest,
+  type SecretEnclaveSessionToken,
+} from "../../gen/cloud__enclave.effect.vibe"
+import { sha256HexUtf8 } from "../enclaveCrypto.ts"
+
+export function withEnclaveSessionBearer(
+  request: HttpClientRequest.HttpClientRequest,
+  token: SecretEnclaveSessionToken,
+): HttpClientRequest.HttpClientRequest {
+  return HttpClientRequest.bearerToken(request, declassifyToEnclaveBearerHeader(token))
+}
+
+export function enclaveCallerDigest(token: SecretEnclaveSessionToken): string {
+  return sha256HexUtf8(declassifyToEnclaveCallerDigest(token))
+}

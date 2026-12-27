@@ -1,17 +1,21 @@
-import { execFileSync, spawn, type ChildProcessByStdio } from "node:child_process";
-import { X509Certificate } from "node:crypto";
+import { execFile, execFileSync, spawn, type ChildProcessByStdio } from "node:child_process";
+import crypto, { X509Certificate } from "node:crypto";
 import { once } from "node:events";
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import fs, { closeSync, constants, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
+import os, { tmpdir } from "node:os";
 import path from "node:path";
 import type { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import { AuditLogService, auditLogLive, minRetentionDays, sentBy, type ChainedAuditRecord } from "@repo/shared";
+import { Effect } from "effect";
 import * as Redacted from "effect/Redacted";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { buildTokenProject } from "vibestack/design/project";
+import { auditExternalServices } from "vibestack/emulate";
 import {
   BILLWORLD_SITE_CATALOG,
   FLEET_SHOWCASE_CATALOG,
@@ -25,6 +29,7 @@ import {
   buildNaturalSeniorPrompt,
   buildShowcaseManifest,
   buildWebArenaCredentials,
+  canonicalDrManifestPayload,
   checkFfmpegAvailable,
   classifyVisibleGracePrompt,
   commands,
@@ -72,11 +77,30 @@ import {
   writeLlmAuditFile,
   writeShowcaseGallery,
   type CliIo,
+  type DrRestoreManifest,
   type GraceUiSnapshot,
   type PrototypeSyncReport,
+  type UnsignedDrRestoreManifest,
 } from "../src/index.ts";
+import { CAMILLA_CHANGED, buildPrototype, checkBytes, firstDifference, layerStyle, protoPaths, readCamilla, readLayerSources } from "../src/commands/proto.ts";
+import { resolveGraceCloudLlmUpstream } from "../src/lib/app-sim-emulators.ts";
+import { readGraceUiSnapshot, respondToVisibleGracePrompt, runAppSimWalkthrough } from "../src/lib/app-sim-runner.ts";
+import { assertElizaWalkthroughAvailable, isWalkthroughOutcomeOk, loadPlaywright, sanitizeVideoBasename } from "../src/lib/walkthrough-runner.ts";
+import { buildGalleryFromReports, runEntryId, shouldIncludeWebArenaSuite } from "../src/commands/benchmark.ts";
+import { showCapacitor } from "../src/commands/device.ts";
+import { executeLiveEnclaveShred } from "../src/commands/privacy.ts";
+import { resolveTourAppsConnected } from "../src/commands/tour.ts";
+import { parseVerifyLiveStage } from "../src/commands/verify-live.ts";
+import { assertElizaBrowserSourcesAvailable, createDesktopPrivateViewController } from "../src/lib/app-sim-host.ts";
+import { readSource, serve } from "../src/tour/apps.ts";
+import { playVideo, stillProblem } from "../src/tour/footage.ts";
+import { launchBrowser, morningZone, recordTake } from "../src/tour/recorder.ts";
+import { devices, scenes, type Expectation, type Scene, type Step, type Steps, type Target } from "../src/tour/scenes.ts";
+
+type BenchmarkPage = Parameters<typeof readGraceUiSnapshot>[0];
 
 const templateRoot = path.resolve(import.meta.dirname, "../../..");
+const TAKES_AT_ONCE = 8;
 const mainPath = path.resolve(import.meta.dirname, "../src/main.ts");
 
 function createRecorder(): { readonly io: CliIo; readonly out: () => string; readonly err: () => string } {
@@ -100,6 +124,124 @@ function parseJson(raw: string): unknown {
   return JSON.parse(raw) as unknown;
 }
 
+const git = (cwd: string, ...args: readonly string[]) => promisify(execFile)("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "protocol.file.allow=always", ...args], { cwd });
+
+async function commitAll(cwd: string, message: string): Promise<string> {
+  await git(cwd, "add", "-A");
+  await git(cwd, "commit", "-q", "--allow-empty", "-m", message);
+  return (await git(cwd, "rev-parse", "HEAD")).stdout.trim();
+}
+
+async function tourProject(dir: string): Promise<void> {
+  const write = (file: string, body: string, mode?: number) => {
+    const target = path.join(dir, file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, body, mode === undefined ? {} : { mode });
+  };
+  write(".gitignore", "node_modules\ndist\n");
+  for (const name of ["shared", "platform", "concierge"]) {
+    write(`packages/${name}/src.js`, "export {}");
+    write(`packages/${name}/dist/src.js`, "export {}");
+    write(`packages/${name}/gen/model.ts`, "export {}");
+    write(`packages/${name}/node_modules/.bin/vibelang`, `#!/usr/bin/env node
+      const out = process.argv.at(-1);
+      require("node:fs").mkdirSync(out, { recursive: true });
+      require("node:fs").copyFileSync("src.js", out + "/src.js");`, 0o755);
+  }
+  write("packages/design-system/generated/tokens.css", "");
+  for (const [name, body] of [
+    ["app", '<nav aria-label="Rail"><button aria-current="page">Page 1</button></nav>'],
+    ["companion", '<nav aria-label="Companion navigation"><button aria-current="page">Home</button></nav><p>Not connected to a household yet.</p>'],
+  ] as const) {
+    write(`apps/${name}/index.html`, `<!doctype html><meta name="viewport" content="width=device-width">${body}`);
+    write(`apps/${name}/gen/model.ts`, "export {}");
+    write(`apps/${name}/node_modules/vite/bin/vite.js`, `
+      const fs = require("node:fs");
+      const out = process.argv[process.argv.indexOf("--outDir") + 1];
+      fs.mkdirSync(out, { recursive: true });
+      if (Object.keys(process.env).some((name) => name.startsWith("VITE_"))) throw new Error("built with VITE_ settings");
+      fs.copyFileSync("index.html", out + "/index.html");`);
+  }
+  await git(dir, "init", "-q");
+  await commitAll(dir, "project");
+}
+
+async function runRecorded(argv: readonly string[], rootDir = templateRoot, cwd = templateRoot) {
+  const recorder = createRecorder();
+  const exitCode = await runCli({ argv, commands, rootDir, cwd, io: recorder.io });
+  return { exitCode, out: recorder.out(), err: recorder.err() };
+}
+
+function withTempDir<T>(fn: (dir: string) => Promise<T>): Promise<T> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "grace-cli-test-"));
+  return fn(dir).finally(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+}
+
+function discoverExpectedWorkspacePackages(rootDir: string): readonly string[] {
+  const dirs: string[] = [];
+  for (const container of ["apps", "packages"] as const) {
+    const dir = path.join(rootDir, container);
+    if (!fs.existsSync(dir)) continue;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) dirs.push(`${container}/${entry.name}`);
+    }
+  }
+  const names: string[] = [];
+  for (const rel of dirs.sort((a, b) => a.localeCompare(b))) {
+    const manifestPath = path.join(rootDir, rel, "package.json");
+    if (!fs.existsSync(manifestPath)) continue;
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as { readonly name?: string };
+    names.push(typeof manifest.name === "string" && manifest.name.length > 0 ? manifest.name : rel);
+  }
+  return names;
+}
+
+function signDrManifest(
+  unsigned: UnsignedDrRestoreManifest,
+  privateKey: crypto.KeyObject,
+): DrRestoreManifest {
+  const signatureHex = crypto
+    .sign(null, Buffer.from(canonicalDrManifestPayload(unsigned), "utf8"), privateKey)
+    .toString("hex");
+  return { ...unsigned, signatureHex };
+}
+
+async function createSampleAuditChain(): Promise<{
+  readonly records: readonly ChainedAuditRecord[];
+  readonly merkleRootHex: string;
+}> {
+  const program = Effect.gen(function* () {
+    const audit = yield* AuditLogService;
+    yield* audit.append({
+      householdId: "hh_101",
+      category: "Phi",
+      resultKind: "AllowAudit",
+      actionCode: "phi.read.profile",
+      by: sentBy("AuditPrimaryCaregiver"),
+    });
+    yield* audit.append({
+      householdId: "hh_101",
+      category: "Vault",
+      resultKind: "AllowAudit",
+      actionCode: "vault.envelope.grant",
+      by: sentBy("AuditPrimaryCaregiver"),
+    });
+    yield* audit.append({
+      householdId: "hh_101",
+      category: "RemoteControl",
+      resultKind: "AllowAudit",
+      actionCode: "remote.kill",
+      by: sentBy("AuditSenior"),
+    });
+    const sealed = yield* audit.sealBatch(sentBy("AuditEnclaveService"));
+    const records = yield* audit.chain();
+    return { records, merkleRootHex: sealed.merkleRootHex };
+  });
+  return Effect.runPromise(Effect.provide(program, auditLogLive()));
+}
+
 function requestLoopbackHttps(args: {
   readonly url: string;
   readonly method?: string;
@@ -112,7 +254,7 @@ function requestLoopbackHttps(args: {
       {
         method: args.method ?? "GET",
         headers: args.headers,
-        rejectUnauthorized: false,
+        ca: createLoopbackTlsCert("127.0.0.1").cert,
       },
       (res) => {
         void (async () => {
@@ -161,43 +303,43 @@ function makeUiSnapshot(overrides: Partial<GraceUiSnapshot> = {}): GraceUiSnapsh
 
 describe("project CLI", () => {
   test("lists registered commands in human and JSON help output", async () => {
-    const human = createRecorder();
-    expect(await runCli({ argv: ["--help"], commands, rootDir: templateRoot, cwd: templateRoot, io: human.io })).toBe(0);
-    expect(human.out()).toContain("Usage: pnpm cli <command> [options]");
-    expect(human.out()).toContain("status");
-    expect(human.out()).toContain("deploy");
-    expect(human.out()).toContain("device");
-    expect(human.out()).toContain("verify-live");
-    expect(human.out()).toContain("walkthrough");
-    expect(human.out()).toContain("benchmark");
-    expect(human.out()).toContain("prototype-sync");
-    expect(human.out()).toContain("emulate");
-    expect(human.out()).toContain("qa");
-
-    const structured = createRecorder();
-    expect(await runCli({ argv: ["help", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: structured.io })).toBe(0);
-    const helpPayload = parseJson(structured.out()) as {
-      readonly ok: boolean;
-      readonly command: string;
-      readonly data: { readonly commands: readonly { readonly name: string }[] };
-    };
-    expect(helpPayload.ok).toBe(true);
-    expect(helpPayload.command).toBe("help");
-    expect(helpPayload.data.commands.map((cmd) => cmd.name)).toEqual([
+    const human = await runRecorded(["--help"]);
+    expect(human.exitCode).toBe(0);
+    expect(human.out).toContain("Usage: pnpm cli <command> [options]");
+    const names = [
       "status",
       "deploy",
       "device",
       "verify-live",
       "walkthrough",
       "benchmark",
+      "audit",
+      "dr",
+      "privacy",
+      "enclave",
+      "tour",
+      "companion",
+      "proto",
       "prototype-sync",
       "emulate",
       "qa",
-    ]);
+    ];
+    for (const name of names) expect(human.out).toContain(name);
 
-    const single = createRecorder();
-    expect(await runCli({ argv: ["status", "--help", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: single.io })).toBe(0);
-    expect(parseJson(single.out())).toEqual({
+    const structured = await runRecorded(["help", "--json"]);
+    expect(structured.exitCode).toBe(0);
+    const helpPayload = parseJson(structured.out) as {
+      readonly ok: boolean;
+      readonly command: string;
+      readonly data: { readonly commands: readonly { readonly name: string }[] };
+    };
+    expect(helpPayload.ok).toBe(true);
+    expect(helpPayload.command).toBe("help");
+    expect(helpPayload.data.commands.map((cmd) => cmd.name)).toEqual(names);
+
+    const single = await runRecorded(["status", "--help", "--json"]);
+    expect(single.exitCode).toBe(0);
+    expect(parseJson(single.out)).toEqual({
       ok: true,
       command: "help",
       data: {
@@ -216,9 +358,9 @@ describe("project CLI", () => {
   });
 
   test("status inspects workspace packages and specs and supports filtering", async () => {
-    const all = createRecorder();
-    expect(await runCli({ argv: ["status", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: all.io })).toBe(0);
-    const parsed = parseJson(all.out()) as {
+    const all = await runRecorded(["status", "--json"]);
+    expect(all.exitCode).toBe(0);
+    const parsed = parseJson(all.out) as {
       readonly ok: boolean;
       readonly command: string;
       readonly data: {
@@ -230,11 +372,24 @@ describe("project CLI", () => {
     expect(parsed.ok).toBe(true);
     expect(parsed.command).toBe("status");
     expect(parsed.data.specs).toContain("spec/index.md");
-    expect(parsed.data.packages.map((pkg) => pkg.name)).toEqual(["@repo/app", "@repo/benchmark", "@grace/cloud", "@repo/cli", "@repo/design-system", "@repo/ui"]);
+    const packageNames = parsed.data.packages.map((pkg) => pkg.name);
+    expect(packageNames).toEqual(discoverExpectedWorkspacePackages(templateRoot));
+    expect(packageNames).toEqual(
+      expect.arrayContaining([
+        "@repo/app",
+        "@grace/cloud",
+        "@repo/cli",
+        "@repo/design-system",
+        "@repo/platform",
+        "@repo/shared",
+        "@repo/ui",
+      ]),
+    );
+    expect(packageNames).not.toContain("vibestack-studio");
 
-    const filtered = createRecorder();
-    expect(await runCli({ argv: ["status", "-p", "@repo/app", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: filtered.io })).toBe(0);
-    const filteredParsed = parseJson(filtered.out()) as {
+    const filtered = await runRecorded(["status", "-p", "@repo/app", "--json"]);
+    expect(filtered.exitCode).toBe(0);
+    const filteredParsed = parseJson(filtered.out) as {
       readonly ok: boolean;
       readonly command: string;
       readonly data: {
@@ -247,29 +402,29 @@ describe("project CLI", () => {
       { name: "@repo/app", path: "apps/app" },
     ]);
 
-    const missing = createRecorder();
-    expect(await runCli({ argv: ["status", "--package", "@repo/missing", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: missing.io })).toBe(1);
-    const missingParsed = parseJson(missing.out()) as { readonly ok: boolean; readonly command: string; readonly error: string };
+    const missing = await runRecorded(["status", "--package", "@repo/missing", "--json"]);
+    expect(missing.exitCode).toBe(1);
+    const missingParsed = parseJson(missing.out) as { readonly ok: boolean; readonly command: string; readonly error: string };
     expect(missingParsed.ok).toBe(false);
     expect(missingParsed.command).toBe("status");
     expect(missingParsed.error).toContain("@repo/missing");
 
-    const empty = createRecorder();
-    expect(await runCli({ argv: ["status", "--package", "", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: empty.io })).toBe(1);
-    const emptyParsed = parseJson(empty.out()) as { readonly ok: boolean; readonly command: string; readonly error: string };
+    const empty = await runRecorded(["status", "--package", "", "--json"]);
+    expect(empty.exitCode).toBe(1);
+    const emptyParsed = parseJson(empty.out) as { readonly ok: boolean; readonly command: string; readonly error: string };
     expect(emptyParsed.ok).toBe(false);
     expect(emptyParsed.command).toBe("status");
     expect(emptyParsed.error).toContain('Unknown workspace package ""');
   });
 
   test("returns exit code 2 on unknown commands and unknown flags", async () => {
-    const unknownCmd = createRecorder();
-    expect(await runCli({ argv: ["nope"], commands, rootDir: templateRoot, cwd: templateRoot, io: unknownCmd.io })).toBe(2);
-    expect(unknownCmd.err()).toContain('Unknown command "nope"');
+    const unknownCmd = await runRecorded(["nope"]);
+    expect(unknownCmd.exitCode).toBe(2);
+    expect(unknownCmd.err).toContain('Unknown command "nope"');
 
-    const unknownFlag = createRecorder();
-    expect(await runCli({ argv: ["status", "--bogus", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: unknownFlag.io })).toBe(2);
-    expect(parseJson(unknownFlag.out())).toMatchObject({
+    const unknownFlag = await runRecorded(["status", "--bogus", "--json"]);
+    expect(unknownFlag.exitCode).toBe(2);
+    expect(parseJson(unknownFlag.out)).toMatchObject({
       ok: false,
       command: "status",
     });
@@ -322,21 +477,1416 @@ describe("project CLI", () => {
     expect(recorded.out()).toBe("ok:HELLO WORLD\n");
   });
 
+  test("audit verify-chain validates intact hash chains and rejects tampered or low-retention logs", async () => {
+    await withTempDir(async (dir) => {
+      const { records, merkleRootHex } = await createSampleAuditChain();
+      const validFile = path.join(dir, "audit-valid.jsonl");
+      fs.writeFileSync(validFile, `${records.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+
+      const validJson = await runRecorded(["audit", "verify-chain", "--file", validFile, "--expected-root", merkleRootHex, "--json"], templateRoot, dir);
+      expect(validJson.exitCode).toBe(0);
+      expect(parseJson(validJson.out)).toEqual({
+        ok: true,
+        command: "audit",
+        data: {
+          ok: true,
+          verifiedCount: 3,
+          headHashHex: records[2]?.entryHashHex,
+          merkleRootHex,
+          expectedRootMatched: true,
+          minRetentionDays,
+        },
+      });
+
+      const humanPass = await runRecorded(["audit", "verify-chain", "--file", validFile], templateRoot, dir);
+      expect(humanPass.exitCode).toBe(0);
+      expect(humanPass.out).toContain("audit verify-chain: PASS");
+
+      const wrongRoot = await runRecorded(["audit", "verify-chain", "--file", validFile, "--expected-root", "f".repeat(64), "--json"], templateRoot, dir);
+      expect(wrongRoot.exitCode).toBe(1);
+      expect(parseJson(wrongRoot.out)).toMatchObject({
+        ok: false,
+        command: "audit",
+        data: {
+          ok: false,
+          verifiedCount: 3,
+          expectedRootMatched: false,
+          minRetentionDays,
+          reason: "merkle_root_mismatch",
+        },
+      });
+
+      const tamperedRecords = records.map((entry, idx) =>
+        idx === 1 ? { ...entry, actionCode: "vault.tampered.read" } : entry,
+      );
+      const tamperedFile = path.join(dir, "audit-tampered.jsonl");
+      fs.writeFileSync(tamperedFile, `${tamperedRecords.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+
+      const tampered = await runRecorded(["audit", "verify-chain", "--file", tamperedFile, "--json"], templateRoot, dir);
+      expect(tampered.exitCode).toBe(1);
+      expect(parseJson(tampered.out)).toMatchObject({
+        ok: false,
+        command: "audit",
+        data: {
+          ok: false,
+          verifiedCount: 1,
+          brokenAtSeq: 2,
+          reason: "entry_hash_mismatch",
+          minRetentionDays,
+        },
+      });
+
+      const shortRetentionFile = path.join(dir, "audit-short-retention.jsonl");
+      const shortRetentionLines = records.map((entry, idx) =>
+        idx === 0 ? { ...entry, retentionDays: 365 } : { ...entry, retentionDays: 2555 },
+      );
+      fs.writeFileSync(shortRetentionFile, `${shortRetentionLines.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+
+      const shortRetention = await runRecorded(["audit", "verify-chain", "--file", shortRetentionFile, "--json"], templateRoot, dir);
+      expect(shortRetention.exitCode).toBe(1);
+      expect(parseJson(shortRetention.out)).toMatchObject({
+        ok: false,
+        command: "audit",
+        data: {
+          ok: false,
+          brokenAtSeq: 1,
+          reason: "retention_below_floor_365",
+          minRetentionDays,
+        },
+      });
+
+      let auditReceivedOrigin: string | undefined = "sentinel";
+      const auditServer = http.createServer((req, res) => {
+        auditReceivedOrigin = req.headers.origin;
+        if (req.url?.startsWith("/api/product/enclave/audit/chain") && req.headers.authorization === "Bearer audit_tok") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ retentionMinDays: minRetentionDays, records }));
+          return;
+        }
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "authentication_required" }));
+      });
+      await new Promise<void>((resolve) => {
+        auditServer.listen(0, "127.0.0.1", () => resolve());
+      });
+      try {
+        const addr = auditServer.address();
+        if (addr === null || typeof addr === "string") throw new Error("Expected TCP address");
+        const liveAudit = await runRecorded(
+          [
+            "audit",
+            "verify-chain",
+            "--enclave-url",
+            `http://127.0.0.1:${String(addr.port)}`,
+            "--token",
+            "audit_tok",
+            "--expected-root",
+            merkleRootHex,
+            "--json",
+          ],
+          templateRoot,
+          dir,
+        );
+        expect(liveAudit.exitCode).toBe(0);
+        expect(auditReceivedOrigin).toBeUndefined();
+        expect(parseJson(liveAudit.out)).toMatchObject({
+          ok: true,
+          command: "audit",
+          data: { ok: true, verifiedCount: 3, expectedRootMatched: true },
+        });
+      } finally {
+        await new Promise<void>((resolve, reject) => {
+          auditServer.close((err) => (err ? reject(err) : resolve()));
+        });
+      }
+    });
+  });
+
+  test("dr verify-restore enforces external trusted signer key, blocks self-signed and path-traversal manifests, and validates controls", async () => {
+    await withTempDir(async (dir) => {
+      const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+      const signerPublicKeyPem = publicKey.export({ type: "spki", format: "pem" }).toString();
+      const trustedKeyPath = path.join(dir, "trusted-dr-signer.pem");
+      fs.writeFileSync(trustedKeyPath, signerPublicKeyPem);
+
+      const backupPayload = Buffer.from("encrypted-grace-rds-snapshot-v1", "utf8");
+      const backupFileName = "enclave-backup.bin";
+      fs.writeFileSync(path.join(dir, backupFileName), backupPayload);
+      const backupChecksumSha256 = crypto.createHash("sha256").update(backupPayload).digest("hex");
+
+      const passingManifest = signDrManifest(
+        {
+          drillId: "drill-2026-q4-01",
+          backupId: "rds-snap-20261129",
+          executedAtIso: "2026-11-29T01:00:00.000Z",
+          rpoMinutes: 8,
+          rtoMinutes: 32,
+          backupChecksumSha256,
+          restoredChecksumSha256: backupChecksumSha256,
+          backupFile: backupFileName,
+          rlsForced: true,
+          hdekPresent: true,
+          wormAuditIntact: true,
+          wormRetentionDays: minRetentionDays,
+        },
+        privateKey,
+      );
+      const passPath = path.join(dir, "dr-pass.json");
+      fs.writeFileSync(passPath, JSON.stringify(passingManifest, null, 2));
+
+      const missingKey = await runRecorded(["dr", "verify-restore", "--manifest", passPath, "--json"], templateRoot, dir);
+      expect(missingKey.exitCode).toBe(2);
+
+      const passed = await runRecorded(
+        ["dr", "verify-restore", "--manifest", passPath, "--trusted-key", trustedKeyPath, "--max-rpo-minutes", "15", "--max-rto-minutes", "60", "--json"],
+        templateRoot,
+        dir,
+      );
+      expect(passed.exitCode).toBe(0);
+      expect(parseJson(passed.out)).toEqual({
+        ok: true,
+        command: "dr",
+        data: {
+          ok: true,
+          rpoMinutes: 8,
+          rtoMinutes: 32,
+          maxRpoMinutes: 15,
+          maxRtoMinutes: 60,
+          checksumValid: true,
+          rlsForced: true,
+          hdekPresent: true,
+          wormAuditIntact: true,
+          failures: [],
+        },
+      });
+
+      const attackerPair = crypto.generateKeyPairSync("ed25519");
+      const selfSignedAttackerManifest = signDrManifest(
+        {
+          drillId: "drill-forged-01",
+          backupId: "rds-snap-forged",
+          executedAtIso: "2026-11-29T01:00:00.000Z",
+          rpoMinutes: 1,
+          rtoMinutes: 2,
+          backupChecksumSha256,
+          restoredChecksumSha256: backupChecksumSha256,
+          backupFile: backupFileName,
+          rlsForced: true,
+          hdekPresent: true,
+          wormAuditIntact: true,
+          wormRetentionDays: minRetentionDays,
+        },
+        attackerPair.privateKey,
+      );
+      const forgedPath = path.join(dir, "dr-forged.json");
+      fs.writeFileSync(forgedPath, JSON.stringify(selfSignedAttackerManifest, null, 2));
+
+      const forgedRejected = await runRecorded(
+        ["dr", "verify-restore", "--manifest", forgedPath, "--trusted-key", trustedKeyPath, "--json"],
+        templateRoot,
+        dir,
+      );
+      expect(forgedRejected.exitCode).toBe(1);
+      expect(parseJson(forgedRejected.out)).toMatchObject({
+        ok: false,
+        command: "dr",
+        data: { ok: false, failures: ["invalid_manifest_signature"] },
+      });
+
+      const subDir = path.join(dir, "nested");
+      fs.mkdirSync(subDir, { recursive: true });
+      const traversalManifest = signDrManifest(
+        {
+          drillId: "drill-traversal-01",
+          backupId: "rds-snap-traversal",
+          executedAtIso: "2026-11-29T01:00:00.000Z",
+          rpoMinutes: 5,
+          rtoMinutes: 15,
+          backupChecksumSha256,
+          backupFile: `../${backupFileName}`,
+          rlsForced: true,
+          hdekPresent: true,
+          wormAuditIntact: true,
+          wormRetentionDays: minRetentionDays,
+        },
+        privateKey,
+      );
+      const traversalPath = path.join(subDir, "dr-traversal.json");
+      fs.writeFileSync(traversalPath, JSON.stringify(traversalManifest, null, 2));
+      const traversalRejected = await runRecorded(
+        ["dr", "verify-restore", "--manifest", traversalPath, "--trusted-key", trustedKeyPath, "--json"],
+        templateRoot,
+        subDir,
+      );
+      expect(traversalRejected.exitCode).toBe(1);
+      expect(parseJson(traversalRejected.out)).toMatchObject({
+        ok: false,
+        command: "dr",
+        data: { ok: false, checksumValid: false, failures: ["invalid_backup_checksum"] },
+      });
+
+      const absolutePathManifest = signDrManifest(
+        {
+          drillId: "drill-abs-01",
+          backupId: "rds-snap-abs",
+          executedAtIso: "2026-11-29T01:00:00.000Z",
+          rpoMinutes: 5,
+          rtoMinutes: 15,
+          backupChecksumSha256,
+          backupFile: path.join(dir, backupFileName),
+          rlsForced: true,
+          hdekPresent: true,
+          wormAuditIntact: true,
+          wormRetentionDays: minRetentionDays,
+        },
+        privateKey,
+      );
+      const absPath = path.join(dir, "dr-abs.json");
+      fs.writeFileSync(absPath, JSON.stringify(absolutePathManifest, null, 2));
+      const absRejected = await runRecorded(
+        ["dr", "verify-restore", "--manifest", absPath, "--trusted-key", trustedKeyPath, "--json"],
+        templateRoot,
+        dir,
+      );
+      expect(absRejected.exitCode).toBe(1);
+      expect(parseJson(absRejected.out)).toMatchObject({
+        ok: false,
+        command: "dr",
+        data: { ok: false, checksumValid: false, failures: ["invalid_backup_checksum"] },
+      });
+
+      const boundsExceeded = await runRecorded(
+        ["dr", "verify-restore", "--manifest", passPath, "--trusted-key", trustedKeyPath, "--max-rpo-minutes", "5", "--max-rto-minutes", "20", "--json"],
+        templateRoot,
+        dir,
+      );
+      expect(boundsExceeded.exitCode).toBe(1);
+      expect(parseJson(boundsExceeded.out)).toMatchObject({
+        ok: false,
+        command: "dr",
+        data: {
+          ok: false,
+          rpoMinutes: 8,
+          rtoMinutes: 32,
+          maxRpoMinutes: 5,
+          maxRtoMinutes: 20,
+          checksumValid: true,
+          failures: ["rpo_exceeds_limit", "rto_exceeds_limit"],
+        },
+      });
+
+      const tamperedManifest: DrRestoreManifest = {
+        ...passingManifest,
+        restoredChecksumSha256: "0".repeat(64),
+        rlsForced: false,
+        hdekPresent: false,
+        wormAuditIntact: false,
+      };
+      const failPath = path.join(dir, "dr-fail.json");
+      fs.writeFileSync(failPath, JSON.stringify(tamperedManifest, null, 2));
+
+      const failed = await runRecorded(
+        ["dr", "verify-restore", "--manifest", failPath, "--trusted-key", trustedKeyPath, "--json"],
+        templateRoot,
+        dir,
+      );
+      expect(failed.exitCode).toBe(1);
+      expect(parseJson(failed.out)).toMatchObject({
+        ok: false,
+        command: "dr",
+        data: {
+          ok: false,
+          checksumValid: false,
+          rlsForced: false,
+          hdekPresent: false,
+          wormAuditIntact: false,
+          failures: [
+            "invalid_manifest_signature",
+            "invalid_backup_checksum",
+            "rls_not_forced",
+            "hdek_not_present",
+            "worm_audit_not_intact",
+          ],
+        },
+      });
+
+      const { wormRetentionDays: _omitted, ...missingRetention } = passingManifest;
+      const missingRetentionPath = path.join(dir, "dr-no-retention.json");
+      fs.writeFileSync(missingRetentionPath, JSON.stringify(missingRetention, null, 2));
+      const missingRetentionRes = await runRecorded(
+        ["dr", "verify-restore", "--manifest", missingRetentionPath, "--trusted-key", trustedKeyPath, "--json"],
+        templateRoot,
+        dir,
+      );
+      expect(missingRetentionRes.exitCode).toBe(1);
+    });
+  });
+
+  test("privacy crypto-shred fails closed without target, supports dry-run and simulate, and dispatches to live enclave HTTP", async () => {
+    const dryRun = await runRecorded(["privacy", "crypto-shred", "--household", "42", "--dry-run", "--json"]);
+    expect(dryRun.exitCode).toBe(0);
+    const dryData = parseJson(dryRun.out) as {
+      readonly ok: boolean;
+      readonly command: string;
+      readonly data: {
+        readonly householdId: number;
+        readonly mode: string;
+        readonly dryRun: boolean;
+        readonly simulated: boolean;
+        readonly hdekStatus: string;
+        readonly activePhiStored: boolean;
+        readonly backupsRecoverable: boolean;
+        readonly identityMapPurged: boolean;
+        readonly wormRetentionDays: number;
+        readonly wormPseudonymizedOnly: boolean;
+        readonly auditSeq: number;
+        readonly auditHashHex: string;
+      };
+    };
+    expect(dryData.ok).toBe(true);
+    expect(dryData.command).toBe("privacy");
+    expect(dryData.data).toMatchObject({
+      householdId: 42,
+      mode: "dry-run",
+      dryRun: true,
+      simulated: true,
+      hdekStatus: "HdekActive",
+      activePhiStored: true,
+      backupsRecoverable: true,
+      identityMapPurged: false,
+      wormRetentionDays: minRetentionDays,
+      wormPseudonymizedOnly: true,
+      auditSeq: 1,
+    });
+    expect(dryData.data.auditHashHex).toMatch(/^[0-9a-f]{64}$/);
+
+    const unconfiguredLive = await runRecorded(["privacy", "crypto-shred", "--household", "42", "--actor", "EnclaveSystem", "--json"]);
+    expect(unconfiguredLive.exitCode).toBe(2);
+    expect(parseJson(unconfiguredLive.out)).toMatchObject({ ok: false, command: "privacy" });
+
+    const simulated = await runRecorded(["privacy", "crypto-shred", "--household", "42", "--actor", "EnclaveSystem", "--simulate", "--json"]);
+    expect(simulated.exitCode).toBe(0);
+    const simData = parseJson(simulated.out) as typeof dryData;
+    expect(simData.ok).toBe(true);
+    expect(simData.data).toMatchObject({
+      householdId: 42,
+      mode: "simulate",
+      dryRun: false,
+      simulated: true,
+      hdekStatus: "HdekDestroyed",
+      activePhiStored: false,
+      backupsRecoverable: false,
+      identityMapPurged: true,
+      wormRetentionDays: minRetentionDays,
+      wormPseudonymizedOnly: true,
+      auditSeq: 2,
+    });
+    expect(simData.data.auditHashHex).toMatch(/^[0-9a-f]{64}$/);
+
+    let receivedAuth = "";
+    let receivedPath = "";
+    let receivedOrigin: string | undefined = "sentinel";
+    const receivedBodies: unknown[] = [];
+    const server = http.createServer((req, res) => {
+      receivedAuth = req.headers.authorization ?? "";
+      receivedPath = req.url ?? "";
+      receivedOrigin = req.headers.origin;
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => {
+        chunks.push(chunk);
+      });
+      req.on("end", () => {
+        receivedBodies.push(JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            hdekStatus: "HdekDestroyed",
+            activePhiStored: false,
+            backupsRecoverable: false,
+            identityMapPurged: true,
+            wormRetentionDays: minRetentionDays,
+            wormAuditPreserved: true,
+            auditRecord: { seq: 9, entryHashHex: "a".repeat(64) },
+          }),
+        );
+      });
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", () => resolve());
+    });
+    try {
+      const address = server.address();
+      if (address === null || typeof address === "string") throw new Error("Expected TCP address");
+      const live = await runRecorded([
+        "privacy",
+        "crypto-shred",
+        "--household",
+        "42",
+        "--enclave-url",
+        `http://127.0.0.1:${String(address.port)}`,
+        "--token",
+        "eliza_session_test_token",
+        "--json",
+      ]);
+      expect(live.exitCode).toBe(0);
+      expect(receivedPath).toBe("/api/product/enclave/privacy/shred");
+      expect(receivedAuth).toBe("Bearer eliza_session_test_token");
+      expect(receivedOrigin).toBeUndefined();
+      expect(receivedBodies[0]).toEqual({ confirmHouseholdId: "hh_42" });
+      const liveData = parseJson(live.out) as typeof dryData;
+      expect(liveData.data).toMatchObject({
+        householdId: 42,
+        mode: "live",
+        dryRun: false,
+        simulated: false,
+        hdekStatus: "HdekDestroyed",
+        activePhiStored: false,
+        backupsRecoverable: false,
+        identityMapPurged: true,
+        wormRetentionDays: minRetentionDays,
+        auditSeq: 9,
+        auditHashHex: "a".repeat(64),
+      });
+
+      const liveStringHousehold = await runRecorded([
+        "privacy",
+        "crypto-shred",
+        "--household",
+        "hh_custom",
+        "--enclave-url",
+        `http://127.0.0.1:${String(address.port)}`,
+        "--token",
+        "eliza_session_test_token",
+        "--json",
+      ]);
+      expect(liveStringHousehold.exitCode).toBe(0);
+      expect(receivedBodies[1]).toEqual({ confirmHouseholdId: "hh_custom" });
+      expect(parseJson(liveStringHousehold.out)).toMatchObject({
+        ok: true,
+        command: "privacy",
+        data: { householdId: "hh_custom", mode: "live", hdekStatus: "HdekDestroyed" },
+      });
+
+      const dryRunMissingToken = await runRecorded([
+        "privacy",
+        "crypto-shred",
+        "--household",
+        "42",
+        "--dry-run",
+        "--enclave-url",
+        `http://127.0.0.1:${String(address.port)}`,
+        "--json",
+      ]);
+      expect(dryRunMissingToken.exitCode).toBe(2);
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      });
+    }
+
+    for (const sendHeaders of [false, true]) {
+      const stalled = http.createServer((_req, res) => {
+        if (!sendHeaders) return;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.write("{");
+      });
+      stalled.listen(0, "127.0.0.1");
+      await once(stalled, "listening");
+      try {
+        const { port } = stalled.address() as AddressInfo;
+        const unanswered = await executeLiveEnclaveShred(new URL(`http://127.0.0.1:${String(port)}`), "eliza_session_test_token", 42, "hh_42", 200);
+        expect(unanswered).toMatchObject({ ok: false, message: expect.stringContaining("outcome unknown") as unknown });
+        expect(unanswered).not.toMatchObject({ message: expect.stringContaining("Failed to reach") as unknown });
+      } finally {
+        stalled.closeAllConnections();
+        stalled.close();
+      }
+    }
+
+    let destructiveCalledDuringDryRun = false;
+    let dryRunHealthCalled = false;
+    const dryRunServer = http.createServer((req, res) => {
+      if (req.url === "/api/product/enclave/privacy/shred") {
+        destructiveCalledDuringDryRun = true;
+        res.writeHead(500);
+        res.end();
+        return;
+      }
+      if (req.url === "/api/product/enclave/privacy/shred/dry-run") {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      if (req.url === "/api/product/enclave/health") {
+        dryRunHealthCalled = true;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            status: "ok",
+            householdId: "hh_42",
+            hdekStatus: "HdekActive",
+            rlsEnforced: true,
+            wormRetentionMinDays: minRetentionDays,
+          }),
+        );
+        return;
+      }
+      if (req.url === "/api/product/enclave/audit/chain") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            verification: { ok: true, count: 7, headHashHex: "b".repeat(64) },
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => {
+      dryRunServer.listen(0, "127.0.0.1", () => resolve());
+    });
+    try {
+      const addr = dryRunServer.address();
+      if (addr === null || typeof addr === "string") throw new Error("Expected TCP address");
+      const liveDryRun = await runRecorded([
+        "privacy",
+        "crypto-shred",
+        "--household",
+        "42",
+        "--dry-run",
+        "--enclave-url",
+        `http://127.0.0.1:${String(addr.port)}`,
+        "--token",
+        "eliza_session_test_token",
+        "--json",
+      ]);
+      expect(liveDryRun.exitCode).toBe(0);
+      expect(destructiveCalledDuringDryRun).toBe(false);
+      expect(dryRunHealthCalled).toBe(true);
+      expect(parseJson(liveDryRun.out)).toMatchObject({
+        ok: true,
+        command: "privacy",
+        data: {
+          householdId: 42,
+          mode: "dry-run",
+          dryRun: true,
+          simulated: false,
+          hdekStatus: "HdekActive",
+          auditSeq: 7,
+          auditHashHex: "b".repeat(64),
+        },
+      });
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        dryRunServer.close((err) => (err ? reject(err) : resolve()));
+      });
+    }
+
+    const dryStringHousehold = await runRecorded(["privacy", "crypto-shred", "--household", "hh_custom", "--dry-run", "--json"]);
+    expect(dryStringHousehold.exitCode).toBe(0);
+    expect(parseJson(dryStringHousehold.out)).toMatchObject({
+      ok: true,
+      command: "privacy",
+      data: { householdId: "hh_custom", mode: "dry-run", hdekStatus: "HdekActive" },
+    });
+
+    const simStringHousehold = await runRecorded(["privacy", "crypto-shred", "--household", "hh_custom", "--simulate", "--json"]);
+    expect(simStringHousehold.exitCode).toBe(0);
+    expect(parseJson(simStringHousehold.out)).toMatchObject({
+      ok: true,
+      command: "privacy",
+      data: { householdId: "hh_custom", mode: "simulate", hdekStatus: "HdekDestroyed" },
+    });
+
+    const badHousehold = await runRecorded(["privacy", "crypto-shred", "--household", "0", "--json"]);
+    expect(badHousehold.exitCode).toBe(2);
+
+    const invalidStringHousehold = await runRecorded(["privacy", "crypto-shred", "--household", "bad household!", "--json"]);
+    expect(invalidStringHousehold.exitCode).toBe(2);
+
+    const badActor = await runRecorded(["privacy", "crypto-shred", "--household", "42", "--actor", "CaregiverAdmin", "--json"]);
+    expect(badActor.exitCode).toBe(2);
+  });
+
+  test("enclave check reads the real artifacts, and fails on broken workspaces or strict warnings", async () => {
+    const hasCompanionTlsConfig = fs.existsSync(
+      path.join(templateRoot, "apps/companion/android/app/src/main/res/xml/network_security_config.xml"),
+    );
+    const live = await runRecorded(["enclave", "check", "--strict", "--json"]);
+    expect(live.exitCode).toBe(hasCompanionTlsConfig ? 0 : 1);
+    const parsed = parseJson(live.out) as {
+      readonly ok: boolean;
+      readonly command: string;
+      readonly data: {
+        readonly ok: boolean;
+        readonly strict: boolean;
+        readonly warnings: readonly string[];
+        readonly checks: readonly {
+          readonly id: string;
+          readonly area: string;
+          readonly passed: boolean;
+          readonly detail: string;
+        }[];
+      };
+    };
+    expect(parsed.ok).toBe(hasCompanionTlsConfig);
+    expect(parsed.command).toBe("enclave");
+    expect(parsed.data.ok).toBe(hasCompanionTlsConfig);
+    expect(parsed.data.strict).toBe(true);
+    expect(parsed.data.warnings).toEqual([]);
+    expect(parsed.data.checks.map((check) => check.area)).toEqual([
+      "android-tls",
+      "companion-android-tls",
+      "infra-iac",
+      "edge-bindings",
+    ]);
+    expect(parsed.data.checks.find((check) => check.area === "android-tls")?.passed).toBe(true);
+    expect(parsed.data.checks.find((check) => check.area === "companion-android-tls")?.passed).toBe(hasCompanionTlsConfig);
+    expect(parsed.data.checks.find((check) => check.area === "infra-iac")?.passed).toBe(true);
+    expect(parsed.data.checks.find((check) => check.area === "edge-bindings")?.passed).toBe(true);
+
+    await withTempDir(async (brokenRoot) => {
+      fs.mkdirSync(path.join(brokenRoot, "apps/app/android/res/xml"), { recursive: true });
+      fs.writeFileSync(
+        path.join(brokenRoot, "apps/app/android/res/xml/network_security.xml"),
+        '<network-security-config><base-config cleartextTrafficPermitted="true" /></network-security-config>',
+      );
+      fs.mkdirSync(path.join(brokenRoot, "apps/companion/android/app/src/main/res/xml"), { recursive: true });
+      fs.writeFileSync(
+        path.join(brokenRoot, "apps/companion/android/app/src/main/res/xml/network_security_config.xml"),
+        '<network-security-config><base-config cleartextTrafficPermitted="true" /></network-security-config>',
+      );
+      fs.mkdirSync(path.join(brokenRoot, "apps/cloud/src"), { recursive: true });
+      fs.writeFileSync(
+        path.join(brokenRoot, "apps/cloud/wrangler.jsonc"),
+        JSON.stringify({
+          env: {
+            production: {
+              routes: [{ pattern: "enclave.graceforseniors.com", custom_domain: true }],
+              vars: {
+                DATABASE_URL: "postgres://zone-one",
+                LIVEKIT_BAA_URL: "wss://rtc.graceforseniors.com",
+                TELNYX_CONNECTION_ID: "conn_123",
+                TLS_KEY_PEM: "secret-key",
+                KMS_API_KEY: "kms-secret",
+                S3_API_KEY: "s3-secret",
+              },
+            },
+          },
+        }),
+      );
+
+      const broken = await runRecorded(["enclave", "check", "--strict", "--json"], brokenRoot, brokenRoot);
+      expect(broken.exitCode).toBe(1);
+      const brokenParsed = parseJson(broken.out) as typeof parsed;
+      expect(brokenParsed.ok).toBe(false);
+      expect(brokenParsed.data.ok).toBe(false);
+      const byArea = Object.fromEntries(brokenParsed.data.checks.map((check) => [check.area, check.passed]));
+      expect(byArea).toEqual({
+        "android-tls": false,
+        "companion-android-tls": false,
+        "infra-iac": false,
+        "edge-bindings": false,
+      });
+      const edgeCheck = brokenParsed.data.checks.find((check) => check.area === "edge-bindings");
+      expect(edgeCheck?.detail).toContain("enclave.graceforseniors.com");
+      expect(edgeCheck?.detail).toContain("DATABASE_URL");
+      expect(edgeCheck?.detail).toContain("LIVEKIT_BAA_URL");
+      expect(edgeCheck?.detail).toContain("TELNYX_CONNECTION_ID");
+      expect(edgeCheck?.detail).toContain("TLS_KEY_PEM");
+      expect(edgeCheck?.detail).toContain("KMS_API_KEY");
+      expect(edgeCheck?.detail).toContain("S3_API_KEY");
+    });
+
+    await withTempDir(async (warnRoot) => {
+      fs.cpSync(path.join(templateRoot, "apps/app/android/res/xml"), path.join(warnRoot, "apps/app/android/res/xml"), { recursive: true });
+      fs.mkdirSync(path.join(warnRoot, "apps/companion/android/app/src/main/res/xml"), { recursive: true });
+      fs.writeFileSync(
+        path.join(warnRoot, "apps/companion/android/app/src/main/res/xml/network_security_config.xml"),
+        '<network-security-config><base-config cleartextTrafficPermitted="false" /></network-security-config>',
+      );
+      fs.cpSync(path.join(templateRoot, "infra/hipaa-enclave"), path.join(warnRoot, "infra/hipaa-enclave"), { recursive: true });
+      fs.mkdirSync(path.join(warnRoot, "apps/cloud"), { recursive: true });
+      fs.writeFileSync(path.join(warnRoot, "apps/cloud/wrangler.jsonc"), JSON.stringify({ workers_dev: true }));
+
+      const nonStrict = await runRecorded(["enclave", "check", "--json"], warnRoot, warnRoot);
+      expect(nonStrict.exitCode).toBe(0);
+      const nonStrictData = parseJson(nonStrict.out) as typeof parsed;
+      expect(nonStrictData.data.warnings.length).toBeGreaterThan(0);
+
+      const strict = await runRecorded(["enclave", "check", "--strict", "--json"], warnRoot, warnRoot);
+      expect(strict.exitCode).toBe(1);
+      const strictData = parseJson(strict.out) as typeof parsed;
+      expect(strictData.ok).toBe(false);
+      expect(strictData.data.warnings.length).toBeGreaterThan(0);
+
+      const mainTfPath = path.join(warnRoot, "infra/hipaa-enclave/main.tf");
+      const mainTf = fs.readFileSync(mainTfPath, "utf8");
+      for (const [from, to] of [["proxied = false", "proxied = true"], ['"COMPLIANCE"', '"GOVERNANCE"'], ['"terse"', '"default"']] as const) {
+        fs.writeFileSync(mainTfPath, mainTf.replaceAll(from, to));
+        const drifted = await runRecorded(["enclave", "check", "--json"], warnRoot, warnRoot);
+        expect([from, drifted.exitCode]).toEqual([from, 1]);
+      }
+      fs.writeFileSync(mainTfPath, mainTf);
+
+      fs.writeFileSync(
+        path.join(warnRoot, "apps/cloud/wrangler.jsonc"),
+        `// Zone-0 JSONC comment\n{\n  /* block comment */\n  "name": "grace-zone0-edge-jsonc",\n  "workers_dev": false,\n  "preview_urls": false,\n  "vars": { "ENCLAVE_ZONE_MODE": "two-zone-hipaa", "KEEP_BRACE": "a,}", "KEEP_BRACKET": "b,]", "KEEP_URL": "https://example.test/x,}", },\n}\n`,
+      );
+      const jsoncClean = await runRecorded(["enclave", "check", "--strict", "--json"], warnRoot, warnRoot);
+      expect(jsoncClean.exitCode).toBe(0);
+
+      let emitCfRay = false;
+      const healthServer = http.createServer((req, res) => {
+        if (req.url === "/health") {
+          const headers: Record<string, string> = { "content-type": "application/json" };
+          if (emitCfRay) headers["cf-ray"] = "8a1b2c3d-IAD";
+          res.writeHead(200, headers);
+          res.end(JSON.stringify({ status: "ok", zone: "zone-1-hipaa-phi-enclave" }));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+      await new Promise<void>((resolve) => {
+        healthServer.listen(0, "127.0.0.1", () => resolve());
+      });
+      try {
+        const addr = healthServer.address();
+        if (addr === null || typeof addr === "string") throw new Error("Expected TCP address");
+        const baseUrl = `http://127.0.0.1:${String(addr.port)}`;
+        const liveOk = await runRecorded(["enclave", "check", "--strict", "--enclave-url", baseUrl, "--json"], warnRoot, warnRoot);
+        expect(liveOk.exitCode).toBe(0);
+        emitCfRay = true;
+        const liveCfFail = await runRecorded(["enclave", "check", "--strict", "--enclave-url", baseUrl, "--json"], warnRoot, warnRoot);
+        expect(liveCfFail.exitCode).toBe(1);
+      } finally {
+        await new Promise<void>((resolve, reject) => {
+          healthServer.close((err) => (err ? reject(err) : resolve()));
+        });
+      }
+    });
+
+    const emptyEnclaveUrl = await runRecorded(["enclave", "check", "--enclave-url", "", "--json"]);
+    expect(emptyEnclaveUrl.exitCode).toBe(2);
+  });
+
+  test("enclave migrate runs the one-off task and reports what AWS observed", async () => {
+    await withTempDir(async (dir) => {
+      const task = {
+        cluster: "arn:aws:ecs:us-east-1:123456789012:cluster/grace",
+        taskDefinition: "arn:aws:ecs:us-east-1:123456789012:task-definition/grace-migrate:1",
+        launchType: "FARGATE",
+        networkConfiguration: { awsvpcConfiguration: { subnets: ["subnet-1"], securityGroups: ["sg-1"], assignPublicIp: "DISABLED" } },
+      };
+      fs.writeFileSync(path.join(dir, "task.json"), JSON.stringify(task));
+      fs.writeFileSync(path.join(dir, "public.json"), JSON.stringify({ ...task, networkConfiguration: { awsvpcConfiguration: { ...task.networkConfiguration.awsvpcConfiguration, assignPublicIp: "ENABLED" } } }));
+      const migrate = (...args: string[]) => runRecorded(["enclave", "migrate", ...args, "--json"], templateRoot, dir);
+
+      expect((await migrate()).exitCode).toBe(2);
+      expect((await migrate("--task", "missing.json")).exitCode).toBe(1);
+      expect((await migrate("--task", "public.json")).exitCode).toBe(2);
+      expect(parseJson((await migrate("--task", "task.json", "--dry-run")).out)).toEqual({
+        ok: true,
+        command: "enclave",
+        data: { action: "dry-run", task },
+      });
+
+      const callLog = path.join(dir, "calls.jsonl");
+      const fakeAws = (stopped: unknown, waitExit: number, reply: string, runExit: number) => {
+        fs.writeFileSync(callLog, "");
+        fs.writeFileSync(
+          path.join(dir, "aws"),
+          `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(callLog)}, JSON.stringify(args) + "\\n");
+if (args[1] === "run-task") { process.stdout.write(${JSON.stringify(reply)}); process.exitCode = ${String(runExit)}; }
+if (args[1] === "wait") process.exitCode = ${String(waitExit)};
+if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.stringify({ tasks: [stopped] }))});
+`,
+          { mode: 0o755 },
+        );
+      };
+      const originalPath = process.env.PATH;
+      process.env.PATH = `${dir}${path.delimiter}${originalPath ?? ""}`;
+      try {
+        const outcomes: unknown[] = [];
+        const startedReply = JSON.stringify({ tasks: [{ taskArn: "arn:task/1" }] });
+        for (const [stopped, waitExit, reply = startedReply, runExit = 0] of [
+          [{ lastStatus: "STOPPED", containers: [{ exitCode: 0 }] }, 0],
+          [{ lastStatus: "STOPPED", stoppedReason: "CannotPullContainerError", containers: [{}] }, 0],
+          [{ lastStatus: "RUNNING", containers: [] }, 255],
+          [{}, 0, JSON.stringify({ tasks: [], failures: [{ reason: "RESOURCE:CPU" }] })],
+          [{}, 0, "", 253],
+          [{}, 0, "", 255],
+          [{}, 0, "{"],
+        ] as const) {
+          fakeAws(stopped, waitExit, reply, runExit);
+          const result = await migrate("--task", "task.json");
+          const payload = parseJson(result.out) as { readonly data: { readonly outcome: string } };
+          outcomes.push([result.exitCode, payload.data.outcome]);
+        }
+        expect(outcomes).toEqual([[0, "migrated"], [1, "failed"], [1, "unknown"], [1, "not-started"], [1, "not-started"], [1, "unknown"], [1, "unknown"]]);
+        fs.rmSync(path.join(dir, "aws"));
+        process.env.PATH = dir;
+        expect(parseJson((await migrate("--task", "task.json")).out)).toMatchObject({ ok: false, data: { action: "migrate", outcome: "not-started" } });
+        const [runTask] = fs.readFileSync(callLog, "utf8").trim().split("\n");
+        expect(parseJson(runTask ?? "")).toEqual(["ecs", "run-task", "--cli-input-json", JSON.stringify({ ...task, startedBy: "grace-cli-enclave-migrate" }), "--output", "json"]);
+      } finally {
+        process.env.PATH = originalPath;
+      }
+    });
+  });
+
+  test("tour refuses unsafe inputs and never reports an unproven scene as recorded", async () => {
+    await withTempDir(async (dir) => {
+      const used = path.join(dir, "used");
+      fs.mkdirSync(used);
+      fs.writeFileSync(path.join(used, "keep.txt"), "mine");
+      const nonEmpty = await runRecorded(["tour", "--out", used, "--json"]);
+      const unknown = await runRecorded(["tour", "--out", path.join(dir, "new"), "--scenes", "9.9"]);
+      const missing = await runRecorded(["tour"]);
+      expect([nonEmpty.exitCode, unknown.exitCode, missing.exitCode]).toEqual([2, 2, 2]);
+      expect(fs.readdirSync(used)).toEqual(["keep.txt"]);
+      expect(fs.existsSync(path.join(dir, "new"))).toBe(false);
+
+      const nothing = await runRecorded(["tour", "--out", path.join(dir, "new"), "--scenes", "5.2"]);
+      const underFile = await runRecorded(["tour", "--out", path.join(used, "keep.txt", "sub")]);
+      expect([nothing.exitCode, underFile.exitCode]).toEqual([2, 2]);
+
+      const canary: string[] = [];
+      const outside = http.createServer((request, response) => {
+        canary.push(request.url ?? "");
+        response.end();
+      });
+      outside.on("upgrade", (request, socket) => {
+        canary.push(request.url ?? "");
+        socket.destroy();
+      });
+      outside.on("connection", () => canary.push("connection"));
+      await new Promise<void>((resolve) => {
+        outside.listen(0, "127.0.0.1", resolve);
+      });
+      const address = outside.address();
+      if (address === null || typeof address === "string") throw new Error("no port");
+      const other = `127.0.0.1:${String(address.port)}`;
+      const says = (word: string) => `said.textContent='${word}'`;
+      const overlay = (css: string) => `document.body.insertAdjacentHTML('beforeend', '<div style="position:fixed;inset:0;${css}"></div>')`;
+      const stripes = "background:repeating-linear-gradient(silver 0 6px,black 6px 12px)";
+      const actions: readonly (readonly [string, string])[] = [
+        ["Works", says("Done")],
+        ["Dead", ""],
+        ["Late", `new Animation(new KeyframeEffect(said, null, 9000)).play(); said.animate([], 9000).onfinish = () => { ${says("Done")} }`],
+        ["Flash", `${says("Done")}; said.animate([], 600).onfinish = () => { ${says("Oops")} }`],
+        ["Ghost", `${says("Done")}; said.style.opacity = 0`],
+        ["Faint", `${says("Done")}; said.style.opacity = 0.12`],
+        ["Cover", `[...document.querySelectorAll('p')].filter((p) => p.textContent === 'Banner').forEach((p) => p.remove()); document.body.insertAdjacentHTML('beforeend', '<div style="position:fixed;inset:0;background:silver"></div>')`],
+        ["White", `${says("Done")}; said.style.color = 'white'`],
+        ["Clipped", `box.innerHTML = '<div style=height:200px></div><p>Done</p>'`],
+        ["Blank", "document.body.innerHTML=''"],
+        ["Leave", "location.href='/nope'"],
+        ["Reload", "location.reload()"],
+        ["Missing", `${says("Done")}; fetch('/missing.css')`],
+        ["Throws", `${says("Done")}; console.error('boundary')`],
+        ["Outside", `fetch('http://${other}/fetch').catch(() => { ${says("Done")} })`],
+        ["Shared", `new SharedWorker('/shared.js'); ${says("Done")}`],
+        ["Socket", `new Worker('/socket.js'); ${says("Done")}`],
+        ["Turn", `${says("Done")}; new RTCPeerConnection({ iceServers: [{ urls: 'turn:${other}?transport=tcp', username: 'a', credential: 'b' }] })`],
+        ["Pair", `box.innerHTML = '<p>Twin</p><p style=opacity:0>Twin</p>'`],
+        ["Endless", `${says("Done")}; document.querySelector('main').addEventListener('scroll', () => { box.style.height = box.offsetHeight + 900 + 'px' })`],
+        ["Stripes", `${overlay(`top:30vh;${stripes}`)}; box.innerHTML = '<p style="position:fixed;top:50vh">Under</p>'`],
+        ["Pattern", `${says("Done")}; ${overlay(`pointer-events:none;${stripes}`)}`],
+        ["Half", `box.innerHTML = '<p style="margin:20px 0;height:30px">Half shown</p>'`],
+        ["Slip", `${says("Done")}; said.animate([], 2500).onfinish = () => { ${says("Oops")} }`],
+        ["Small", "works.setAttribute('aria-current', 'page'); dot.style.background = 'rgb(206,206,206)'"],
+        ["Slide", `${says("Done")}; said.animate([], 6000).onfinish = () => { ${says("Oops")} }`],
+        ["Again", "sessionStorage.again = 1; location.reload()"],
+        ["Uncaught", `${says("Done")}; queueMicrotask(() => { throw new Error('uncaught here') })`],
+        ["Popup", `${says("Done")}; window.open('/index.html')`],
+        ["Gray", `${says("Done")}; document.body.style.background = '#808080'`],
+        ["Blink", `${says("Done")}; document.body.animate([{ opacity: 0 }, { opacity: 0 }], { duration: 600, delay: 400 })`],
+        ["Fill", `${says("Done")}; box.previousElementSibling.style.cssText = 'background:black;color:white'`],
+        ["Open", `${says("Done")}; stuck.disabled = false; works.disabled = true; agree.checked = true; works.setAttribute('aria-current', 'page')`],
+        ["Night", `${says("Done")}; document.body.style.cssText = 'background:black;color:white'`],
+        ["Transport", `${says("Done")}; new WebTransport('https://${other}/')`],
+      ];
+      const page = `<!doctype html><meta name="viewport" content="width=device-width"><body style="background:white"><nav aria-label="Test">Nav</nav><main style="height:90vh;overflow-y:auto">
+        ${actions.map(([name, script]) => `<button onclick="${script.replaceAll('"', "&quot;")}">${name}</button>`).join("")}
+        <button id="stuck" disabled>Stuck</button><button id="works">Choice</button><label><input id="agree" type="checkbox">Agree</label>
+        <a role="button" href="tel:911" onclick="${says("Done")}">Dial</a>
+        <input aria-label="Ghost field" style="opacity:0"><div id="dot" style="width:4px;height:16px"></div><p id="said">Idle</p><p>Banner</p><div id="box" style="height:40px;overflow:hidden"></div>
+        <div style="height:150vh"></div><p>Below the fold</p></main><script>if (sessionStorage.again) { ${says("Done")} }</script>`;
+      const files = new Map(Object.entries({
+        "/index.html": page,
+        "/shared.js": `fetch('http://${other}/shared', { mode: 'no-cors' })`,
+        "/socket.js": `new WebSocket('ws://${other}/socket')`,
+      }).map(([name, body]) => [name, Buffer.from(body)]));
+      const site = await serve(files);
+      const browser = await launchBrowser("companion");
+      const text = (value: string): Target => ({ by: "text", text: value });
+      const button = (name: string): Target => ({ by: "role", role: "button", name });
+      const done: Expectation = { state: "seen", target: text("Done") };
+      const press = (name: string, then: Expectation = done) => ({ kind: "press", target: button(name), then }) as const;
+      const still = { kind: "still", name: "end" } as const;
+      const record = async (sceneId: string, steps: Steps, { signal, through = browser, dwellMs = 300 }: { readonly signal?: AbortSignal; readonly through?: typeof browser; readonly dwellMs?: number } = {}) => {
+        const site = await serve(files);
+        try {
+          return await recordTake({
+            browser: through,
+            device: "companion",
+            site,
+            opens: { state: "seen", target: text("Idle") },
+            alive: { by: "role", role: "navigation", name: "Test" },
+            sceneId,
+            title: "Test",
+            kind: "demoData",
+            steps,
+            outDir: dir,
+            workDir: path.join(dir, "work", sceneId),
+            stepTimeoutMs: 30_000,
+            dwellMs,
+            ...(signal ? { signal } : {}),
+          });
+        } finally {
+          await site.close();
+        }
+      };
+      const messages = ({ failures }: Awaited<ReturnType<typeof record>>) => failures.map(({ message }) => message).join("\n");
+      const frozen = Object.create(browser, {
+        newPage: { value: browser.newPage.bind(browser) },
+        newContext: { value: async (options: Parameters<typeof browser.newContext>[0]) => {
+          const stuck = await browser.newContext(options);
+          const stuckPage = await stuck.newPage();
+          await stuckPage.goto(options?.proxy?.server ?? "");
+          const context = await browser.newContext(options);
+          const close = context.close.bind(context);
+          context.close = async () => {
+            const taken = await context.pages()[0]?.video()?.path();
+            await close();
+            await stuck.close();
+            if (taken !== undefined) fs.copyFileSync(await stuckPage.video()?.path() ?? "", taken);
+          };
+          return context;
+        } },
+      }) as typeof browser;
+      const spoiling = Object.create(browser, {
+        newPage: { value: browser.newPage.bind(browser) },
+        newContext: { value: async (options: Parameters<typeof browser.newContext>[0]) => {
+          const context = await browser.newContext(options);
+          const newPage = context.newPage.bind(context);
+          context.newPage = async () => {
+            const page = await newPage();
+            const screenshot = page.screenshot.bind(page);
+            page.screenshot = async (shot) => {
+              const bytes = await screenshot(shot);
+              if (shot?.path !== undefined) fs.writeFileSync(shot.path, bytes.subarray(0, -20));
+              return bytes;
+            };
+            return page;
+          };
+          return context;
+        } },
+      }) as typeof browser;
+      const hours = Array.from({ length: 24 }, (_, hour) => new Date(Date.UTC(2026, 0, 1, hour)).toLocaleString("en-US", { hour: "numeric", hourCycle: "h23", timeZone: morningZone(hour) }));
+      expect(new Set(hours)).toEqual(new Set(["10"]));
+      const bannerGone: Expectation = { state: "gone", target: text("Banner") };
+      try {
+        const interrupt = new AbortController();
+        const interrupted = async () => {
+          const cut = record("interrupted", [press("Works"), still], { signal: interrupt.signal });
+          await expect.poll(() => fs.existsSync(path.join(dir, "work/interrupted")) && fs.readdirSync(path.join(dir, "work/interrupted")).some((file) => file.endsWith(".webm")), { timeout: 60_000 }).toBe(true);
+          interrupt.abort();
+          const result = await cut;
+          expect(result.failures).not.toEqual([]);
+          expect(result.video?.bytes).toBe(result.video ? fs.statSync(path.join(dir, result.video.file)).size : undefined);
+        };
+        const refused = (name: string, reason: string, then: Expectation = done, dwellMs = 300, last: readonly Step[] = [still]) => async () => {
+          const take = await record(name, [press(name, then), ...last], { dwellMs });
+          expect(take.failures, name).not.toEqual([]);
+          expect(messages(take), name).toContain(reason);
+          expect([take.video, ...take.stills].every((output) => output === null || output.file.includes(".failed.")), name).toBe(true);
+        };
+        const cases: readonly (() => Promise<void>)[] = [
+          async () => {
+            const dead = await record("dead", [press("Dead")]);
+            expect(dead.failures).toMatchObject([{ step: 1 }]);
+            expect(dead.video?.file).toBe("dead-companion.demoData.failed.webm");
+          },
+          async () => {
+            expect(messages(await record("vacuous", [press("Dead", { state: "seen", target: text("Idle") })]))).toContain("already true");
+          },
+          async () => {
+            expect(messages(await record("ghost-field", [{ kind: "fill", target: { by: "label", label: "Ghost field" }, value: "typed" }]))).toContain("invisible");
+          },
+          async () => {
+            const take = await record("frozen", [press("Works"), still], { through: frozen });
+            expect(take.failures).toMatchObject([{ action: "play video", message: expect.stringContaining("the video never shows frozen-companion.demoData-01-after.png") as string }]);
+            expect(take.failures[0]?.message).toContain("frozen-companion.demoData-02-end-1.png");
+            expect(take.steps.map(({ proved, filmed }) => [proved, filmed])).toEqual([[true, false], [true, false]]);
+            expect(take.stills.map(({ file }) => file)).toContain("frozen-companion.demoData-02-end-2.failed.png");
+          },
+          interrupted,
+          refused("Late", ""),
+          refused("Flash", ""),
+          refused("Ghost", "invisible"),
+          refused("Faint", "invisible"),
+          refused("Cover", "navigation Test", bannerGone),
+          refused("White", "invisible"),
+          refused("Clipped", "outside what the camera shows"),
+          refused("Blank", "still running", bannerGone),
+          refused("Leave", "/nope", bannerGone),
+          refused("Reload", ""),
+          refused("Again", "reloaded or left"),
+          refused("Stripes", "covered", { state: "seen", target: text("Under") }),
+          refused("Pattern", "covered"),
+          refused("Half", "outside what the camera shows", { state: "seen", target: text("Half shown") }),
+          async () => {
+            const take = await record("small", [still, press("Small", { state: "current", target: button("Choice") }), { kind: "still", name: "after" }], { dwellMs: 1500 });
+            expect(take.failures).toEqual([]);
+            const [beforePress, afterPress] = take.stills.filter(({ file }) => file.endsWith("-1.png")).map(({ file }) => path.join(dir, file));
+            const before = ((take.steps[0]?.startedAtSeconds ?? 0) - 1) * 1000;
+            const shots = [beforePress, afterPress].map((file = "") => ({ file, from: before, to: before }));
+            const playing = playVideo(browser, path.join(dir, take.video?.file ?? ""), { width: 390, height: 844, atLeast: 1, atMost: 600, cardAt: 0, shots, loads: [{ from: 0, to: 600_000 }] });
+            await expect(playing).rejects.toThrow(/the video never shows small-companion\.demoData-03-after-1\.png [^,]*$/);
+          },
+          refused("Slide", "text Done", done, 4000, []),
+          async () => {
+            const take = await record("slip", [press("Slip")], { dwellMs: 4000 });
+            expect(messages(take)).toContain("text Done");
+            expect(take.steps).toMatchObject([{ proved: false, filmed: false }]);
+          },
+          refused("Uncaught", "uncaught here"),
+          refused("Popup", "a new window at"),
+          refused("Gray", "gray padding"),
+          refused("Blink", "the video is blank", done, 1500),
+          ...([
+            ["enabled", button("Stuck"), "enabled"],
+            ["disabled", button("Choice"), "disabled"],
+            ["checked", { by: "role", role: "checkbox", name: "Agree" }, "checked"],
+            ["current", button("Choice"), "toHaveAttribute"],
+            ["filled", text("Banner"), "not filled"],
+          ] as const).map(([state, target, reason]) => async () => {
+            const take = await record(`state-${state}`, [press("Works", { state, target })]);
+            expect(take.failures, state).toMatchObject([{ step: 1 }]);
+            expect(messages(take), state).toContain(reason);
+          }),
+          async () => {
+            expect(messages(await record("state-appears", [press("Works", { state: "appears", scheme: "dark" })]))).toContain("light");
+          },
+          async () => {
+            const take = await record("states", [
+              press("Open", { state: "enabled", target: button("Stuck") }),
+              ...([["disabled", button("Choice")], ["checked", { by: "role", role: "checkbox", name: "Agree" }], ["current", button("Choice")]] as const)
+                .map(([state, target]) => ({ kind: "verify", that: { state, target } }) as const),
+              press("Fill", { state: "filled", target: text("Banner") }),
+              press("Night", { state: "appears", scheme: "dark" }),
+            ]);
+            expect(take.failures).toEqual([]);
+            expect(take.stills).toEqual([]);
+          },
+          async () => {
+            expect(messages(await record("spoiled", [press("Works"), still], { through: spoiling }))).toContain("spoiled-companion.demoData-02-end-1.png is not a complete png");
+          },
+          async () => {
+            const take = await record("aborted", [press("Works"), still], { signal: AbortSignal.abort() });
+            expect(take.failures).toMatchObject([{ step: 1, message: "interrupted" }]);
+          },
+          refused("Missing", "/missing.css"),
+          refused("Throws", "boundary"),
+          refused("Pair", "invisible", { state: "count", target: text("Twin"), count: 2 }),
+          refused("Endless", "longer than 12 screens"),
+          refused("Outside", `blocked GET http://${other}/fetch`),
+          refused("Shared", `blocked GET http://${other}/shared`),
+          refused("Socket", `blocked a connection to ${other}`),
+          refused("Turn", "blocked RTCPeerConnection"),
+          refused("Transport", "blocked WebTransport"),
+          refused("Dial", "blocked tel:911"),
+          async () => {
+            const [inner, outer] = [path.join(dir, "inner"), path.join(dir, "outer")];
+            for (const repository of [inner, outer]) {
+              fs.mkdirSync(repository);
+              await git(repository, "init", "-q");
+              fs.writeFileSync(path.join(repository, "a.txt"), "a");
+              await commitAll(repository, "a");
+            }
+            await git(outer, "submodule", "add", "-q", inner, "sub");
+            await git(outer, "commit", "-q", "-m", "sub");
+            const hashes: string[] = [];
+            for (const [file, body] of [["b c\u00e9.ts", "1"], ["b c\u00e9.ts", "2"], ["sub/a.txt", "1"], ["sub/a.txt", "2"], ["..shots/mine.png", "1"]] as const) {
+              fs.mkdirSync(path.dirname(path.join(outer, file)), { recursive: true });
+              fs.writeFileSync(path.join(outer, file), body);
+              hashes.push((await readSource(outer, path.join(outer, "..shots"))).sha256);
+            }
+            expect(new Set(hashes).size).toBe(4);
+            expect(hashes[4]).toBe(hashes[3]);
+            for (const _ of [1, 2]) {
+              const commit = await commitAll(outer, "same files");
+              const source = await readSource(outer, path.join(outer, "..shots"));
+              expect(source.commit).toBe(commit);
+              hashes.push(source.sha256);
+            }
+            expect(new Set(hashes).size).toBe(6);
+          },
+        ];
+        const good = await record("good", [press("Works"), still]);
+        expect(good.failures).toEqual([]);
+        expect(good.video).toMatchObject({ file: "good-companion.demoData.webm", seconds: expect.any(Number) as number });
+        expect(good.stills.map(({ file }) => file)).toContain("good-companion.demoData-02-end-2.png");
+        expect(good.steps.map(({ proved, filmed }) => [proved, filmed])).toEqual([[true, true], [true, true]]);
+        expect(Math.abs((good.video?.frames ?? 0) - (good.video?.seconds ?? 0) * 25)).toBeLessThan(5);
+
+        const waiting = cases.values();
+        await Promise.all(Array.from({ length: TAKES_AT_ONCE }, async () => {
+          for (const run of waiting) await run();
+        }));
+        expect(canary).toEqual([]);
+        expect((await fetch(`${site.origin}//`)).status).toBe(404);
+
+        const video = fs.readFileSync(path.join(dir, "good-companion.demoData.webm"));
+        const limits = { width: 390, height: 844, atLeast: 1, atMost: 600, cardAt: 0, shots: [], loads: [{ from: 0, to: 600_000 }] };
+        const goodVideo = path.join(dir, "good-companion.demoData.webm");
+        await expect(playVideo(browser, goodVideo, limits, AbortSignal.abort())).rejects.toThrow("interrupted");
+        const doneStill = path.join(dir, good.stills[0]?.file ?? "");
+        for (const [wrong, reason] of [
+          [{ atLeast: 500 }, "lasts"],
+          [{ atMost: 1 }, "lasts"],
+          [{ width: 392 }, "390 by 844, not 392"],
+          [{ shots: [{ file: doneStill, from: -5_000, to: -1_000 }] }, "the video never shows"],
+        ] as const) await expect(playVideo(browser, goodVideo, { ...limits, ...wrong })).rejects.toThrow(reason);
+        const broken = path.join(dir, "broken.webm");
+        for (const [bytes, reason] of [
+          [Buffer.alloc(0), "does not play"],
+          [Buffer.concat([video.subarray(0, 4), Buffer.alloc(20_000)]), "does not play"],
+          [video.subarray(0, Math.floor(video.length * 0.6)), "the last second"],
+        ] as const) {
+          fs.writeFileSync(broken, bytes);
+          await expect(playVideo(browser, broken, { ...limits, timeoutMs: 10_000 })).rejects.toThrow(reason);
+        }
+        const png = path.join(dir, "broken.png");
+        const whole = fs.readFileSync(path.join(dir, good.stills[0]?.file ?? ""));
+        for (const bytes of [Buffer.alloc(0), whole.subarray(0, -20)]) {
+          fs.writeFileSync(png, bytes);
+          expect(stillProblem(png, limits)).toBe("is not a complete png");
+        }
+        fs.writeFileSync(png, whole);
+        expect(stillProblem(png, limits)).toBeUndefined();
+      } finally {
+        await browser.close();
+        await site.close();
+        outside.close();
+      }
+    });
+  }, 900_000);
+
+  test("tour asks only for tabs and controls the apps still have", () => {
+    const read = (dir: string) => fs.readdirSync(path.join(templateRoot, dir), { recursive: true, encoding: "utf8" })
+      .filter((file) => /\.tsx?$/u.test(file))
+      .map((file) => readFileSync(path.join(templateRoot, dir, file), "utf8"));
+    const source = ["apps/app/src", "apps/companion/src", "packages/ui/src"].flatMap(read).join("\n");
+    const tabs = [...readFileSync(path.join(templateRoot, "packages/ui/src/components/CompanionTabBar.tsx"), "utf8").matchAll(/label: "([^"]+)"/gu)].map(([, name]) => name);
+    const words = (name: string | RegExp | undefined) => (typeof name === "string" ? name : name?.source.replace(/^\^|\\b/gu, "") ?? "");
+    const named = (target: Target): readonly string[] => [words(target.by === "text" ? target.text : target.by === "label" ? target.label : target.name), ...(target.in ? named(target.in) : [])];
+    const targets = (step: Step): readonly Target[] => [
+      ...("target" in step ? [step.target] : []),
+      ..."then" in step && "target" in step.then ? [step.then.target] : [],
+      ..."that" in step && "target" in step.that ? [step.that.target] : [],
+    ];
+    const taken = (Object.values(scenes) as readonly Scene[]).flatMap(({ takes }) => [takes?.tablet, takes?.companion].flatMap((steps) => steps ?? [])).flatMap(targets);
+    const opened = Object.values(devices).flatMap(({ opens }) => targets({ kind: "verify", that: opens }));
+    const asked = [...opened, ...taken];
+    expect(tabs).toEqual(["Home", "Calendar", "People"]);
+    const visited = asked.map(named).filter(([, bar]) => bar === "Companion navigation").map(([name]) => name);
+    expect([...new Set(visited)].sort()).toEqual([...tabs].sort());
+    expect([...new Set(asked.flatMap(named))].filter((name) => !/^Page \d$/u.test(name) && !source.includes(name))).toEqual([]);
+  });
+
+  test("tour records only the commit it built and reports every run it could not", async () => {
+    await withTempDir(async (dir) => {
+      const project = path.join(dir, "project");
+      await tourProject(project);
+      const at = (file: string) => path.join(project, file);
+      const tour = async (name: string, onLine: (line: string) => void = () => undefined) => {
+        const out = path.join(dir, name);
+        const exitCode = await runCli({ argv: ["tour", "--out", out, "--scenes", "1.1"], commands, rootDir: project, cwd: project, io: { writeOut: onLine, writeErr: () => undefined } });
+        const manifest = JSON.parse(readFileSync(path.join(out, "manifest.json"), "utf8")) as {
+          readonly ok: boolean;
+          readonly failures: readonly string[];
+          readonly sourceChangedWhileRecording: boolean | null;
+          readonly provenance: { readonly source: { readonly commit: string; readonly dirty: boolean } } | null;
+          readonly scenes: readonly { readonly id: string; readonly status: string }[];
+        };
+        return { exitCode, manifest, scene: manifest.scenes.find(({ id }) => id === "1.1")?.status };
+      };
+      const refused = async (name: string, reason: string, spoil: () => void, restore: () => void, onLine?: (line: string) => void) => {
+        spoil();
+        const { exitCode, manifest, scene } = await tour(name, onLine);
+        restore();
+        expect([exitCode, manifest.ok, scene], name).toEqual([1, false, "notRun"]);
+        expect(manifest.failures.join("\n"), name).toContain(reason);
+        expect(manifest.failures, name).toContain("Scene 1.1 was not recorded");
+      };
+      const keeping = (file: string, body: string) => {
+        const kept = readFileSync(at(file));
+        return [() => {
+          writeFileSync(at(file), body);
+        }, () => {
+          writeFileSync(at(file), kept);
+        }] as const;
+      };
+      const none = () => undefined;
+
+      process.env.VITE_TOUR_TEST = "1";
+      const good = await tour("good").finally(() => {
+        delete process.env.VITE_TOUR_TEST;
+      });
+      expect(good.manifest.failures).toEqual([]);
+      expect([good.exitCode, good.manifest.ok, good.scene, good.manifest.sourceChangedWhileRecording]).toEqual([0, true, "recorded", false]);
+      expect(good.manifest.provenance?.source).toMatchObject({ commit: (await git(project, "rev-parse", "HEAD")).stdout.trim(), dirty: false });
+      expect(fs.readdirSync(path.join(dir, "good")).filter((file) => file.endsWith(".webm"))).toEqual(["1.1-companion.demoData.webm", "1.1-tablet.demoData.webm"]);
+
+      await refused("stale", "packages/platform/dist is out of date (src.js)", ...keeping("packages/platform/src.js", "export const newer = 1"));
+      await refused("settings", "apps/companion/.env.local would change the recorded build", () => {
+        writeFileSync(at("apps/companion/.env.local"), "");
+      }, () => {
+        rmSync(at("apps/companion/.env.local"));
+      });
+      const commitOn = (stage: string, file?: string) => (line: string) => {
+        if (!line.includes(stage)) return;
+        if (file !== undefined) writeFileSync(at(file), "export const later = 1");
+        else execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "--allow-empty", "-m", "elsewhere"], { cwd: project });
+      };
+      await refused("committed", "the checkout changed while the apps were being built", none, none, commitOn("Building the tablet"));
+      const [, restore] = keeping("apps/app/gen/model.ts", "");
+      fs.appendFileSync(at(".git/info/exclude"), "apps/app/gen\n");
+      await git(project, "rm", "-rq", "--cached", "apps/app/gen");
+      await commitAll(project, "generated files are ignored");
+      await refused("regenerated", "the checkout changed while the apps were being built", none, restore, commitOn("Building the tablet", "apps/app/gen/model.ts"));
+
+      const moved = await tour("moved", commitOn("Recording 1.1 (companion)"));
+      expect([moved.exitCode, moved.manifest.ok, moved.manifest.sourceChangedWhileRecording]).toEqual([1, false, true]);
+      expect(moved.manifest.failures).toEqual([expect.stringContaining("The checkout changed while recording")]);
+
+      writeFileSync(at("apps/companion/index.html"), readFileSync(at("apps/companion/index.html"), "utf8").replace("Not connected", "Connected"));
+      const changed = await tour("changed");
+      expect([changed.exitCode, changed.manifest.ok, changed.scene]).toEqual([1, false, "failed"]);
+      expect(changed.manifest.failures.join("\n")).toContain("Scene 1.1 (companion) step 1");
+    });
+  }, 900_000);
+
+  test("companion native refuses an unknown platform and reports the step that failed", async () => {
+    const usage = "pnpm cli companion native --platform <ios|android> [--build] [--json]";
+    expect(await runRecorded(["companion", "--platform", "ios"])).toMatchObject({ exitCode: 2, err: `error: Usage: ${usage}\n` });
+    expect(await runRecorded(["companion", "native", "sync", "--platform", "ios"])).toMatchObject({ exitCode: 2 });
+    expect(await runRecorded(["companion", "native"])).toMatchObject({ exitCode: 2, err: `error: --platform must be ios or android. Usage: ${usage}\n` });
+    expect(await runRecorded(["companion", "native", "--platform", "windows", "--build"])).toMatchObject({ exitCode: 2 });
+    expect(await runRecorded(["companion", "native", "--platform", "ios", "--release"])).toMatchObject({ exitCode: 2 });
+
+    await withTempDir(async (dir) => {
+      const appDir = path.join(dir, "apps/companion");
+      fs.mkdirSync(appDir, { recursive: true });
+      const withBuild = (build: string) => {
+        fs.writeFileSync(path.join(appDir, "package.json"), JSON.stringify({ name: "companion-fixture", private: true, scripts: { build } }));
+      };
+      const step = (name: string, command: string, ok: boolean) => ({ name, command, ok, ms: expect.any(Number) as number });
+
+      withBuild("node -e \"console.error('the web build broke'); process.exit(3)\"");
+      const web = await runRecorded(["companion", "native", "--platform", "ios", "--build", "--json"], dir, dir);
+      expect(web.exitCode).toBe(1);
+      expect(parseJson(web.out)).toEqual({
+        ok: false,
+        command: "companion",
+        error: "web step failed: pnpm -s build",
+        data: { platform: "ios", built: false, steps: [step("web", "pnpm -s build", false)], output: expect.stringContaining("the web build broke") as string },
+      });
+
+      withBuild("node -e \"\"");
+      const sync = await runRecorded(["companion", "native", "--platform", "android", "--build", "--json"], dir, dir);
+      expect(sync.exitCode).toBe(1);
+      expect(parseJson(sync.out)).toEqual({
+        ok: false,
+        command: "companion",
+        error: "sync step failed: pnpm exec cap sync android",
+        data: {
+          platform: "android",
+          built: false,
+          steps: [step("web", "pnpm -s build", true), step("sync", "pnpm exec cap sync android", false)],
+          output: expect.any(String) as string,
+        },
+      });
+    });
+  }, 120_000);
+
+  test("proto refuses bad arguments and a changed Camilla file, and reports the first byte where a build stops reducing to her file", async () => {
+    const usage = "pnpm cli proto (build | check [--shots <dir>]) [--json]";
+    expect(await runRecorded(["proto"])).toMatchObject({ exitCode: 2, err: `error: Usage: ${usage}\n` });
+    expect(await runRecorded(["proto", "make"])).toMatchObject({ exitCode: 2 });
+    expect(await runRecorded(["proto", "build", "again"])).toMatchObject({ exitCode: 2 });
+    expect(await runRecorded(["proto", "build", "--shots", "out"])).toMatchObject({ exitCode: 2, err: `error: --shots belongs to check. Usage: ${usage}\n` });
+    expect(await runRecorded(["proto", "check", "--colour"])).toMatchObject({ exitCode: 2 });
+
+    await withTempDir(async (dir) => {
+      fs.mkdirSync(path.join(dir, "prototype"), { recursive: true });
+      writeFileSync(path.join(dir, protoPaths.camilla), "<!doctype html><script>\nrender();\n})();\n</script>\n</body></html>");
+      const changed = await runRecorded(["proto", "build", "--json"], dir, dir);
+      expect(changed.exitCode).toBe(1);
+      expect(parseJson(changed.out)).toMatchObject({ ok: false, command: "proto", error: CAMILLA_CHANGED });
+    });
+
+    const camilla = readCamilla(templateRoot);
+    const sources = { ...readLayerSources(templateRoot), modules: [{ name: "probe", source: "LAYER.scenario('Probe', () => undefined);" }] };
+    const built = buildPrototype(camilla, sources);
+    expect(built.startsWith(camilla.slice(0, 1000))).toBe(true);
+    expect(checkBytes(camilla, built, sources).every(({ ok }) => ok)).toBe(true);
+
+    const insertAt = camilla.indexOf("const GREETING=");
+    const tampered = built.replace("const GREETING=", "const GREETING =");
+    const report = checkBytes(camilla, tampered, sources);
+    const byteEquality = report.find(({ name }) => name === "byteEquality");
+    const line = camilla.slice(0, insertAt).split("\n").length;
+    expect(byteEquality).toEqual({
+      name: "byteEquality",
+      ok: false,
+      detail: expect.stringContaining(`Differs from Camilla's file at byte ${Buffer.byteLength(camilla.slice(0, insertAt)) + "const GREETING".length} (line ${line}, column 15)`) as string,
+    });
+    expect(report.find(({ name }) => name === "fresh")).toMatchObject({ ok: false });
+    expect(firstDifference(Buffer.from("abc"), Buffer.from("abc"))).toBeNull();
+    expect(firstDifference(Buffer.from("ab\ncd"), Buffer.from("ab\ncx"))).toEqual({ offset: 4, line: 2, column: 2, expected: "d", actual: "x" });
+    expect(firstDifference(Buffer.from("ab"), Buffer.from("abc"))).toMatchObject({ offset: 2, expected: "", actual: "c" });
+
+    const loud = { ...sources, modules: [{ name: "loud", source: "LAYER.scenario('Call 911', () => undefined);" }] };
+    expect(checkBytes(camilla, buildPrototype(camilla, loud), loud).find(({ name }) => name === "ownerWordsInSources")).toMatchObject({ ok: false });
+  });
+
   test("executes directly on Node 26 via src/main.ts", () => {
-    const stdout = execFileSync(process.execPath, [mainPath, "status", "--json"], {
+    const statusOut = execFileSync(process.execPath, [mainPath, "status", "--json"], {
       cwd: templateRoot,
       encoding: "utf8",
     });
-    const parsed = parseJson(stdout) as {
+    const statusParsed = parseJson(statusOut) as {
       readonly ok: boolean;
       readonly command: string;
       readonly data: {
         readonly packages: readonly { readonly name: string }[];
       };
     };
-    expect(parsed.ok).toBe(true);
-    expect(parsed.command).toBe("status");
-    expect(parsed.data.packages.map((pkg) => pkg.name)).toContain("@repo/cli");
+    expect(statusParsed.ok).toBe(true);
+    expect(statusParsed.command).toBe("status");
+    expect(statusParsed.data.packages.map((pkg) => pkg.name)).toContain("@repo/cli");
+
+    const enclaveOut = execFileSync(process.execPath, [mainPath, "enclave", "check", "--json"], {
+      cwd: templateRoot,
+      encoding: "utf8",
+    });
+    const enclaveParsed = parseJson(enclaveOut) as {
+      readonly ok: boolean;
+      readonly command: string;
+      readonly data: { readonly ok: boolean };
+    };
+    expect(enclaveParsed.ok).toBe(true);
+    expect(enclaveParsed.command).toBe("enclave");
+    expect(enclaveParsed.data.ok).toBe(true);
   });
 
   test("deploy rejects conflicting flags and verify-live probes API and web endpoints", async () => {
@@ -358,11 +1908,54 @@ describe("project CLI", () => {
     expect(await runCli({ argv: ["deploy", "--url", "", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: emptyUrl.io })).toBe(2);
     expect(parseJson(emptyUrl.out())).toMatchObject({ ok: false, command: "deploy", error: "Flag --url requires a non-empty URL." });
 
+    const project = mkdtempSync(path.join(tmpdir(), "cli-deploy-"));
+    try {
+      const cloud = path.join(project, "apps/cloud");
+      const calls = path.join(project, "calls.txt");
+      mkdirSync(path.join(cloud, "node_modules/.bin"), { recursive: true });
+      writeFileSync(path.join(cloud, "alchemy.run.ts"), "export default {};\n", "utf8");
+      writeFileSync(path.join(cloud, "node_modules/.bin/alchemy"), `#!/bin/sh\necho "$@" > "${calls}"\n`, { mode: 0o755 });
+      const planned = createRecorder();
+      expect(await runCli({ argv: ["deploy", "--dry-run", "--stage", "staging", "--json"], commands, rootDir: project, cwd: project, io: planned.io }), planned.out()).toBe(0);
+      expect(parseJson(planned.out())).toMatchObject({ ok: true, command: "deploy", data: { action: "plan", stage: "staging" } });
+      expect(readFileSync(calls, "utf8")).toContain("plan --stage staging");
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+    }
+
+    const invalidStage = createRecorder();
+    expect(await runCli({ argv: ["verify-live", "--stage", "bogus", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: invalidStage.io })).toBe(2);
+    expect(parseJson(invalidStage.out())).toMatchObject({ ok: false, command: "verify-live" });
+    expect(parseVerifyLiveStage("staging")).toBe("staging");
+    expect(parseVerifyLiveStage("prod")).toBe("production");
+    expect(parseVerifyLiveStage("typo")).toBeUndefined();
+
     let includeApproveHeaders = true;
+    let probes = 0;
+    let serveHealth = true;
+    let emitEnclaveCfRay = false;
     const server = http.createServer((req, res) => {
-      if (req.url === "/api/health") {
+      probes += 1;
+      if (req.url === "/") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end("<!doctype html><html><body>Companion</body></html>");
+        return;
+      }
+      if (req.url === "/concierge") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end("<!doctype html><html><body>Concierge</body></html>");
+        return;
+      }
+      if (req.url === "/api/health" && serveHealth) {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ status: "ok" }));
+        return;
+      }
+      if (req.url === "/health" && serveHealth) {
+        const headers: Record<string, string> = { "content-type": "application/json" };
+        if (emitEnclaveCfRay) headers["cf-ray"] = "test-cf-ray";
+        res.writeHead(200, headers);
+        res.end(JSON.stringify({ status: "ok", zone: "zone-1-hipaa-phi-enclave" }));
         return;
       }
       if (req.url === "/api/auth/providers") {
@@ -386,7 +1979,12 @@ describe("project CLI", () => {
       }
       if (req.url === "/.well-known/assetlinks.json") {
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify([{ target: { package_name: "technology.graceful.grace" } }]));
+        res.end(
+          JSON.stringify([
+            { target: { package_name: "technology.graceful.grace" } },
+            { target: { package_name: "technology.graceful.companion" } },
+          ]),
+        );
         return;
       }
       res.writeHead(404);
@@ -402,9 +2000,48 @@ describe("project CLI", () => {
     try {
       const { port } = server.address() as AddressInfo;
       const base = `http://127.0.0.1:${String(port)}`;
+      for (const stage of [["production"], ["--stage", "prodution"], ["--stage", "staging", "production"]]) {
+        const refused = await runRecorded(["verify-live", ...stage, "--api-url", base, "--web-url", base, "--json"]);
+        expect([refused.exitCode, probes], stage.join(" ")).toEqual([2, 0]);
+        expect(parseJson(refused.out)).toMatchObject({ ok: false, command: "verify-live" });
+      }
+      const deployVerifyOk = createRecorder();
+      expect(await runCli({
+        argv: ["deploy", "--verify", "--url", base, "--json"],
+        commands,
+        rootDir: templateRoot,
+        cwd: templateRoot,
+        io: deployVerifyOk.io,
+      })).toBe(0);
+      serveHealth = false;
+      const deployVerifyBareRootFails = createRecorder();
+      expect(await runCli({
+        argv: ["deploy", "--verify", "--url", base, "--json"],
+        commands,
+        rootDir: templateRoot,
+        cwd: templateRoot,
+        io: deployVerifyBareRootFails.io,
+      })).toBe(1);
+      serveHealth = true;
+
       const live = createRecorder();
       expect(await runCli({
-        argv: ["verify-live", "--stage", "staging", "--api-url", base, "--web-url", base, "--json"],
+        argv: [
+          "verify-live",
+          "--stage",
+          "staging",
+          "--api-url",
+          base,
+          "--web-url",
+          base,
+          "--companion-url",
+          base,
+          "--concierge-url",
+          base,
+          "--enclave-url",
+          base,
+          "--json",
+        ],
         commands,
         rootDir: templateRoot,
         cwd: templateRoot,
@@ -417,8 +2054,21 @@ describe("project CLI", () => {
           stage: "staging",
           api: { ok: true },
           web: { ok: true },
+          companion: { ok: true },
+          concierge: { ok: true },
+          enclave: { ok: true, zoneOk: true, cfProxyDetected: false },
         },
       });
+      emitEnclaveCfRay = true;
+      const enclaveProxyFail = createRecorder();
+      expect(await runCli({
+        argv: ["verify-live", "--stage", "staging", "--api-url", base, "--web-url", base, "--enclave-url", base, "--json"],
+        commands,
+        rootDir: templateRoot,
+        cwd: templateRoot,
+        io: enclaveProxyFail.io,
+      })).toBe(1);
+      emitEnclaveCfRay = false;
       includeApproveHeaders = false;
       const missingHeaders = createRecorder();
       expect(await runCli({
@@ -666,6 +2316,10 @@ describe("project CLI", () => {
       expect(manifest.entries[0]?.goalSummary).toBe("Pay bill with SSN [REDACTED-SSN]");
       const html = renderShowcaseGalleryHtml(manifest);
       expect(html).toContain("Grace Test Showcase");
+      expect(html).toContain("100% Verified Pass Rate");
+      const ungraded = renderShowcaseGalleryHtml(buildShowcaseManifest({ entries: [], redact: (text) => redactPii(text) }));
+      expect(ungraded).not.toContain("Verified Pass Rate");
+      expect(ungraded).toContain("No graded runs");
       expect(html).not.toContain("123-45-6789");
       const written = writeShowcaseGallery({ outputDir: scratch, manifest });
       expect(existsSync(written.manifestPath)).toBe(true);
@@ -838,8 +2492,16 @@ describe("project CLI", () => {
     expect(opened.lease).toMatch(/^[0-9a-f-]{36}$/u);
     files.addDownloadedFile({ filename: "statement.pdf", bytes: Buffer.from("%PDF-1.4\n%%EOF\n") });
     expect(files.listSavedFilenames()).toEqual(["statement.pdf"]);
-    const catalog = files.dispatch("list", { lease: opened.lease }) as { readonly entries: readonly { readonly name: string }[] };
+    const catalog = files.dispatch("list", { lease: opened.lease }) as { readonly entries: readonly { readonly id: string; readonly name: string }[] };
     expect(catalog.entries[0]?.name).toBe("statement.pdf");
+    const [statement] = catalog.entries;
+    files.dispatch("remove", { lease: opened.lease, id: statement?.id });
+    expect(files.listSavedFilenames()).toEqual([]);
+    expect(files.dispatch("restore", { lease: opened.lease, id: statement?.id })).toEqual(statement);
+    expect(files.dispatch("list", { lease: opened.lease })).toEqual(catalog);
+    files.dispatch("remove", { lease: opened.lease, id: statement?.id });
+    files.dispatch("forget", { lease: opened.lease, id: statement?.id });
+    expect(() => files.dispatch("restore", { lease: opened.lease, id: statement?.id })).toThrow("no longer held");
 
     let pushApproved = false;
     const phoneSrv = http.createServer((req, res) => {
@@ -938,6 +2600,24 @@ describe("project CLI", () => {
       cancelButton: "Cancel",
     });
 
+    const reviewShown = { hasCommitmentCard: true, commitmentText: "Pay 127.0.0.1\nAction\nSubmit payment\nAmount\n$1.00" };
+    expect(
+      classifyVisibleGracePrompt(makeUiSnapshot({ ...reviewShown, answerChips: ["Yes, that's right", "I already tapped submit", "Cancel"] })),
+    ).toMatchObject({ kind: "commitment_review", approveButton: "Yes, that's right", cancelButton: "Cancel" });
+    expect(
+      classifyVisibleGracePrompt(makeUiSnapshot({
+        ...reviewShown,
+        messages: [{ role: "grace", text: "Now tap “Submit payment” on the website." }],
+        answerChips: ["I tapped it on the website", "Cancel"],
+      })),
+    ).toMatchObject({ kind: "commitment_tap", targetLabel: "Submit payment" });
+    const askedToTap = makeUiSnapshot({ messages: [{ role: "grace", text: "Please tap “Submit payment” on the website." }] });
+    expect(classifyVisibleGracePrompt(askedToTap)).toMatchObject({ kind: "conversational_reply" });
+    expect(classifyVisibleGracePrompt(askedToTap, false, false, true)).toMatchObject({ kind: "commitment_tap", targetLabel: "Submit payment" });
+    const ended = { hasOutcomeCard: true, messages: [{ role: "grace" as const, text: "The website answered." }] };
+    expect(classifyVisibleGracePrompt(makeUiSnapshot({ ...ended, outcomeText: "Website result\nPayment scheduled\nScheduled" })).kind).toBe("completed");
+    expect(classifyVisibleGracePrompt(makeUiSnapshot({ ...ended, outcomeText: "Not submitted\nNothing was paid.\nNot checked yet" })).kind).not.toBe("completed");
+
     expect(
       classifyVisibleGracePrompt(
         makeUiSnapshot({
@@ -1032,6 +2712,164 @@ describe("project CLI", () => {
     expect(rewritten.find((h) => h.name.toLowerCase() === "content-security-policy")?.value).toBe(
       "default-src 'self'; frame-ancestors 'self' https://127.0.0.1:54321",
     );
+  });
+
+  // spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+  test("the benchmark's person says yes to the review, taps the website's own button, then says so", async () => {
+    const browser = await loadPlaywright<BenchmarkPage>(mkdtempSync(path.join(tmpdir(), "grace-no-playwright-"))).chromium.launch({ headless: true });
+    try {
+      const page = await (await browser.newContext()).newPage();
+      await page.evaluate((site: string) => {
+        document.body.innerHTML = `
+          <section aria-label="Grace">
+            <div role="group" aria-label="Pay clearwater.test"><p>Pay clearwater.test</p><dl><dt>Amount</dt><dd>$1.00</dd></dl></div>
+            <div data-answers><button data-quint="confirmCommitment">Yes, that's right</button><button>Cancel</button></div>
+          </section>
+          <section aria-label="Internet"><iframe data-page="1" width="600" height="300"></iframe></section>`;
+        const pressed: string[] = [];
+        Object.assign(window, { pressed });
+        document.querySelector("iframe")!.srcdoc = site;
+        const yes = document.querySelector<HTMLButtonElement>('[data-quint="confirmCommitment"]')!;
+        yes.onclick = () => {
+          pressed.push("yes");
+          yes.outerHTML = '<button data-quint="observeCommitmentTap" aria-label="I already tapped Submit payment">I tapped it on the website</button>';
+          document.querySelector<HTMLButtonElement>('[data-quint="observeCommitmentTap"]')!.onclick = () => {
+            pressed.push("tapped it");
+            document.querySelector('[role="group"]')!.outerHTML = '<div role="group" aria-label="Website result"><p>Website result</p><p>Payment scheduled</p></div>';
+            document.querySelector("[data-answers]")!.remove();
+          };
+        };
+      }, `<button>Edit</button><button onclick="parent.pressed.push('Submit payment')">Submit payment</button>`);
+      await expect.poll(() => page.frames().length).toBe(2);
+      const answer = async () => {
+        const prompt = classifyVisibleGracePrompt(await readGraceUiSnapshot(page));
+        if (prompt.kind !== "commitment_review" && prompt.kind !== "commitment_tap") return prompt.kind;
+        return respondToVisibleGracePrompt({
+          page,
+          host: undefined as never,
+          prompt,
+          dwellMs: 0,
+          humanMode: false,
+          goal: "Schedule a one-time $1.00 bill payment.",
+          onUserMutatedPage: () => undefined,
+          onEmailOtpRead: () => undefined,
+        });
+      };
+      expect(await answer()).toEqual({ approvalsDelta: 1, commitsDelta: 0, handoffsDelta: 0 });
+      expect(await answer()).toEqual({ approvalsDelta: 0, commitsDelta: 1, handoffsDelta: 1 });
+      expect(await page.evaluate(() => (window as unknown as { pressed: string[] }).pressed)).toEqual(["yes", "Submit payment", "tapped it"]);
+      expect(await answer()).toBe("completed");
+    } finally {
+      await browser.close();
+    }
+  }, 60_000);
+
+  test("a benchmark whose browser cannot start ends with an error and leaves no proxy open", async () => {
+    const rootDir = mkdtempSync(path.join(tmpdir(), "grace-broken-browser-"));
+    mkdirSync(path.join(rootDir, "node_modules/playwright"), { recursive: true });
+    writeFileSync(path.join(rootDir, "node_modules/playwright/index.js"), 'module.exports = { chromium: { launch: () => Promise.reject(new Error("no browser here")) } };\n');
+    const scratch = mkdtempSync(path.join(tmpdir(), "grace-broken-browser-app-"));
+    writeFileSync(path.join(scratch, "index.html"), "<!doctype html><title>Grace Sim</title>", "utf8");
+    const llm = resolveLlmConfig({ provider: "ollama" });
+    const started = await startAppSimHost({ rootDir: templateRoot, appDistDir: scratch, llm, allowedOrigins: ["https://127.0.0.1:1"] });
+    const proxies: string[] = [];
+    try {
+      const result = await runAppSimWalkthrough({
+        rootDir,
+        appDistDir: scratch,
+        url: "https://127.0.0.1:1/",
+        goal: "Look at the bill.",
+        llm,
+        maxTurns: 1,
+        existingHost: { ...started, registerOriginProxy: (upstream, proxy) => { proxies.push(proxy); started.registerOriginProxy(upstream, proxy); } },
+      });
+      expect(result).toMatchObject({ ok: false, status: "error", error: "no browser here" });
+      expect(proxies).toHaveLength(1);
+      await expect(fetch(proxies[0])).rejects.toMatchObject({ cause: { code: "ECONNREFUSED" } });
+    } finally {
+      await started.close();
+    }
+  }, 60_000);
+
+  test("a failed benchmark or walkthrough says what failed and where the report is", async () => {
+    await withTempDir(async (dir) => {
+      const fleet = path.join(dir, "billworld/fleet");
+      mkdirSync(fleet, { recursive: true });
+      writeFileSync(path.join(fleet, "server.mjs"), 'export const start = () => Promise.reject(new Error("the fleet is down"));\n');
+      const outputDir = path.join(dir, "out");
+      const benchmark = ["benchmark", "--suite", "fleet", "--limit", "1", "--provider", "ollama", "--billworld-dir", dir, "--output-dir", outputDir];
+      const failed = await runRecorded(benchmark);
+      expect(failed.exitCode).toBe(1);
+      expect(failed.out).toMatch(/^ {2}FAIL chase-credit-cards-0fab3b .* — the fleet is down$/mu);
+      expect(failed.out).toContain(`Report: ${path.join(outputDir, "report.json")}`);
+      const json = await runRecorded([...benchmark, "--json"]);
+      expect(parseJson(json.out)).toMatchObject({ ok: false, command: "benchmark" });
+
+      mkdirSync(path.join(dir, "node_modules/playwright"), { recursive: true });
+      writeFileSync(path.join(dir, "node_modules/playwright/index.js"), 'module.exports = { chromium: { launch: async () => ({ newContext: () => Promise.reject(new Error("the page is down")), close: async () => {} }) } };\n');
+      const engine = path.join(dir, "vendor/eliza/packages/os/browser/src");
+      mkdirSync(engine, { recursive: true });
+      writeFileSync(path.join(engine, "walkthrough-engine.mjs"), ["createOpenAICompatiblePlanner", "createClefWalkthroughPlanner", "createPlaywrightWalkthroughTransport", "createWalkthroughEngine"].map((name) => `export const ${name} = () => ({});\n`).join(""));
+      const trajectory = path.join(dir, "walk.jsonl");
+      const walk = await runRecorded(["walkthrough", "--url", "http://127.0.0.1:1/", "--goal", "Read the bill", "--provider", "ollama", "--trajectory", trajectory], dir);
+      expect(walk.exitCode).toBe(1);
+      expect(walk.out).toContain("Walkthrough error (0 steps");
+      expect(walk.out).toContain("Error: the page is down");
+    });
+  }, 60_000);
+
+  test("each provider and seed keeps its own video in a shared gallery", async () => {
+    await withTempDir((dir) => {
+      const task = "xcel-energy-colorado-public-service-company-of-c-0e5158";
+      const runs = [["cerebras", undefined], ["cloudflare-clef", undefined], ["cloudflare-clef", 7], ["cloudflare-clef", 8]] as const;
+      const names = runs.map(([provider, seed]) => sanitizeVideoBasename(runEntryId(provider, task, seed)));
+      expect(new Set(names).size).toBe(runs.length);
+      const llm = resolveLlmConfig({ provider: "ollama" });
+      const build = (perturbSeed: number) => {
+        const videoPath = path.join(dir, `${sanitizeVideoBasename(runEntryId(llm.provider, "task_chs1", perturbSeed))}.mp4`);
+        writeFileSync(videoPath, "");
+        return buildGalleryFromReports({
+          recordVideoDir: dir,
+          llm,
+          perturbSeed,
+          reports: [{
+            suite: "chase", mode: "engine", taskId: "task_chs1", siteId: "chase-cards", siteName: "Chase", goalSummary: "Pay the card", passed: perturbSeed === 1,
+            walkthroughStatus: "completed", steps: 1, commitsApproved: 0, handoffs: 0, piiLeakDetected: false, darkPatternWarnings: [], checks: {}, answer: "",
+            usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, plannerCalls: 0, avgPromptPerCall: 0, avgCompletionPerCall: 0 },
+            trajectoryPath: path.join(dir, "walk.jsonl"), trace: [], latencyMs: 1,
+            video: { videoPath, posterPath: path.join(dir, "poster.png"), valid: true, errors: [], codec: "h264", pixelFormat: "yuv420p", width: 1280, height: 800, durationSec: 1, sizeBytes: 1 },
+          }],
+        });
+      };
+      build(1);
+      const manifest = parseJson(readFileSync(build(2).manifestPath, "utf8")) as { readonly entries: readonly { readonly id: string; readonly videoFile: string }[] };
+      expect(manifest.entries.map(({ id, videoFile }) => [id, videoFile])).toEqual([1, 2].map((seed) => {
+        const id = runEntryId(llm.provider, "task_chs1", seed);
+        return [id, `${id}.mp4`];
+      }));
+      return Promise.resolve();
+    });
+  });
+
+  test("a Cloudflare model run asks the address given by --base-url", async () => {
+    vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "");
+    vi.stubEnv("CLOUDFLARE_API_TOKEN", "tok_env_only");
+    vi.stubEnv("CLOUDFLARE_API_BASE_URL", undefined);
+    const asked: string[] = [];
+    try {
+      const upstream = await resolveGraceCloudLlmUpstream({
+        rootDir: mkdtempSync(path.join(tmpdir(), "grace-base-url-")),
+        llm: resolveLlmConfig({ provider: "cloudflare-qwen", baseUrl: "http://127.0.0.1:9/client/v4" }),
+        fetchImpl: (input) => {
+          asked.push(input instanceof Request ? input.url : String(input));
+          return Promise.resolve(Response.json({ success: true, result: [{ id: "0123456789abcdef0123456789abcdef", name: "Test" }] }));
+        },
+      });
+      expect(upstream.baseUrl).toMatch(/^http:\/\/127\.0\.0\.1:9\/client\/v4\//u);
+      expect(asked.filter((url) => !url.startsWith("http://127.0.0.1:9/"))).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   test("loopback HTTPS simulation host authenticates API routes, redacts PII, and proxies local HTTP", async () => {
@@ -1599,8 +3437,18 @@ describe("project CLI", () => {
       expect(firstPayload.data.fonts).toHaveLength(4);
       expect(firstPayload.data.fonts.every((font) => font.status === "created")).toBe(true);
 
+      const readRegularFile = (filePath: string): Buffer => {
+        const fd = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+        try {
+          expect(fstatSync(fd).isFile()).toBe(true);
+          return readFileSync(fd);
+        } finally {
+          closeSync(fd);
+        }
+      };
+
       const generatedCssPath = path.join(scratch, "prototype/tokens.css");
-      const generatedCss = readFileSync(generatedCssPath, "utf8");
+      const generatedCss = readRegularFile(generatedCssPath).toString("utf8");
       buildTokenProject(path.join(scratch, "packages/design-system"));
       const referenceTokensCss = readFileSync(path.join(scratch, "packages/design-system/generated/tokens.css"), "utf8");
       const lightIndex = referenceTokensCss.indexOf(".light {");
@@ -1609,18 +3457,22 @@ describe("project CLI", () => {
       expect(generatedCss).toContain(darkMediaSlice);
       const afterDarkMedia = generatedCss.slice(generatedCss.indexOf(darkMediaSlice) + darkMediaSlice.length);
       expect(afterDarkMedia).toContain(".light {");
+      expect(afterDarkMedia).toContain(".dark {");
       expect(afterDarkMedia).toContain("--shadow-field-focus:");
       expect(afterDarkMedia).toContain("--shadow-field-error:");
       expect(afterDarkMedia).toContain("--shadow-guide-ok:");
       expect(afterDarkMedia).toContain("--drop-shadow-label:");
       expect(afterDarkMedia).toContain("--drop-shadow-calendar:");
+      expect(afterDarkMedia).toContain("--gradient-frame:");
+      expect(afterDarkMedia).toContain("--gradient-frame-soft:");
+      expect(afterDarkMedia).toContain("--gradient-ring:");
+      expect(afterDarkMedia).toContain("--gradient-sheen:");
       for (const line of referenceTokensCss.slice(0, lightIndex).split("\n")) {
         const trimmed = line.trim();
         if (trimmed.startsWith("--")) {
           expect(generatedCss).toContain(`  ${trimmed}\n`);
         }
       }
-      expect(lstatSync(generatedCssPath).isSymbolicLink()).toBe(false);
       expect(generatedCss).not.toContain("@theme");
       expect(generatedCss).toContain('font-family: "Figtree Variable";');
       expect(generatedCss).toContain("font-weight: 300 900;");
@@ -1649,9 +3501,8 @@ describe("project CLI", () => {
 
       for (const font of firstPayload.data.fonts) {
         const absFontPath = path.join(scratch, font.path);
-        expect(lstatSync(absFontPath).isSymbolicLink()).toBe(false);
         const sourceFontPath = path.join(realFontDir, "files", path.basename(font.path));
-        expect(readFileSync(absFontPath).equals(readFileSync(sourceFontPath))).toBe(true);
+        expect(readRegularFile(absFontPath).equals(readFileSync(sourceFontPath))).toBe(true);
       }
 
       const workspaceTokens = loadWorkspaceTokens(scratch);
@@ -1684,6 +3535,21 @@ describe("project CLI", () => {
       );
       writeFileSync(path.join(scratch, "prototype/grace.css"), "body { font-family: var(--font-sans); }\n", "utf8");
       writeFileSync(path.join(scratch, "prototype/grace.js"), "const state = { view: 'home' };\n", "utf8");
+      writeFileSync(
+        path.join(scratch, "prototype/Grace Prototype.html"),
+        '<!doctype html><link href="https://fonts.googleapis.com/css2?family=Figtree"><script>localStorage.getItem("k")</script>\n',
+        "utf8",
+      );
+      writeFileSync(
+        path.join(scratch, "prototype/Grace Redesign Prototype.html"),
+        '<!doctype html><link href="https://fonts.googleapis.com/css2?family=Figtree"><script>localStorage.getItem("k")</script>\n',
+        "utf8",
+      );
+      writeFileSync(
+        path.join(scratch, "prototype/Grace Full Platform Prototype.html"),
+        '<!doctype html><link href="https://fonts.googleapis.com/css2?family=Figtree">\n',
+        "utf8",
+      );
 
       const cleanCheck = createRecorder();
       expect(
@@ -1813,6 +3679,151 @@ describe("project CLI", () => {
     }
   });
 
+  test("emulate twins rejects a relative emulator checkout before starting a browser", async () => {
+    const root = templateRoot;
+    const result = createRecorder();
+    vi.stubEnv("VIBESTACK_EMULATORS_DIR", "../untrusted");
+    try {
+      const argv = ["emulate", "twins", "gmail", "--run", "qa", "--browse", "--json"];
+      expect(await runCli({ argv, commands, rootDir: root, cwd: root, io: result.io })).toBe(2);
+      expect(parseJson(result.out())).toMatchObject({ ok: false });
+      expect(result.out()).toContain("VIBESTACK_EMULATORS_DIR");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
+  test("emulate twins wires all eight default shortcut IDs, walkthrough driver, and rejects invalid checkouts", async () => {
+    const root = templateRoot;
+    const expectedDefaults = ["youtube", "spotify", "instacart", "uber", "taskrabbit", "facebook", "instagram", "wikipedia"];
+    const contractMod: unknown = await import(pathToFileURL(path.join(root, "apps/app/test/fixtures/twins/src/contract.mjs")).href);
+    const twinIds = typeof contractMod === "object" && contractMod !== null && "TWIN_SITE_IDS" in contractMod && Array.isArray(contractMod.TWIN_SITE_IDS)
+      ? contractMod.TWIN_SITE_IDS
+      : [];
+    expect(twinIds).toEqual(expectedDefaults);
+
+    const specText = readFileSync(path.join(root, "spec/app/shortcuts.md"), "utf8");
+    for (const id of expectedDefaults) {
+      expect(specText).toContain(`id: "${id}"`);
+    }
+
+    const missingEnv = createRecorder();
+    vi.stubEnv("VIBESTACK_EMULATORS_DIR", "");
+    try {
+      expect(await runCli({ argv: ["emulate", "twins", ...expectedDefaults, "--json"], commands, rootDir: root, cwd: root, io: missingEnv.io })).toBe(2);
+      expect(parseJson(missingEnv.out())).toMatchObject({ ok: false });
+      expect(missingEnv.out()).toContain("VIBESTACK_EMULATORS_DIR");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    const validCheckout = mkdtempSync(path.join(tmpdir(), "cli-twins-valid-"));
+    const invalidCheckout = mkdtempSync(path.join(tmpdir(), "cli-twins-invalid-"));
+    try {
+      mkdirSync(path.join(validCheckout, "qa"), { recursive: true });
+      writeFileSync(
+        path.join(validCheckout, "qa/agent.mjs"),
+        [
+          "export async function websiteAgentCommand({ sites, run, baseUrl, driver }) {",
+          "  let driverReady = false;",
+          "  if (typeof driver === 'function') {",
+          "    const loaded = await driver();",
+          "    driverReady =",
+          "      typeof loaded?.chromium?.launch === 'function' &&",
+          "      typeof loaded?.walkthrough?.createPlaywrightWalkthroughTransport === 'function' &&",
+          "      typeof loaded?.walkthrough?.createWalkthroughEngine === 'function';",
+          "  }",
+          "  return {",
+          "    ok: true,",
+          "    data: { sites, run, baseUrl, hasDriver: typeof driver === 'function', driverReady },",
+          "    lines: sites.map((id) => `${id} ok`),",
+          "  };",
+          "}",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+
+      vi.stubEnv("VIBESTACK_EMULATORS_DIR", validCheckout);
+      const linksRun = createRecorder();
+      expect(
+        await runCli({
+          argv: ["emulate", "twins", ...expectedDefaults, "--run", "qa-defaults", "--url", "http://127.0.0.1:4319", "--json"],
+          commands,
+          rootDir: root,
+          cwd: root,
+          io: linksRun.io,
+        }),
+      ).toBe(0);
+      expect(parseJson(linksRun.out())).toMatchObject({
+        ok: true,
+        data: {
+          sites: expectedDefaults,
+          run: "qa-defaults",
+          baseUrl: "http://127.0.0.1:4319",
+          hasDriver: false,
+          driverReady: false,
+        },
+      });
+
+      const browseRun = createRecorder();
+      expect(
+        await runCli({
+          argv: ["emulate", "twins", "youtube", "wikipedia", "--run", "qa-browse", "--browse", "--json"],
+          commands,
+          rootDir: root,
+          cwd: root,
+          io: browseRun.io,
+        }),
+      ).toBe(0);
+      expect(parseJson(browseRun.out())).toMatchObject({
+        ok: true,
+        data: {
+          sites: ["youtube", "wikipedia"],
+          run: "qa-browse",
+          hasDriver: true,
+          driverReady: true,
+        },
+      });
+
+      mkdirSync(path.join(invalidCheckout, "qa"), { recursive: true });
+      writeFileSync(path.join(invalidCheckout, "qa/agent.mjs"), "export const notAClient = true;\n", "utf8");
+      vi.stubEnv("VIBESTACK_EMULATORS_DIR", invalidCheckout);
+      const brokenRun = createRecorder();
+      expect(
+        await runCli({
+          argv: ["emulate", "twins", "youtube", "--json"],
+          commands,
+          rootDir: root,
+          cwd: root,
+          io: brokenRun.io,
+        }),
+      ).toBe(1);
+      expect(brokenRun.out()).toContain("missing websiteAgentCommand");
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(validCheckout, { recursive: true, force: true });
+      rmSync(invalidCheckout, { recursive: true, force: true });
+    }
+  });
+
+  test.runIf(process.env.VIBESTACK_EMULATORS_DIR)("emulate twins drives two local sites and returns the named browser links", { timeout: 120_000 }, async () => {
+    const root = templateRoot;
+    const result = createRecorder();
+    const argv = ["emulate", "twins", "gmail", "gcal", "--run", "qa", "--browse", "--json"];
+    expect(await runCli({ argv, commands, rootDir: root, cwd: root, io: result.io })).toBe(0);
+    const { origin } = new URL(process.env.VIBESTACK_TWINS_URL ?? "http://127.0.0.1:4319");
+    expect(parseJson(result.out())).toMatchObject({
+      ok: true,
+      data: {
+        run: "qa",
+        sites: [{ id: "gmail", url: origin + "/sites/gmail/?run=qa" }, { id: "gcal", url: origin + "/sites/gcal/?run=qa" }],
+        verified: ["gmail", "gcal"],
+      },
+    });
+  });
+
   test("emulate and qa commands report help manifests and summary QA status", async () => {
     const emulateHelp = createRecorder();
     expect(await runCli({ argv: ["emulate", "--help", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: emulateHelp.io })).toBe(0);
@@ -1822,6 +3833,8 @@ describe("project CLI", () => {
       data: {
         name: "emulate",
         flags: {
+          run: { kind: "string" },
+          browse: { kind: "boolean" },
           header: { kind: "string", multiple: true },
           "ignore-key": { kind: "string", multiple: true },
         },
@@ -1840,6 +3853,8 @@ describe("project CLI", () => {
         },
       },
     });
+
+    expect(auditExternalServices(templateRoot).uncovered.map(({ service }) => service)).toEqual([]);
 
     const scratch = mkdtempSync(path.join(tmpdir(), "cli-qa-summary-"));
     try {
@@ -2137,6 +4152,27 @@ describe("project CLI", () => {
       }
       rmSync(scratch, { recursive: true, force: true });
     }
+  });
+
+  test("device --capacitor runs the Capacitor installed in the app itself", async () => {
+    await withTempDir(async (dir) => {
+      const appDir = path.join(dir, "apps/app");
+      const calls = path.join(dir, "calls.txt");
+      const bin = path.join(appDir, "node_modules/.bin");
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(path.join(appDir, "package.json"), "{}");
+      writeFileSync(path.join(appDir, "capacitor.config.ts"), "export default {};\n");
+      writeFileSync(path.join(bin, "cap"), `#!/bin/sh\necho "cap $@" >> "${calls}"\n`, { mode: 0o755 });
+      const adb = path.join(dir, "adb");
+      writeFileSync(adb, `#!/bin/sh\necho "adb $@" >> "${calls}"\n`, { mode: 0o755 });
+      const opened = await showCapacitor({ platform: "android", sdk: { adb, emulator: adb }, device: "emulator-5554", name: "Pixel", booted: false }, [5173], "http://localhost:5173/", appDir, undefined);
+      expect(opened).toMatchObject({ platform: "android", device: "emulator-5554" });
+      expect(readFileSync(calls, "utf8").trim().split("\n")).toEqual([
+        "adb -s emulator-5554 reverse tcp:5173 tcp:5173",
+        "cap sync android",
+        "cap run android --no-sync --target emulator-5554",
+      ]);
+    });
   });
 
   test("benchmark --suite webarena-senior flags, filtering, credentials, audit grading, and contact submission counter", async () => {
@@ -2649,7 +4685,7 @@ describe("project CLI", () => {
     }
   });
 
-  test("emulate serve --once outputs full emulator env and seed info, and CLOUDFLARE_API_BASE_URL routes to emulated Workers AI", async () => {
+  test("emulate serve --once outputs all 23 services and eight website emulators, Phase 2 env + seed info, and supports live CLI audit verify-chain & privacy crypto-shred", async () => {
     const serveRec = createRecorder();
     expect(
       await runCli({
@@ -2664,21 +4700,59 @@ describe("project CLI", () => {
       readonly ok: boolean;
       readonly data: {
         readonly services: Record<string, string>;
+        readonly websites: Record<string, string>;
+        readonly websiteHosts: Record<string, string>;
         readonly env: Record<string, string>;
         readonly seedInfo: {
           readonly auth: { readonly defaultEmailOtpCode: string; readonly defaultSmsOtpCode: string };
           readonly billing: { readonly promoCodes: readonly string[] };
+          readonly phase2: {
+            readonly householdId: string;
+            readonly careCircle: { readonly pendingInvite: { readonly code: string } };
+          };
         };
       };
     };
     expect(served.ok).toBe(true);
-    expect(Object.keys(served.data.services).length).toBe(11);
+    expect(Object.keys(served.data.services).length).toBe(23);
+    expect(served.data.services.push).toMatch(/^http:\/\/127\.0\.0\.1:/);
+    expect(Object.keys(served.data.websites).sort()).toEqual([
+      "facebook", "instacart", "instagram", "spotify", "taskrabbit", "uber", "wikipedia", "youtube",
+    ]);
+    expect(served.data.websiteHosts["m.uber.com"]).toBe(served.data.websites.uber);
+    expect(served.data.websiteHosts["www.instacart.com"]).toBe(served.data.websites.instacart);
+    for (const [id, origin] of Object.entries(served.data.websites)) {
+      expect(origin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+      expect(served.data.env[`GRACE_SITE_${id.toUpperCase()}_ORIGIN`]).toBe(origin);
+      await expect(fetch(`${origin}/__control/health`, { redirect: "error" })).rejects.toThrow();
+    }
+    expect(served.data.env.VITE_RADIO_STREAM_ORIGIN).toBe(served.data.services.radio);
+    expect(served.data.env.STRIPE_API_URL).toBe(served.data.services.stripe);
+    expect(served.data.env.STRIPE_API_KEY).toBeTruthy();
+    expect(served.data.env.TELNYX_POOL_DID).toBe("+15135550194");
+    expect(served.data.env.LIVEKIT_API_KEY).toBeTruthy();
+    expect(served.data.env.LIVEKIT_API_SECRET).toBeTruthy();
+    expect(served.data.env.APNS_ORIGIN).toBe(served.data.services.push);
+    expect(served.data.env.APNS_BUNDLE_ID).toBe("technology.graceful.companion");
+    expect(served.data.env.FCM_ORIGIN).toBe(served.data.services.push);
+    expect(served.data.env.FCM_PROJECT_ID).toBe("grace-emu");
+    expect(served.data.env.GRACE_ENCLAVE_TOKEN).toBeTruthy();
+    expect(served.data.env.VITE_ENCLAVE_SESSION_TOKEN).toBe(served.data.env.GRACE_ENCLAVE_TOKEN);
     expect(served.data.env.VITE_GRACE_CLOUD_WEB_ORIGIN).toMatch(/^http:\/\/127\.0\.0\.1:/);
     expect(served.data.env.VITE_DNS_BASE_URL).toMatch(/^http:\/\/127\.0\.0\.1:/);
+    expect(served.data.env.VITE_ENCLAVE_API_ORIGIN).toBe(served.data.services.graceEnclave);
+    expect(served.data.env.GRACE_ENCLAVE_ORIGIN).toBe(served.data.services.graceEnclave);
+    expect(served.data.env.GRACE_ENCLAVE_URL).toBe(served.data.services.graceEnclave);
+    expect(served.data.env.TELNYX_BAA_EXECUTED).toBe("true");
+    expect(served.data.env.ZONE1_BAA_EXECUTED).toBe("true");
+    expect(served.data.env.KMS_API_KEY).toBeTruthy();
+    expect(served.data.env.S3_API_KEY).toBeTruthy();
     expect(served.data.seedInfo.auth.defaultEmailOtpCode).toBe("482910");
     expect(served.data.seedInfo.auth.defaultSmsOtpCode).toBe("739104");
     expect(served.data.seedInfo.billing.promoCodes).toContain("1234-5678-90AB-CDEF");
     expect(served.data.seedInfo.billing.promoCodes).toContain("ABCD-EF12-3456-7890");
+    expect(served.data.seedInfo.phase2.householdId).toBe("acct-grace-1");
+    expect(served.data.seedInfo.phase2.careCircle.pendingInvite.code).toBe("GRACE-PAIR-2026");
 
     const prevBase = process.env.CLOUDFLARE_API_BASE_URL;
     const prevToken = process.env.CLOUDFLARE_API_TOKEN;
@@ -2709,9 +4783,15 @@ describe("project CLI", () => {
     }
 
     const liveEmus = await import(pathToFileURL(path.join(templateRoot, "emulators/index.ts")).href) as {
-      readonly startDevelopEmulators: () => Promise<{ readonly graceCloud: { readonly origin: string }; readonly stopAll: () => Promise<void> }>;
+      readonly startAllGraceEmulators: () => Promise<{
+        readonly graceCloud: { readonly origin: string };
+        readonly graceEnclave: { readonly origin: string };
+        readonly defaultSessionToken: string;
+        readonly defaultAccountId: string;
+        readonly stopAll: () => Promise<void>;
+      }>;
     };
-    const startedLive = await liveEmus.startDevelopEmulators();
+    const startedLive = await liveEmus.startAllGraceEmulators();
     try {
       const liveRec = createRecorder();
       expect(
@@ -2725,8 +4805,195 @@ describe("project CLI", () => {
       ).toBe(0);
       const liveOut = parseJson(liveRec.out()) as { readonly ok: boolean };
       expect(liveOut.ok).toBe(true);
+
+      const freshAuditRec = createRecorder();
+      expect(
+        await runCli({
+          argv: [
+            "audit",
+            "verify-chain",
+            "--enclave-url",
+            startedLive.graceEnclave.origin,
+            "--token",
+            startedLive.defaultSessionToken,
+            "--json",
+          ],
+          commands,
+          rootDir: templateRoot,
+          cwd: templateRoot,
+          io: freshAuditRec.io,
+        }),
+      ).toBe(0);
+      expect(parseJson(freshAuditRec.out())).toMatchObject({ ok: true, data: { ok: true } });
+
+      const seedAuditRes = await fetch(`${startedLive.graceEnclave.origin}/api/product/enclave/audit`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${startedLive.defaultSessionToken}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          category: "Auth",
+          resultKind: "AllowAudit",
+          actionCode: "cli.emulate.verify",
+        }),
+      });
+      expect(seedAuditRes.status).toBe(201);
+
+      const auditRec = createRecorder();
+      expect(
+        await runCli({
+          argv: [
+            "audit",
+            "verify-chain",
+            "--enclave-url",
+            startedLive.graceEnclave.origin,
+            "--token",
+            startedLive.defaultSessionToken,
+            "--json",
+          ],
+          commands,
+          rootDir: templateRoot,
+          cwd: templateRoot,
+          io: auditRec.io,
+        }),
+      ).toBe(0);
+      expect(parseJson(auditRec.out())).toMatchObject({ ok: true, data: { ok: true } });
+
+      const shredRec = createRecorder();
+      expect(
+        await runCli({
+          argv: [
+            "privacy",
+            "crypto-shred",
+            "--household",
+            startedLive.defaultAccountId,
+            "--enclave-url",
+            startedLive.graceEnclave.origin,
+            "--token",
+            startedLive.defaultSessionToken,
+            "--json",
+          ],
+          commands,
+          rootDir: templateRoot,
+          cwd: templateRoot,
+          io: shredRec.io,
+        }),
+      ).toBe(0);
+      expect(parseJson(shredRec.out())).toMatchObject({
+        ok: true,
+        data: {
+          mode: "live",
+          hdekStatus: "HdekDestroyed",
+          activePhiStored: false,
+          backupsRecoverable: false,
+          identityMapPurged: true,
+        },
+      });
     } finally {
       await startedLive.stopAll();
     }
+  });
+
+  test("CLI guards enforce vendor/eliza availability, vault lock, privateView state, autonomous scoring, dark tokens, wrangler path, webarena suite, and tour scenes", async () => {
+    await withTempDir((emptyRoot) => {
+      expect(() => assertElizaBrowserSourcesAvailable(emptyRoot)).toThrow(/git submodule update --init --recursive vendor\/eliza/);
+      expect(() => assertElizaWalkthroughAvailable(emptyRoot)).toThrow(/git submodule update --init --recursive vendor\/eliza/);
+
+      fs.mkdirSync(path.join(emptyRoot, "apps/cloud"), { recursive: true });
+      fs.writeFileSync(
+        path.join(emptyRoot, "apps/cloud/wrangler.jsonc"),
+        `{ "account_id": "0123456789abcdef0123456789abcdef" }`,
+      );
+      const creds = resolveCloudflareCredentials({
+        rootDir: emptyRoot,
+        apiToken: "test-cf-token",
+      });
+      expect(creds.accountId).toBe("0123456789abcdef0123456789abcdef");
+
+      expect(shouldIncludeWebArenaSuite({ suite: "all", rootDir: emptyRoot, cwd: emptyRoot })).toBe(false);
+      expect(
+        shouldIncludeWebArenaSuite({
+          suite: "all",
+          rootDir: emptyRoot,
+          cwd: emptyRoot,
+          upstreamFlag: "/tmp/upstream",
+        }),
+      ).toBe(true);
+      fs.mkdirSync(path.join(emptyRoot, ".cache/webarena-upstream"), { recursive: true });
+      fs.mkdirSync(path.join(emptyRoot, ".cache/webarena-venv/bin"), { recursive: true });
+      fs.writeFileSync(path.join(emptyRoot, ".cache/webarena-venv/bin/python"), "");
+      expect(shouldIncludeWebArenaSuite({ suite: "all", rootDir: emptyRoot, cwd: emptyRoot })).toBe(true);
+      return Promise.resolve();
+    });
+
+    const vault = createDesktopVaultStore();
+    const entryId = vault.seed({
+      label: "City Water",
+      origin: "https://water.example.test",
+      username: "senior@example.test",
+      password: "secret-password",
+    });
+    expect(vault.dispatch("list", {})).toHaveLength(1);
+    vault.dispatch("lock", {});
+    expect(() => vault.dispatch("list", {})).toThrow(/Vault is locked/);
+    expect(() => vault.dispatch("reveal", { id: entryId })).toThrow(/Vault is locked/);
+    expect(() => vault.dispatch("copy", { id: entryId })).toThrow(/Vault is locked/);
+    vault.dispatch("unlock", {});
+    expect(vault.dispatch("reveal", { id: entryId, expectedRevision: 1 })).toMatchObject({ hidesAfterMs: 10_000, id: entryId });
+    expect(vault.dispatch("copy", { id: entryId, expectedRevision: 1 })).toMatchObject({ clearsAfterMs: 30_000, id: entryId });
+    expect(() => vault.dispatch("reveal", { id: entryId, expectedRevision: 99 })).toThrow(/conflict/);
+
+    const privateView = createDesktopPrivateViewController();
+    expect(privateView.isProtected()).toBe(false);
+    expect(privateView.dispatch("protect", { view: "vault", active: true })).toEqual({ protected: true, views: ["vault"] });
+    expect(privateView.dispatch("protect", { view: "browser", active: true })).toEqual({ protected: true, views: ["browser", "vault"] });
+    expect(privateView.isProtected()).toBe(true);
+    expect(privateView.dispatch("protect", { view: "vault", active: false })).toEqual({ protected: true, views: ["browser"] });
+    expect(privateView.dispatch("protect", { view: "browser", active: false })).toEqual({ protected: false, views: [] });
+    expect(privateView.isProtected()).toBe(false);
+
+    expect(
+      isWalkthroughOutcomeOk({ status: "needs_person", piiLeakDetected: false, videoValid: true, autoApproveCommits: true }),
+    ).toBe(false);
+    expect(
+      isWalkthroughOutcomeOk({ status: "needs_commit_approval", piiLeakDetected: false, videoValid: true, autoApproveCommits: true }),
+    ).toBe(false);
+    expect(
+      isWalkthroughOutcomeOk({
+        status: "needs_person",
+        piiLeakDetected: false,
+        videoValid: true,
+        autoApproveCommits: false,
+        expectAutonomousPass: true,
+      }),
+    ).toBe(false);
+    expect(
+      isWalkthroughOutcomeOk({ status: "completed", piiLeakDetected: false, videoValid: true, autoApproveCommits: true }),
+    ).toBe(true);
+    expect(
+      isWalkthroughOutcomeOk({ status: "needs_commit_approval", piiLeakDetected: false, videoValid: true, autoApproveCommits: false }),
+    ).toBe(true);
+
+    const styled = layerStyle(
+      { color: { light: { background: "oklch(1 0 0)" }, dark: { background: "oklch(0.197 0.016 296.4)" } } },
+      ".card{color:var(--gx-foreground)}",
+    );
+    expect(styled).toContain(":root{--gx-background:oklch(1 0 0)}");
+    expect(styled).toContain('.dark,[data-theme="dark"]{--gx-background:oklch(0.197 0.016 296.4)}');
+    expect(styled).toContain("@media (prefers-color-scheme:dark)");
+
+    const serializedScenes = JSON.stringify(scenes, (_key, value: unknown) => (value instanceof RegExp ? value.source : value));
+    expect(serializedScenes).not.toContain("Drop-In");
+    expect(serializedScenes).not.toContain("has no iOS or Android project");
+    expect(serializedScenes).toContain("YouTube");
+    expect(serializedScenes).toContain("Wikipedia");
+    expect(resolveTourAppsConnected({})).toBe(false);
+    expect(
+      resolveTourAppsConnected({
+        GRACE_ENCLAVE_URL: "https://enclave.graceforseniors.com",
+        GRACE_CLOUD_URL: "https://api.graceforseniors.com",
+      }),
+    ).toBe(true);
   });
 });
