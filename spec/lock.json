@@ -806,7 +806,7 @@
         "9db243036990"
       ],
       "## Story: Know why a Home card is empty": [
-        "95dfcbe36fc7"
+        "aa6c0297aae8"
       ],
       "Story: Know why a Home card is empty / Photos says No photos yet, and how photos arrive, while it holds none": [
         "7fd9bbc34f95",
@@ -867,8 +867,13 @@
         "daae230216cc"
       ],
       "Story: Keep the tablet to Grace / A pinned tablet starts only Grace and the web browser": [
-        "0e7b40a19310",
+        "c396b9355197",
         "e2208cb2f3ae"
+      ],
+      "Story: Keep the tablet to Grace / On a managed tablet only Grace Passwords offers to save a password": [
+        "e11719de8c3a",
+        "ccc901c86f2e",
+        "e12c44bec007"
       ],
       "Story: Keep the tablet to Grace / A pinned tablet keeps the power menu and Home, and nothing that shares the screen": [
         "cb48460fa277",
@@ -1676,7 +1681,7 @@
         "5c1516f7cfb6"
       ],
       "Story: Call Grace from any app or while the screen sleeps / Only a current human wake detection can start the interaction": [
-        "6989e367ad6b",
+        "a1b3fe00a576",
         "fe82845972d3"
       ],
       "Story: Call Grace from any app or while the screen sleeps / Silence uses the current timer and cannot close a later conversation": [
@@ -3715,28 +3720,28 @@
       ],
       "Story: See one message at a time, in the order things happened / One notice shows at a time and the others wait their turn in order": [
         "258a5c370176",
-        "a979c284a63a",
-        "0bc973f3a90d"
+        "669b56a3e710",
+        "c25e8ecce9a9"
       ],
       "Story: See one message at a time, in the order things happened / A notice says something is done only when its source observed it": [
         "fe419ee4b04f",
         "2c9d8efbdd8a",
-        "479743771803"
+        "ee15fe250cb2"
       ],
       "Story: See one message at a time, in the order things happened / Each notice has its own number, below the next one to be given": [
         "c59036f925d2",
         "181ba8512148",
-        "479743771803"
+        "ee15fe250cb2"
       ],
       "Story: See one message at a time, in the order things happened / A notice stays its whole lifetime unless the person closes it or acts": [
         "01d648eed973",
         "bb0b1a7cda5d",
-        "a8d126393c55"
+        "2ddde318df15"
       ],
       "Story: See one message at a time, in the order things happened / A source takes back a notice that no longer applies": [
         "ec7112b7d896",
         "f00e5993b02a",
-        "479743771803"
+        "ee15fe250cb2"
       ],
       "## Story: Never have a decision covered": [
         "3d6e5672d258"
@@ -3744,20 +3749,20 @@
       "Story: Never have a decision covered / No notice or sheet shows over a review or a website's question": [
         "55bd72fa39f2",
         "01adfcd07ddf",
-        "479743771803"
+        "ee15fe250cb2"
       ],
       "## Story: See what is waiting on me": [
         "9d0e04da3cbb"
       ],
       "Story: See what is waiting on me / One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer": [
-        "02e63668aa3a",
+        "b0c804cdf32d",
         "c949ab181cce",
-        "04c2d09e5d5c"
+        "606d8152ebe4"
       ],
       "Story: See what is waiting on me / Coming back online is told once, in a notice": [
-        "2a7dbebbba87",
+        "b0328971b19b",
         "cb145c7da4da",
-        "479743771803"
+        "ee15fe250cb2"
       ],
       "## Story: A due reminder wakes the tablet into its sheet": [
         "c8b988b83c8b"
@@ -3765,17 +3770,17 @@
       "Story: A due reminder wakes the tablet into its sheet / A due reminder is a sheet of its own, one at a time, that wakes the screen": [
         "dfe8db00fc36",
         "19444b8e96a8",
-        "d9c2dc4acbf5"
+        "1e0ddd30ef4d"
       ],
       "Story: A due reminder wakes the tablet into its sheet / A due reminder chimes softly once each time it asks, even on a muted tablet": [
         "3207ecc21135",
         "bb02d142469e",
-        "479743771803"
+        "ee15fe250cb2"
       ],
       "Story: A due reminder wakes the tablet into its sheet / Grace speaks only when the person asks, or to say the reminder on its sheet": [
         "f141d8a3ba45",
         "5d3c70fdff2f",
-        "479743771803"
+        "ee15fe250cb2"
       ],
       "## Story: Hear about an appointment wherever I am": [
         "899ddc3f9377"
@@ -3783,17 +3788,17 @@
       "Story: Hear about an appointment wherever I am / A due appointment waits in the notice place, and reaches Android only on a tablet Grace does not manage": [
         "3d6e43d93b92",
         "e5c5a403f96c",
-        "368728e9fe18"
+        "79ef086e2f69"
       ],
       "Story: Hear about an appointment wherever I am / Only the calendar dismisses an appointment or a reminder, and then it is gone everywhere": [
         "d61ee544034b",
         "5e46a39e6639",
-        "479743771803"
+        "ee15fe250cb2"
       ],
       "Story: Hear about an appointment wherever I am / Only what is due reaches Android, and a new one only while Grace is in the background": [
         "999804fe1b8e",
-        "ed20c9fb3877",
-        "16cb60e8367a"
+        "89f71417653b",
+        "c8209e663409"
       ]
     },
     "spec/app/deviceKeys.md": {
@@ -3816,7 +3821,7 @@
       "Story: Step back inside Grace before leaving / Back and Home never end a call, answer a sheet or throw away a review": [
         "351db55985a6",
         "2b4d723b5c9b",
-        "fd979bd3a896"
+        "bf0b67c85443"
       ],
       "Story: Step back inside Grace before leaving / Back on a website moves only the history of the tab in front": [
         "d3edacf40fda",
@@ -4176,7 +4181,7 @@
         "8636c287cc9a"
       ],
       "Story: Join the network I choose / The password goes from Grace's field to Android only, and Show never shares it with Grace": [
-        "de48af064f68",
+        "618ea5916e71",
         "2ed93a8f4ced",
         "f93171b6f7b0"
       ],
@@ -4216,100 +4221,125 @@
     },
     "spec/app/setup.md": {
       "@document": [
-        "de1c19b5065d"
+        "c3d9049dc8dd"
       ],
       "## Story: Set up my tablet": [
         "cf36dcdca9f4"
       ],
       "Story: Set up my tablet / Set-up has an ordered list of steps and a current one": [
-        "d35e76bdcd15",
-        "1187cba426f1",
-        "3a77734a3047"
+        "c71ad21d0e97",
+        "10508614f475",
+        "ff4dee0d3c37"
       ],
       "Story: Set up my tablet / A new tablet starts in set-up": [
-        "f576d9ce3412",
-        "d41f1dff6699",
-        "2e95749027e3"
+        "1dd488e363e9",
+        "a2e3040950af",
+        "1d6eff287d65"
       ],
       "Story: Set up my tablet / A step whose outcome is already true is passed": [
-        "d8f5491ec586",
-        "f930b120b01c",
-        "2e95749027e3"
+        "acbc17ba7cd7",
+        "8ed3d76b5083",
+        "1d6eff287d65"
       ],
       "Story: Set up my tablet / Once started, the current step is never one already true": [
         "9bc39653d847",
         "ed3173e12630",
-        "0407bfd5764f"
+        "2f9c14919dab"
       ],
       "Story: Set up my tablet / The progress count fits the steps of this build": [
-        "970067b0d9b0",
-        "9208bc952fbe",
-        "2e95749027e3"
+        "9f3ccdd95cf0",
+        "88e626103d15",
+        "1d6eff287d65"
       ],
       "Story: Set up my tablet / The host's report starts set-up, and a restart keeps the step": [
         "95a81a481c3a",
         "15766baa7c46",
-        "0407bfd5764f"
+        "2f9c14919dab"
+      ],
+      "Story: Set up my tablet / Get connected says what went wrong with the Wi-Fi in Grace's words": [
+        "051dd07fde50",
+        "328cc803cfc3",
+        "2de881bf3088"
       ],
       "Story: Set up my tablet / Connectivity, the accounts, her name and speech are facts reported to set-up": [
-        "dc08775eda7b",
+        "c2498e87c049",
         "3d5b650ef1ab",
-        "ab199a31afe0"
+        "fbc479fa32a1"
       ],
       "Story: Set up my tablet / Within a run, a step advances only on its own answer, a skip, or its outcome coming true": [
-        "123b8bface2e",
-        "215f170899b8",
-        "b4a371f9b015"
+        "7d739958c49e",
+        "330b388eb0a7",
+        "2f9c14919dab"
       ],
-      "Story: Set up my tablet / Each practice step rings at most one control": [
-        "0e468a2dc3b8",
-        "5e0df7d061d7",
-        "bf6f42cb15e8"
+      "Story: Set up my tablet / Working together is answered by voice alone, with no dock": [
+        "bfb1c5ffc82b",
+        "f9632ed6d3e6",
+        "1d6eff287d65"
       ],
-      "Story: Set up my tablet / Every step but the explanation can be put off, at a stated cost, and is offered again in one place": [
-        "86cb5e62a75d",
-        "f98dd7534272",
-        "65ce642b79a3"
+      "Story: Set up my tablet / Inside a step, Grace follows the voice onboarding script": [
+        "f6689be535b7",
+        "f7e5c213ae60",
+        "1d6eff287d65"
+      ],
+      "Story: Set up my tablet / Every step but Meet Grace can be put off, at a stated cost, and is offered again in one place": [
+        "d51564be0e35",
+        "3974c0e054c3",
+        "30c3f094de4b"
+      ],
+      "Story: Set up my tablet / Set-up passes the Grace account only with an account or her Not now": [
+        "189a629979cb",
+        "eda7bb8a2062",
+        "d4c3a0ef01d4"
       ],
       "Story: Set up my tablet / Grace helps without an email account": [
         "4e075e5f2be9",
         "311d224a4586",
-        "2e95749027e3"
+        "1d6eff287d65"
       ],
       "Story: Set up my tablet / A put-off email step is still missing, and the email step is done only with an account": [
         "1898246c8902",
-        "baefeb9dde5b",
-        "9df05d3ac17f"
+        "5738b53321cf",
+        "1d6eff287d65"
       ],
       "Story: Set up my tablet / Set-up ends only while Grace can think": [
         "e8f87a560f5e",
         "35ace2cadd58",
-        "2e95749027e3"
+        "1d6eff287d65"
       ],
-      "Story: Set up my tablet / Set-up reads its recorded lines offline and Talk practice needs cloud speech": [
-        "e167e2da98b2",
-        "096baa4ea7b2",
-        "fd70748e83db"
+      "Story: Set up my tablet / Set-up is written, and spoken once she is connected and cloud speech is available": [
+        "2771dfccc9c7",
+        "7f5cf19ad34e",
+        "2c783abd7759"
+      ],
+      "Story: Set up my tablet / Set-up listens only after saying where her voice goes": [
+        "d56bdc6e05b2",
+        "cb1f67c79675",
+        "960f91abbbf2"
+      ],
+      "Story: Set up my tablet / Google's sign-in opens over Email and calendar, and Back or Not now leaves it": [
+        "61618c088ee3",
+        "a19484353eb2",
+        "960f91abbbf2"
       ],
       "Story: Set up my tablet / Every step before the current one is answered, put off or already true": [
         "9d35adfd0a19",
-        "e9d5df55d45f",
-        "2e95749027e3"
+        "18c552d1dc2e",
+        "1d6eff287d65"
       ],
       "Story: Set up my tablet / Leaving mid-way resumes at the same step": [
-        "044618069d57",
+        "f9df5f067a1d",
         "c0490fe30b4a",
-        "65ce642b79a3"
+        "a2ef5f35c13c"
       ],
       "Story: Set up my tablet / Set-up ends while Grace can think and she keeps going": [
-        "739a4a5f6faa",
-        "8c55dbd61103",
-        "2e95749027e3"
+        "4ae645dd6249",
+        "bed424f13f53",
+        "1d6eff287d65"
       ],
       "Story: Set up my tablet / Each run of set-up ends exactly once, on the store's current acknowledgement": [
-        "3d9f7a6470cd",
-        "f3121ae9861c",
-        "0407bfd5764f"
+        "68d2646c4654",
+        "a0c9da5e0e3d",
+        "2f9c14919dab"
       ],
       "Story: Set up my tablet / Set-up answers for pace and text size are preference previews": [
         "1bf586a8b44b",
@@ -4317,9 +4347,9 @@
         "d67948dc2105"
       ],
       "Story: Set up my tablet / Every way through set-up is reachable": [
-        "7cc03cf2bcf7",
-        "1f37fb85c8c6",
-        "9df05d3ac17f"
+        "909ead7242a3",
+        "1c2e9ee52338",
+        "6cefabda188a"
       ],
       "## Story: Sign in to Grace and manage my subscription": [
         "50d6a8c9e095"
@@ -4333,9 +4363,9 @@
         "444302172ab7"
       ],
       "Story: Sign in to Grace and manage my subscription / Subscription actions belong to the Grace account that is signed in": [
-        "1b883f2b6bbd",
-        "348bf59b87fa",
-        "2d1af433add5"
+        "3ae3da18a6a1",
+        "b2e2535c49b1",
+        "4afd5f873540"
       ],
       "Story: Sign in to Grace and manage my subscription / The plan shown is the one the Grace service reported, with its next date": [
         "5da849aa7f70",
@@ -4348,43 +4378,43 @@
       ],
       "Story: Sign in to Grace and manage my subscription / Paying happens on Stripe's own page, which only her tap opens": [
         "453c196837fb",
-        "1e90140c88c5",
-        "2e95749027e3"
+        "325bcacee030",
+        "1d6eff287d65"
       ],
       "Story: Sign in to Grace and manage my subscription / A signed-in account with an inactive subscription can redeem a membership code": [
         "fffb05b89f24",
         "70af180c4e67",
-        "a2d347cc9f95"
+        "7b11f4235788"
       ],
       "Story: Sign in to Grace and manage my subscription / Google sign-in stays with the surface that started it": [
-        "ad666e20481d",
-        "93ced859ec65",
-        "2e95749027e3"
+        "7621393d73c7",
+        "ec5ff68ce483",
+        "1d6eff287d65"
       ],
       "Story: Sign in to Grace and manage my subscription / A supported email code can sign in on the tablet": [
         "de13b053fcca",
         "3336ce58266a",
-        "2e95749027e3"
+        "1d6eff287d65"
       ],
       "Story: Sign in to Grace and manage my subscription / An enrolled tablet offers one sign-in to update mail and calendar access": [
         "42d3f450e612",
         "2d47eb3514de",
-        "2e95749027e3"
+        "1d6eff287d65"
       ],
       "Story: Sign in to Grace and manage my subscription / Google mail and calendar access requires separate consent for the Grace account": [
         "d91e0e76ec5c",
-        "09f09a1a9577",
-        "63561dd779a8"
+        "f16fbe331bb7",
+        "b760cc99f181"
       ],
       "Story: Sign in to Grace and manage my subscription / When connecting Google on the tablet adds it as a way to sign in, she is told": [
         "9807f8a72cd6",
         "5a65f7ebad77",
-        "2e95749027e3"
+        "1d6eff287d65"
       ],
       "Story: Sign in to Grace and manage my subscription / A Google connection Grace could not read back is not called a failure": [
         "7da7d077aa3c",
         "6243829574a7",
-        "5c26756f60b4"
+        "5336f2f56823"
       ],
       "## Story: Know when my Grace account needs me": [
         "ae734bda6bac"
@@ -4392,22 +4422,22 @@
       "Story: Know when my Grace account needs me / One account state shows at a time, and no internet hides the rest": [
         "0beff7dfd39e",
         "9bde95235f2b",
-        "68e89eccbcdd"
+        "32231267b912"
       ],
       "Story: Know when my Grace account needs me / A tablet that stays on keeps reading its account": [
         "f537fa3a1611",
-        "dd7841b64d83",
-        "6cc30f0bd7d1"
+        "92ab95421c44",
+        "0579e0627360"
       ],
       "Story: Know when my Grace account needs me / Each state has one sentence and one action": [
         "573ed8e32f25",
         "03f6ba8e74de",
-        "96a97aa0a593"
+        "b9dc9a62cdd2"
       ],
       "Story: Know when my Grace account needs me / An account problem never blocks what works on the tablet": [
         "e164292d553b",
-        "4d26b4cb59ee",
-        "24932586cb81"
+        "16c885fd3db1",
+        "2a56b35807f1"
       ],
       "## Story: Reach my household through my own account": [
         "1c66999dddcf"
@@ -4415,7 +4445,7 @@
       "Story: Reach my household through my own account / Household requests belong to the account signed in when they were asked": [
         "b4867d29b40a",
         "cb9eb6a7fd38",
-        "2e95749027e3"
+        "1d6eff287d65"
       ],
       "Story: Reach my household through my own account / Confirming a family member's Companion join answers only the pending member": [
         "b1f203a93552",
@@ -4427,22 +4457,22 @@
       "Story: Read the Google mail and calendar I connected / Managed reads show only the matching signed-in account and the capability it granted": [
         "205783ede3df",
         "f69d00460e0b",
-        "728cc13bf61d"
+        "f427464a4e41"
       ],
       "Story: Read the Google mail and calendar I connected / The tablet keeps one copy of the coming Google appointments, only for the account, sign-in and permission that read it": [
         "50d8e6b568b6",
         "9f84fc4815b9",
-        "2e95749027e3"
+        "1d6eff287d65"
       ],
       "Story: Read the Google mail and calendar I connected / A managed draft can be sent only through the current owner grant": [
         "a8d6befff87f",
         "b3be54a8abd6",
-        "786aeb3eceee"
+        "18b6e1cec4a1"
       ],
       "Story: Read the Google mail and calendar I connected / Trash and Calendar changes use the exact selected version": [
         "566790938e6e",
         "d17530d030a5",
-        "2e95749027e3"
+        "1d6eff287d65"
       ],
       "## Story: Approve a password backup in my browser": [
         "ff43f9f58a3d"
@@ -4495,7 +4525,7 @@
       ],
       "Story: Back up and recover my saved passwords / Account and password native bridge calls use only registered plugins and admitted steps": [
         "e3b0c44298fc",
-        "230d6dfd54fa",
+        "c3d254457241",
         "349db77ee796"
       ]
     },
