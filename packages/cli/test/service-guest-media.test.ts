@@ -53,13 +53,14 @@ for (const sample of [
         expect(await button(`Save to ${sample.collection}`).count()).toBe(0);
         if (video) {
           await button("Turn on captions").click();
-          await button("Turn off captions").waitFor();
-          expect(await page.locator("video").evaluate(player => player instanceof HTMLVideoElement && player.textTracks[0]?.mode)).toBe("showing");
+          expect(await button("Turn off captions").isVisible()).toBe(true);
+          const mode = await page.locator("video").evaluate(node => (node as HTMLVideoElement).textTracks[0]?.mode);
+          expect(mode).toBe("showing");
         }
         await button("Play").click();
         await page.waitForFunction(() => {
-          const player = document.querySelector<HTMLMediaElement>("#player");
-          return player && !player.paused && player.currentTime > 0;
+          const media = document.querySelector<HTMLMediaElement>("#player");
+          return Boolean(media && !media.paused && media.currentTime > 0);
         });
         await button("Pause").click();
         await page.getByText("Paused", { exact: true }).waitFor();

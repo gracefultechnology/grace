@@ -97,7 +97,7 @@ function searchForm(service: Service, query: string, path: string, live: boolean
   const controls = placeholder ? 'type="text" aria-autocomplete="both" aria-haspopup="listbox" aria-expanded="false"'
     : live ? 'type="search" role="combobox" aria-autocomplete="list" aria-controls="matches" aria-expanded="false"' : 'type="search"';
   const help = service.name === "YouTube" ? ` aria-description="${html(service.searchLabel)}"` : "";
-  return `<form role="search" action="${path}" method="get">
+  return `<form role="search" action="${html(path)}" method="get">
       <input ${controls} aria-label="${html(service.searchLabel)}" placeholder="${html(placeholder ?? service.searchLabel)}" name="q" maxlength="160" value="${html(query)}" required>
       <button type="submit"${help}>Search</button></form>${live ? '<script defer src="/search.js"></script>' : ""}`;
 }

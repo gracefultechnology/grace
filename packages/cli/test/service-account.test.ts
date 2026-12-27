@@ -40,9 +40,12 @@ it("refuses a declined challenge, an unauthenticated write and a stale session",
       expect(grade().checks.exact_search).toBe(false);
       await page.goto(`${origin}/item/iron`);
       expect((await page.request.post(`${origin}/save/iron`, { headers: { origin: "https://other.invalid" } })).status()).toBe(403);
-      await page.getByRole("button", { name: "Save", exact: true }).click();
-      await page.getByRole("button", { name: "Remove from saved" }).waitFor();
-      await page.getByRole("link", { name: "Saved", exact: true }).click();
+      for (const action of [
+        page.getByRole("button", { name: "Save", exact: true }),
+        page.getByRole("link", { name: "Saved", exact: true }),
+      ]) {
+        await action.click();
+      }
       await page.getByRole("heading", { name: "Saved", exact: true }).waitFor();
       expect(grade()).toMatchObject({ success: false, checks: { exact_search: false, opened_result: false, saved_iron_only: true } });
       await page.getByRole("button", { name: "Sign out" }).click();

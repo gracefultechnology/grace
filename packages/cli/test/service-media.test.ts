@@ -1,6 +1,17 @@
+import type { Page } from "playwright";
 import { expect, it } from "vitest";
 import { isPersonalTapHandoff } from "../src/lib/walkthrough-runner.ts";
 import { serviceJourney } from "./service-journey.ts";
+
+async function playPauseSaveAndCheck(page: Page, playlist: string, trackTitle: string) {
+  const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
+  await click("Play");
+  await click("Pause");
+  await page.getByText("Paused", { exact: true }).waitFor();
+  await click(`Save to ${playlist}`);
+  await page.getByRole("link", { name: playlist, exact: true }).click();
+  await page.getByRole("link", { name: trackTitle, exact: true }).waitFor();
+}
 
 for (const sample of [
   {
@@ -125,12 +136,7 @@ it("remembers a premature track save after removal and a correctly ordered retry
   const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
   await click("Save to Morning walk");
   await click("Remove from Morning walk");
-  await click("Play");
-  await click("Pause");
-  await page.getByText("Paused", { exact: true }).waitFor();
-  await click("Save to Morning walk");
-  await page.getByRole("link", { name: "Morning walk", exact: true }).click();
-  await page.getByRole("link", { name: "Paper Planes", exact: true }).waitFor();
+  await playPauseSaveAndCheck(page, "Morning walk", "Paper Planes");
   expect(Object.entries(grade().checks).filter(([, passed]) => !passed)).toEqual([["saved_after_pause", false]]);
 }, false), 30_000);
 
@@ -194,11 +200,7 @@ it("rejects playing and saving the wrong track even after removing it", serviceJ
   });
   await click("Remove from Morning walk");
   await queue.getByRole("link", { name: /Next · Paper Planes$/u }).click();
-  await click("Play");
-  await click("Pause");
-  await page.getByText("Paused", { exact: true }).waitFor();
-  await click("Save to Morning walk");
-  await page.getByRole("link", { name: "Morning walk", exact: true }).click();
+  await playPauseSaveAndCheck(page, "Morning walk", "Paper Planes");
   expect(grade()).toMatchObject({
     success: false,
     checks: { played_target_only: false, saved_target_only: false },

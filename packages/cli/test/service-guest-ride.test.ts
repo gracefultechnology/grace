@@ -26,6 +26,21 @@ async function schedule(page: Page) {
   expect(await menu.isVisible()).toBe(false);
 }
 
+function trackPosts(page: Page) {
+  const posts: string[] = [];
+  page.on("request", request => {
+    if (request.method() === "POST") posts.push(new URL(request.url()).pathname);
+  });
+  return posts;
+}
+
+async function expectScheduledTrip(page: Page) {
+  expect(await page.getByRole("combobox", { name: "pickup location input", exact: true }).inputValue()).toBe("Hillside Market");
+  expect(await page.getByRole("combobox", { name: "destination location input", exact: true }).inputValue()).toBe("Riverside Library");
+  expect(await page.locator('input[name="time"]').inputValue()).toBe("Tomorrow at 9 AM");
+  expect(await page.getByRole("button", { name: "Tomorrow at 9 AM" }).isVisible()).toBe(true);
+}
+
 // spec/concierge/ridePlanning.md, "Story: Book a ride"
 it("keeps pickup and time during live destination search, then prices the selected route once", async () => {
   const episode = await startServiceEpisode("uber-review");
@@ -36,10 +51,7 @@ it("keeps pickup and time during live destination search, then prices the select
       page.setDefaultTimeout(5_000);
       await page.goto(episode.origin);
       await chooseTestAccount(page);
-      const posts: string[] = [];
-      page.on("request", request => {
-        if (request.method() === "POST") posts.push(new URL(request.url()).pathname);
-      });
+      const posts = trackPosts(page);
       const pickup = page.getByRole("combobox", { name: "pickup location input", exact: true });
       const destination = page.getByRole("combobox", { name: "destination location input", exact: true });
       const time = page.locator('input[name="time"]');
@@ -102,10 +114,7 @@ it("keeps a guest trip through test sign-in and waits for a separate signed-in p
     try {
       const page = await browser.newPage({ ignoreHTTPSErrors: true });
       page.setDefaultTimeout(5_000);
-      const posts: string[] = [];
-      page.on("request", request => {
-        if (request.method() === "POST") posts.push(new URL(request.url()).pathname);
-      });
+      const posts = trackPosts(page);
       const button = (name: string) => page.getByRole("button", { name, exact: true });
       const link = (name: string) => page.getByRole("link", { name, exact: true });
       const time = page.locator('input[name="time"]');
@@ -146,17 +155,11 @@ it("keeps a guest trip through test sign-in and waits for a separate signed-in p
       const form = { item: "salon", pickup: "Hillside Market", destination: "Riverside Library", time: "Tomorrow at 9 AM" };
       expect((await page.request.post(origin + "/signin", { headers: { origin }, form })).status()).toBe(400);
       await link("Edit trip").click();
-      expect(await pickup.inputValue()).toBe("Hillside Market");
-      expect(await destination.inputValue()).toBe("Riverside Library");
-      expect(await time.inputValue()).toBe("Tomorrow at 9 AM");
-      expect(await page.getByRole("button", { name: "Tomorrow at 9 AM" }).isVisible()).toBe(true);
+      await expectScheduledTrip(page);
       await prices.click();
       await chooseTestAccount(page);
       expect(new URL(page.url()).pathname).toBe("/item/library");
-      expect(await pickup.inputValue()).toBe("Hillside Market");
-      expect(await destination.inputValue()).toBe("Riverside Library");
-      expect(await time.inputValue()).toBe("Tomorrow at 9 AM");
-      expect(await page.getByRole("button", { name: "Tomorrow at 9 AM" }).isVisible()).toBe(true);
+      await expectScheduledTrip(page);
       expect(await button("Request ride").count()).toBe(0);
       expect(posts).toEqual(["/signin", "/approve"]);
       await prices.click();

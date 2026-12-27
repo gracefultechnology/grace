@@ -1,4 +1,4 @@
-import { slugifyText } from "../webarena-sites/shared.ts";
+import { escapeHtml, slugifyText } from "../webarena-sites/shared.ts";
 import { action, itemLink, type Listing, type Service } from "./contract.ts";
 import { cards } from "./pages.ts";
 
@@ -342,7 +342,7 @@ function media(video: boolean, query: string, recordings: readonly Recording[]):
         const item = listings.find(entry => entry.id === id);
         if (!item) return "";
         if (params.get("view") === kind) return showCreator(item.artist, id);
-        const back = search ? `<a href="/guest?q=${encodeURIComponent(search)}">Back to results</a>` : "";
+        const back = search ? `<a href="${escapeHtml(`/guest?q=${encodeURIComponent(search)}`)}">Back to results</a>` : "";
         return `${back}<h1>${item.title}</h1><p>${item.detail}</p>${showPlayer(id, true)}`;
       },
       resume(id, form) {

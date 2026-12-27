@@ -4,7 +4,7 @@ import { action, itemLink, type Listing, type Service, type Task } from "./contr
 import { cards } from "./pages.ts";
 
 const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
-const hidden = (name: string, value: string | number) => `<input type="hidden" name="${name}" value="${value}">`;
+const hidden = (name: string, value: string | number) => `<input type="hidden" name="${html(name)}" value="${html(String(value))}">`;
 
 const styles = `
   .site-main form:has(select){display:flex;gap:16px;flex-wrap:wrap;align-items:end;margin:24px 0}
@@ -216,7 +216,7 @@ function sizes(item: typeof catalog[number], guest = false, query = "") {
   const options = catalog.filter(entry => entry.store === item.store && entry.title === item.title);
   if (options.length < 2) return "";
   return `<div role="group" aria-label="Size"><strong>Size</strong> ${options.map(entry =>
-    `<a class="btn secondary" href="/${guest ? "guest" : "item"}/${entry.id}${query ? "?q=" + encodeURIComponent(query) : ""}"
+    `<a class="btn secondary" href="${html(`/${guest ? "guest" : "item"}/${entry.id}${query ? "?q=" + encodeURIComponent(query) : ""}`)}"
         ${entry === item ? 'aria-current="true"' : ""}>${entry.size} · ${money(entry.price)}</a>`
   ).join(" ")}</div>`;
 }
@@ -230,7 +230,7 @@ const guestGroceries: Service["guestCatalog"] = {
   },
   results(items, query) {
     const found = catalog.filter(item => items.includes(item));
-    const fields = query ? hidden("q", html(query)) : "";
+    const fields = query ? hidden("q", query) : "";
     const suggestions = [...new Set(found.map(item => item.title))].slice(0, 5);
     const options = query ? `<ul id="suggestions" role="listbox" aria-label="Suggestions" hidden>
       ${suggestions.map((title, index) => `<li role="option" id="suggestion-${index}" aria-selected="false">
@@ -254,7 +254,7 @@ const guestGroceries: Service["guestCatalog"] = {
     const item = catalog.find(entry => entry.id === id);
     if (!item) return "";
     const quantity = selectedQuantity(params);
-    const fields = query ? hidden("q", html(query)) : "";
+    const fields = query ? hidden("q", query) : "";
     const picker = item.id === "skim-milk" ? "<p>Out of stock</p>" : quantity
       ? `${hidden("quantity", quantity)}${hidden("pending", "1")}<p role="status">Sign in to review ${quantity} × ${html(item.size)}. Nothing has been added.</p>`
       : `${quantityField()}<button>Add to cart</button>`;
@@ -458,16 +458,16 @@ export function uber(): Service {
     return pickup && destination && !destination.unavailable && time ? { pickup, destination, time } : undefined;
   }
   function routeMap(pickup: string, destination: Offer) {
-    return `<svg class="route" viewBox="0 0 260 116" role="img" aria-label="Route from ${pickup} to ${destination.title}">
+    return `<svg class="route" viewBox="0 0 260 116" role="img" aria-label="Route from ${html(pickup)} to ${html(destination.title)}">
       <rect width="260" height="116" fill="#e8eae7"/><path d="M132 4h54v36h-54zM12 49h60v28H12z" fill="#bad8b8"/>
       <path d="M0 45H260M0 82H260M77 0V116M128 0V116M192 0V116M0 15L260 92" stroke="white" stroke-width="5"/>
       <path d="M36 82H${77 + destinations.indexOf(destination) * 28}V45H222V22" fill="none" stroke="#171717" stroke-width="4"/>
       <circle cx="36" cy="82" r="6"/><rect x="216" y="16" width="12" height="12"/>
-      <text x="16" y="105" font-size="12">${pickup}</text></svg>`;
+      <text x="16" y="105" font-size="12">${html(pickup)}</text></svg>`;
   }
   function locationInput(type: string, value: string, options: string[]) {
     return `<input type="text" name="${type}" aria-label="${type} location input" placeholder="Enter ${type === "pickup" ? "location" : "destination"}"
-      value="${value}" list="${type}-locations" required autocomplete="off">
+      value="${html(value)}" list="${type}-locations" required autocomplete="off">
       <datalist id="${type}-locations">${options.map(item => `<option value="${item}"></option>`).join("")}</datalist>`;
   }
   const rideFields = (destination: string, pickup: string, time?: string) =>
