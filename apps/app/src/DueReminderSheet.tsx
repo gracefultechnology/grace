@@ -61,7 +61,7 @@ export function DueReminderSheet() {
               {kept ? (
                 <Button variant="tinted" size="pill" data-story='spec/app/intents.md, "Story: Come back to something I asked for"' data-quint="openThing" onClick={() => later.open(kept.id)}>
                   <ExternalLink size={22} aria-hidden />
-                  Open {new URL(kept.site).host}
+                  Open {URL.parse(kept.site)?.host || kept.site}
                 </Button>
               ) : null}
               {reminderCanSnooze(due) ? (
