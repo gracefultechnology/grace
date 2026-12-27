@@ -1,7 +1,8 @@
 import { Effect, ManagedRuntime, Option, Schema } from "effect";
 import { act } from "react";
-import { expect, vi } from "vitest";
-import { type Locator, page, userEvent } from "vitest/browser";
+import { createRoot } from "react-dom/client";
+import { expect, onTestFinished, vi } from "vitest";
+import { type Locator, cdp, page, userEvent } from "vitest/browser";
 import { openingLine } from "../gen/app__conversation.ts";
 import type { EmbeddedAgent } from "../src/agentPlugin.ts";
 import { personSays } from "../src/agentTurn.ts";
@@ -234,4 +235,39 @@ export async function pressBack() {
   const event = new Event("hardware-back", { cancelable: true });
   await act(() => { window.dispatchEvent(event); return Promise.resolve(); });
   return event.defaultPrevented;
+}
+
+export async function tabletReturnHarness(
+  patterns: readonly string[],
+  fetchReply: (path: string, input: RequestInfo | URL, init: RequestInit | undefined, network: typeof window.fetch) => Promise<Response>,
+) {
+  const original = location.href;
+  const saved = ["grace-device-sign-in", "grace-tablet-visit"].map((key) => [key, sessionStorage.getItem(key)] as const);
+  const went: string[] = [];
+  const browser = cdp();
+  const captureReturn = async ({ request, requestId }: { request: { url: string }; requestId: string }) => {
+    went.push(request.url);
+    await browser.send("Fetch.fulfillRequest", { requestId, responseCode: 204 });
+  };
+  browser.on("Fetch.requestPaused", captureReturn);
+  await browser.send("Fetch.enable", { patterns: patterns.map((urlPattern) => ({ urlPattern })) });
+  const network = window.fetch.bind(window);
+  const service = vi.spyOn(window, "fetch").mockImplementation((input, init) => {
+    const path = typeof input === "string" ? new URL(input, location.href).pathname : "";
+    return fetchReply(path, input, init, network);
+  });
+  const runtimes: { dispose: () => Promise<void> }[] = [];
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  onTestFinished(async () => {
+    service.mockRestore();
+    browser.off("Fetch.requestPaused", captureReturn);
+    await browser.send("Fetch.disable");
+    await act(() => { root.unmount(); return Promise.resolve(); });
+    for (const one of runtimes) await one.dispose();
+    host.remove();
+    history.replaceState(null, "", original);
+    for (const [key, value] of saved) if (value === null) sessionStorage.removeItem(key); else sessionStorage.setItem(key, value);
+  });
+  return { original, went, runtimes, root };
 }

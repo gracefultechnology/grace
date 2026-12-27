@@ -66,6 +66,7 @@ public class MainActivity extends ElizaBridgeActivity {
  private float nightBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
  private volatile WifiNetworkChange wifiNetwork;
  private boolean hostTransparent;
+ private int imeOver = -1;
  private PermissionRequest pendingMediaRequest;
  private boolean volumeUpPressed;
  private boolean volumeDownPressed;
@@ -209,6 +210,12 @@ public class MainActivity extends ElizaBridgeActivity {
    int edges = WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout();
    Insets bars = insets.getInsets(edges);
    view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+   int over = Math.max(0, insets.getInsets(WindowInsetsCompat.Type.ime()).bottom - bars.bottom);
+   if (over != imeOver) {
+    imeOver = over;
+    float css = over / getResources().getDisplayMetrics().density;
+    getBridge().getWebView().evaluateJavascript("document.documentElement.dataset.ime='" + css + "';dispatchEvent(new Event('graceime'))", null);
+   }
    return new WindowInsetsCompat.Builder(insets).setInsets(edges | WindowInsetsCompat.Type.ime(), Insets.NONE).build();
   });
   getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {

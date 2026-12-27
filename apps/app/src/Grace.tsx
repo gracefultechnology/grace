@@ -417,7 +417,7 @@ type CommitmentSectionProps = {
 function compactCardHeight(workspace: Workspace, hasPlan: boolean, resolvedSuperseded: boolean): number | undefined {
   const { commitment, execution, assistant } = workspace;
   if (commitment.stage === "Guarded" && !(commitment.confirmed && resolvedSuperseded)) {
-    return Math.min(560, 412 + reviewRowsFor(commitment.proposal).length * 44);
+    return Math.min(572, 424 + reviewRowsFor(commitment.proposal).length * 44);
   }
   if (commitment.stage === "Checking" || commitment.saveError || (commitment.stage === "Resolved" && !resolvedSuperseded)) {
     return 450;

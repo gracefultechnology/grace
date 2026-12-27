@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import setupPrompts from "../src/setupPrompts.json" with { type: "json" };
@@ -8,12 +8,12 @@ import setupPrompts from "../src/setupPrompts.json" with { type: "json" };
 type Group = "beforeWifi" | "wifi" | "anyTime" | "account" | "afterWifiSkip" | "setup";
 type Kind = "literal" | "split" | "composed" | "spelled" | "spec";
 type Line = { key: string; text: string; kind?: Kind };
-type Clip = { id: string; file: string; text: string; sha256: string; audioSha256: string; durationMs: number; heard: string; match: boolean; check: "transcript" | "listen" };
+type Clip = { id: string; file: string; text: string; sha256: string; audioSha256: string; durationMs: number; leadMs: number; tailMs: number; heard: string; match: boolean; check: "transcript" | "listen" };
 
 const appRoot = path.resolve(import.meta.dirname, "..");
 const out = path.join(appRoot, "public/onboarding-voice");
-const copiedFrom = { file: "packages/ui/src/flows/VoiceOnboarding.tsx", branch: "grace/onboarding-design, local only", sha256: "e566ecb389277c54cf5370aa22c7cabf0b5d3ca2280e1d838fbb2142cce14c3a" };
-const options = parseArgs({ options: { check: { type: "boolean", default: false }, force: { type: "boolean", default: false }, prototype: { type: "string" }, retake: { type: "string" } } }).values;
+const copiedFrom = { file: "packages/ui/src/flows/VoiceOnboarding.tsx", branch: "grace/onboarding-design, local only", sha256: "3d076e5eaf22c9c43c5363c45a753e6f991d34b58f0da87d8e2f04de1a618a1e" };
+const options = parseArgs({ options: { check: { type: "boolean", default: false }, measure: { type: "boolean", default: false }, force: { type: "boolean", default: false }, prototype: { type: "string" }, retake: { type: "string" } } }).values;
 const voice = {
   provider: "cartesia",
   name: "Julia – Gentle Guide",
@@ -48,6 +48,8 @@ const fallbacks: { key: string; prototype: string; offline: string }[] = [
   { key: "firstAddCheck.aloud", prototype: "{what she asked to add}. Shall I add that?", offline: "firstAddCheck.say.offline" },
   { key: "done.say.withName", prototype: "This is your Home, {first name}. Whenever you want me, just say Hey Grace.", offline: "done.say" },
   { key: "done.say.withName.skipped", prototype: "This is your Home, {first name}. Whenever you want me, just say Hey Grace. What we skipped is waiting in Settings.", offline: "done.say.skipped" },
+  { key: "done.say.withName.woke", prototype: "This is your Home, {first name}.", offline: "done.say.woke" },
+  { key: "done.say.withName.woke.skipped", prototype: "This is your Home, {first name}. What we skipped is waiting in Settings.", offline: "done.say.woke.skipped" },
 ];
 
 const notOffline = [{ key: "signedIn.withName", prototype: "Your email and calendar are here. Nice to meet you, {first name}.", why: "comes only after a sign-in, which needs the internet" }];
@@ -57,7 +59,7 @@ const groups: Record<Group, Line[]> = {
   setup: Object.entries(setupPrompts).filter(([stage]) => stage !== "NameStep").map(([stage, text]) => ({ key: `setup.${stage}`, text })),
   beforeWifi: [
     { key: "meet.intro", text: "Hello. I’m Grace. I’m going to help you set up your tablet." },
-    { key: "meet.say", text: "First, can you hear me all right? You can just tell me, or tap an answer." },
+    { key: "meet.say", text: "Can you hear me all right?" },
     { key: "meet.again", text: "Can you hear me? Just say yes." },
     { key: "meetMore.intro", text: "I help with everyday things. Your email, your appointments, your bills, and your family." },
     { key: "hear.say", text: "Can you hear me all right?" },
@@ -96,7 +98,6 @@ const groups: Record<Group, Line[]> = {
     { key: "wifiNone.show", text: "I can’t find any Wi‑Fi" },
     { key: "wifiNone.back", text: "Shall I look again?" },
     { key: "wifiNone.reply.lookAgain", text: "Let me look again." },
-    { key: "wifiNone.reply.noWifi", text: "That’s all right. We’ll get you online later." },
     { key: "wifiHelp.say", text: "That’s all right. Look for a sticker on your internet box. Is one of these names on it?" },
     { key: "wifiHelp.show", text: "Is it one of these?" },
     { key: "password.say", text: "What’s the Wi‑Fi password?" },
@@ -118,7 +119,7 @@ const groups: Record<Group, Line[]> = {
     { key: "wifi.again.offline", text: "Your Wi‑Fi networks are on the screen. Which one is yours?" },
     { key: "password.offline", text: "What’s the Wi‑Fi password?" },
     { key: "wifi.reply.connected", text: "You’re connected!" },
-    { key: "wifi.skip.after", text: "We’ll get you online later." },
+    { key: "wifi.skip.after", text: "Without Wi‑Fi, I can’t make your account, and you can’t use me yet. We can get you online later." },
   ],
   anyTime: [
     { key: "any.repeat", text: "Of course." },
@@ -126,12 +127,13 @@ const groups: Record<Group, Line[]> = {
     { key: "any.pace.alreadyQuickest", text: "This is already my quickest." },
     { key: "any.pace.slower", text: "I’ll slow down." },
     { key: "any.pace.quicker", text: "All right, a little quicker." },
-    { key: "any.hushed", text: "All right, I’ll stay quiet. Tap Voice off at the top when you’d like to talk again." },
+    { key: "any.hushed", text: "All right, I’ll stay quiet. Tap Voice at the top when you’d like to talk again." },
     { key: "any.hushed.onVolume", text: "All right, I’ll stay quiet. My words will always be on the screen." },
     { key: "any.unhushed", text: "I’m back." },
     { key: "any.stuck", kind: "composed", text: "That’s all right, take your time. You can also tap an answer." },
     { key: "any.stuck.box", kind: "composed", text: "That’s all right, take your time. You can also type it." },
     { key: "any.notCaught.lead", kind: "split", text: "Sorry, I didn’t catch that." },
+    { key: "any.emptyDone", text: "Type it in the box first, then tap Done." },
     { key: "any.nudge1.lead", kind: "split", text: "Take your time." },
     { key: "any.nudge2.lead", kind: "split", text: "You can also tap an answer." },
   ],
@@ -164,8 +166,8 @@ const groups: Record<Group, Line[]> = {
     { key: "account.skip.after", text: "We can make your account later." },
   ],
   afterWifiSkip: [
-    { key: "email.intro", text: "Next, your email and calendar." },
-    { key: "email.say", text: "Do you use Google or Apple for them? I can bring both in, so I can read your email to you and keep track of your appointments." },
+    { key: "email.intro", text: "Let’s bring your calendar and email in." },
+    { key: "email.say", text: "Do you use Google or Apple?" },
     { key: "email.show", text: "Do you use Google or Apple?" },
     { key: "email.reply.somethingElse", text: "That’s all right. Someone can help you add that later." },
     { key: "email.reply.notNow", text: "That’s fine. You can add it any time in Settings." },
@@ -185,7 +187,7 @@ const groups: Record<Group, Line[]> = {
     { key: "emailPhone.help", text: "Tap the box, type your email address, then tap Next." },
     { key: "emailPhone.again", text: "Take your time. Type your email, then tap Next." },
     { key: "emailPhone.reply.noEmail", text: "That’s all right. Someone can help you find it later." },
-    { key: "sign.reply.later", text: "All right. We can do this later, or someone can help you." },
+    { key: "sign.reply.later", text: "All right. You can add your email and calendar any time in Settings." },
     { key: "signPassword.say", text: "Now your password. Type it in the box, then tap Next." },
     { key: "signPassword.show", text: "Type your password, then tap Next" },
     { key: "signPassword.help", text: "Tap the box and type your password. When it’s in, tap Next." },
@@ -207,9 +209,10 @@ const groups: Record<Group, Line[]> = {
     { key: "together.intro", text: "Next, how to ask me for help, any time." },
     { key: "together.say", text: "Just say, Hey Grace. Try it now." },
     { key: "together.show", text: "Say “Hey Grace”" },
+    { key: "together.say.quiet", text: "Whenever you want to talk to me, just say Hey Grace." },
+    { key: "together.show.quiet", text: "Say “Hey Grace” whenever you want to talk to me" },
     { key: "together.again", text: "Say, Hey Grace." },
-    { key: "together.reply.heard", text: "I heard you! Say Hey Grace any time, from anywhere. One more thing. I’ll always ask before I do anything. Nothing happens unless you say yes." },
-    { key: "together.skip.after", text: "I’ll always ask before I do anything, and nothing happens unless you say yes." },
+    { key: "together.reply.heard", text: "I heard you! Say Hey Grace any time, from anywhere." },
     { key: "firstTry.intro", text: "Let’s practice a task together." },
     { key: "firstTry.say", text: "Ask me, what’s on my calendar today?" },
     { key: "firstTry.show", text: "Ask me “What’s on my calendar today?”" },
@@ -225,6 +228,8 @@ const groups: Record<Group, Line[]> = {
     { key: "firstAddCheck.reply.yes", text: "Done. It’s on your calendar." },
     { key: "done.say", kind: "composed", text: "This is your Home. Whenever you want me, just say Hey Grace." },
     { key: "done.say.skipped", kind: "composed", text: "This is your Home. Whenever you want me, just say Hey Grace. What we skipped is waiting in Settings." },
+    { key: "done.say.woke", kind: "composed", text: "This is your Home." },
+    { key: "done.say.woke.skipped", kind: "composed", text: "This is your Home. What we skipped is waiting in Settings." },
     { key: "done.show", text: "Welcome to your Home" },
   ],
 };
@@ -284,13 +289,31 @@ if (unrecorded.length) {
   process.exit(1);
 }
 
+const readJsonIfPresent = <T>(file: string): T | undefined => {
+  try { return JSON.parse(readFileSync(file, "utf8")) as T; }
+  catch { return undefined; }
+};
 const manifestPath = path.join(out, "manifest.json");
-const previous = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, "utf8")) as { voice: typeof voice; clips: Record<string, Clip> } : undefined;
+const previous = readJsonIfPresent<{ voice: typeof voice; clips: Record<string, Clip> }>(manifestPath);
 const existing = isDeepStrictEqual(previous?.voice, voice) ? previous?.clips ?? {} : {};
 const cache = path.join(appRoot, ".cache/onboarding-voice", sha(JSON.stringify(voice)));
 const fileFor = (id: string) => `clips/${id}.ogg`;
-const reusable = (entry: Clip | undefined, text: string, file: string) =>
-  entry?.sha256 === sha(text) && entry.text === text && entry.audioSha256 !== undefined && existsSync(file) && sha(readFileSync(file)) === entry.audioSha256;
+const reusable = (entry: Clip | undefined, text: string, file: string) => {
+  if (entry?.sha256 !== sha(text) || entry.text !== text || entry.audioSha256 === undefined) return false;
+  try { return sha(readFileSync(file)) === entry.audioSha256; }
+  catch { return false; }
+};
+
+const paddingOf = (file: string) => {
+  const seconds = Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]).toString().trim());
+  const report = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-i", file, "-af", "silencedetect=noise=-45dB:duration=0.02", "-f", "null", "-"], { encoding: "utf8" }).stderr;
+  const starts = [...report.matchAll(/silence_start: ([\d.]+)/g)].map((match) => Number(match[1]));
+  const ends = [...report.matchAll(/silence_end: ([\d.]+)/g)].map((match) => Number(match[1]));
+  const lead = starts[0] === 0 ? ends[0] ?? 0 : 0;
+  const last = starts.at(-1);
+  const tail = last !== undefined && last > lead && (ends.length < starts.length || (ends.at(-1) ?? 0) >= seconds - 0.03) ? seconds - last : 0;
+  return { leadMs: Math.round(lead * 1000), tailMs: Math.max(0, Math.round(tail * 1000)) };
+};
 
 const manifestFor = (recorded: Record<string, Clip>) => {
   const entries = Object.fromEntries(Object.entries(lineEntries).map(([key, line]) => [key, {
@@ -301,11 +324,19 @@ const manifestFor = (recorded: Record<string, Clip>) => {
   return { version: 1, voice, format: "Ogg Opus, mono, 48 kHz, 32 kbit/s", sentenceGapMs: 650, copiedFrom, fallbacks, notOffline, lines: entries, clips: recorded };
 };
 
+if (options.measure) {
+  const measured = Object.fromEntries(Object.entries(existing).map(([id, clip]) => [id, { ...clip, ...paddingOf(path.join(out, clip.file)) }]));
+  writeFileSync(manifestPath, `${JSON.stringify(manifestFor(measured), null, 2)}\n`);
+  process.stdout.write(`Measured the silence at each end of ${Object.keys(measured).length} recordings.\n`);
+  process.exit(0);
+}
+
 if (options.check) {
   for (const { id, text } of clips.values()) {
     const clip = existing[id];
     const target = path.join(out, fileFor(id));
     if (clip?.id !== id || clip.file !== fileFor(id) || !reusable(clip, text, target) || !(clip.durationMs > 0)) throw new Error(`Missing, changed or stale clip: ${id}`);
+    if (!isDeepStrictEqual({ leadMs: clip.leadMs, tailMs: clip.tailMs }, paddingOf(target))) throw new Error(`The silence measured at the ends of ${id} is missing or stale: run node scripts/onboarding-voice.ts --measure`);
     execFileSync("ffmpeg", ["-v", "error", "-xerror", "-i", target, "-f", "null", "-"]);
   }
   if (Object.keys(existing).length !== clips.size || !isDeepStrictEqual(previous, manifestFor(existing)) || readdirSync(path.join(out, "clips")).length !== clips.size) throw new Error("The offline voice manifest or assets are out of date.");
@@ -367,12 +398,12 @@ const record = async (clip: { id: string; text: string; spelled: boolean }): Pro
   const file = fileFor(clip.id);
   const reuse = !options.force && options.retake !== clip.id;
   const kept = existing[clip.id];
-  if (reuse && kept && reusable(kept, clip.text, path.join(out, file))) return kept;
+  if (reuse && kept && reusable(kept, clip.text, path.join(out, file))) return { ...kept, ...paddingOf(path.join(out, file)) };
   const target = path.join(cache, `${clip.id}.ogg`);
   const checkpoint = path.join(cache, `${clip.id}.json`);
-  if (reuse && existsSync(checkpoint)) {
-    const saved = JSON.parse(readFileSync(checkpoint, "utf8")) as Clip;
-    if (reusable(saved, clip.text, target)) return saved;
+  if (reuse) {
+    const saved = readJsonIfPresent<Clip>(checkpoint);
+    if (saved !== undefined && reusable(saved, clip.text, target)) return saved;
   }
   const wav = path.join(work, `${clip.id}.wav`);
   const ogg = path.join(work, `${clip.id}.ogg`);
@@ -382,7 +413,7 @@ const record = async (clip: { id: string; text: string; spelled: boolean }): Pro
   if (!(seconds > 0)) throw new Error(`Empty audio for ${clip.id}`);
   const audio = readFileSync(ogg);
   const heard = await transcribe(audio);
-  const result: Clip = { id: clip.id, file, text: clip.text, sha256: sha(clip.text), audioSha256: sha(audio), durationMs: Math.round(seconds * 1000), heard, match: words(heard) === words(clip.text), check: clip.spelled ? "listen" : "transcript" };
+  const result: Clip = { id: clip.id, file, text: clip.text, sha256: sha(clip.text), audioSha256: sha(audio), durationMs: Math.round(seconds * 1000), ...paddingOf(ogg), heard, match: words(heard) === words(clip.text), check: clip.spelled ? "listen" : "transcript" };
   renameSync(ogg, target);
   const metadata = path.join(work, `${clip.id}.json`);
   writeFileSync(metadata, JSON.stringify(result));

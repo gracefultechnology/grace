@@ -37,7 +37,7 @@ function fitted(section: HTMLElement): number {
   const answers = current?.hasAttribute("data-answers") ?? false;
   if (answers) current = current?.previousElementSibling;
   const lines = current instanceof HTMLElement ? Math.round((current.offsetHeight - 20) / LINE) : 1;
-  return COMPACT + (lines >= 2 ? LINE : 0) + (answers ? 70 : 0);
+  return COMPACT + (lines >= 2 ? LINE : 0) + (answers ? 82 : 0);
 }
 
 /**

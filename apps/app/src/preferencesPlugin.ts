@@ -54,13 +54,25 @@ export interface PreferenceDevice {
 
 export interface GraceWifi {
   getWifiSignIn(): Promise<unknown>;
-  joinWifi(input: { ssid: string; security: JoinableWiFiSecurity; password?: string }): Promise<unknown>;
+  joinWifi(input: { ssid: string; security: JoinableWiFiSecurity; password?: string; spoken?: boolean }): Promise<unknown>;
   turnOnWifi(): Promise<void>;
   forgetWifi(input: { ssid: string }): Promise<void>;
 }
 
+export interface DeviceVoicePort {
+  voiceStatus(): Promise<unknown>;
+  speak(input: { sentences: readonly string[]; rate: number; volume: number }): Promise<unknown>;
+  stopSpeaking(): Promise<void>;
+  listen(input: { spell: boolean }): Promise<void>;
+  stopListening(): Promise<void>;
+  clearSpelled(): Promise<void>;
+  noteTap(input: { label: string }): Promise<void>;
+  addListener(event: "heard" | "sentence" | "capturing" | "spelled" | "level" | "partial", listener: (event: unknown) => void): Promise<{ remove(): Promise<void> }>;
+}
+
 const device = Capacitor.isPluginAvailable("GraceDevice")
-  ? registerPlugin<PreferenceDevice & GraceWifi>("GraceDevice") : undefined;
+  ? registerPlugin<PreferenceDevice & GraceWifi & DeviceVoicePort>("GraceDevice") : undefined;
 
 export const preferenceDevice: PreferenceDevice | undefined = device;
 export const graceWifi: GraceWifi | undefined = device;
+export const deviceVoicePort: DeviceVoicePort | undefined = device;

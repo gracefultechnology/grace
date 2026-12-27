@@ -533,7 +533,7 @@ it.live("render omits always() inbox and calendar dump during an active browser 
     expect(linked).toContain("Email this tablet can connect now: Gmail; Outlook or Hotmail. Not ready yet: Yahoo; iCloud; AOL; other email.")
     expect(linked).not.toContain("Settings › Account")
 
-    const signedIn = { tag: "GraceSignedIn", accountId: "margaret", email: "margaret@gmail.test", plan: planWith("PlanActive", 0, false, true) } as const
+    const signedIn = { tag: "GraceSignedIn", accountId: "margaret", email: "margaret@gmail.test", name: "", plan: planWith("PlanActive", 0, false, true) } as const
     const home = baseScene("Home", "Idle")
     const emailPage = (emailAccess: Scene["emailAccess"]): Scene => ({
       ...home, emailAccess,

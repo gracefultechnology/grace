@@ -71,13 +71,15 @@ import { billEmailOf, type EmailShown } from "./billMail.ts";
 import { SavedDetailsService } from "./savedDetails.vibe";
 import type { SavedDetails } from "../gen/app__savedDetails.ts";
 import type { SetupOnboarding } from "./setupOnboarding.vibe";
+import type { Talk } from "./setupScript.ts";
+import { SetupSpeech } from "./setupSpeech.vibe";
 import { Handoffs } from "./handoffs.vibe";
 import type { BillPayment, EventRow } from "../gen/app__handoffs.ts";
 import type { EntryDetails } from "../gen/app__calendar.ts";
 import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarSays, homeCalendarSignIn, homeCalendarStatus, type HomeCalendarStatus, type ManagedCalendar, plannedStatus, shownReminders, sleepLine, tabletKey, upcoming } from "../gen/app__calendars.ts";
 import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeSignIn, homeStatus, type ManagedInbox, managedHomeEmails, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
 
-export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | SetupOnboarding | SavedDetailsService | Bills | Handoffs | AccountActions | ManagedReads | FileLibrary | Attachments | PaperReading | SpeechActions | LocalPii | Updates | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | PageCues | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices | CarePlatform | HomeShortcuts | OfficialApps | ShortcutsMachine | LaterThings | Intentions, never>;
+export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | SetupOnboarding | SetupSpeech | SavedDetailsService | Bills | Handoffs | AccountActions | ManagedReads | FileLibrary | Attachments | PaperReading | SpeechActions | LocalPii | Updates | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | PageCues | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices | CarePlatform | HomeShortcuts | OfficialApps | ShortcutsMachine | LaterThings | Intentions, never>;
 type RuntimeEnv = Runtime extends ManagedRuntime.ManagedRuntime<infer Env, never> ? Env : never;
 
 export const RuntimeContext = createContext<Runtime | null>(null);
@@ -300,6 +302,7 @@ const updatesViewChanges = Stream.unwrap(Effect.map(Updates, (service) => Subscr
 const heardChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.heard)));
 const micOpeningChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => Stream.map(SubscriptionRef.changes(speech.starting), (count) => count > 0)));
 const spokenChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.spoken)));
+const setupVoiceChanges = Stream.unwrap(Effect.map(SetupSpeech, (speech) => SubscriptionRef.changes(speech.talk)));
 const streamingChanges = Stream.unwrap(Effect.map(Conversation, (conversation) => SubscriptionRef.changes(conversation.streaming)));
 const agentStartingChanges = Stream.unwrap(Effect.map(Conversation, (conversation) => SubscriptionRef.changes(conversation.agentStarting)));
 const billsChanges = Stream.unwrap(Effect.map(Bills, (bills) => bills.changes));
@@ -333,6 +336,7 @@ const updatesViewStores = new WeakMap<Runtime, ValueStore<UpdateView>>();
 const heardStores = new WeakMap<Runtime, ValueStore<Heard>>();
 const micOpeningStores = new WeakMap<Runtime, ValueStore<boolean>>();
 const spokenStores = new WeakMap<Runtime, ValueStore<Spoken>>();
+const setupVoiceStores = new WeakMap<Runtime, ValueStore<Talk>>();
 const streamingStores = new WeakMap<Runtime, ValueStore<StreamingReply>>();
 const agentStartingStores = new WeakMap<Runtime, ValueStore<boolean>>();
 const billsStores = new WeakMap<Runtime, ValueStore<BillList>>();
@@ -389,6 +393,10 @@ function micOpeningStoreFor(runtime: Runtime) {
 
 function spokenStoreFor(runtime: Runtime) {
   return createReadStreamStore(spokenStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.spoken))), spokenChanges);
+}
+
+function setupVoiceStoreFor(runtime: Runtime) {
+  return createReadStreamStore(setupVoiceStores, runtime, () => runtime.runSync(Effect.flatMap(SetupSpeech, (speech) => SubscriptionRef.get(speech.talk))), setupVoiceChanges);
 }
 
 function streamingStoreFor(runtime: Runtime) {
@@ -1085,6 +1093,11 @@ export function useUpdates(): UpdateView {
 
 export function useHeard(): Heard {
   const store = heardStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function useSetupTalk(): Talk {
+  const store = setupVoiceStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 

@@ -7,6 +7,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.CancellationSignal;
+import android.util.Log;
+import androidx.activity.result.ActivityResult;
+import androidx.browser.customtabs.CustomTabsClient;
+import androidx.browser.customtabs.CustomTabsIntent;
 import androidx.credentials.CredentialManager;
 import androidx.credentials.CredentialManagerCallback;
 import androidx.credentials.CustomCredential;
@@ -21,13 +25,19 @@ import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 @CapacitorPlugin(name = "GraceAccount")
 public final class GraceAccount extends Plugin {
+ private static final String GOOGLE_TAG = "GraceAccount";
+ private static final String EPHEMERAL = "androidx.browser.customtabs.extra.ENABLE_EPHEMERAL_BROWSING";
  private static final ExecutorService ACCOUNT = Executors.newSingleThreadExecutor();
  private static final ExecutorService RECOVERY = Executors.newSingleThreadExecutor();
  private static final String CLOUD_ORIGIN = BuildConfig.CLOUD_API_ORIGIN;
@@ -177,7 +187,14 @@ public final class GraceAccount extends Plugin {
  }
 
  private record Picker(CloudDeviceAccount.NativeGoogleAttempt attempt, CancellationSignal signal, PluginCall call, boolean leaseUpgrade, GracePasswordsOwner.Enrollment enrollment) {}
+ private static final class PendingSheet {
+  final boolean expectSignIn;
+  volatile boolean callbackSeen;
+  final CompletableFuture<Boolean> outcome = new CompletableFuture<>();
+  PendingSheet(boolean expectSignIn) { this.expectSignIn = expectSignIn; }
+ }
  private volatile Picker picker;
+ private volatile PendingSheet pendingSheet;
 
  static CloudDeviceAccount.Session session(Context context) throws Exception {
   CloudDeviceAccount account = account(context);
@@ -253,6 +270,10 @@ public final class GraceAccount extends Plugin {
   GraceGoogleConnection.connect(call, getActivity());
  }
 
+ @PluginMethod public void closeGoogle(PluginCall call) {
+  GraceGoogleConnection.close(call);
+ }
+
  @PluginMethod public void disconnectGoogle(PluginCall call) {
   GraceGoogleConnection.disconnect(call, getActivity());
  }
@@ -276,22 +297,36 @@ public final class GraceAccount extends Plugin {
 
  @PluginMethod public void beginSignIn(PluginCall call) {
   if (call.getData().has("method")) { call.reject("This sign-in method is unavailable in Grace"); return; }
+  Log.i(GOOGLE_TAG, "begin sign-in");
   ACCOUNT.execute(() -> {
-   GracePasswordsOwner.Enrollment enrollment = null;
    try {
     CloudDeviceAccount account = account(getContext());
     account.retryRevocation();
     if (finishAcknowledgment(account)) { publishStatus(account); call.resolve(); return; }
     closePicker(account);
-    if (!hasGooglePlayServices()) { call.reject("Google sign-in is unavailable on this tablet"); return; }
-    enrollment = GracePasswordsOwner.beginEnrollment(getContext());
-    var attempt = account.prepareNativeGoogle(BuildConfig.APPLICATION_ID, MOBILE_ENVIRONMENT);
-    if (attempt == null) { enrollment.close(); call.reject("Google sign-in is unavailable on this tablet"); return; }
-    beginPicker(account, attempt, call, false, enrollment);
-    enrollment = null;
+    Uri start = GraceSignInStart.onCloud(account.begin(), CLOUD_ORIGIN);
+    var activity = getActivity();
+    if (activity == null || activity.isFinishing() || activity.isDestroyed()) throw new IllegalStateException("Activity unavailable");
+    activity.runOnUiThread(() -> openSheet(call, start, true));
    } catch (Exception unavailable) {
-    if (enrollment != null) enrollment.close();
+    Log.w(GOOGLE_TAG, "sign-in did not open: " + unavailable.getClass().getSimpleName());
     call.reject("Couldn't open sign-in");
+   }
+  });
+ }
+
+ @PluginMethod public void openAccountPage(PluginCall call) {
+  ACCOUNT.execute(() -> {
+   try {
+    CloudDeviceAccount account = account(getContext());
+    if (account.credential() == null) { call.reject("Sign in on this tablet first"); return; }
+    Uri page = account.manageAccount().buildUpon().appendQueryParameter("connect", "google").build();
+    var activity = getActivity();
+    if (activity == null || activity.isFinishing() || activity.isDestroyed()) throw new IllegalStateException("Activity unavailable");
+    Log.i(GOOGLE_TAG, "opening the account page for email and calendar");
+    activity.runOnUiThread(() -> openSheet(call, page, false));
+   } catch (Exception unavailable) {
+    call.reject("Couldn't open the account page");
    }
   });
  }
@@ -328,6 +363,63 @@ public final class GraceAccount extends Plugin {
     }
    } catch (Exception unavailable) { call.reject("Couldn't verify the sign-in code"); }
    finally { retryRevocation(); }
+  });
+ }
+
+ private void openSheet(PluginCall call, Uri start, boolean expectSignIn) {
+  var activity = getActivity();
+  String chrome = CustomTabsClient.getPackageName(getContext(), null);
+  if (activity == null || chrome == null) {
+   Log.w(GOOGLE_TAG, "no browser can show the sheet");
+   call.reject("Google sign-in is unavailable on this tablet");
+   return;
+  }
+  var window = activity.getWindow().getDecorView();
+  var sheet = new CustomTabsIntent.Builder()
+      .setInitialActivityHeightPx(window.getHeight(), CustomTabsIntent.ACTIVITY_HEIGHT_FIXED)
+      .setInitialActivityWidthPx(window.getWidth() / 2)
+      .setActivitySideSheetBreakpointDp(600)
+      .setActivitySideSheetPosition(CustomTabsIntent.ACTIVITY_SIDE_SHEET_POSITION_END)
+      .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
+      .setBookmarksButtonEnabled(false)
+      .setDownloadButtonEnabled(false)
+      .build();
+  sheet.intent.setPackage(chrome).setData(start).putExtra(EPHEMERAL, true);
+  try {
+   PendingSheet previous = pendingSheet;
+   if (previous != null) previous.outcome.complete(false);
+   pendingSheet = new PendingSheet(expectSignIn);
+   startActivityForResult(call, sheet.intent, "sheetClosed");
+   Log.i(GOOGLE_TAG, "opened the sheet in " + chrome);
+  } catch (RuntimeException unavailable) {
+   pendingSheet = null;
+   Log.w(GOOGLE_TAG, "sheet did not open: " + unavailable.getClass().getSimpleName());
+   call.reject("Couldn't open sign-in");
+  }
+ }
+
+ @ActivityCallback private void sheetClosed(PluginCall call, ActivityResult result) {
+  if (call == null) return;
+  PendingSheet sheet = pendingSheet;
+  RECOVERY.execute(() -> {
+   if (sheet == null) { call.reject("Closed"); return; }
+   Boolean ok = null;
+   try {
+    ok = sheet.outcome.get(300, TimeUnit.MILLISECONDS);
+   } catch (TimeoutException waiting) {
+    if (sheet.callbackSeen) {
+     try { ok = sheet.outcome.get(15, TimeUnit.SECONDS); }
+     catch (Exception failed) { ok = false; }
+    }
+   } catch (Exception failed) {
+    ok = false;
+   } finally {
+    if (pendingSheet == sheet) pendingSheet = null;
+   }
+   Log.i(GOOGLE_TAG, "sheet closed " + (sheet.callbackSeen ? "by the page" : "by her") + ", outcome=" + ok);
+   if (Boolean.TRUE.equals(ok)) call.resolve();
+   else if (sheet.callbackSeen) call.reject("Couldn't sign in with Google");
+   else call.reject("Closed");
   });
  }
 
@@ -382,6 +474,7 @@ public final class GraceAccount extends Plugin {
 
  private void closePicker(CloudDeviceAccount account) throws Exception {
   if (picker == null) return;
+  Log.i(GOOGLE_TAG, "picker closed by a new account call");
   Picker previous = picker;
   picker = null;
   previous.signal().cancel();
@@ -424,8 +517,14 @@ public final class GraceAccount extends Plugin {
    var request = new GetCredentialRequest.Builder().addCredentialOption(option).build();
    CredentialManager.create(activity).getCredentialAsync(activity, request, pending.signal(), ACCOUNT,
        new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
-        @Override public void onResult(GetCredentialResponse response) { finishPicker(pending, response, null); }
-        @Override public void onError(GetCredentialException error) { finishPicker(pending, null, error); }
+        @Override public void onResult(GetCredentialResponse response) {
+         Log.i(GOOGLE_TAG, "picker returned a " + response.getCredential().getType());
+         finishPicker(pending, response, null);
+        }
+        @Override public void onError(GetCredentialException error) {
+         Log.w(GOOGLE_TAG, "picker ended: " + error.getClass().getSimpleName() + " " + error.getType());
+         finishPicker(pending, null, error);
+        }
        });
   } catch (RuntimeException unavailable) {
    ACCOUNT.execute(() -> finishPicker(pending, null, new GetCredentialProviderConfigurationException()));
@@ -433,7 +532,7 @@ public final class GraceAccount extends Plugin {
  }
 
  private void finishPicker(Picker pending, GetCredentialResponse response, GetCredentialException error) {
-  if (picker != pending) return;
+  if (picker != pending) { Log.i(GOOGLE_TAG, "stale picker result ignored"); return; }
   picker = null;
   CloudDeviceAccount account = account(getContext());
   boolean published = false;
@@ -444,24 +543,30 @@ public final class GraceAccount extends Plugin {
      throw new IllegalStateException("Invalid Google credential type");
     String idToken = GoogleIdTokenCredential.createFrom(custom.getData()).getIdToken();
     changeAccount(() -> {
-     if (!account.finishNativeGoogle(pending.attempt(), idToken, null)) throw new IllegalStateException("Google sign-in expired");
+     boolean finished = account.finishNativeGoogle(pending.attempt(), idToken, null);
+     Log.i(GOOGLE_TAG, "cloud sign-in " + (finished ? "finished" : "expired"));
+     if (!finished) throw new IllegalStateException("Google sign-in expired");
      GracePasswordsOwner.confirmFreshSignIn(getContext());
      return null;
     });
     pending.enrollment().close();
     publishStatus(account);
     published = true;
+    Log.i(GOOGLE_TAG, "signed in");
     recovery.offerLink();
     pending.call().resolve();
    } else if (error instanceof GetCredentialCancellationException) {
     pending.enrollment().close();
+    Log.i(GOOGLE_TAG, "sign-in cancelled");
     pending.call().resolve();
    } else {
     pending.enrollment().close();
+    Log.w(GOOGLE_TAG, "sign-in failed");
     pending.call().reject("Couldn't sign in with Google");
    }
   } catch (Exception unavailable) {
    pending.enrollment().close();
+   Log.w(GOOGLE_TAG, "sign-in failed: " + unavailable.getClass().getSimpleName());
    pending.call().reject("Couldn't sign in with Google");
   } finally {
    pending.enrollment().close();
@@ -534,13 +639,24 @@ public final class GraceAccount extends Plugin {
 
  void acceptCallback(Uri data) {
   if (CloudPasswordBackup.isBackupReturn(data)) { acceptPasswordBackup(data); return; }
+  if (!handles(getContext(), data)) return;
+  PendingSheet sheet = pendingSheet;
+  if (data.getQueryParameters("code").size() != 1) {
+   Log.i(GOOGLE_TAG, "handed back without a sign-in");
+   if (sheet != null) {
+    sheet.callbackSeen = true;
+    sheet.outcome.complete(!sheet.expectSignIn && "google".equals(data.getQueryParameter("ended")));
+   }
+   return;
+  }
+  if (sheet != null) sheet.callbackSeen = true;
   ACCOUNT.execute(() -> {
    boolean upgradeReturn = false;
+   boolean signedIn = false;
    try {
     var account = account(getContext());
     if (!account.handles(data)) return;
     upgradeReturn = account.leaseUpgradeStatus() == CloudDeviceAccount.LeaseUpgradeStatus.SIGN_IN_PENDING;
-    boolean signedIn = false;
     try {
      signedIn = changeAccount(() -> {
       if (!account.exchange(data)) return false;
@@ -552,7 +668,10 @@ public final class GraceAccount extends Plugin {
      if (signedIn) recovery.offerLink();
     }
    } catch (Exception unavailable) { }
-   finally { if (upgradeReturn) retryRevocation(); }
+   finally {
+    if (sheet != null) sheet.outcome.complete(signedIn);
+    if (upgradeReturn) retryRevocation();
+   }
   });
  }
 

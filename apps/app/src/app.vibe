@@ -60,6 +60,7 @@ import { notices } from "./notices.vibe"
 import { bills } from "./bills.vibe"
 import { savedDetails } from "./savedDetails.vibe"
 import { setupOnboarding, SetupOnboarding, storedSetup } from "./setupOnboarding.vibe"
+import { setupSpeech } from "./setupSpeech.vibe"
 import { homeShortcuts } from "./shortcuts.vibe"
 import { officialApps } from "./officialApps.vibe"
 import { handoffs } from "./handoffs.vibe"
@@ -83,7 +84,7 @@ const reportPowerDemand = (display: PreferenceDevice | undefined) => Layer.effec
   const states = Stream.zipLatestAll((try Workspaces).changes, (try Setup).changes, (try Notices).changes, (try CarePlatform).changes)
   const demand = Stream.map(states, ([w, onboarding, notices, care]) => {
     const settingUp = showsSetUp(onboarding)
-    const practice = settingUp && orderOf(onboarding.progress.step) >= orderOf("TalkStep")
+    const practice = settingUp && orderOf(onboarding.progress.step) >= orderOf("TogetherStep")
     const busy = settingUp || notices.inCall || sheetShows(notices).tag !== "NoSheet" ||
       homePaused(care.circle) || care.dueReminderId !== null || care.rides.rides.some((r) => r.phase === "CarHere") ||
       care.remote.phase === "Ringing" || care.remote.phase === "Live" || isRemoteSessionStoppable(care.remote.sharePhase) ||
@@ -216,5 +217,5 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const managed = Layer.provideMerge(Layer.mergeAll(managedReads(deviceAccount, platform.native ? platform.keptAppointments ?? keptAppointmentRecords : undefined), applyDeviceChoices(platform.native ? platform.display ?? preferenceDevice : undefined), Layer.provide(fileLibrary(activeAccount), tabletStorage), localPii(platform.agent, platform.localPii, platform.privateView ?? privateViewPlugin, platform.vault ?? vault)), shell)
   const controlled = Layer.provideMerge(conversation(cloud ?? (platform.native || platform.agent !== undefined ? undefined : "browser")), Layer.provideMerge(healthGuard, Layer.provideMerge(replyControls, Layer.provideMerge(agent, managed))))
   const speaking = Layer.provideMerge(paperReading, Layer.provideMerge(graceSpeech(platform.native, platform.wake ?? (platform.native ? wakePlugin : undefined)), Layer.provideMerge(attachments(platform.agent !== undefined), controlled)))
-  return Layer.provideMerge(Layer.mergeAll(reportPowerDemand(platform.native ? platform.display ?? preferenceDevice : undefined), graceTurns(platform.agent), updates(platform.updater ?? (platform.native ? updaterPlugin : undefined))), speaking)
+  return Layer.provideMerge(Layer.mergeAll(reportPowerDemand(platform.native ? platform.display ?? preferenceDevice : undefined), graceTurns(platform.agent), setupSpeech(platform.native), updates(platform.updater ?? (platform.native ? updaterPlugin : undefined))), speaking)
 }

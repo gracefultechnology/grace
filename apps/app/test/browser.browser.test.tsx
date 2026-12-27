@@ -599,7 +599,7 @@ it("A paper her library kept is said to be in Documents even when the account ch
   await signInToGrace(runtime);
   await openPortal(device, workspace);
   kept.committed = () => runtime.runPromise(Effect.flatMap(Setup, (setup) => setup.send({ type: "reportGraceService",
-    report: { tag: "GraceSignedIn", accountId: "someone-else", email: "someone.else@example.com", plan: planNotRead }, link: { tag: "GoogleLinkUnknown" } })));
+    report: { tag: "GraceSignedIn", accountId: "someone-else", email: "someone.else@example.com", name: "", plan: planNotRead }, link: { tag: "GoogleLinkUnknown" } })));
   device.ask("downloadRequested", { requestId: "dl-1", fileName: statement.name });
   await userEvent.click(page.getByRole("alertdialog").getByRole("button", { name: "Save", exact: true }));
   await expect.poll(() => device.called("saveDownload").length).toBe(1);

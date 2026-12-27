@@ -1990,15 +1990,15 @@ it.live('Account-bound enclave transport isolates account switch, sign-out, cred
   const linkUnknown = { tag: "GoogleLinkUnknown" } as const
   const acctA = tabletAccount(
     { tag: "LeaseMailReady", accountId: "acct-A", leaseVersion: "v1" },
-    { tag: "TabletAccountKnown", accountId: "acct-A", email: "a@grace.test", plan: planWith("PlanActive", 0, false, true) },
+    { tag: "TabletAccountKnown", accountId: "acct-A", email: "a@grace.test", name: "", plan: planWith("PlanActive", 0, false, true) },
   )
   const acctB = tabletAccount(
     { tag: "LeaseMailReady", accountId: "acct-B", leaseVersion: "v2" },
-    { tag: "TabletAccountKnown", accountId: "acct-B", email: "b@grace.test", plan: planWith("PlanActive", 0, false, true) },
+    { tag: "TabletAccountKnown", accountId: "acct-B", email: "b@grace.test", name: "", plan: planWith("PlanActive", 0, false, true) },
   )
   const acctStranger = tabletAccount(
     { tag: "LeaseMailReady", accountId: "acct-stranger", leaseVersion: "v3" },
-    { tag: "TabletAccountKnown", accountId: "acct-stranger", email: "stranger@grace.test", plan: planWith("PlanActive", 0, false, true) },
+    { tag: "TabletAccountKnown", accountId: "acct-stranger", email: "stranger@grace.test", name: "", plan: planWith("PlanActive", 0, false, true) },
   )
 
   provide stack {

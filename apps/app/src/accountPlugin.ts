@@ -37,7 +37,9 @@ interface AccountPlugin extends Partial<MicrosoftPlugin> {
   enclaveRequest?(request: TabletEnclaveRequest): Promise<unknown>;
   connectGoogle?(request: TabletGoogleConsent): Promise<unknown>;
   disconnectGoogle?(request: { accountId: string }): Promise<void>;
+  closeGoogle?(): Promise<void>;
   beginSignIn(): Promise<void>;
+  openAccountPage?(): Promise<void>;
   signInMethods?(): Promise<unknown>;
   sendSignInCode?(request: { address: string }): Promise<unknown>;
   verifySignInCode?(request: { address: string; code: string }): Promise<unknown>;
@@ -62,7 +64,7 @@ interface AccountPlugin extends Partial<MicrosoftPlugin> {
   addListener(event: "sessionChanged", listener: (status: AccountStatus) => void): Promise<PluginListenerHandle>;
 }
 
-export type AccountBridge = Pick<AccountPlugin, "status" | "accountRequest" | "openPaymentPage" | "enclaveRequest" | "beginSignIn" | "signInMethods" | "sendSignInCode" | "verifySignInCode" | "cancelSignInCode" | "beginLeaseUpgrade" | "cancelLeaseUpgrade" | "connectGoogle" | "disconnectGoogle" | "readGoogle" | "signOut" | "cleanupLegacySignIn" | "addListener">;
+export type AccountBridge = Pick<AccountPlugin, "status" | "accountRequest" | "openPaymentPage" | "enclaveRequest" | "beginSignIn" | "openAccountPage" | "signInMethods" | "sendSignInCode" | "verifySignInCode" | "cancelSignInCode" | "beginLeaseUpgrade" | "cancelLeaseUpgrade" | "connectGoogle" | "closeGoogle" | "disconnectGoogle" | "readGoogle" | "signOut" | "cleanupLegacySignIn" | "addListener">;
 
 export type AccountClient = AccountBridge & Partial<Omit<AccountPlugin, keyof AccountBridge>>;
 

@@ -75,7 +75,7 @@ type NoticeActor = Person | App | Host
 type Source = Calendar | Email | Photos | Documents | Calls | Connectivity | Settings
 type Offer = NoOffer | Undo
 type Told = Underway | Happened | WentWrong
-type Place = Home | OtherScreen | Asleep | Background
+type Place = Home | OtherScreen | SetUp | Asleep | Background
 type NoticeApp = NoApp | CallsApp | RemindersApp | RidesApp | DeliveryApp | ServicesApp
 type AskKind = MissedCall | FamilyChange | OnlySheCanAnswer | CaregiverAnswer
 type HerAsk = { id: int, kind: AskKind, app: NoticeApp, subject: str }
@@ -314,6 +314,9 @@ sheet is up. It is the first of:
 
 The cause hides its effects: offline, there is no Grace account, sign-in, Add
 your email, or waiting-ask notice, since she could not resolve them online.
+While set-up is on the screen there is no no-internet notice or other waiting
+notice: before Wi‑Fi, being offline is expected, and set-up is itself the way
+online.
 Blocker notices (no internet, her Grace account and sign-in) leave after 10 seconds, or sooner with ✕ or their
 button, and if the need is still open it is announced again once a day, on her
 first visit to Home. A need that changes is a new notice at once: no Wi‑Fi
@@ -478,13 +481,14 @@ pure val alertLineValues = Set(NoSusanAlert, LeaveNowTellingSusan, UseYourPhoneT
 ### Coming back online is told once, in a notice
 
 When the connection returns, the no-internet notice goes at once, and "Back
-online", "Grace can talk again.", appears once if the space is free. An
-appointment, due sheet, decision, other notice or need takes priority; drop
-the news in that case, so it cannot interrupt a reminder or appear after the
-reminder. Nothing else raises "Back online". The no-internet notice appears
-2 seconds after the connection is lost, or as soon as Wi‑Fi without internet
-is certain, so a short drop is never told, either way. A new drop takes "Back
-online" away at once and is a new notice, even if she closed the last one.
+online", "Grace can talk again.", appears once if the space is free and set-up
+is not on the screen. An appointment, due sheet, decision, other notice or need
+takes priority; drop the news in that case, so it cannot interrupt a reminder
+or appear after the reminder. Nothing else raises "Back online". The
+no-internet notice appears 2 seconds after the connection is lost, or as soon
+as Wi‑Fi without internet is certain, so a short drop is never told, either
+way. A new drop takes "Back online" away at once and is a new notice, even if
+she closed the last one.
 
 ```quint
 pure def canObserveConnection(n: Notices, online: bool, by: NoticeActor): bool = by == Host
@@ -795,7 +799,7 @@ pure def everyReminderPosted(n: Notices): List[str] =
   posted.concat(n.dueSheet.select(r => not(posted.includes(r))))
 pure def canMove(n: Notices, place: Place, by: NoticeActor): bool = by == Host
 pure def move(n: Notices, place: Place, by: NoticeActor): Notices =
-  if (place == Background or place == Asleep)
+  if (place == Background or place == Asleep or place == SetUp)
     { ...n, place: place, shown: List(), waiting: List(),
       androidNotifications: if (place == Background and not(n.managed)) everyReminderPosted(n) else n.androidNotifications }
   else withShown(n.shown, { ...n, place: place })

@@ -78,9 +78,54 @@ import { Bills, billsTold, resultsOf, websiteBillOf } from "../src/bills.vibe"
 import { HomeShortcuts } from "../src/shortcuts.vibe"
 import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
 import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
+import { type Outcome, type Talk, afterOutcome, canGoBack, chatter, chipsOf, ctxOf, decide, heardInPlace, heardSoFar, submitted, expand, keepsPassword, lastOf, moved, nodeNow, nodeOf, nodes, shownNode, nudgeLine, clearGiven, closestNetwork, spelledCountInPlace, spokenSpelling, startTalk, typedInPlace, wentBack } from "../src/setupScript.ts"
+import { clipOf, paddingOf, recordingsFor } from "../src/recordedVoice.ts"
 import { webView, type WiFiPlugin } from "../src/surfacePlugin.ts"
 import { buildBillReview, buildBookingReview, buildWalkthroughReview, observedOnActiveTab, spokenCommitmentApproval, Walkthrough, walkthrough, walkthroughOwner } from "../src/walkthrough.vibe"
 import { websiteTask } from "../src/websiteTask.vibe"
+
+type Turn = { readonly say?: string; readonly tap?: string; readonly type?: string; readonly outcome?: Outcome }
+function setupJourney(turns: readonly Turn[]): { readonly screens: readonly string[]; readonly passwords: readonly string[]; readonly joined: readonly string[] } {
+  const networks = [{ name: "Synthetic Home", locked: true, signal: 3 }]
+  let talk: Talk = { ...startTalk({ scale: 100, pace: "Normal", volume: 60, voice: true, online: false, account: false, wifi: "list", networks }), started: true }
+  const screens = [lastOf(talk).id as string]
+  const passwords: string[] = []
+  const joined: string[] = []
+  let localTypedPassword = ""
+  const move = (step: Parameters<typeof moved>[1], joining: boolean) => moved(talk, step, (target, here, heard) => Setup.checksVolumeFirst(nodeOf[target], nodeOf[here], talk.live.voice, heard, false, joining))
+  for (const turn of turns) {
+    const here = lastOf(talk).id
+    const node = nodeNow(talk)
+    if (turn.type !== undefined) {
+      localTypedPassword = `${localTypedPassword}${turn.type}`
+      talk = typedInPlace(talk, localTypedPassword)
+      continue
+    }
+    if (turn.say !== undefined) {
+      if (node.mode === "password" && turn.say === "delete") {
+        localTypedPassword = localTypedPassword.slice(0, -1)
+        screens.push(here)
+        continue
+      }
+      const kept = heardInPlace(talk, turn.say)
+      if (kept !== undefined) { talk = kept; continue }
+    }
+    const step = turn.tap === "Done" ? submitted(node, ctxOf(talk), node.mode === "password" ? localTypedPassword : ctxOf(talk).password) : decide(node, here, ctxOf(talk), turn.tap ?? turn.say ?? "", turn.tap !== undefined, canGoBack(talk))?.step
+    if (step === undefined) continue
+    if (step === "back") { talk = wentBack(talk); if (!keepsPassword(lastOf(talk).id)) localTypedPassword = ""; screens.push(lastOf(talk).id); continue }
+    if (step.act?.kind === "join") joined.push(step.act.password)
+    const outcome = step.act === undefined ? undefined : turn.outcome ?? "done"
+    const after = outcome === undefined ? step : afterOutcome(step, outcome, { ...ctxOf(talk), ...step.patch }, here)
+    talk = move(after, step.act?.kind === "join" || step.act?.kind === "choose")
+    if (!keepsPassword(lastOf(talk).id)) localTypedPassword = ""
+    talk = { ...talk, live: { ...talk.live, ...(after.voice === undefined ? {} : { voice: after.voice }), ...(after.patch?.volume === undefined ? {} : { volume: after.patch.volume }), ...(outcome === "joined" ? { online: true } : {}) } }
+    screens.push(lastOf(talk).id)
+    passwords.push(ctxOf(talk).password)
+    const auto = nodeNow(talk).auto
+    if (auto !== undefined) { talk = move(auto(ctxOf(talk)), false); screens.push(lastOf(talk).id) }
+  }
+  return { screens, passwords, joined }
+}
 
 function makeBaseNativePage(
   events: Stream.Stream<PageEvent>,
@@ -2328,8 +2373,8 @@ describe("Grace story-driven QA coverage", () => {
     }
   })
 
-  // spec/app/setup.md, "Story: Set up my tablet"
-  it.effect("SetupOnboarding drives new-tablet onboarding through answer, skip, leave, resume, and runAgain", () => effect {
+  // spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Set-up listens only after saying where her voice goes"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"
+  it.effect("SetupOnboarding drives new-tablet onboarding through answer, spoken replies, skip, leave, resume, and runAgain", () => effect {
     const layer = Layer.provideMerge(
       Layer.provide(setupOnboarding, KeyValueStore.layerMemory),
       Layer.mergeAll(Workspace.machine(), Accounts.machine(), rememberedDetails()),
@@ -2340,24 +2385,337 @@ describe("Grace story-driven QA coverage", () => {
       try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: true, observation: false } }, sentBy("Host"))
       const onboarding = try SetupOnboarding
       const setup = try Setup.Machine
+      const details = try SavedDetailsService
+      try setup.send({ type: "reportGraceAccount", report: Setup.signedInTablet, link: { tag: "GoogleLinkUnknown" } })
       const started = try onboarding.start()
       const afterStart = try setup.get()
-      const skippedAccount = try onboarding.skip("AccountStep")
+      const met = try onboarding.answer("MeetStep")
+      const comfortable = try onboarding.answer("ComfortStep")
+      const afterComfort = try setup.get()
+      const resumedAtName = try Effect.orDie(Effect.try(() => startTalk({ scale: 100, pace: "Normal", volume: 60, voice: true, online: true, account: true, wifi: "list", networks: [] }, "name")))
+      const backFromName = try Effect.orDie(Effect.try(() => wentBack(resumedAtName)))
+      const heardBeforeTold = try onboarding.hearNotNow("EmailStep")
+      try setup.send({ type: "toldWhereVoiceGoes" })
+      const told = try setup.get()
+      const ctx = try Effect.orDie(Effect.try(() => ctxOf(startTalk({ scale: 100, pace: "Normal", volume: 60, voice: true, online: true, account: true, wifi: "list", networks: [] }))))
+      const chose = try Effect.orDie(Effect.try(() => decide(nodes.email, "email", ctx, "Google, please", false, true)))
+      const atPassword = try Effect.orDie(Effect.try(() => ({ ...startTalk({ scale: 100, pace: "Normal", volume: 60, voice: true, online: false, account: false, wifi: "list", networks: [] }, "password"), started: true })))
+      const keptOff = try Effect.orDie(Effect.try(() => decide(nodes.soundOff, "soundOff", ctx, "Keep it off for now", true, true)?.step))
+      const voiceThen = (talk: Talk, joining: boolean) => lastOf(moved(talk, { to: "wifiWrong" }, (target, here, heard) => Setup.checksVolumeFirst(nodeOf[target], nodeOf[here], true, heard, false, joining))).id
+      const overJoin = try Effect.orDie(Effect.try(() => [voiceThen(atPassword, true), voiceThen(atPassword, false)]))
+      const typedThenSpoken = try Effect.orDie(Effect.try(() => {
+        const typed = typedInPlace(atPassword, "Syn")
+        const counted = spelledCountInPlace(atPassword, 5)
+        const cleared = moved(counted, { to: "email" }, () => false)
+        return [ctxOf(typed).password, ctxOf(counted).password, ctxOf(counted).spokenPasswordCount, ctxOf(cleared).spokenPasswordCount, submitted(nodes.password, ctxOf(atPassword), "Syntetic 24")]
+      }))
+      const spokenDone = try Effect.orDie(Effect.try(() => nodes.password.free?.("done", { ...ctxOf(atPassword), password: "synthetic24" })))
+      const triedAgain = try Effect.orDie(Effect.try(() => {
+        const wrong = moved(spelledCountInPlace(atPassword, 10), { to: "wifiWrong" }, () => false)
+        const again = decide(nodes.wifiWrong, "wifiWrong", ctxOf(wrong), "Try again", true, true)?.step
+        return again === undefined || again === "back" ? undefined : ctxOf(moved(wrong, again, () => false)).spokenPasswordCount
+      }))
+      const startToHome = (wifi: readonly Turn[]) => setupJourney([
+        { tap: "Louder" }, { tap: "That’s good" }, { tap: "That’s good" },
+        { tap: "Synthetic Home" },
+        ...wifi,
+        { tap: "Google", outcome: "signedIn" },
+        { say: "My name is Margaret" },
+        { say: "Hey Grace" },
+      ])
+      const typedJourney = try Effect.orDie(Effect.try(() => startToHome([{ type: "synthetic24" }, { tap: "Done", outcome: "joined" }])))
+      const wrongThenRight = try Effect.orDie(Effect.try(() => startToHome([{ type: "synthetic9" }, { tap: "Done", outcome: "wrong" }, { tap: "Try again" }, { say: "delete" }, { type: "24" }, { tap: "Done", outcome: "joined" }])))
+      const offlineSignedIn = try Effect.orDie(Effect.try(() => decide(nodes.reading, "reading", { ...ctx, online: false, account: true, wifi: "list" }, "Yes", false, true)))
+      const putOff = try Effect.orDie(Effect.try(() => decide(nodes.email, "email", ctx, "Not now", false, true)))
+      const heardNotNow = try onboarding.hearNotNow("EmailStep")
       const afterSkip = try setup.get()
+      const name = try Effect.orDie(Effect.try(() => decide(nodes.name, "name", ctx, "My name is margaret.", false, true)))
+      const code = try Effect.orDie(Effect.try(() => decide(nodes.connected, "connected", ctx, "5 5 5 1 2 3 4 5 6 7 done", false, true)))
+      const resend = try Effect.orDie(Effect.try(() => decide(nodes.code, "code", { ...ctx, phone: "5551234567", codeResent: false }, "I didn't get a text", false, true)))
+      const recheck = try Effect.orDie(Effect.try(() => decide(nodes.code, "code", { ...ctx, phone: "5551234567", codeResent: true }, "I didn't get a text", false, true)))
+      const again = try Effect.orDie(Effect.try(() => decide(nodes.wifiWrong, "wifiWrong", { ...ctx, network: "Synthetic Home", password: "synthetic9" }, "try again", false, true)))
+      const loudest = try Effect.orDie(Effect.try(() => ([[80, "louder"], [100, "louder"]] as const).map(([volume, said]) => decide(nodes.hearAgain, "hearAgain", { ...ctx, volume }, said, false, true)?.step)))
+      const skipped = try Effect.orDie(Effect.try(() => [nodes.hear.skip?.(ctx), nodes.hearAgain.skip?.(ctx), nodes.soundOff.skip?.(ctx), nodes.reading.skip?.({ ...ctx, volume: 100 }), nodes.meet.skip?.(ctx), nodes.meetMore.skip?.(ctx)]))
+      const leavesStep = try Effect.orDie(Effect.try(() => (Object.keys(nodes) as (keyof typeof nodes)[]).filter((id) => nodes[id].skip !== undefined && nodes[id].detour !== true).map((id) => {
+        const to = nodes[id].skip?.(ctx).to
+        return to === undefined || to === "done" || nodes[to].step > nodes[id].step ? undefined : `${id} → ${to}`
+      }).filter((left) => left !== undefined)))
+      const saidSkip = try Effect.orDie(Effect.try(() => (["meet", "hear", "hearAgain"] as const).flatMap((id) => ["skip", "not now"].map((said) => decide(nodes[id], id, ctx, said, false, true)?.step))))
+      const missed = try Effect.orDie(Effect.try(() => decide(nodes.wifi, "wifi", { ...ctx, networks: [{ name: "Synthetic Home", locked: true, signal: 3 }, { name: "Cafe Guest", locked: false, signal: 2 }] }, "blah blah", false, true)?.step as { say: string; offline?: string }))
+      const listed = [{ name: "Smith family", locked: true, signal: 3 }, { name: "Mautner", locked: true, signal: 3 }, { name: "Xfinity", locked: false, signal: 2 }]
+      const heardOnWifi = (said: string, networks = listed) => (decide(nodes.wifi, "wifi", { ...ctx, networks }, said, false, true)?.step as { to: string; patch?: { network?: string; password?: string }; act?: { kind: string; network?: string } })
+      const near = [{ name: "Synthetic Home", locked: true, signal: 3 }, { name: "Synthetic Hone", locked: true, signal: 3 }]
+      const fuzzy = try Effect.orDie(Effect.try(() => ({
+        misheard: heardOnWifi("Mitiner"),
+        inWords: heardOnWifi("it's Mitiner"),
+        open: heardOnWifi("Xfinitty").to,
+        nothing: heardOnWifi("banana").to,
+        tied: heardOnWifi("Synthetic Home", near).patch?.network,
+        close: heardOnWifi("Synthetic Hom", near).to,
+        helper: [closestNetwork("Mitiner", listed), closestNetwork("banana", listed), closestNetwork("Synthetic Hom", near)],
+      })))
+      assert.deepEqual(fuzzy, {
+        misheard: { to: "password", patch: { network: "Mautner", password: "" }, act: { kind: "choose", network: "Mautner" } },
+        inWords: { to: "password", patch: { network: "Mautner", password: "" }, act: { kind: "choose", network: "Mautner" } },
+        open: "email",
+        nothing: "wifi",
+        tied: "Synthetic Home",
+        close: "wifi",
+        helper: ["Mautner", undefined, undefined],
+      })
+      const spokenOffline = try Effect.orDie(Effect.try(() => [
+        expand([{ text: missed.say, offline: missed.offline, shown: true }]).map((piece) => [piece.text, piece.offline]),
+        (decide(nodes.name, "name", ctx, "My name is margaret.", false, true)?.step as { offline?: string }).offline,
+      ]))
+      const recordings = try Effect.orDie(Effect.try(() => ["Hello.", "This is as loud as I can go.", "My words will always be on the screen too.", "I’m already as loud as I can go.", "Any time, just tell me to speak louder or slower, or to make the writing bigger.", "Ask me “What’s on my calendar today?”", "Your Wi‑Fi networks are on the screen.", "Nice to meet you, Margaret."].map((sentence) => clipOf(sentence) !== undefined)))
+      const biggest = try Effect.orDie(Effect.try(() => ([[nodes.reading, "reading", 115], [nodes.readingAgain, "readingAgain", 130]] as const).map(([node, id, scale]) => decide(node, id, { ...ctx, scale }, "bigger", false, true)?.step)))
+      const said = (node: keyof typeof nodes, words: string, now = ctx) => decide(nodes[node], node, now, words, false, true)?.step
+      const audit = try Effect.orDie(Effect.try(() => [
+        said("wifiWrong", "say that again", { ...ctx, network: "Synthetic Home" }),
+        said("hear", "stop talking"),
+        said("wifi", "be quiet"),
+        said("name", "No"),
+        said("reading", "more"),
+        said("reading", "Yes", { ...ctx, volume: 80 }),
+        said("readingAgain", "that's good", { ...ctx, scale: 115 }),
+        said("password", "I'm stuck"),
+        said("name", "I'm stuck"),
+        said("wifiLooking", "hello"),
+        nodes.together.skip?.(ctx),
+        afterOutcome({ to: "name", act: { kind: "google" } }, "failed", ctx, "emailSignIn"),
+        said("email", "try again"),
+        [nudgeLine(nodes.wifiFar, ctx, 0), nudgeLine(nodes.wifiFar, ctx, 1), nudgeLine(nodes.name, ctx, 0), nudgeLine(nodes.name, ctx, 1)],
+      ]))
+      const networks = [{ name: "boomboomroom", locked: true, signal: 3 }, { name: "Boom-Boom Room", locked: true, signal: 2 }, { name: "Margaret's Wi-Fi", locked: true, signal: 2 }]
+      const dictated = try Effect.orDie(Effect.try(() => {
+        const atPhone = { ...startTalk({ scale: 100, pace: "Normal", volume: 60, voice: true, online: true, account: false, wifi: "list", networks: [] }, "connected"), started: true }
+        const segments = [["nine five", "954"], ["7 7", "778"], ["three seven six", "3769"]]
+        const steps = segments.reduce<{ talk: typeof atPhone; shown: (string | undefined)[]; turns: number }>((so, [partial, final]) => {
+          const hearing = heardSoFar(so.talk, partial)
+          const kept = heardInPlace(hearing, final)
+          return kept === undefined ? { ...so, turns: so.turns + 1 } : { talk: kept, shown: [...so.shown, hearing.partial, kept.partial], turns: so.turns }
+        }, { talk: atPhone, shown: [], turns: 0 })
+        return [ctxOf(steps.talk).phone, steps.shown, steps.turns, steps.talk.epoch === atPhone.epoch, heardInPlace(steps.talk, "done"), heardInPlace(atPhone, "start over")]
+      }))
+      const googleFirst = try Effect.orDie(Effect.try(() => {
+        const at = { ...ctx, online: true, phone: "5551234567" }
+        const step = (id: keyof typeof nodes, words: string, here = at) => {
+          const d = decide(nodes[id], id, here, words, true, true)
+          return d === undefined || d.step === "back" ? d?.step : { to: d.step.to, say: d.step.say, skipped: d.step.patch?.skipped }
+        }
+        return [
+          afterOutcome({ to: "email", act: { kind: "join", password: "synthetic24" } }, "joined", at, "password").to,
+          step("email", "Something else"),
+          step("connected", "I don’t have a mobile"),
+          nodes.connected.skip?.(at).to,
+          (said("code", "123456 done", at) as { to?: string } | undefined)?.to,
+          [nodes.connected.step, nodes.code.step, nodes.email.step],
+        ]
+      }))
+      const commandsWin = try Effect.orDie(Effect.try(() => [
+        (said("wifi", "boom boom room", { ...ctx, networks: [networks[0] ?? { name: "", locked: false, signal: 0 }] }) as { patch?: { network?: string } } | undefined)?.patch?.network,
+        (said("wifi", "the boom boom room one", { ...ctx, networks: [networks[1] ?? { name: "", locked: false, signal: 0 }] }) as { patch?: { network?: string } } | undefined)?.patch?.network,
+        (said("wifi", "margarets wi fi", { ...ctx, networks: [networks[2] ?? { name: "", locked: false, signal: 0 }] }) as { patch?: { network?: string } } | undefined)?.patch?.network,
+        (said("hear", "yes no louder") as { patch?: { volume?: number } } | undefined)?.patch?.volume,
+        (said("hear", "no sound") as { voice?: boolean } | undefined)?.voice,
+        said("reading", "back"),
+        (said("code", "voice off", { ...ctx, phone: "5551234567" }) as { voice?: boolean } | undefined)?.voice,
+        (said("wifi", "skip", { ...ctx, networks }) as { skips?: boolean } | undefined)?.skips,
+        chatter(nodes.hear, ctx, "so then my sister said she would come over on tuesday and bring the dog with her again"),
+        chatter(nodes.hear, ctx, "yes I can hear you"),
+        (said("code", "123456 done", { ...ctx, phone: "5551234567" }) as { to?: string; say?: string; act?: { kind: string } } | undefined),
+        heardSoFar(startTalk({ scale: 100, pace: "Normal", volume: 60, voice: true, online: true, account: false, wifi: "list", networks: [] }, "connected"), "five five five two").partial,
+      ]))
+      const phone = { ...ctx, account: false }
+      const numbers = try Effect.orDie(Effect.try(() => [
+        said("connected", "five five five", phone),
+        said("connected", "done", { ...phone, phone: "555" }),
+        said("connected", "delete", { ...phone, phone: "555" }),
+        said("connected", "start over", { ...phone, phone: "555" }),
+        said("connected", "one two three four", { ...phone, phone: "555123" }),
+        said("connected", "done", { ...phone, phone: "5551234567" }),
+        submitted(nodes.connected, phone, "5551234567"),
+        nodes.connected.again?.({ ...phone, phone: "555" }),
+        afterOutcome({ to: "code", act: { kind: "sendCode", phone: "5551234567" } }, "failed", phone, "connected"),
+        said("name", "doctor on tuesday at ten"),
+        nodes.wifiWrong.say(ctx),
+        nodes.password.back?.(ctx),
+      ]))
+      const backAgain = try Effect.orDie(Effect.try(() => ([[nodes.reading, { ...ctx, scale: 115 }], [nodes.hear, { ...ctx, volume: 80 }]] as const).map(([node, now]) => (node.options?.(now) ?? []).filter((option) => !option.hidden).map((option) => option.label))))
+      const saidNo = try Effect.orDie(Effect.try(() => ([[nodes.reading, "reading"], [nodes.hear, "hear"]] as const).map(([node, id]) => decide(node, id, ctx, "No", false, true)?.step).map((step) => step === "back" ? undefined : step?.patch)))
+      const breaths = try Effect.orDie(Effect.try(() => [
+        Setup.gapBetweenRecordingsMs(paddingOf("clips/hello.ogg").tailMs, paddingOf("clips/i-m-grace.ogg").leadMs),
+        Setup.gapBetweenRecordingsMs(400, 300),
+        recordingsFor("What’s the password for Synthetic Home?", ["What’s the Wi‑Fi password?"])?.length,
+        recordingsFor("Or Cafe Guest?", []),
+        recordingsFor("Nice to meet you, Margaret.", undefined),
+      ]))
+      const wrong = try Effect.orDie(Effect.try(() => afterOutcome({ to: "connected", act: { kind: "join", password: "synthetic24" } }, "wrong", ctx, "password")))
+      const heard = try Effect.orDie(Effect.try(() => [
+        "are you going to see the game tonight", "I think you are right about that one", "why would they be at the store at eight", "OK so that's it for the news tonight",
+        "capital S, m, i, t, h", "B as in boy, 4 2, done", "small a, capital X, dash, number 7", "double you, at, dot", "oh to", "I'm done", "done", "that's it", "delete", "start over",
+      ].map((said) => spokenSpelling(said))))
+      const keeping = try Effect.orDie(Effect.try(() => (["password", "wifiWrong", "wifiFar", "wifi", "connected"] as const).map((id) => keepsPassword(id))))
       const left = try onboarding.leave()
       const afterLeave = try setup.get()
       const resumed = try onboarding.resume()
       const afterResume = try setup.get()
+      const saved = try details.saveName("Margaret")
+      const named = try Stream.runHead(Stream.filter(setup.changes, (state) => state.progress.step !== "NameStep"))
+      const afterName = Option.getOrElse(named, () => afterResume)
+      const tappedTogether = try onboarding.answer("TogetherStep")
+      const together = try Effect.orDie(Effect.try(() => decide(nodes.together, "together", ctx, "Hey Grace", false, true)))
+      const heardTogether = try onboarding.hear("TogetherStep")
+      const afterTogether = try setup.get()
       try Effect.try(() => {
         assert.isTrue(started)
-        assert.equal(afterStart.progress.step, "AccountStep")
-        assert.isTrue(skippedAccount)
+        assert.equal(afterStart.progress.step, "MeetStep")
+        assert.isFalse(Setup.readsAloud(afterStart))
+        assert.isTrue(met)
+        assert.isTrue(comfortable)
+        assert.equal(afterComfort.progress.step, "EmailStep")
+        assert.isTrue(Setup.readsAloud(afterComfort))
+        assert.isFalse(Setup.listens(afterComfort))
+        assert.isFalse(heardBeforeTold)
+        assert.isTrue(told.voiceTold)
+        assert.deepEqual(chose?.step, { to: "emailSignIn", patch: { provider: "Google" }, act: { kind: "google" } })
+        assert.equal(chose?.chip, "Google")
+        assert.deepEqual(putOff?.step, { to: "name", patch: { skipped: ["email", "account"] }, say: "That’s fine. You can add it any time in Settings.", skips: true })
+        assert.isTrue(Setup.canOpenGoogle(told))
+        const googleOpen = Setup.openGoogle(told)
+        assert.isFalse(Setup.canSkip(googleOpen, "EmailStep"))
+        assert.isFalse(Setup.canHearNotNow(googleOpen, "EmailStep"))
+        assert.isFalse(Setup.speaksNow(googleOpen))
+        assert.notInclude(chipsOf(nodes.emailSignIn, ctx).chips.map((chip) => chip.label), "Not now")
+        assert.deepEqual(chipsOf(nodes.email, ctx).chips.map((chip) => chip.label), ["Google", "Apple", "Something else", "Skip"])
+        const leftGoogle = Setup.googleLeft(googleOpen)
+        assert.isFalse(leftGoogle.googleOpen)
+        assert.equal(leftGoogle.progress.step, "NameStep")
+        assert.equal(Setup.outcomeOf(leftGoogle.progress, "EmailStep"), "PutOff")
+        assert.deepEqual(afterOutcome({ to: "emailSignIn", act: { kind: "google" } }, "closed", ctx, "emailSignIn"), { to: "googleAgain" })
+        const failedGoogle = Setup.googleReturned(googleOpen)
+        assert.equal(failedGoogle.progress.step, "EmailStep")
+        assert.equal(afterOutcome({ to: "emailSignIn", act: { kind: "google" } }, "failed", ctx, "emailSignIn").to, "googleAgain")
+        assert.deepEqual(chipsOf(nodes.googleAgain, ctx).chips.map((chip) => chip.label), ["Try again", "Do this later"])
+        assert.deepEqual(chipsOf(nodes.emailSignIn, ctx).chips.map((chip) => chip.label), ["Skip"])
+        assert.equal((decide(nodes.emailSignIn, "emailSignIn", ctx, "not now", false, true)?.step as { to: string }).to, "name")
+        assert.isTrue(heardNotNow)
         assert.equal(afterSkip.progress.step, "NameStep")
-        assert.equal(afterSkip.phase, "Answering")
+        assert.deepEqual(name?.step, { to: "together", patch: { name: "Margaret" }, say: "Nice to meet you, Margaret.", offline: "Nice to meet you.", act: { kind: "name", name: "Margaret" } })
+        assert.deepEqual(resend?.step, { to: "code", patch: { code: "", codeResent: true }, say: "I’ve sent it again. It can take a minute.", brief: true, act: { kind: "sendCode", phone: "5551234567" } })
+        assert.deepEqual(again?.step, { to: "password", say: "Go ahead. Say delete to take a letter off, or done when it’s right.", brief: true })
+        assert.deepEqual(wrong, { to: "wifiWrong" })
+        assert.deepEqual(audit, [
+          { to: "wifiWrong", say: "Of course. That password didn’t work. Shall we try again?", brief: true },
+          { to: "reading", patch: { heard: true }, voice: false, say: "All right, I’ll stay quiet. My words will always be on the screen." },
+          { to: "wifi", voice: false, say: "All right, I’ll stay quiet. Tap Voice at the top when you’d like to talk again.", brief: true },
+          { to: "name", say: "Sorry, I didn’t catch that. What’s your name?", offline: "Sorry, I didn’t catch that. What’s your name?", brief: true },
+          { to: "reading", say: "Sorry, I didn’t catch that. Is this easy to read?", offline: "Sorry, I didn’t catch that. Is this easy to read?", brief: true },
+          { to: "wifiLooking", say: "Any time, just tell me to speak louder or slower, or to make the writing bigger.", act: undefined },
+          { to: "wifiLooking", say: "Any time, just tell me to speak louder or slower, or to make the writing bigger.", act: undefined },
+          { to: "password", say: "Say each letter or number, like capital S, m, i, t, h. Say delete to take one off, or done when you’ve finished. What’s the Wi‑Fi password?", brief: true },
+          { to: "name", say: "That’s all right, take your time. You can also type it. What should I call you?", brief: true },
+          undefined,
+          { to: "done", skips: true },
+          { to: "googleAgain", say: "Something went wrong with Google’s sign-in, and nothing was connected. Would you like to try again, or do this later?", brief: true },
+          { to: "email", say: "Sorry, I didn’t catch that. Do you use Google or Apple?", offline: "Sorry, I didn’t catch that. Do you use Google or Apple?", brief: true },
+          ["Shall we try another network?", "You can also tap an answer. Shall we try another network?", "What’s your name?", "You can also type it. What’s your name?"],
+        ])
+        assert.deepEqual(dictated, ["9547783769", ["95", "954", "95477", "954778", "954778376", "9547783769"], 0, true, undefined, undefined])
+        assert.deepEqual(googleFirst, [
+          "email",
+          { to: "connected", say: "That’s all right. Someone can help you add that later.", skipped: ["email"] },
+          { to: "name", say: "That’s all right. Someone can help with that later.", skipped: ["account"] },
+          "name",
+          "name",
+          [3, 3, 3],
+        ])
+        assert.deepEqual(commandsWin, ["boomboomroom", "Boom-Boom Room", "Margaret's Wi-Fi", 80, false, "back", false, true, true, false, { to: "name", say: "Your Grace account is ready.", patch: { code: "123456", codeFailed: false }, act: { kind: "verify", code: "123456" } }, "5552"])
+        assert.deepEqual(numbers, [
+          { to: "connected", patch: { phone: "555" }, brief: true },
+          { to: "connected", patch: { phone: "555" }, say: "That’s not all of it yet. A mobile number has 10 numbers.", brief: true },
+          { to: "connected", patch: { phone: "55" }, say: "Taken off.", brief: true },
+          { to: "connected", patch: { phone: "" }, say: "Let’s start again. Go ahead.", brief: true },
+          { to: "connected", patch: { phone: "5551231234" }, brief: true },
+          { to: "code", patch: { phone: "5551234567", code: "", codeResent: false }, act: { kind: "sendCode", phone: "5551234567" } },
+          { to: "code", patch: { phone: "5551234567", code: "", codeResent: false }, act: { kind: "sendCode", phone: "5551234567" } },
+          "When it’s right, say done.",
+          { to: "name", patch: { skipped: ["account"] }, say: "I can’t send texts yet, so let’s make your account later.", skips: true },
+          { to: "name", say: "Sorry, I didn’t catch that. What’s your name?", offline: "Sorry, I didn’t catch that. What’s your name?", brief: true },
+          "That password didn’t work. It’s often on a sticker on your internet box. Shall we try again?",
+          "What’s the Wi‑Fi password?",
+        ])
+        assert.deepEqual(backAgain, [["That’s good", "Bigger", "Smaller"], ["That’s good", "Louder", "Softer"]])
+        assert.deepEqual(saidNo, [{ scale: 115 }, { volume: 80 }])
+        assert.deepEqual(loudest, [{ to: "reading", say: "This is as loud as I can go. My words will always be on the screen too.", patch: { heard: true, volume: 100 } }, { to: "reading", say: "I’m already as loud as I can go. My words will always be on the screen too.", patch: { heard: true, volume: 100 } }])
+        assert.deepEqual([...skipped.slice(0, 3), ...skipped.slice(4)].map((step) => [step?.to, step?.patch?.heard, step?.skips]), Array.from({ length: 5 }, () => [skipped[3]?.to, true, true]))
+        assert.notEqual(skipped[3]?.to, "reading")
+        assert.deepEqual(leavesStep, [])
+        assert.deepEqual(saidSkip, Array.from({ length: 6 }, () => nodes.meet.skip?.(ctx)))
+        assert.deepEqual([nodes.meet.skip?.(ctx).to, nodes.meet.skip?.(ctx).say], [nodes.reading.skip?.(ctx).to, nodes.reading.skip?.(ctx).say])
+        assert.equal(skipped[3]?.say, "Any time, just tell me to speak louder or slower, or to make the writing bigger.")
+        assert.deepEqual(spokenOffline, [[["Sorry, I didn’t catch that.", "Sorry, I didn’t catch that."], ["Is it Synthetic Home?", "Your Wi‑Fi networks are on the screen."], ["Or Cafe Guest?", "Which one is yours?"]], "Nice to meet you."])
+        assert.deepEqual(recordings, [true, true, true, true, true, true, true, false])
+        assert.deepEqual(biggest.map((step) => step === "back" ? undefined : [step?.to, step?.patch?.scale, step?.say]), [["wifiLooking", 130, "This is the largest size. Any time, I can read things out loud for you, or speak louder or slower."], ["wifiLooking", 130, "This is already the largest size. Any time, I can read things out loud for you, or speak louder or slower."]])
+        assert.deepEqual(breaths, [650 - 76 - 118, 0, 1, [], undefined])
+        assert.deepEqual(keeping, [true, true, true, false, false])
+        assert.deepEqual(heard, [
+          { kind: "Noise", letters: "" }, { kind: "Noise", letters: "" }, { kind: "Noise", letters: "" }, { kind: "Noise", letters: "" },
+          { kind: "Letters", letters: "Smith" }, { kind: "Done", letters: "b42" }, { kind: "Letters", letters: "aX-7" }, { kind: "Letters", letters: "w@." },
+          { kind: "Letters", letters: "02" },
+          { kind: "Done", letters: "" }, { kind: "Done", letters: "" }, { kind: "Done", letters: "" }, { kind: "TakeOff", letters: "" }, { kind: "StartOver", letters: "" },
+        ])
+        assert.deepEqual(recheck?.step, { to: "connected", patch: { code: "" }, say: "Let’s check your number.", brief: true })
+        assert.deepEqual(code?.step, { to: "code", patch: { phone: "5551234567", code: "", codeResent: false }, act: { kind: "sendCode", phone: "5551234567" } })
+        assert.equal(lastOf(backFromName).id, "name")
+        assert.isFalse(canGoBack(resumedAtName))
+        assert.isFalse(canGoBack(startTalk(resumedAtName.live)))
         assert.isTrue(left)
         assert.equal(afterLeave.phase, "Away")
         assert.isTrue(resumed)
         assert.equal(afterResume.phase, "Answering")
+        assert.equal(afterResume.progress.step, "NameStep")
+        assert.isTrue(saved)
+        assert.equal(afterName.progress.step, "TogetherStep")
+        assert.isFalse(tappedTogether)
+        assert.isTrue(Setup.canSkip(afterName, "TogetherStep"))
+        assert.equal(Setup.outcomeOf(Setup.skip(afterName, "TogetherStep").progress, "TogetherStep"), "PutOff")
+        assert.equal(Setup.skip(afterName, "TogetherStep").progress.step, "HandOverStep")
+        assert.equal((together?.step as { to: string }).to, "heard")
+        assert.deepEqual([nodes.heard.show(ctx), nodes.heard.say(ctx), nodes.heard.auto?.(ctx)], ["I heard you!", "I heard you! Say Hey Grace any time, from anywhere.", { to: "done" }])
+        assert.equal((offlineSignedIn?.step as { to: string }).to, "wifi")
+        assert.deepEqual(keptOff, { to: "reading", patch: { heard: true }, say: "All right. I’ll show my words on the screen." })
+        assert.deepEqual(overJoin, ["wifiWrong", "hearLater"])
+        assert.deepEqual(typedThenSpoken, ["", "", 5, 0, { to: "email", say: "You’re connected!", act: { kind: "join", password: "Syntetic 24" } }])
+        assert.deepEqual(spokenDone, { to: "email", say: "You’re connected!", act: { kind: "join", password: "synthetic24" } })
+        assert.equal(triedAgain, 10)
+        assert.deepEqual([nodes.emailSignIn.say(ctx), nodes.emailSignIn.show(ctx)], ["I’ll open Google’s sign-in now.", "Type your email, then tap Next"])
+        const google = { to: "emailSignIn" as const, act: { kind: "google" as const } }
+        assert.deepEqual(afterOutcome(google, "signedIn", { ...ctx, given: "margaret", email: "person@example.com" }, "emailSignIn"), { to: "together", patch: { name: "Margaret" }, say: "Your email and calendar are here. Nice to meet you, Margaret.", offline: "Your email and calendar are here. Nice to meet you.", act: { kind: "name", name: "Margaret" } })
+        assert.deepEqual([clearGiven("person", "person@example.com"), clearGiven("Mary Ann", ""), clearGiven("", ""), clearGiven("O’Brien", "")], [undefined, undefined, undefined, "O’Brien"])
+        assert.deepEqual(afterOutcome(google, "signedIn", { ...ctx, given: "person", email: "person@example.com" }, "emailSignIn"), { to: "name", say: "Your email and calendar are here." })
+        assert.isTrue(recordingsFor("Your email and calendar are here. Nice to meet you, Margaret.", ["Your email and calendar are here.", "Nice to meet you."]) !== undefined)
+        assert.deepEqual(["I don't know", "Um", "Hey Grace", "No"].map((said) => (decide(nodes.name, "name", ctx, said, false, true)?.step as { to: string }).to), ["name", "name", "name", "name"])
+        const route = ["meet", "hearAgain", "reading", "wifi", "password", "email", "name", "together", "heard", "done"]
+        assert.deepEqual(typedJourney.screens.filter((id, at, all) => all.indexOf(id) === at), route)
+        assert.deepEqual(typedJourney.joined, ["synthetic24"])
+        assert.deepEqual(wrongThenRight.joined, ["synthetic9", "synthetic24"])
+        assert.deepEqual(wrongThenRight.screens.slice(3), ["wifi", "password", "wifiWrong", "password", "password", "email", "name", "together", "heard", "done"])
+        assert.isFalse([typedJourney, wrongThenRight].some((journey) => journey.screens.slice(3).some((id) => id.startsWith("hear") && id !== "heard")))
+        assert.deepEqual(wrongThenRight.passwords.slice(-4), ["", "", "", ""])
+        assert.equal(afterOutcome({ to: "code", act: { kind: "sendCode", phone: "5551234567" } }, "failed", ctx, "connected").to, "name")
+        assert.deepEqual([decide(nodes.wifiLooking, "wifiLooking", ctx, "skip", false, true)?.step, decide(nodes.wifiLooking, "wifiLooking", ctx, "Synthetic Home", false, true)], [nodes.wifiLooking.skip?.(ctx), undefined])
+        assert.deepEqual(nodes.wifiLooking.auto?.({ ...ctx, online: true }), { to: "email", say: "You’re connected!" })
+        const offlineSkip = { to: "name", patch: { skipped: ["wifi", "account", "email"] }, after: "Without Wi‑Fi, I can’t make your account, and you can’t use me yet. We can get you online later.", skips: true }
+        assert.deepEqual([nodes.wifi.skip?.(ctx), nodes.password.skip?.(ctx), nodes.wifiNone.options?.(ctx).find((one) => one.label === "I don’t have Wi‑Fi")?.go(ctx)], [offlineSkip, offlineSkip, offlineSkip])
+        assert.deepEqual(nodes.plan.skip?.(ctx), { to: "email", patch: { skipped: ["plan"] }, after: "We can add the code later.", skips: true })
+        assert.deepEqual(decide(nodes.emailSignIn, "emailSignIn", ctx, "not now", false, true)?.step, { to: "name", patch: { skipped: ["email", "account"] }, say: "All right. You can add your email and calendar any time in Settings.", skips: true })
+        assert.deepEqual([nodes.done.say({ ...ctx, name: "Margaret", skipped: [] }), nodes.done.say({ ...ctx, name: "Margaret", skipped: [], woke: true }), nodes.done.say({ ...ctx, skipped: ["email"], woke: true })], ["This is your Home, Margaret. Whenever you want me, just say Hey Grace.", "This is your Home, Margaret.", "This is your Home. What we skipped is waiting in Settings."])
+        assert.deepEqual([decide(nodes.together, "together", ctx, "Hey Grace", false, true)?.step, shownNode("together", false).auto?.(ctx), nodes.together.skip?.(ctx).patch], [{ to: "heard", patch: { woke: true } }, { to: "done", patch: { woke: true } }, undefined])
+        const quiet = shownNode("together", false)
+        assert.deepEqual([quiet.show?.({ ...ctx, voice: false }), quiet.say?.({ ...ctx, voice: false }), quiet.auto?.(ctx), shownNode("together", true).auto], ["Say “Hey Grace” whenever you want to talk to me", "Whenever you want to talk to me, just say Hey Grace.", { to: "done", patch: { woke: true } }, undefined])
+        assert.isTrue(heardTogether)
+        assert.equal(afterTogether.progress.step, "HandOverStep")
       })
     }
   })
@@ -2372,8 +2730,8 @@ describe("Grace story-driven QA coverage", () => {
     provide tablet() {
       const onboarding = try SetupOnboarding
       const setup = try Setup.Machine
-      try Stream.runHead(Stream.filter(setup.changes, ({ progress }) => progress.step === "AccountStep"))
-      skipped.push(try onboarding.skip("AccountStep"), try onboarding.skip("NameStep"), try onboarding.answer("PaceStep"), try onboarding.leave())
+      try Stream.runHead(Stream.filter(setup.changes, ({ phase, facts }) => phase === "Answering" && Setup.graceThinks(facts)))
+      skipped.push(try onboarding.answer("MeetStep"), try onboarding.skip("ComfortStep"), try onboarding.skip("EmailStep"), try onboarding.leave())
     }
     provide tablet() {
       const onboarding = try SetupOnboarding
@@ -2381,14 +2739,13 @@ describe("Grace story-driven QA coverage", () => {
       const kept = try setup.get()
       try Effect.try(() => {
         assert.isTrue(skipped.every(Boolean))
-        assert.deepStrictEqual([kept.phase, kept.progress.step], ["Away", "TextSizeStep"])
-        assert.deepStrictEqual([Setup.outcomeOf(kept.progress, "AccountStep"), Setup.outcomeOf(kept.progress, "PaceStep")], ["PutOff", "Done"])
+        assert.deepStrictEqual([kept.phase, kept.progress.step], ["Away", "NameStep"])
+        assert.deepStrictEqual([Setup.outcomeOf(kept.progress, "EmailStep"), Setup.outcomeOf(kept.progress, "MeetStep")], ["PutOff", "Done"])
       })
       const resumed = try onboarding.resume()
       try Stream.runHead(Stream.filter(setup.changes, ({ facts }) => Setup.graceThinks(facts)))
-      for (const step of ["TextSizeStep", "ExplainStep", "TalkStep", "TypeStep", "CloseStep", "ReopenStep"] as const) {
-        if (step === "ExplainStep") try onboarding.answer(step)
-        else try onboarding.skip(step)
+      for (const step of ["NameStep", "TogetherStep"] as const) {
+        try onboarding.skip(step)
       }
       const ended = try setup.get()
       try Effect.try(() => {

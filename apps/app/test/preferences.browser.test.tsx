@@ -9,7 +9,6 @@ import { defaults } from "../gen/app__preferences.ts";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { application } from "../src/app.vibe";
 import { CarePlatform, type CareBoundary } from "../src/carePlatform.vibe";
-import setupPrompts from "../src/setupPrompts.json" with { type: "json" };
 import type { WakePort } from "../src/graceSpeechPlatform.ts";
 import type { LocalPiiPort } from "../src/localPii.vibe";
 import { createKnownSecretRedactor, KNOWN_SECRET_PLACEHOLDER } from "../src/localPiiSession.ts";
@@ -82,7 +81,7 @@ async function openOfflineSetup() {
   await mockNetworkReach()(false);
   const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, onboarding: true }));
   await mount(runtime);
-  return { runtime, setup: page.getByRole("region", { name: "Setting up" }) };
+  return { runtime, setup: page.getByRole("progressbar", { name: "Set-up progress" }) };
 }
 
 function deferred() {
@@ -383,83 +382,44 @@ it('Adjust Grace without losing my choices: follow the tablet\'s volume keys (sp
   expect(audio.step).toBe(11);
 });
 
-// spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Set-up reads its recorded lines offline and Talk practice needs cloud speech"
-it('reads the new tablet’s Wi-Fi and account steps before sign-in, and stops on mute or close', async () => {
-  const { runtime, setup } = await openOfflineSetup();
-  const read = setup.getByRole("button", { name: "Read aloud" });
-  const audio = () => setup.element().querySelector("audio");
-  const expectPlayback = (previousSource?: string) => expect.poll(() => {
-    const player = audio();
-    return player?.currentSrc && player.currentSrc !== previousSource ? player.currentTime : 0;
-  }, { timeout: 10_000 }).toBeGreaterThan(0);
-  await expect.element(setup.getByText(setupPrompts.WifiStep)).toBeVisible();
-  await expect.poll(() => audio()?.currentSrc.startsWith("blob:")).toBe(true);
-  await act(() => userEvent.click(read));
-  await expectPlayback();
-  const firstSource = audio()?.currentSrc;
-  await act(() => userEvent.click(setup.getByRole("button", { name: "Not now" })));
-  await expect.element(setup.getByText(setupPrompts.AccountStep)).toBeVisible();
-  await expectPlayback(firstSource);
-  expect(audio()?.currentSrc).toMatch(/^blob:/);
-  const machine = await runtime.runPromise(Workspaces);
-  const { preferences } = await runtime.runPromise(machine.get());
-  const configure = (muted: boolean) => act(() => runtime.runPromise(machine.send({
-    type: "changePreferences", settings: { ...preferences.session, muted, pace: "Faster", volume: 40 },
-  }, sentBy("Person"))).then(() => undefined));
-  const accountAudio = audio();
-  await configure(true);
-  await expect.element(read).not.toBeInTheDocument();
-  expect(accountAudio?.paused).toBe(true);
-  await configure(false);
-  await expect.poll(() => [audio()?.volume, audio()?.playbackRate]).toEqual([0.4, 1.15]);
-  await act(() => userEvent.click(read));
-  await expectPlayback();
-  const last = audio();
-  await act(() => userEvent.click(setup.getByRole("button", { name: "Close", exact: true })));
-  await expect.element(setup).not.toBeInTheDocument();
-  expect(last?.paused).toBe(true);
-  expect(last?.getAttribute("src")).toBeNull();
-
-  // spec/app/deviceKeys.md, "Back and Home never end a call, answer a sheet or throw away a review"; spec/app/setup.md, "Leaving mid-way resumes at the same step"
+// spec/app/deviceKeys.md, "Back and Home never end a call, answer a sheet or throw away a review"; spec/app/setup.md, "Leaving mid-way resumes at the same step"
+it('leaving set-up via Back or Home hides set-up and resumes at the same step', async () => {
+  const { setup } = await openOfflineSetup();
+  await expect.element(setup).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("switch", { name: "Grace’s voice" })));
+  await expect.element(page.getByRole("button", { name: "Keep it off for now", exact: true })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Keep it off for now", exact: true })));
+  await expect.element(page.getByText("Is this easy to read?")).toBeVisible();
   const carryOn = page.getByRole("button", { name: "Carry on setting up" });
   for (const leave of [
     async () => { expect(await pressBack()).toBe(true); },
     () => act(() => { window.dispatchEvent(new Event("launcher-home")); return Promise.resolve(); }),
   ]) {
-    await act(() => userEvent.click(carryOn));
-    await expect.element(setup.getByText(setupPrompts.AccountStep)).toBeVisible();
-    await act(() => userEvent.click(setup.getByRole("button", { name: "Set up Grace account" })));
     await leave();
     await expect.element(setup).not.toBeInTheDocument();
     await expect.element(carryOn).toBeVisible();
+    await act(() => userEvent.click(carryOn));
+    await expect.element(setup).toBeVisible();
+    await expect.element(page.getByText("Is this easy to read?")).toBeVisible();
   }
+  expect(await pressBack()).toBe(true);
+  await expect.element(setup).not.toBeInTheDocument();
   expect(await pressBack()).toBe(false);
 });
 
-// spec/app/setup.md, "Every step but the explanation can be put off, at a stated cost, and is offered again in one place"
-it('Not now on speaking speed or text size puts back the setting she had before trying others (spec/app/setup.md, "Story: Set up my tablet")', async () => {
+// spec/app/setup.md, "Every step but Meet Grace can be put off, at a stated cost, and is offered again in one place"
+it('Skip on Get comfortable puts back the text size she had before trying others (spec/app/setup.md, "Story: Set up my tablet")', async () => {
   const { runtime, setup } = await openOfflineSetup();
-  const press = (name: string) => act(() => userEvent.click(setup.getByRole("button", { name, exact: true })));
-  const chosen = () => {
-    const { pace, textSize } = runtime.runSync(Effect.flatMap(Workspaces, (machine) => machine.get())).preferences.session;
-    return [pace, textSize];
-  };
-  for (const step of ["WifiStep", "AccountStep", "NameStep"] as const) {
-    await expect.element(setup.getByText(setupPrompts[step])).toBeVisible();
-    await press("Not now");
-  }
-  await expect.element(setup.getByText(setupPrompts.PaceStep)).toBeVisible();
-  await press("Slower");
-  await press("Faster");
-  await expect.poll(chosen).toEqual(["Faster", "StandardText"]);
-  await press("Not now");
-  await expect.element(setup.getByText(setupPrompts.TextSizeStep)).toBeVisible();
-  await expect.poll(chosen).toEqual(["Normal", "StandardText"]);
-  await press("Largest");
-  await expect.poll(chosen).toEqual(["Normal", "Largest"]);
-  await press("Not now");
-  await expect.element(setup.getByText(setupPrompts.ExplainStep)).toBeVisible();
-  await expect.poll(chosen).toEqual(["Normal", "StandardText"]);
+  await expect.element(setup).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("switch", { name: "Grace’s voice" })));
+  const press = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
+  const chosen = () => runtime.runSync(Effect.flatMap(Workspaces, (machine) => machine.get())).preferences.session.textSize;
+  await press("Keep it off for now");
+  await expect.element(page.getByRole("button", { name: "Bigger", exact: true })).toBeVisible();
+  await press("Bigger");
+  await expect.poll(chosen).toBe("Larger");
+  await press("Skip");
+  await expect.poll(chosen).toBe("StandardText");
 });
 
 // spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"

@@ -16,11 +16,11 @@ import { PasswordBackupConsent } from "../src/PasswordBackupConsent.tsx";
 import { application } from "../src/app.vibe";
 import { Agent } from "../src/agent.vibe";
 import { Conversation } from "../src/conversation.vibe";
-import { AccountActions } from "../src/graceAccount.vibe";
+import { AccountActions, apiOrigin } from "../src/graceAccount.vibe";
 import type { PasswordVault } from "../src/passwords.vibe";
 import { client, modelTurns, otherPassword, outage, reply, script, signIn } from "./cloud.vibe";
 import { actOnScreen, browserAccountResponse, browserBillingSnapshot, mount, signInToGrace, tapHomeCalendar, tabletView } from "./screen.tsx";
-import { askForPasswords, cloudReadPlan, deviceAgent, fakePlugin, foregroundVault, hello, revealAndEditPassword, routedControls, sentTurn, visitExampleSite } from "./appBrowserHelpers.tsx";
+import { askForPasswords, cloudReadPlan, deviceAgent, fakePlugin, foregroundVault, hello, revealAndEditPassword, routedControls, sentTurn, tabletReturnHarness, visitExampleSite } from "./appBrowserHelpers.tsx";
 import "../src/main.css";
 
 actOnScreen();
@@ -498,43 +498,66 @@ function approvedBackupReturn() {
   return returned;
 }
 
-it('Keep a cancelled tablet sign-in closed on return (spec/app/setup.md, "Story: Sign in to Grace and manage my subscription")', async () => {
-  const original = location.href;
-  const pending = sessionStorage.getItem("grace-device-sign-in");
+it('A tablet sign-in always goes through Google, never Grace\'s Settings (spec/app/setup.md, "Story: Sign in to Grace and manage my subscription")', async () => {
+  const authorized: unknown[] = [];
+  let webSignedIn = true;
+  let loggedOut = 0;
+  const googleStart = new URL(`${apiOrigin}/api/auth/google/start`, location.href).href;
+  const { original, went, runtimes, root } = await tabletReturnHarness(
+    ["*/api/auth/google/start*", "https://app.graceforseniors.com/android/auth/callback*"],
+    async (path, input, init, network) => {
+      if (path === "/api/auth/session") return Response.json({ account: webSignedIn ? { id: "tablet-owner", email: "tablet-owner@example.test" } : null });
+      if (path === "/api/auth/providers") return Response.json({ google: true, email: false, sms: false });
+      if (path === "/api/auth/refresh") return Response.json({ error: "authentication_required" }, { status: 401 });
+      if (path === "/api/auth/logout") { loggedOut += 1; webSignedIn = false; return new Response(null, { status: 204 }); }
+      if (path === "/api/auth/device/authorize") {
+        authorized.push(await new Response(init?.body).json());
+        return Response.json({ redirectUrl: "https://example.test/elsewhere" });
+      }
+      return network(input, init);
+    },
+  );
   const destination = new URL(original);
   destination.searchParams.set("device_challenge", "a".repeat(43));
   destination.searchParams.set("device_state", "b".repeat(43));
   destination.hash = "account";
   history.replaceState(null, "", destination);
-  const first = ManagedRuntime.make(application(undefined));
-  const reopened = ManagedRuntime.make(application(undefined));
-  const host = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(host);
-  const network = window.fetch.bind(window);
-  const service = vi.spyOn(window, "fetch").mockImplementation((input, init) => {
-    if (typeof input === "string" && new URL(input, location.href).pathname === "/api/auth/session") {
-      return Promise.resolve(Response.json({ account: { id: "tablet-owner", email: "tablet-owner@example.test" } }));
-    }
-    return network(input, init);
-  });
-  onTestFinished(async () => {
-    await act(() => Promise.resolve(root.unmount()));
-    await Promise.all([first.dispose(), reopened.dispose()]);
-    service.mockRestore();
-    host.remove();
-    history.replaceState(null, "", original);
-    if (pending === null) sessionStorage.removeItem("grace-device-sign-in");
-    else sessionStorage.setItem("grace-device-sign-in", pending);
-  });
 
-  await act(() => Promise.resolve(root.render(<App key="first" runtime={first} />)));
-  const cancel = page.getByRole("button", { name: "Cancel tablet sign-in" });
-  await expect.element(cancel).toBeVisible();
-  await act(() => userEvent.click(cancel));
-  await expect.element(cancel).not.toBeInTheDocument();
-  await act(() => Promise.resolve(root.render(<App key="reopened" runtime={reopened} />)));
-  await expect.element(page.getByText("tablet-owner@example.test", { exact: true })).toBeVisible();
-  await expect.element(cancel).not.toBeInTheDocument();
+  const visit = async (key: string) => {
+    const runtime = ManagedRuntime.make(application(undefined));
+    runtimes.push(runtime);
+    await act(() => Promise.resolve(root.render(<App key={key} runtime={runtime} />)));
+  };
+  await visit("asked");
+  await expect.poll(() => went).toEqual([googleStart]);
+  await expect.element(page.getByRole("button", { name: "Sign in on tablet" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Cancel tablet sign-in" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("navigation", { name: "Settings" })).not.toBeInTheDocument();
+
+  await visit("returned");
+  await expect.poll(() => authorized).toEqual([expect.objectContaining({ state: "b".repeat(43), expectedAccountId: "tablet-owner" })]);
+  await expect.poll(() => went.length).toBe(2);
+  expect(went[1]).toContain("/android/auth/callback");
+  expect([loggedOut, webSignedIn]).toEqual([1, false]);
+  await expect.element(page.getByRole("button", { name: "Sign in on tablet" })).not.toBeInTheDocument();
+
+  const signedOutAgain = new URL(original);
+  signedOutAgain.searchParams.set("device_challenge", "c".repeat(43));
+  signedOutAgain.searchParams.set("device_state", "d".repeat(43));
+  signedOutAgain.hash = "account";
+  history.replaceState(null, "", signedOutAgain);
+  await visit("again");
+  await expect.poll(() => went).toEqual([googleStart, went[1], googleStart]);
+  await expect.element(page.getByRole("button", { name: "Continue with Google" })).not.toBeInTheDocument();
+
+  sessionStorage.removeItem("grace-device-sign-in");
+  sessionStorage.removeItem("grace-tablet-visit");
+  const connect = new URL(original);
+  connect.searchParams.set("connect", "google");
+  connect.hash = "account";
+  history.replaceState(null, "", connect);
+  await visit("connect");
+  await expect.poll(() => went.slice(3)).toEqual([googleStart]);
 });
 
 it('Approve the shown account before returning to the tablet (spec/app/setup.md, "Story: Approve a password backup in my browser")', async () => {

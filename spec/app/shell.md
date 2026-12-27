@@ -493,8 +493,9 @@ offer, so it has no sparkle and says only how photos arrive. Email’s and Calen
 are [Email across accounts](./mailboxes.md)’s and
 [Calendars across accounts](./calendars.md)’s; the other cards' statuses are
 the glances of the apps they open. The one notice at a time, and its order,
-is [Notices](./notices.md)’. The shell composes every sentence; the rules
-choose what each card says.
+is [Notices](./notices.md)’; while set-up is on the screen there is no
+no-internet banner and no Back online, since set-up is the way online. The
+shell composes every sentence; the rules choose what each card says.
 
 ### Photos says No photos yet, and how photos arrive, while it holds none
 
@@ -812,10 +813,10 @@ developer's phone, is left as Android set it up: Grace has no right to lock it.
 
 While Grace is pinned, Android starts no app in a window of its own except
 Grace and the web browsers installed on the tablet. The browser stays open to
-Grace because Grace account sign-in, Google consent on the web, billing and
-approval of a password backup open there, and Back or Home returns to Grace
-from it. The app store, Android's settings and every other app do not start,
-so nothing new can be installed or set up from them; an app store keeps
+Grace because Grace account sign-in, Google sign-in and consent on the web,
+billing and approval of a password backup open there, and Back or Home returns
+to Grace from it. The app store, Android's settings and every other app do not
+start, so nothing new can be installed or set up from them; an app store keeps
 updating the apps already installed in the background. The camera and
 document picker can open inside Grace's task and return to her. Google consent
 and sharing rely on Android opening the requested activity inside that task.
@@ -843,6 +844,29 @@ pure def lawAPinnedTabletStartsOnlyGraceAndTheBrowser(tablet: Tablet, androidApp
 pure val tabletValues: Set[Tablet] = Set({ managed: true, heldForSupport: false }, { managed: true, heldForSupport: true },
   { managed: false, heldForSupport: false }, { managed: false, heldForSupport: true })
 pure val androidAppValues: Set[AndroidApp] = Set(GraceApp, WebBrowser, AppStore, AndroidSettings, OtherApps)
+```
+
+### On a managed tablet only Grace Passwords offers to save a password
+
+After any sign-in in Chrome or its sheet over Grace, the offer to save the
+password comes from Grace Passwords through Android's own autofill save
+confirmation, and the password reaches the vault only through that
+confirmation and Grace's native save screen, never through Grace's web
+code, its agent or its logs. Chrome's own password manager never offers: on
+a tablet Grace manages, Grace sets Chrome's managed policy that turns its
+password manager off. Android gives a device owner no way to choose the
+autofill service, so Grace OS makes Grace Passwords the tablet's autofill
+service; on a tablet without Grace OS it is chosen in Android's settings.
+Chrome passes sign-in forms to Android's autofill only once "Autofill using
+another service" is chosen in Chrome's settings, under Autofill services.
+A tablet Grace does not manage keeps Chrome's own choice.
+
+```quint
+type PasswordSaver = GracePasswordsSave | ChromePasswordManager
+pure def offersToSavePasswords(tablet: Tablet, saver: PasswordSaver): bool =
+  saver == GracePasswordsSave or not(tablet.managed)
+pure def lawAManagedTabletLetsOnlyGracePasswordsOfferToSave(tablet: Tablet, saver: PasswordSaver): bool =
+  (tablet.managed and offersToSavePasswords(tablet, saver)) implies saver == GracePasswordsSave
 ```
 
 ### A pinned tablet keeps the power menu and Home, and nothing that shares the screen

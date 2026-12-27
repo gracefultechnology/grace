@@ -38,6 +38,8 @@ export type WifiNetworkRowProps = Omit<ListRowProps, "title" | "subtitle" | "lea
   noInternetLabel?: string;
   /** The words of Get help. */
   getHelpLabel?: string;
+  /** The list row's chevron; set-up leaves it off, since the whole row is the answer. */
+  chevron?: boolean;
 };
 
 const raised = "bg-card shadow-raised";
@@ -66,6 +68,7 @@ export function WifiNetworkRow({
   retryLabel = "Try again",
   noInternetLabel = "Connected, but no internet",
   getHelpLabel = "Get help",
+  chevron = true,
   className,
   ...props
 }: WifiNetworkRowProps) {
@@ -73,7 +76,7 @@ export function WifiNetworkRow({
   switch (state) {
     case undefined:
       return (
-        <ListRow title={name} leading={signalIcon} chevron onClick={onClick} className={cn("min-h-[76px]", className)} {...props}
+        <ListRow title={name} leading={signalIcon} chevron={chevron} onClick={onClick} className={cn("min-h-[76px]", className)} {...props}
           trailing={locked ? (
             <svg role="img" aria-label={lockedLabel} width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-muted-foreground">
               <path d="M7 11V7a5 5 0 0 1 10 0v4" />

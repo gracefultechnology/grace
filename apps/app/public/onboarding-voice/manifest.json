@@ -17,7 +17,7 @@
   "copiedFrom": {
     "file": "packages/ui/src/flows/VoiceOnboarding.tsx",
     "branch": "grace/onboarding-design, local only",
-    "sha256": "e566ecb389277c54cf5370aa22c7cabf0b5d3ca2280e1d838fbb2142cce14c3a"
+    "sha256": "3d076e5eaf22c9c43c5363c45a753e6f991d34b58f0da87d8e2f04de1a618a1e"
   },
   "fallbacks": [
     {
@@ -74,6 +74,16 @@
       "key": "done.say.withName.skipped",
       "prototype": "This is your Home, {first name}. Whenever you want me, just say Hey Grace. What we skipped is waiting in Settings.",
       "offline": "done.say.skipped"
+    },
+    {
+      "key": "done.say.withName.woke",
+      "prototype": "This is your Home, {first name}.",
+      "offline": "done.say.woke"
+    },
+    {
+      "key": "done.say.withName.woke.skipped",
+      "prototype": "This is your Home, {first name}. What we skipped is waiting in Settings.",
+      "offline": "done.say.woke.skipped"
     }
   ],
   "notOffline": [
@@ -266,17 +276,15 @@
     "meet.say": {
       "group": "beforeWifi",
       "kind": "literal",
-      "text": "First, can you hear me all right? You can just tell me, or tap an answer.",
-      "sha256": "91bb6af81c5c95110d8eb63e96cad7a6e5149874226ca3d2bae1c2d141b1fc65",
+      "text": "Can you hear me all right?",
+      "sha256": "d804f59059b90b9235ac93c6bae00e1954e1cd85b95215622a48aaa404852c20",
       "clips": [
-        "first-can-you-hear-me-all-right",
-        "you-can-just-tell-me-or-tap-an-answer"
+        "can-you-hear-me-all-right"
       ],
       "files": [
-        "clips/first-can-you-hear-me-all-right.ogg",
-        "clips/you-can-just-tell-me-or-tap-an-answer.ogg"
+        "clips/can-you-hear-me-all-right.ogg"
       ],
-      "durationMs": 4894
+      "durationMs": 1287
     },
     "meet.again": {
       "group": "beforeWifi",
@@ -798,21 +806,6 @@
       ],
       "durationMs": 1127
     },
-    "wifiNone.reply.noWifi": {
-      "group": "wifi",
-      "kind": "literal",
-      "text": "That’s all right. We’ll get you online later.",
-      "sha256": "ec794e41da47dce5ae698c1c7eb5d7f0e329464e63c87ef9b49c07459d2b73ce",
-      "clips": [
-        "that-s-all-right",
-        "we-ll-get-you-online-later"
-      ],
-      "files": [
-        "clips/that-s-all-right.ogg",
-        "clips/we-ll-get-you-online-later.ogg"
-      ],
-      "durationMs": 2654
-    },
     "wifiHelp.say": {
       "group": "wifi",
       "kind": "literal",
@@ -1121,15 +1114,17 @@
     "wifi.skip.after": {
       "group": "wifi",
       "kind": "literal",
-      "text": "We’ll get you online later.",
-      "sha256": "48c2d2f568b2ff9e1796ded8bf5e3fb5601460500a4539ac72a287e87056146f",
+      "text": "Without Wi‑Fi, I can’t make your account, and you can’t use me yet. We can get you online later.",
+      "sha256": "246ebcd457fd2e4f02e14f3cb576b546c0d823bace52bb74f3fef298419fcee2",
       "clips": [
-        "we-ll-get-you-online-later"
+        "without-wi-fi-i-can-t-make-your-account-and-you-can-t-use-me",
+        "we-can-get-you-online-later"
       ],
       "files": [
-        "clips/we-ll-get-you-online-later.ogg"
+        "clips/without-wi-fi-i-can-t-make-your-account-and-you-can-t-use-me.ogg",
+        "clips/we-can-get-you-online-later.ogg"
       ],
-      "durationMs": 1607
+      "durationMs": 6174
     },
     "any.repeat": {
       "group": "anyTime",
@@ -1199,17 +1194,17 @@
     "any.hushed": {
       "group": "anyTime",
       "kind": "literal",
-      "text": "All right, I’ll stay quiet. Tap Voice off at the top when you’d like to talk again.",
-      "sha256": "12be0791d78184b458f1e91e3ae7e0ecc6e61ddfbfa32cb427b2fe95f9327983",
+      "text": "All right, I’ll stay quiet. Tap Voice at the top when you’d like to talk again.",
+      "sha256": "f6a5f3b9081334c1efd48d6087c0f8a13821d56aa9b24133f78e51398d89174f",
       "clips": [
         "all-right-i-ll-stay-quiet",
-        "tap-voice-off-at-the-top-when-you-d-like-to-talk-again"
+        "tap-voice-at-the-top-when-you-d-like-to-talk-again"
       ],
       "files": [
         "clips/all-right-i-ll-stay-quiet.ogg",
-        "clips/tap-voice-off-at-the-top-when-you-d-like-to-talk-again.ogg"
+        "clips/tap-voice-at-the-top-when-you-d-like-to-talk-again.ogg"
       ],
-      "durationMs": 4654
+      "durationMs": 4574
     },
     "any.hushed.onVolume": {
       "group": "anyTime",
@@ -1281,6 +1276,19 @@
         "clips/sorry-i-didn-t-catch-that.ogg"
       ],
       "durationMs": 2087
+    },
+    "any.emptyDone": {
+      "group": "anyTime",
+      "kind": "literal",
+      "text": "Type it in the box first, then tap Done.",
+      "sha256": "0d0ba5b25c38c39e8ae2b9a282de03268d90f2b1031bbcc5ef5bbba19cae6171",
+      "clips": [
+        "type-it-in-the-box-first-then-tap-done"
+      ],
+      "files": [
+        "clips/type-it-in-the-box-first-then-tap-done.ogg"
+      ],
+      "durationMs": 2727
     },
     "any.nudge1.lead": {
       "group": "anyTime",
@@ -1675,30 +1683,28 @@
     "email.intro": {
       "group": "afterWifiSkip",
       "kind": "literal",
-      "text": "Next, your email and calendar.",
-      "sha256": "a63a4528955e094826f8b13e63d4c93017233d5f8ffb842bed4ac27b0dfb67fe",
+      "text": "Let’s bring your calendar and email in.",
+      "sha256": "8157c628da53e10f738486794a51f1d3c3469a12cc0957f3d86393e4d2673218",
       "clips": [
-        "next-your-email-and-calendar"
+        "let-s-bring-your-calendar-and-email-in"
       ],
       "files": [
-        "clips/next-your-email-and-calendar.ogg"
+        "clips/let-s-bring-your-calendar-and-email-in.ogg"
       ],
-      "durationMs": 2327
+      "durationMs": 2167
     },
     "email.say": {
       "group": "afterWifiSkip",
       "kind": "literal",
-      "text": "Do you use Google or Apple for them? I can bring both in, so I can read your email to you and keep track of your appointments.",
-      "sha256": "46efb8dd0d76bf546c06b815cf3ecb91b2c920ed82e5bac4510c7a1d3420ab58",
+      "text": "Do you use Google or Apple?",
+      "sha256": "00576d5902ac19f27a96d9713a9821012222647d24dbc6fb7c3cf52b56b19c13",
       "clips": [
-        "do-you-use-google-or-apple-for-them",
-        "i-can-bring-both-in-so-i-can-read-your-email-to-you-and-keep"
+        "do-you-use-google-or-apple"
       ],
       "files": [
-        "clips/do-you-use-google-or-apple-for-them.ogg",
-        "clips/i-can-bring-both-in-so-i-can-read-your-email-to-you-and-keep.ogg"
+        "clips/do-you-use-google-or-apple.ogg"
       ],
-      "durationMs": 6814
+      "durationMs": 2007
     },
     "email.show": {
       "group": "afterWifiSkip",
@@ -1999,17 +2005,17 @@
     "sign.reply.later": {
       "group": "afterWifiSkip",
       "kind": "literal",
-      "text": "All right. We can do this later, or someone can help you.",
-      "sha256": "a212b7a5e037106dd1e672c3b6fe00dd0334be7d9dc8c8447b9f262d27fa3ccd",
+      "text": "All right. You can add your email and calendar any time in Settings.",
+      "sha256": "0c1adffdeb384d227108acfbb9b5a0b8a7f9d7806859a76ed03d47d7ea3db218",
       "clips": [
         "all-right",
-        "we-can-do-this-later-or-someone-can-help-you"
+        "you-can-add-your-email-and-calendar-any-time-in-settings"
       ],
       "files": [
         "clips/all-right.ogg",
-        "clips/we-can-do-this-later-or-someone-can-help-you.ogg"
+        "clips/you-can-add-your-email-and-calendar-any-time-in-settings.ogg"
       ],
-      "durationMs": 3854
+      "durationMs": 4574
     },
     "signPassword.say": {
       "group": "afterWifiSkip",
@@ -2300,6 +2306,32 @@
       ],
       "durationMs": 1207
     },
+    "together.say.quiet": {
+      "group": "afterWifiSkip",
+      "kind": "literal",
+      "text": "Whenever you want to talk to me, just say Hey Grace.",
+      "sha256": "902601463483611821d99fcc7f63b8d3bbe8c605b34e2e8dc997536f150f0ee1",
+      "clips": [
+        "whenever-you-want-to-talk-to-me-just-say-hey-grace"
+      ],
+      "files": [
+        "clips/whenever-you-want-to-talk-to-me-just-say-hey-grace.ogg"
+      ],
+      "durationMs": 3127
+    },
+    "together.show.quiet": {
+      "group": "afterWifiSkip",
+      "kind": "literal",
+      "text": "Say “Hey Grace” whenever you want to talk to me",
+      "sha256": "96346e2033f4c4abc9fd5897b11ac3b3ed2aa52878603ec2db4e2b179f200392",
+      "clips": [
+        "say-hey-grace-whenever-you-want-to-talk-to-me"
+      ],
+      "files": [
+        "clips/say-hey-grace-whenever-you-want-to-talk-to-me.ogg"
+      ],
+      "durationMs": 2407
+    },
     "together.again": {
       "group": "afterWifiSkip",
       "kind": "literal",
@@ -2316,36 +2348,17 @@
     "together.reply.heard": {
       "group": "afterWifiSkip",
       "kind": "literal",
-      "text": "I heard you! Say Hey Grace any time, from anywhere. One more thing. I’ll always ask before I do anything. Nothing happens unless you say yes.",
-      "sha256": "7d1222f2046699b2c68581a2c651908fd22c92004e5e596c224cd35ad08edddb",
+      "text": "I heard you! Say Hey Grace any time, from anywhere.",
+      "sha256": "fac33a3ff8ddc245466e5fd73679e981a0b5a3d47b19d1ade03fb7c021edd29a",
       "clips": [
         "i-heard-you",
-        "say-hey-grace-any-time-from-anywhere",
-        "one-more-thing",
-        "i-ll-always-ask-before-i-do-anything",
-        "nothing-happens-unless-you-say-yes"
+        "say-hey-grace-any-time-from-anywhere"
       ],
       "files": [
         "clips/i-heard-you.ogg",
-        "clips/say-hey-grace-any-time-from-anywhere.ogg",
-        "clips/one-more-thing.ogg",
-        "clips/i-ll-always-ask-before-i-do-anything.ogg",
-        "clips/nothing-happens-unless-you-say-yes.ogg"
+        "clips/say-hey-grace-any-time-from-anywhere.ogg"
       ],
-      "durationMs": 9955
-    },
-    "together.skip.after": {
-      "group": "afterWifiSkip",
-      "kind": "literal",
-      "text": "I’ll always ask before I do anything, and nothing happens unless you say yes.",
-      "sha256": "3d107d1470557b93f4f7959ec82ed46ff6561184eea7fb7aff048dc642ce21e1",
-      "clips": [
-        "i-ll-always-ask-before-i-do-anything-and-nothing-happens-unl"
-      ],
-      "files": [
-        "clips/i-ll-always-ask-before-i-do-anything-and-nothing-happens-unl.ogg"
-      ],
-      "durationMs": 4967
+      "durationMs": 4174
     },
     "firstTry.intro": {
       "group": "afterWifiSkip",
@@ -2556,6 +2569,34 @@
       ],
       "durationMs": 6501
     },
+    "done.say.woke": {
+      "group": "afterWifiSkip",
+      "kind": "composed",
+      "text": "This is your Home.",
+      "sha256": "5a7840931af3b98e7e8912105fdd97f4fc477684774680cb194a3fc7be622d05",
+      "clips": [
+        "this-is-your-home"
+      ],
+      "files": [
+        "clips/this-is-your-home.ogg"
+      ],
+      "durationMs": 1287
+    },
+    "done.say.woke.skipped": {
+      "group": "afterWifiSkip",
+      "kind": "composed",
+      "text": "This is your Home. What we skipped is waiting in Settings.",
+      "sha256": "350972c5095e1398918c524beaecc8813936971a9521ff7563cbadbf030b9d52",
+      "clips": [
+        "this-is-your-home",
+        "what-we-skipped-is-waiting-in-settings"
+      ],
+      "files": [
+        "clips/this-is-your-home.ogg",
+        "clips/what-we-skipped-is-waiting-in-settings.ogg"
+      ],
+      "durationMs": 3774
+    },
     "done.show": {
       "group": "afterWifiSkip",
       "kind": "literal",
@@ -2580,7 +2621,9 @@
       "durationMs": 2167,
       "heard": "A mobile number has 10 numbers.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 124,
+      "tailMs": 103
     },
     "all-right": {
       "id": "all-right",
@@ -2591,7 +2634,9 @@
       "durationMs": 967,
       "heard": "Alright.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 171,
+      "tailMs": 112
     },
     "all-right-a-little-quicker": {
       "id": "all-right-a-little-quicker",
@@ -2602,7 +2647,9 @@
       "durationMs": 1847,
       "heard": "Alright, a little quicker.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 167,
+      "tailMs": 148
     },
     "all-right-i-ll-stay-quiet": {
       "id": "all-right-i-ll-stay-quiet",
@@ -2613,7 +2660,9 @@
       "durationMs": 2087,
       "heard": "Alright, I'll stay quiet.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 136,
+      "tailMs": 230
     },
     "any-time-i-can-read-things-out-loud-for-you-or-speak-louder-": {
       "id": "any-time-i-can-read-things-out-loud-for-you-or-speak-louder-",
@@ -2624,7 +2673,9 @@
       "durationMs": 4967,
       "heard": "Anytime I can read things out loud for you or speak louder or slower.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 112,
+      "tailMs": 158
     },
     "any-time-just-ask-me-to-make-the-writing-bigger-or-smaller": {
       "id": "any-time-just-ask-me-to-make-the-writing-bigger-or-smaller",
@@ -2635,7 +2686,9 @@
       "durationMs": 3927,
       "heard": "Anytime, just ask me to make the writing bigger or smaller.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 128,
+      "tailMs": 105
     },
     "any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t": {
       "id": "any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t",
@@ -2646,7 +2699,9 @@
       "durationMs": 5447,
       "heard": "Any time, just tell me to speak louder or slower or to make the writing bigger.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 117,
+      "tailMs": 187
     },
     "any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t-2": {
       "id": "any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t-2",
@@ -2657,7 +2712,9 @@
       "durationMs": 5607,
       "heard": "Any time, just tell me to speak louder or slower or to make the writing smaller.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 148,
+      "tailMs": 130
     },
     "apple-can-help-you-make-a-new-one": {
       "id": "apple-can-help-you-make-a-new-one",
@@ -2668,7 +2725,9 @@
       "durationMs": 1847,
       "heard": "Apple can help you make a new one.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 132,
+      "tailMs": 178
     },
     "apple-sent-a-text-to-your-phone": {
       "id": "apple-sent-a-text-to-your-phone",
@@ -2679,7 +2738,9 @@
       "durationMs": 2007,
       "heard": "Apple sent a text to your phone.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 142,
+      "tailMs": 154
     },
     "apple-sign-in-isn-t-here-yet": {
       "id": "apple-sign-in-isn-t-here-yet",
@@ -2690,7 +2751,9 @@
       "durationMs": 2087,
       "heard": "Apple sign-in isn't here yet.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 132,
+      "tailMs": 174
     },
     "ask-me-what-s-on-my-calendar-today": {
       "id": "ask-me-what-s-on-my-calendar-today",
@@ -2701,7 +2764,9 @@
       "durationMs": 2407,
       "heard": "Ask me, what's on my calendar today?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 110,
+      "tailMs": 129
     },
     "ask-me-what-s-on-my-calendar-today-2": {
       "id": "ask-me-what-s-on-my-calendar-today-2",
@@ -2712,7 +2777,9 @@
       "durationMs": 2407,
       "heard": "Ask me, what's on my calendar today?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 133,
+      "tailMs": 202
     },
     "can-you-hear-me": {
       "id": "can-you-hear-me",
@@ -2723,7 +2790,9 @@
       "durationMs": 1047,
       "heard": "Can you hear me?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 147,
+      "tailMs": 191
     },
     "can-you-hear-me-all-right": {
       "id": "can-you-hear-me-all-right",
@@ -2734,7 +2803,9 @@
       "durationMs": 1287,
       "heard": "Can you hear me alright?",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 147,
+      "tailMs": 84
     },
     "can-you-hear-me-all-right-now": {
       "id": "can-you-hear-me-all-right-now",
@@ -2745,7 +2816,9 @@
       "durationMs": 1447,
       "heard": "Can you hear me all right now?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 137,
+      "tailMs": 114
     },
     "can-you-read-it-to-me": {
       "id": "can-you-read-it-to-me",
@@ -2756,7 +2829,9 @@
       "durationMs": 1127,
       "heard": "Can you read it to me?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 42,
+      "tailMs": 138
     },
     "choose-not-now-to-continue": {
       "id": "choose-not-now-to-continue",
@@ -2767,7 +2842,9 @@
       "durationMs": 1847,
       "heard": "Choose not now to continue.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 137,
+      "tailMs": 135
     },
     "choose-the-text-size-that-is-easiest-to-read": {
       "id": "choose-the-text-size-that-is-easiest-to-read",
@@ -2778,7 +2855,9 @@
       "durationMs": 2967,
       "heard": "Choose the text size that is easiest to read.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 115,
+      "tailMs": 140
     },
     "codes-run-out-after-a-few-minutes-so-i-ve-sent-you-a-new-one": {
       "id": "codes-run-out-after-a-few-minutes-so-i-ve-sent-you-a-new-one",
@@ -2789,7 +2868,9 @@
       "durationMs": 3607,
       "heard": "Codes run out after a few minutes, so I've sent you a new one.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 147,
+      "tailMs": 137
     },
     "connect-your-grace-account-or-email-so-i-can-help-with-messa": {
       "id": "connect-your-grace-account-or-email-so-i-can-help-with-messa",
@@ -2800,7 +2881,9 @@
       "durationMs": 4487,
       "heard": "Connect your Grace account or email so I can help with messages and your calendar.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 135,
+      "tailMs": 99
     },
     "do-you-use-google-or-apple": {
       "id": "do-you-use-google-or-apple",
@@ -2811,18 +2894,9 @@
       "durationMs": 2007,
       "heard": "Do you use Google or Apple?",
       "match": true,
-      "check": "transcript"
-    },
-    "do-you-use-google-or-apple-for-them": {
-      "id": "do-you-use-google-or-apple-for-them",
-      "file": "clips/do-you-use-google-or-apple-for-them.ogg",
-      "text": "Do you use Google or Apple for them?",
-      "sha256": "0fba0467209e9e0ef79253f054360e780ac44906d84ced60a43bdde805159091",
-      "audioSha256": "c8f4238df1f9c8f0207a57b21c1b60d57cbd5e6b80c82268fa63351711494fbc",
-      "durationMs": 2087,
-      "heard": "Do you use Google or Apple for them?",
-      "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 149,
+      "tailMs": 223
     },
     "done": {
       "id": "done",
@@ -2833,18 +2907,9 @@
       "durationMs": 647,
       "heard": "Done.",
       "match": true,
-      "check": "transcript"
-    },
-    "first-can-you-hear-me-all-right": {
-      "id": "first-can-you-hear-me-all-right",
-      "file": "clips/first-can-you-hear-me-all-right.ogg",
-      "text": "First, can you hear me all right?",
-      "sha256": "43b3b81d7148ac777a158f4dc813a3b863d7d03fd80b9b5eb699b5aa2c292f28",
-      "audioSha256": "ab10f351fe661d5b15abb1d5e9fc695d93a896a2c33806425b193bf419f617cf",
-      "durationMs": 2247,
-      "heard": "First, can you hear me alright?",
-      "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 120,
+      "tailMs": 120
     },
     "first-let-s-connect-this-tablet-to-your-wi-fi": {
       "id": "first-let-s-connect-this-tablet-to-your-wi-fi",
@@ -2855,7 +2920,9 @@
       "durationMs": 3127,
       "heard": "First, let's connect this tablet to your Wi-Fi.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 197,
+      "tailMs": 165
     },
     "first-type-your-email-address-in-the-box": {
       "id": "first-type-your-email-address-in-the-box",
@@ -2866,7 +2933,9 @@
       "durationMs": 2887,
       "heard": "First, type your email address in the box.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 140,
+      "tailMs": 165
     },
     "follow-the-steps-on-the-screen-and-tell-me-if-you-get-stuck-": {
       "id": "follow-the-steps-on-the-screen-and-tell-me-if-you-get-stuck-",
@@ -2877,7 +2946,9 @@
       "durationMs": 5207,
       "heard": "Follow the steps on the screen and tell me if you get stuck or if you'd like to do it later.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 202,
+      "tailMs": 102
     },
     "go-ahead": {
       "id": "go-ahead",
@@ -2888,7 +2959,9 @@
       "durationMs": 727,
       "heard": "Go ahead.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 113,
+      "tailMs": 102
     },
     "good": {
       "id": "good",
@@ -2899,7 +2972,9 @@
       "durationMs": 727,
       "heard": "Good.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 147,
+      "tailMs": 129
     },
     "google-can-help-you-make-a-new-one": {
       "id": "google-can-help-you-make-a-new-one",
@@ -2910,7 +2985,9 @@
       "durationMs": 1847,
       "heard": "Google can help you make a new one.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 149,
+      "tailMs": 140
     },
     "google-needs-the-internet-and-the-tablet-isn-t-online-right-": {
       "id": "google-needs-the-internet-and-the-tablet-isn-t-online-right-",
@@ -2921,7 +2998,9 @@
       "durationMs": 4007,
       "heard": "Google needs the internet and the tablet isn't online right now.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 140,
+      "tailMs": 198
     },
     "google-sent-a-text-to-your-phone": {
       "id": "google-sent-a-text-to-your-phone",
@@ -2932,7 +3011,9 @@
       "durationMs": 1927,
       "heard": "Google sent a text to your phone.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 127,
+      "tailMs": 117
     },
     "hello": {
       "id": "hello",
@@ -2943,7 +3024,9 @@
       "durationMs": 647,
       "heard": "Hello.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 78,
+      "tailMs": 76
     },
     "here-s-how-writing-looks-on-your-tablet": {
       "id": "here-s-how-writing-looks-on-your-tablet",
@@ -2954,7 +3037,9 @@
       "durationMs": 2087,
       "heard": "Here's how writing looks on your tablet.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 165,
+      "tailMs": 89
     },
     "here-s-what-i-have": {
       "id": "here-s-what-i-have",
@@ -2965,7 +3050,9 @@
       "durationMs": 1287,
       "heard": "Here's what I have.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 179,
+      "tailMs": 174
     },
     "how-fast-would-you-like-me-to-speak": {
       "id": "how-fast-would-you-like-me-to-speak",
@@ -2976,7 +3063,9 @@
       "durationMs": 1847,
       "heard": "How fast would you like me to speak?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 111,
+      "tailMs": 210
     },
     "how-s-this": {
       "id": "how-s-this",
@@ -2987,7 +3076,9 @@
       "durationMs": 1047,
       "heard": "How's this?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 125,
+      "tailMs": 177
     },
     "i-can-always-read-things-out-loud-for-you": {
       "id": "i-can-always-read-things-out-loud-for-you",
@@ -2998,18 +3089,9 @@
       "durationMs": 2327,
       "heard": "I can always read things out loud for you.",
       "match": true,
-      "check": "transcript"
-    },
-    "i-can-bring-both-in-so-i-can-read-your-email-to-you-and-keep": {
-      "id": "i-can-bring-both-in-so-i-can-read-your-email-to-you-and-keep",
-      "file": "clips/i-can-bring-both-in-so-i-can-read-your-email-to-you-and-keep.ogg",
-      "text": "I can bring both in, so I can read your email to you and keep track of your appointments.",
-      "sha256": "2598e4cc89405a1cec714dba66f9ba4e7afaa3474706edf08189b43457cebf38",
-      "audioSha256": "10269fe0f2c6fcc1f03f2501b7a233686f3a702235d03581cfccf14030733397",
-      "durationMs": 4727,
-      "heard": "I can bring both in so I can read your email to you and keep track of your appointments.",
-      "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 122,
+      "tailMs": 121
     },
     "i-can-t-find-any-wi-fi": {
       "id": "i-can-t-find-any-wi-fi",
@@ -3020,7 +3102,9 @@
       "durationMs": 1847,
       "heard": "I can't find any wifi.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 119,
+      "tailMs": 192
     },
     "i-can-t-find-any-wi-fi-nearby": {
       "id": "i-can-t-find-any-wi-fi-nearby",
@@ -3031,7 +3115,9 @@
       "durationMs": 2167,
       "heard": "I can't find any wifi nearby.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 136,
+      "tailMs": 143
     },
     "i-can-t-send-texts-yet-so-let-s-make-your-account-later": {
       "id": "i-can-t-send-texts-yet-so-let-s-make-your-account-later",
@@ -3042,7 +3128,9 @@
       "durationMs": 3527,
       "heard": "I can't send texts yet, so let's make your account later.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 136,
+      "tailMs": 112
     },
     "i-couldn-t-reach-that-network": {
       "id": "i-couldn-t-reach-that-network",
@@ -3053,7 +3141,9 @@
       "durationMs": 1847,
       "heard": "I couldn't reach that network.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 130,
+      "tailMs": 106
     },
     "i-couldn-t-send-a-text-to-that-number": {
       "id": "i-couldn-t-send-a-text-to-that-number",
@@ -3064,7 +3154,9 @@
       "durationMs": 2247,
       "heard": "I couldn't send a text to that number.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 138,
+      "tailMs": 171
     },
     "i-haven-t-got-any-letters-yet": {
       "id": "i-haven-t-got-any-letters-yet",
@@ -3075,7 +3167,9 @@
       "durationMs": 1767,
       "heard": "I haven't got any letters yet.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 140,
+      "tailMs": 179
     },
     "i-haven-t-got-any-numbers-yet": {
       "id": "i-haven-t-got-any-numbers-yet",
@@ -3086,7 +3180,9 @@
       "durationMs": 1687,
       "heard": "I haven't got any numbers yet.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 120,
+      "tailMs": 128
     },
     "i-heard-you": {
       "id": "i-heard-you",
@@ -3097,7 +3193,9 @@
       "durationMs": 1207,
       "heard": "I heard you.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 134,
+      "tailMs": 104
     },
     "i-help-with-everyday-things": {
       "id": "i-help-with-everyday-things",
@@ -3108,29 +3206,9 @@
       "durationMs": 1767,
       "heard": "I help with everyday things.",
       "match": true,
-      "check": "transcript"
-    },
-    "i-ll-always-ask-before-i-do-anything": {
-      "id": "i-ll-always-ask-before-i-do-anything",
-      "file": "clips/i-ll-always-ask-before-i-do-anything.ogg",
-      "text": "I’ll always ask before I do anything.",
-      "sha256": "d53f8034def5d3f6cd661050dc9df0ad5a3bbc6c2b5a72f10d2204b2dcefa0e8",
-      "audioSha256": "6a25f3990fa9b02f33e31ca4a1537d41db077e112ca91223d0f7975972f31477",
-      "durationMs": 2247,
-      "heard": "I'll always ask before I do anything.",
-      "match": true,
-      "check": "transcript"
-    },
-    "i-ll-always-ask-before-i-do-anything-and-nothing-happens-unl": {
-      "id": "i-ll-always-ask-before-i-do-anything-and-nothing-happens-unl",
-      "file": "clips/i-ll-always-ask-before-i-do-anything-and-nothing-happens-unl.ogg",
-      "text": "I’ll always ask before I do anything, and nothing happens unless you say yes.",
-      "sha256": "3d107d1470557b93f4f7959ec82ed46ff6561184eea7fb7aff048dc642ce21e1",
-      "audioSha256": "37ce4e0a415237cd3ec4325c0eddf29e42aa00e44e609bb4e09a589e0054fba4",
-      "durationMs": 4967,
-      "heard": "I'll always ask before I do anything, and nothing happens unless you say yes.",
-      "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 118,
+      "tailMs": 146
     },
     "i-ll-open-google-s-sign-in-now": {
       "id": "i-ll-open-google-s-sign-in-now",
@@ -3141,7 +3219,9 @@
       "durationMs": 1927,
       "heard": "I'll open Google Sign In now.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 127,
+      "tailMs": 131
     },
     "i-ll-show-my-words-on-the-screen": {
       "id": "i-ll-show-my-words-on-the-screen",
@@ -3152,7 +3232,9 @@
       "durationMs": 1767,
       "heard": "I'll show my words on the screen.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 121,
+      "tailMs": 128
     },
     "i-ll-show-you-where-to-tap": {
       "id": "i-ll-show-you-where-to-tap",
@@ -3163,7 +3245,9 @@
       "durationMs": 1527,
       "heard": "I'll show you where to tap.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 127,
+      "tailMs": 251
     },
     "i-ll-slow-down": {
       "id": "i-ll-slow-down",
@@ -3174,7 +3258,9 @@
       "durationMs": 1127,
       "heard": "I'll slow down.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 126,
+      "tailMs": 117
     },
     "i-m-already-as-loud-as-i-can-go": {
       "id": "i-m-already-as-loud-as-i-can-go",
@@ -3185,7 +3271,9 @@
       "durationMs": 1847,
       "heard": "I'm already as loud as I can go.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 75,
+      "tailMs": 129
     },
     "i-m-already-as-quiet-as-i-go": {
       "id": "i-m-already-as-quiet-as-i-go",
@@ -3196,7 +3284,9 @@
       "durationMs": 1927,
       "heard": "I'm already as quiet as I go.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 128,
+      "tailMs": 80
     },
     "i-m-back": {
       "id": "i-m-back",
@@ -3207,7 +3297,9 @@
       "durationMs": 807,
       "heard": "I'm back.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 33,
+      "tailMs": 120
     },
     "i-m-going-to-help-you-set-up-your-tablet": {
       "id": "i-m-going-to-help-you-set-up-your-tablet",
@@ -3218,7 +3310,9 @@
       "durationMs": 2247,
       "heard": "I'm going to help you set up your tablet.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 183,
+      "tailMs": 107
     },
     "i-m-grace": {
       "id": "i-m-grace",
@@ -3229,7 +3323,9 @@
       "durationMs": 967,
       "heard": "I'm Grace.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 118,
+      "tailMs": 136
     },
     "i-m-here-whenever-you-need-a-hand": {
       "id": "i-m-here-whenever-you-need-a-hand",
@@ -3240,7 +3336,9 @@
       "durationMs": 1847,
       "heard": "I'm here whenever you need a hand.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 128,
+      "tailMs": 105
     },
     "i-still-can-t-reach-it": {
       "id": "i-still-can-t-reach-it",
@@ -3251,7 +3349,9 @@
       "durationMs": 1607,
       "heard": "I still can't reach it.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 136,
+      "tailMs": 205
     },
     "i-ve-opened-the-apple-sign-in": {
       "id": "i-ve-opened-the-apple-sign-in",
@@ -3262,7 +3362,9 @@
       "durationMs": 1687,
       "heard": "I've opened the Apple sign in.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 97,
+      "tailMs": 141
     },
     "i-ve-opened-the-google-sign-in": {
       "id": "i-ve-opened-the-google-sign-in",
@@ -3273,7 +3375,9 @@
       "durationMs": 1687,
       "heard": "I've opened the Google sign in.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 130,
+      "tailMs": 127
     },
     "i-ve-sent-it-again": {
       "id": "i-ve-sent-it-again",
@@ -3284,7 +3388,9 @@
       "durationMs": 1207,
       "heard": "I've sent it again.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 133,
+      "tailMs": 154
     },
     "i-ve-sent-you-a-text": {
       "id": "i-ve-sent-you-a-text",
@@ -3295,7 +3401,9 @@
       "durationMs": 1447,
       "heard": "I've sent you a text.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 141,
+      "tailMs": 177
     },
     "if-nothing-comes-tap-resend": {
       "id": "if-nothing-comes-tap-resend",
@@ -3306,7 +3414,9 @@
       "durationMs": 2407,
       "heard": "If nothing comes, tap Resend.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 129,
+      "tailMs": 124
     },
     "is-it-one-of-these": {
       "id": "is-it-one-of-these",
@@ -3317,7 +3427,9 @@
       "durationMs": 1287,
       "heard": "Is it one of these?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 129,
+      "tailMs": 101
     },
     "is-one-of-these-names-on-it": {
       "id": "is-one-of-these-names-on-it",
@@ -3328,7 +3440,9 @@
       "durationMs": 1687,
       "heard": "Is one of these names on it?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 146,
+      "tailMs": 88
     },
     "is-that-right": {
       "id": "is-that-right",
@@ -3339,7 +3453,9 @@
       "durationMs": 967,
       "heard": "Is that right?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 139,
+      "tailMs": 124
     },
     "is-this-comfortable": {
       "id": "is-this-comfortable",
@@ -3350,7 +3466,9 @@
       "durationMs": 1207,
       "heard": "Is this comfortable?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 137,
+      "tailMs": 183
     },
     "is-this-comfortable-to-read": {
       "id": "is-this-comfortable-to-read",
@@ -3361,7 +3479,9 @@
       "durationMs": 1687,
       "heard": "Is this comfortable to read?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 131,
+      "tailMs": 199
     },
     "is-this-easier-to-read": {
       "id": "is-this-easier-to-read",
@@ -3372,7 +3492,9 @@
       "durationMs": 1607,
       "heard": "Is this easier to read?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 131,
+      "tailMs": 128
     },
     "is-this-easy-to-read": {
       "id": "is-this-easy-to-read",
@@ -3383,7 +3505,9 @@
       "durationMs": 1527,
       "heard": "Is this easy to read?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 127,
+      "tailMs": 154
     },
     "is-your-internet-box-switched-on": {
       "id": "is-your-internet-box-switched-on",
@@ -3394,7 +3518,9 @@
       "durationMs": 1847,
       "heard": "Is your internet box switched on?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 116,
+      "tailMs": 76
     },
     "it-can-take-a-minute": {
       "id": "it-can-take-a-minute",
@@ -3405,7 +3531,9 @@
       "durationMs": 1287,
       "heard": "It can take a minute.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 132,
+      "tailMs": 110
     },
     "it-may-be-too-far-from-the-tablet": {
       "id": "it-may-be-too-far-from-the-tablet",
@@ -3416,7 +3544,9 @@
       "durationMs": 2167,
       "heard": "It may be too far from the tablet.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 132,
+      "tailMs": 118
     },
     "it-s-often-on-a-sticker-on-your-internet-box": {
       "id": "it-s-often-on-a-sticker-on-your-internet-box",
@@ -3427,7 +3557,9 @@
       "durationMs": 2567,
       "heard": "It's often on a sticker on your internet box.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 134,
+      "tailMs": 158
     },
     "it-s-on-your-calendar": {
       "id": "it-s-on-your-calendar",
@@ -3438,7 +3570,9 @@
       "durationMs": 1367,
       "heard": "It's on your calendar.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 138,
+      "tailMs": 115
     },
     "its-lights-should-be-on": {
       "id": "its-lights-should-be-on",
@@ -3449,7 +3583,9 @@
       "durationMs": 1367,
       "heard": "Its lights should be on.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 136,
+      "tailMs": 45
     },
     "just-say-hey-grace": {
       "id": "just-say-hey-grace",
@@ -3460,7 +3596,9 @@
       "durationMs": 1767,
       "heard": "Just say, \"Hey Grace.\"",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 119,
+      "tailMs": 162
     },
     "just-say-yes": {
       "id": "just-say-yes",
@@ -3471,7 +3609,9 @@
       "durationMs": 1127,
       "heard": "Just say yes.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 129,
+      "tailMs": 57
     },
     "let-me-look-again": {
       "id": "let-me-look-again",
@@ -3482,7 +3622,9 @@
       "durationMs": 1127,
       "heard": "Let me look again.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 109,
+      "tailMs": 139
     },
     "let-me-look-for-your-wi-fi": {
       "id": "let-me-look-for-your-wi-fi",
@@ -3493,7 +3635,22 @@
       "durationMs": 1607,
       "heard": "Let me look for your WiFi.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 144,
+      "tailMs": 104
+    },
+    "let-s-bring-your-calendar-and-email-in": {
+      "id": "let-s-bring-your-calendar-and-email-in",
+      "file": "clips/let-s-bring-your-calendar-and-email-in.ogg",
+      "text": "Let’s bring your calendar and email in.",
+      "sha256": "8157c628da53e10f738486794a51f1d3c3469a12cc0957f3d86393e4d2673218",
+      "audioSha256": "4882c5709871ba11242e062f88fade53933ea7713f35ac4e5613dcc1b4230239",
+      "durationMs": 2167,
+      "heard": "Let's bring your calendar and email in.",
+      "match": true,
+      "check": "transcript",
+      "leadMs": 136,
+      "tailMs": 90
     },
     "let-s-check-your-number": {
       "id": "let-s-check-your-number",
@@ -3504,7 +3661,9 @@
       "durationMs": 1367,
       "heard": "Let's check your number.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 127,
+      "tailMs": 150
     },
     "let-s-practice-a-task-together": {
       "id": "let-s-practice-a-task-together",
@@ -3515,7 +3674,9 @@
       "durationMs": 1927,
       "heard": "Let's practice a task together.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 143,
+      "tailMs": 192
     },
     "let-s-start-again": {
       "id": "let-s-start-again",
@@ -3526,7 +3687,9 @@
       "durationMs": 1207,
       "heard": "Let's start again.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 93,
+      "tailMs": 105
     },
     "let-s-try-again": {
       "id": "let-s-try-again",
@@ -3537,7 +3700,9 @@
       "durationMs": 1207,
       "heard": "Let's try again.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 152,
+      "tailMs": 129
     },
     "let-s-turn-it-on-so-we-can-find-a-volume-that-s-comfortable-": {
       "id": "let-s-turn-it-on-so-we-can-find-a-volume-that-s-comfortable-",
@@ -3548,7 +3713,9 @@
       "durationMs": 3767,
       "heard": "Let's turn it on so we can find a volume that's comfortable for you.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 144,
+      "tailMs": 51
     },
     "let-s-turn-my-voice-on": {
       "id": "let-s-turn-my-voice-on",
@@ -3559,7 +3726,9 @@
       "durationMs": 1447,
       "heard": "Let's turn my voice on.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 143,
+      "tailMs": 115
     },
     "look-for-a-sticker-on-your-internet-box": {
       "id": "look-for-a-sticker-on-your-internet-box",
@@ -3570,7 +3739,9 @@
       "durationMs": 2327,
       "heard": "Look for a sticker on your internet box.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 134,
+      "tailMs": 152
     },
     "looking-for-wi-fi": {
       "id": "looking-for-wi-fi",
@@ -3581,7 +3752,9 @@
       "durationMs": 1447,
       "heard": "Looking for Wi-Fi?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 147,
+      "tailMs": 148
     },
     "moving-the-tablet-closer-to-your-internet-box-can-help": {
       "id": "moving-the-tablet-closer-to-your-internet-box-can-help",
@@ -3592,7 +3765,9 @@
       "durationMs": 3207,
       "heard": "Moving the tablet closer to your internet box can help.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 132,
+      "tailMs": 219
     },
     "my-voice-is-off": {
       "id": "my-voice-is-off",
@@ -3603,7 +3778,9 @@
       "durationMs": 1207,
       "heard": "My voice is off.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 136,
+      "tailMs": 126
     },
     "my-words-will-always-be-on-the-screen": {
       "id": "my-words-will-always-be-on-the-screen",
@@ -3614,7 +3791,9 @@
       "durationMs": 2407,
       "heard": "My words will always be on the screen.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 136,
+      "tailMs": 76
     },
     "my-words-will-always-be-on-the-screen-so-you-can-read-along": {
       "id": "my-words-will-always-be-on-the-screen-so-you-can-read-along",
@@ -3625,7 +3804,9 @@
       "durationMs": 3607,
       "heard": "My words will always be on the screen so you can read along.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 145,
+      "tailMs": 143
     },
     "my-words-will-always-be-on-the-screen-too": {
       "id": "my-words-will-always-be-on-the-screen-too",
@@ -3636,7 +3817,9 @@
       "durationMs": 2647,
       "heard": "My words will always be on the screen too.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 145,
+      "tailMs": 146
     },
     "next-how-to-ask-me-for-help-any-time": {
       "id": "next-how-to-ask-me-for-help-any-time",
@@ -3647,7 +3830,9 @@
       "durationMs": 3127,
       "heard": "Next, how to ask me for help anytime.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 137,
+      "tailMs": 128
     },
     "next-let-s-get-you-online": {
       "id": "next-let-s-get-you-online",
@@ -3658,18 +3843,9 @@
       "durationMs": 2087,
       "heard": "Next, let's get you online.",
       "match": true,
-      "check": "transcript"
-    },
-    "next-your-email-and-calendar": {
-      "id": "next-your-email-and-calendar",
-      "file": "clips/next-your-email-and-calendar.ogg",
-      "text": "Next, your email and calendar.",
-      "sha256": "a63a4528955e094826f8b13e63d4c93017233d5f8ffb842bed4ac27b0dfb67fe",
-      "audioSha256": "28d9255d663d5c9b789793773393aba6fe258f0ed665a58aa7fae259cee57e9a",
-      "durationMs": 2327,
-      "heard": "Next, your email and calendar.",
-      "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 134,
+      "tailMs": 151
     },
     "nice-to-meet-you": {
       "id": "nice-to-meet-you",
@@ -3680,18 +3856,9 @@
       "durationMs": 1207,
       "heard": "Nice to meet you.",
       "match": true,
-      "check": "transcript"
-    },
-    "nothing-happens-unless-you-say-yes": {
-      "id": "nothing-happens-unless-you-say-yes",
-      "file": "clips/nothing-happens-unless-you-say-yes.ogg",
-      "text": "Nothing happens unless you say yes.",
-      "sha256": "8c09367828d3d6d484dbf1cfebd36663719b43ba570c95d6857ac3b63bda3d72",
-      "audioSha256": "e93a905bc9806423b4c164dadd2a2e4f2a0bb70520c9c9a5eb81776e4c602351",
-      "durationMs": 2487,
-      "heard": "Nothing happens unless you say yes.",
-      "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 134,
+      "tailMs": 147
     },
     "nothing-is-planned-today": {
       "id": "nothing-is-planned-today",
@@ -3702,7 +3869,9 @@
       "durationMs": 1607,
       "heard": "Nothing is planned today.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 142,
+      "tailMs": 169
     },
     "nothing-planned-today": {
       "id": "nothing-planned-today",
@@ -3713,7 +3882,9 @@
       "durationMs": 1367,
       "heard": "Nothing planned today.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 153,
+      "tailMs": 113
     },
     "now-a-little-about-you": {
       "id": "now-a-little-about-you",
@@ -3724,7 +3895,9 @@
       "durationMs": 1767,
       "heard": "Now, a little about you.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 119,
+      "tailMs": 147
     },
     "now-make-a-new-password": {
       "id": "now-make-a-new-password",
@@ -3735,7 +3908,9 @@
       "durationMs": 1767,
       "heard": "Now make a new password.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 139,
+      "tailMs": 107
     },
     "now-your-grace-account": {
       "id": "now-your-grace-account",
@@ -3746,7 +3921,9 @@
       "durationMs": 1847,
       "heard": "Now, your Grace account.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 134,
+      "tailMs": 181
     },
     "now-your-password": {
       "id": "now-your-password",
@@ -3757,7 +3934,9 @@
       "durationMs": 1367,
       "heard": "Now your password.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 143,
+      "tailMs": 128
     },
     "of-course": {
       "id": "of-course",
@@ -3768,18 +3947,9 @@
       "durationMs": 967,
       "heard": "Of course.",
       "match": true,
-      "check": "transcript"
-    },
-    "one-more-thing": {
-      "id": "one-more-thing",
-      "file": "clips/one-more-thing.ogg",
-      "text": "One more thing.",
-      "sha256": "015908eb4d0ed2956bef1243efd8a7f05a953f01ae3fab9b525118329d9cf786",
-      "audioSha256": "9a010bd2330d4fe1100b58dab2688acf2467f3ddfb957ac118710cf8df177e89",
-      "durationMs": 1047,
-      "heard": "One more thing.",
-      "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 90,
+      "tailMs": 162
     },
     "read-it-one-letter-or-number-at-a-time-then-say-done": {
       "id": "read-it-one-letter-or-number-at-a-time-then-say-done",
@@ -3790,7 +3960,9 @@
       "durationMs": 3607,
       "heard": "Read it one letter or number at a time, then say done.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 136,
+      "tailMs": 124
     },
     "read-me-the-code-on-the-card": {
       "id": "read-me-the-code-on-the-card",
@@ -3801,7 +3973,9 @@
       "durationMs": 1767,
       "heard": "Read me the code on the card.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 173,
+      "tailMs": 150
     },
     "say-delete-to-take-a-letter-off-or-done-when-it-s-right": {
       "id": "say-delete-to-take-a-letter-off-or-done-when-it-s-right",
@@ -3812,7 +3986,9 @@
       "durationMs": 3687,
       "heard": "Say 'delete' to take a letter off or 'done' when it's right.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 147,
+      "tailMs": 102
     },
     "say-delete-to-take-one-off-or-done-when-you-ve-finished": {
       "id": "say-delete-to-take-one-off-or-done-when-you-ve-finished",
@@ -3823,7 +3999,9 @@
       "durationMs": 3767,
       "heard": "Say delete to take one off or done when you've finished.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 142,
+      "tailMs": 131
     },
     "say-each-letter-or-number-like-capital-s-m-i-t-h": {
       "id": "say-each-letter-or-number-like-capital-s-m-i-t-h",
@@ -3834,7 +4012,9 @@
       "durationMs": 7047,
       "heard": "Say each letter or number like capital S M I T H.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 229,
+      "tailMs": 246
     },
     "say-hey-grace": {
       "id": "say-hey-grace",
@@ -3845,7 +4025,9 @@
       "durationMs": 1207,
       "heard": "Say hey Grace.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 149,
+      "tailMs": 121
     },
     "say-hey-grace-2": {
       "id": "say-hey-grace-2",
@@ -3856,7 +4038,9 @@
       "durationMs": 1687,
       "heard": "Say, \"Hey Grace.\"",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 142,
+      "tailMs": 105
     },
     "say-hey-grace-any-time-from-anywhere": {
       "id": "say-hey-grace-any-time-from-anywhere",
@@ -3866,6 +4050,21 @@
       "audioSha256": "bcbf27e11506dc76a3d4df968ba10ebe07cb43c659a2e2582e5b0f928fc4e2da",
       "durationMs": 2967,
       "heard": "Say Hey Grace anytime from anywhere.",
+      "match": false,
+      "check": "transcript",
+      "leadMs": 155,
+      "tailMs": 126
+    },
+    "say-hey-grace-whenever-you-want-to-talk-to-me": {
+      "id": "say-hey-grace-whenever-you-want-to-talk-to-me",
+      "file": "clips/say-hey-grace-whenever-you-want-to-talk-to-me.ogg",
+      "text": "Say “Hey Grace” whenever you want to talk to me",
+      "sha256": "96346e2033f4c4abc9fd5897b11ac3b3ed2aa52878603ec2db4e2b179f200392",
+      "audioSha256": "9a19d9f01736b02a0974516948d6c3ef157b8b10dd4643c3195bee16b32127f7",
+      "durationMs": 2407,
+      "leadMs": 123,
+      "tailMs": 184,
+      "heard": "Say 'Hey Grace' whenever you want to talk to me.",
       "match": false,
       "check": "transcript"
     },
@@ -3878,7 +4077,9 @@
       "durationMs": 3127,
       "heard": "Say it one letter at a time, then say done.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 148,
+      "tailMs": 144
     },
     "shall-i-add-that": {
       "id": "shall-i-add-that",
@@ -3889,7 +4090,9 @@
       "durationMs": 1127,
       "heard": "Shall I add that?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 125,
+      "tailMs": 151
     },
     "shall-i-add-this": {
       "id": "shall-i-add-this",
@@ -3900,7 +4103,9 @@
       "durationMs": 1127,
       "heard": "Shall I add this?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 126,
+      "tailMs": 113
     },
     "shall-i-look-again": {
       "id": "shall-i-look-again",
@@ -3911,7 +4116,9 @@
       "durationMs": 1047,
       "heard": "Shall I look again?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 129,
+      "tailMs": 82
     },
     "shall-i-turn-my-voice-on": {
       "id": "shall-i-turn-my-voice-on",
@@ -3922,7 +4129,9 @@
       "durationMs": 1447,
       "heard": "Shall I turn my voice on?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 152,
+      "tailMs": 98
     },
     "shall-we-add-something": {
       "id": "shall-we-add-something",
@@ -3933,7 +4142,9 @@
       "durationMs": 1207,
       "heard": "Shall we add something?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 138,
+      "tailMs": 167
     },
     "shall-we-add-something-to-your-calendar": {
       "id": "shall-we-add-something-to-your-calendar",
@@ -3944,7 +4155,9 @@
       "durationMs": 1847,
       "heard": "Shall we add something to your calendar?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 132,
+      "tailMs": 125
     },
     "shall-we-try-again": {
       "id": "shall-we-try-again",
@@ -3955,7 +4168,9 @@
       "durationMs": 1047,
       "heard": "Shall we try again?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 152,
+      "tailMs": 83
     },
     "shall-we-try-another-network": {
       "id": "shall-we-try-another-network",
@@ -3966,7 +4181,9 @@
       "durationMs": 1527,
       "heard": "Shall we try another network?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 151,
+      "tailMs": 128
     },
     "sign-in-to-google": {
       "id": "sign-in-to-google",
@@ -3977,7 +4194,9 @@
       "durationMs": 1367,
       "heard": "Sign in to Google.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 144,
+      "tailMs": 145
     },
     "someone-can-add-your-apple-email-in-settings-later": {
       "id": "someone-can-add-your-apple-email-in-settings-later",
@@ -3988,7 +4207,9 @@
       "durationMs": 2887,
       "heard": "Someone can add your Apple email in settings later.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 166,
+      "tailMs": 166
     },
     "someone-can-help-with-that-later": {
       "id": "someone-can-help-with-that-later",
@@ -3999,7 +4220,9 @@
       "durationMs": 1847,
       "heard": "Someone can help with that later.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 143,
+      "tailMs": 120
     },
     "someone-can-help-you-add-that-later": {
       "id": "someone-can-help-you-add-that-later",
@@ -4010,7 +4233,9 @@
       "durationMs": 1927,
       "heard": "Someone can help you add that later.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 129,
+      "tailMs": 75
     },
     "someone-can-help-you-find-it-later": {
       "id": "someone-can-help-you-find-it-later",
@@ -4021,7 +4246,9 @@
       "durationMs": 2007,
       "heard": "Someone can help you find it later.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 168,
+      "tailMs": 171
     },
     "something-went-wrong-with-google-s-sign-in-and-nothing-was-c": {
       "id": "something-went-wrong-with-google-s-sign-in-and-nothing-was-c",
@@ -4032,7 +4259,9 @@
       "durationMs": 4087,
       "heard": "Something went wrong with Google's sign-in and nothing was connected.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 131,
+      "tailMs": 142
     },
     "sorry-i-didn-t-catch-that": {
       "id": "sorry-i-didn-t-catch-that",
@@ -4043,7 +4272,9 @@
       "durationMs": 2087,
       "heard": "Sorry, I didn't catch that.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 135,
+      "tailMs": 140
     },
     "take-your-time": {
       "id": "take-your-time",
@@ -4054,7 +4285,9 @@
       "durationMs": 1207,
       "heard": "Take your time.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 148,
+      "tailMs": 151
     },
     "taken-off": {
       "id": "taken-off",
@@ -4065,7 +4298,9 @@
       "durationMs": 887,
       "heard": "taken off.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 33,
+      "tailMs": 128
     },
     "tap-ask-grace-in-the-side-bar-to-bring-me-back": {
       "id": "tap-ask-grace-in-the-side-bar-to-bring-me-back",
@@ -4076,7 +4311,9 @@
       "durationMs": 2647,
       "heard": "Tap 'Ask Grace' in the sidebar to bring me back.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 180,
+      "tailMs": 136
     },
     "tap-close-in-the-corner-to-tuck-my-window-away": {
       "id": "tap-close-in-the-corner-to-tuck-my-window-away",
@@ -4087,7 +4324,9 @@
       "durationMs": 2647,
       "heard": "Tap close in the corner to tuck my window away.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 146,
+      "tailMs": 97
     },
     "tap-forgot-password": {
       "id": "tap-forgot-password",
@@ -4098,7 +4337,9 @@
       "durationMs": 1767,
       "heard": "Tap 'forgot password'.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 126,
+      "tailMs": 164
     },
     "tap-forgot-password-2": {
       "id": "tap-forgot-password-2",
@@ -4109,7 +4350,9 @@
       "durationMs": 1767,
       "heard": "Tap 'forgot password?'",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 112,
+      "tailMs": 128
     },
     "tap-talk-below-and-say-hello": {
       "id": "tap-talk-below-and-say-hello",
@@ -4120,7 +4363,9 @@
       "durationMs": 2167,
       "heard": "Tap talk below and say hello.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 130,
+      "tailMs": 141
     },
     "tap-the-box-and-type-your-password": {
       "id": "tap-the-box-and-type-your-password",
@@ -4131,7 +4376,9 @@
       "durationMs": 2407,
       "heard": "Tap the box and type your password.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 136,
+      "tailMs": 56
     },
     "tap-the-box-type-your-email-address-then-tap-next": {
       "id": "tap-the-box-type-your-email-address-then-tap-next",
@@ -4142,16 +4389,20 @@
       "durationMs": 3927,
       "heard": "Tap the box, type your email address, then tap 'Next'.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 141,
+      "tailMs": 199
     },
-    "tap-voice-off-at-the-top-when-you-d-like-to-talk-again": {
-      "id": "tap-voice-off-at-the-top-when-you-d-like-to-talk-again",
-      "file": "clips/tap-voice-off-at-the-top-when-you-d-like-to-talk-again.ogg",
-      "text": "Tap Voice off at the top when you’d like to talk again.",
-      "sha256": "debb874c9af92cf65218690f035dca075c1e443ba99f889803cf968374331058",
-      "audioSha256": "a2c484e8d9d87af11133569fd51e75c2c81955539a52fa45e56d38870427d449",
-      "durationMs": 2567,
-      "heard": "Tap 'Voice Off' at the top when you'd like to talk again.",
+    "tap-voice-at-the-top-when-you-d-like-to-talk-again": {
+      "id": "tap-voice-at-the-top-when-you-d-like-to-talk-again",
+      "file": "clips/tap-voice-at-the-top-when-you-d-like-to-talk-again.ogg",
+      "text": "Tap Voice at the top when you’d like to talk again.",
+      "sha256": "a0e84f35c64a5f76ab1f1fb2ec21af2c9d3aaaf71a96a876be96fa2050c8ea13",
+      "audioSha256": "4125c28fe4eca4fcbff3c0ee88d08201f3676f8a7c0a2fdffa273c8e378b6bce",
+      "durationMs": 2487,
+      "leadMs": 160,
+      "tailMs": 112,
+      "heard": "Tap 'Voice' at the top when you'd like to talk again.",
       "match": false,
       "check": "transcript"
     },
@@ -4164,7 +4415,9 @@
       "durationMs": 1607,
       "heard": "That code didn't work.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 144,
+      "tailMs": 112
     },
     "that-password-didn-t-work": {
       "id": "that-password-didn-t-work",
@@ -4175,7 +4428,9 @@
       "durationMs": 1767,
       "heard": "That password didn't work.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 121,
+      "tailMs": 160
     },
     "that-password-didn-t-work-2": {
       "id": "that-password-didn-t-work-2",
@@ -4186,7 +4441,9 @@
       "durationMs": 1767,
       "heard": "That password didn't work.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 75,
+      "tailMs": 142
     },
     "that-s-all-right": {
       "id": "that-s-all-right",
@@ -4197,7 +4454,9 @@
       "durationMs": 1047,
       "heard": "That's alright.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 155,
+      "tailMs": 109
     },
     "that-s-all-right-take-your-time": {
       "id": "that-s-all-right-take-your-time",
@@ -4208,7 +4467,9 @@
       "durationMs": 2087,
       "heard": "That's alright, take your time.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 104,
+      "tailMs": 151
     },
     "that-s-fine": {
       "id": "that-s-fine",
@@ -4219,7 +4480,9 @@
       "durationMs": 1047,
       "heard": "That's fine.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 155,
+      "tailMs": 167
     },
     "that-s-not-all-of-it-yet": {
       "id": "that-s-not-all-of-it-yet",
@@ -4230,7 +4493,9 @@
       "durationMs": 1367,
       "heard": "That's not all of it yet.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 118,
+      "tailMs": 121
     },
     "that-worked": {
       "id": "that-worked",
@@ -4241,7 +4506,9 @@
       "durationMs": 1047,
       "heard": "That worked!",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 184,
+      "tailMs": 118
     },
     "the-code-has-6-numbers": {
       "id": "the-code-has-6-numbers",
@@ -4252,7 +4519,9 @@
       "durationMs": 1927,
       "heard": "The code has six numbers.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 149,
+      "tailMs": 136
     },
     "there-s-a-card-in-your-grace-box-with-a-code-on-it": {
       "id": "there-s-a-card-in-your-grace-box-with-a-code-on-it",
@@ -4263,7 +4532,9 @@
       "durationMs": 2807,
       "heard": "There's a card in your grace box with a code on it.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 122,
+      "tailMs": 184
     },
     "this-is-already-my-quickest": {
       "id": "this-is-already-my-quickest",
@@ -4274,7 +4545,9 @@
       "durationMs": 1687,
       "heard": "This is already my quickest.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 136,
+      "tailMs": 128
     },
     "this-is-already-my-slowest": {
       "id": "this-is-already-my-slowest",
@@ -4285,7 +4558,9 @@
       "durationMs": 1847,
       "heard": "This is already my slowest.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 137,
+      "tailMs": 103
     },
     "this-is-already-the-largest-size": {
       "id": "this-is-already-the-largest-size",
@@ -4296,7 +4571,9 @@
       "durationMs": 2167,
       "heard": "This is already the largest size.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 127,
+      "tailMs": 161
     },
     "this-is-already-the-smallest-size": {
       "id": "this-is-already-the-smallest-size",
@@ -4307,7 +4584,9 @@
       "durationMs": 2167,
       "heard": "This is already the smallest size.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 151,
+      "tailMs": 169
     },
     "this-is-as-loud-as-i-can-go": {
       "id": "this-is-as-loud-as-i-can-go",
@@ -4318,7 +4597,9 @@
       "durationMs": 1927,
       "heard": "This is as loud as I can go.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 144,
+      "tailMs": 156
     },
     "this-is-as-quiet-as-i-go": {
       "id": "this-is-as-quiet-as-i-go",
@@ -4329,7 +4610,9 @@
       "durationMs": 1847,
       "heard": "This is as quiet as I go.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 110,
+      "tailMs": 125
     },
     "this-is-the-largest-size": {
       "id": "this-is-the-largest-size",
@@ -4340,7 +4623,9 @@
       "durationMs": 1927,
       "heard": "This is the largest size.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 132,
+      "tailMs": 132
     },
     "this-is-the-smallest-size": {
       "id": "this-is-the-smallest-size",
@@ -4351,7 +4636,9 @@
       "durationMs": 1767,
       "heard": "This is the smallest size.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 148,
+      "tailMs": 107
     },
     "this-is-your-home": {
       "id": "this-is-your-home",
@@ -4362,7 +4649,9 @@
       "durationMs": 1287,
       "heard": "This is your home.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 149,
+      "tailMs": 155
     },
     "try-again": {
       "id": "try-again",
@@ -4373,7 +4662,9 @@
       "durationMs": 1047,
       "heard": "Try again.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 148,
+      "tailMs": 150
     },
     "try-it-now": {
       "id": "try-it-now",
@@ -4384,7 +4675,9 @@
       "durationMs": 1127,
       "heard": "Try it now.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 141,
+      "tailMs": 174
     },
     "try-saying-what-s-on-my-calendar-today": {
       "id": "try-saying-what-s-on-my-calendar-today",
@@ -4395,7 +4688,9 @@
       "durationMs": 2647,
       "heard": "Try saying, \"What's on my calendar today?\"",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 157,
+      "tailMs": 180
     },
     "try-typing-it-again-or-tell-me-if-you-ve-forgotten-it": {
       "id": "try-typing-it-again-or-tell-me-if-you-ve-forgotten-it",
@@ -4406,7 +4701,9 @@
       "durationMs": 3367,
       "heard": "Try typing it again or tell me if you've forgotten it.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 153,
+      "tailMs": 95
     },
     "turning-on-wi-fi": {
       "id": "turning-on-wi-fi",
@@ -4417,7 +4714,9 @@
       "durationMs": 1367,
       "heard": "turning on Wi-Fi.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 65,
+      "tailMs": 181
     },
     "type-a-new-password-then-tap-save": {
       "id": "type-a-new-password-then-tap-save",
@@ -4428,7 +4727,9 @@
       "durationMs": 2727,
       "heard": "Type a new password, then tap 'Save'.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 136,
+      "tailMs": 142
     },
     "type-a-short-message-below-and-tap-send": {
       "id": "type-a-short-message-below-and-tap-send",
@@ -4439,6 +4740,21 @@
       "durationMs": 2567,
       "heard": "Type a short message below and tap 'Send'.",
       "match": false,
+      "check": "transcript",
+      "leadMs": 137,
+      "tailMs": 146
+    },
+    "type-it-in-the-box-first-then-tap-done": {
+      "id": "type-it-in-the-box-first-then-tap-done",
+      "file": "clips/type-it-in-the-box-first-then-tap-done.ogg",
+      "text": "Type it in the box first, then tap Done.",
+      "sha256": "0d0ba5b25c38c39e8ae2b9a282de03268d90f2b1031bbcc5ef5bbba19cae6171",
+      "audioSha256": "9f0a17ea45bc36b0c05aea7c4b9757af21925b0fa92c191ef7ff8ffd2b515e7f",
+      "durationMs": 2727,
+      "leadMs": 122,
+      "tailMs": 145,
+      "heard": "Type it in the box first, then tap Done.",
+      "match": true,
       "check": "transcript"
     },
     "type-it-in-the-box-then-tap-next": {
@@ -4450,7 +4766,9 @@
       "durationMs": 2727,
       "heard": "Type it in the box, then tap 'Next'.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 146,
+      "tailMs": 138
     },
     "type-it-in-the-box-then-tap-save": {
       "id": "type-it-in-the-box-then-tap-save",
@@ -4461,7 +4779,9 @@
       "durationMs": 2567,
       "heard": "Type it in the box, then tap 'Save'.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 151,
+      "tailMs": 168
     },
     "type-the-code-from-the-text-then-tap-next": {
       "id": "type-the-code-from-the-text-then-tap-next",
@@ -4472,7 +4792,9 @@
       "durationMs": 3047,
       "heard": "Type the code from the text, then tap 'Next'.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 141,
+      "tailMs": 136
     },
     "type-the-six-numbers-from-it-then-tap-next": {
       "id": "type-the-six-numbers-from-it-then-tap-next",
@@ -4483,7 +4805,9 @@
       "durationMs": 3047,
       "heard": "Type the six numbers from it, then tap 'Next'.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 125,
+      "tailMs": 180
     },
     "type-your-email-then-tap-next": {
       "id": "type-your-email-then-tap-next",
@@ -4494,7 +4818,9 @@
       "durationMs": 2407,
       "heard": "Type your email, then tap 'Next'.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 134,
+      "tailMs": 99
     },
     "type-your-email-then-tap-next-2": {
       "id": "type-your-email-then-tap-next-2",
@@ -4505,7 +4831,9 @@
       "durationMs": 2487,
       "heard": "Type your email, then tap 'Next'.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 161,
+      "tailMs": 167
     },
     "type-your-password-then-tap-next": {
       "id": "type-your-password-then-tap-next",
@@ -4516,7 +4844,9 @@
       "durationMs": 2647,
       "heard": "Type your password, then tap 'Next'.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 151,
+      "tailMs": 134
     },
     "type-your-password-then-tap-next-2": {
       "id": "type-your-password-then-tap-next-2",
@@ -4527,7 +4857,9 @@
       "durationMs": 2647,
       "heard": "Type your password, then tap 'Next'.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 141,
+      "tailMs": 149
     },
     "voice-isn-t-available-right-now": {
       "id": "voice-isn-t-available-right-now",
@@ -4538,7 +4870,9 @@
       "durationMs": 1927,
       "heard": "Voice isn't available right now.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 95,
+      "tailMs": 153
     },
     "we-can-add-the-code-later": {
       "id": "we-can-add-the-code-later",
@@ -4549,7 +4883,9 @@
       "durationMs": 1687,
       "heard": "We can add the code later.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 150,
+      "tailMs": 143
     },
     "we-can-do-this-later": {
       "id": "we-can-do-this-later",
@@ -4560,16 +4896,20 @@
       "durationMs": 1367,
       "heard": "We can do this later.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 149,
+      "tailMs": 99
     },
-    "we-can-do-this-later-or-someone-can-help-you": {
-      "id": "we-can-do-this-later-or-someone-can-help-you",
-      "file": "clips/we-can-do-this-later-or-someone-can-help-you.ogg",
-      "text": "We can do this later, or someone can help you.",
-      "sha256": "7420bad7f444c3c9150277d8baa2caca68bf213bdfff1e719bebb8684bd1e60c",
-      "audioSha256": "3a295839d26a43398c219ec167b27509138e8753cf2b34b29f03166ca213a064",
-      "durationMs": 2887,
-      "heard": "We can do this later or someone can help you.",
+    "we-can-get-you-online-later": {
+      "id": "we-can-get-you-online-later",
+      "file": "clips/we-can-get-you-online-later.ogg",
+      "text": "We can get you online later.",
+      "sha256": "068d3f8679e6411d8bfba5a53ae66dd3fbaa73baef77838109c30c08b355484f",
+      "audioSha256": "2c105e8b58cc6ae67fd550bf54510661a9581bc630d0800209d3884d8c43adef",
+      "durationMs": 1767,
+      "leadMs": 172,
+      "tailMs": 147,
+      "heard": "We can get you online later.",
       "match": true,
       "check": "transcript"
     },
@@ -4582,18 +4922,9 @@
       "durationMs": 1687,
       "heard": "We can make your account later.",
       "match": true,
-      "check": "transcript"
-    },
-    "we-ll-get-you-online-later": {
-      "id": "we-ll-get-you-online-later",
-      "file": "clips/we-ll-get-you-online-later.ogg",
-      "text": "We’ll get you online later.",
-      "sha256": "48c2d2f568b2ff9e1796ded8bf5e3fb5601460500a4539ac72a287e87056146f",
-      "audioSha256": "27f2788708959ab59d3ce215ee1f86ac7517f7f0a6042e040ec5cdf162db6a99",
-      "durationMs": 1607,
-      "heard": "We'll get you online later.",
-      "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 143,
+      "tailMs": 100
     },
     "welcome-to-your-home": {
       "id": "welcome-to-your-home",
@@ -4604,7 +4935,9 @@
       "durationMs": 1447,
       "heard": "Welcome to your home.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 152,
+      "tailMs": 152
     },
     "what-are-the-6-numbers-in-the-new-text": {
       "id": "what-are-the-6-numbers-in-the-new-text",
@@ -4615,7 +4948,9 @@
       "durationMs": 2407,
       "heard": "What are the six numbers in the new text?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 120,
+      "tailMs": 123
     },
     "what-are-the-6-numbers-in-the-text": {
       "id": "what-are-the-6-numbers-in-the-text",
@@ -4626,7 +4961,9 @@
       "durationMs": 2087,
       "heard": "What are the six numbers in the text?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 119,
+      "tailMs": 188
     },
     "what-are-the-six-numbers-in-it": {
       "id": "what-are-the-six-numbers-in-it",
@@ -4637,7 +4974,9 @@
       "durationMs": 1767,
       "heard": "What are the six numbers in it?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 127,
+      "tailMs": 164
     },
     "what-are-the-six-numbers-in-the-text": {
       "id": "what-are-the-six-numbers-in-the-text",
@@ -4648,7 +4987,9 @@
       "durationMs": 2007,
       "heard": "What are the six numbers in the text?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 197,
+      "tailMs": 160
     },
     "what-s-the-wi-fi-password": {
       "id": "what-s-the-wi-fi-password",
@@ -4659,7 +5000,9 @@
       "durationMs": 1767,
       "heard": "What's the WiFi password?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 220,
+      "tailMs": 140
     },
     "what-s-your-mobile-number": {
       "id": "what-s-your-mobile-number",
@@ -4670,7 +5013,9 @@
       "durationMs": 1527,
       "heard": "What's your mobile number?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 154,
+      "tailMs": 190
     },
     "what-s-your-mobile-phone-number": {
       "id": "what-s-your-mobile-phone-number",
@@ -4681,7 +5026,9 @@
       "durationMs": 1607,
       "heard": "What's your mobile phone number?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 126,
+      "tailMs": 76
     },
     "what-s-your-name": {
       "id": "what-s-your-name",
@@ -4692,7 +5039,9 @@
       "durationMs": 1047,
       "heard": "What's your name?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 156,
+      "tailMs": 114
     },
     "what-should-i-add": {
       "id": "what-should-i-add",
@@ -4703,7 +5052,9 @@
       "durationMs": 1127,
       "heard": "What should I add?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 150,
+      "tailMs": 155
     },
     "what-should-i-call-you": {
       "id": "what-should-i-call-you",
@@ -4714,7 +5065,9 @@
       "durationMs": 1287,
       "heard": "What should I call you?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 156,
+      "tailMs": 137
     },
     "what-we-skipped-is-waiting-in-settings": {
       "id": "what-we-skipped-is-waiting-in-settings",
@@ -4725,7 +5078,9 @@
       "durationMs": 2487,
       "heard": "What we skipped is waiting in settings.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 172,
+      "tailMs": 175
     },
     "when-it-s-in-tap-next": {
       "id": "when-it-s-in-tap-next",
@@ -4736,7 +5091,9 @@
       "durationMs": 2007,
       "heard": "When it's in, tap next.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 152,
+      "tailMs": 175
     },
     "when-it-s-right-say-done": {
       "id": "when-it-s-right-say-done",
@@ -4747,7 +5104,9 @@
       "durationMs": 1847,
       "heard": "When it's right, say done.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 151,
+      "tailMs": 117
     },
     "when-you-find-it-say-it-one-letter-at-a-time-or-tap-skip": {
       "id": "when-you-find-it-say-it-one-letter-at-a-time-or-tap-skip",
@@ -4758,7 +5117,9 @@
       "durationMs": 4007,
       "heard": "When you find it, say it one letter at a time or tap 'Skip'.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 158,
+      "tailMs": 179
     },
     "whenever-you-want-me-just-say-hey-grace": {
       "id": "whenever-you-want-me-just-say-hey-grace",
@@ -4769,6 +5130,21 @@
       "durationMs": 2727,
       "heard": "Whenever you want me, just say, hey, Grace.",
       "match": true,
+      "check": "transcript",
+      "leadMs": 225,
+      "tailMs": 125
+    },
+    "whenever-you-want-to-talk-to-me-just-say-hey-grace": {
+      "id": "whenever-you-want-to-talk-to-me-just-say-hey-grace",
+      "file": "clips/whenever-you-want-to-talk-to-me-just-say-hey-grace.ogg",
+      "text": "Whenever you want to talk to me, just say Hey Grace.",
+      "sha256": "902601463483611821d99fcc7f63b8d3bbe8c605b34e2e8dc997536f150f0ee1",
+      "audioSha256": "985a51856d48aaa0c1d3f2bd6ae409050f5273c12967d6f20a7606f408a54290",
+      "durationMs": 3127,
+      "leadMs": 199,
+      "tailMs": 98,
+      "heard": "Whenever you want to talk to me, just say 'Hey Grace'.",
+      "match": false,
       "check": "transcript"
     },
     "which-one-is-your-wi-fi": {
@@ -4780,7 +5156,9 @@
       "durationMs": 1607,
       "heard": "Which one is your Wi-Fi?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 114,
+      "tailMs": 182
     },
     "which-one-is-yours": {
       "id": "which-one-is-yours",
@@ -4791,7 +5169,9 @@
       "durationMs": 1287,
       "heard": "Which one is yours?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 132,
+      "tailMs": 135
     },
     "while-the-microphone-is-on-your-voice-goes-to-grace-cloud-to": {
       "id": "while-the-microphone-is-on-your-voice-goes-to-grace-cloud-to",
@@ -4801,6 +5181,21 @@
       "audioSha256": "280948f8373ca7b01bc9cfab0ba4534430dd056812e44f2fd01bcdce0f841949",
       "durationMs": 6407,
       "heard": "While the microphone is on, your voice goes to Grace Cloud to be understood and my replies come back to be spoken.",
+      "match": true,
+      "check": "transcript",
+      "leadMs": 131,
+      "tailMs": 166
+    },
+    "without-wi-fi-i-can-t-make-your-account-and-you-can-t-use-me": {
+      "id": "without-wi-fi-i-can-t-make-your-account-and-you-can-t-use-me",
+      "file": "clips/without-wi-fi-i-can-t-make-your-account-and-you-can-t-use-me.ogg",
+      "text": "Without Wi‑Fi, I can’t make your account, and you can’t use me yet.",
+      "sha256": "4022021b0d6fc4c734520fcf256ac9bca4e1285c6f55698adc7a408b162db1cf",
+      "audioSha256": "e7bbdcef5e5bd87a770ad247caca2a46fd17b6d246eec1002d463ef123d1123d",
+      "durationMs": 4407,
+      "leadMs": 143,
+      "tailMs": 166,
+      "heard": "Without Wi-Fi, I can't make your account and you can't use me yet.",
       "match": true,
       "check": "transcript"
     },
@@ -4813,7 +5208,9 @@
       "durationMs": 2727,
       "heard": "Would you like to try again or do this later?",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 196,
+      "tailMs": 91
     },
     "you-can-add-it-any-time-in-settings": {
       "id": "you-can-add-it-any-time-in-settings",
@@ -4824,7 +5221,9 @@
       "durationMs": 2167,
       "heard": "You can add it any time in settings.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 159,
+      "tailMs": 131
     },
     "you-can-add-your-email-and-calendar-any-time-in-settings": {
       "id": "you-can-add-your-email-and-calendar-any-time-in-settings",
@@ -4835,7 +5234,9 @@
       "durationMs": 3607,
       "heard": "You can add your email and calendar anytime in settings.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 93,
+      "tailMs": 101
     },
     "you-can-also-tap-an-answer": {
       "id": "you-can-also-tap-an-answer",
@@ -4846,7 +5247,9 @@
       "durationMs": 1767,
       "heard": "You can also tap an answer.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 133,
+      "tailMs": 143
     },
     "you-can-also-type-it": {
       "id": "you-can-also-type-it",
@@ -4857,18 +5260,9 @@
       "durationMs": 1527,
       "heard": "You can also type it.",
       "match": true,
-      "check": "transcript"
-    },
-    "you-can-just-tell-me-or-tap-an-answer": {
-      "id": "you-can-just-tell-me-or-tap-an-answer",
-      "file": "clips/you-can-just-tell-me-or-tap-an-answer.ogg",
-      "text": "You can just tell me, or tap an answer.",
-      "sha256": "502c45f7c7badadc38fcdcdf3a0b597fdedc4c4552a834457fbc4a8d7c84173a",
-      "audioSha256": "c4feb275e95c526fe58229667c97a63c87e3eba0d88bc0a90d78ec25c0a1937f",
-      "durationMs": 2647,
-      "heard": "You can just tell me, or tap an answer.",
-      "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 155,
+      "tailMs": 164
     },
     "you-can-sign-in-later": {
       "id": "you-can-sign-in-later",
@@ -4879,7 +5273,9 @@
       "durationMs": 1527,
       "heard": "You can sign in later.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 134,
+      "tailMs": 125
     },
     "you-could-say-doctor-on-tuesday-at-ten": {
       "id": "you-could-say-doctor-on-tuesday-at-ten",
@@ -4890,7 +5286,9 @@
       "durationMs": 2967,
       "heard": "You could say 'Doctor on Tuesday at 10'.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 145,
+      "tailMs": 89
     },
     "you-re-all-set": {
       "id": "you-re-all-set",
@@ -4901,7 +5299,9 @@
       "durationMs": 1127,
       "heard": "You're all set.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 157,
+      "tailMs": 149
     },
     "you-re-connected": {
       "id": "you-re-connected",
@@ -4912,7 +5312,9 @@
       "durationMs": 1367,
       "heard": "You're connected.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 118,
+      "tailMs": 118
     },
     "you-re-signed-in": {
       "id": "you-re-signed-in",
@@ -4923,7 +5325,9 @@
       "durationMs": 1127,
       "heard": "You're signed in.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 160,
+      "tailMs": 134
     },
     "your-email-and-calendar-are-connected": {
       "id": "your-email-and-calendar-are-connected",
@@ -4934,7 +5338,9 @@
       "durationMs": 2567,
       "heard": "Your email and calendar are connected.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 144,
+      "tailMs": 154
     },
     "your-email-and-calendar-are-here": {
       "id": "your-email-and-calendar-are-here",
@@ -4945,7 +5351,9 @@
       "durationMs": 2087,
       "heard": "Your email and calendar are here.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 147,
+      "tailMs": 158
     },
     "your-email-your-appointments-your-bills-and-your-family": {
       "id": "your-email-your-appointments-your-bills-and-your-family",
@@ -4956,7 +5364,9 @@
       "durationMs": 4247,
       "heard": "your email, your appointments, your bills and your family.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 146,
+      "tailMs": 169
     },
     "your-grace-account-is-ready": {
       "id": "your-grace-account-is-ready",
@@ -4967,7 +5377,9 @@
       "durationMs": 1687,
       "heard": "Your Grace account is ready.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 147,
+      "tailMs": 196
     },
     "your-new-password-is-saved": {
       "id": "your-new-password-is-saved",
@@ -4978,7 +5390,9 @@
       "durationMs": 1927,
       "heard": "Your new password is saved.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 160,
+      "tailMs": 179
     },
     "your-set-up-couldn-t-be-saved-yet": {
       "id": "your-set-up-couldn-t-be-saved-yet",
@@ -4989,7 +5403,9 @@
       "durationMs": 1927,
       "heard": "Your setup couldn't be saved yet.",
       "match": false,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 127,
+      "tailMs": 136
     },
     "your-wi-fi-networks-are-on-the-screen": {
       "id": "your-wi-fi-networks-are-on-the-screen",
@@ -5000,7 +5416,9 @@
       "durationMs": 2087,
       "heard": "Your Wi-Fi networks are on the screen.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 167,
+      "tailMs": 82
     },
     "your-wi-fi-was-switched-off-so-i-m-turning-it-on": {
       "id": "your-wi-fi-was-switched-off-so-i-m-turning-it-on",
@@ -5011,7 +5429,9 @@
       "durationMs": 3047,
       "heard": "Your WiFi was switched off, so I'm turning it on.",
       "match": true,
-      "check": "transcript"
+      "check": "transcript",
+      "leadMs": 163,
+      "tailMs": 147
     }
   }
 }

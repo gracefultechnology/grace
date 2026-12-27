@@ -87,11 +87,22 @@ pure def alwaysSelectedAttempt(n: NetworkJoin): bool =
 
 ### The password goes from Grace's field to Android only, and Show never shares it with Grace
 
-The person types a network's password in Grace's own field. It goes from
-that field to Grace's join call, which hands it to Android, and nowhere else: never into this model,
-a log, storage or what Grace the assistant can read or say. The only report
-here is whether the field holds anything. Join and the keyboard submit use
-the same guarded action; an empty field cannot start it. Show or Hide changes
+The person types a network's password in Grace's own field, or, in set-up,
+reads it aloud one character at a time to the tablet's own recognizer. Typed,
+it goes from that field to Grace's join call, which hands it to Android.
+Spoken, the tablet's native voice takes the characters down, keeps them in
+its own memory, and hands them to the same join call when she says done; the
+interface learns only how many characters it holds, and shows one dot for
+each. In set-up, a join that fails leaves what she entered in the box, spoken
+or typed, so Try again lets her fix one letter instead of starting over. It is
+wiped as soon as she joins, chooses another network, skips, or leaves the
+Wi-Fi step by any route, Back included. Either way it goes
+nowhere else: never into this model, the interface's code, a log, storage or
+what Grace the assistant can read or say. The only report here is whether
+the field holds anything. Join and the keyboard submit use
+the same guarded action; an empty field cannot start it. A box that
+submits a password it has not reported, as set-up's does, reports it
+held something first. Show or Hide changes
 the person's field only. Grace may explain the controls; she never sees what
 was typed.
 
