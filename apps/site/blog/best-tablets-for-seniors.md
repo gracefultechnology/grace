@@ -4,6 +4,7 @@ description: Compare the real tablet options for an older parent in December 202
 slug: best-tablets-for-seniors
 keywords: best tablet for seniors, tablet for seniors, ipad for seniors, simple tablets for seniors, best tablet for elderly parents, grandpad reviews, senior friendly tablet
 published: 2026-12-30
+form: waitlist
 summary: An honest comparison of tablets for older adults, with current prices, monthly fees and setup steps.
 ---
 

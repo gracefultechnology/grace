@@ -54,6 +54,15 @@ ol.sources{font-size:16px;line-height:1.55;color:var(--soft);overflow-wrap:anywh
 .cta h2{margin:0;font-size:24px}
 .cta p{max-width:58ch}
 .cta .btn{margin-top:18px}
+.cta form{display:grid;gap:12px;max-width:440px;margin-top:18px}
+.cta label{font-weight:700}
+.cta input[type="email"]{min-height:50px;padding:0 14px;border:1.5px solid rgb(74 52 40 / 60%);border-radius:12px;background:#fff;color:var(--ink);font:inherit}
+.cta fieldset{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0;padding:0;border:0}
+.cta legend{padding:0 0 6px;font-weight:700}
+.cta fieldset label{display:inline-flex;align-items:center;gap:6px;min-height:40px;font-weight:400}
+.cta .trap{position:absolute;left:-9999px}
+.cta .error{margin:0;font-weight:700}
+.cta button{justify-self:start;border:0;color:var(--ink);font-family:inherit;font-weight:700;cursor:pointer}
 .more h2{font-size:24px}
 .cards{list-style:none;margin:24px 0 0;padding:0;display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}
 .cards a{display:flex;flex-direction:column;height:100%;padding:22px;border-radius:18px;background:#fff;box-shadow:0 0 0 1px rgb(60 70 110 / 10%),0 4px 14px rgb(60 70 110 / 8%);color:var(--body);text-decoration:none}
