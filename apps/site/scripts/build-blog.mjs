@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -43,7 +43,7 @@ export function inline(text) {
   for (const m of text.matchAll(token)) {
     out += esc(text.slice(last, m.index));
     if (m[1] !== undefined) {
-      const external = /^https?:\/\//.test(m[2]) && !m[2].startsWith(ORIGIN);
+      const external = /^https?:\/\//.test(m[2]) && new URL(m[2]).origin !== ORIGIN;
       out += `<a href="${esc(m[2])}"${external ? ' rel="noopener"' : ""}>${inline(m[1])}</a>`;
     } else if (m[3] !== undefined) out += `<strong>${inline(m[3])}</strong>`;
     else out += `<code>${esc(m[4])}</code>`;
@@ -418,8 +418,7 @@ async function renderCards(all) {
     (p) => p && existsSync(p),
   );
   if (!chrome) throw new Error("Set CHROME_PATH to a Chrome or Chromium binary to render share cards.");
-  const work = join(tmpdir(), `grace-blog-og-${process.pid}`);
-  await mkdir(work, { recursive: true });
+  const work = await mkdtemp(join(tmpdir(), "grace-blog-og-"));
   await mkdir(join(pub, "blog/og"), { recursive: true });
   const jobs = [["blog", "The Grace Blog", "Guides for families helping an aging parent"], ...all.map((a) => [a.slug, "The Grace Blog", a.title])];
   for (const [name, label, title] of jobs) {

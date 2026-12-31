@@ -49,7 +49,7 @@ test('every article is published with its own search and share metadata', async 
     assert.equal(meta(html, 'property', 'og:type'), 'article');
     assert.equal(meta(html, 'property', 'og:image'), a.image);
     assert.equal(meta(html, 'name', 'twitter:card'), 'summary_large_image');
-    assert.equal(meta(html, 'name', 'description').replace(/&amp;/g, '&').replace(/&quot;/g, '"'), a.description);
+    assert.equal(meta(html, 'name', 'description').replace(/&quot;/g, '"').replace(/&amp;/g, '&'), a.description);
     const png = await fs.readFile(new URL(`blog/og/${a.slug}.png`, pub));
     assert.equal(png.readUInt32BE(16), 1200);
     assert.equal(png.readUInt32BE(20), 630);

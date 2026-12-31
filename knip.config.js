@@ -11,6 +11,7 @@
 //   apps ffmpeg, ffprobe                    system media binaries scripts/onboarding-voice.ts runs to encode and time the offline voice
 //   cli ffmpeg, ffprobe                     system media binaries packages/cli/src/lib/video-media.ts invokes for H.264 showcase recordings
 //   cli entry test/{service,mediawiki}-*.ts standalone verification scripts invoked directly by node and Python Browser Use runners
+//   site entry public/signup.js           the script the /pilot and /waitlist pages load by its address
 import vibelang from "vibelang/knip"
 
 export default {
@@ -167,6 +168,19 @@ export default {
         "pg_config",
         "redis-cli",
         "redis-server"
+      ]
+    },
+    "apps/site": {
+      "entry": [
+        "public/signup.js",
+        "scripts/*.mjs",
+        "test/*.test.mjs"
+      ],
+      "project": [
+        "public/*.js",
+        "scripts/**/*.mjs",
+        "src/**/*.js",
+        "test/**/*.mjs"
       ]
     }
   }

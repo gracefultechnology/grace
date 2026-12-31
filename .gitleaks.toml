@@ -22,3 +22,9 @@ paths = [
   '''^vibestack/testing/test/core-tooling-audit\.test\.ts$''',
   '''^vibestack/selftests/emulate-qa\.ts$''',
 ]
+
+[[allowlists]]
+description = "A cited Uniform Law Commission page address in the password-manager blog article, not a key"
+paths = ['''^apps/site/(?:blog/password-manager-for-seniors\.md|public/blog/password-manager-for-seniors/index\.html)$''']
+regexTarget = "line"
+regexes = ['''uniformlaws\.org/committees/community-home\?CommunityKey=''']
