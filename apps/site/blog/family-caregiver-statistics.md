@@ -242,7 +242,7 @@ Yes, for eligible employees. FMLA provides up to 12 workweeks of unpaid, job-pro
 
 ## Cite this page
 
-Graceful Technology. "Family Caregiver Statistics 2026: Numbers, Costs and Burnout." December 30, 2026. https://graceful.technology/blog/family-caregiver-statistics/
+Graceful Technology. "Family Caregiver Statistics 2026: Numbers, Costs and Burnout." December 30, 2026. https://graceforseniors.com/blog/family-caregiver-statistics/
 
 Each figure above links to the original source. When you quote one, cite the original source as well.
 

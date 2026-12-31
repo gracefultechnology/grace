@@ -8,7 +8,7 @@ import { GOOGLE_TAG } from "../src/lib.js";
 
 export { GOOGLE_TAG };
 
-export const ORIGIN = "https://graceful.technology";
+export const ORIGIN = "https://graceforseniors.com";
 const SITE_NAME = "Grace";
 const BLOG_TITLE = "The Grace Blog: guides for families helping an aging parent";
 const BLOG_DESCRIPTION =
@@ -372,6 +372,10 @@ export function sitemap(all) {
   ].join("\n")}\n</urlset>\n`;
 }
 
+export function robots() {
+  return `User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/\n\nSitemap: ${ORIGIN}/sitemap.xml\n`;
+}
+
 export function feed(all) {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
@@ -410,7 +414,7 @@ h1{margin:16px 0 0;font-size:${title.length > 58 ? 58 : 66}px;line-height:1.08;f
 .dot{width:8px;height:8px;border-radius:50%;background:#9D8BF0}</style></head><body><div class="glow"></div><div class="in">
 <img src="${pathToFileURL(join(pub, "logo.svg")).href}" alt="">
 <div class="label">${esc(label)}</div><h1>${esc(title)}</h1>
-<div class="foot"><span>graceful.technology/blog</span><span class="dot"></span><span>Sourced guides for families</span></div>
+<div class="foot"><span>graceforseniors.com/blog</span><span class="dot"></span><span>Sourced guides for families</span></div>
 </div></body></html>`;
 
 async function renderCards(all) {
@@ -453,6 +457,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   await writeFile(join(pub, "blog/index.html"), indexPage(all));
   await writeFile(join(pub, "blog/feed.xml"), feed(all));
   await writeFile(join(pub, "sitemap.xml"), sitemap(all));
+  await writeFile(join(pub, "robots.txt"), robots());
   if (process.argv.includes("--og")) await renderCards(all);
-  process.stdout.write(`Built ${all.length} articles, the blog index, feed.xml and sitemap.xml${process.argv.includes("--og") ? ", and share cards" : ""}\n`);
+  process.stdout.write(`Built ${all.length} articles, the blog index, feed.xml, sitemap.xml and robots.txt${process.argv.includes("--og") ? ", and share cards" : ""}\n`);
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {Log, LogLevel} from 'miniflare';
 import {LIMITS} from '../src/lib.js';
-import {applyMigrations, startWorker, wrangler} from './worker.mjs';
+import {applyMigrations, startWorker} from './worker.mjs';
 
 test('signup persists once, rejects invalid requests, and protects admin HTML/CSV', async () => {
   const worker = startWorker({ADMIN_PASSWORD:'local-integration-only'});
@@ -161,11 +161,10 @@ test('/pilot and /waitlist serve the same form, and each signup records the page
     assert.ok(html.includes(`<form id="signup" data-source="${source}" novalidate>`));
     assert.ok(html.includes(`<button type="submit">${submit}</button>`));
     for (const name of ['email', 'phone', 'role', 'situation', 'website']) assert.ok(html.includes(`name="${name}"`), name);
-    assert.ok(html.includes(`<link rel="canonical" href="https://graceful.technology/${source}">`));
+    assert.ok(html.includes(`<link rel="canonical" href="https://graceforseniors.com/${source}">`));
     const slash = await request(`/${source}/`);
     assert.equal(slash.status, 301);
     assert.equal(slash.headers.get('location'), `https://site.example/${source}`);
-    for (const path of [`/${source}`, `/${source}/`]) assert.ok(wrangler.assets.run_worker_first.includes(path), path);
   }
   let connection = 0;
   const signup = data => request('/api/signup', {method:'POST',

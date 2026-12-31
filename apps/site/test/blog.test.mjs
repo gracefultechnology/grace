@@ -1,8 +1,8 @@
 import {test} from 'vitest';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import {GOOGLE_TAG, ORIGIN, articlePage, feed, indexPage, loadArticles, render, sitemap} from '../scripts/build-blog.mjs';
-import {ALIAS_HOSTS, CANONICAL_HOST} from '../src/lib.js';
+import {GOOGLE_TAG, ORIGIN, articlePage, feed, indexPage, loadArticles, render, robots, sitemap} from '../scripts/build-blog.mjs';
+import {ALIAS_HOSTS, CANONICAL_HOST, canonicalRedirect} from '../src/lib.js';
 import {startWorker, wrangler} from './worker.mjs';
 
 const pub = new URL('../public/', import.meta.url);
@@ -30,7 +30,8 @@ test('every article is published with its own search and share metadata', async 
   assert.equal(map, sitemap(all));
   assert.equal(await read('blog/feed.xml'), feed(all));
   assert.equal(await read('blog/index.html'), indexPage(all));
-  assert.match(await read('robots.txt'), new RegExp(`Sitemap: ${ORIGIN}/sitemap.xml`));
+  assert.equal(await read('robots.txt'), robots());
+  assert.match(robots(), /\nSitemap: https:\/\/graceforseniors\.com\/sitemap\.xml\n$/);
   for (const a of all) {
     const html = await read(`blog/${a.slug}/index.html`);
     assert.equal(html, articlePage(a, all), `${a.slug} is stale: run npm run site:blog`);
@@ -79,16 +80,37 @@ test('the homepage, both signup pages and every blog page carry the Google tag o
   for (const path of ['/pilot', '/waitlist']) assert.equal((await (await worker.dispatchFetch(`https://site.example${path}`)).text()).split(GOOGLE_TAG).length, 2, path);
 });
 
-test('the other domains redirect blog URLs to the canonical host', async () => {
+test('graceforseniors.com is the main address and every other domain redirects to it once', async () => {
+  assert.equal(ORIGIN, 'https://graceforseniors.com');
   assert.equal(new URL(ORIGIN).hostname, CANONICAL_HOST);
   assert.deepEqual(wrangler.routes.map(route => route.pattern).filter(host => host !== CANONICAL_HOST).sort(), [...ALIAS_HOSTS].sort());
-  for (const path of ['/blog', '/blog/*']) assert.ok(wrangler.assets.run_worker_first.includes(path), path);
+  assert.equal(wrangler.assets.run_worker_first, true, 'The Worker must see every request to redirect by host');
   const worker = startWorker({});
+  const request = url => worker.dispatchFetch(url, {redirect:'manual'});
   for (const host of ALIAS_HOSTS) {
-    const moved = await worker.dispatchFetch(`https://${host}/blog/rides-for-seniors/?ref=x`, {redirect:'manual'});
-    assert.equal(moved.status, 301);
-    assert.equal(moved.headers.get('location'), `${ORIGIN}/blog/rides-for-seniors/?ref=x`);
+    for (const path of ['/', '/blog', '/blog/rides-for-seniors/?ref=x', '/pilot', '/waitlist?utm_source=ad', '/sitemap.xml', '/og-image.png']) {
+      const moved = await request(`https://${host}${path}`);
+      assert.equal(moved.status, 301, host + path);
+      assert.equal(moved.headers.get('location'), `${ORIGIN}${path}`, host + path);
+      assert.equal(canonicalRedirect(new URL(moved.headers.get('location')), ALIAS_HOSTS), null, 'The target does not redirect again');
+    }
   }
-  const index = await worker.dispatchFetch('https://graceforseniors.com/blog', {redirect:'manual'});
-  assert.equal(index.headers.get('location'), `${ORIGIN}/blog`);
+  const guide = await request('https://graceful.technology/blog/rides-for-seniors/');
+  assert.equal(guide.status, 301);
+  assert.equal(guide.headers.get('location'), 'https://graceforseniors.com/blog/rides-for-seniors/');
+  for (const path of ['/pilot', '/waitlist']) {
+    const page = await request(`https://graceforseniors.com${path}`);
+    assert.equal(page.status, 200, path);
+    assert.ok((await page.text()).includes(`<link rel="canonical" href="https://graceforseniors.com${path}">`), path);
+  }
+});
+
+test('form posts, the Google return flow and site verification answer on every domain without a redirect', async () => {
+  const worker = startWorker({});
+  for (const host of [CANONICAL_HOST, ...ALIAS_HOSTS]) {
+    const request = (path, init) => worker.dispatchFetch(`https://${host}${path}`, {redirect:'manual', ...init});
+    for (const path of ['/.well-known/assetlinks.json', '/auth/google/return?error=x&state=s', '/auth/google/return.js', '/google39f109479446be9f.html']) assert.equal((await request(path)).status, 200, host + path);
+    assert.equal((await request('/api/signup', {method:'POST', headers:{'Content-Type':'text/plain'}, body:'x'})).status, 415, host);
+    assert.equal((await request('/admin')).status, 503, host);
+  }
 });

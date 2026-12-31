@@ -88,7 +88,7 @@ Claris Companion is an 11-inch Android tablet managed remotely by family. [The W
 
 ### Grace
 
-Disclosure: this blog is published by Graceful Technology, the maker of Grace. [Grace](https://graceful.technology/) is a tablet with a built-in assistant that walks an older adult step by step through tasks on any website, such as paying a bill, refilling a prescription or booking an appointment. It also helps with email and calendar, includes a password manager, and has a companion app for family. As of December 2026 it is in a small pilot and is not yet on sale. There is a waitlist on its site. Because you cannot buy it today, it should not be the basis for a decision you need to make now.
+Disclosure: this blog is published by Graceful Technology, the maker of Grace. [Grace](https://graceforseniors.com/) is a tablet with a built-in assistant that walks an older adult step by step through tasks on any website, such as paying a bill, refilling a prescription or booking an appointment. It also helps with email and calendar, includes a password manager, and has a companion app for family. As of December 2026 it is in a small pilot and is not yet on sale. There is a waitlist on its site. Because you cannot buy it today, it should not be the basis for a decision you need to make now.
 
 ## How to set up an iPad for an older parent
 
@@ -163,4 +163,4 @@ On an iPad, you can request remote control during a one-to-one FaceTime call if 
 15. Consumer Cellular. [GrandPad Powered by Consumer Cellular](https://www.consumercellular.com/shopping/details/grandpad/details). 2026.
 16. Claris Healthcare. [Claris Companion: Buy Now](https://clarishealthcare.com/claris-companion/claris-for-family/buy-now/). 2026.
 17. Claris Healthcare. [Claris Companion for Family](https://clarishealthcare.com/claris-companion/claris-for-family). 2026.
-18. Graceful Technology. [Grace](https://graceful.technology/). 2026.
+18. Graceful Technology. [Grace](https://graceforseniors.com/). 2026.

@@ -6,7 +6,7 @@ const appId = 'technology.graceful.grace';
 
 test('assetlinks names only the Grace app; the return page keeps the code on the device', async () => {
   const worker = startWorker({});
-  const request = (path, init) => worker.dispatchFetch(`https://graceful.technology${path}`, init);
+  const request = (path, init) => worker.dispatchFetch(`https://graceforseniors.com${path}`, init);
   const links = await request('/.well-known/assetlinks.json');
   assert.equal(links.status, 200);
   assert.match(links.headers.get('content-type'), /^application\/json/);

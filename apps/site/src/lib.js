@@ -343,10 +343,9 @@ ${body}
 }
 
 export const GOOGLE_TAG = `<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}(function(){var z="",c=null;try{z=Intl.DateTimeFormat().resolvedOptions().timeZone||"";c=localStorage.getItem("grace-analytics")}catch(e){}var eu=z.indexOf("Europe/")==0||z.indexOf("Atlantic/")==0;gtag("consent","default",{ad_storage:"denied",ad_user_data:"denied",ad_personalization:"denied",analytics_storage:c=="yes"||(!eu&&c!="no")?"granted":"denied"});if(eu&&!c)addEventListener("DOMContentLoaded",function(){var b=document.createElement("div");b.setAttribute("role","region");b.setAttribute("aria-label","Cookie choice");b.style.cssText="position:fixed;left:16px;right:16px;bottom:16px;z-index:99;max-width:560px;margin:auto;padding:16px 18px;border-radius:14px;background:#17161c;color:#fff;font:16px/1.45 system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.25)";var p=document.createElement("p");p.style.margin="0 0 12px";p.textContent="May we use Google Analytics cookies to count visits to this site?";b.appendChild(p);[["Allow","yes"],["No thanks","no"]].forEach(function(o){var k=document.createElement("button");k.type="button";k.textContent=o[0];k.style.cssText="font:inherit;font-weight:600;margin-right:10px;padding:8px 16px;border-radius:999px;border:1px solid #fff;cursor:pointer;background:"+(o[1]=="yes"?"#fff;color:#17161c":"transparent;color:#fff");k.onclick=function(){try{localStorage.setItem("grace-analytics",o[1])}catch(e){}if(o[1]=="yes")gtag("consent","update",{analytics_storage:"granted"});b.remove()};b.appendChild(k)});document.body.appendChild(b)})})();gtag("js",new Date());addEventListener("load",function(){(window.requestIdleCallback||function(f){f()})(function(){var s=document.createElement("script");s.async=true;s.src="https://www.googletagmanager.com/gtm.js?id=GTM-KKDQCLL4";document.head.appendChild(s)})})</script>`;
-export const CANONICAL_HOST = "graceful.technology";
-export const ALIAS_HOSTS = ["www.graceful.technology", "gracefultechnology.com", "www.gracefultechnology.com", "graceforseniors.com", "www.graceforseniors.com", "askgraceful.com", "www.askgraceful.com", "mynameisgrace.com", "www.mynameisgrace.com"];
-export function blogRedirect(url, hosts) {
-  if (url.pathname !== "/blog" && !url.pathname.startsWith("/blog/")) return null;
-  if (url.hostname === CANONICAL_HOST || !hosts.includes(url.hostname)) return null;
+export const CANONICAL_HOST = "graceforseniors.com";
+export const ALIAS_HOSTS = ["www.graceforseniors.com", "graceful.technology", "www.graceful.technology", "gracefultechnology.com", "www.gracefultechnology.com", "askgraceful.com", "www.askgraceful.com", "mynameisgrace.com", "www.mynameisgrace.com"];
+export function canonicalRedirect(url, hosts) {
+  if (!hosts.includes(url.hostname)) return null;
   return `https://${CANONICAL_HOST}${url.pathname}${url.search}`;
 }

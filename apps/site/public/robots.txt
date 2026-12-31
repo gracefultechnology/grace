@@ -3,4 +3,4 @@ Allow: /
 Disallow: /admin
 Disallow: /api/
 
-Sitemap: https://graceful.technology/sitemap.xml
+Sitemap: https://graceforseniors.com/sitemap.xml
