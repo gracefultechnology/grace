@@ -338,7 +338,7 @@ export function articlePage(a, all) {
 <meta property="article:section" content="Senior care">
 <meta name="author" content="${AUTHOR}">
 `;
-  return `${head({ title: `${a.title} | Grace`, description: a.description, url: a.url, image: a.image, imageAlt: a.title, type: "article", extra, graph })}<main id="main" class="wrap">
+  return `${head({ title: a.title.length > 57 ? a.title : `${a.title} | Grace`, description: a.description, url: a.url, image: a.image, imageAlt: a.title, type: "article", extra, graph })}<main id="main" class="wrap">
 <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Home</a> <span aria-hidden="true">/</span> <a href="/blog/">Blog</a></nav>
 <article>
 <h1>${esc(a.title)}</h1>
