@@ -60,7 +60,7 @@ verification and a security assessment.
 · [Gmail scopes](https://developers.google.com/workspace/gmail/api/auth/scopes).
 
 The deployment targets `app.graceforseniors.com` for Grace and
-`api.graceforseniors.com` for its API. The marketing site retains the apex.
+`api.graceforseniors.com` for its API. The [marketing site](#marketing-site) retains the apex.
 Use `pnpm --filter @grace/cloud bundle` to build the UI and dry-run the Worker.
 The production command is `pnpm --filter @grace/cloud deploy` after the Grace
 database, Cloudflare bindings, provider registrations and launch journeys are ready.
@@ -155,6 +155,39 @@ or `legacy-conflict` is refused after the update. Send it as a new request.
 The reference documentation for Vibestack follows.
 
 <div align="center">
+
+## Marketing site
+
+`apps/site` is the public site on graceforseniors.com, graceful.technology and the other
+Grace domains: the Cloudflare Worker `grace-landing` with static assets in `public/`.
+Run it with `pnpm --filter @grace/site dev` (port 4193), test it with
+`pnpm --filter @grace/site test`, and publish it with `pnpm --filter @grace/site deploy`.
+
+- **Homepage.** `public/index.html` is the exported landing-page design. Its
+  "Join the pilot" buttons link to `/pilot`, and an old `/#pilot` link goes there too.
+- **Signup pages.** `/pilot` and `/waitlist` show one form (email, optional phone,
+  senior / caregiver / other, optional note); only the heading and button text differ.
+  The Worker renders both from `src/signup-page.js`, styled by `public/signup.css`, and
+  `public/signup.js` posts the form to `POST /api/signup` with the page as `source`.
+- **Signups.** The Worker validates each one, stores it in the D1 database
+  `grace-signups` (one row per email), limits a connection to 5 an hour, and emails
+  `NOTIFY_TO`. The `source` column holds `pilot`, `waitlist`, or both once the same
+  email has used each page. Apply schema changes in `migrations/` with
+  `wrangler d1 migrations apply grace-signups --remote` from `apps/site` before deploying
+  code that needs them.
+- **Account details.** The repository is public, so `wrangler.jsonc` names no account or
+  address. Wrangler reads `CLOUDFLARE_ACCOUNT_ID` from the ignored `apps/site/.env`, and
+  the notification addresses `NOTIFY_FROM` and `NOTIFY_TO` are Worker secrets, set once
+  with `wrangler secret put` and kept across deploys.
+- **Admin.** `/admin` lists signups and `/admin/signups.csv` downloads them, behind HTTP
+  Basic auth checked against the Worker secret `ADMIN_PASSWORD`; without the secret it
+  answers 503.
+- **Blog.** `/blog` is generated from the Markdown articles in `blog/` by
+  `pnpm --filter @grace/site blog`; add `-- --og` to redraw the share cards. Commit the
+  output in `public/blog/` and `public/sitemap.xml` with the article: a test fails when a
+  published page is stale.
+- **Share card and icons.** `pnpm --filter @grace/site assets` redraws
+  `public/og-image.png` from `og/og-image.html` and the icons from `public/favicon.svg`.
 
 # Vibestack
 

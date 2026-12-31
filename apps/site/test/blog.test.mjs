@@ -1,0 +1,94 @@
+import {test} from 'vitest';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import {GOOGLE_TAG, ORIGIN, articlePage, feed, indexPage, loadArticles, render, sitemap} from '../scripts/build-blog.mjs';
+import {ALIAS_HOSTS, CANONICAL_HOST} from '../src/lib.js';
+import {startWorker, wrangler} from './worker.mjs';
+
+const pub = new URL('../public/', import.meta.url);
+const read = path => fs.readFile(new URL(path, pub), 'utf8');
+const meta = (html, attr, name) => new RegExp(`<meta ${attr}="${name}" content="([^"]*)"`).exec(html)?.[1];
+const graphs = html => [...html.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/gs)].map(m => JSON.parse(m[1]));
+
+test('the Markdown subset renders links, lists, tables and the FAQ', () => {
+  const out = render('Text with [a source](https://example.test/a_(b)) and **bold** <b>.\n\n## Key facts\n\n- One\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n1. First\n   - [ ] nested\n\n## Frequently asked questions\n\n### Is it safe?\n\nYes. [Read more](/blog/x/).\n');
+  assert.match(out.html, /<a href="https:\/\/example\.test\/a_\(b\)" rel="noopener">a source<\/a>/);
+  assert.match(out.html, /&lt;b&gt;/);
+  assert.match(out.html, /<ul class="facts"><li>One<\/li><\/ul>/);
+  assert.match(out.html, /<th scope="col">A<\/th>/);
+  assert.match(out.html, /<ol><li>First<ul class="check"><li>nested<\/li><\/ul><\/li><\/ol>/);
+  assert.deepEqual(out.faq, [{question: 'Is it safe?', answer: 'Yes. Read more.'}]);
+  assert.deepEqual(out.headings.map(h => h.id), ['key-facts', 'frequently-asked-questions']);
+});
+
+test('every article is published with its own search and share metadata', async () => {
+  const all = await loadArticles();
+  assert.ok(all.length >= 10);
+  const titles = new Set();
+  const descriptions = new Set();
+  const map = await read('sitemap.xml');
+  assert.equal(map, sitemap(all));
+  assert.equal(await read('blog/feed.xml'), feed(all));
+  assert.equal(await read('blog/index.html'), indexPage(all));
+  assert.match(await read('robots.txt'), new RegExp(`Sitemap: ${ORIGIN}/sitemap.xml`));
+  for (const a of all) {
+    const html = await read(`blog/${a.slug}/index.html`);
+    assert.equal(html, articlePage(a, all), `${a.slug} is stale: run npm run site:blog`);
+    assert.ok(a.title.length <= 65, `${a.slug} title is ${a.title.length} characters`);
+    assert.ok(a.description.length >= 110 && a.description.length <= 160, `${a.slug} description is ${a.description.length} characters`);
+    assert.ok(a.words >= 1200, `${a.slug} has ${a.words} words`);
+    assert.ok(a.faq.length >= 3, `${a.slug} needs a FAQ`);
+    assert.ok(a.headings.some(h => h.id === 'sources'), `${a.slug} needs sources`);
+    assert.ok((a.html.match(/href="https:\/\//g) ?? []).length >= 8, `${a.slug} cites too few sources`);
+    assert.ok(/href="\/blog\/[a-z0-9-]+\/"/.test(a.html), `${a.slug} links to no other article`);
+    titles.add(a.title);
+    descriptions.add(a.description);
+    assert.equal((html.match(/<h1[ >]/g) ?? []).length, 1);
+    assert.equal(/<link rel="canonical" href="([^"]+)">/.exec(html)[1], a.url);
+    assert.equal(meta(html, 'property', 'og:url'), a.url);
+    assert.equal(meta(html, 'property', 'og:type'), 'article');
+    assert.equal(meta(html, 'property', 'og:image'), a.image);
+    assert.equal(meta(html, 'name', 'twitter:card'), 'summary_large_image');
+    assert.equal(meta(html, 'name', 'description').replace(/&quot;/g, '"').replace(/&amp;/g, '&'), a.description);
+    const png = await fs.readFile(new URL(`blog/og/${a.slug}.png`, pub));
+    assert.equal(png.readUInt32BE(16), 1200);
+    assert.equal(png.readUInt32BE(20), 630);
+    const [graph] = graphs(html);
+    const types = graph['@graph'].map(node => node['@type']);
+    assert.deepEqual(types.slice(0, 4), ['Organization', 'WebSite', 'BlogPosting', 'BreadcrumbList']);
+    const post = graph['@graph'][2];
+    assert.equal(post.headline, a.title);
+    assert.equal(post.datePublished, `${a.published}T12:00:00Z`);
+    assert.ok(map.includes(`<loc>${a.url}</loc>`));
+  }
+  assert.equal(titles.size, all.length);
+  assert.equal(descriptions.size, all.length);
+});
+
+test('the homepage keeps one JSON-LD block and announces the feed', async () => {
+  const home = await read('index.html');
+  const head = home.slice(0, home.indexOf('</head>'));
+  assert.equal(graphs(head).length, 1);
+  assert.match(head, /type="application\/rss\+xml"/);
+});
+
+test('the homepage, both signup pages and every blog page carry the Google tag once', async () => {
+  const pages = ['index.html', 'blog/index.html', ...(await loadArticles()).map(article => `blog/${article.slug}/index.html`)];
+  for (const page of pages) assert.equal((await read(page)).split(GOOGLE_TAG).length, 2, page);
+  const worker = startWorker({});
+  for (const path of ['/pilot', '/waitlist']) assert.equal((await (await worker.dispatchFetch(`https://site.example${path}`)).text()).split(GOOGLE_TAG).length, 2, path);
+});
+
+test('the other domains redirect blog URLs to the canonical host', async () => {
+  assert.equal(new URL(ORIGIN).hostname, CANONICAL_HOST);
+  assert.deepEqual(wrangler.routes.map(route => route.pattern).filter(host => host !== CANONICAL_HOST).sort(), [...ALIAS_HOSTS].sort());
+  for (const path of ['/blog', '/blog/*']) assert.ok(wrangler.assets.run_worker_first.includes(path), path);
+  const worker = startWorker({});
+  for (const host of ALIAS_HOSTS) {
+    const moved = await worker.dispatchFetch(`https://${host}/blog/rides-for-seniors/?ref=x`, {redirect:'manual'});
+    assert.equal(moved.status, 301);
+    assert.equal(moved.headers.get('location'), `${ORIGIN}/blog/rides-for-seniors/?ref=x`);
+  }
+  const index = await worker.dispatchFetch('https://graceforseniors.com/blog', {redirect:'manual'});
+  assert.equal(index.headers.get('location'), `${ORIGIN}/blog`);
+});
