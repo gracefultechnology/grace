@@ -213,7 +213,7 @@ CMS data shows about 6.4 million Medicare fee-for-service beneficiaries used tel
 
 ## Cite this page
 
-Graceful Technology. "Technology for Seniors: 2026 Statistics on Use and AI." December 30, 2026. https://graceful.technology/blog/technology-for-seniors-statistics/
+Graceful Technology. "Technology for Seniors: 2026 Statistics on Use and AI." December 30, 2026. https://graceforseniors.com/blog/technology-for-seniors-statistics/
 
 Each figure above links to the original source. When you quote one, cite the original source as well.
 

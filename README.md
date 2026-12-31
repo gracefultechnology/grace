@@ -158,8 +158,9 @@ The reference documentation for Vibestack follows.
 
 ## Marketing site
 
-`apps/site` is the public site on graceforseniors.com, graceful.technology and the other
-Grace domains: the Cloudflare Worker `grace-landing` with static assets in `public/`.
+`apps/site` is the public site on graceforseniors.com: the Cloudflare Worker `grace-landing`
+with static assets in `public/`. graceful.technology and the other Grace domains redirect
+there, keeping the path and query.
 Run it with `pnpm --filter @grace/site dev` (port 4193), test it with
 `pnpm --filter @grace/site test`, and publish it with `pnpm --filter @grace/site deploy`.
 

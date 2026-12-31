@@ -7,7 +7,7 @@
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*", "/admin", "/admin/*", "/.well-known/assetlinks.json", "/auth/google/return", "/auth/google/return.js", "/blog", "/blog/*", "/pilot", "/pilot/", "/waitlist", "/waitlist/", "/google39f109479446be9f.html"]
+    "run_worker_first": true
   },
   "d1_databases": [
     { "binding": "DB", "database_name": "grace-signups", "database_id": "a612ca41-6f2d-4d20-827b-079f88504781", "migrations_dir": "migrations" }
@@ -16,12 +16,14 @@
     { "name": "NOTIFY" }
   ],
   "routes": [
+    // graceforseniors.com is the main address and stays first: `wrangler dev` answers as the first route's host.
+    // Every other domain redirects to it (src/lib.js), so each must remain a custom domain here.
+    { "pattern": "graceforseniors.com", "custom_domain": true },
+    { "pattern": "www.graceforseniors.com", "custom_domain": true },
     { "pattern": "graceful.technology", "custom_domain": true },
     { "pattern": "www.graceful.technology", "custom_domain": true },
     { "pattern": "gracefultechnology.com", "custom_domain": true },
     { "pattern": "www.gracefultechnology.com", "custom_domain": true },
-    { "pattern": "graceforseniors.com", "custom_domain": true },
-    { "pattern": "www.graceforseniors.com", "custom_domain": true },
     { "pattern": "askgraceful.com", "custom_domain": true },
     { "pattern": "www.askgraceful.com", "custom_domain": true },
     { "pattern": "mynameisgrace.com", "custom_domain": true },

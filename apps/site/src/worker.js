@@ -3,7 +3,7 @@ import {
   ALIAS_HOSTS,
   LIMITS,
   RATE_LIMIT,
-  blogRedirect,
+  canonicalRedirect,
   buildNotificationEmail,
   checkAdminAuth,
   hashIp,
@@ -47,10 +47,12 @@ export default {
     if (path === `${GOOGLE_RETURN_PATH}.js`) return returnScript();
 
     if (path === GOOGLE_VERIFICATION) return new Response(`google-site-verification: ${GOOGLE_VERIFICATION.slice(1)}`, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+    // The paths above answer on every domain: a redirect would turn a form post into a GET,
+    // and Android refuses an assetlinks.json that redirects.
+    const canonical = canonicalRedirect(url, ALIAS_HOSTS);
+    if (canonical) return Response.redirect(canonical, 301);
     const signup = signupPage(url);
     if (signup) return signup;
-    const canonical = blogRedirect(url, ALIAS_HOSTS);
-    if (canonical) return Response.redirect(canonical, 301);
 
     return env.ASSETS.fetch(request);
   },
