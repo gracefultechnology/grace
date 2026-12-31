@@ -258,6 +258,29 @@ const CTA = `<aside class="cta" aria-label="About Grace">
 <a class="btn primary" href="/pilot">Join the pilot</a>
 </aside>`;
 
+const WAITLIST = `<aside class="cta" aria-label="Join the Grace waitlist">
+<h2>Join the Grace waitlist</h2>
+<p>Grace is a tablet with a built-in helper. It guides your parent through bills, email and websites one step at a time, and they press every button. Be first to hear about our pilot program and the launch.</p>
+<form id="signup" data-source="waitlist" novalidate>
+<label for="signup-email">Your email</label>
+<input id="signup-email" name="email" type="email" autocomplete="email" maxlength="254" placeholder="name@example.com" required>
+<fieldset>
+<legend>Are you a senior, a caregiver, or something else?</legend>
+<label><input type="radio" name="role" value="senior">Senior</label>
+<label><input type="radio" name="role" value="caregiver">Caregiver</label>
+<label><input type="radio" name="role" value="other">Other</label>
+</fieldset>
+<div class="trap" aria-hidden="true"><label for="signup-website">Leave this field empty</label><input id="signup-website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
+<p id="signup-error" class="error" role="alert" hidden></p>
+<noscript><p class="error">This form needs JavaScript turned on. You can also <a href="/waitlist">join on the waitlist page</a>.</p></noscript>
+<button class="btn primary" type="submit">Join the waitlist</button>
+</form>
+<div id="signup-done" role="status" tabindex="-1" hidden>
+<p><strong>You're on the list.</strong> We'll write to <strong id="signup-done-email"></strong> with next steps.</p>
+</div>
+<script src="/signup.js" defer></script>
+</aside>`;
+
 const FOOT = `<footer class="foot"><div class="bar">
 <span class="co">Graceful Technology</span>
 <nav aria-label="Footer"><a href="/">Home</a><a href="/blog/">Blog</a><a href="/blog/feed.xml">RSS</a><a href="https://legal.graceforseniors.com/terms">Terms of Service</a><a href="https://legal.graceforseniors.com/privacy">Privacy Policy</a></nav>
@@ -322,7 +345,7 @@ export function articlePage(a, all) {
 ${a.html.slice(0, tocAt)}<nav class="toc" aria-label="On this page"><h2>On this page</h2><ol>${toc.map((h) => `<li><a href="#${h.id}">${esc(h.text)}</a></li>`).join("")}</ol></nav>
 ${a.html.slice(tocAt)}
 </article>
-${CTA}
+${a.form === "waitlist" ? WAITLIST : CTA}
 <section class="more" aria-label="More guides"><h2>More guides</h2><ul class="cards">${picks.map(card).join("")}</ul></section>
 </main>
 ${FOOT}`;
