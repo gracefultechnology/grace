@@ -84,11 +84,13 @@ test('graceforseniors.com is the main address and every other domain redirects t
   assert.equal(ORIGIN, 'https://graceforseniors.com');
   assert.equal(new URL(ORIGIN).hostname, CANONICAL_HOST);
   assert.deepEqual(wrangler.routes.map(route => route.pattern).filter(host => host !== CANONICAL_HOST).sort(), [...ALIAS_HOSTS].sort());
-  assert.equal(wrangler.assets.run_worker_first, true, 'The Worker must see every request to redirect by host');
+  const [all, ...skipped] = wrangler.assets.run_worker_first;
+  assert.equal(all, '/*', 'The Worker must see every page to redirect it by host');
+  for (const rule of skipped) assert.match(rule, /^!\/(fonts|images|audio|vendor|blog\/og)\/\*$|^!\/[a-z0-9-]+\.(ico|svg|png|css|js|webmanifest)$/, `${rule}: only fonts, images, sound, styles and scripts may skip the Worker`);
   const worker = startWorker({});
   const request = url => worker.dispatchFetch(url, {redirect:'manual'});
   for (const host of ALIAS_HOSTS) {
-    for (const path of ['/', '/blog', '/blog/rides-for-seniors/?ref=x', '/pilot', '/waitlist?utm_source=ad', '/sitemap.xml', '/og-image.png']) {
+    for (const path of ['/', '/blog', '/blog/rides-for-seniors/?ref=x', '/pilot', '/waitlist?utm_source=ad', '/sitemap.xml', '/robots.txt', '/blog/feed.xml']) {
       const moved = await request(`https://${host}${path}`);
       assert.equal(moved.status, 301, host + path);
       assert.equal(moved.headers.get('location'), `${ORIGIN}${path}`, host + path);
