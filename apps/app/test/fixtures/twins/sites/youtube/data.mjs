@@ -522,9 +522,9 @@ export function createState(seed = 1) {
       const changed = before.videoId !== player.videoId;
       if (changed) state.playback = {};
       const proof = state.playback;
-      if (player.videoId && patch.playing === true && (changed || !before.playing)) {
+      if (player.videoId && patch.playing === true && (changed || !before.playing || patch.opened === true)) {
         proof.played = true;
-        if (proof.paused) proof.resumed = true;
+        if (proof.paused && patch.opened !== true) proof.resumed = true;
         if (requestedSearch.test(state.lastSearchQuery.trim())) proof.fromSearch = true;
       }
       if (!changed && proof.played) {

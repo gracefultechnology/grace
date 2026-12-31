@@ -1,7 +1,13 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
 import type { FamilyAlerts, GettingThere } from "../gen/app__calendar.ts";
 import type { BillPayPolicy } from "../gen/concierge__billPayGuardrails.ts";
-import type { ExternalProvider } from "../gen/companion__sharedCalendar.ts";
+import {
+  initial as emptyCalendar,
+  receiptFor,
+  type CalendarRole,
+  type ExternalProvider,
+  type SharedCalendar,
+} from "../gen/companion__sharedCalendar.ts";
 import type { DayRead, DigestActor } from "../gen/companion__todayDigest.ts";
 import type { CareCircle } from "../gen/shared__careCircle.ts";
 
@@ -38,13 +44,12 @@ export type HouseholdSession =
       readonly areas: readonly HouseholdArea[];
       readonly accountId?: string;
       readonly memberId?: string;
-      readonly callerId?: string;
       readonly householdId?: string;
       readonly sessionToken?: string;
       readonly pushDeviceId?: string;
     };
 
-export type MediaKind = "PhotoClip" | "RadioStation" | "VideoShow";
+export type MediaKind = "RadioStation" | "VideoShow";
 
 export interface SentMediaItem {
   readonly id: string;
@@ -107,6 +112,12 @@ export interface CompanionHouseholdParityState {
   readonly accessibility: TabletAccessibilityPrefs;
 }
 
+export interface SavedHouseholdParity {
+  readonly savedDetails: readonly SavedDetailItem[] | undefined;
+  readonly accessibility: TabletAccessibilityPrefs | undefined;
+  readonly aboutHer: CompanionAboutHerState | undefined;
+}
+
 export const INITIAL_HOUSEHOLD_PARITY: CompanionHouseholdParityState = {
   savedDetails: [],
   accessibility: {
@@ -140,7 +151,6 @@ export interface CompanionBillState {
   readonly websiteReview?: WebsiteBillReview | undefined;
   readonly bills: readonly BillCoSignItem[];
   readonly billLimitCents: number;
-  readonly askNewPayee: boolean;
 }
 
 export interface CompanionAboutHerState {
@@ -153,7 +163,19 @@ export interface CompanionAboutHerState {
   readonly allergies: string;
 }
 
+export const INITIAL_ABOUT_HER: CompanionAboutHerState = {
+  homeAddress: "",
+  phoneNumber: "",
+  doctorName: "",
+  doctorPhone: "",
+  pharmacyName: "",
+  pharmacyPhone: "",
+  allergies: "",
+};
+
 export interface CompanionNotificationPrefs {
+  readonly quietOn: boolean;
+  readonly quietZone?: string;
   readonly quietFrom: string;
   readonly quietTo: string;
   readonly pushPermission: "default" | "granted" | "denied";
@@ -171,6 +193,47 @@ export interface CalendarScheduleItem {
   readonly author: string;
   readonly graceTells: boolean;
   readonly seenAtMin?: number;
+  readonly movedRide?: MovedRide;
+}
+
+export interface MovedRide {
+  readonly rideId: string;
+  readonly date: string;
+  readonly time: string;
+}
+
+const CALENDAR_ROLES: readonly CalendarRole[] = [
+  "SeniorOwner",
+  "PrimaryCaregiver",
+  "CaregiverEditor",
+  "CareHelper",
+  "FamilyMember",
+  "CalendarProvider",
+];
+
+/** @throws {never} */
+export function storedAppointment(event: CalendarScheduleItem): SharedCalendar {
+  return {
+    ...emptyCalendar,
+    phase: "ActiveEvent",
+    author: CALENDAR_ROLES.find((role) => role === event.author) ?? "CalendarProvider",
+    kind: event.kind,
+    title: event.title,
+    place: event.place,
+    gettingThere: event.way ?? "NotChosen",
+    graceTells: event.graceTells,
+    graceReceipt: event.seenAtMin === undefined ? receiptFor(event.graceTells) : "SheSawIt",
+    receiptAtMin: event.seenAtMin ?? 0,
+  };
+}
+
+/** @throws {never} */
+export function isDateAndTime(date: string, time: string): boolean {
+  return (
+    /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    new Date(`${date}T00:00:00Z`).toJSON() === `${date}T00:00:00.000Z` &&
+    /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)
+  );
 }
 
 export interface CompanionCalendarMeta {
@@ -199,6 +262,7 @@ export interface CompanionReminder {
   readonly title: string;
   readonly time: string;
   readonly startDate?: string;
+  readonly countsFrom?: number;
   readonly outcomeDate?: string;
   readonly history?: Readonly<Record<string, "Done" | "Skipped" | "Missed">>;
   readonly repeats: ReminderRepeat;
@@ -274,12 +338,12 @@ export function formatClockTime(raw: string): string {
 
 /** @throws {never} */
 export function parseClockMinute(raw: string): number | undefined {
-  const match = /^(\d{1,2}):(\d{2})\s*(am|pm)?$/i.exec(raw.trim());
+  const match = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(raw.trim());
   if (!match) return undefined;
   const rawHour = Number(match[1]);
-  const minute = Number(match[2]);
+  const minute = Number(match[2] ?? 0);
   const period = match[3]?.toLowerCase();
-  if (minute > 59 || rawHour > 23 || (period !== undefined && (rawHour < 1 || rawHour > 12))) return undefined;
+  if ((period === undefined && match[2] === undefined) || minute > 59 || rawHour > 23 || (period !== undefined && (rawHour < 1 || rawHour > 12))) return undefined;
   const hour = period === undefined ? rawHour : (rawHour % 12) + (period === "pm" ? 12 : 0);
   return hour * 60 + minute;
 }
@@ -323,6 +387,7 @@ export interface LiveKitConnection {
 export interface CompanionCallMediaState {
   readonly livekit: LiveKitConnection | null;
   readonly lastCoords: { readonly x: number; readonly y: number } | null;
+  readonly nativeCallId: string | null;
   readonly remoteControlEnabled: boolean;
 }
 
@@ -343,6 +408,7 @@ export interface CompanionUiMetaState {
   readonly digestRevision?: number;
   readonly dayRead: DayRead;
   readonly todayEntries: Readonly<Record<number, TodaySource>>;
+  readonly servicesRead: boolean;
   readonly serviceHomeAddress: string;
   readonly unlockedAlertDetail: string | undefined;
 }
@@ -351,6 +417,7 @@ export const INITIAL_UI_META: CompanionUiMetaState = {
   calendarEventWhenMin: undefined,
   dayRead: "DayNotReadYet",
   todayEntries: {},
+  servicesRead: false,
   serviceHomeAddress: "",
   unlockedAlertDetail: undefined,
 };
@@ -398,20 +465,6 @@ export function memberIdForRole(role: CaregiverRole): string {
 }
 
 /** @throws {never} */
-export function callerIdForRole(role: CaregiverRole): string {
-  switch (role) {
-    case "PrimaryCaregiver":
-      return "susan";
-    case "CaregiverEditor":
-      return "david";
-    case "FamilyMember":
-      return "lily";
-    case "CareHelper":
-      return "eve";
-  }
-}
-
-/** @throws {never} */
 export function resolveMemberId(session: HouseholdSession, circle?: CareCircle): string {
   if (session.kind !== "Connected") return "";
   if (session.memberId !== undefined && session.memberId.trim() !== "") return session.memberId.trim();
@@ -426,17 +479,6 @@ export function resolveMemberId(session: HouseholdSession, circle?: CareCircle):
     if (matched !== undefined) return matched;
   }
   return memberIdForRole(session.role);
-}
-
-/** @throws {never} */
-export function resolveCallerId(session: HouseholdSession, circle?: CareCircle): string {
-  if (session.kind !== "Connected") return "";
-  if (session.callerId !== undefined && session.callerId.trim() !== "") return session.callerId.trim();
-  if (session.memberId !== undefined && session.memberId.trim() !== "") {
-    const known = circle?.knownIds.includes(session.memberId.trim()) ?? false;
-    if (known) return session.memberId.trim();
-  }
-  return callerIdForRole(session.role);
 }
 
 /** @throws {never} */
@@ -610,10 +652,4 @@ export function formatIsoTimestamp(iso: string): string {
     hour: "numeric",
     minute: "2-digit",
   });
-}
-
-/** @throws {never} */
-export function hashPhotoFile(file: { readonly name: string; readonly size: number; readonly lastModified: number }): string {
-  const clean = file.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "photo";
-  return `photo-${clean}-${file.size}-${file.lastModified}`;
 }

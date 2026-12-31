@@ -465,7 +465,7 @@ lemma move_ensures(n: Notices, place: Place, by_: NoticeActor)
   ensures (inv(n) ==> canMove(n, place, by_) ==> stepAndroidOnlyInTheBackground(n, move(n, place, by_)))
 {
   if inv(n) && canMove(n, place, by_) {
-    if place.Background? || place.Asleep? {
+    if place.Background? || place.Asleep? || place.SetUp? {
       PostedReminders(n);
     } else {
       hide *;

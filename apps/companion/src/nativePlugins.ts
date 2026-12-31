@@ -72,7 +72,7 @@ export interface GraceVaultPlugin {
 
 export interface GraceAlertsPlugin {
   readonly setQuietHours: (options: { readonly active: boolean }) => Promise<{ readonly active: boolean }>;
-  readonly requestPermission: () => Promise<{
+  readonly requestPermission: (options?: { readonly prompt: boolean }) => Promise<{
     readonly granted: boolean;
     readonly pushToken?: string;
     readonly deviceId?: string;
@@ -139,11 +139,11 @@ function createBrowserGraceCallPlugin(): GraceCallPlugin {
 function createBrowserGraceAlertsPlugin(): GraceAlertsPlugin {
   return {
     setQuietHours: ({ active }) => Promise.resolve({ active }),
-    requestPermission: async () => {
+    requestPermission: async (options) => {
       const api = typeof globalThis !== "undefined" && "Notification" in globalThis ? globalThis.Notification : undefined;
       if (api === undefined) return { granted: false };
       if (api.permission === "granted") return { granted: true };
-      if (api.permission === "denied") return { granted: false };
+      if (api.permission === "denied" || options?.prompt === false) return { granted: false };
       if (typeof api.requestPermission !== "function") return { granted: false };
       try {
         const result = await api.requestPermission();
@@ -310,7 +310,6 @@ const PersistedSessionSchema = Schema.Struct({
   ),
   accountId: Schema.optionalKey(Schema.String),
   memberId: Schema.optionalKey(Schema.String),
-  callerId: Schema.optionalKey(Schema.String),
   householdId: Schema.optionalKey(Schema.String),
   sessionToken: Schema.optionalKey(Schema.String),
   pushDeviceId: Schema.optionalKey(Schema.String),
@@ -349,7 +348,6 @@ export function decodePersistedSessionJson(raw: string | null | undefined, expec
     accountId: savedAccountId,
     memberId: savedMemberId,
     householdId: savedHouseholdId,
-    ...(v.callerId !== undefined ? { callerId: v.callerId } : {}),
     ...(v.sessionToken !== undefined ? { sessionToken: v.sessionToken } : {}),
     ...(v.pushDeviceId?.trim() ? { pushDeviceId: v.pushDeviceId } : {}),
   };
@@ -428,7 +426,6 @@ export function encodeNativePersistedSession(session: Extract<HouseholdSession, 
     areas: session.areas,
     ...(session.accountId !== undefined ? { accountId: session.accountId } : {}),
     ...(session.memberId !== undefined ? { memberId: session.memberId } : {}),
-    ...(session.callerId !== undefined ? { callerId: session.callerId } : {}),
     ...(session.householdId !== undefined ? { householdId: session.householdId } : {}),
     ...(session.pushDeviceId !== undefined ? { pushDeviceId: session.pushDeviceId } : {}),
     ...(serializedToken !== undefined && serializedToken !== "" ? { sessionToken: serializedToken } : {}),

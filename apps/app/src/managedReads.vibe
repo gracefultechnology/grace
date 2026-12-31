@@ -1,7 +1,7 @@
 // spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/files.md, "A file that cannot be added says why in one plain line"
 import { sentBy } from "./actors.auth.vibe"
-import { type Setup as SetupState, Machine as Setup, erasesGoogleCopy, showsGoogleCopy, isSelectedVersion, isTheSelectedSeries, isAReviewableAppointment, isTheReviewedAppointment, trashableVersion, undoesTheTrashReceipt, changeReceiptMatches, managedReadMatches, managedMailLinkCurrent, managedReadAccountId, mayReadManaged, maySendManagedMail, mayChangeManaged, showsMailLeaseUpgrade, tabletSignInRejected } from "../gen/app__setup.effect.vibe"
-import { guidedDetails, Machine as Workspaces, type GuidedStep, type ReleasedEmailLink } from "../gen/app__workspace.effect.vibe"
+import { type Setup as SetupState, Machine as Setup, isSelectedVersion, isTheSelectedSeries, isAReviewableAppointment, isTheReviewedAppointment, trashableVersion, undoesTheTrashReceipt, changeReceiptMatches, managedReadMatches, managedMailLinkCurrent, managedReadAccountId, mayReadManaged, maySendManagedMail, mayChangeManaged, provesNothingSent, showsMailLeaseUpgrade, erasesGoogleCopy, showsGoogleCopy, tabletSignInRejected } from "../gen/app__setup.effect.vibe"
+import { guidedDetails, Machine as Workspaces, type GuidedStep, type ReleasedEmailLink, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { graceRemindersEnableCall, initial as initialCalendarView, type Navigation, type ViewWindow } from "../gen/app__calendarView.effect.vibe"
 import { nativePlatformFor, queryNativeCall } from "./kinds/nativeBridge.vibe"
 import { day, dayOf, midnight, navigation } from "./calendarWindow.vibe"
@@ -15,9 +15,13 @@ import { type GoogleChange, type GoogleRead, isTabletGoogleRead, googleRoute } f
 import { messageLinkParts } from "./messageLinks.vibe"
 import { webView } from "./surfacePlugin.ts"
 import { Walkthrough, observedOnActiveTab, type ObservedPage } from "./walkthrough.vibe"
+import { getDomainWithoutSuffix } from "tldts"
+import { type CodeLetter, codeLook, codeLookSeconds, type InboxCheck } from "../gen/app__browserControls.effect.vibe"
+import { hostBaseDomain } from "./origin.ts"
 import { websiteCodeHelp } from "./walkthrough.schema.ts"
 import { Machine as Accounts, mailAccounts } from "../gen/app__accounts.effect.vibe"
 import { type MailSource, mailContext } from "../gen/app__mailboxes.effect.vibe"
+import { readable } from "../gen/app__email.effect.vibe"
 import { Instances, nudges, tablet } from "./instances.vibe"
 import { refreshesHome } from "../gen/app__calendars.effect.vibe"
 import { tabletRecord } from "./care/tabletRecord.vibe"
@@ -31,7 +35,7 @@ const dateField = Schema.String.check(Schema.makeFilter((text) => Number.isFinit
 schema Intent { view: "Email" | "Calendar"; returning: boolean; owner?: string; occurrence?: string }
 const nullableText = Schema.NullOr(Schema.String)
 schema MailMetadata { historyId?: nullableText }
-export schema MailRow { metadata?: MailMetadata; labels?: readonly string[]; fromEmail?: nullableText; externalId: idField; from: string; subject: string; receivedAt: dateField; isUnread: boolean }
+export schema MailRow { metadata?: MailMetadata; labels?: readonly string[]; fromEmail?: nullableText; snippet?: string; externalId: idField; from: string; subject: string; receivedAt: dateField; isUnread: boolean }
 export schema EventRow { etag?: nullableText; editable?: boolean; seriesId?: nullableText; timezone?: nullableText; externalId: idField; title: string; description: string; location: string; startAt: dateField; endAt: dateField; isAllDay: boolean }
 const Folder = Schema.Literals(["inbox", "sent", "drafts", "trash"])
 export type ManagedFolder = typeof Folder.Type
@@ -53,8 +57,9 @@ const partIdField = Schema.String.check(Schema.isPattern(/^[0-9.]{1,32}$/))
 const historyField = Schema.String.check(Schema.isPattern(/^[0-9]{1,20}$/))
 const supportedMedia = Schema.Literals(["application/pdf", "text/plain", "image/png", "image/jpeg", "image/webp"])
 schema AttachmentDescriptor { partId: string; name: attachmentName; mimeType: idField; size: Schema.Int; supported: boolean }
-const MailBody = Schema.Struct({ accountId: idField, message: Schema.Struct({ ...MailRow.fields, snippet: Schema.optionalKey(Schema.String) }), historyId: Schema.NullOr(historyField),
-  attachments: Schema.Array(AttachmentDescriptor), reply: Schema.optional(Schema.NullOr(MailReply)), bodyText: Schema.String, bodyTextAvailable: Schema.Boolean })
+const MailBody = Schema.Struct({ accountId: idField, message: MailRow, historyId: Schema.NullOr(historyField),
+  attachments: Schema.Array(AttachmentDescriptor), reply: Schema.optional(Schema.NullOr(MailReply)), bodyText: Schema.String, bodyTextAvailable: Schema.Boolean,
+  authenticationResults: Schema.optional(nullableText) })
 export function actionableMailBody(selected: typeof MailBody.Type | undefined) {
   return selected?.bodyTextAvailable && selected.historyId && selected.message.labels &&
     (selected.message.metadata?.historyId === undefined || selected.message.metadata.historyId === selected.historyId) ? selected : undefined
@@ -195,9 +200,10 @@ export function surfaceOwner(setup: Pick<SetupState, "graceAccount" | "googleLin
   return account.tag === "GraceDeviceSignedIn" || account.tag === "GraceSignedIn" && setup.googleLink.tag !== "GoogleLinkUnknown" ? "Hosted" : "Ours"
 }
 
-export function managedMailMissing(setup: Pick<SetupState, "graceAccount" | "googleLink">): boolean {
+export function managedMailMissing(setup: Pick<SetupState, "graceAccount" | "googleLink">): boolean | undefined {
   const link = setup.googleLink
-  return (link.tag === "GoogleLinkReady" || link.tag === "GoogleLinkConnected") && !mayReadManaged(setup.graceAccount, link, "ManagedEmail")
+  if (link.tag === "GoogleLinkUnknown" || link.tag === "GoogleLinkUnavailable") return undefined
+  return !mayReadManaged(setup.graceAccount, link, "ManagedEmail")
 }
 
 export type GuidedAuthority = { device: string; connected: string | undefined }
@@ -242,32 +248,119 @@ export effect function openWebsiteEmail(previous: ObservedPage) {
       seen.result.url !== previous.result.url || websiteCodeHelp(seen, hasMail) !== "CheckMyEmail" || hosted !== (try managed.ownsSurfaces())) return
   const visited = desk.send({ type: "visit", destination: "Email" }, sentBy("Person")) catch () => undefined
   if (!visited) return
-  const version = visited.state.device.contextVersion
-  if (hosted) {
-    const next = try Stream.runHead(Stream.filter(Stream.zipLatest(managed.state, desk.changes),
-      ([item, w]) => w.device.contextVersion !== version || item.kind === "mail" || item.kind === "failed" || item.kind === "waiting"))
-    const mail = Option.isSome(next) ? next.value[0] : undefined
-    if (mail?.kind !== "mail" || mail.folder !== "inbox" || mail.search || mail.accountId !== managedReadAccountId(setup.graceAccount) ||
-        setup.googleLink.tag !== "GoogleLinkConnected" || mail.grant !== setup.googleLink.grant || (try desk.get()).device.contextVersion !== version) return version
-    const newest = mail.rows.toSorted((a, b) => Date.parse(b.receivedAt) - Date.parse(a.receivedAt))[0]
-    if (newest) try managed.send({ kind: "open", id: newest.externalId })
-    return version
+  return visited.state.device.contextVersion
+}
+
+const codePause = 5000
+export type CodeLook = "Opened" | "NotHere" | "Ended"
+
+// spec/app/browserControls.md, "Grace opens only the website's own new code email, and says so when it has not come"
+export function codeLetterFor(site: string) {
+  const brand = getDomainWithoutSuffix(site)?.toLowerCase().replace(/[^a-z0-9]/gu, "") ?? ""
+  const named = (words: string) => new RegExp(String.raw`(?<![\p{L}\p{N}])${words}(?![\p{L}\p{N}])`, "iu")
+  const addressed = named(site.replace(/[.]/gu, "[.]"))
+  const branded = named([...brand].join("[ .&'’-]?"))
+  return (ref: string, sender: string, address: string, subject: string, snippet: string, receivedAt: number): CodeLetter => {
+    const shown = `${sender}\n${subject}\n${snippet}`
+    return {
+      ref, receivedAt, namesCode: namesCode(`${subject}\n${snippet}`),
+      fromSite: hostBaseDomain(address.slice(address.lastIndexOf("@") + 1).replace(/>.*$/u, "")) === site,
+      forSite: addressed.test(shown) || (brand.length >= 4 && branded.test(shown)),
+    }
   }
+}
+
+const herMessages = (w: Workspace) => w.assistant.conversation.messages.filter((message) => message.author === "HumanMessage").length
+
+export effect function findWebsiteCode(page: ObservedPage, version: number) {
+  const desk = try Workspaces
+  const managed = try ManagedReads
   const shelf = try Instances
-  const sources: MailSource[] = []
-  for (const account of mailAccounts(registry)) {
-    const box = shelf.mail(account.id) catch () => undefined
-    if (box) sources.push({ account: account.id, mailbox: try box.get() })
+  const accounts = try Accounts
+  const site = hostBaseDomain(URL.parse(page.result.url)?.hostname ?? "")
+  const letter = codeLetterFor(site)
+  const askedAt = try Clock.currentTimeMillis
+  const heard = herMessages(try desk.get())
+  const hosted = try managed.ownsSurfaces()
+
+  effect function boxes() {
+    const found: MailSource[] = []
+    for (const account of mailAccounts(try accounts.get())) {
+      const box = shelf.mail(account.id) catch () => undefined
+      if (box) found.push({ account: account.id, mailbox: try box.get() })
+    }
+    return found
   }
-  const first = mailContext(registry, sources).filter((row) => row.record.folder === "InboxFolder")
-    .toSorted((a, b) => (shelf.content(b.account, b.record.identity.ref)?.receivedAt ?? 0) - (shelf.content(a.account, a.record.identity.ref)?.receivedAt ?? 0))[0]
-  if (!first || (try desk.get()).device.contextVersion !== version) return version
-  const box = shelf.mail(first.account) catch () => undefined
-  if (!box) return version
-  const now = try box.get()
-  if (now.owner !== first.record.identity.owner || now.account !== first.record.identity.account || now.provider !== first.record.identity.provider) return version
-  box.send({ type: "readMail", kind: "OpenMessage", ref: first.record.identity.ref, approved: true }, sentBy("MailUser")) catch () => undefined
-  return version
+
+  effect function inbox() {
+    if (hosted) {
+      const mail = try managed.get()
+      const check: InboxCheck = mail.kind === "failed" || (mail.kind === "waiting" && mail.reason !== "checking") ? "InboxUnreadable" : mail.kind === "mail" ? "InboxChecked" : "InboxOpening"
+      return mail.kind !== "mail" ? { letters: [], check, shown: "" }
+        : { letters: mail.folder === "inbox" ? mail.rows.map((row) => letter(row.externalId, row.from, row.fromEmail ?? row.from, row.subject, row.snippet ?? "", Date.parse(row.receivedAt))) : [],
+          check, shown: mail.selected?.message.externalId ?? (mail.folder === "inbox" ? mail.search : mail.folder) }
+    }
+    const sources = try boxes()
+    const failed = sources.some(({ mailbox }) => mailbox.readKind === "Search" && mailbox.readStatus === "ReadFailed") || !sources.some(({ mailbox }) => readable(mailbox))
+    const check: InboxCheck = failed ? "InboxUnreadable" : sources.some(({ mailbox }) => mailbox.readStatus === "Reading") ? "InboxOpening" : "InboxChecked"
+    const rows = mailContext(try accounts.get(), sources).filter((row) => row.record.folder === "InboxFolder")
+    return {
+      letters: rows.flatMap((row) => {
+        const content = shelf.content(row.account, row.record.identity.ref)
+        return content ? [letter(`${row.account}/${row.record.identity.ref}`, content.from, content.fromAddress, content.subject, content.snippet, content.receivedAt)] : []
+      }),
+      check, shown: sources.filter(({ mailbox }) => mailbox.view !== "Inbox").map(({ account, mailbox }) => `${account}/${mailbox.messageRef}`).join(),
+    }
+  }
+
+  effect function look() {
+    if (hosted) {
+      const mail = try managed.get()
+      const refused = mail.kind === "failed" || (mail.kind === "mail" &&
+        !(try managed.send({ kind: "mailFolder", folder: "inbox", search: "", accountId: mail.accountId, grant: mail.grant })))
+      if (refused) try managed.send({ kind: "refresh" })
+      return
+    }
+    for (const { account } of try boxes()) {
+      const box = shelf.mail(account) catch () => undefined
+      if (box) box.send({ type: "readMail", kind: "Search", ref: "", approved: true }, sentBy("MailUser")) catch () => undefined
+    }
+  }
+
+  effect function open(ref: string) {
+    if (hosted) return try managed.send({ kind: "open", id: ref })
+    const [account, ...rest] = ref.split("/")
+    const box = shelf.mail(Number(account)) catch () => undefined
+    if (!box) return false
+    const opened = box.send({ type: "readMail", kind: "OpenMessage", ref: rest.join("/"), approved: true }, sentBy("MailUser")) catch () => undefined
+    return opened !== undefined
+  }
+
+  if (!hosted) for (const { account, mailbox } of try boxes()) {
+    const box = shelf.mail(account) catch () => undefined
+    if (box && mailbox.folder !== "InboxFolder") box.send({ type: "chooseFolder", folder: "InboxFolder" }, sentBy("MailUser")) catch () => undefined
+  }
+  const before = hosted ? "" : (try inbox()).shown
+  const looks = { next: askedAt, asked: false, checked: false }
+  for (;;) {
+    const w = try desk.get()
+    const { letters, check, shown } = try inbox()
+    const now = try Clock.currentTimeMillis
+    const seconds = Math.floor((now - askedAt) / 1000)
+    looks.checked ||= looks.asked && check === "InboxChecked"
+    const next = codeLook(letters, askedAt, seconds, w.device.contextVersion === version && herMessages(w) === heard && shown === before,
+      looks.checked && check === "InboxOpening" ? "InboxChecked" : looks.asked ? check : "InboxOpening")
+    if (next.tag === "LookEnded") return "Ended"
+    if (next.tag === "CodeNotHere") return "NotHere"
+    if (next.tag === "OpenCodeLetter" && (try open(next.ref))) return "Opened"
+    if (next.tag === "OpenCodeLetter" && seconds >= codeLookSeconds) return "Ended"
+    if (check !== "InboxOpening" && now >= looks.next) {
+      try look()
+      looks.asked = true
+      looks.next = now + codePause
+    }
+    try sleep("1 second")
+  }
 }
 
 export service ManagedReads {
@@ -285,10 +378,15 @@ export service ManagedReads {
   series(scope: WriteScope, occurrenceId: string): (EventRow | undefined)!!
   review(scope: WriteScope, action: AppointmentChange | undefined, expectedProposal?: number): boolean!!
   change(scope: WriteScope, action: ManagedWrite, expectedProposal?: number): (WriteReceipt | undefined)!!
-  sendMail(input: { accountId: string; email: string; grant: string; draft: LocalMailDraft; checkOnly: boolean; replyTo?: string }): boolean!!
+  sendMail(input: { accountId: string; email: string; grant: string; draft: LocalMailDraft; checkOnly: boolean; replyTo?: string }): SendAnswer!!
 }
 
 error ManagedReadFailed
+error ChangeRefused
+
+export type SendAnswer = "sent" | "notSent" | "unknown"
+const Refusal = Schema.fromJsonString(Schema.Struct({ error: Schema.String }))
+const refusalIn = (answer: string) => Option.getOrUndefined(Schema.decodeUnknownOption(Refusal)(answer))?.error ?? ""
 error ManagedReadRefused
 
 const refusal = (status: number) => status >= 400 && status < 500 && status !== 408 && status !== 429
@@ -399,11 +497,12 @@ effect function postChange<A>(route: GoogleChange, payload: object, schema: Sche
       method: "POST", credentials: "include", cache: "no-store", headers: { "Content-Type": "application/json" }, signal, body: JSON.stringify(payload),
     })
     if (response.status === 401) return { status: 401 as const }
-    if (!response.ok) return { status: "error" as const }
+    if (!response.ok) return { status: "error" as const, refused: provesNothingSent(response.status, refusalIn(await response.text())) }
     return { status: "ok" as const, input: await response.json() as unknown }
   }), "32 seconds")
   const first = try post()
   const result = first.status === 401 && (try authorization.run({ kind: "refresh" })) ? (try post()) : first
+  if (result.status === 401 || (result.status === "error" && result.refused)) throw new ChangeRefused()
   if (result.status !== "ok") throw new ManagedReadFailed()
   return try Schema.decodeUnknownEffect(schema)(result.input)
 }
@@ -468,10 +567,8 @@ function sameScope(left: Scope, right: Scope): boolean {
   return false
 }
 
-function sameReadyScopes(a: readonly ReadyScope[] | undefined, b: readonly ReadyScope[] | undefined): boolean {
-  if (a === b) return true
-  if (a === undefined || b === undefined || a.length !== b.length) return false
-  return a.every((scope, index) => sameScope(scope, b[index]))
+function sameReadyScopes(a: readonly ReadyScope[], b: readonly ReadyScope[]): boolean {
+  return a.length === b.length && a.every((scope, index) => sameScope(scope, b[index]))
 }
 
 const Copy = Schema.fromJsonString(Schema.Struct({
@@ -526,11 +623,18 @@ effect function keptAppointments(records: KeptAppointmentRecords | undefined) {
 const coming = (events: readonly EventRow[], now: number) => events.filter(({ isAllDay, endAt }) =>
   Date.parse(isAllDay && endAt.length === 10 ? `${endAt}T00:00:00` : endAt) > now)
 
-type HomeRead = { readonly ready: readonly ReadyScope[]; readonly unsure: boolean }
+type HomeRead = { readonly showing: boolean; readonly keeps: boolean; readonly ready: readonly ReadyScope[]; readonly unsure: boolean }
 
-const sameHomeRead = (a: HomeRead | undefined, b: HomeRead | undefined) => a?.unsure === b?.unsure && sameReadyScopes(a?.ready, b?.ready)
+const sameHomeRead = (a: HomeRead, b: HomeRead) =>
+  a.showing === b.showing && a.keeps === b.keeps && a.unsure === b.unsure && sameReadyScopes(a.ready, b.ready)
 
-// spec/app/calendars.md, "A signed-in tablet’s Home calendar card says what is planned from its Google calendar"
+function keepsHomeCards(held: HomeCards, { graceAccount, googleLink }: SetupState, ready: readonly ReadyScope[]): boolean {
+  if (graceAccount.tag === "CheckingAccount" || graceAccount.tag === "AccountUnavailable") return true
+  if (managedReadAccountId(graceAccount) !== held.accountId) return false
+  return googleLink.tag === "GoogleLinkUnknown" || googleLink.tag === "GoogleLinkUnavailable" || (ready.length > 0 && sameReadIdentity(held, ready[0]))
+}
+
+// spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/calendars.md, "A signed-in tablet’s Home calendar card says what is planned from its Google calendar"
 effect function watchHomeCards(native: boolean, records: KeptAppointmentRecords | undefined, pending: Ref.Ref<ReadIntent | undefined>,
   deskView: Stream.Stream<{ readonly surface: string; readonly readiness: string }>) {
   const cards = try SubscriptionRef.make<HomeCards | undefined>(undefined)
@@ -539,12 +643,14 @@ effect function watchHomeCards(native: boolean, records: KeptAppointmentRecords 
   const desk = try Workspaces
   const kept = try keptAppointments(records)
   const homeReads = Stream.changesWith(Stream.mapEffect(Stream.zipLatest(deskView, setup.changes),
-    effect ([view, account]): (HomeRead | undefined)!! => {
-      if (view.surface !== "Home" || view.readiness !== "Ready") return undefined
+    effect ([view, account]): HomeRead!! => {
       const intent = try Ref.get(pending)
       const scopes = [try scopeOf(native, "Email", account, intent), try scopeOf(native, "Calendar", account, intent)]
+      const ready = scopes.filter((scope): scope is ReadyScope => scope.kind === "ready")
+      const showing = view.surface === "Home" && view.readiness === "Ready"
+      const held = try SubscriptionRef.get(cards)
       return {
-        ready: scopes.filter((scope): scope is ReadyScope => scope.kind === "ready"),
+        showing, keeps: !showing && held !== undefined && keepsHomeCards(held, account, ready), ready,
         unsure: scopes.some((scope) => scope.kind === "waiting" && scope.reason === "connectorUnavailable"),
       }
     }), sameHomeRead)
@@ -606,9 +712,14 @@ effect function watchHomeCards(native: boolean, records: KeptAppointmentRecords 
     Stream.map(nudges(desk, () => webView.hidden()), (online) => online === true),
     Stream.as(Stream.filter(Stream.fromEventListener(webView.document, "visibilitychange"), () => !webView.hidden()), true),
   )
-  effect function follow(read: HomeRead | undefined) {
-    try SubscriptionRef.set(cards, read ? (try restored(read.unsure)) : undefined)
-    if (!read) return
+  effect function follow(read: HomeRead) {
+    if (!read.showing) {
+      const reads = (view: ReadView) => !read.ready.length || read.ready.some((scope) => scope.view === view)
+      try SubscriptionRef.update(cards, (held) => read.keeps && held
+        ? { ...held, mail: reads("Email") ? held.mail : undefined, events: reads("Calendar") ? held.events : undefined } : undefined)
+      return
+    }
+    try SubscriptionRef.set(cards, try restored(read.unsure))
     let at = try Clock.currentTimeMillis
     let failed = read.unsure || !(try load(read))
     try Stream.runForEach(seenAgain, effect (again: boolean) => {
@@ -908,27 +1019,35 @@ effect function managedWrites({ setup, authorization, latest, activeScope, still
     return receipt
   }
 
-  effect function sendMail({ accountId, email, grant, draft, checkOnly, replyTo }: { accountId: string; email: string; grant: string; draft: LocalMailDraft; checkOnly: boolean; replyTo?: string }) {
+  // spec/app/setup.md, "A managed draft can be sent only through the current owner grant"
+  effect function sendMail({ accountId, email, grant, draft, checkOnly, replyTo }: { accountId: string; email: string; grant: string; draft: LocalMailDraft; checkOnly: boolean; replyTo?: string }): SendAnswer!! {
+    const stopped = checkOnly ? "unknown" : "notSent"
     const scope = try activeScope()
-    if (scope.kind !== "ready" || scope.view !== "Email" || scope.accountId !== accountId) return false
+    if (scope.kind !== "ready" || scope.view !== "Email" || scope.accountId !== accountId) return stopped
     const account = try setup.get()
     if (!maySendManagedMail(account.graceAccount, account.googleLink, accountId, grant) ||
-      account.googleLink.tag !== "GoogleLinkConnected" || account.googleLink.email !== email) return false
+      account.googleLink.tag !== "GoogleLinkConnected" || account.googleLink.email !== email) return stopped
     const operationId = draft.operationId
-    if (!operationId || draft.grant !== grant) return false
+    if (!operationId || draft.grant !== grant) return stopped
     if (replyTo && !checkOnly) {
       const current = try SubscriptionRef.get(latest)
       if (current.kind !== "mail" || current.grant !== grant || current.selected?.message.externalId !== replyTo ||
-        current.selected.reply?.recipient !== draft.recipient || current.selected.reply.subject !== draft.subject) return false
+        current.selected.reply?.recipient !== draft.recipient || current.selected.reply.subject !== draft.subject) return stopped
     }
-    try keepMailDraft(accountId, email, draft, replyTo)
-    const payload = { accountId, grantId: grant, operationId, recipient: draft.recipient, subject: draft.subject, text: draft.text, replyTo }
+    const kept = Effect.as(keepMailDraft(accountId, email, draft, replyTo), true) catch () => false
+    if (!kept) return stopped
+    const { recipient, subject, text } = draft
     const receipt = checkOnly
-      ? (try query("gmail/send/status", { grantId: grant, operationId }, SentMail, authorization, scope))
-      : (try postChange("gmail/send", payload, SentMail, authorization))
-    if (!managedReadMatches(accountId, receipt.accountId, operationId, receipt.operationId)) return false
-    try keepMailDraft(accountId, email, null, replyTo)
-    return try still(scope)
+      ? (query("gmail/send/status", { grantId: grant, operationId }, SentMail, authorization, scope) catch () => undefined)
+      : (postChange("gmail/send", { accountId, grantId: grant, operationId, recipient, subject, text, replyTo }, SentMail, authorization) catch (failure) =>
+          failure instanceof ChangeRefused ? "refused" as const : undefined)
+    if (receipt === "refused") {
+      keepMailDraft(accountId, email, { recipient, subject, text }, replyTo) catch () => undefined
+      return "notSent"
+    }
+    if (!receipt || !managedReadMatches(accountId, receipt.accountId, operationId, receipt.operationId)) return "unknown"
+    keepMailDraft(accountId, email, null, replyTo) catch () => undefined
+    return "sent"
   }
 
   effect function chooseLink(shown: Mail, link: string, choice: "open" | "confirm" | "cancel") {
@@ -1254,6 +1373,6 @@ export const managedReads = (native: boolean, records: KeptAppointmentRecords | 
     series: effect (scope, occurrenceId) => gate.withPermit(series(scope, occurrenceId)) catch () => undefined,
     review: (scope, action, expectedProposal) => gate.withPermit(reviewChange(scope, action, expectedProposal)),
     change: effect (scope, action, expectedProposal) => gate.withPermit(change(scope, action, expectedProposal)) catch () => undefined,
-    sendMail: effect (input) => gate.withPermit(sendMail(input)) catch () => false,
+    sendMail: (input) => gate.withPermit(sendMail(input)),
   }
 })

@@ -2,6 +2,7 @@ package technology.graceful.grace;
 
 import ai.eliza.plugins.securestore.google.NativeGoogleAuthorization;
 import android.app.Activity;
+import android.content.Intent;
 import android.os.CancellationSignal;
 import androidx.activity.ComponentActivity;
 import androidx.activity.result.ActivityResult;
@@ -78,6 +79,7 @@ final class GraceGoogleConsent {
   private final CancellationSignal cancellation;
   private final Consumer<Result> reply;
   private final List<String> selectedScopes;
+  private AuthorizationClient client;
   private ActivityResultLauncher<IntentSenderRequest> launcher;
   private boolean finished;
 
@@ -91,42 +93,51 @@ final class GraceGoogleConsent {
 
   void start() {
    host.getLifecycle().addObserver(this);
-   cancellation.setOnCancelListener(() -> host.getMainExecutor().execute(() -> finish(new Canceled())));
+   cancellation.setOnCancelListener(() -> host.getMainExecutor().execute(this::close));
    if (cancellation.isCanceled()) { finish(new Canceled()); return; }
    List<String> scopes = new ArrayList<>();
    scopes.add("openid");
    scopes.add("email");
    scopes.addAll(selectedScopes);
    try {
-    var client = Identity.getAuthorizationClient(host);
+    client = Identity.getAuthorizationClient(host);
     var authorization = NativeGoogleAuthorization.request(request.serverClientId(), request.verifiedEmail(), scopes);
     client.authorize(authorization).addOnCompleteListener(host.getMainExecutor(), task -> {
      if (finished) return;
      if (task.isCanceled()) finish(new Canceled());
      else if (!task.isSuccessful()) fail(task.getException());
-     else authorized(client, task.getResult());
+     else authorized(task.getResult());
     });
    } catch (RuntimeException unavailable) {
     finish(new Unavailable());
    }
   }
 
-  private void authorized(AuthorizationClient client, AuthorizationResult result) {
+  private void authorized(AuthorizationResult result) {
    if (cancellation.isCanceled()) { finish(new Canceled()); return; }
    if (result == null || host.isDestroyed() || host.isFinishing()) { finish(new Unavailable()); return; }
    if (!result.hasResolution()) { issued(result); return; }
    var pending = result.getPendingIntent();
    if (pending == null) { finish(new Unavailable()); return; }
    try {
+    GraceListening.start(host);
     launcher = host.getActivityResultRegistry().register("grace-google-consent-" + UUID.randomUUID(),
-      new ActivityResultContracts.StartIntentSenderForResult(), answer -> returned(client, answer));
+      new ActivityResultContracts.StartIntentSenderForResult(), this::returned);
     launcher.launch(new IntentSenderRequest.Builder(pending.getIntentSender()).build());
    } catch (RuntimeException unavailable) {
     finish(new Unavailable());
    }
   }
 
-  private void returned(AuthorizationClient client, ActivityResult answer) {
+  private void close() {
+   if (finished) return;
+   if (launcher != null) {
+    host.startActivity(new Intent(host, host.getClass()).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+   }
+   finish(new Canceled());
+  }
+
+  private void returned(ActivityResult answer) {
    if (finished) return;
    var data = answer.getData();
    if (answer.getResultCode() == Activity.RESULT_CANCELED) {
@@ -162,6 +173,7 @@ final class GraceGoogleConsent {
    cancellation.setOnCancelListener(null);
    host.getLifecycle().removeObserver(this);
    if (launcher != null) launcher.unregister();
+   GraceListening.stop(host);
    reply.accept(cancellation.isCanceled() ? new Canceled() : result);
   }
  }

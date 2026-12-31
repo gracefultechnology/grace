@@ -404,7 +404,8 @@ pure val tabValues = Set(0, 1, 2, 3)
 
 The page is paused while its message waits. The website's words are shown as
 the website's, never as Grace's. An alert has only OK; a question or a
-leave-page warning has OK and Cancel; a prompt takes the person's text or
+leave-page warning has OK and Cancel; a prompt starts with the
+website's suggested answer, if any, and takes the person's text or
 Cancel. A leave-page warning is the surface's `beforeunload` dialog, raised
 when the page is about to be left by its own navigation or by Grace's
 navigation, Back, Forward or reload: Grace's own navigation waits on it like
@@ -909,12 +910,13 @@ pure val weight_finishOpening = 2
 ### A refused sign-in is explained with the option to continue in the tablet's browser
 
 The sign-in page is not loaded inside Grace. The request always waits for the
-person, on its own tab, and is never refused for them: Continue hands it to
-the tablet's own browser (Chrome on the tablet user QA runs on), where she
-signs in; Cancel keeps the person on the website. Continue is offered only
-when the tablet has such a browser: without one the host reports the sign-in
-as a link that cannot open (`RefusedLink`), explained with only a button to
-close the notice. This is a website's own sign-in, separate from Grace's
+person, on its own tab, and is never refused for them: Continue opens the
+website that asked in the tablet's own browser (Chrome on the tablet user QA
+runs on), where she starts the sign-in again and finishes it; Cancel keeps
+the person on the website. Continue is offered only when the tablet has such
+a browser and a website asked: without either the sign-in is shown as a link
+that cannot open (`RefusedLink`), explained with only a button to close the
+notice. This is a website's own sign-in, separate from Grace's
 Google sign-in for her mail and her Eliza Cloud account, which never goes
 through a website. Selecting another
 tab or hiding the browser keeps it, as the surface does: no new view ends

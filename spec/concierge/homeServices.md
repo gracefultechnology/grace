@@ -20,6 +20,7 @@ import careCircle as CC from "../shared/careCircle"
 type SecretHomeAddress = str
 type SecretPlacesApiKey = str
 pure def declassifyToPlacesHeader(key: SecretPlacesApiKey): str = key
+pure def declassifyForSummaryCheck(address: SecretHomeAddress): str = address
 type HomeActor = SeniorOwner | PrimaryCaregiver | CaregiverEditor | ConciergeAgent | ConciergeHuman | CareCircleRelay
 type Tapper = NoTap | PersonOnTablet | CaregiverInCompanion
 type Category = Plumber | Cleaner | Handyman | YardWork | Electrician | Errands
@@ -132,7 +133,7 @@ pure def alwaysNoAddressReleasedBeforeSetUp(s: Services): bool =
 
 ### A job starts from a spoken need or a tile and commits nothing
 
-The person, a caregiver or Grace on the person's spoken request starts a job: a category and a summary. Nothing is committed (no money, no address), so there is no confirm step. At most one job of each category is open. While a problem at home is open, a new job starts only for a trade that fixes every open problem, as the care circle says which trade fixes which, and starts as urgent.
+The person, a caregiver or Grace on the person's spoken request starts a job: a category and a summary. Nothing is committed (no money, no address), so there is no confirm step. A summary that contains the saved home address is refused, and the address is read out of the saved state only for that check. At most one job of each category is open. While a problem at home is open, a new job starts only for a trade that fixes every open problem, as the care circle says which trade fixes which, and starts as urgent.
 
 ```quint
 pure def isOpenJob(p: JobPhase): bool =

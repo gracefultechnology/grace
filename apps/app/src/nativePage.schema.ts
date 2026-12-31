@@ -44,7 +44,8 @@ export const DialogRequested = Schema.Struct({
   ...surface,
   dialogId: RequestKey,
   kind: Schema.Literals(["alert", "confirm", "prompt", "beforeunload"]),
-  message: Schema.String
+  message: Schema.String,
+  defaultText: Schema.optional(Schema.String)
 })
 
 export const DownloadRequested = Schema.Struct({ ...surface, requestId: RequestKey, fileName: Schema.String })
@@ -72,7 +73,11 @@ export const ExternalLinkRequested = Schema.Struct({
 
 export const FullscreenChanged = Schema.Struct({ ...surface, active: Schema.Boolean })
 
-export const IdentityProviderRequested = Schema.Struct({ ...surface, requestId: RequestKey, provider: Schema.Literals(["google", "facebook"]) })
+export const WebsiteFieldChanged = Schema.Struct({ ...surface, focused: Schema.Boolean })
+
+export const WebsiteField = Schema.Struct({ supported: Schema.Boolean, focused: Schema.Boolean, changes: Schema.Int })
+
+export const IdentityProviderRequested = Schema.Struct({ ...surface, requestId: RequestKey, provider: Schema.Literals(["google", "facebook"]), openUrl: Schema.NullOr(Schema.String), browserAvailable: Schema.Boolean })
 
 export const SitePermissionAnswer = Schema.Struct({ outcome: Schema.Literals(["granted", "denied", "android-refused", "ended"]) })
 
@@ -187,7 +192,7 @@ export const LinkObservation = Schema.Struct({
     elements: Schema.Array(Schema.Struct({
       id: Schema.NonEmptyString, tag: Schema.String, type: Schema.optional(Schema.NullOr(Schema.String)), fieldName: Schema.optional(Schema.NullOr(Schema.String)),
       form: Schema.optional(Schema.NullOr(Schema.Struct({ index: Schema.Int, name: Schema.optional(Schema.NullOr(Schema.String)) }))),
-      submits: Schema.optional(Schema.Boolean),
+      submits: Schema.optional(Schema.Boolean), required: Schema.optional(Schema.Boolean),
       focused: Schema.optional(Schema.Boolean), edited: Schema.optional(Schema.Boolean), hasInput: Schema.optional(Schema.Boolean), label: Schema.NullOr(Schema.String),
       frame: Schema.optional(Schema.Struct({ index: Schema.Int })), inShadowRoot: Schema.optional(Schema.Boolean),
       title: Schema.optional(Schema.NullOr(Schema.String)),

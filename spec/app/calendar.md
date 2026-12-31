@@ -332,7 +332,7 @@ pure def sometimesDeleted(c: Calendar): bool = c.phase == Deleted
 
 An appointment's own Remind me setting, No, Day before or 1 hour before,
 schedules its heads-up. The notice stays until she taps See details or ✕,
-or the appointment ceases to be due. Both buttons leave the appointment
+or the appointment ceases to be due, which it does when it ends. Both buttons leave the appointment
 unchanged. The detail has no Snooze or Dismiss. General reminders have
 their own Later action on the due sheet.
 
@@ -391,6 +391,40 @@ pure def lawLaterComesBackBeforeTheStart(c: Calendar, until: int): bool =
 pure def sometimesAppointmentPutOff(c: Calendar): bool =
   c.identity.kind == Appointment and c.reminder == ReminderWaiting and c.hasSaved and
     c.remindAt == c.committed.startAt - quarterBefore
+```
+
+### A reminder she asks Grace to change or delete is named on a button she taps
+
+When Margaret says "move my pills to nine" or "delete the plants reminder",
+Grace offers a button that names the reminder and what will change, its days
+and its time, such as "Change Take pills: Every day at 9:00 am" or "Delete
+Water the plants". Nothing changes until she taps it, and saying yes aloud is
+not a tap. When two of her reminders fit her words Grace offers no button and
+asks which one she means, unless her words are one reminder's whole name, and
+when none fits she says she didn't find it. A new time that has already passed
+is not offered.
+
+The button does only what it says. When that reminder was changed, replaced or
+deleted before her tap, or its new time has passed by then, the tap changes
+nothing and Grace says she can't do that.
+
+```quint
+type NamedReminder = { reminder: str, title: str, plan: str }
+type OfferTap = DoesWhatTheButtonSays | ChangesNothing
+type ReminderAsk = OffersTheChange | AsksWhichReminder | SaysNoReminderFits
+pure def reminderAsk(fitting: int): ReminderAsk =
+  if (fitting == 1) OffersTheChange else if (fitting > 1) AsksWhichReminder else SaysNoReminderFits
+pure val fittingValues = Set(0, 1, 2, 3)
+pure def lawOnlyOneFittingReminderIsOffered(fitting: int): bool =
+  reminderAsk(fitting) == OffersTheChange iff fitting == 1
+pure def offerTap(onTheButton: NamedReminder, asItIsNow: NamedReminder, newTimePassed: bool): OfferTap =
+  if (onTheButton == asItIsNow and not(newTimePassed)) DoesWhatTheButtonSays else ChangesNothing
+pure val takePills: NamedReminder = { reminder: "rem-1", title: "Take pills", plan: "Every day at 9:00 am" }
+pure val onTheButtonValues: Set[NamedReminder] = Set(takePills)
+pure val asItIsNowValues: Set[NamedReminder] = Set(takePills, { ...takePills, title: "Heart pills" }, { ...takePills, reminder: "rem-2" },
+  { ...takePills, plan: "Every day at 8:00 am" }, { reminder: "", title: "", plan: "" })
+pure def lawAButtonNeverTouchesAnotherReminder(onTheButton: NamedReminder, asItIsNow: NamedReminder, newTimePassed: bool): bool =
+  (onTheButton != asItIsNow or newTimePassed) implies offerTap(onTheButton, asItIsNow, newTimePassed) == ChangesNothing
 ```
 
 ### A bill handoff names the saved occurrence and carries no approval
@@ -476,6 +510,36 @@ pure def lawAppointmentsRepeatAsCamillasFormSays(details: EntryDetails): bool =
     (details.recurrence == Once or details.recurrence == Weekly or details.recurrence == Monthly)
 pure def lawDefaultReminderDoesNotTellFamily(details: EntryDetails): bool =
   details == noDetails implies not(details.reminder.tellFamily)
+```
+
+### The household keeps only a reminder the tablet can read, and never writes over a list it cannot read
+
+A reminder the tablet cannot read would never ring, and nobody would know. So
+the household takes a new or changed reminder only when its time is a time of
+day, its days are real days of the week in order, and it names days exactly
+when it comes on some days. Anything else is refused, wherever it comes from,
+and nothing changes. One bad reminder in a whole list refuses the whole list.
+
+If the household's stored list itself cannot be read, the household says so and
+keeps it as it is. It never answers with an empty list, which would clear her
+alarms, and it never puts a new list in its place. The tablet then goes on with
+the list it kept.
+
+One stored reminder the tablet cannot read never silences the others: they are
+shown and ring as usual, and Reminders says how many it could not read, so that
+the person who set it can look at it.
+
+```quint
+pure def readsReminder(minutes: int, r: Recurrence, named: List[int]): bool =
+  minutes >= 0 and minutes < 1440 and reminderRepeats(r) and validDays(named) and ((r == OnDays) iff (named.length() > 0))
+pure def listTaken(listReads: bool, everyOneReads: bool): bool = listReads and everyOneReads
+pure def showsUnread(total: int, readable: int): bool = total > readable
+pure val minutesValues = Set(-1, 0, 480, 1439, 1440)
+pure val namedValues: Set[List[int]] = Set(List(), List(1, 3, 5), List(5, 1), List(7))
+pure def lawAReminderTheTabletCannotPlaceIsRefused(minutes: int, r: Recurrence, named: List[int]): bool =
+  readsReminder(minutes, r, named) implies
+    (minutes >= 0 and minutes < 1440 and (r == OnDays implies named.length() > 0) and (r != OnDays implies named.length() == 0))
+pure def lawAnUnreadableListIsNeverReplaced(everyOneReads: bool): bool = not(listTaken(false, everyOneReads))
 ```
 
 ### A reminder comes at its time
@@ -793,8 +857,53 @@ is still asking; anything unclear records nothing. After a miss only a tap
 records it. Grace's last asking and the answer are never later than the
 tablet's clock.
 
+While the reminder's sheet is on the screen, a few plain phrases answer it, and
+only when they are all she said. "I did it" and "later" are recorded at once,
+and Grace says what she wrote down. "Not today" is never recorded from her
+voice: Grace asks her to tap it. When the 20 seconds are over, or Later was
+already said as often as it may be, Grace asks for a tap as well. Any other
+words are an ordinary request to Grace and leave the reminder as it is. A
+spoken answer never opens the microphone by itself.
+
+"I'm done", "Done", "It's done" and "All done" do not say what is done. While
+Grace also waits for a step of Margaret's on a website, they are about the
+website: "I'm done" [goes on with the task](./billCues.md) and nothing is
+recorded for the reminder, which stays on the screen. "I did it" and a tap
+still answer it.
+
 ```quint
 pure val listenFor: int = 20000
+type SpokenAnswer = SaysDidIt | SaysLater | SaysNotToday | SaysSomethingElse
+type VoiceOutcome = RecordsDone | RecordsLater | AsksForHerTap | LeavesItToGrace
+pure def spokenAnswer(heard: str): SpokenAnswer =
+  if (Set("i did it", "yes i did it", "i did", "i already did it", "i did that", "did it", "done", "it's done", "all done", "i'm done").contains(heard)) SaysDidIt
+  else if (Set("later", "ask me later", "remind me later", "in a little while", "not yet").contains(heard)) SaysLater
+  else if (Set("not today", "skip it", "skip it today", "skip today").contains(heard)) SaysNotToday
+  else SaysSomethingElse
+pure def voiceOutcome(heard: str, sheetUp: bool, sinceAsked: int, laters: int): VoiceOutcome =
+  if (not(sheetUp) or spokenAnswer(heard) == SaysSomethingElse) LeavesItToGrace
+  else if (sinceAsked < 0 or sinceAsked > listenFor) AsksForHerTap
+  else if (spokenAnswer(heard) == SaysDidIt) RecordsDone
+  else if (spokenAnswer(heard) == SaysLater and laters < maxSnoozes) RecordsLater
+  else AsksForHerTap
+pure def saysOnlyDone(heard: str): bool = Set("done", "it's done", "all done", "i'm done").contains(heard)
+pure def reminderAnswer(heard: str, sheetUp: bool, websiteWaits: bool, sinceAsked: int, laters: int): VoiceOutcome =
+  if (websiteWaits and saysOnlyDone(heard)) LeavesItToGrace else voiceOutcome(heard, sheetUp, sinceAsked, laters)
+pure val heardValues = Set("i did it", "i'm done", "done", "later", "not today", "i did it yesterday", "")
+pure val sheetUpValues = Set(true, false)
+pure val sinceAskedValues = Set(-1, 0, 20000, 20001)
+pure val latersValues = Set(0, 1, 2)
+pure def lawHerVoiceRecordsOnlyWhileGraceAsks(heard: str, sheetUp: bool, sinceAsked: int, laters: int): bool =
+  Set(RecordsDone, RecordsLater).contains(voiceOutcome(heard, sheetUp, sinceAsked, laters)) implies
+    (sheetUp and sinceAsked >= 0 and sinceAsked <= listenFor)
+pure def lawNotTodayAloudAsksForHerTap(heard: str, sinceAsked: int, laters: int): bool =
+  spokenAnswer(heard) == SaysNotToday implies voiceOutcome(heard, true, sinceAsked, laters) == AsksForHerTap
+pure def lawUnclearWordsRecordNothing(heard: str, sheetUp: bool, sinceAsked: int, laters: int): bool =
+  spokenAnswer(heard) == SaysSomethingElse implies voiceOutcome(heard, sheetUp, sinceAsked, laters) == LeavesItToGrace
+pure def lawDoneIsAboutTheWebsiteThatWaits(heard: str, sheetUp: bool, sinceAsked: int, laters: int): bool =
+  (saysOnlyDone(heard) implies reminderAnswer(heard, sheetUp, true, sinceAsked, laters) == LeavesItToGrace) and
+  (not(saysOnlyDone(heard)) implies reminderAnswer(heard, sheetUp, true, sinceAsked, laters) == voiceOutcome(heard, sheetUp, sinceAsked, laters)) and
+  reminderAnswer(heard, sheetUp, false, sinceAsked, laters) == voiceOutcome(heard, sheetUp, sinceAsked, laters)
 pure def alwaysVoiceOnlyWhileListening(c: Calendar): bool =
   (c.outcome.how == ByVoice implies (c.outcome.at <= c.outcome.saidAt + listenFor and c.outcome.saidAt <= c.outcome.at)) and
   c.outcome.saidAt <= c.clock and c.outcome.at <= c.clock
@@ -811,8 +920,26 @@ did it, by Margaret or by Susan, still records Done, stamped with the
 tablet's time when the tap reached it, not the reminder's time, and ends the
 alert.
 
+A time already past when a reminder is added, or when its time or days are
+changed, does not count: Grace never asks about it or calls it missed, and the
+family is never told of it. The reminder starts with its next time to come. If
+she had already answered that day, or it was already missed, and the new time
+has passed too, what was recorded stays. A reminder said Once needs a time
+still to come.
+
 ```quint
 pure val missedAfter: int = 3600000
+pure def timeCounts(startAt: int, countsFrom: int): bool = startAt >= countsFrom
+pure def keepsTodaysAnswer(recorded: OutcomeState, startAt: int, countsFrom: int): bool =
+  (recorded == Missed or personAnswered(recorded)) and not(timeCounts(startAt, countsFrom))
+pure def onceIsTooLate(repeats: Recurrence, startAt: int, now: int): bool =
+  repeats == Once and not(timeCounts(startAt, now))
+pure def lawAnAnswerIsAskedForAgainOnlyAtATimeToCome(recorded: OutcomeState, startAt: int, countsFrom: int): bool =
+  (personAnswered(recorded) and not(keepsTodaysAnswer(recorded, startAt, countsFrom))) implies timeCounts(startAt, countsFrom)
+pure def lawASavedOnceReminderIsAlwaysAsked(startAt: int, now: int): bool =
+  timeCounts(startAt, now) iff not(onceIsTooLate(Once, startAt, now))
+pure val startAtValues = Set(0, 3, 3600000)
+pure val countsFromValues = Set(0, 3, 4, 3600000)
 pure def canMarkMissed(c: Calendar, by: CalendarActor): bool =
   by == CalendarClock and answerable(c) and not(finished(c.outcome)) and c.clock >= c.committed.startAt + missedAfter
 pure def markMissed(c: Calendar, by: CalendarActor): Calendar =

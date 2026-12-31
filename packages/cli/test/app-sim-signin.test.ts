@@ -72,26 +72,29 @@ test("the simulator refuses a website's Google sign-in, and finishing it in the 
     await expect.poll(() => status.innerText()).toBe("You are not signed in.");
     expect(browser.contexts()).toHaveLength(1);
 
+    const tabletBrowser = () => browser.contexts().find((item) => item !== context);
     const journeys = [
-      { control: website.getByRole("link", { name: "Continue with Practice ID" }), outcome: "This sign-in did not start in this browser." },
-      { control: website.getByRole("button", { name: "Continue in a small window", exact: true }), outcome: "The page that asked is not open in this browser." },
-      { control: website.getByRole("button", { name: "Start in a small window" }), outcome: "This sign-in did not start in this browser." },
-      { control: website.getByRole("button", { name: "Check and continue in a small window" }), outcome: "The page that asked is not open in this browser." },
-      { control: website.getByRole("link", { name: "Members' offers" }), outcome: "This sign-in did not start in this browser." },
+      website.getByRole("link", { name: "Continue with Practice ID" }),
+      website.getByRole("button", { name: "Continue in a small window", exact: true }),
+      website.getByRole("button", { name: "Start in a small window" }),
+      website.getByRole("button", { name: "Check and continue in a small window" }),
+      website.getByRole("link", { name: "Members' offers" }),
     ];
     await website.getByRole("status").evaluate(() => { window.name = "renamed-by-the-shop"; });
-    for (const [index, { control, outcome }] of journeys.entries()) {
+    for (const [index, control] of journeys.entries()) {
       await control.click();
       await expect.poll(async () => (await asked()).length).toBe(index + 1);
       const request = (await asked()).at(-1);
-      expect(request).toMatchObject({ id: "tab-1", provider: "google" });
+      expect(request).toMatchObject({ id: "tab-1", provider: "google", openUrl: new URL(index === 4 ? "/members" : "/", shop.proxyUrl).href, browserAvailable: true });
       const requestId = request?.requestId ?? "";
       await expect(open("another-request")).rejects.toThrow("no longer waiting");
-      expect(await open(requestId)).toEqual({ status: "dispatched" });
-      const tablet = browser.contexts().find((item) => item !== context)?.pages().at(-1);
+      await tabletBrowser()?.clearCookies();
+      expect(await open(requestId)).toEqual({ status: "dispatched", reportsClosing: false });
+      const tablet = tabletBrowser()?.pages().at(-1);
       if (!tablet) throw new Error("The tablet's own browser did not open");
+      if (new URL(tablet.url()).pathname === "/") await tablet.getByRole("link", { name: "Continue with Practice ID" }).click();
       await tablet.getByText("Continue as Margaret Holloway").click();
-      await expect.poll(() => tablet.getByRole("status").innerText()).toBe(outcome);
+      await expect.poll(() => tablet.getByRole("status").innerText()).toBe("Signed in as Margaret Holloway");
       await expect(open(requestId)).rejects.toThrow("no longer waiting");
       expect(await status.innerText()).toBe("You are not signed in.");
     }

@@ -100,12 +100,14 @@ function message(s: Scene, words: string): { readonly account: number; readonly 
   return found === undefined ? undefined : { account: found.account, ref: found.record.identity.ref }
 }
 
-function appointmentNamed(s: Scene, words: string, now: number): { readonly key: number; readonly id: string } | undefined {
+function appointmentNamed(s: Scene, words: string, now: number, alerting = false): { readonly key: number; readonly id: string } | undefined {
   const named = /^event:(\d+):(.+)$/.exec(words.trim())
   if (named !== null) return { key: Number(named[1]), id: named[2] }
-  const found = calendarContext(s.registry, s.calendars, now - dayLength, now + 400 * dayLength)
+  const matches = calendarContext(s.registry, s.calendars, now - dayLength, now + 400 * dayLength)
     .sort((a, b) => a.details.startAt - b.details.startAt)
-    .find((r) => lower(r.details.title).includes(lower(words)))
+    .filter((r) => lower(r.details.title).includes(lower(words)))
+  const shown = alerting ? matches.find((r) => entryAt(sourceAt(s.calendars, r.key).view, r.identity.occurrenceId).reminder === "ReminderShown") : undefined
+  const found = shown ?? matches.find((r) => r.details.endAt > now) ?? matches.at(-1)
   return found === undefined ? undefined : { key: found.key, id: found.identity.occurrenceId }
 }
 
@@ -408,7 +410,7 @@ effect function performDirectAction(deps: {
   }
   if (action.kind === "dismissReminder") {
     if (!mayAct(request, momentOf(s))) return { outcome: "NotHerTurn", showsEmail: false }
-    const found = appointmentNamed(s, action.entry, stamp)
+    const found = appointmentNamed(s, action.entry, stamp, true)
     if (found === undefined) return { outcome: "NotFound", showsEmail: false }
     const entry = entryAt(sourceAt(s.calendars, found.key).view, found.id)
     const dismissed = dispatchAgentAction(
@@ -582,7 +584,7 @@ export const agent = Layer.effect(Agent, effect {
   effect function careDone(action: CareAction, request: Request, s: Scene): Outcome!! {
     if (!mayAct(request, momentOf(s))) return "NotHerTurn"
     if (tapOnly.has(action.kind)) return "OwnerRefused"
-    const planned = careStep(action, try care.snapshot())
+    const planned = careStep(action, try care.snapshot(), try Clock.currentTimeMillis)
     if (!planned.available) return "OwnerRefused"
     if (planned.openSurface) {
       if (planned.visitSurface !== undefined && s.workspace.device.surface !== planned.surface) {

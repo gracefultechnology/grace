@@ -8,7 +8,7 @@ Grace's cloud concierge calls clinics, pharmacies, utilities and local businesse
 
 ### Outbound calls use only the unpublished A-attested shared DID pool and retain zero seconds of raw audio
 
-The concierge never originates a call using the older adult's personal phone number and never issues a dedicated agent number. Private medical call context is marked `SecretPhiCallDetail`, which the model checker statically isolates from Branded Calling reasons and voicemail text. Cold unmatched inbound calls to pool numbers are rejected without starting a conversation; only an active 72-hour redial window routes to the human desk or callback redirect.
+The concierge never originates a call using the older adult's personal phone number and never issues a dedicated agent number. Private medical call context is marked `SecretPhiCallDetail`, which the model checker statically isolates from Branded Calling reasons and voicemail text. Cold unmatched inbound calls to pool numbers are rejected without starting a conversation; only an active 72-hour redial window routes to the human desk or callback redirect. A new call starts afresh once the last one is over: it was ended, or it was placed more than ten minutes ago and nothing has been heard of it since. While a call is under way no second one is placed; a request for help at home made meanwhile is still saved. Ending a call the carrier has already ended counts as ended.
 
 ```quint
 type SecretPhiCallDetail = str

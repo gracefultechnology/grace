@@ -42,8 +42,6 @@ export type WifiNetworkListProps = Omit<ComponentProps<"section">, "onSelect"> &
   onExpandedChange?: (expanded: boolean) => void;
   /** Called by Try again on a `failed` top card. */
   onRetry?: () => void;
-  /** Called by Sign in on a `signIn` top card. */
-  onSignIn?: () => void;
   /** Called by Get help on a `noInternet` top card. */
   onGetHelp?: () => void;
   /** Called by a tap on a `connected` top card: the network's own page. */
@@ -91,7 +89,6 @@ export function WifiNetworkList({
   expanded = false,
   onExpandedChange,
   onRetry,
-  onSignIn,
   onGetHelp,
   onOpenCurrent,
   onTurnOn,
@@ -123,7 +120,7 @@ export function WifiNetworkList({
       {current ? (
         <WifiNetworkRow className="mt-[18px]" name={current.name} signal={current.signal} state={current.state}
           connectedLabel={current.state === "connected" ? current.line : undefined} failedLabel={current.state === "failed" ? current.line : undefined} noInternetLabel={current.state === "noInternet" ? current.line : undefined}
-          onRetry={onRetry} onSignIn={onSignIn} onGetHelp={onGetHelp} onClick={current.state === "connected" ? onOpenCurrent : undefined} />
+          onRetry={onRetry} onGetHelp={onGetHelp} onClick={current.state === "connected" ? onOpenCurrent : undefined} />
       ) : (
         <ListRow className="mt-[18px] bg-card shadow-raised" title={offlineLabel} subtitle={offlineHint} leading={<WifiSlash size={30} className="flex-none text-destructive" />} />
       )}

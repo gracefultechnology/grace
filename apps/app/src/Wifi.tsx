@@ -1,9 +1,9 @@
-// spec/app/network.md, "Story: Join the network I choose"; spec/app/network.md, "Story: See why no networks are listed"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"; spec/app/network.md, "Wi-Fi sign-in opens in Grace's browser"; spec/app/network.md, "Forgetting the network takes the person's confirmation"
+// spec/app/network.md, "Story: Join the network I choose"; spec/app/network.md, "Story: See why no networks are listed"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"; spec/app/network.md, "A network that needs web sign-in says the tablet cannot open its page"; spec/app/network.md, "Forgetting the network takes the person's confirmation"
 import { Button, GraceOffer, PageText, SettingsApp, type SettingsAppProps, WifiHelpPage, WifiJoinForm, WifiNetworkList, WifiNetworkPage, type WifiCurrent, type WifiNetwork, type WifiStatus } from "@repo/ui";
-import { Effect, Exit, Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
-import { Machine, Schemas, type SecretWifiPassword } from "../gen/app__network.effect.vibe";
-import { type Discovery, type Event as NetworkEvent, type ListAction, type NetworkJoin, helpOffered, listAction, wifiSignInOffered } from "../gen/app__network.ts";
+import { Schemas, type SecretWifiPassword } from "../gen/app__network.effect.vibe";
+import { type Discovery, type Event as NetworkEvent, type ListAction, type NetworkJoin, helpOffered, listAction, wifiNeedsWebSignIn } from "../gen/app__network.ts";
 import { useMachine } from "../gen/app__network.react.ts";
 import { enabled, type Workspace } from "../gen/app__workspace.ts";
 import { sentBy } from "./actors.auth.vibe";
@@ -88,18 +88,6 @@ const reasons: Readonly<Partial<Record<Discovery["tag"], string>>> = {
 };
 const actionLabels: Readonly<Record<ListAction, string>> = { NoAction: "", TurnOn: "Turn on", OpenPanel: "Open Android’s Wi-Fi", Rescan: "Look again" };
 const fixSteps = "Check the password on the internet box; capitals count. If it still won’t join, ask whoever looks after this network.";
-function connectivityProbeUrl(): string {
-  const key = "CONNECTIVITY_CHECK_BASE_URL";
-  const viteEnv: Readonly<Record<string, unknown>> = import.meta.env;
-  const fromVite = viteEnv[`VITE_${key}`];
-  if (typeof fromVite === "string" && fromVite.trim() !== "") return `${fromVite.trim().replace(/\/+$/, "")}/generate_204`;
-  const fromProcess = typeof process !== "undefined" ? process.env[key] : undefined;
-  if (typeof fromProcess === "string" && fromProcess.trim() !== "") return `${fromProcess.trim().replace(/\/+$/, "")}/generate_204`;
-  return "http://connectivitycheck.gstatic.com/generate_204";
-}
-
-const showBrowser = { type: "visit", destination: "Browser" } as const;
-const signInPage = () => ({ type: "changePage", browserInput: { tag: "Navigate", url: connectivityProbeUrl() } }) as const;
 const unnamed: WifiNetwork = { name: "Internet connection" };
 const portal: WifiNetwork = { name: "Wi-Fi network" };
 
@@ -122,16 +110,9 @@ export function Wifi({ frame }: { frame: WifiFrame }) {
   const onAskGrace = useCallback(() => {
     void help("connectWifi");
   }, [help]);
-  const onSignIn = useCallback(() => {
-    if (!enabled(current(), showBrowser, "Person")) return;
-    void send(showBrowser).then((exit) => {
-      const nextPage = signInPage();
-      if (Exit.isSuccess(exit) && enabled(current(), nextPage, "Person")) void send(nextPage);
-    });
-  }, [current, send]);
   if (!wifiPlugin || !graceWifi) return <SettingsApp {...frame}><PageText role="status">{online ? "Connected" : noInternet ? "Connected, but no internet" : "No internet connection"}</PageText></SettingsApp>;
   if (!device) return <SettingsApp {...frame}>{null}</SettingsApp>;
-  return <WifiNetworks runtime={device} online={online} onSignIn={onSignIn} noInternet={noInternet ? { name: name ?? "Your Wi-Fi" } : undefined} onGetHelp={onGetHelp} onAskGrace={onAskGrace} frame={frame} />;
+  return <WifiNetworks runtime={device} online={online} noInternet={noInternet ? { name: name ?? "Your Wi-Fi" } : undefined} onGetHelp={onGetHelp} onAskGrace={onAskGrace} frame={frame} />;
 }
 
 /** @model spec/app/shell.md */
@@ -180,7 +161,7 @@ function PrivateEntry({ n, person, join, onAskGrace }: { n: NetworkJoin; person:
 }
 
 /** @model spec/app/network.md */
-export function WifiNetworks({ runtime, online, onSignIn, noInternet, onGetHelp, onAskGrace, frame }: { runtime: WifiRuntime; online: boolean; onSignIn: () => void; noInternet?: WifiNetwork; onGetHelp?: () => void; onAskGrace?: () => void; frame: WifiFrame }) {
+export function WifiNetworks({ runtime, online, noInternet, onGetHelp, onAskGrace, frame }: { runtime: WifiRuntime; online: boolean; noInternet?: WifiNetwork; onGetHelp?: () => void; onAskGrace?: () => void; frame: WifiFrame }) {
   const { state: n, can, send } = useMachine(runtime);
   const pageStore = wifiPageStoreFor(runtime);
   const page = useSyncExternalStore(pageStore.subscribe, pageStore.getPage, pageStore.getPage);
@@ -189,13 +170,11 @@ export function WifiNetworks({ runtime, online, onSignIn, noInternet, onGetHelp,
   if (!n || !page) return <SettingsApp {...frame}>{null}</SettingsApp>;
   const person = (event: NetworkEvent) => { if (can(event, "Person")) void send(event, sentBy("Person")); };
   const run = (effect: Effect.Effect<void>) => void runtime.runPromise(effect);
-  const attempt = (effect: Effect.Effect<void>) => void runtime.runPromise(Effect.andThen(effect, Effect.flatMap(Effect.service(Machine), (machine) => machine.get())))
-    .then((next) => { if (next.phase === "PortalEntry") onSignIn(); }, () => undefined);
   const name = ssidOf(n);
   if (n.phase === "PrivateEntry") {
     return (
       <SettingsApp {...frame} pageTitle={`Join ${name}`} backLabel="Wi-Fi" onBack={() => person({ type: "cancel" })}>
-        <PrivateEntry key={n.version} n={n} person={person} join={(password) => attempt(page.join(password))} onAskGrace={onAskGrace} />
+        <PrivateEntry key={n.version} n={n} person={person} join={(password) => run(page.join(password))} onAskGrace={onAskGrace} />
       </SettingsApp>
     );
   }
@@ -224,7 +203,7 @@ export function WifiNetworks({ runtime, online, onSignIn, noInternet, onGetHelp,
   const top: WifiCurrent | undefined =
     n.phase === "Joining" ? { ...chosen, state: "connecting" }
     : n.phase === "JoinFailed" ? { ...chosen, state: "failed", line: failure(n) }
-    : wifiSignInOffered(n, signInRequired, wifiValidated) ? { ...(n.phase === "PortalEntry" ? chosen : identified ?? portal), state: "signIn" }
+    : wifiNeedsWebSignIn(n, signInRequired, wifiValidated) ? { ...(n.phase === "PortalEntry" ? chosen : identified ?? portal), state: "signInNeeded" }
     : n.phase === "JoinUnconfirmed" ? { ...(connected ?? chosen), state: connected ? "connected" : "failed", line: `Android hasn’t confirmed the connection to ${name}.` }
     : connected ? { ...connected, state: "connected" }
     : noInternet ? { ...noInternet, signal: 3, state: "noInternet" } : undefined;
@@ -239,12 +218,12 @@ export function WifiNetworks({ runtime, online, onSignIn, noInternet, onGetHelp,
     <SettingsApp {...frame}>
       <WifiNetworkList status={statuses[n.discovery.tag]} current={top} networks={[...still, ...others]}
         expanded={n.expanded} onExpandedChange={(expanded) => person({ type: "expand", expanded })}
-        onRetry={() => attempt(page.retry())} onSignIn={onSignIn} onGetHelp={onGetHelp}
+        onRetry={() => run(page.retry())} onGetHelp={onGetHelp}
         onOpenCurrent={identified ? () => person({ type: "openDetail" }) : undefined}
         onTurnOn={() => run(page.turnOn())}
         onSelect={(picked) => {
           const offer = offersById.get(picked);
-          if (offer && can({ type: "choose", network: offer.network }, "Person")) attempt(page.choose(offer));
+          if (offer && can({ type: "choose", network: offer.network }, "Person")) run(page.choose(offer));
         }}
         noneLabel={reasons[n.discovery.tag]}
         action={action !== "NoAction" && <Button variant="prominent" size="pill" data-story='spec/app/network.md, "Story: See why no networks are listed"' data-quint="listAction" onClick={act}>{actionLabels[action]}</Button>} />

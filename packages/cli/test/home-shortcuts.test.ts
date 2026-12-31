@@ -148,6 +148,18 @@ test("Payment cards stay inside Passwords and deletion waits for the person", as
   }
 }, 30_000);
 
+async function openSignedIn(page: Page, name: string) {
+  await home(page, siteNames.indexOf(name) < 4 ? 3 : 5);
+  await press(page, new RegExp(`^${name}:`), "openShortcut", openStory);
+  const site = page.locator("#pg");
+  await site.getByRole("button", { name: "Sign in", exact: true }).click();
+  await site.getByLabel("Email or username", { exact: true }).fill("margaret@example.test");
+  await site.getByLabel("Password", { exact: true }).fill("typed-by-her");
+  await site.getByRole("button", { name: "Sign in", exact: true }).click();
+  await site.getByRole("button", { name: "Sign out", exact: true }).waitFor();
+  return site;
+}
+
 // spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"
 // spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"
 // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
@@ -162,12 +174,16 @@ test("The eight login previews offer one saved login and require an explicit sig
       await press(page, new RegExp(`^${name}:`), "openShortcut", openStory);
       if (name === "Wikipedia") await site.getByRole("button", { name: "Sign in", exact: true }).click();
       await press(page, "Sign in", "sitePersonOnlyTap", cueStory);
-      await site.getByRole("alert").filter({ hasText: /choose your saved login/i }).waitFor();
-      const fill = `Fill ${name} login`;
-      expect(await page.getByRole("button", { name: fill, exact: true }).count()).toBe(1);
-      await press(page, fill, "browserToolbarAction", toolbarStory);
-      await expect.poll(() => site.getByLabel("Password", { exact: true }).inputValue()).toMatch(/^•+$/u);
-      expect(await site.getByLabel("Email or username", { exact: true }).inputValue()).not.toBe("");
+      await site.getByRole("alert").filter({ hasText: /type your username and password/i }).waitFor();
+      const saved = `Saved ${name} login`;
+      expect(await page.getByRole("button", { name: saved, exact: true }).count()).toBe(1);
+      await press(page, saved, "browserToolbarAction", toolbarStory);
+      expect(await shownView(page)).toEqual({ view: "passwords", problems: [] });
+      await home(page, index < 4 ? 3 : 5);
+      await press(page, new RegExp(`^${name}:`), "openShortcut", openStory);
+      expect(await site.getByLabel("Password", { exact: true }).inputValue()).toBe("");
+      await site.getByLabel("Email or username", { exact: true }).fill("margaret@example.test");
+      await site.getByLabel("Password", { exact: true }).fill("typed-by-her");
       expect(await site.getByRole("button", { name: "Sign out", exact: true }).count()).toBe(0);
       await press(page, "Sign in", "sitePersonOnlyTap", cueStory);
       await press(page, "Sign out", "sitePersonOnlyTap", cueStory);
@@ -235,3 +251,38 @@ test("Home opens the saved layout at the capacity boundaries and ignores unsafe 
     await browser.close();
   }
 }, 90_000);
+
+// spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
+test("TaskRabbit books the tasker named on the button", async () => {
+  const browser = await chromium.launch();
+  try {
+    const { page, errors } = await prototypePage(browser, { timeout: 15_000 });
+    const site = await openSignedIn(page, "TaskRabbit");
+    await site.getByRole("button", { name: "House Cleaning", exact: true }).click();
+    await site.getByRole("button", { name: "Confirm booking with Elena S.", exact: true }).click();
+    await expect.poll(() => site.getByRole("status").innerText()).toBe("Booked Elena S. (House Cleaning) for Tomorrow at 1:00 pm.");
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+}, 120_000);
+
+// spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
+test("Grace's suggested comment is about the post it goes under", async () => {
+  const browser = await chromium.launch();
+  try {
+    const { page, errors } = await prototypePage(browser, { timeout: 15_000 });
+    for (const [name, search, comment] of [["Facebook", "Maple Lake", "What a beautiful lake, David!"], ["Instagram", "tulips", "Those tulips are beautiful!"]] as const) {
+      const site = await openSignedIn(page, name);
+      await site.locator('[data-t="soc-search"]').fill(search);
+      await site.getByRole("button", { name: "Search", exact: true }).click();
+      await site.getByRole("button", { name: "Grace draft", exact: true }).click();
+      await expect.poll(() => site.locator('[data-t="soc-comment-box"]').inputValue()).toBe(comment);
+      await site.getByRole("button", { name: "Post", exact: true }).click();
+      await site.getByText(`Margaret: ${comment}`).waitFor();
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+}, 120_000);

@@ -29,7 +29,7 @@ final class GraceGoogleConnection {
   }
  }
 
- private record Pending(Owner owner, GraceGoogleConsent.Request request, PluginCall call, Activity activity) {}
+ private record Pending(Owner owner, GraceGoogleConsent.Request request, PluginCall call, Activity activity, CancellationSignal cancellation) {}
 
  private GraceGoogleConnection() {}
 
@@ -44,13 +44,20 @@ final class GraceGoogleConnection {
     var owner = Owner.capture(activity, accountId(input));
     var request = new GraceGoogleConsent.Request(email(owner), serverClientId(), capabilities);
     owner.requireCurrent(activity);
-    var consent = new Pending(owner, request, call, activity);
+    var consent = new Pending(owner, request, call, activity, new CancellationSignal());
     pending = consent;
-    GraceGoogleConsent.start(activity, request, new CancellationSignal(), result -> REQUESTS.execute(() -> finish(consent, result)));
+    GraceGoogleConsent.start(activity, request, consent.cancellation(), result -> REQUESTS.execute(() -> finish(consent, result)));
    } catch (Exception unavailable) {
     pending = null;
     call.reject("Couldn’t connect Google");
    }
+  });
+ }
+
+ static void close(PluginCall call) {
+  REQUESTS.execute(() -> {
+   if (pending != null) pending.cancellation().cancel();
+   call.resolve();
   });
  }
 
@@ -94,7 +101,7 @@ final class GraceGoogleConnection {
        || status.getString("connectionId").trim().isEmpty()
        || !consent.request().verifiedEmail().equalsIgnoreCase(status.getJSONObject("identity").getString("email")))
     throw new IllegalStateException("Google connection was not confirmed");
-   consent.call().resolve(new JSObject().put("kind", "connected"));
+   consent.call().resolve(new JSObject().put("kind", "connected").put("signInMethodAdded", Boolean.TRUE.equals(status.opt("signInMethodAdded"))));
   } catch (Exception unavailable) {
    consent.call().reject("Couldn’t connect Google");
   }

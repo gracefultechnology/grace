@@ -25,7 +25,8 @@ Reference: the previous application's HardwareBack (NA-1).
 
 Android gives its keyboard and native dialogs the first chance to handle Back.
 When Grace receives Back and no website video is fullscreen, which Back
-leaves before anything else, she first cancels a Clear browsing data confirmation,
+leaves before anything else, and [set-up](./setup.md) is not on screen, which
+Back leaves for Home, she first cancels a Clear browsing data confirmation,
 declines a visible website question, closes a rail popover, or dismisses the
 browser’s address editor, whichever comes first. Where conversation controls
 are available, Back next dismisses the chat or website keyboard, then collapses
@@ -145,9 +146,9 @@ address editor waits for the next Back. The Back after it is the one the
 rules here choose.
 
 ```quint
-type DeviceBack = LeaveFullscreen | BackDoesNothing | BackLeavesTheCallScreen | BackStepsBackInTheReview
+type DeviceBack = LeaveFullscreen | BackDoesNothing | BackLeavesTheCallScreen | BackLeavesSetUp | BackStepsBackInTheReview
   | TakeBackAction({ back: BackAction })
-type CallOrSheet = NoCallOrSheet | CallRinging | CallOnItsScreen | SheetShowing | ReviewOpen
+type CallOrSheet = NoCallOrSheet | CallRinging | CallOnItsScreen | SheetShowing | SetUpShowing | ReviewOpen
 pure def backLeavesFullscreen(shell: S::Shell, layer: P::PageLayer): bool =
   shell.readiness == S::Ready and P::canLeaveFullscreen(layer)
 pure def callHolds(held: CallOrSheet): bool = held == CallRinging or held == CallOnItsScreen
@@ -156,6 +157,7 @@ pure def deviceBack(shell: S::Shell, a: A::Assistant, b: B::Browser, r: WR::Webs
   if (held == CallRinging) BackDoesNothing
   else if (held == CallOnItsScreen) BackLeavesTheCallScreen
   else if (backLeavesFullscreen(shell, layer)) LeaveFullscreen
+  else if (held == SetUpShowing) BackLeavesSetUp
   else if (held == ReviewOpen) BackStepsBackInTheReview
   else TakeBackAction({ back: backAction(shell, a, b, r) })
 pure def lawBackLeavesFullscreenBeforeAnythingButACall(shell: S::Shell, a: A::Assistant, b: B::Browser,
@@ -166,7 +168,7 @@ pure def lawBackAfterFullscreenIsTheBackAction(shell: S::Shell, a: A::Assistant,
   r: WR::WebsiteRequests, layer: P::PageLayer): bool =
   deviceBack(shell, a, b, r, P::leaveFullscreen(layer), NoCallOrSheet) == TakeBackAction({ back: backAction(shell, a, b, r) })
 pure val layerValues = Set(P::initial, { ...P::initial, shown: true, fullscreen: true })
-pure val heldValues = Set(NoCallOrSheet, CallRinging, CallOnItsScreen, SheetShowing, ReviewOpen)
+pure val heldValues = Set(NoCallOrSheet, CallRinging, CallOnItsScreen, SheetShowing, SetUpShowing, ReviewOpen)
 ```
 
 ### Back and Home never end a call, answer a sheet or throw away a review
@@ -178,7 +180,9 @@ where she was and the call goes on in the rail's call tile
 "Your car is here", Back does exactly what it would do without the sheet,
 and the sheet stays until she answers it. While a review is open, of a ride,
 an order, a hire or an application, Back steps back one step of it and keeps
-her draft. Launcher Home, likewise, never ends a call or answers a sheet:
+her draft. While set-up is on screen, Back leaves it for Home as its own
+Close does, keeping the step she was on, and so does launcher Home. Launcher
+Home, likewise, never ends a call or answers a sheet:
 moving the notices to Home keeps every due sheet, the car's and whether a
 call is on ([notices](./notices.md)), and Grace's unsent words survive it
 everywhere but Passwords, as the rule after Launcher Home says.
@@ -190,6 +194,7 @@ pure def lawBackNeverEndsACallOrAnswersASheet(shell: S::Shell, a: A::Assistant, 
   (held == CallRinging implies back == BackDoesNothing) and
   (held == CallOnItsScreen implies back == BackLeavesTheCallScreen) and
   (held == SheetShowing implies back == deviceBack(shell, a, b, r, layer, NoCallOrSheet)) and
+  ((held == SetUpShowing and not(backLeavesFullscreen(shell, layer))) implies back == BackLeavesSetUp) and
   ((held == ReviewOpen and not(backLeavesFullscreen(shell, layer))) implies back == BackStepsBackInTheReview)
 pure def lawLauncherHomeKeepsCallsAndSheets(n: N::Notices): bool =
   val home = N::move(n, N::Home, N::Host)

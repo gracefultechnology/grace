@@ -2,6 +2,7 @@
 import { Schema } from "effect"
 import { codeHelp } from "../gen/app__browserControls.ts"
 import type { Consequence, PageFact, PageTarget } from "../gen/app__execution.effect.vibe"
+import type { FactKind } from "../gen/app__memory.effect.vibe"
 import { LinkObservation } from "./nativePage.schema.ts"
 import { sameSiteOrigin } from "./origin.ts"
 import { withhold } from "./private.ts"
@@ -72,6 +73,8 @@ export interface RedactedPageSummary {
   readonly checkout?: { readonly total?: string; readonly method?: string; readonly rate?: string }
   readonly hasPrivateInputs: boolean
   readonly hasAuthInputs: boolean
+  readonly asksForCode: boolean
+  readonly cardCodeLabels: readonly string[]
   readonly hasUnfilledRequiredPrivateInputs: boolean
   readonly hasSavedPaymentMethod: boolean
 }
@@ -116,7 +119,7 @@ const confirmshamePattern = /\b(?:no\s+thanks.*full\s+price|keep\s+my\s+benefits
 const feePattern = /\b(?:convenience\s+fee|processing\s+fee|surcharge|express\s+shipping)\b/iu
 const authCodeInputPattern = /\b(?:password|passcode|verification\s+code|one[- ]time\s+code|otp|security\s+code|(?:auth(?:entication)?|sms|text|email|\d[- ]?digit|enter(?:\s+(?:your|the))?)\s+code)\b/iu
 const paymentInputPattern = /\b(?:cc[-_ ]?(?:name|num(?:ber)?|exp(?:[-_ ]?(?:year|month))?|csc)|card[-_ ]?(?:num(?:ber)?|holder|expiry|exp(?:iration)?|cvc|cvv)|name on card|expiry|expiration|exp(?:iry)?\.?[-_ ]?(?:date|month|year)|mm\s*\/\s*yy(?:yy)?|cvv2?|cvc2?|csc|iban|pin)\b/iu
-const loginIdentifierPattern = /\b(?:username|user[-_ ]?id|email|e-mail|phone|mobile)\b/iu
+const loginIdentifierPattern = /\b(?:user[-_ ]?(?:name|id)|email|e-mail|phone|mobile)\b/iu
 const loginPagePattern = /(?:^|\W)(?:sign[- ]?in|log[- ]?in|authenticate)(?:$|\W)/iu
 const personOnlyLabelPattern = /\b(?:password|passcode|verification\s+code|one[- ]time\s+code|otp|security\s+code|(?:auth(?:entication)?|sms|text|email|\d[- ]?digit|enter(?:\s+(?:your|the))?)\s+code|cvv|cvc|ssn|social\s+security|routing\s+number|account\s+number|card\s+number|sign\s+in|log\s+in|sign\s+out|log\s+out|continue\s+with\s+(?:google|apple|facebook))\b/iu
 const logoutActionPattern = /\b(?:(?:sign|log)[- ]?out|continue\s+with\s+(?:google|apple|facebook))\b/iu
@@ -210,18 +213,25 @@ function optionTokens(normalized: string): readonly string[] {
   return normalized.match(/\$?\d+(?:\.\d+)?|[a-z0-9]{2,}/gu) ?? []
 }
 
+function holdsOption(text: string, part: string): boolean {
+  const words = part.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
+  return new RegExp(`${/^\d/u.test(part) ? "(?<!\\d[.:]?)" : ""}${words}${/\d$/u.test(part) ? "(?!\\d)" : ""}`, "u").test(text)
+}
+
+// spec/app/execution.md, "Story: Get help on the website I chose"
 /** @throws {never} */
 export function resolveSelectOption(
   requested: string,
   element: PageElement | undefined,
-): { readonly kind: "matched"; readonly label: string } | { readonly kind: "none"; readonly available: readonly string[] } | undefined {
+): { readonly kind: "matched"; readonly label: string } | { readonly kind: "taken"; readonly label: string; readonly available: readonly string[] } | { readonly kind: "none"; readonly available: readonly string[] } | undefined {
   if (element === undefined || element.options === undefined || element.options.length === 0) return undefined
-  const enabled = element.options.filter((option) => !option.disabled)
-  const candidates = enabled.map((option) => ({
+  const entries = element.options.map((option) => ({
     label: (option.label ?? option.value ?? "").trim(),
     value: (option.value ?? "").trim(),
+    disabled: option.disabled === true,
   })).filter((entry) => entry.label !== "" || entry.value !== "")
-  if (candidates.length === 0) return undefined
+  const candidates = entries.filter((entry) => !entry.disabled)
+  const available = candidates.map((entry) => cleanText(entry.label || entry.value, 64)).filter(Boolean).slice(0, 10)
   const trimmed = requested.trim()
   const lowerReq = trimmed.toLowerCase()
   const exact = candidates.filter((entry) =>
@@ -229,12 +239,14 @@ export function resolveSelectOption(
   if (exact.length === 1) return { kind: "matched", label: exact[0].label || exact[0].value }
   const normReq = normalizeOptionText(trimmed)
   if (normReq !== "") {
-    const normExact = candidates.filter((entry) =>
+    const same = entries.filter((entry) =>
       normalizeOptionText(entry.label) === normReq || (entry.value !== "" && normalizeOptionText(entry.value) === normReq))
+    const normExact = same.filter((entry) => !entry.disabled)
     if (normExact.length === 1) return { kind: "matched", label: normExact[0].label || normExact[0].value }
+    if (normExact.length === 0 && same.length > 0) return { kind: "taken", label: cleanText(same[0].label || same[0].value, 64), available }
     const substring = candidates.filter((entry) => {
       const normLabel = normalizeOptionText(entry.label)
-      return normLabel !== "" && (normLabel.startsWith(normReq) || normReq.startsWith(normLabel) || normLabel.includes(normReq) || normReq.includes(normLabel))
+      return normLabel !== "" && (holdsOption(normLabel, normReq) || holdsOption(normReq, normLabel))
     })
     if (substring.length === 1) return { kind: "matched", label: substring[0].label || substring[0].value }
     const reqTokens = optionTokens(normReq)
@@ -249,7 +261,7 @@ export function resolveSelectOption(
       if (tokenMatches.length === 1) return { kind: "matched", label: tokenMatches[0].label || tokenMatches[0].value }
     }
   }
-  return { kind: "none", available: candidates.map((entry) => cleanText(entry.label || entry.value, 64)).filter(Boolean).slice(0, 10) }
+  return candidates.length === 0 ? undefined : { kind: "none", available }
 }
 
 function isAncestorCategoryLink(element: PageElement, currentUrl: string | undefined): boolean {
@@ -473,10 +485,14 @@ function isUnfilledPrivateInput(element: PageElement): boolean {
     !(element.value && element.value.trim() !== "")
 }
 
-export function hasLoginIdentifier(result: LinkObservation["result"]): boolean {
+export function loginIdentifiers(result: LinkObservation["result"]): readonly PageElement[] {
   const loginPage = [URL.parse(result.url)?.pathname, result.title, result.structuredRegions?.pageHeading].some((text) => text && loginPagePattern.test(text))
-  return loginPage && result.elements.some((item) => !item.disabled && isEditableControl(item) &&
-    (item.type === "email" || loginIdentifierPattern.test(item.label ?? item.fieldName ?? "")))
+  return loginPage ? result.elements.filter((item) => !item.disabled && isEditableControl(item) &&
+    (item.type === "email" || loginIdentifierPattern.test(item.label ?? item.fieldName ?? ""))) : []
+}
+
+export function hasLoginIdentifier(result: LinkObservation["result"]): boolean {
+  return loginIdentifiers(result).length > 0
 }
 
 export function collectPrivateFormContext(result: LinkObservation["result"]): PrivateFormContext {
@@ -580,7 +596,7 @@ export function classifyControl(element: PageElement, context?: PrivateFormConte
   return { consequence: "Routine", inReach, darkPatterns }
 }
 
-function controlState(element: PageElement, consequence: Consequence): string {
+function controlState(element: PageElement, consequence: Consequence, cleaned: typeof cleanText): string {
   const parts: string[] = []
   if (element.checked === true) parts.push("checked")
   if (element.checked === false && (element.type === "checkbox" || element.type === "radio" || element.role === "checkbox" || element.role === "radio")) parts.push("unchecked")
@@ -589,8 +605,17 @@ function controlState(element: PageElement, consequence: Consequence): string {
   if (element.expanded === true) parts.push("expanded")
   if (element.expanded === false) parts.push("collapsed")
   if (element.disabled === true) parts.push("disabled")
-  if (consequence !== "PersonOnly" && element.sensitive == null && element.value && element.value.trim() !== "") {
-    parts.push(`value=${cleanText(element.value, 48)}`)
+  const editable = isEditableControl(element) || element.tag === "select"
+  const ordinary = element.sensitive == null && consequence !== "PersonOnly"
+  if (ordinary && editable) {
+    if (element.required) parts.push("required")
+    if (element.hasInput != null) parts.push(element.hasInput ? "filled" : "empty")
+  }
+  if (ordinary && (element.tag === "select" || element.options?.length)) {
+    const selected = (element.options ?? []).filter(option => option.selected).map(option => cleaned(option.label, 48)).filter(Boolean)
+    if (selected.length > 0) parts.push(`selected=${selected.slice(0, 8).join(", ")}`)
+  } else if (ordinary && element.value && element.value.trim() !== "") {
+    parts.push(`value=${cleaned(element.value, 48)}`)
   }
   return parts.join(", ")
 }
@@ -756,18 +781,54 @@ export function safeLocation(raw: string): string {
 }
 
 function privateFieldValues(result: LinkObservation["result"], context: PrivateFormContext): string[] {
-  return result.elements.flatMap((item) => isPrivateInputElement(item, context) && item.value?.trim() ? [item.value] : [])
+  return result.elements.flatMap((item) => isPrivateInputElement(item, context) && item.value?.trim() ? [item.value.trim()] : [])
+}
+
+const codeEchoPattern = /\b(?:cvv2?|cvc2?|csc|cid|security|pin|code|invalid|incorrect|wrong|error)\b|\bnot (?:valid|right|correct)\b/iu
+
+const wholeValue = (secret: string) =>
+  new RegExp(`(?<![\\p{L}\\p{N}]|\\p{N}[.,]|[$£€]\\s?)${secret.replace(/[\\^$.*+?()[\]{}|/]/gu, "\\$&")}(?![\\p{L}\\p{N}]|[.,]\\p{N})`, "gu")
+
+// spec/app/conversation.md, "Detected private content is removed before the conversation continues"
+function hideEchoes(text: string, fields: readonly string[]): string {
+  return fields.reduce((safe, secret) => {
+    if (secret.length >= 8) return safe.replaceAll(secret, "****")
+    if (secret.length < 3) return safe
+    return safe.replace(wholeValue(secret), (found, at: number) => {
+      const line = `${safe.slice(Math.max(0, at - 80), at).split("\n").at(-1) ?? ""}#${safe.slice(at + found.length, at + found.length + 80).split("\n")[0]}`
+      return secret.length > 3 || codeEchoPattern.test(line) ? "****" : found
+    })
+  }, text)
+}
+
+function withoutOwnEcho(item: PageElement, context: PrivateFormContext): PageElement {
+  const secret = item.value?.trim()
+  if (!secret || !isPrivateInputElement(item, context)) return item
+  const { label, title, nearbyText, rowText } = item
+  return { ...item, ...Object.fromEntries(Object.entries({ label, title, nearbyText, rowText })
+    .flatMap(([key, text]) => typeof text === "string" ? [[key, text.replace(wholeValue(secret), "****")]] : [])) }
 }
 
 const fixedPageKeys = new Set(["documentId", "frameScope", "snapshotId", "readyState", "id", "tag", "role", "type", "kind", "consequence", "actionTier", "sensitive"])
+
+const takesCode = (item: PageElement) => item.tag === "input" &&
+  (item.sensitive === "one-time-code" || item.sensitive === "otp" || item.sensitive === "verification-code" ||
+    /\b(?:one[- ]time|verification|sign[- ]in|security) code\b/iu.test(item.label ?? ""))
+
+const isCardNumber = (item: PageElement) => item.tag === "input" && /\bcard\s*(?:number|no\b|#)/iu.test(item.label ?? "")
+
+// spec/app/billKind.md, "A page proves a payment only by saying so beside a number read from it, and a possible failure is not a failure"
+const isCardCode = (item: PageElement, elements: readonly PageElement[]) => takesCode(item) &&
+  item.sensitive !== "one-time-code" && item.sensitive !== "otp" && item.sensitive !== "verification-code" &&
+  (item.sensitive === "payment-card" || /cvv|cvc|csc/iu.test(`${item.fieldName ?? ""} ${item.label ?? ""}`) ||
+    (/\b(?:security|verification) code\b/iu.test(item.label ?? "") &&
+      elements.some((other) => isCardNumber(other) && frameScopeKey(other) === frameScopeKey(item) && formScopeKey(other) === formScopeKey(item))))
 
 // spec/app/browserControls.md, "Story: Find a sign-in code"
 /** @throws {never} */
 export function websiteCodeHelp(seen: LinkObservation, mailbox: boolean) {
   const page = seen.result
-  const field = page.elements.find((item) => item.tag === "input" && item.inViewport && !item.disabled && !item.frame &&
-    (item.sensitive === "one-time-code" || item.sensitive === "otp" || item.sensitive === "verification-code" ||
-      /\b(?:one[- ]time|verification|sign[- ]in|security) code\b/iu.test(item.label ?? "")))
+  const field = page.elements.find((item) => item.tag === "input" && item.inViewport && !item.disabled && !item.frame && takesCode(item))
   if (!field || field.hasInput) return "NoCodeHelp"
   const text = [page.text, page.structuredRegions?.pageHeading, field.nearbyText, field.heading,
     ...page.structuredRegions?.cards?.flatMap((card) => card.textLines ?? []) ?? []].join(" ").replace(/\s+/gu, " ")
@@ -778,7 +839,7 @@ export function websiteCodeHelp(seen: LinkObservation, mailbox: boolean) {
 }
 
 function maskEchoes(value: unknown, fields: readonly string[]): unknown {
-  if (typeof value === "string") return fields.reduce((safe, secret) => safe.replaceAll(secret, "****"), value)
+  if (typeof value === "string") return hideEchoes(value, fields)
   if (Array.isArray(value)) return value.map((entry: unknown) => maskEchoes(entry, fields))
   if (!value || typeof value !== "object") return value
   return Object.fromEntries(Object.entries(value).map(([key, entry]) =>
@@ -793,7 +854,7 @@ export function withoutPrivateInputs(observation: LinkObservation): LinkObservat
   const url = safeLocation(result.url)
   if (!context.hasPrivateInputs && url === result.url) return observation
   const elements = result.elements.map((item) => isPrivateInputElement(item, context)
-    ? { ...item, value: null, hasInput: item.hasInput || Boolean(item.value), options: [] }
+    ? { ...withoutOwnEcho(item, context), value: null, hasInput: item.hasInput || Boolean(item.value), options: [] }
     : item)
   const safe = { ...observation, result: { ...result, url, elements } }
   if (!fields.length) return safe
@@ -806,11 +867,12 @@ export function withoutPrivateInputs(observation: LinkObservation): LinkObservat
 
 /** @throws {never} */
 export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl: string): RedactedPageSummary {
-  const { result, documentId } = observation
+  const { documentId } = observation
+  const privateContext = collectPrivateFormContext(observation.result)
+  const result = { ...observation.result, elements: observation.result.elements.map((item) => withoutOwnEcho(item, privateContext)) }
   const url = safeLocation(result.url || fallbackUrl)
-  const privateContext = collectPrivateFormContext(result)
   const fields = privateFieldValues(result, privateContext)
-  const mask = (text: string) => fields.reduce((safe, secret) => safe.replaceAll(secret, "****"), text)
+  const mask = (text: string) => hideEchoes(text, fields)
   const cleaned = (text: string | null | undefined, size: number) => cleanText(mask(text ?? ""), size)
   const text = mask(result.text ?? "")
   const origin = URL.parse(url)?.origin ?? ""
@@ -896,11 +958,11 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
           label: label || element.id,
           group: cleaned(element.group, 64),
           heading: cleaned(element.heading, 64),
-          state: mask(controlState(element, consequence)),
+          state: controlState(element, consequence, cleaned),
           consequence,
           inReach,
           darkPatterns,
-          options: consequence === "PersonOnly" ? [] : (element.options ?? []).slice(0, 12).map((option) => cleaned(option.label ?? option.value, 48)).filter(Boolean),
+          options: consequence === "PersonOnly" || element.sensitive != null ? [] : (element.options ?? []).slice(0, 12).map((option) => cleaned(option.label, 48)).filter(Boolean),
         },
       })
     }
@@ -944,6 +1006,9 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
     darkPatternWarnings: [...warnings],
     hasPrivateInputs,
     hasAuthInputs,
+    asksForCode: result.structuredRegions?.forms?.some((form) => form.hasOtp === true) === true ||
+      result.elements.some((item) => item.disabled !== true && takesCode(item) && !isCardCode(item, result.elements)),
+    cardCodeLabels: result.elements.filter((item) => isCardCode(item, result.elements)).map((item) => (item.label ?? "").replace(/[\s:*.]+$/u, "").trim().toLowerCase()),
     hasUnfilledRequiredPrivateInputs,
     hasSavedPaymentMethod,
   }
@@ -981,13 +1046,24 @@ export function formatRedactedPageLines(summary: RedactedPageSummary): readonly 
     lines.push(`Visible page summary: ${regionText}.`)
   }
   if (summary.controls.length > 0) {
-    const listed = summary.controls.slice(0, MAX_REDACTED_CONTROLS).map((c) => {
+    const visible = summary.controls.slice(0, MAX_REDACTED_CONTROLS)
+    const listed = visible.map((c) => {
       const section = c.group || (c.heading && c.heading !== c.label ? c.heading : "")
       const extras = [section, c.state, c.consequence === "Commit" ? "REQUIRES APPROVAL" : c.consequence === "PersonOnly" ? "PERSON ONLY" : "", ...c.darkPatterns].filter(Boolean)
       const opts = c.options.length > 0 ? ` options=[${c.options.slice(0, 8).join(", ")}]` : ""
       return `[${c.id}] ${c.role} “${c.label}”${extras.length ? ` (${extras.join(", ")})` : ""}${opts}`
     })
     lines.push(`Visible controls: ${listed.join("; ")}.`)
+    if (!summary.hasPrivateInputs) {
+      const routine = visible.filter(c => c.inReach && c.consequence === "Routine").map(c => c.id)
+      const edits = visible.filter(c => c.inReach && c.consequence === "AskFirst").map(c => c.id)
+      if (routine.length > 0) lines.push(`For a requested routine step on this page, issue walkthroughStep yourself with one of these target ids: ${routine.join(", ")}. Open the matching result yourself and verify each requested step in order before preparing a review.`)
+      if (edits.length > 0) lines.push(`For ordinary fields ${edits.join(", ")}, use walkthroughStep fill or select with the exact value the person requested. Fill all required fields before staging a change. Ask if the person did not specify a value.`)
+    }
+    // spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+    if (!summary.hasAuthInputs && visible.some(control => control.consequence === "Commit")) {
+      lines.push("Use stageCommitment for each requested change marked REQUIRES APPROVAL, even when free. Describe the proposed change and wait for its own approval before directing a tap. For a priced action, include its displayed final total in amountCents and its currency in stageCommitment. A previous receipt total is not a price for a new action. If the total is unclear, stop and ask.")
+    }
   }
   return lines
 }
@@ -1064,6 +1140,7 @@ export function walkthroughStepPayload(action: {
   readonly operation: WalkthroughStepOperation
   readonly target: string
   readonly value?: string
+  readonly saved?: FactKind
   readonly option?: string
   readonly direction?: "up" | "down"
 }) {
@@ -1071,6 +1148,7 @@ export function walkthroughStepPayload(action: {
     operation: action.operation,
     target: action.target,
     ...(action.value !== undefined ? { value: action.value } : {}),
+    ...(action.saved !== undefined ? { saved: action.saved } : {}),
     ...(action.option !== undefined ? { option: action.option } : {}),
     ...(action.direction !== undefined ? { direction: action.direction } : {}),
   }

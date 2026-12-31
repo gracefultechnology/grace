@@ -435,3 +435,47 @@ lemma requoteRide_ensures(rs: Rides, id: string, whenMin: int, by_: RideActor)
     }
   }
 }
+
+lemma LookAtItself(f: (Ride, Ride) -> Ride, shown: Ride, row: Ride, mine: seq<Ride>)
+  requires forall s, r :: f(s, r) == (if r.id == row.id then rideAfterLook(r, row) else s)
+  requires forall r :: r in mine && r.id == row.id ==> r == row
+  requires shown.phase == row.phase
+  ensures Std.Collections.Seq.FoldLeft(f, shown, mine).phase == row.phase
+  decreases |mine|
+{
+  if |mine| > 0 {
+    assert mine[0] in mine;
+    assert f(shown, mine[0]).phase == row.phase;
+    forall r | r in mine[1..] && r.id == row.id ensures r == row { assert r in mine; }
+    LookAtItself(f, f(shown, mine[0]), row, mine[1..]);
+  }
+}
+
+lemma lawALookAtTheSameRecordChangesNothing_ensures(rs: Rides)
+  ensures (lawALookAtTheSameRecordChangesNothing(rs) == true)
+{
+  if forall r, o :: r in rs.rides && o in rs.rides && o.id == r.id ==> o == r {
+    var waiting := (r: Ride) => (awaitsAnswer(r) && !(hasRide(rs, r.id)));
+    ProofLib.FilterNone(waiting, rs.rides);
+    assert |ProofLib.Filter(waiting, rs.rides)| == 0;
+    var after := ridesAfterLook(rs, rs);
+    ProofLib.FilterSamePredicate(waiting, (r: Ride) => (awaitsAnswer(r) && !(hasRide(rs, r.id))), rs.rides);
+    assert |after| == |rs.rides|;
+    forall i | 0 <= i < |rs.rides| ensures after[i].phase == rs.rides[i].phase {
+      var row := rs.rides[i];
+      assert row in rs.rides;
+      var f := (shown: Ride, r: Ride) => (if (r.id == row.id) then rideAfterLook(r, row) else shown);
+      LookAtItself(f, row, row, rs.rides);
+      ProofLib.FoldLeftPointwise(f, (shown: Ride, r: Ride) => (if (r.id == row.id) then rideAfterLook(r, row) else shown), row, rs.rides, rs.rides);
+    }
+  }
+}
+
+lemma lawAnUnansweredRequestIsNeverTakenBack_ensures(rs: Rides)
+  ensures (lawAnUnansweredRequestIsNeverTakenBack(rs) == true)
+{
+  var none := rs.(rides := []);
+  var kept := (r: Ride) => (awaitsAnswer(r) && !(hasRide(none, r.id)));
+  ProofLib.FilterSamePredicate(kept, (r: Ride) => awaitsAnswer(r), rs.rides);
+  assert ridesAfterLook(rs, none) == [] + ProofLib.Filter(kept, rs.rides);
+}

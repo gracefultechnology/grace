@@ -597,7 +597,9 @@ export function renderShowcaseGalleryHtml(manifest: ShowcaseManifest): string {
   const safeTitle = escapeHtml(manifest.title);
   const embeddedJson = escapeJsonForScriptTag(manifest);
   const passDenominator = manifest.totals.passed + manifest.totals.failed;
-  const passRate = passDenominator === 0 ? 100 : Math.round((manifest.totals.passed / passDenominator) * 1000) / 10;
+  const passBadge = passDenominator === 0
+    ? '<span class="badge">No graded runs</span>'
+    : `<span class="badge badge-pass">${String(Math.round((manifest.totals.passed / passDenominator) * 1000) / 10)}% Verified Pass Rate</span>`;
   const dims = [...new Set(manifest.entries.filter((e) => e.width > 0 && e.height > 0).map((e) => `${String(e.width)}×${String(e.height)}`))];
   const resolutionLabel = dims.length > 0 ? dims.join(" / ") : "1440×900";
 
@@ -620,7 +622,7 @@ export function renderShowcaseGalleryHtml(manifest: ShowcaseManifest): string {
           <div class="meta-line" id="generated-meta">${escapeHtml(manifest.generatedAt)} · Zero-PII verified recordings (${escapeHtml(resolutionLabel)} H.264)</div>
         </div>
       </div>
-      <span class="badge badge-pass">${passRate}% Verified Pass Rate</span>
+      ${passBadge}
     </div>
     <div class="stats" id="summary-stats">
       <div class="stat"><div class="stat-value">${manifest.totals.videos}</div><div class="stat-label">Recorded Flows</div></div>

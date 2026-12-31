@@ -1,6 +1,7 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/vaultCrypto.md, "Story: Pair the senior tablet and enforce zero-knowledge secret isolation"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"
 import type { BoundaryActor, CloudEndpoint, FieldKind, ZoneTwoProjectedPayload, ZoneTwoVendor } from "@repo/platform"
 import { Schema } from "effect"
+import { readsReminder } from "../gen/app__calendar.ts"
 
 export interface EnclaveDbQueryable {
   query(
@@ -210,7 +211,6 @@ export const ZoneTwoDispatchBodySchema = Schema.Struct({
   payload: Schema.Unknown,
   attachedPhi: Schema.optionalKey(Schema.String),
   zoneOnePhi: Schema.optionalKey(Schema.String),
-  targetPath: Schema.optionalKey(NonBlankText),
   pushToken: Schema.optionalKey(NonBlankText),
   pushPlatform: Schema.optionalKey(PushPlatformSchema),
 })
@@ -244,7 +244,7 @@ export const CareCircleBodySchema = Schema.Union([
   Schema.Struct({ action: Schema.Literals(["revoke", "revokeMember"]), memberId: NonBlankText }),
   Schema.Struct({
     action: Schema.Literal("editHouseholdParity"),
-    section: Schema.Literals(["ManageSavedDetails", "ManageTabletAccessibility", "ManagePhotos"]),
+    section: Schema.Literals(["ManageSavedDetails", "ManageTabletAccessibility", "ManagePhotos", "ManageAboutHer"]),
     data: Schema.Record(Schema.String, Schema.Unknown),
   }),
   Schema.Struct({ action: Schema.Literal("changeCarePlan"), targetPlan: CarePlanModeSchema }),
@@ -799,6 +799,13 @@ export const CompanionStationsDataSchema = Schema.Struct({
   onTablet: Schema.optionalKey(Schema.Array(NonBlankText)),
 })
 
+export const CompanionShowSchema = Schema.Struct({
+  id: NonBlankText,
+  title: NonBlankText,
+  url: StationStreamUrl,
+  addedBy: Schema.optionalKey(Schema.String),
+})
+
 export const CompanionPairingBodySchema = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("lookupInvite"),
@@ -831,6 +838,7 @@ export const ReminderItemSchema = Schema.Struct({
   title: NonBlankText,
   timeIso: NonBlankText,
   startDate: Schema.optionalKey(ReminderDay),
+  countsFrom: Schema.optionalKey(NonNegativeInt),
   outcomeDate: Schema.optionalKey(ReminderDay),
   recurrence: Schema.optionalKey(Schema.Literals(["Daily", "OnDays", "Once"])),
   notes: Schema.optionalKey(Schema.String),
@@ -851,8 +859,23 @@ const RemindersStateDocSchema = Schema.Struct({
 })
 export const decodeRemindersStateDoc = Schema.decodeUnknownOption(RemindersStateDocSchema)
 
+export function clockMinutes(text: string): number | undefined {
+  const match = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(text.trim())
+  if (!match) return undefined
+  const hour = Number(match[1])
+  const minutes = Number(match[2] ?? 0)
+  const period = match[3]?.toLowerCase()
+  if (hour > 23 || minutes > 59 || (!period && match[2] === undefined) || (period && (hour < 1 || hour > 12))) return undefined
+  return (period ? (hour % 12) + (period === "pm" ? 12 : 0) : hour) * 60 + minutes
+}
+
+// spec/app/calendar.md, "The household keeps only a reminder the tablet can read, and never writes over a list it cannot read"
 const ReminderWriteSchema = ReminderItemSchema.check(Schema.makeFilter((item: ReminderItem) =>
-  item.snoozedUntilIso === undefined || Schema.is(ReminderDeadline)(item.snoozedUntilIso),
+  readsReminder(
+    Schema.is(ReminderDeadline)(item.timeIso) ? 0 : clockMinutes(item.timeIso) ?? -1,
+    item.recurrence ?? "Daily",
+    (item.days ?? []).map(Number),
+  ) && (item.snoozedUntilIso === undefined || Schema.is(ReminderDeadline)(item.snoozedUntilIso)),
 ))
 
 export const RemindersBodySchema = Schema.Union([
@@ -1102,6 +1125,7 @@ export const decodeConciergeOperationsBody = Schema.decodeUnknownOption(Concierg
 export const decodeProviderEventBody = Schema.decodeUnknownOption(ProviderEventBodySchema)
 export const decodeCompanionSyncBody = Schema.decodeUnknownOption(CompanionSyncBodySchema)
 export const decodeCompanionStationsData = Schema.decodeUnknownOption(CompanionStationsDataSchema)
+export const decodeCompanionShow = Schema.decodeUnknownOption(CompanionShowSchema)
 export const decodeCompanionPairingBody = Schema.decodeUnknownOption(CompanionPairingBodySchema)
 export const decodeCompanionPushTokenBody = Schema.decodeUnknownOption(CompanionPushTokenBodySchema)
 export const decodeRemindersBody = Schema.decodeUnknownOption(RemindersBodySchema)

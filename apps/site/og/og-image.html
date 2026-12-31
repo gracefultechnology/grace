@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Grace OG card</title>
+<!-- Source for public/og-image.png (1200x630). Re-render with `npm run site:assets`. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=block" rel="stylesheet">
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;width:1200px;height:630px;overflow:hidden}
+  body{font-family:Figtree,sans-serif;color:#141414;background:#FAF8F3;position:relative;-webkit-font-smoothing:antialiased}
+  .glow{position:absolute;inset:0;background:
+    radial-gradient(620px 460px at 92% 30%, rgba(157,139,240,.30), transparent 70%),
+    radial-gradient(520px 380px at 70% 110%, rgba(175,198,221,.45), transparent 70%),
+    radial-gradient(420px 300px at 0% 0%, rgba(233,244,124,.22), transparent 70%)}
+  .copy{position:absolute;left:60px;top:70px;width:546px}
+  .logo{height:74px;width:auto;display:block}
+  h1{margin:42px 0 0;font-size:62px;line-height:1.04;font-weight:800;letter-spacing:-.025em}
+  h1 em{font-style:normal;background:linear-gradient(90deg,#2E2650,#5E52A3 55%,#4C7DAD);-webkit-background-clip:text;background-clip:text;color:transparent}
+  p{margin:24px 0 0;font-size:26px;line-height:1.38;color:#4A3428;font-weight:500;max-width:516px}
+  .foot{position:absolute;left:60px;bottom:62px;display:flex;align-items:center;gap:18px}
+  .pill{background:#9D8BF0;color:#141414;font-weight:700;font-size:22px;padding:14px 26px;border-radius:999px;box-shadow:0 6px 18px rgba(94,82,163,.28)}
+  .url{font-size:22px;font-weight:600;color:#5B6770}
+
+  /* Tilted Grace tablet */
+  .tablet{
+    position:absolute;left:648px;top:84px;width:524px;height:460px;
+    background:#1b1b1d;border-radius:32px;padding:13px;
+    box-shadow:0 36px 76px rgba(46,38,80,.28),0 8px 20px rgba(46,38,80,.18),inset 0 0 0 1px rgba(255,255,255,.08);
+    transform:rotate(-3.2deg)
+  }
+  .tablet:before{
+    content:"";position:absolute;top:5px;left:50%;width:6px;height:6px;
+    margin-left:-3px;border-radius:50%;background:#3a3a3e
+  }
+
+  /* Ambient pastel wash (bg-gradient-frame-soft) */
+  .screen{
+    position:relative;width:100%;height:100%;border-radius:22px;overflow:hidden;
+    background:
+      radial-gradient(44% 58% at 12% 18%, rgba(201,188,250,.66) 0%, transparent 72%),
+      radial-gradient(46% 56% at 72% 8%, rgba(185,213,242,.66) 0%, transparent 72%),
+      radial-gradient(50% 54% at 90% 92%, rgba(232,244,156,.72) 0%, transparent 72%),
+      linear-gradient(135deg, #eee8fd 0%, #e9f1fa 58%, #f6fae4 100%);
+    color:#1c2030
+  }
+
+  /* Frosted left Rail */
+  .rail{
+    position:absolute;top:5px;bottom:5px;left:5px;width:76px;border-radius:17px;
+    background:rgba(255,255,255,.82);
+    box-shadow:
+      inset 0 0 0 1px rgba(255,255,255,.92),
+      inset 0 1px 1px #fff,
+      0 0 0 1px rgba(60,70,110,.09),
+      0 3px 12px rgba(60,70,110,.11);
+    padding:9px 0 6px;display:flex;flex-direction:column;align-items:center
+  }
+  .rail-batt{margin-top:2px;color:#202124;display:block}
+  .rail-time{margin-top:5px;font-size:15.5px;line-height:1.1;font-weight:500;color:#1c2030;letter-spacing:-.01em}
+  .rail-period{font-size:9px;line-height:1.2;font-weight:500;color:#1c2030}
+  .rail-date{margin-top:2px;font-size:9px;line-height:1.2;font-weight:600;color:#4b5163}
+  .rail-btn{
+    width:66px;height:38px;border-radius:11px;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+    color:#202124;font-size:9.5px;line-height:1.15;font-weight:700
+  }
+  .rail-btn.wifi{margin-top:4px;height:34px}
+  .rail-div{width:46px;height:1px;background:rgba(28,32,48,.10);flex-shrink:0}
+  .rail-div.top{margin:5px 0}
+  .rail-div.bot{margin:6px 0 7px}
+  .rail-stack{display:flex;flex-direction:column;gap:2px;align-items:center}
+  .rail-spacer{flex:1}
+
+  /* Active Ask Grace platter + glowing GraceOrb */
+  .ask-platter{
+    width:66px;border-radius:14px;padding:5px 0 6px;
+    background:#fff;color:#3b2f63;
+    box-shadow:0 1px 2px rgba(60,70,110,.08),0 4px 12px rgba(60,70,110,.13);
+    display:flex;flex-direction:column;align-items:center;gap:2px;
+    font-size:9.5px;line-height:1.15;font-weight:700
+  }
+  .orb-wrap{
+    position:relative;width:48px;height:48px;
+    display:flex;align-items:center;justify-content:center;flex-shrink:0
+  }
+  .orb-glow{
+    position:absolute;inset:0;border-radius:9999px;
+    background:radial-gradient(circle, rgba(157,139,240,.85) 35%, rgba(157,139,240,.45) 55%, rgba(157,139,240,0) 72%);
+    transform:scale(1.28);opacity:.74
+  }
+  .orb-base{position:relative;width:48px;height:48px;display:block}
+  .orb-inner{position:absolute;inset:12.16%;border-radius:9999px;overflow:hidden}
+  .orb-layer{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+
+  /* Floating solid white GraceWindow */
+  .gwin{
+    position:absolute;top:5px;right:5px;bottom:5px;left:86px;
+    border-radius:17px;background:#fff;padding:10px;
+    box-shadow:0 0 0 1px rgba(60,70,110,.06),0 1px 2px rgba(60,70,110,.05),0 4px 14px rgba(60,70,110,.06);
+    display:flex;flex-direction:column;overflow:hidden
+  }
+
+  /* Liquid Glass capsules */
+  .capsule{
+    height:34px;border-radius:999px;padding:3px;
+    display:inline-flex;align-items:center;gap:2px;flex-shrink:0;
+    background:linear-gradient(to bottom, rgba(255,255,255,.76), rgba(255,255,255,.46) 50%, rgba(255,255,255,.58));
+    box-shadow:
+      inset 0 1.5px 0.5px rgba(255,255,255,.95),
+      inset 0 -1px 1px rgba(255,255,255,.55),
+      inset 0 0 0 1px rgba(255,255,255,.52),
+      inset 0 -8px 14px -10px rgba(60,70,110,.10),
+      0 0 0 0.5px rgba(60,70,110,.11),
+      0 5px 14px rgba(60,70,110,.11),
+      0 1.5px 3px rgba(60,70,110,.06);
+    backdrop-filter:blur(10px) saturate(180%) brightness(105%)
+  }
+  .hdr{display:flex;align-items:center;justify-content:space-between;position:relative;z-index:2}
+  .g-title{font-size:13px;font-weight:700;color:#2b1d14;padding:0 5px 0 10px;margin-right:2px}
+  .g-pill{
+    display:inline-flex;align-items:center;gap:4px;
+    height:28px;padding:0 8px;border-radius:999px;
+    font-size:11px;font-weight:700;color:#181822;white-space:nowrap
+  }
+  .g-close{
+    width:26px;height:28px;display:inline-flex;align-items:center;justify-content:center;
+    color:#181822
+  }
+
+  /* Conversation thread */
+  .thread{
+    flex:1;display:flex;flex-direction:column;justify-content:center;
+    gap:16px;padding:10px 6px 12px
+  }
+  .row-g{display:flex;justify-content:flex-start}
+  .row-u{display:flex;justify-content:flex-end}
+  .gb{
+    position:relative;isolation:isolate;margin-left:5px;
+    display:inline-flex;align-items:flex-start;gap:10px;max-width:95%;
+    background:#e6deff;color:#181822;
+    border-radius:19px;padding:11px 18px;
+    font-size:17.5px;line-height:1.34;font-weight:500
+  }
+  .gb .tail{position:absolute;bottom:0;left:-5px;z-index:-1;fill:#e6deff}
+  .ub{
+    position:relative;isolation:isolate;margin-right:5px;max-width:88%;
+    background:#2e2a36;color:#fff;
+    border-radius:19px;padding:11px 18px;
+    font-size:17.5px;line-height:1.34;font-weight:500;
+    box-shadow:0 1px 2px rgba(60,70,110,.08),0 4px 12px rgba(60,70,110,.12)
+  }
+  .ub .tail{position:absolute;bottom:0;right:-5px;z-index:-1;fill:#2e2a36}
+
+  /* 4-bar lavender VoiceBars */
+  .vbars{
+    display:inline-flex;align-items:center;gap:2.5px;
+    height:23px;flex-shrink:0;margin-top:0.5px
+  }
+  .vbars i{display:block;width:3.2px;border-radius:99px;background:#9d8bf0}
+
+  /* Liquid Glass bottom composer */
+  .dock{display:flex;align-items:center;gap:6px;position:relative;z-index:2}
+  .dock-input{
+    flex:1;height:34px;border-radius:999px;padding:0 14px;
+    display:flex;align-items:center;
+    background:linear-gradient(to bottom, rgba(255,255,255,.86), rgba(255,255,255,.70) 50%, rgba(255,255,255,.78));
+    box-shadow:
+      inset 0 1.5px 0.5px rgba(255,255,255,.95),
+      inset 0 -1px 1px rgba(255,255,255,.55),
+      inset 0 0 0 1px rgba(255,255,255,.52),
+      inset 0 -8px 14px -10px rgba(60,70,110,.10),
+      0 0 0 0.5px rgba(60,70,110,.11),
+      0 5px 14px rgba(60,70,110,.10),
+      0 1.5px 3px rgba(60,70,110,.06)
+  }
+  .switch-track{
+    display:inline-flex;align-items:center;
+    width:26px;height:15px;border-radius:999px;padding:2px;
+    background:#3b2f63;margin-left:2px
+  }
+  .switch-knob{
+    display:block;width:11px;height:11px;border-radius:999px;
+    background:#fff;transform:translateX(11px)
+  }
+</style>
+</head>
+<body>
+<div class="glow"></div>
+<div class="copy">
+  <img class="logo" src="../public/logo.svg" alt="Grace">
+  <h1>The smart tablet for an <em>aging parent.</em></h1>
+  <p>A built-in helper that guides them through the digital world, and a companion app so you know it got done.</p>
+</div>
+<div class="foot"><span class="pill">Join the pilot</span><span class="url">graceful.technology</span></div>
+
+<div class="tablet">
+  <div class="screen">
+    <!-- Frosted left Rail -->
+    <nav class="rail" aria-label="Tablet rail">
+      <svg class="rail-batt" width="22" height="13" viewBox="0 0 30 18" fill="none">
+        <rect x="1" y="1" width="25" height="16" rx="3.5" stroke="currentColor" stroke-width="1.8"/>
+        <rect x="3.5" y="3.5" width="17" height="11" rx="1.5" fill="currentColor"/>
+        <path d="M28 6.5v5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+      </svg>
+      <div class="rail-time">8:05</div>
+      <div class="rail-period">AM</div>
+      <div class="rail-date">Tue, Oct 7</div>
+
+      <div class="rail-btn wifi">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/>
+        </svg>
+        <span>Wi-Fi</span>
+      </div>
+
+      <div class="rail-div top"></div>
+
+      <div class="rail-stack">
+        <div class="rail-btn">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+          </svg>
+          <span>Home</span>
+        </div>
+        <div class="rail-btn">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>
+          </svg>
+          <span>Volume</span>
+        </div>
+      </div>
+
+      <div class="rail-spacer"></div>
+
+      <div class="rail-btn">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>
+        </svg>
+        <span>Settings</span>
+      </div>
+
+      <div class="rail-div bot"></div>
+
+      <div class="ask-platter">
+        <span class="orb-wrap">
+          <i class="orb-glow"></i>
+          <svg class="orb-base" width="48" height="48" viewBox="-14 -14 148 148">
+            <defs>
+              <clipPath id="orbClip"><circle cx="60" cy="60" r="56"/></clipPath>
+              <radialGradient id="orbBody" cx="42%" cy="40%" r="70%">
+                <stop offset="0" stop-color="#c4a8ff"/>
+                <stop offset=".55" stop-color="#a182fa"/>
+                <stop offset="1" stop-color="#8a6cf0"/>
+              </radialGradient>
+              <linearGradient id="orbTint" x1="0" y1="0" x2="1" y2="1">
+                <stop offset=".08" stop-color="#5e9cf7" stop-opacity=".55"/>
+                <stop offset=".42" stop-color="#9d8bf0" stop-opacity="0"/>
+                <stop offset=".62" stop-color="#9d8bf0" stop-opacity="0"/>
+                <stop offset=".92" stop-color="#f06fae" stop-opacity=".55"/>
+              </linearGradient>
+              <radialGradient id="orbRim" cx="50%" cy="50%" r="50%">
+                <stop offset=".82" stop-color="#ffffff" stop-opacity="0"/>
+                <stop offset=".98" stop-color="#ffffff" stop-opacity=".75"/>
+                <stop offset="1" stop-color="#ffffff" stop-opacity=".5"/>
+              </radialGradient>
+              <linearGradient id="orbTop" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#d9ccff" stop-opacity="0"/>
+                <stop offset=".65" stop-color="#e4daff" stop-opacity=".45"/>
+                <stop offset="1" stop-color="#ffffff" stop-opacity=".65"/>
+              </linearGradient>
+              <linearGradient id="orbBot" x1="0" y1="1" x2="0" y2="0">
+                <stop offset="0" stop-color="#8e7bee" stop-opacity="0"/>
+                <stop offset=".7" stop-color="#b7a2fa" stop-opacity=".4"/>
+                <stop offset="1" stop-color="#ffffff" stop-opacity=".55"/>
+              </linearGradient>
+              <radialGradient id="orbAura" cx="50%" cy="50%" r="50%">
+                <stop offset=".7" stop-color="#ffffff" stop-opacity=".95"/>
+                <stop offset=".82" stop-color="#e9e2ff" stop-opacity=".6"/>
+                <stop offset="1" stop-color="#e9e2ff" stop-opacity="0"/>
+              </radialGradient>
+              <linearGradient id="orbStreak" x1="0" y1="1" x2="1" y2="0">
+                <stop offset="0" stop-color="#ffffff" stop-opacity="0"/>
+                <stop offset=".35" stop-color="#ffffff"/>
+                <stop offset=".7" stop-color="#ffffff" stop-opacity=".9"/>
+                <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+              </linearGradient>
+            </defs>
+            <circle cx="60" cy="60" r="74" fill="url(#orbAura)"/>
+            <g clip-path="url(#orbClip)">
+              <rect x="-10" y="-10" width="140" height="140" fill="url(#orbBody)"/>
+              <circle cx="60" cy="60" r="56" fill="url(#orbTint)"/>
+            </g>
+          </svg>
+          <span class="orb-inner">
+            <svg viewBox="4 4 112 112" class="orb-layer">
+              <path d="M-10 -10H130V40C100 30 84 62 60 60S20 30 -10 52Z" fill="url(#orbTop)"/>
+              <path d="M130 130H-10V96C20 86 40 110 66 100S110 70 130 84Z" fill="url(#orbBot)"/>
+            </svg>
+            <svg viewBox="4 4 112 112" class="orb-layer">
+              <path d="M14 96C34 70 52 74 62 50S78 18 96 10" fill="none" stroke="url(#orbStreak)" stroke-width="9" stroke-linecap="round" opacity=".22"/>
+              <path d="M14 96C34 70 52 74 62 50S78 18 96 10" fill="none" stroke="url(#orbStreak)" stroke-width="4.5" stroke-linecap="round" opacity=".4"/>
+              <path d="M14 96C34 70 52 74 62 50S78 18 96 10" fill="none" stroke="url(#orbStreak)" stroke-width="1.6" stroke-linecap="round" opacity=".9"/>
+              <path d="M8 46C30 40 46 58 70 54S104 38 116 50" fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round" opacity=".18"/>
+              <path d="M8 46C30 40 46 58 70 54S104 38 116 50" fill="none" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round" opacity=".55"/>
+            </svg>
+            <svg viewBox="4 4 112 112" class="orb-layer">
+              <circle cx="60" cy="60" r="56" fill="url(#orbRim)"/>
+            </svg>
+          </span>
+        </span>
+        <span>Ask Grace</span>
+      </div>
+    </nav>
+
+    <!-- Floating solid white GraceWindow -->
+    <section class="gwin" aria-label="Grace">
+      <!-- Liquid Glass Header -->
+      <div class="hdr">
+        <div class="capsule">
+          <span class="g-title">Grace</span>
+          <span class="g-pill">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
+              <rect x="6" y="5" width="4" height="14" rx="1"/>
+              <rect x="14" y="5" width="4" height="14" rx="1"/>
+            </svg>
+            Pause
+          </span>
+          <span class="g-pill">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M11 5 6 9H3v6h3l5 4z"/>
+              <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>
+            </svg>
+            Voice
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m6 9 6 6 6-6"/>
+            </svg>
+          </span>
+        </div>
+
+        <div class="capsule">
+          <span class="g-pill">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="m14 10 7-7"/><path d="m3 21 7-7"/>
+            </svg>
+            Collapse
+          </span>
+          <span class="g-close">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+            </svg>
+          </span>
+        </div>
+      </div>
+
+      <!-- Conversation -->
+      <div class="thread">
+        <div class="row-g">
+          <div class="gb">
+            <svg class="tail" width="22" height="17" viewBox="0 0 34 26">
+              <path d="M34 0H8V12C8 18 5.4 22.8 0 26C5.5 26.6 10.4 25.4 14 22.6C17 25 20.4 26 24 26H34Z"/>
+            </svg>
+            <span>Good morning, Margaret.</span>
+          </div>
+        </div>
+
+        <div class="row-u">
+          <div class="ub">
+            <svg class="tail" width="22" height="17" viewBox="0 0 34 26">
+              <path d="M0 0H26V12C26 18 28.6 22.8 34 26C28.5 26.6 23.6 25.4 20 22.6C17 25 13.6 26 10 26H0Z"/>
+            </svg>
+            <span>Help me pay the water bill.</span>
+          </div>
+        </div>
+
+        <div class="row-g">
+          <div class="gb">
+            <svg class="tail" width="22" height="17" viewBox="0 0 34 26">
+              <path d="M34 0H8V12C8 18 5.4 22.8 0 26C5.5 26.6 10.4 25.4 14 22.6C17 25 20.4 26 24 26H34Z"/>
+            </svg>
+            <span class="vbars" aria-hidden="true">
+              <i style="height:7px"></i>
+              <i style="height:17px"></i>
+              <i style="height:11px"></i>
+              <i style="height:15px"></i>
+            </span>
+            <span>Of course. Let’s do it together,<br>one step at a time.</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Liquid Glass Bottom Composer -->
+      <div class="dock">
+        <div class="dock-input"></div>
+        <div class="capsule" style="padding:3px 6px 3px 4px;gap:2px">
+          <span class="g-pill">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
+            </svg>
+            Attach
+          </span>
+          <span class="g-pill" style="padding-right:4px">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="3" width="6" height="11" rx="3"/>
+              <path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>
+            </svg>
+            Mic on
+            <span class="switch-track"><span class="switch-knob"></span></span>
+          </span>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+</body>
+</html>

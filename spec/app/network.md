@@ -13,8 +13,8 @@ Android's settings or asks them for a permission. She holds location without
 a prompt, which Android requires of any app that lists nearby networks, and
 keeps Location on. She turns Wi-Fi on and joins open networks and networks
 with one shared password herself, in her own screen, with no Android dialog.
-If Wi-Fi needs web sign-in, the person signs in on the network's page in
-Grace's own browser. Networks that ask for an account and old WEP networks are not
+If Wi-Fi needs web sign-in, Grace says that this tablet can't open the
+network's sign-in page, and the person chooses another network. Networks that ask for an account and old WEP networks are not
 listed: Grace cannot join them, and a tablet she manages has no Android
 Wi-Fi screen to send the person to. Grace handles the four outcomes of her
 own join call. Network
@@ -26,7 +26,8 @@ this model.
 
 > As a person using Grace, I can choose a network, enter its password and
 > understand whether joining succeeded. When Wi-Fi requires web sign-in,
-> I sign in on the network's page in Grace's browser and return to her.
+> I am told plainly that this tablet can't open the sign-in page, so I can
+> choose another network.
 > I never need Android's settings. I can cancel from Grace’s private
 > password entry, and I can forget the network the tablet is on.
 
@@ -86,11 +87,22 @@ pure def alwaysSelectedAttempt(n: NetworkJoin): bool =
 
 ### The password goes from Grace's field to Android only, and Show never shares it with Grace
 
-The person types a network's password in Grace's own field. It goes from
-that field to Grace's join call, which hands it to Android, and nowhere else: never into this model,
-a log, storage or what Grace the assistant can read or say. The only report
-here is whether the field holds anything. Join and the keyboard submit use
-the same guarded action; an empty field cannot start it. Show or Hide changes
+The person types a network's password in Grace's own field, or, in set-up,
+reads it aloud one character at a time to the tablet's own recognizer. Typed,
+it goes from that field to Grace's join call, which hands it to Android.
+Spoken, the tablet's native voice takes the characters down, keeps them in
+its own memory, and hands them to the same join call when she says done; the
+interface learns only how many characters it holds, and shows one dot for
+each. In set-up, a join that fails leaves what she entered in the box, spoken
+or typed, so Try again lets her fix one letter instead of starting over. It is
+wiped as soon as she joins, chooses another network, skips, or leaves the
+Wi-Fi step by any route, Back included. Either way it goes
+nowhere else: never into this model, the interface's code, a log, storage or
+what Grace the assistant can read or say. The only report here is whether
+the field holds anything. Join and the keyboard submit use
+the same guarded action; an empty field cannot start it. A box that
+submits a password it has not reported, as set-up's does, reports it
+held something first. Show or Hide changes
 the person's field only. Grace may explain the controls; she never sees what
 was typed.
 
@@ -188,26 +200,30 @@ pure def retry(n: NetworkJoin, by: NetworkActor): NetworkJoin = {
 pure def sometimesJoinUnconfirmed(n: NetworkJoin): bool = n.phase == JoinUnconfirmed
 ```
 
-### Wi-Fi sign-in opens in Grace's browser
+### A network that needs web sign-in says the tablet cannot open its page
 
-When the join Grace started reports a sign-in page, the network's page opens
-by itself; the person does not have to find a Sign in button first. Outside
-private password entry, Grace offers sign-in when Android reports that
-a connected Wi-Fi network needs it (including when the connection was made
+A network's sign-in page takes over an unencrypted request, and the tablet
+allows no unencrypted connection
+([the padlock](./browser.md#the-padlock-shows-only-on-a-page-that-loaded-over-a-secure-connection)),
+so Grace's browser cannot reach that page. Grace never opens it, by herself or
+from a button. The top card says "This network needs a sign-in page that this
+tablet can’t open. You can choose another network." and offers no action.
+Outside private password entry, it says so when Android reports that
+a connected Wi-Fi network needs sign-in (including when the connection was made
 before opening Grace's Wi-Fi page or another connection is the default), or
 while the selected join is waiting for sign-in and Android has not validated
 a Wi-Fi connection. On Android 12 and later, Grace
 can confirm a Wi-Fi connection even when another connection is the default.
 If Android validates a different Wi-Fi network and reports no portal, Grace shows that connection while the
-selected join remains pending. Sign in opens Grace's browser on an address
-that the network's sign-in page takes over, and the person completes any
-sign-in or terms there. Returning without signing in keeps that attempt
-pending and the same action opens the page again. Android's validation of
-the selected connection completes the join. Grace never reads or submits
-portal credentials or accepts its terms.
+selected join remains pending. Android's validation of
+the selected connection completes the join, as when whoever looks after the
+network lets the tablet in. Grace never reads or submits
+portal credentials or accepts its terms. The prototype's sheet for a
+network's page (`wifiConnect` in `prototype/grace.js`) shows the intended
+sign-in; it waits for the owner to decide how the tablet may reach such a page.
 
 ```quint
-pure def wifiSignInOffered(n: NetworkJoin, wifiNeedsSignIn: bool, wifiValidated: bool): bool =
+pure def wifiNeedsWebSignIn(n: NetworkJoin, wifiNeedsSignIn: bool, wifiValidated: bool): bool =
   n.phase != PrivateEntry and (wifiNeedsSignIn or (n.phase == PortalEntry and not(wifiValidated)))
 ```
 

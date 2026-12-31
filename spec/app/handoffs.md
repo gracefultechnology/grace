@@ -312,7 +312,10 @@ pure def lawCanceledNavigationIsRejected(r: Registry, resolved: HandoffEffect, l
 
 The pill is offered on a usable bill source: a confirmed bill email never
 flagged as a scam, a saved bill in Documents or a saved bill occurrence in
-Calendar. It opens the bill's own verified address. It is withheld while the
+Calendar. It opens the bill's own verified address. On an email the row, its pill
+and what Grace says of a payment come from the record she keeps of the bill, and
+the pill opens her own Home shortcut for that company
+([my bills](./bills.md)). It is withheld while the
 bill's commitment holds a payment that went through, one the company is
 still processing, or an attempt whose result is not known yet, so it never
 stands beside a result line that says the bill is paid, waiting for Susan,
@@ -361,7 +364,42 @@ pure val commitmentValues = Set(CM::initial,
   { ...CM::initial, key: CM::exampleKey, proposal: CM::exampleTerms, stage: CM::Resolved, result: CM::Returned, attempt: 1, evidence: "page" },
   { ...CM::initial, key: CM::exampleKey, proposal: CM::exampleTerms, stage: CM::Resolved, result: CM::Completed, reference: "receipt" },
   { ...CM::initial, key: CM::exampleKey, proposal: CM::exampleTerms, stage: CM::Checking, result: CM::Unknown },
-  { ...CM::initial, key: CM::bookingKey, proposal: CM::bookingTerms, stage: CM::Resolved, result: CM::Scheduled, reference: "confirmation" })
+  { ...CM::initial, key: CM::bookingKey, proposal: CM::bookingTerms, stage: CM::Resolved, result: CM::Scheduled, reference: "confirmation" },
+  { ...CM::initial, key: CM::walkthroughKey, proposal: CM::walkthroughTerms, stage: CM::Resolved, result: CM::Completed, reference: "receipt" })
+```
+
+### A bill shows the result of the payment begun from it, and no other bill does
+
+Help me pay this bill opens the company's website, and the payment made there
+is the website request's own commitment. When that payment is staged, it is
+kept with the bill it was begun from, and so is its saved record
+([workspace](./workspace.md)). The bill then shows that payment's result and
+reference as its own, also after a restart, and offers no more help once it
+went through, is under way or is unsure. Its calendar entry shows them from
+that payment, and its email from the record she keeps of the bill
+([my bills](./bills.md)). Another bill from the same company never shows it. A payment she
+starts on the website herself, or a different request on that website, is not
+begun from the bill.
+
+```quint
+type BillPayment = { bill: T::Subject, payment: T::Subject }
+pure def billView(source: TaskSource, begun: BillPayment, commitment: CM::Commitment): CM::Commitment =
+  if (source.key.kind == T::BillPay and begun.bill == source.key and begun.payment == commitment.key) { ...commitment, key: source.key }
+  else commitment
+pure def lawABillShowsThePaymentBegunFromIt(source: TaskSource, begun: BillPayment, commitment: CM::Commitment): bool =
+  (usableSource(source) and source.key.kind == T::BillPay and begun.bill == source.key and begun.payment == commitment.key) implies
+    visibleOutcome(source, billView(source, begun, commitment)) == commitment.result and
+    (CM::positiveOutcome(commitment.result) implies
+      visibleReceipt(source, billView(source, begun, commitment)) == commitment.reference and
+      not(offersHelpToPay(source, billView(source, begun, commitment))))
+pure def lawAnotherBillShowsNoPaymentBegunElsewhere(source: TaskSource, begun: BillPayment, commitment: CM::Commitment): bool =
+  (begun.bill != source.key and commitment.key != source.key) implies
+    visibleReceipt(source, billView(source, begun, commitment)) == "" and
+    not(paymentMadeOrUnsure(source, billView(source, begun, commitment)))
+pure val begunValues = Set(
+  { bill: CM::exampleKey, payment: CM::walkthroughKey },
+  { bill: { ...CM::exampleKey, ref: "other-bill" }, payment: CM::walkthroughKey },
+  { bill: CM::exampleKey, payment: CM::exampleKey })
 ```
 
 ### Every source of one subject shows the same one result line, drawn from its commitment

@@ -1,6 +1,6 @@
 # Companion Home: is she OK, what needs me, what is happening now, and today
 
-Home is the Companion's first tab. Its top is her photo and name with one line under it: on a call, offline since when, or when she last talked to Grace, with "Battery low" added when her tablet's battery is under 20%. Below it, **Needs you** lists only what waits on this caregiver: a problem at home, her asking for help, a call of hers that went unanswered, a reminder she missed, a co-sign and her being stuck on a task. One **Now** card shows what is under way: a ride on its way, a delivery arriving or a visit going on. The **Today** strip shows her reminders and appointments of the day, each reminder with how it went in the [calendar's Companion words](../app/calendar.md). Every item obeys her care plan (Independent, Together or Managed) and her sharing switch, and nothing here is a health score. Home tells only what was observed: while her tablet is offline, the top says so with her photo dimmed, the calm "Nothing needs you" line never shows, and nothing after the tablet's last contact is claimed.
+Home is the Companion's first tab. Its top is her photo and name with one line under it: on a call, offline since when, or when she last talked to Grace, with "Battery low" added when her tablet's battery is under 20%. Below it, **Needs you** lists only what waits on this caregiver: a problem at home, her asking for help, a call of hers that went unanswered, a reminder she missed, a co-sign and her being stuck on a task. One **Now** card shows what is under way: a ride on its way, a delivery arriving or a visit going on. The **Today** strip shows her reminders and appointments of the day, each reminder with how it went in the [calendar's Companion words](../app/calendar.md). Every item obeys her care plan (On her own, With her OK or Without waiting) and her sharing switch, and nothing here is a health score. Home tells only what was observed: while her tablet is offline, the top says so with her photo dimmed, the calm "Nothing needs you" line never shows, and nothing after the tablet's last contact is claimed.
 
 ## Story: See Margaret's day: her reminders and appointments, and how each went
 
@@ -348,7 +348,7 @@ pure def stepNeedsRowsOnlyFromTheRelay(before: TodayDigest, via: str, after: Tod
 
 ### Needs you ranks a problem at home first, and the calm line never shows while the tablet is offline
 
-Rows are ordered: a problem at home, her ask for help, a missed call, a missed reminder, a co-sign, and being stuck. "Nothing needs you" shows only while the tablet is online and no row waits.
+Rows are ordered: a problem at home, her ask for help, a missed call, a missed reminder, a co-sign, and being stuck. "Nothing needs you" shows only while the tablet is online and no row waits, so never before the tablet's first report.
 
 ```quint
 pure def needRank(kind: NeedKind): int =
@@ -371,10 +371,10 @@ pure def needsShown(d: TodayDigest): List[NeedsYouItem] =
   rowsRanked(d, 1).concat(rowsRanked(d, 2)).concat(rowsRanked(d, 3)).concat(rowsRanked(d, 4)).concat(rowsRanked(d, 5))
     .concat(stuckRows(d))
 
-pure def nothingNeedsYou(d: TodayDigest): bool = not(tabletOffline(d)) and needsShown(d).length() == 0
+pure def nothingNeedsYou(d: TodayDigest): bool = d.health.online and needsShown(d).length() == 0
 
 pure def lawCalmLineNeverShowsWhileOffline(d: TodayDigest): bool =
-  tabletOffline(d) implies not(nothingNeedsYou(d))
+  not(d.health.online) implies not(nothingNeedsYou(d))
 
 pure def lawHazardLeads(d: TodayDigest): bool =
   d.needs.some(n => n.kind == HazardNeed) implies

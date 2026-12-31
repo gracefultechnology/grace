@@ -412,13 +412,18 @@ export function parseRxNormDrugMatches(raw: unknown, mustContain: readonly strin
   if (Option.isNone(decoded)) {
     throw new Error("RxNorm drugs response failed schema validation")
   }
-  const words = mustContain.map((word) => word.toLowerCase())
+  const words = mustContain
+    .flatMap((word) => word.toLowerCase().replace(/(\d)(?=[a-z])/g, "$1 ").split(" "))
+    .map((word) => word.replace(/(?<=ch)es$|s$/, ""))
+    .filter((word) => word !== "pill")
   const groups = decoded.value.drugGroup?.conceptGroup ?? []
   const products = [...groups.filter((g) => g.tty === "SCD"), ...groups.filter((g) => g.tty === "SBD")]
   return products
     .flatMap((g) => g.conceptProperties ?? [])
     .filter((c) => isValidRxCui(c.rxcui) && c.name.trim() !== "")
-    .filter((c) => words.every((word) => c.name.toLowerCase().includes(word)))
+    .filter((c) => words.every((word) => /^[\d.]+$/.test(word)
+      ? c.name.split(/[^\d.]+/).includes(word)
+      : c.name.toLowerCase().includes(word)))
     .slice(0, MAX_DRUG_MATCHES)
     .map((c) => ({ rxcui: c.rxcui, name: c.name.trim() }))
 }

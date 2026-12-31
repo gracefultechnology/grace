@@ -88,6 +88,70 @@ pure def lawOnlyATapTargetIsLabelledToTap(v: PageView, guide: GraceGuide): bool 
 }
 ```
 
+### Of two buttons with the same name, the ring goes to the one in the form she is filling in, or to neither
+
+A page may carry the same button twice, such as a Sign in at the top of the page and another under the password box. Grace rings the one in the form that holds the boxes and choices Margaret is filling in. When the form does not decide it, she rings the one that is on the screen. When two with the same words are still equal she rings neither: Grace is told before her next answer that she could not mark it, and says in words where the button is. Nothing else is ringed in its place: the page still shows that step, so a "Pay bill" link in the menu is never ringed because two "Pay now" buttons cannot be told apart.
+
+One step may also have two buttons with different words, such as "Pay bill" in the menu and "Make a payment" on the page, or "Next" beside "Review payment". Grace rings the one she tells Margaret by its own words to tap. When she names neither, the form decides, then the screen, then the one that comes first on the page. Two links with the same words that lead to the same address count as one button. A second button never changes whose tap it is: each of them is Margaret's, and a bill the page lets her pay stays one she can pay.
+
+```quint
+type NamedButton = { nodeId: str, name: str, toldToTap: bool, inHerForm: bool, onScreen: bool }
+pure val noButton: NamedButton = { nodeId: "", name: "", toldToTap: false, inHerForm: false, onScreen: false }
+pure def buttonsSheIsTold(namedButtons: List[NamedButton]): List[NamedButton] = {
+  val told = namedButtons.select(b => b.toldToTap)
+  if (told.length() > 0) told else namedButtons
+}
+pure def nearestButtons(namedButtons: List[NamedButton]): List[NamedButton] = {
+  val inForm = namedButtons.select(b => b.inHerForm)
+  val near = if (inForm.length() > 0) inForm else namedButtons
+  val seen = near.select(b => b.onScreen)
+  if (seen.length() > 0) seen else near
+}
+pure def buttonToRing(namedButtons: List[NamedButton]): str = {
+  val nearest = nearestButtons(namedButtons)
+  val chosen = nearest.nthOr(0, noButton)
+  if (nearest.select(b => b.name == chosen.name).length() == 1) chosen.nodeId else ""
+}
+pure def buttonForTheStep(namedButtons: List[NamedButton]): str = buttonToRing(buttonsSheIsTold(namedButtons))
+pure def ringedCue(v: PageView, guide: GraceGuide, unclearButtons: List[BillTarget]): Cue =
+  val cue = pickCue(v, guide)
+  match cue {
+  | NoCue => NoCue
+  | ShowCue(c) => if (unclearButtons.includes(c.target)) NoCue else cue
+}
+pure def lawTheButtonInHerFormIsTheOneRung(formButton: NamedButton, otherButton: NamedButton): bool =
+  (formButton.inHerForm and not(otherButton.inHerForm)) implies
+    (buttonToRing(List(otherButton, formButton)) == formButton.nodeId and buttonToRing(List(formButton, otherButton)) == formButton.nodeId)
+pure def lawTwoEqualButtonsAreNeverRung(formButton: NamedButton, otherButton: NamedButton): bool =
+  (formButton.name == otherButton.name and formButton.inHerForm == otherButton.inHerForm and formButton.onScreen == otherButton.onScreen) implies
+    buttonToRing(List(formButton, otherButton)) == ""
+pure def lawOfTwoNamesForOneStepTheFirstIsRung(formButton: NamedButton, otherButton: NamedButton): bool =
+  (formButton.name != otherButton.name and formButton.inHerForm == otherButton.inHerForm and formButton.onScreen == otherButton.onScreen) implies
+    buttonToRing(List(formButton, otherButton)) == formButton.nodeId
+pure def lawTheButtonGraceTellsHerToTapIsTheOneRung(formButton: NamedButton, otherButton: NamedButton): bool =
+  (formButton.toldToTap and not(otherButton.toldToTap)) implies
+    (buttonForTheStep(List(otherButton, formButton)) == formButton.nodeId and buttonForTheStep(List(formButton, otherButton)) == formButton.nodeId)
+pure def lawAButtonAloneIsRung(formButton: NamedButton): bool = buttonToRing(List(formButton)) == formButton.nodeId
+pure def lawAButtonThatCannotBeToldApartIsNotRung(v: PageView, guide: GraceGuide, unclearButtons: List[BillTarget]): bool =
+  val cue = ringedCue(v, guide, unclearButtons)
+  match cue {
+  | NoCue => true
+  | ShowCue(c) => not(unclearButtons.includes(c.target))
+}
+pure def lawNothingIsRungInPlaceOfAnUnclearButton(v: PageView, guide: GraceGuide, unclearButtons: List[BillTarget]): bool = {
+  val cue = ringedCue(v, guide, unclearButtons)
+  cue == NoCue or cue == pickCue(v, guide)
+}
+pure val headerButton: NamedButton = { nodeId: "header-sign-in", name: "sign in", toldToTap: false, inHerForm: false, onScreen: true }
+pure val signInOfTheForm: NamedButton = { ...headerButton, nodeId: "form-sign-in", inHerForm: true }
+pure val formButtonValues = Set(
+  headerButton, signInOfTheForm, { ...signInOfTheForm, onScreen: false }, { ...headerButton, nodeId: "menu", name: "log in" },
+  { ...headerButton, nodeId: "menu", name: "log in", toldToTap: true }
+)
+pure val otherButtonValues = Set(headerButton, { ...headerButton, onScreen: false }, { ...signInOfTheForm, nodeId: "next", name: "next" })
+pure val unclearButtonsValues: Set[List[BillTarget]] = Set(List(), List(SubmitPayment), List(SignInButton, ContinueButton))
+```
+
 ### Green means the payment is done, and nothing else turns green
 
 The green check is drawn only once the payment's outcome is verified: the commitment is resolved with a positive result whose reference is saved (`doneOutcome`, the same test as the task's Done status in [the task view](./taskBridge.md)). Until then a confirm Grace asks for is drawn as the cue that target would have without it: a labelled ring on something to tap, a plain ring on a figure (`prototype/grace.js` `drawGuide`). No other cue is green.
@@ -110,14 +174,16 @@ pure def lawGreenOnlyAfterAVerifiedOutcome(v: PageView, guide: GraceGuide): bool
 
 ### When Grace names nothing, the cue is the obvious next step of the page
 
-Grace's reply may name a target on the page. When it names none, or names one the page does not show, the cue is the page's next step (`prototype/grace.js` `nextStep`): on the sign-in page the first empty box, then Sign in; on the card page the balance, or Pay card once Grace speaks of paying it and not of the bill; on the payment form the amount until one is chosen, then the date until it is typed, then Continue; on the review page the summary, or Submit payment once Grace speaks of it; after the payment the confirmation number. A box or a button gets its tap label; a figure gets the ring alone. While Grace's window is expanded the page is hidden, and while she is helping with no task, or on another company's website she opened during the bill, the page is not a step of the bill, so in those cases only a target she names is marked. Sign in is never marked while the password box is empty: Grace points at the password box instead.
+Grace's reply may name a target on the page. When it names none, or names one the page does not show, the cue is the page's next step (`prototype/grace.js` `nextStep`): on the sign-in page the first empty box, then Sign in, or Continue where the page asks for the user name alone and the password comes on the next page; on the card page the balance, or Pay card once Grace speaks of paying it and not of the bill; on the payment form the amount until one is chosen, then the date until it is typed, then Continue; on the review page the summary, or Submit payment once Grace speaks of it; after the payment the confirmation number. A box or a button gets its tap label; a figure gets the ring alone. While Grace's window is expanded the page is hidden, and while she is helping with no task, or on another company's website she opened during the bill, the page is not a step of the bill, so in those cases only a target she names is marked. Sign in is never marked while the password box is empty: Grace points at the password box instead.
 
 ```quint
+pure def asksForHerNameFirst(v: PageView): bool =
+  onPage(v, UsernameBox) and not(v.usernameTyped) and not(onPage(v, AmountChoice))
 pure def pageNext(v: PageView): List[BillTarget] =
   if (onPage(v, ConfirmationNumber)) List(ConfirmationNumber)
   else if (onPage(v, SubmitPayment))
     (if (v.mentions.includes(SubmitPayment)) List(SubmitPayment) else List(Summary))
-  else if (onPage(v, PasswordBox) or onPage(v, SignInButton))
+  else if (onPage(v, PasswordBox) or onPage(v, SignInButton) or asksForHerNameFirst(v))
     (if (onPage(v, UsernameBox) and not(v.usernameTyped)) List(UsernameBox)
      else if (onPage(v, PasswordBox) and not(v.passwordTyped)) List(PasswordBox)
      else List(SignInButton))
@@ -142,6 +208,8 @@ pure def lawNeverSignInBeforeThePassword(v: PageView, guide: GraceGuide): bool =
   | NoCue => true
   | ShowCue(c) => not(signInTooEarly(v, c.target))
 }
+pure def lawAnEmptyUserNameIsMarkedBeforeContinue(v: PageView): bool =
+  asksForHerNameFirst(v) implies pickCue(v, NoGuide) != cueAt(ContinueButton, Instruction, titleOf(ContinueButton), "")
 pure def lawAnExpandedWindowOrNoTaskMarksOnlyWhatGraceNamed(v: PageView): bool =
   ((v.expanded or not(v.helping)) and v.filling == NotFilling) implies pickCue(v, NoGuide) == NoCue
 ```
@@ -189,6 +257,7 @@ pure val formView: PageView = {
 }
 pure val vValues = Set(
   signInView, { ...signInView, passwordTyped: true }, { ...signInView, usernameTyped: false }, { ...signInView, helping: false },
+  { ...signInView, shown: List(UsernameBox, ContinueButton) }, { ...signInView, shown: List(UsernameBox, ContinueButton), usernameTyped: false },
   { ...signInView, shown: List(Balance, PayCard), mentions: List(PayCard) },
   { ...signInView, shown: List(Balance, PayCard), mentions: List(PayCard, Balance), expanded: true },
   formView, { ...formView, amountChosen: true }, { ...formView, amountChosen: true, dateTyped: true },
@@ -218,18 +287,20 @@ pure val guideValues = Set(
 
 Sign in, Pay card, Continue and Submit payment are Margaret's taps (`prototype/grace.js` `nextStep`, "Margaret's taps are hers"). Grace points at them and waits: a step of hers that would press one is refused and changes nothing on the page, and she never offers to press one for her. What Grace may do there is type the amount and the date, and only after "Yes, fill it in".
 
-Grace may point at the final button on a bill; only Margaret presses it. The final button is the one on the bill's own website whose own words send the payment, such as Submit payment, Pay now, Confirm and pay or Pay $84.20. Another button that happens to be on a page showing a balance, such as Print or Set up AutoPay, is not it, and neither is a button on another website she visits after the bill: Grace says nothing about an OK there, and points at one that commits her only after a review she said yes to. Grace points at the final button when Margaret has said yes to the read-back, or, while no review is open, when there is nobody who has to give an OK ([guardrails](../concierge/billPayGuardrails.md), "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"). With an active caregiver and no OK recorded she draws no ring there and says "Check with Susan before you tap Submit payment.", with that caregiver's name. When she cannot check, she draws no ring and says "I can't check right now whether this bill needs an OK." Margaret can still tap the button herself.
+Grace may point at the final button on a bill; only Margaret presses it. The final button is the one on the bill's own website whose own words send the payment, such as Submit payment, Pay now, Confirm and pay or Pay $84.20. Another button that happens to be on a page showing a balance, such as Print or Set up AutoPay, is not it, and neither is a button on another website she visits after the bill: Grace says nothing about an OK there, and points at one that commits her only after a review she said yes to. Grace points at the final button when Margaret has said yes to the read-back, or, while no review is open, when there is nobody who has to give an OK ([guardrails](../concierge/billPayGuardrails.md), "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"). With an active caregiver and no OK recorded she draws no ring there and says "Check with Susan before you tap Submit payment.", with that caregiver's name. When she cannot check, she draws no ring and says "I can't check right now whether this bill needs an OK." She draws no ring there either when the page shows another amount, day, account or fee than Margaret chose, or an amount of money the tablet cannot place ([the bill](./billKind.md), "Grace reads back a payment only when the website's own review shows exactly what she chose"). Margaret can still tap the button herself.
 
 ```quint
 pure def personPresses(t: BillTarget): bool =
   t == SignInButton or t == PayCard or t == ContinueButton or t == SubmitPayment
 pure def graceMayPress(t: BillTarget): bool = not(personPresses(t)) and not(typedInto(t) and t != PayDate)
-pure def mayRingFinalButton(reviewed: bool, sendsTheBill: bool, reviewOpen: bool, nobodyToAsk: bool): bool =
-  reviewed or (sendsTheBill and not(reviewOpen) and nobodyToAsk)
-pure def lawNoFinalRingWhileAnOkMayBeMissing(reviewed: bool, sendsTheBill: bool, reviewOpen: bool, nobodyToAsk: bool): bool =
-  (not(reviewed) and (reviewOpen or not(nobodyToAsk))) implies not(mayRingFinalButton(reviewed, sendsTheBill, reviewOpen, nobodyToAsk))
-pure def lawOnlyTheBillsOwnFinalButtonIsRungWithoutAReview(reviewed: bool, sendsTheBill: bool, reviewOpen: bool, nobodyToAsk: bool): bool =
-  (not(reviewed) and not(sendsTheBill)) implies not(mayRingFinalButton(reviewed, sendsTheBill, reviewOpen, nobodyToAsk))
+pure def mayRingFinalButton(reviewed: bool, sendsTheBill: bool, reviewOpen: bool, nobodyToAsk: bool, pageDiffers: bool): bool =
+  reviewed or (sendsTheBill and not(reviewOpen) and nobodyToAsk and not(pageDiffers))
+pure def lawNoFinalRingOnAPaymentSheDidNotChoose(sendsTheBill: bool, reviewOpen: bool, nobodyToAsk: bool): bool =
+  not(mayRingFinalButton(false, sendsTheBill, reviewOpen, nobodyToAsk, true))
+pure def lawNoFinalRingWhileAnOkMayBeMissing(reviewed: bool, sendsTheBill: bool, reviewOpen: bool, nobodyToAsk: bool, pageDiffers: bool): bool =
+  (not(reviewed) and (reviewOpen or not(nobodyToAsk))) implies not(mayRingFinalButton(reviewed, sendsTheBill, reviewOpen, nobodyToAsk, pageDiffers))
+pure def lawOnlyTheBillsOwnFinalButtonIsRungWithoutAReview(reviewed: bool, sendsTheBill: bool, reviewOpen: bool, nobodyToAsk: bool, pageDiffers: bool): bool =
+  (not(reviewed) and not(sendsTheBill)) implies not(mayRingFinalButton(reviewed, sendsTheBill, reviewOpen, nobodyToAsk, pageDiffers))
 pure def lawSubmitPaymentIsHers(t: BillTarget): bool =
   t == SubmitPayment implies (personPresses(t) and not(graceMayPress(t)))
 pure def lawGraceNeverTypesHerSignIn(t: BillTarget): bool =
@@ -259,7 +330,7 @@ pure val mValues = Set(
 
 ### A bill ends only on a recorded outcome or on her own words
 
-A bill stays under way while Margaret signs in, reads or asks for other help on its page. It ends when the website's outcome for it is recorded, or when she says so: by "I paid it" or "I'll do it later", which Grace offers in the chat while the bill's page is in view, by ending the task, or by asking for another kind of task ([the preparation](./prep.md), "Asking for another kind of task on the same page ends this preparation and begins that one"). Her answer is sent as her own message and the task ends as one she put down. If that message cannot be sent, Grace says that the task has ended and that she did not hear the answer, and a message Margaret was still writing is kept. It is never a website result: nothing is recorded as paid and nothing turns green. Grace has no way to call a bill done herself, and the words of the task's goal are evidence of nothing. Once a bill has ended, by any of these, its rings, its page turns and its rules end with it.
+A bill stays under way while Margaret signs in, reads or asks for other help on its page. It ends when the website's outcome for it is recorded, or when she says so: by "I paid it" or "I'll do it later", which Grace offers in the chat while the bill's page is in view, by ending the task, or by asking for another kind of task ([the preparation](./prep.md), "Asking for another kind of task on the same page ends this preparation and begins that one"). Her answer is sent as her own message and the task ends as one she put down. If that message cannot be sent, Grace says that the task has ended and that she did not hear the answer, and a message Margaret was still writing is kept. It is never a website result: nothing is recorded as paid and nothing turns green. "I paid it" is kept beside that bill as her own word ([my bills](./bills.md)). Grace has no way to call a bill done herself, and the words of the task's goal are evidence of nothing. Once a bill has ended, by any of these, its rings, its page turns and its rules end with it.
 
 ```quint
 type BillEnding = OutcomeRecorded | ShePaidIt | SheWillPayLater | SheEndsTheTask | SheAsksForAnotherTask | GraceThinksItIsDone
@@ -505,4 +576,94 @@ pure val umValues = Set(
   { guideActive: true, newPage: true, chatOpen: true, graceQuiet: true, sheSpokeSince: true },
   { guideActive: true, newPage: false, chatOpen: true, graceQuiet: true, sheSpokeSince: false }
 )
+```
+
+### The ring comes back on the same control when she returns to the page
+
+Margaret may make Grace larger, open the keyboard to type to her, look at
+another tab or go Home, and come back to the page. Grace then looks at the
+page again and rings the same control with the same words, wherever it now
+is on the page. She says nothing, and a paused task stays paused. The ring comes back only while it still answers Margaret's last words: a newer
+answer, a page that loaded again or moved on, the end of the task or closing
+Grace forgets it. It stays away while the keyboard is open or Grace is
+thinking, from a box Margaret has filled in since, and from a control that is
+gone, that Grace may no longer read or that she may no longer point at. A ring
+Margaret dismissed on the page stays dismissed.
+
+```quint
+type RingReturn = {
+  pageIsTheSame: bool, taskIsTheSame: bool, answerIsTheSame: bool, pageIsInView: bool,
+  graceIsThinking: bool, keyboardIsOpen: bool, controlIsTheSame: bool, filledSince: bool
+}
+pure def ringIsRemembered(ringReturn: RingReturn): bool =
+  ringReturn.pageIsTheSame and ringReturn.taskIsTheSame and ringReturn.answerIsTheSame
+pure def ringMayComeBack(ringReturn: RingReturn): bool =
+  ringIsRemembered(ringReturn) and ringReturn.pageIsInView and not(ringReturn.graceIsThinking) and not(ringReturn.keyboardIsOpen)
+pure def ringComesBack(ringReturn: RingReturn): bool =
+  ringMayComeBack(ringReturn) and ringReturn.controlIsTheSame and not(ringReturn.filledSince)
+pure def lawARingOfAnOlderAnswerNeverComesBack(ringReturn: RingReturn): bool =
+  (not(ringReturn.answerIsTheSame) or not(ringReturn.pageIsTheSame) or not(ringReturn.taskIsTheSame)) implies not(ringComesBack(ringReturn))
+pure def lawABoxSheFilledIsNotRungAgain(ringReturn: RingReturn): bool = ringReturn.filledSince implies not(ringComesBack(ringReturn))
+pure def lawARingComesBackOnlyOnItsOwnControl(ringReturn: RingReturn): bool = ringComesBack(ringReturn) implies ringReturn.controlIsTheSame
+pure val backOnThePage: RingReturn = {
+  pageIsTheSame: true, taskIsTheSame: true, answerIsTheSame: true, pageIsInView: true,
+  graceIsThinking: false, keyboardIsOpen: false, controlIsTheSame: true, filledSince: false
+}
+pure val ringReturnValues = Set(
+  backOnThePage, { ...backOnThePage, pageIsTheSame: false }, { ...backOnThePage, taskIsTheSame: false },
+  { ...backOnThePage, answerIsTheSame: false }, { ...backOnThePage, pageIsInView: false }, { ...backOnThePage, graceIsThinking: true },
+  { ...backOnThePage, keyboardIsOpen: true }, { ...backOnThePage, controlIsTheSame: false }, { ...backOnThePage, filledSince: true }
+)
+```
+
+## Story: Say or tap Continue and get the next step
+
+> As Margaret who has just signed in, or who stopped for a while, I want to
+> say "Continue" or tap it and have Grace carry on from the page in front of
+> me, so that I never have to explain where we were.
+
+### Continue, said or tapped, puts the task back to work and gets the one next step
+
+While Grace waits for a step of Margaret's, or a website task is paused, the
+chat shows "I'm done — continue" or "Continue task". When she taps it, or says
+or types "Continue" or "I'm done" and nothing more, the task goes on: Grace
+looks at the page as it is now, then says and rings the one next step there.
+She presses nothing for it, and one Continue gets one answer. A tap starts a
+turn of Grace's that is not in Margaret's name. While Grace is still speaking,
+the tap waits, and the turn starts as soon as she has finished. It is
+forgotten only when Margaret has spoken, typed or stopped Grace since, because
+her own turn is then the answer, or when she has closed the chat. When only the
+voice service fails while Grace speaks, the tap still counts, and the next step
+comes in writing. Her words are a turn of hers as always. When a reminder is on
+the screen too, "I'm done" is [about the task, not the reminder](./calendar.md).
+With more in them, such as "Continue to the payment", with an offered answer
+still waiting, or with no task waiting, they are an ordinary request and the task stays as it was. A
+task that may not go on now, such as with no internet, stays paused.
+
+```quint
+type GoOn = { taskWaits: bool, tapped: bool, onlySaysGoOn: bool, answersWait: bool }
+pure val goOnWords: List[str] = List(
+  "continue", "please continue", "continue please", "continue task", "carry on", "go on", "keep going", "i'm done", "i am done", "i'm done continue"
+)
+pure def putsTheTaskToWork(goOn: GoOn): bool =
+  goOn.taskWaits and (goOn.tapped or (goOn.onlySaysGoOn and not(goOn.answersWait)))
+type GoneOn = { chatOpen: bool, graceQuiet: bool, sheSpokeSince: bool }
+pure def continueStands(goneOn: GoneOn): bool = goneOn.chatOpen and not(goneOn.sheSpokeSince)
+pure def continueStartsTurn(goneOn: GoneOn): bool = continueStands(goneOn) and goneOn.graceQuiet
+pure def continueWaits(goneOn: GoneOn): bool = continueStands(goneOn) and not(goneOn.graceQuiet)
+pure def lawContinueChangesNothingWithoutATask(goOn: GoOn): bool = not(goOn.taskWaits) implies not(putsTheTaskToWork(goOn))
+pure def lawSayingContinueDoesWhatTheTapDoes(goOn: GoOn): bool =
+  (goOn.onlySaysGoOn and not(goOn.answersWait)) implies
+    putsTheTaskToWork({ ...goOn, tapped: false }) == putsTheTaskToWork({ ...goOn, tapped: true })
+pure def lawHerOwnTurnAnswersAContinue(goneOn: GoneOn): bool = goneOn.sheSpokeSince implies not(continueStartsTurn(goneOn))
+pure def lawAContinueWaitsUntilGraceIsQuiet(goneOn: GoneOn): bool =
+  (goneOn.chatOpen and not(goneOn.sheSpokeSince) and not(goneOn.graceQuiet)) implies
+    (continueWaits(goneOn) and not(continueStartsTurn(goneOn)) and continueStartsTurn({ ...goneOn, graceQuiet: true }))
+pure val saidContinue: GoOn = { taskWaits: true, tapped: false, onlySaysGoOn: true, answersWait: false }
+pure val goOnValues = Set(
+  saidContinue, { ...saidContinue, taskWaits: false }, { ...saidContinue, answersWait: true },
+  { ...saidContinue, onlySaysGoOn: false }, { ...saidContinue, onlySaysGoOn: false, tapped: true }
+)
+pure val wentOn: GoneOn = { chatOpen: true, graceQuiet: true, sheSpokeSince: false }
+pure val goneOnValues = Set(wentOn, { ...wentOn, chatOpen: false }, { ...wentOn, graceQuiet: false }, { ...wentOn, sheSpokeSince: true })
 ```

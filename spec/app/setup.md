@@ -1,29 +1,37 @@
 # Set up a new tablet
 
-A new tablet walks its owner through a short set-up before Home. The steps,
-in order: Wi-Fi, connecting an email account (with Not now), her preferred
-name, speaking pace and text size with a live preview, a short explanation
-of what Grace does, trying Talk, trying Type, closing Grace, bringing her
-back with Ask Grace, then Grace's own question, "What would you like to
-do?". Set-up uses English and one voice. It offers no language or wake-word picker.
+A new tablet walks its owner through a short, voice-first set-up before
+Home, in six steps: Meet Grace; Get comfortable (is the writing easy to
+read); Get connected (her Wi-Fi, then her Grace account); Email and calendar
+(Google or Apple); About you (what to call her); and Working together ("Hey
+Grace"), the last. Practising a task is her first chat with Grace, after
+set-up, not a step of it. Set-up uses English
+and one voice. It offers no language or wake-word picker.
 
-This follows PRD ONB-01 to ONB-03 (`prototype/prd.md:923–927`), with three
-changes. Wi-Fi comes first, because thinking and
-speech run in the cloud. Email is optional: Grace thinks once the cloud
-account behind speech and reasoning is usable and the tablet is online, so
-Not now on the email step leaves only Email and Calendar empty. ONB-01 lets
-only the sign-in be skipped; here every step but the explanation can be put
-off, each at a stated cost.
+This follows the voice onboarding design (owner decision, December 9), which
+replaces PRD ONB-01 to ONB-03's ten-step order. Getting connected comes early
+because thinking and cloud speech run in the cloud. Email is optional: Grace
+thinks once the cloud account behind speech and reasoning is usable and the
+tablet is online, so Not now on the email step leaves only Email and Calendar
+empty. Every step but Meet Grace can be put off, each at a stated cost; putting
+off Wi-Fi or the Grace account no longer stops set-up, which carries on to
+About you or Email and calendar and waits only at the hand-over.
 
-Set-up is its own record. Its fixed written lines have recordings of
-Grace's Cartesia voice bundled with the tablet, including the steps before
-Wi-Fi and sign-in. The Talk practice uses cloud speech. The
+Set-up is its own record, not a conversation. Every step is a fixed line
+with a few big answers, and no step needs Grace to reason. Every line is
+written, and every answer can be tapped. Throughout set-up, Grace speaks each
+fixed line using bundled recordings of her Cartesia voice (falling back to the
+tablet's own voice if a recording cannot play) and listens with the tablet's
+on-device speech recognition, while cloud speech availability is tracked for
+ordinary conversation once the tablet is online and her Grace account is
+usable. The
 record survives a restart, unlike the conversation. Which email accounts
 exist, and how one is connected, is the accounts model's; whether the cloud
 account is signed in and usable is the cloud connection's; her name is the
-memory model's Name fact. Set-up only hears each of them. Pace and text size
-stay the preferences model's: a set-up answer there is the same preview and
-acknowledged save that Settings uses.
+memory model's Name fact. Set-up only hears each of them, and shows the
+Wi-Fi page and the Grace account sign-in inside its own steps rather than
+building its own. Text size stays the preferences model's: a set-up answer
+there is the same preview and acknowledged save that Settings uses.
 
 ## Story: Set up my tablet
 
@@ -35,31 +43,40 @@ acknowledged save that Settings uses.
 Each step is pending, done (answered, or already true) or put off with Not
 now. The facts are what the host reports: whether the tablet is online, whether an email account is connected, whether the cloud account
 is signed in and usable (signed in, and not needing attention), whether she
-has a saved name, and whether cloud speech is available. Grace can think
-while the cloud account is usable and the tablet is online, with or without
-an email account. The hand-over is the place after the last step, where
-set-up is ending.
+has a saved name, and whether cloud speech is available, which needs a
+signed-in Grace account for its speech lease. Grace can think while the cloud
+account is usable and the tablet is online, with or without an email account.
+The hand-over is the place after the last step, where set-up is ending. Each
+step belongs to one of the six steps she sees; Get connected holds two, Wi-Fi
+and then the Grace account. Her Grace account is made by signing in with Google
+on Email and calendar, so after Wi-Fi Grace asks about email and calendar next
+and the account step waits put off until that sign-in makes it true; only when
+she uses neither Google nor Apple does Grace make it with her mobile number and
+a texted code, shown as part of Email and calendar, and then go on to About you.
 
 ```quint
 import preferences as P from "./preferences"
 import shell as S from "./shell"
-type SetupStage = WifiStep | AccountStep | NameStep | PaceStep | TextSizeStep | ExplainStep | TalkStep | TypeStep | CloseStep | ReopenStep | HandOverStep
+import network as N from "./network"
+type SetupStage = MeetStep | ComfortStep | WifiStep | AccountStep | EmailStep | NameStep | TogetherStep | HandOverStep
 type SetupPhase = Unstarted | Answering | Away | Ending | EndFailed | Ended
 type SetupFacts = { online: bool, accountConnected: bool, cloudUsable: bool, named: bool, speechAvailable: bool }
 type StepOutcome = Pending | Done | PutOff
 type SetupProgress = { step: SetupStage, outcomes: int -> StepOutcome }
-type Setup = { phase: SetupPhase, progress: SetupProgress, facts: SetupFacts, wentAway: bool, endToken: int, graceAccount: GraceAccount, tabletSignIn: TabletSignIn, googleLink: GoogleLink }
+type Setup = { phase: SetupPhase, progress: SetupProgress, facts: SetupFacts, wentAway: bool, voiceTold: bool, googleOpen: bool, endToken: int, backs: int, graceAccount: GraceAccount, tabletSignIn: TabletSignIn, googleLink: GoogleLink }
 type SetupEffect = | AskWhatToDo
 type SetupResult = { state: Setup, out: List[SetupEffect] }
-pure val allSetupSteps: List[SetupStage] = List(WifiStep, AccountStep, NameStep, PaceStep, TextSizeStep, ExplainStep, TalkStep, TypeStep, CloseStep, ReopenStep, HandOverStep)
+pure val allSetupSteps: List[SetupStage] = List(MeetStep, ComfortStep, WifiStep, AccountStep, EmailStep, NameStep, TogetherStep, HandOverStep)
 pure def orderOf(st: SetupStage): int =
-  if (st == WifiStep) 0 else if (st == AccountStep) 1 else if (st == NameStep) 2 else if (st == PaceStep) 3
-  else if (st == TextSizeStep) 4 else if (st == ExplainStep) 5 else if (st == TalkStep) 6 else if (st == TypeStep) 7
-  else if (st == CloseStep) 8 else if (st == ReopenStep) 9 else 10
+  if (st == MeetStep) 0 else if (st == ComfortStep) 1 else if (st == WifiStep) 2 else if (st == AccountStep) 3
+  else if (st == EmailStep) 4 else if (st == NameStep) 5 else if (st == TogetherStep) 6 else 7
 pure def nextStep(st: SetupStage): SetupStage =
-  if (st == WifiStep) AccountStep else if (st == AccountStep) NameStep else if (st == NameStep) PaceStep
-  else if (st == PaceStep) TextSizeStep else if (st == TextSizeStep) ExplainStep else if (st == ExplainStep) TalkStep
-  else if (st == TalkStep) TypeStep else if (st == TypeStep) CloseStep else if (st == CloseStep) ReopenStep else HandOverStep
+  if (st == MeetStep) ComfortStep else if (st == ComfortStep) WifiStep else if (st == WifiStep) AccountStep
+  else if (st == AccountStep) EmailStep else if (st == EmailStep) NameStep else if (st == NameStep) TogetherStep
+  else HandOverStep
+pure def shownStepOf(st: SetupStage): int =
+  if (st == MeetStep) 1 else if (st == ComfortStep) 2 else if (st == WifiStep or st == AccountStep) 3
+  else if (st == EmailStep) 4 else if (st == NameStep) 5 else 6
 pure val noFacts: SetupFacts = { online: false, accountConnected: false, cloudUsable: false, named: false, speechAvailable: false }
 pure def graceThinks(f: SetupFacts): bool = f.cloudUsable and f.online
 pure def outcomeOf(p: SetupProgress, st: SetupStage): StepOutcome = p.outcomes.getOr(orderOf(st), Pending)
@@ -71,28 +88,31 @@ pure def outcomeFor(answered: bool): StepOutcome = if (answered) Done else PutOf
 
 Nothing is answered yet and set-up has not ended. The first screen is the
 start screen, waiting for the host to report its facts; set-up's own pages
-show from that report on.
+show from that report on, beginning with Meet Grace.
 
 ```quint
 pure val initial: Setup = {
-  phase: Unstarted, progress: { step: WifiStep, outcomes: Map() },
-  facts: noFacts, wentAway: false, endToken: 0, graceAccount: CheckingAccount, tabletSignIn: NoTabletSignIn, googleLink: GoogleLinkUnknown
+  phase: Unstarted, progress: { step: MeetStep, outcomes: Map() },
+  facts: noFacts, wentAway: false, voiceTold: false, googleOpen: false, endToken: 0, backs: 0, graceAccount: CheckingAccount, tabletSignIn: NoTabletSignIn, googleLink: GoogleLinkUnknown
 }
 pure def showsSetUp(s: Setup): bool = s.phase == Answering or s.phase == Ending or s.phase == EndFailed
 ```
 
 ### A step whose outcome is already true is passed
 
-Wi-Fi is passed when the tablet is online. The account step is passed when an email account is
-connected, and the name step when she has a saved name. A step put off with
-Not now is cleared the moment its outcome comes true: coming online clears a
-put-off Wi-Fi step. Passing never goes beyond the name step, and never
-repeats a finished step.
+Wi-Fi is passed when the tablet is online, the Grace account when the cloud
+account is usable, Email and calendar when an email account is connected,
+and About you when she has a saved name. A step put off with Not now is
+cleared the moment its outcome comes true: coming online clears a put-off
+Wi-Fi step. Passing never goes beyond About you, and never repeats a
+finished step. Her name is taken from her Grace account only when Google
+gave it a clear first name, and asked otherwise.
 
 ```quint
 pure def passes(st: SetupStage, f: SetupFacts): bool =
   if (st == WifiStep) f.online
-  else if (st == AccountStep) f.accountConnected
+  else if (st == AccountStep) f.cloudUsable
+  else if (st == EmailStep) f.accountConnected
   else if (st == NameStep) f.named
   else false
 pure def passOne(p: SetupProgress, st: SetupStage, f: SetupFacts): SetupProgress =
@@ -100,7 +120,7 @@ pure def passOne(p: SetupProgress, st: SetupStage, f: SetupFacts): SetupProgress
     { step: if (p.step == st) nextStep(st) else p.step, outcomes: withOutcome(p, st, true) }
   else p
 pure def settledProgress(p: SetupProgress, f: SetupFacts): SetupProgress =
-  passOne(passOne(passOne(p, WifiStep, f), AccountStep, f), NameStep, f)
+  passOne(passOne(passOne(passOne(p, WifiStep, f), AccountStep, f), EmailStep, f), NameStep, f)
 ```
 
 ### Once started, the current step is never one already true
@@ -116,14 +136,15 @@ pure def alwaysTheCurrentStepIsNotAlreadyTrue(s: Setup): bool =
 
 ### The progress count fits the steps of this build
 
-Set-up shows "Step n of 10", where 10 counts every step but the
-hand-over. A step passed because it was already true still counts, so the
-number only goes up within a run: a tablet already online opens on
-"Step 2 of 10".
+Set-up shows the name of the step she is on and "Step n of 6", where 6
+counts the steps she sees; Wi-Fi and the Grace account share Get connected,
+step 3. A step passed because it was already true still counts, so the
+number only goes up within a run: a tablet already online and signed in
+goes from Get comfortable straight to Email and calendar, step 4.
 
 ```quint
-pure val shownStepCount: int = 10
-pure def progressNumber(s: Setup): int = orderOf(s.progress.step) + 1
+pure val shownStepCount: int = 6
+pure def progressNumber(s: Setup): int = shownStepOf(s.progress.step)
 pure def alwaysTheCountFitsTheStepsShown(s: Setup): bool =
   (s.phase == Answering) implies (1 <= progressNumber(s) and progressNumber(s) <= shownStepCount)
 ```
@@ -152,11 +173,65 @@ pure def stepRestartKeepsTheStep(before: Setup, via: str, after: Setup): bool =
     (after.progress.step == before.progress.step or passes(before.progress.step, after.facts))
 ```
 
+### Get connected says what went wrong with the Wi-Fi in Grace's words
+
+The Wi-Fi page's own outcome decides Grace's line. With Wi‑Fi switched off,
+she says she is turning it on, and set-up turns it on at once, as Turn on
+would; while the tablet looks for networks she says she is looking, and the
+list replaces that line by itself as soon as the scan reports; when none is
+nearby she asks whether the internet box is on and offers Look again, or
+"I don't have Wi‑Fi", which skips the step. While it waits for her to
+choose, she asks which one is her Wi-Fi. A name she says that matches no
+network exactly picks the network on the screen whose name sounds closest,
+by its letters or by its consonants, as a tap would; when nothing is close,
+or two names are about as close, she names the networks again rather than
+guess. A password the network refused
+brings back the password box with "That password didn't work", and a
+network Android could not reach says Grace couldn't reach it and offers
+another. Joining shows that she is connecting. The line is read from the
+Wi-Fi page and changes nothing in it.
+
+Get comfortable always leads to the Wi-Fi step, before Email and calendar,
+whatever her Grace account: an account never skips it. Offline, she picks
+her network as usual: with Wi‑Fi off it is turned on, with networks listed
+she chooses one, and otherwise Grace looks. Already online, the step still
+shows: Grace says "Next, let's get you online." and "You're connected!",
+and moves on to Email and calendar by herself. The model counts the
+already-true step as passed, as "A step whose outcome is already true is
+passed" says; she still hears it.
+
+```quint
+pure def wifiStart(online: bool, wifiOn: bool, listed: bool): SetupNode =
+  if (online) AtWifiLooking else if (not(wifiOn)) AtWifiOff else if (listed) AtWifi else AtWifiLooking
+pure def lawGetComfortableAlwaysLeadsToWifi(online: bool, wifiOn: bool, listed: bool): bool =
+  stageOfNode(wifiStart(online, wifiOn, listed)) == WifiStep
+type WifiLine = WifiAsk | WifiTurningOn | WifiLooking | WifiNone | WifiPassword | WifiJoining | WifiWrong | WifiFar
+pure def wifiLine(join: N::NetworkJoin): WifiLine =
+  if (join.phase == N::PrivateEntry) (if (join.errors > 0 and join.explanation != "") WifiWrong else WifiPassword)
+  else if (join.phase == N::Joining) WifiJoining
+  else if (join.phase == N::JoinFailed) WifiFar
+  else if (join.discovery == N::WifiOff) WifiTurningOn
+  else if (join.discovery == N::Scanning) WifiLooking
+  else if (join.discovery == N::NoNetworks) WifiNone
+  else WifiAsk
+pure def lawARefusedPasswordIsWrongAndAnUnreachableNetworkIsFar(join: N::NetworkJoin): bool =
+  (wifiLine(join) == WifiWrong implies join.phase == N::PrivateEntry) and
+  (wifiLine(join) == WifiFar implies join.phase == N::JoinFailed)
+pure def lawTheWifiLineFollowsTheScan(join: N::NetworkJoin): bool =
+  (wifiLine(join) == WifiTurningOn implies join.discovery == N::WifiOff) and
+  (wifiLine(join) == WifiLooking implies join.discovery == N::Scanning) and
+  (wifiLine(join) == WifiNone implies join.discovery == N::NoNetworks)
+pure val joinValues: Set[N::NetworkJoin] = Set(N::initial, { ...N::initial, discovery: N::WifiOff }, { ...N::initial, discovery: N::NoNetworks }, { ...N::initial, phase: N::PrivateEntry },
+  { ...N::initial, phase: N::PrivateEntry, errors: 1, explanation: "That password didn't work." },
+  { ...N::initial, phase: N::Joining }, { ...N::initial, phase: N::JoinFailed, explanation: "Network unavailable" })
+```
+
 ### Connectivity, the accounts, her name and speech are facts reported to set-up
 
 Set-up does not connect anything itself. The Wi-Fi page, the accounts
 model, the cloud connection, the memory model and cloud speech do; set-up
-hears that the tablet came online or went offline, that an email account
+shows the Wi-Fi page and the Grace account sign-in inside Get connected,
+and hears that the tablet came online or went offline, that an email account
 was connected or removed, that the cloud account became usable or stopped
 being usable, that her name was saved or deleted, and that speech became
 available or stopped. It hears nothing before the host's first report,
@@ -179,25 +254,41 @@ pure def speechChanged(s: Setup, available: bool): Setup = { ...s, facts: { ...s
 
 ### Within a run, a step advances only on its own answer, a skip, or its outcome coming true
 
-Pace, text size, the explanation of what Grace does and the four practice
-steps are answered by their own control: the shell sends the pace and text
-size answers only once the preferences store acknowledges the choice (a
-choice equal to the current setting needs no save and is answered at once),
-Talk when she has spoken once, Type when she has sent a typed line, Close
-when she has closed Grace's window, and Reopen when she has brought it back
-with Ask Grace. The explanation says in one sentence what Grace does, and
-that while the microphone is on her voice goes to the cloud to be
-understood and Grace's replies come back from it to be spoken. In the Close
-step, closing Grace's window is her answer; it does not leave set-up. A tap anywhere else, or an
-answer meant for another step, is refused. The name step is answered by the
+Meet Grace, Get comfortable and Working together are answered by
+their own control. Meet Grace greets her and asks whether she can hear Grace: Louder and Softer change the volume, and Yes answers the step. Get
+comfortable asks whether the writing is easy to read: Bigger and Smaller
+change the text size, which the shell sends as a preview and saves only
+once the preferences store acknowledges it, and That's good answers the step.
+The new size shows on the whole screen, the top bar included, the moment she
+taps or says it, before Grace's reply.
+Every reading screen offers the same three answers in the same places, That's
+good, Bigger and Smaller, so Bigger never moves; at the smallest size Smaller
+says so, and Bigger to the largest size moves on. While the hearing question
+offers Yes, and on the first reading question, saying no means Louder or
+Bigger, and on the first reading question yes means That's good. Coming
+Back to either first question after a change keeps the change, so it
+offers what the follow-up offers, and Still hard at the end of the
+range.
+Working together asks her to say "Hey Grace", and is answered when she has
+been heard saying anything; a tap does not answer it. Heard, Grace shows "I
+heard you!" on its own screen while she says it, and goes on to Home after
+her line like a waiting screen. With Grace's voice off she can't try it, so
+Grace tells her instead: the screen reads "Say “Hey Grace” whenever you
+want to talk to me", and goes on to Home by itself like a waiting screen. A tap anywhere else, or an answer meant
+for another step, is refused. Wi-Fi, the Grace account and Email and
+calendar are answered by their outcome coming true, and About you by the
 memory model saving her name. Answering the last step reaches the hand-over
 and, while Grace can think, asks the store to keep that set-up has ended;
-otherwise she goes to Home, where set-up waits. Within a run the step never
-goes back; only Run set-up again starts over.
+otherwise she goes to Home, where set-up waits. Within a run the step goes
+back only when she taps Back, which goes back one screen within this run,
+so a run that resumes on a later step starts without Back: the step
+returns to the nearest earlier step that is not already true, and that
+step and every one after it are asked again. Only Run set-up again
+starts over.
 
 ```quint
 pure def answerable(st: SetupStage): bool =
-  st == PaceStep or st == TextSizeStep or st == ExplainStep or st == TalkStep or st == TypeStep or st == CloseStep or st == ReopenStep
+  st == MeetStep or st == ComfortStep or st == TogetherStep
 pure def reachHandOver(q: SetupProgress, s: Setup): Setup =
   if (graceThinks(s.facts)) { ...s, progress: q, phase: Ending, endToken: s.endToken + 1 }
   else { ...s, progress: q, phase: Away, wentAway: true }
@@ -206,66 +297,345 @@ pure def moveOn(st: SetupStage, s: Setup, answered: bool): Setup =
   val q = settledProgress(onward, s.facts)
   if (q.step == HandOverStep) reachHandOver(q, s) else { ...s, progress: q }
 pure def canAnswer(s: Setup, st: SetupStage): bool =
-  s.phase == Answering and st == s.progress.step and answerable(st) and (st != TalkStep or talkPracticeAvailable(s))
+  s.phase == Answering and not(s.googleOpen) and st == s.progress.step and answerable(st) and
+    st != TogetherStep
 pure def answer(s: Setup, st: SetupStage): Setup = moveOn(st, s, true)
 pure def stepOnlyItsAnswerASkipOrItsOutcomeAdvances(before: Setup, via: str, after: Setup): bool =
   after.progress.step != before.progress.step implies
-    (via == "answer" or via == "skip" or via == "runAgain" or passes(before.progress.step, after.facts))
+    (via == "answer" or via == "skip" or via == "hearAnswer" or via == "hearNotNow" or via == "googleLeft" or via == "runAgain" or
+      via == "back" or passes(before.progress.step, after.facts))
+pure def previousStep(st: SetupStage): SetupStage =
+  if (st == HandOverStep) TogetherStep else if (st == TogetherStep) NameStep
+  else if (st == NameStep) EmailStep else if (st == EmailStep) AccountStep else if (st == AccountStep) WifiStep
+  else if (st == WifiStep) ComfortStep else MeetStep
+pure def backTo(st: SetupStage, f: SetupFacts): SetupStage =
+  val a = previousStep(st)
+  val b = previousStep(a)
+  val c = previousStep(b)
+  val d = previousStep(c)
+  if (not(passes(a, f))) a else if (not(passes(b, f))) b else if (not(passes(c, f))) c
+  else if (not(passes(d, f))) d else previousStep(d)
+pure def pendingAt(o: int -> StepOutcome, k: int, n: int): int -> StepOutcome = if (k >= n) o.put(k, Pending) else o
+pure def pendingFrom(o: int -> StepOutcome, n: int): int -> StepOutcome =
+  pendingAt(pendingAt(pendingAt(pendingAt(pendingAt(pendingAt(pendingAt(pendingAt(pendingAt(o, 0, n), 1, n), 2, n), 3, n), 4, n), 5, n), 6, n), 7, n), 8, n)
+pure def canBack(s: Setup): bool =
+  s.phase == Answering and not(s.googleOpen) and s.progress.step != MeetStep
+pure def back(s: Setup): Setup =
+  val t = backTo(s.progress.step, s.facts)
+  { ...s, backs: s.backs + 1, progress: { step: t, outcomes: pendingFrom(s.progress.outcomes, orderOf(t)) } }
 pure def stepNeverGoesBack(before: Setup, after: Setup): bool =
-  before.phase != Ended implies orderOf(after.progress.step) >= orderOf(before.progress.step)
+  before.phase != Ended implies
+    (orderOf(after.progress.step) >= orderOf(before.progress.step) or
+      (before.phase == Answering and after.progress.step == backTo(before.progress.step, before.facts)))
 ```
 
-### Each practice step rings at most one control
+### Working together is answered by voice alone, with no dock
 
-The practice steps point at the control they teach with a ring: Talk at
-the dock's Talk button while Grace speaks, Type at the Type button, Close at
-the window's Close button and Reopen at Ask Grace in the rail. No other
-step, and no step while set-up is not being answered, rings anything. While
-speech is unavailable the Talk step rings nothing and says why.
+Working together shows only Grace's line: no dock, no Talk button and no
+ring. She answers it
+by saying anything while Grace speaks; while speech is unavailable it says
+why, and Not now is the way on.
 
 ```quint
-type RingTarget = NoRing | RingOnTalk | RingOnType | RingOnClose | RingOnAskGrace
-pure def ringOn(s: Setup): RingTarget =
-  if (s.phase != Answering) NoRing
-  else if (s.progress.step == TalkStep) (if (talkPracticeAvailable(s)) RingOnTalk else NoRing)
-  else if (s.progress.step == TypeStep) RingOnType
-  else if (s.progress.step == CloseStep) RingOnClose
-  else if (s.progress.step == ReopenStep) RingOnAskGrace
-  else NoRing
+pure def showsDockInSetup(st: SetupStage): bool = false
+pure def lawWorkingTogetherHasNoDock(st: SetupStage): bool =
+  st == TogetherStep implies not(showsDockInSetup(st))
 ```
 
-### Every step but the explanation can be put off, at a stated cost, and is offered again in one place
+### Inside a step, Grace follows the voice onboarding script
 
-Not now on Wi-Fi moves on, and the email step offers Wi-Fi again, as the
-one thing connecting an email needs; the hand-over waits on Home for the
-internet. Not now on the email step moves on to her name: Grace still helps
-with everything but email, Email and Calendar stay empty, and Email offers
-Connect your email whenever she wants it; once an account is connected the
-email step is settled. Not
-now on the name means Grace greets her without one, and her name can be
-given later in Settings. On pace or text size, the live preview is undone,
-the current setting stays, and Settings has the same choice. On a practice
-step, she learns it later in Grace's own window, where the control still
-works. Not now on Talk is always allowed; while speech is unavailable it is
-the only way on. Not now on the last practice step reaches the hand-over as
-answering it does. The explanation of what Grace does has only Next.
+Each step is a short conversation, one screen at a time, as the tablet's
+voice onboarding screen (`apps/app/src/SetupOverlay.tsx`) has it.
+Grace says a screen's line a sentence at a time, each shown as her voice
+starts it; until her voice starts, the words last on screen stay, and before
+her first sentence the heading is blank, so no screen is ever empty and her
+question never shows before "Hello.". A breath of 650 ms between sentences and 200 ms before she
+listens. Between two recorded sentences the breath is what she hears: the
+wait is shortened by the silence at the end of the first recording and at
+the start of the next, measured once per recording, and never below none. The answers, the Wi-Fi
+list and the box arrive together with the listening line, once she has
+finished asking the screen's question, and stay through a re-ask until she
+leaves the screen. A tapped or spoken answer
+fills its chip, which glides into her reply bubble, shown over where the
+answers were once they have faded, so the bubble takes no room of its own;
+it rests, and fades before Grace goes on: 250 ms to fill, gone at 1.35 s and
+moved on at 1.7 s (1 s and 1.35 s with no chip). Grace's reply stays on the
+screen it answers: "Good." is said under "Can you hear me all right?" and
+"Any time, just tell me…" on the reading check, each in the question's
+place, which holds the question until the reply replaces it; the answers,
+box, list and sample writing go as the reply appears, and the next screen
+opens with its own words. A short re-ask on the same screen, a change of
+voice, and going Back open the next screen as before. Moving with no answer to
+show (Back, a typed box) waits 250 ms. Twenty seconds of quiet brings a
+shorter question, twice at most: first "Take your time." and the short
+question, then what else she can do ("You can also type it." in a box,
+"You can also tap an answer." where there are answers) and the short
+question again. A waiting screen (turning Wi‑Fi on, looking for networks)
+moves on by itself 1.8 s after her line, or 3.5 s after it is shown with
+her voice off; it never asks again or answers
+"Sorry, I didn't catch that".
+
+Asking her to say that again, slow down, speed up or help repeats only
+the short question after her reply, never her lead-in; saying it again
+is never taken as an answer such as Try again. Back, Skip, Voice on and
+off, pace and help work on every screen, as the buttons at the top do,
+and compete with the screen's answers: of everything she said, the
+answer or command she said last wins, the longer of two that start
+together, and on a tie the screen's own answer. A long stretch of talk,
+twelve words or more, that does not start with an answer is taken as
+someone else in the room: on screens without a box Grace keeps listening
+and says nothing. A network is heard by its letters and digits whatever
+falls between them, so "boom boom room" is boomboomroom. On a number
+screen the digits show in the box as she says them. A box's placeholder
+names what goes in it. Asking for quiet on the
+volume step goes on to the writing with her words on the screen. A
+name step does not take "no", "um", "I don't know" or "hey Grace" as a
+name. Grace never recaps a change she can see has just happened: after
+the writing step she says only what can still be changed, and reaching
+the largest size with Bigger says it is the largest size and that she
+can read things out loud or speak louder or slower.
+
+The top right says only Voice, with its switch. Voice off is a text
+conversation: Grace neither speaks nor listens, each sentence stays up for
+about as long as she would take to say it, and the answers are tapped.
+In the listening line's place a grey line says only that her voice is off
+and how to answer: "Voice is off. Tap your answers." where she taps an
+answer or her Wi‑Fi, and "Voice is off. Type your answer." where she types
+in a box. The line follows the switch at once, every time it is flipped.
+Asked to stay quiet, she says to tap Voice at the top to talk again.
+Switching it mid-sentence keeps her on the same screen and sentence;
+switched back on once she has asked, she listens at once and does not ask
+again aloud. A
+question about hearing her becomes the question about turning her voice on.
+Answering it, keeping her voice off, or skipping it all count as answering
+the question about hearing her, which then never comes back unless she goes
+Back to it. Only if her voice was off from the start and comes on for the
+first time after Get comfortable does the next answer that moves to a new
+question first check the volume once, then go where it was going; never
+over a Wi‑Fi join or its result, which stays on its own Wi‑Fi step. The volume moves 20 at a time between 20 and 100,
+and the text size and pace a size at a time within Settings' own choices.
+
+The Wi‑Fi password is one box that her spoken letters and her typing both
+fill, and she can edit it with the keyboard at any time. It shows the
+password as she types or says it, so she can check it against the sticker;
+Hide beside it covers it and Show brings it back, without closing the
+keyboard. When the keyboard opens over any of set-up's boxes, only the box
+and its listening line rise, until the box sits 40 px above the keyboard;
+Grace's words never move.
+
+There is no read-back. A name or a spoken Wi‑Fi password goes on the moment
+it is finished: her name to Working together, the password straight to
+joining. A mobile number or the texted code never goes by itself: the
+digits build up in the box as she says them, through any pause or restart
+of listening; the microphone stays open for the whole number, and only
+something Grace has to say or a new screen starts a new turn, so no digit
+said between pauses is lost, "delete" takes the last one off and "start over" clears them,
+and only "done" or Done sends them, once all ten or six are there; before
+that Grace says how many it needs, and a pause only reminds her to say
+done. The number goes straight to a text, the code to her account, which is
+then ready; while either is on its way Done shows it is working and the
+box holds still. While the tablet cannot send texts, Grace says so without
+blaming the number, puts the account off to later and goes on to About
+you. Words with a day, a
+time or a number in them, or more than three words, are not taken as a
+name. Set-up asks for no
+membership card: the subscription comes with the tablet. A mistake is put right on the screen that
+follows: a second "I didn't get a text" goes back to the number, still filled
+in, to check it.
+
+Skip is a way out, not an answer: on every screen that can be put off,
+except where an answer already puts it off, it is its own button in the
+bottom-right corner, 64 px from the side and 48 px from the bottom, shown
+with the answers and faded on a reply. Saying "skip" works the same. Skip
+leaves the whole step, from whichever of its screens she is on, to the next
+step's first screen, or Home after the last: on Meet Grace and on the
+questions about hearing her it goes past the reading check too, to Get
+connected, and counts as answering the question about hearing her. A side
+trip off a step keeps its own way back. Back,
+Voice (a small switch inside its pill), Skip, Hide and the ways out are
+outlined: no fill or shadow and a thin primary edge. Every icon on a button is
+28 px, 12 px from its word, measured to the drawn stroke, not the icon's box. Only the
+one step forward (Done) is solid primary, and it is never switched off: Done
+with an empty box keeps the box open for typing and Grace says briefly
+"Type it in the box first, then tap Done." before asking again. Where the
+answer is typed or picked from the Wi-Fi list, every other answer is a way
+out ("I don't know it", "I don't have a mobile", "I didn't get a text",
+Wi-Fi's "I don't know"): a pill with no icon in the bottom-right corner
+just before Skip, 16 px from it, and no answer chips show there. On other
+steps the answers stay answer chips. A step that can be skipped shows no
+"Not now" answer; Skip stands for it and saying "not now" still works.
+Hide is a 64 px pill between the password box and Done. The list shows a page of
+three networks at a time, with no arrows or scrollbar, and keeps a full
+page's height on a short last page. When there are more, a line 16 px
+under the list spans it edge to edge: "Previous" at its left,
+"Page N of M" centred and "Next" at its right, white like the networks.
+Each keeps its place on every page and is hidden where there is nowhere to
+go, so nothing moves between pages. Her orb only introduces
+her: it shows while she says "Hello. I'm Grace. I'm going to help you set
+up your tablet." and on Home, and nowhere else. On her first screen it is
+168 px, in the middle of the body under her words, and goes when the
+introduction ends, so her words never move. Until her voice starts on a screen, the
+heading shows the first sentence she will say there, never the resting
+question, unless she is coming back to a question already asked or answering
+briefly. The answers come only once she has asked: of a spoken question, only the sentences from the first
+one that ends in "?" count as asking, and the lines before it show nothing to
+answer. The sample writing comes with "Here's how writing looks on your
+tablet." and stays for "Is this easy to read?" and for "This is the largest
+size." or "This is the smallest size."; it never shows with "Good." or
+anything earlier, and leaves with her answer. When she answers, the line
+she last said is cleared, so her words stay what was on the screen until
+her reply replaces them, and her opening words never show while a reply is
+pending.
+
+Every set-up screen is three rows: the upper nav (Back, a progress bar a
+fixed 440 px wide, Voice), the body, and the lower nav (the corner's ways
+out and Skip, its bottom edge 48 px from the screen's), each its own height
+so the body never meets either. Bigger grows the nav buttons' words, never
+the progress bar. The bar counts the hearing check, with Louder and
+Softer, as part of Meet Grace and moves on when "Is this easy to read?"
+begins. On Google's sign-in the listening line sits right under her
+words. Grace's words sit in one place on every screen, the body
+starting 88 px under the upper nav (that room gives way only when the text
+is bigger than normal, so nothing overlaps; at normal size it holds), and
+nothing slides: what arrives fades
+in, opacity only, over 450 ms. At the bottom of the body is the answers'
+one place: the listening line, and 16 px under it the answer chips. That
+row keeps its room from her first word, hidden until the answers come, so
+nothing shifts when they appear. What the question is about (the sample
+writing, the box with its buttons, the Wi‑Fi list) sits centred between her
+words and the answers' place. Where the answer is the Wi‑Fi list or a box,
+the listening line sits right above it and the answers' row takes no room.
+The Wi‑Fi rows have no chevron, their names in semibold, and "Page 1 of 2"
+reads in the listening line's style between white Previous and Next. Every answer, box and button is
+64 px tall, and every answer chip has the same edge as Back, Voice and
+Skip: primary at 25 %, 2 px, solid. While her voice is on and it is her
+turn to answer, the listening line shows in dark ink, medium weight: the
+first time, "I'm listening. Say an answer, or tap one." ("Say it, or type
+it." on a box, "Say its name, or tap it." on the Wi‑Fi list), and after
+that "I'm listening." alone; the Wi‑Fi password's box always reads "I'm
+listening. Say each letter or number. Say "capital A" for a capital A.",
+on screen only. The
+grey voice-off line sits where the listening line would. The progress bar
+narrows beside Google's sheet so Voice stays in view. Beside it five dots 3 px wide breathe in a
+wave even while she is quiet, and rise with her voice. With no microphone
+her voice stays on and the line still shows. Working together has no such
+line.
 
 ```quint
-type SkipCost = NeedsInternet | NoEmailYet | GreetsWithoutName | KeepsCurrentSetting | LearnsLater | NotSkippable
-type OfferedAgain = OnTheAccountStep | InEmail | InSettings | InGracesWindow | NotOffered
+type SetupNode = AtMeet | AtMeetMore | AtHear | AtHearAgain | AtSoundOff | AtHearLater | AtReading | AtReadingAgain |
+  AtWifi | AtWifiOff | AtWifiLooking | AtWifiNone | AtWifiHelp | AtPassword | AtWifiWrong | AtWifiFar |
+  AtPhone | AtCode | AtPlan | AtEmail | AtEmailSignIn | AtName |
+  AtTogether | AtHome
+pure def stageOfNode(n: SetupNode): SetupStage =
+  if (n == AtMeet or n == AtMeetMore) MeetStep
+  else if (Set(AtHear, AtHearAgain, AtSoundOff, AtHearLater, AtReading, AtReadingAgain).contains(n)) ComfortStep
+  else if (Set(AtWifi, AtWifiOff, AtWifiLooking, AtWifiNone, AtWifiHelp, AtPassword, AtWifiWrong, AtWifiFar).contains(n)) WifiStep
+  else if (Set(AtPhone, AtCode, AtPlan).contains(n)) AccountStep
+  else if (n == AtEmail or n == AtEmailSignIn) EmailStep
+  else if (n == AtName) NameStep
+  else if (n == AtTogether) TogetherStep
+  else HandOverStep
+pure def asksAboutHearing(n: SetupNode): bool = Set(AtMeet, AtMeetMore, AtHear, AtHearAgain).contains(n)
+pure def sideTrip(n: SetupNode): bool = n == AtHearLater
+pure def movesOnByItself(n: SetupNode): bool = n == AtWifiOff or n == AtWifiLooking
+pure def nodeShown(n: SetupNode, voiceOn: bool): SetupNode = if (not(voiceOn) and asksAboutHearing(n)) AtSoundOff else n
+pure def checksVolumeFirst(target: SetupNode, here: SetupNode, voiceOn: bool, heard: bool, setsVoice: bool, joining: bool): bool =
+  voiceOn and not(setsVoice) and not(joining) and not(heard) and not(asksAboutHearing(target)) and target != AtHome and
+    not(sideTrip(target)) and target != AtSoundOff and target != here
+pure def listensOn(n: SetupNode, voiceOn: bool): bool = voiceOn and n != AtHome and not(movesOnByItself(n))
+pure def skipChipShown(canPutOff: bool, anAnswerPutsOff: bool): bool = canPutOff and not(anAnswerPutsOff)
+pure val quietestVolume: int = 20
+pure val loudestVolume: int = 100
+pure def volumeAfter(volume: int, by: int): int =
+  if (volume + by > loudestVolume) loudestVolume else if (volume + by < quietestVolume) quietestVolume else volume + by
+pure def choiceAfter(at: int, by: int, count: int): int = if (at + by >= count) count - 1 else if (at + by < 0) 0 else at + by
+pure val sentenceGapMs: int = 650
+pure val beforeListeningMs: int = 200
+pure def gapBetweenRecordingsMs(tailMs: int, leadMs: int): int =
+  if (sentenceGapMs - tailMs - leadMs > 0) sentenceGapMs - tailMs - leadMs else 0
+pure val answerFillMs: int = 250
+pure def answerLeavesMs(chip: bool): int = if (chip) 1350 else 1000
+pure def answerMovesMs(chip: bool): int = if (chip) 1700 else 1350
+pure val quietMoveMs: int = 250
+pure val nudgeAfterMs: int = 20000
+pure val nudgeLimit: int = 2
+pure val waitingScreenMs: int = 1800
+pure val quietWaitingScreenMs: int = 3500
+pure val accountReadyMs: int = 30000
+pure val accountSlowMs: int = 10000
+pure def readingMs(words: int, pacePercent: int): int = 500 + words * 40000 / (if (pacePercent > 0) pacePercent else 100)
+pure val volumeValues: Set[int] = Set(0, 20, 40, 60, 80, 100, 120)
+pure val byValues: Set[int] = Set(-20, 20, -1, 1)
+pure def lawTheVolumeStaysAudible(volume: int, by: int): bool =
+  (volume >= quietestVolume and volume <= loudestVolume) implies
+    (volumeAfter(volume, by) >= quietestVolume and volumeAfter(volume, by) <= loudestVolume)
+pure def lawVoiceOffNeverAsksWhetherSheHearsOrListens(n: SetupNode): bool =
+  not(asksAboutHearing(nodeShown(n, false))) and not(listensOn(n, false))
+pure def lawTheVolumeCheckLeadsOnwardOnly(target: SetupNode, here: SetupNode, heard: bool, setsVoice: bool, joining: bool): bool =
+  checksVolumeFirst(target, here, true, heard, setsVoice, joining) implies
+    (not(asksAboutHearing(target)) and not(sideTrip(target)) and target != here and not(heard) and not(joining))
+pure def lawSkipIsNeverOfferedTwice(canPutOff: bool, anAnswerPutsOff: bool): bool =
+  skipChipShown(canPutOff, anAnswerPutsOff) implies not(anAnswerPutsOff)
+```
+
+### Every step but Meet Grace can be put off, at a stated cost, and is offered again in one place
+
+Not now on Wi-Fi, or "I don't have Wi‑Fi", puts off the Grace account and
+Email and calendar with it, since both need the internet, and moves on to
+About you: Grace says that without Wi‑Fi she can't make her account and she
+can't use Grace yet, and that they can get online later. Not now on
+the Grace account moves on to Email and
+calendar: Grace cannot help until the account is set up, and set-up waits
+on Home at the end, where Carry on setting up finishes it once she can.
+Not now on Email and calendar means Grace cannot read her email or
+appointments yet; Settings offers it again. Not now on About you means
+Grace greets her without a name, which can be given later in Settings. On
+Get comfortable, the live preview is undone, the current setting stays, and
+Settings has the same choice. On Working together, she learns it later
+in Grace's own window, where it still works; while set-up cannot listen
+Not now is the only way on from it. Not now on Working together reaches
+the hand-over as answering it does, with no line of its own. Home's welcome
+tells her to say Hey Grace only when she has not already been told on
+Working together: after Hey Grace was heard, or told with the voice off, it
+leaves that line out. Meet Grace has only Next.
+
+```quint
+type SkipCost = NeedsInternet | GraceCannotHelp | NoEmailYet | GreetsWithoutName | KeepsCurrentSetting | LearnsLater | NotSkippable
+type OfferedAgain = OnTheAccountStep | CarryOnSettingUp | InSettings | InGracesWindow | NotOffered
 pure def skipCost(st: SetupStage): SkipCost =
-  if (st == WifiStep) NeedsInternet else if (st == AccountStep) NoEmailYet
-  else if (st == NameStep) GreetsWithoutName else if (st == PaceStep or st == TextSizeStep) KeepsCurrentSetting
-  else if (st == TalkStep or st == TypeStep or st == CloseStep or st == ReopenStep) LearnsLater else NotSkippable
+  if (st == WifiStep) NeedsInternet else if (st == AccountStep) GraceCannotHelp
+  else if (st == EmailStep) NoEmailYet else if (st == NameStep) GreetsWithoutName
+  else if (st == ComfortStep) KeepsCurrentSetting
+  else if (st == TogetherStep) LearnsLater else NotSkippable
 pure def offeredAgain(st: SetupStage): OfferedAgain =
-  if (st == WifiStep) OnTheAccountStep else if (st == AccountStep) InEmail
-  else if (st == NameStep or st == PaceStep or st == TextSizeStep) InSettings
-  else if (st == TalkStep or st == TypeStep or st == CloseStep or st == ReopenStep) InGracesWindow else NotOffered
-pure def canSkip(s: Setup, st: SetupStage): bool = s.phase == Answering and st == s.progress.step and skipCost(st) != NotSkippable
+  if (st == WifiStep) OnTheAccountStep else if (st == AccountStep) CarryOnSettingUp
+  else if (st == EmailStep or st == NameStep or st == ComfortStep) InSettings
+  else if (st == TogetherStep) InGracesWindow else NotOffered
+pure def canSkip(s: Setup, st: SetupStage): bool =
+  s.phase == Answering and not(s.googleOpen) and st == s.progress.step and skipCost(st) != NotSkippable
 pure def skip(s: Setup, st: SetupStage): Setup = moveOn(st, s, false)
 pure def accountPutOff(s: Setup): bool = outcomeOf(s.progress, AccountStep) == PutOff
 pure def lawEveryPutOffStepIsOfferedAgain(st: SetupStage): bool =
   (skipCost(st) == NotSkippable) == (offeredAgain(st) == NotOffered)
+```
+
+### Set-up passes the Grace account only with an account or her Not now
+
+Nothing claims Grace can help before she can think and speak. Going on
+past the account step needs an account or her Not now; Back is not passing
+it. The account
+step says plainly what the Grace account lets Grace do, and Email and
+calendar says what connecting lets her do: read her email and calendar to
+help her, and send an email, move one to Trash or change an event only when
+she says so. An account put off is still missing: it stays put off only
+while the cloud account is not usable, and is done the moment it is.
+
+```quint
+pure def stepAccountIsPassedOnlyWithAnAccount(before: Setup, after: Setup): bool =
+  (before.progress.step == AccountStep and orderOf(after.progress.step) > orderOf(AccountStep)) implies
+    (after.facts.cloudUsable or accountPutOff(after))
+pure def alwaysPutOffAccountIsStillMissing(s: Setup): bool =
+  accountPutOff(s) implies not(s.facts.cloudUsable)
 ```
 
 ### Grace helps without an email account
@@ -292,10 +662,11 @@ done. The email step is marked done only while an email account is
 connected, so set-up never says her email is connected when it is not.
 
 ```quint
+pure def emailPutOff(s: Setup): bool = outcomeOf(s.progress, EmailStep) == PutOff
 pure def alwaysPutOffEmailIsStillMissing(s: Setup): bool =
-  accountPutOff(s) implies not(s.facts.accountConnected)
+  emailPutOff(s) implies not(s.facts.accountConnected)
 pure def stepEmailIsDoneOnlyWithAnAccount(before: Setup, after: Setup): bool =
-  (outcomeOf(before.progress, AccountStep) != Done and outcomeOf(after.progress, AccountStep) == Done) implies
+  (outcomeOf(before.progress, EmailStep) != Done and outcomeOf(after.progress, EmailStep) == Done) implies
     after.facts.accountConnected
 ```
 
@@ -314,23 +685,131 @@ pure def stepSetUpEndsOnlyWhileGraceCanThink(before: Setup, after: Setup): bool 
   (before.phase != Ended and after.phase == Ended) implies graceThinks(after.facts)
 ```
 
-### Set-up reads its recorded lines offline and Talk practice needs cloud speech
+### Set-up is written, and spoken once she is connected and cloud speech is available
 
-While set-up is on screen, Grace reads its written prompt using the
-recordings bundled with the app. Voice off, mute and zero volume silence
-the recording. It follows her volume and speaking pace, stops when the
-step closes or changes, and can be replayed by tapping Read aloud.
-While cloud speech is unavailable, the Talk step reads why she can choose
-Not now. Practising Talk still needs Grace to be able to think and cloud
-speech to be available, including microphone permission.
+Wi-Fi and the steps before it, and the Grace account, are not spoken by
+her cloud voice. From Email and calendar on, while set-up shows, the
+tablet is online, her Grace account is usable and cloud speech reports it
+is available, Grace can speak through cloud speech; otherwise set-up
+continues with her bundled Cartesia recordings and on-device listening,
+with no Talk/Type dock shown during set-up. An email
+account is not needed for her to speak. The hand-over's line is spoken the
+same way. Whenever her cloud voice does not speak a line, from the very
+first screen, Grace says it in her recorded voice: recordings of her
+Cartesia voice bundled with the tablet, one for each sentence, at her
+volume and pace, with the same breath between sentences. Every fixed
+sentence of set-up has its recording. A sentence that names a network, her
+name or her own words has no recording, so it has a nameless wording that
+does, and Grace says that instead ("What's the Wi-Fi password?" for "What's
+the password for Smith Family?"), while the screen still shows it as
+written. A build in which any sentence set-up can speak has neither is
+refused, so new words reach the tablet only with her recording. The
+tablet's own voice is only a safety net, saying the same words when a
+recording fails to play; a tablet without one leaves the line written.
+Every line can still be answered by tapping.
 
 ```quint
-pure def readsAloud(s: Setup, settings: P::DisplayPreferences): bool =
-  showsSetUp(s) and P::audible(settings)
-pure def talkPracticeAvailable(s: Setup): bool =
-  showsSetUp(s) and graceThinks(s.facts) and s.facts.speechAvailable and orderOf(s.progress.step) > orderOf(AccountStep)
+pure def speaks(f: SetupFacts): bool = f.online and f.cloudUsable and f.speechAvailable
+pure def readsAloud(s: Setup): bool =
+  showsSetUp(s) and speaks(s.facts) and orderOf(s.progress.step) > orderOf(AccountStep)
+pure def speaksOnDevice(s: Setup): bool = showsSetUp(s) and not(readsAloud(s)) and not(s.googleOpen)
+```
+
+### Set-up listens only after saying where her voice goes
+
+The first line Grace speaks with her cloud voice starts with one sentence
+saying that while the microphone is on her voice goes to Grace's cloud to
+be understood. Once that line has been spoken, set-up keeps that it was
+said, for this and every later run, and listens on every step it reads
+aloud; before that it does not send her voice to the cloud. While the
+tablet's own voice speaks set-up, through Working together, set-up listens
+with the tablet's own speech recognition, which keeps her voice on the
+tablet, so it needs no such sentence; a tablet without on-device
+recognition does not listen then. A heard reply acts exactly as tapping the answer it names:
+the words of an offered answer answer the step, and "Not now" puts it off
+at the same stated cost. Working together is answered by her first heard
+words, which also needs microphone permission: Grace holds it as the
+tablet's device owner, and on a tablet she does not manage the system asks
+for it; otherwise Not now is the way on. Words that name no answer change
+nothing: Grace says the line once more and then waits for a tap.
+
+```quint
+pure def hearsOnDevice(s: Setup): bool = speaksOnDevice(s) and orderOf(s.progress.step) <= orderOf(TogetherStep)
+pure def listens(s: Setup): bool = (readsAloud(s) and s.voiceTold) or hearsOnDevice(s)
+pure def canToldWhereVoiceGoes(s: Setup): bool = readsAloud(s) and not(s.voiceTold)
+pure def toldWhereVoiceGoes(s: Setup): Setup = { ...s, voiceTold: true }
+pure def canHearAnswer(s: Setup, st: SetupStage): bool =
+  listens(s) and s.phase == Answering and not(s.googleOpen) and st == s.progress.step and answerable(st)
+pure def hearAnswer(s: Setup, st: SetupStage): Setup = moveOn(st, s, true)
+pure def canHearNotNow(s: Setup, st: SetupStage): bool = listens(s) and canSkip(s, st)
+pure def hearNotNow(s: Setup, st: SetupStage): Setup = skip(s, st)
+pure def stepSetUpHearsOnlyAfterSayingWhereHerVoiceGoes(before: Setup, via: str, after: Setup): bool =
+  (via == "hearAnswer" or via == "hearNotNow") implies ((before.voiceTold and readsAloud(before)) or hearsOnDevice(before))
 pure def stepTalkIsTriedOnlyWhileGraceSpeaks(before: Setup, via: str, after: Setup): bool =
-  (via == "answer" and before.progress.step == TalkStep and after.progress.step != TalkStep) implies talkPracticeAvailable(before)
+  (before.progress.step == TogetherStep and after.progress.step != TogetherStep and outcomeOf(after.progress, TogetherStep) == Done) implies
+    (via == "hearAnswer" and listens(before))
+pure def stepVoiceToldIsKept(before: Setup, after: Setup): bool = before.voiceTold implies after.voiceTold
+```
+
+### Google's sign-in opens over Email and calendar, and Back or Not now leaves it
+
+On Email and calendar, once she chooses Google while the tablet is online,
+and her Grace account is not yet made, Grace opens Chrome's side sheet
+beside set-up straight on Google's own sign-in page, as "Google sign-in
+stays with the surface that started it" says. Google's web sign-in makes
+her Grace account, then Google asks her to connect her email and calendar
+with the permissions Grace's own connection asks for, and the sheet closes
+on its own with the tablet signed in; no page of Grace's comes in between.
+While the sheet is open, set-up's Back, progress and voice row, its
+question and her Google answer sit in the part of the screen beside it,
+with Skip in the corner as on every other screen: Skip closes the sheet and
+puts Email and calendar off, and saying "later" or "not now" does the same,
+with no Do this later button; Grace then says she can add her email and
+calendar any time in Settings. Email and calendar passes once the account is reported connected.
+If she comes back signed in without connecting them, Grace opens the side
+sheet again straight on Google's consent to them. Set-up shows
+nothing borrowed from Settings. The moment she chooses Google, Grace starts
+opening the sheet and says only "I'll open Google's sign-in now.". While
+the sheet is open set-up keeps to the half of the screen beside it and shows
+only "Type your email, then tap Next", with no answers and nothing turning. She does every tap and all the
+typing there, however long Google's pages take. While it is open, set-up says
+no new line, never prompts her again, never opens it a second time, and takes
+no other answer; a sign-in still in progress is never a failure. It closes in
+one of three ways, and set-up says one reply for each. Handed back, set-up
+fills the screen again at once and shows "One moment…" turning while it
+waits for her account; after ten seconds it shows that this is taking
+longer than usual, and it never waits silently. Signed in and connected: "That worked. Your
+email and calendar are connected.", and Email and calendar passes. When
+her Grace account has a clear first name from Google, one word of letters
+that is not the start of her email address, Grace says "Your email and
+calendar are here. Nice to meet you," and that name, keeps it as her name
+and goes on to Working together; otherwise she asks her name. Closed
+by her, with the sheet's close button or Android's Back, is her choice and
+not an error: Grace asks only "Would you like to try again, or do this
+later?" and offers Try again and Do this later. Handed back after Google's
+sign-in failed: Grace says something went wrong and nothing was connected,
+and offers the same two. While the tablet is offline she says that Google
+needs the internet.
+
+```quint
+pure def canOpenGoogle(s: Setup): bool =
+  s.phase == Answering and s.progress.step == EmailStep and not(s.googleOpen) and s.facts.online and
+    (s.facts.cloudUsable or mayBeginDeviceSignIn(s.graceAccount))
+pure def openGoogle(s: Setup): Setup = { ...s, googleOpen: true }
+pure def canGoogleReturned(s: Setup): bool = s.googleOpen
+pure def googleReturned(s: Setup): Setup = { ...s, googleOpen: false }
+pure def canGoogleLeft(s: Setup): bool = s.googleOpen
+pure def googleLeft(s: Setup): Setup =
+  val closed = { ...s, googleOpen: false }
+  if (canSkip(closed, EmailStep)) skip(closed, EmailStep) else closed
+pure def speaksNow(s: Setup): bool = readsAloud(s) and not(s.googleOpen)
+pure def stepGoogleOpensOnlyOverEmailAndCalendar(before: Setup, via: str, after: Setup): bool =
+  (after.googleOpen and not(before.googleOpen)) implies (via == "openGoogle" and before.progress.step == EmailStep)
+pure def stepNothingElseAnswersWhileGoogleIsOpen(before: Setup, via: str, after: Setup): bool =
+  before.googleOpen implies not(via == "answer" or via == "skip" or via == "hearAnswer" or via == "hearNotNow")
+pure def stepLeavingGoogleMovesOnFromEmailAndCalendar(before: Setup, via: str, after: Setup): bool =
+  (via == "googleLeft" and before.phase == Answering and before.progress.step == EmailStep) implies
+    (not(after.googleOpen) and orderOf(after.progress.step) > orderOf(EmailStep) and outcomeOf(after.progress, EmailStep) == PutOff)
 ```
 
 ### Every step before the current one is answered, put off or already true
@@ -341,15 +820,13 @@ Resuming never repeats a finished step, and no step ahead is settled early.
 pure def alwaysEarlierStepsAreSettled(s: Setup): bool =
   allSetupSteps.every(st =>
     if (orderOf(st) < orderOf(s.progress.step)) outcomeOf(s.progress, st) != Pending
-    else if (st == s.progress.step and st == AccountStep) outcomeOf(s.progress, st) != Done
     else outcomeOf(s.progress, st) == Pending)
 ```
 
 ### Leaving mid-way resumes at the same step
 
 While set-up shows, it fills the screen: the rail, Home's cards and
-Settings are out of reach, except Ask Grace in the rail while the Reopen
-step asks for it, Grace's window opens only for the practice steps,
+Settings are out of reach, Grace's window opens only for Working together,
 and only the system's volume keys work beside set-up's own page. Set-up's
 own Close, Back or launcher Home take her to Home, where Carry on setting up brings her
 back to the step she left. The screen sleeping and waking tells set-up
@@ -370,14 +847,18 @@ pure def alwaysAwayMeansSetUpWentAway(s: Setup): bool = s.phase == Away implies 
 ### Set-up ends while Grace can think and she keeps going
 
 From any started state where Grace can think, set-up ends, as long as she
-answers, puts off, carries on or retries a failed save whenever she can
-and the store acknowledges a request it is given, unless Grace stops being able to think
-on the way. Nothing promises the internet, the account or the cloud, so
-this is the only end set-up can promise.
+answers, puts off, carries on or retries a failed save whenever she can,
+goes Back only so many times, returns from Google's sign-in whenever it is
+open, and the store acknowledges a request it is given, unless Grace stops
+being able to think on the way. Set-up counts each Back, so a run that
+goes Back for ever is not one she keeps going on. Nothing promises the
+internet, the account or the cloud, so this is the only end set-up can
+promise.
 
 ```quint
 pure val fair_answer = "strong"
 pure val fair_skip = "strong"
+pure val fair_googleReturned = "strong"
 pure val fair_resume = "strong"
 pure val fair_retryEnd = "strong"
 pure val fair_endSaved = "strong"
@@ -389,13 +870,13 @@ pure def leadsToSetUpEnds(s: Setup, later: Setup): bool =
 
 The end is kept only when the store acknowledges the current request. Then,
 and only then, set-up hands over: Grace's window opens on the ordinary
-conversation with "What would you like to do?", and her answer there starts
-a task. A failed save says so and offers Retry; an acknowledgement for an
+conversation, where "What would you like to do?" starts her first chat
+with Grace. A failed save says so and offers Retry; an acknowledgement for an
 earlier request is refused. Each request carries its own token, and tokens
 only count up. Saving, a failed save and the end all stand at the
 hand-over, which is never a question. Once ended, set-up stays ended until
-she chooses Run set-up again in Settings, which starts a new run from the
-first step not already true, keeping the host's facts. A run started again
+she chooses Run set-up again in Settings, which starts a new run at Meet
+Grace, keeping the host's facts. A run started again
 ends only by walking it to the hand-over; leaving it waits on Home like any
 other.
 
@@ -408,10 +889,10 @@ pure def canRetryEnd(s: Setup): bool = s.phase == EndFailed
 pure def retryEnd(s: Setup): Setup = { ...s, phase: Ending, endToken: s.endToken + 1 }
 pure def canRunAgain(s: Setup): bool = s.phase == Ended
 pure def runAgain(s: Setup): Setup =
-  { ...s, phase: Answering, wentAway: false, progress: settledProgress({ step: WifiStep, outcomes: Map() }, s.facts) }
+  { ...s, phase: Answering, wentAway: false, progress: settledProgress({ step: MeetStep, outcomes: Map() }, s.facts) }
 pure def stepEachRunEndsOnce(before: Setup, after: Setup, out: List[SetupEffect]): bool =
   ((before.phase == Ended and after.phase != Ended) implies
-    (after.phase == Answering and orderOf(after.progress.step) <= orderOf(PaceStep))) and
+    (after.phase == Answering and orderOf(after.progress.step) <= orderOf(ComfortStep))) and
   ((out.length() > 0) iff (before.phase != Ended and after.phase == Ended))
 pure def stepOnlyTheAcknowledgementEnds(before: Setup, via: str, after: Setup): bool =
   ((before.phase != Ended and after.phase == Ended) implies via == "endSaved") and after.endToken >= before.endToken
@@ -441,8 +922,9 @@ pure def lawSetUpChoicesArePreferencePreviews(settings: P::DisplayPreferences, p
 
 ### Every way through set-up is reachable
 
-A finished set-up, a failed save, set-up carrying on with email put off, a put-off Wi-Fi step,
-a resumed set-up, Talk tried aloud, and
+A finished set-up, a failed save, a put-off account, set-up carrying on with
+email put off, a put-off Wi-Fi step, a resumed set-up, Hey Grace tried aloud,
+a step heard after the voice line, Google's sign-in open over set-up, and
 set-up waiting on Home at the hand-over for Grace to be able to think are
 all reachable.
 
@@ -456,13 +938,23 @@ pure val weight_endSaved = 32
 pure val weight_endSaveFailed = 32
 pure val weight_retryEnd = 16
 pure val weight_runAgain = 16
+pure val weight_back = 16
+pure val weight_toldWhereVoiceGoes = 16
+pure val weight_hearAnswer = 64
+pure val weight_hearNotNow = 32
+pure val weight_openGoogle = 16
+pure val weight_googleReturned = 16
+pure val weight_googleLeft = 16
 pure def sometimesFinished(s: Setup): bool = s.phase == Ended
 pure def sometimesSaveFailed(s: Setup): bool = s.phase == EndFailed
+pure def sometimesAccountPutOff(s: Setup): bool = accountPutOff(s) and orderOf(s.progress.step) > orderOf(AccountStep)
 pure def sometimesCarriesOnWithoutEmail(s: Setup): bool =
-  accountPutOff(s) and not(s.facts.accountConnected) and orderOf(s.progress.step) > orderOf(AccountStep)
+  emailPutOff(s) and not(s.facts.accountConnected) and orderOf(s.progress.step) > orderOf(EmailStep)
 pure def sometimesWifiPutOff(s: Setup): bool = outcomeOf(s.progress, WifiStep) == PutOff
 pure def sometimesResumed(s: Setup): bool = s.phase == Answering and s.wentAway and orderOf(s.progress.step) > orderOf(AccountStep)
-pure def sometimesTalkTriedAloud(s: Setup): bool = outcomeOf(s.progress, TalkStep) == Done
+pure def sometimesTalkTriedAloud(s: Setup): bool = outcomeOf(s.progress, TogetherStep) == Done
+pure def sometimesGoogleSignInOpen(s: Setup): bool = s.googleOpen
+pure def sometimesAnsweredByVoice(s: Setup): bool = s.voiceTold and s.phase == Answering and orderOf(s.progress.step) > orderOf(EmailStep)
 pure def sometimesWaitsForGraceAtTheHandOver(s: Setup): bool = s.phase == Away and s.progress.step == HandOverStep and not(graceThinks(s.facts))
 ```
 
@@ -550,8 +1042,11 @@ account shown comes from one of these two reports, each carrying only what
 its source may report. Another service, a checkout return and a browser
 tab's sign-in have no way to change the account, so none of them establishes
 a session, and with it a plan; this is the step rule's promise, not a
-separate law. A tablet asking to sign in is confirmed only by the person's
-own choice, while a web account is signed in, and the confirmation holds
+separate law. A tablet asking to sign in is confirmed only by the person:
+by her own choice, or by finishing the Google sign-in that the tablet's
+request itself started in that browser tab, as "Google sign-in stays with
+the surface that started it" says; either way while a web account is
+signed in, and the confirmation holds
 only while the reports name that signed-in account: any other report, even
 one that the account could not be checked, asks her again. She confirms for
 the account she is shown, and may confirm again for that same account while
@@ -586,7 +1081,7 @@ confirms and the tablet reports an ordinary signed-out state, new sign-in
 is unavailable. Cleanup does not verify an owner.
 
 ```quint
-type GraceMember = { accountId: str, email: str, plan: GracePlan }
+type GraceMember = { accountId: str, email: str, name: str, plan: GracePlan }
 type TabletAccountDetails = TabletAccountUnavailable | TabletSignInRejected | TabletAccountKnown(GraceMember)
 type TabletMailAuthority = { accountId: str, leaseVersion: str }
 type MailLeaseUpgradePhase = LeaseUpgradeNotRequired | LeaseUpgradeRequired | LeaseUpgradeSignInPending | LeaseUpgradeAcknowledgmentPending | LeaseMailReady(TabletMailAuthority)
@@ -595,10 +1090,16 @@ pure def tabletAccount(lease: MailLeaseUpgradePhase, details: TabletAccountDetai
   GraceDeviceSignedIn({ mailLeaseUpgrade: lease, details: details })
 pure val signedInTablet: GraceAccount = tabletAccount(LeaseUpgradeNotRequired, TabletAccountUnavailable)
 pure def accountDetails(account: GraceAccount): TabletAccountDetails = match account {
-  | GraceSignedIn(info) => TabletAccountKnown({ accountId: info.accountId, email: info.email, plan: info.plan })
+  | GraceSignedIn(info) => TabletAccountKnown({ accountId: info.accountId, email: info.email, name: info.name, plan: info.plan })
   | GraceDeviceSignedIn(tablet) => tablet.details
   | _ => TabletAccountUnavailable
 }
+pure def accountName(account: GraceAccount): str =
+  val details = accountDetails(account)
+  match details {
+    | TabletAccountKnown(info) => info.name
+    | _ => ""
+  }
 pure def subscriptionPlan(account: GraceAccount): GracePlan =
   val details = accountDetails(account)
   match details {
@@ -640,7 +1141,7 @@ pure def mayCheckAccountAgain(account: GraceAccount): bool = match account {
   | _ => false
 }
 pure def lawAFailedCheckOffersToCheckAgain(accountId: str, email: str): bool =
-  mayCheckAccountAgain(AccountUnavailable) and mayCheckAccountAgain(GraceSignedIn({ accountId: accountId, email: email, plan: planNotRead }))
+  mayCheckAccountAgain(AccountUnavailable) and mayCheckAccountAgain(GraceSignedIn({ accountId: accountId, email: email, name: "", plan: planNotRead }))
 pure def tabletSignInRejected(account: GraceAccount): bool = accountDetails(account) == TabletSignInRejected
 pure def lawARejectedSignInIsNotAFailedCheck(account: GraceAccount): bool =
   tabletSignInRejected(account) implies (isTabletSignedIn(account) and not(mayCheckAccountAgain(account)))
@@ -719,22 +1220,22 @@ pure val reportValues: Set[GraceAccount] = Set(
   tabletAccount(LeaseUpgradeRequired, TabletAccountUnavailable),
   tabletAccount(LeaseUpgradeSignInPending, TabletAccountUnavailable),
   tabletAccount(LeaseUpgradeAcknowledgmentPending, TabletAccountUnavailable),
-  tabletAccount(LeaseMailReady({ accountId: "known", leaseVersion: "first" }), TabletAccountKnown({ accountId: "known", email: "person@example.com", plan: planWith(PlanNone, 0, true, false) })),
-  tabletAccount(LeaseMailReady({ accountId: "other", leaseVersion: "second" }), TabletAccountKnown({ accountId: "other", email: "other@example.com", plan: planWith(PlanActive, 2000, false, true) })),
+  tabletAccount(LeaseMailReady({ accountId: "known", leaseVersion: "first" }), TabletAccountKnown({ accountId: "known", email: "person@example.com", name: "", plan: planWith(PlanNone, 0, true, false) })),
+  tabletAccount(LeaseMailReady({ accountId: "other", leaseVersion: "second" }), TabletAccountKnown({ accountId: "other", email: "other@example.com", name: "", plan: planWith(PlanActive, 2000, false, true) })),
   tabletAccount(LeaseUpgradeNotRequired, TabletSignInRejected),
   GraceSignedOut({ google: true, emailCode: true, smsCode: false }),
-  GraceSignedIn({ accountId: "known", email: "person@example.com", plan: planWith(PlanNone, 0, true, false) }),
-  GraceSignedIn({ accountId: "known", email: "person@example.com", plan: planWith(PlanUnpaid, 0, false, true) }),
-  GraceSignedIn({ accountId: "known", email: "person@example.com", plan: planWith(PlanEnded, 1000, true, true) }),
-  GraceSignedIn({ accountId: "known", email: "person@example.com", plan: planWith(PlanNone, 0, false, false) }),
-  GraceSignedIn({ accountId: "known", email: "person@example.com", plan: planNotRead }),
-  GraceSignedIn({ accountId: "other", email: "", plan: planWith(PlanIncluded, 0, false, false) }),
-  GraceSignedIn({ accountId: "other", email: "", plan: planWith(PlanPaymentDue, 1500, false, true) }),
-  tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", plan: planWith(PlanEnded, 0, true, true) })),
-  tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", plan: planWith(PlanUnpaid, 0, false, true) })),
-  tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", plan: planWith(PlanStarting, 0, false, true) })),
-  tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", plan: { ...planWith(PlanIncluded, 2000, false, true), paymentFailed: true } })),
-  tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", plan: { ...planWith(PlanNone, 0, true, false), usable: true } }))
+  GraceSignedIn({ accountId: "known", email: "person@example.com", name: "", plan: planWith(PlanNone, 0, true, false) }),
+  GraceSignedIn({ accountId: "known", email: "person@example.com", name: "", plan: planWith(PlanUnpaid, 0, false, true) }),
+  GraceSignedIn({ accountId: "known", email: "person@example.com", name: "", plan: planWith(PlanEnded, 1000, true, true) }),
+  GraceSignedIn({ accountId: "known", email: "person@example.com", name: "", plan: planWith(PlanNone, 0, false, false) }),
+  GraceSignedIn({ accountId: "known", email: "person@example.com", name: "", plan: planNotRead }),
+  GraceSignedIn({ accountId: "other", email: "", name: "", plan: planWith(PlanIncluded, 0, false, false) }),
+  GraceSignedIn({ accountId: "other", email: "", name: "", plan: planWith(PlanPaymentDue, 1500, false, true) }),
+  tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", name: "", plan: planWith(PlanEnded, 0, true, true) })),
+  tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", name: "", plan: planWith(PlanUnpaid, 0, false, true) })),
+  tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", name: "", plan: planWith(PlanStarting, 0, false, true) })),
+  tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", name: "", plan: { ...planWith(PlanIncluded, 2000, false, true), paymentFailed: true } })),
+  tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", name: "", plan: { ...planWith(PlanNone, 0, true, false), usable: true } }))
 )
 pure val accountValues: Set[GraceAccount] = reportValues
 pure val accountIdValues: Set[str] = Set("", "known", "other")
@@ -748,7 +1249,7 @@ pure def lawAnActivePlanDoesNotOfferCheckout(account: GraceAccount): bool =
     | _ => true
   }
 pure def lawAReturningCustomerMayManageAndSubscribeAgain(accountId: str, email: str): bool =
-  val returning = GraceSignedIn({ accountId: accountId, email: email, plan: planWith(PlanEnded, 0, true, true) })
+  val returning = GraceSignedIn({ accountId: accountId, email: email, name: "", plan: planWith(PlanEnded, 0, true, true) })
   mayStartCheckout(returning) and mayOpenBillingPortal(returning)
 pure def accountDetailsShown(device: S::Shell): bool =
   device.surface == S::DeviceSettings and device.settingsPage == S::AccountSettings
@@ -952,7 +1453,7 @@ pure def lawAnAwaitedPaymentIsNeverShownAsPaid(account: GraceAccount): bool =
 pure def lawAPaymentProblemCanBeFixedFromTheTablet(billing: BillingFacts): bool =
   val plan = planFrom(billing)
   (billing.sellsPlans and paymentNeeded(plan)) implies
-    offersPaymentStep(tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", plan: plan })), ChangeCard)
+    offersPaymentStep(tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", name: "", plan: plan })), ChangeCard)
 pure val paymentStepValues: Set[PaymentStep] = Set(PayHere, SomeoneElsePays, ChangeCard)
 ```
 
@@ -981,21 +1482,46 @@ pure def lawMembershipCodesRequireAnInactiveAccount(account: GraceAccount): bool
 
 ### Google sign-in stays with the surface that started it
 
-Sign in with Google on the tablet opens the Android Google account picker.
-The person can choose the account they want, including one they need to add
-to Android. Grace receives the result in the app and checks its own session.
-Cancelling the picker or finding it unavailable leaves the person in Grace.
-The tablet does not open Grace's public account page to sign in. Sign-in
-started on the public web page uses Google's web flow and returns to Grace
-on the web. A browser approval already started on an older tablet still
-requires the existing explicit confirmation and verified return.
+Sign in with Google on the tablet, from set-up or from Account settings,
+opens the Cloud's own Google sign-in in Chrome's side sheet beside Grace,
+carrying the tablet's own sign-in request. There she signs in with Google,
+which makes her Grace account, and the Cloud hands the tablet's code straight
+back to Grace, with no page of Grace's own in between and no web session left
+in the browser. Her Google account is
+never added to Android, so a work account cannot ask the tablet for a screen
+lock. She connects her email and calendar on Grace's account page in the side
+sheet, with Google's own consent for the permissions Grace's own connection
+asks for, which the service keeps exactly as it keeps that connection; this
+is a second Google screen until Google's sign-in can ask for those
+permissions itself. Grace checks its own session when the sheet closes.
+The sheet never shows a page of Grace's own: no Settings, no account page,
+no question and no button. The tablet is approved only after a Google
+sign-in this same request started, and only on its verified return with its
+own state. Should the account page be given a tablet's request, it goes
+straight to Google's sign-in, then to Google's consent for email and calendar
+when they are not connected yet, then approves the tablet and hands back to
+it. Opened by a signed-in tablet to connect email
+and calendar, it goes straight to Google's sign-in, then to Google's consent,
+and then hands back. Before any hand-back the page ends the web session that
+the visit used, on the service as well as in the browser, so nothing in the
+browser stays signed in to Grace for the next sign-in.
+Anything else, such as Google's sign-in failing, an account Grace cannot
+check, or an approval the service refuses, hands straight back to the
+tablet, which then offers Try again or Do this later. The hand-back names
+the tablet's own app, so the browser gives it to Grace rather than opening
+it as a page. Closing the sheet or finding no
+browser to show it leaves the person in Grace. The tablet never runs Google's web sign-in inside Grace and never
+uses Android's account picker to sign in. Sign-in started on the public web
+page uses Google's web flow and returns to Grace on the web; the sheet's
+return to the tablet still requires her explicit confirmation and a verified
+return.
 
 ```quint
 type GoogleSignInEntry = TabletGoogleEntry | WebGoogleEntry
-type GoogleSignInSurface = AndroidGooglePicker | BrowserGoogleFlow
+type GoogleSignInSurface = AndroidGooglePicker | ChromeSignInSheet | BrowserGoogleFlow
 pure def mayStartGoogleSignIn(entry: GoogleSignInEntry, surface: GoogleSignInSurface, account: GraceAccount): bool =
   match entry {
-    | TabletGoogleEntry => surface == AndroidGooglePicker and mayBeginDeviceSignIn(account)
+    | TabletGoogleEntry => surface == ChromeSignInSheet and mayBeginDeviceSignIn(account)
     | WebGoogleEntry => surface == BrowserGoogleFlow and (match account {
         | GraceSignedOut(providers) => providers.google
         | _ => false
@@ -1003,7 +1529,40 @@ pure def mayStartGoogleSignIn(entry: GoogleSignInEntry, surface: GoogleSignInSur
   }
 pure def lawGoogleSignInCannotChangeEntry(account: GraceAccount): bool =
   not(mayStartGoogleSignIn(TabletGoogleEntry, BrowserGoogleFlow, account)) and
-  not(mayStartGoogleSignIn(WebGoogleEntry, AndroidGooglePicker, account))
+  not(mayStartGoogleSignIn(TabletGoogleEntry, AndroidGooglePicker, account)) and
+  not(mayStartGoogleSignIn(WebGoogleEntry, AndroidGooglePicker, account)) and
+  not(mayStartGoogleSignIn(WebGoogleEntry, ChromeSignInSheet, account))
+type TabletWebStep = NoTabletWebStep | TabletWebSignIn | TabletWebConsent
+type TabletWebNext = StayOnPage | StartGoogleSignIn | StartGoogleConsent | ApproveTablet | ReturnToTablet
+pure def googleConsentNeeded(link: GoogleLink): bool = match link {
+  | GoogleLinkReady => true
+  | _ => false
+}
+pure def tabletWebNext(account: GraceAccount, link: GoogleLink, asked: bool, connectAsked: bool, at: TabletWebStep): TabletWebNext =
+  match account {
+    | GraceSignedOut(providers) => if ((asked or connectAsked) and providers.google and at == NoTabletWebStep) StartGoogleSignIn else ReturnToTablet
+    | GraceSignedIn(_) =>
+        if (asked and at == NoTabletWebStep) StartGoogleSignIn
+        else if (at == TabletWebSignIn and googleConsentNeeded(link)) StartGoogleConsent
+        else if (asked and at != NoTabletWebStep) ApproveTablet
+        else if (connectAsked and at == NoTabletWebStep and googleConsentNeeded(link)) StartGoogleConsent
+        else ReturnToTablet
+    | _ => ReturnToTablet
+  }
+pure def nextTabletWebStep(chosen: TabletWebNext, at: TabletWebStep): TabletWebStep = match chosen {
+  | StartGoogleSignIn => TabletWebSignIn
+  | StartGoogleConsent => TabletWebConsent
+  | ApproveTablet => NoTabletWebStep
+  | ReturnToTablet => NoTabletWebStep
+  | StayOnPage => at
+}
+pure def lawTheTabletIsApprovedOnlyAfterItsOwnSignIn(account: GraceAccount, link: GoogleLink, asked: bool, connectAsked: bool): bool =
+  tabletWebNext(account, link, asked, connectAsked, NoTabletWebStep) != ApproveTablet
+pure def lawNoGoogleScreenWithoutAnAccountToTouch(link: GoogleLink, asked: bool, connectAsked: bool, at: TabletWebStep): bool =
+  tabletWebNext(CheckingAccount, link, asked, connectAsked, at) == ReturnToTablet and
+  tabletWebNext(AccountUnavailable, link, asked, connectAsked, at) == ReturnToTablet
+pure def lawATabletVisitNeverStaysOnGracesPage(account: GraceAccount, link: GoogleLink, asked: bool, connectAsked: bool, at: TabletWebStep): bool =
+  tabletWebNext(account, link, asked, connectAsked, at) != StayOnPage
 ```
 
 ### A supported email code can sign in on the tablet
@@ -1120,12 +1679,12 @@ pure def googleOffersConnection(link: GoogleLink): bool = match link {
 pure def lawGoogleIsOfferedOnlyToItsKnownOwner(googleOwner: GraceAccount, link: GoogleLink): bool =
   mayOfferGoogleLink(googleOwner, link) iff (googleOwnerKnown(googleOwner) and googleOffersConnection(link))
 pure val googleOwnerValues: Set[GraceAccount] = accountValues.union(Set(
-  tabletAccount(LeaseMailReady({ accountId: "known", leaseVersion: "first" }), TabletAccountKnown({ accountId: "known", email: "", plan: planWith(PlanActive, 2000, false, true) })),
-  tabletAccount(LeaseMailReady({ accountId: "other", leaseVersion: "first" }), TabletAccountKnown({ accountId: "known", email: "person@example.com", plan: planWith(PlanActive, 2000, false, true) })),
-  tabletAccount(LeaseMailReady({ accountId: "known", leaseVersion: "" }), TabletAccountKnown({ accountId: "known", email: "person@example.com", plan: planWith(PlanActive, 2000, false, true) })),
+  tabletAccount(LeaseMailReady({ accountId: "known", leaseVersion: "first" }), TabletAccountKnown({ accountId: "known", email: "", name: "", plan: planWith(PlanActive, 2000, false, true) })),
+  tabletAccount(LeaseMailReady({ accountId: "other", leaseVersion: "first" }), TabletAccountKnown({ accountId: "known", email: "person@example.com", name: "", plan: planWith(PlanActive, 2000, false, true) })),
+  tabletAccount(LeaseMailReady({ accountId: "known", leaseVersion: "" }), TabletAccountKnown({ accountId: "known", email: "person@example.com", name: "", plan: planWith(PlanActive, 2000, false, true) })),
   tabletAccount(LeaseMailReady({ accountId: "known", leaseVersion: "first" }), TabletAccountUnavailable),
-  tabletAccount(LeaseUpgradeRequired, TabletAccountKnown({ accountId: "known", email: "person@example.com", plan: planWith(PlanActive, 2000, false, true) })),
-  GraceSignedIn({ accountId: "", email: "", plan: planNotRead })))
+  tabletAccount(LeaseUpgradeRequired, TabletAccountKnown({ accountId: "known", email: "person@example.com", name: "", plan: planWith(PlanActive, 2000, false, true) })),
+  GraceSignedIn({ accountId: "", email: "", name: "", plan: planNotRead })))
 type GooglePermissions = { mail: bool, calendar: bool, sendMail: bool, trashMail: bool, writeCalendar: bool }
 pure val googlePermissions: GooglePermissions = { mail: true, calendar: true, sendMail: true, trashMail: true, writeCalendar: true }
 pure def isSetUp(account: GraceAccount): bool = match account {
@@ -1182,6 +1741,67 @@ pure def lawOnlyWhatConsentCoversIsEnabled(googleOwner: GraceAccount, link: Goog
   (maySendManagedMail(googleOwner, link, accountId, grant) implies sendingCovered(link))
 pure def stepTheGoogleLinkChangesOnlyByReport(before: Setup, via: str, after: Setup): bool =
   after.googleLink != before.googleLink implies (via == "reportGraceAccount" or via == "reportGraceService")
+```
+
+### When connecting Google on the tablet adds it as a way to sign in, she is told
+
+Connecting Google on the tablet for email and calendar can also let her sign
+in to Grace with that Google account. The Grace service does this only for an
+account that has no Google sign-in yet and only when Google confirms the same
+email address. Its answer says whether it did.
+
+When it did, Email & calendar says in one sentence that she can now also sign
+in with Google, even if reading the new connection back then fails. Only the
+account that connected is told. The sentence stays until she connects,
+reconnects or disconnects Google, or leaves the page. When the service added
+nothing, or she cancelled, nothing is said about signing in.
+
+```quint
+type GoogleConnectAnswer = NoGoogleConnectAnswer | GoogleNowConnected({ accountId: str, signInMethodAdded: bool })
+pure val googleSignInWords = "You can now also sign in to Grace with Google."
+pure def googleSignInTold(connected: GoogleConnectAnswer, account: GraceAccount): bool = match connected {
+  | GoogleNowConnected(c) => c.signInMethodAdded and c.accountId != "" and c.accountId == tabletMailAccountId(account)
+  | NoGoogleConnectAnswer => false
+}
+pure def lawAnAddedGoogleSignInIsTold(account: GraceAccount): bool =
+  tabletMailAccountId(account) != "" implies
+    googleSignInTold(GoogleNowConnected({ accountId: tabletMailAccountId(account), signInMethodAdded: true }), account)
+pure def lawNothingIsToldWhenGoogleAddedNoSignIn(account: GraceAccount): bool =
+  not(googleSignInTold(GoogleNowConnected({ accountId: tabletMailAccountId(account), signInMethodAdded: false }), account)) and
+  not(googleSignInTold(NoGoogleConnectAnswer, account))
+pure def lawAGoogleSignInIsToldOnlyToTheAccountThatConnected(account: GraceAccount): bool =
+  tabletMailAccountId(account) != "known" implies
+    not(googleSignInTold(GoogleNowConnected({ accountId: "known", signInMethodAdded: true }), account))
+```
+
+### A Google connection Grace could not read back is not called a failure
+
+After Google connects on the tablet, Grace reads the new connection back. When
+that reading gets no answer, Email & calendar says that Google connected but
+could not be checked yet, and asks her to look again in a few minutes. It does
+not say that Google didn't connect, or that email and calendar can't connect.
+The sentence goes once a later reading shows the connection.
+
+When Google was not connected, when the service answers that no connection is
+there, or when the tablet now belongs to another account, it says that Google
+didn't connect.
+
+```quint
+pure val googleNotConnectedWords = "Google didn’t connect. Check which account you chose and try again."
+pure val googleUncheckedWords = "Google connected, but Grace couldn’t check it yet. Look here again in a few minutes."
+pure def googleConnectFailedWords(connected: GoogleConnectAnswer, account: GraceAccount, link: GoogleLink): str = match connected {
+  | GoogleNowConnected(c) =>
+    if (link == GoogleLinkReady or c.accountId == "" or (tabletMailAccountId(account) != "" and tabletMailAccountId(account) != c.accountId)) googleNotConnectedWords
+    else if (mayOfferGoogleLink(account, link)) ""
+    else googleUncheckedWords
+  | NoGoogleConnectAnswer => googleNotConnectedWords
+}
+pure def lawAConnectedGoogleIsNotCalledAFailure(googleOwner: GraceAccount, link: GoogleLink): bool =
+  (tabletMailAccountId(googleOwner) != "" and link != GoogleLinkReady) implies
+    googleConnectFailedWords(GoogleNowConnected({ accountId: tabletMailAccountId(googleOwner), signInMethodAdded: false }), googleOwner, link) ==
+      (if (mayOfferGoogleLink(googleOwner, link)) "" else googleUncheckedWords)
+pure def lawAGoogleThatNeverConnectedIsCalledAFailure(googleOwner: GraceAccount, link: GoogleLink): bool =
+  googleConnectFailedWords(NoGoogleConnectAnswer, googleOwner, link) == googleNotConnectedWords
 ```
 
 
@@ -1292,7 +1912,7 @@ pure def lawAQuietReadKeepsOnlyTheSameAccount(reported: GraceAccount, account: G
     (not(tabletSignInRejected(account)) and account != AccountUnavailable and householdCaller(account) == householdCaller(reported))
 pure def lawAPassedDateIsReadAgainSoon(billing: BillingFacts): bool =
   val plan = planFrom(billing)
-  val held = tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", plan: plan }))
+  val held = tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", name: "", plan: plan }))
   ((plan.standing != PlanEnded and plan.until > 0) implies accountReadDue(held, true, accountRetryMs, plan.until)) and
     (plan.allowanceBackAt > 0 implies accountReadDue(held, true, accountRetryMs, plan.allowanceBackAt)) and
     accountReadDue(held, true, accountReadMs, billing.now)
@@ -1358,7 +1978,7 @@ pure def lawAnAccountReportChangesOnlyTheAccount(s: Setup, account: GraceAccount
   after.phase == s.phase and after.progress == s.progress and after.facts == s.facts and
     after.wentAway == s.wentAway and after.endToken == s.endToken
 pure def lawAUsablePlanReadAgainLetsGraceTalk(s: Setup, billing: BillingFacts): bool =
-  val held = tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", plan: planFrom(billing) }))
+  val held = tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", name: "", plan: planFrom(billing) }))
   billing.usable implies not(accountNeedStopsGrace(accountNeedTold(reportGraceAccount(s, held, GoogleLinkUnknown))))
 ```
 
@@ -1384,7 +2004,11 @@ shown, or nobody is signed in on a configured build, no further household
 request beyond the health check leaves the tablet for that session. An account
 the tablet is still checking, or could not read, is not a sign-out: the tablet
 does not know whose household it is, so nothing that depends on a household is
-settled from it.
+settled from it. The lists kept on the tablet for each account, [her
+bills](./bills.md) and the [things for later](./intents.md), follow the same
+account. While it is not read, the list that is open stays open, and none opens
+if none was. Only a tablet nobody is signed in on opens the list kept without an
+account.
 
 ```quint
 type HouseholdReachStatus = HouseholdLocal | HouseholdUnchecked | HouseholdConnected | HouseholdDenied
@@ -1402,6 +2026,16 @@ pure def lawAnAccountNotReadIsNotASignOut(account: GraceAccount): bool =
   ((account == CheckingAccount or account == AccountUnavailable) implies householdAccountUnread(account)) and
   (householdAccountUnread(account) implies isSetUp(account)) and
   ((householdCaller(account) == "" and not(householdAccountUnread(account))) implies not(isSetUp(account)))
+pure val nobodysList: str = "person"
+pure def listOwner(account: GraceAccount, openFor: str): str =
+  if (householdAccountUnread(account)) openFor
+  else if (householdCaller(account) == "") nobodysList
+  else householdCaller(account)
+pure def lawAnAccountNotReadKeepsTheOpenList(account: GraceAccount, openFor: str): bool =
+  householdAccountUnread(account) implies listOwner(account, openFor) == openFor
+pure def lawOnlyASignedOutTabletOpensTheListWithoutAnAccount(account: GraceAccount, openFor: str): bool =
+  (listOwner(account, openFor) == nobodysList and openFor != nobodysList and householdCaller(account) != nobodysList) implies
+    not(isSetUp(account))
 pure def householdReplyApplies(issuedFor: str, activeCaller: str): bool =
   issuedFor != "" and issuedFor == activeCaller
 pure def householdReachFor(caller: str, configured: bool): HouseholdReach = {
@@ -1438,6 +2072,7 @@ pure def lawAnAnswerForAnotherAccountChangesNothing(reach: HouseholdReach, calle
 pure def lawOnlyTheHealthCheckLeavesARefusedTablet(reach: HouseholdReach, caller: str, path: str): bool =
   (reach.status == HouseholdDenied and householdRequestAllowed(reach, caller, path)) implies path == householdHealthRoute
 pure val issuedForValues: Set[str] = Set("", "known", "other")
+pure val openForValues: Set[str] = Set("", "known", nobodysList)
 pure val activeCallerValues: Set[str] = Set("", "known", "other")
 pure val callerValues: Set[str] = Set("", "known", "other")
 pure val configuredValues: Set[bool] = Set(false, true)
@@ -1457,9 +2092,16 @@ pure val pathValues: Set[str] = Set("/api/product/enclave/health", "/api/product
 When a household member accepts an invitation on their phone, the tablet asks
 the person whether that member may join with Yes or Not now, and records the
 answer on the household pairing channel (`seniorAnswerJoin`) for that member
-only. The tablet never prompts for the senior herself, for someone who is not
-an active member, for someone whose Companion is already paired, or again for
-an answer already recorded at the current pairing revision.
+only. Yes makes the waiting member an active one; until then, and after Not
+now, that phone reads nothing of hers. The tablet never prompts for the senior
+herself, for someone who is not waiting for her yes, or again for an answer
+already recorded at the current pairing revision.
+
+The household has one pairing revision, and each answer raises it. Answering
+one member leaves every other answer standing: an answer that was current just
+before moves to the new revision with it, so two members who join at once are
+each asked about once. An answer from before something else raised the revision,
+such as a phone asking again, does not move.
 
 ```quint
 type PendingCompanionJoin = { memberId: str, name: str, revision: int }
@@ -1469,36 +2111,49 @@ pure def hasPendingCompanionJoin(joinRequest: PendingCompanionJoin): bool =
 pure def shouldPromptCompanionJoin(
   memberId: str,
   memberName: str,
-  memberActive: bool,
-  hasCompanion: bool,
+  memberWaiting: bool,
   answeredMemberId: str,
   answeredRevision: int,
   pairingRevision: int,
 ): bool =
-  memberId != "" and memberId != "senior" and memberName != "" and memberActive and not(hasCompanion) and
+  memberId != "" and memberId != "senior" and memberName != "" and memberWaiting and
   not(answeredMemberId == memberId and answeredRevision >= pairingRevision)
+type CompanionJoinAnswer = { memberId: str, revision: int }
+pure def keptJoinAnswer(joinAnswer: CompanionJoinAnswer, pairingRevision: int): CompanionJoinAnswer =
+  { ...joinAnswer, revision: if (joinAnswer.revision == pairingRevision - 1) pairingRevision else joinAnswer.revision }
+pure def joinAnswersAfter(joinAnswers: List[CompanionJoinAnswer], memberId: str, pairingRevision: int): List[CompanionJoinAnswer] =
+  if (joinAnswers.some(a => a.memberId == memberId and a.revision >= pairingRevision)) joinAnswers
+  else joinAnswers.select(a => a.memberId != memberId).listMap(a => keptJoinAnswer(a, pairingRevision))
+    .append({ memberId: memberId, revision: pairingRevision })
 pure def mayAnswerCompanionJoin(joinRequest: PendingCompanionJoin, memberId: str): bool =
   hasPendingCompanionJoin(joinRequest) and joinRequest.memberId == memberId
 pure def lawSeniorOrAlreadyPairedMemberNeverPrompts(
   memberId: str,
   memberName: str,
-  memberActive: bool,
-  hasCompanion: bool,
+  memberWaiting: bool,
   answeredMemberId: str,
   answeredRevision: int,
   pairingRevision: int,
 ): bool =
-  (memberId == "senior" or not(memberActive) or hasCompanion) implies
-    not(shouldPromptCompanionJoin(memberId, memberName, memberActive, hasCompanion, answeredMemberId, answeredRevision, pairingRevision))
+  (memberId == "senior" or not(memberWaiting)) implies
+    not(shouldPromptCompanionJoin(memberId, memberName, memberWaiting, answeredMemberId, answeredRevision, pairingRevision))
+pure def lawAnsweringOneMemberKeepsEveryOtherAnswer(joinAnswer: CompanionJoinAnswer, memberName: str, pairingRevision: int): bool =
+  val kept = keptJoinAnswer(joinAnswer, pairingRevision)
+  joinAnswer.revision >= pairingRevision - 1 implies
+    not(shouldPromptCompanionJoin(joinAnswer.memberId, memberName, true, kept.memberId, kept.revision, pairingRevision))
 pure def lawOnlyTheShownPendingMemberCanBeAnswered(joinRequest: PendingCompanionJoin, memberId: str): bool =
   mayAnswerCompanionJoin(joinRequest, memberId) implies (joinRequest.memberId == memberId and joinRequest.memberId != "")
 pure val memberIdValues: Set[str] = Set("", "senior", "susan", "david")
 pure val memberNameValues: Set[str] = Set("", "Susan", "David")
-pure val memberActiveValues: Set[bool] = Set(false, true)
-pure val hasCompanionValues: Set[bool] = Set(false, true)
+pure val memberWaitingValues: Set[bool] = Set(false, true)
 pure val answeredMemberIdValues: Set[str] = Set("", "susan", "david")
 pure val answeredRevisionValues: Set[int] = Set(0, 1, 2)
 pure val pairingRevisionValues: Set[int] = Set(0, 1, 2)
+pure val joinAnswerValues: Set[CompanionJoinAnswer] = Set(
+  { memberId: "susan", revision: 0 },
+  { memberId: "susan", revision: 1 },
+  { memberId: "david", revision: 2 }
+)
 pure val joinRequestValues: Set[PendingCompanionJoin] = Set(
   noPendingCompanionJoin,
   { memberId: "susan", name: "Susan", revision: 1 },
@@ -1635,6 +2290,11 @@ come from the selected message and stay fixed through review.
 Send requires a separate opt-in. Grace submits the confirmed draft only for the
 current account and grant. A stale or uncertain attempt cannot be submitted again
 as a new draft automatically.
+A refusal that proves nothing was sent returns the same words for editing, says
+the email wasn't sent, and the next send is a new operation. Any other failure
+leaves the result unknown. Grace never sends that email again by itself, and she
+can check its status. Once she has checked Sent herself, she can clear that
+draft and write another email.
 
 ```quint
 pure def maySendManagedMail(account: GraceAccount, link: GoogleLink, accountId: str, grant: str): bool =
@@ -1647,6 +2307,15 @@ pure def maySendManagedMail(account: GraceAccount, link: GoogleLink, accountId: 
   }
 pure def lawADeviceSessionAloneDoesNotSendGoogle(link: GoogleLink, accountId: str, grant: str): bool =
   not(maySendManagedMail(signedInTablet, link, accountId, grant))
+pure def provesNothingSent(answerCode: int, refusal: str): bool =
+  answerCode == 400 or answerCode == 401 or answerCode == 403 or answerCode == 404 or answerCode == 413 or answerCode == 429 or
+  (answerCode == 409 and (refusal == "google_item_changed" or refusal == "google_reconnect_required" or
+    refusal == "google_connection_unavailable"))
+pure def lawAnUnconfirmedSendIsNotCalledUnsent(answerCode: int, refusal: str): bool =
+  (answerCode >= 500 or (answerCode == 409 and refusal == "google_action_outcome_unknown")) implies
+    not(provesNothingSent(answerCode, refusal))
+pure val answerCodeValues: Set[int] = Set(200, 400, 401, 403, 404, 409, 413, 429, 502, 503)
+pure val refusalValues: Set[str] = Set("", "google_item_changed", "google_reconnect_required", "google_connection_unavailable", "google_action_outcome_unknown")
 ```
 
 ### Trash and Calendar changes use the exact selected version
@@ -1805,7 +2474,9 @@ pure def lawAManagedChangeNeedsItsAccountItsGrantAndItsOwnPermission(account: Gr
 
 Standalone Grace Cloud opens its own registered approval page in a
 browser. The page shows one requested action and the account that will
-approve it. Approve sends that account and action together. If the browser
+approve it. Approve sends that account and action together. The page knows no
+organization and asks for none: the service binds the approval to the
+organization of the browser's own signed-in account. If the browser
 account changes or needs fresh sign-in, the person uses one of that
 deployment's available sign-in methods and chooses again. Cancel closes
 the approval. The tablet exchanges the single-use return code for the
@@ -1927,19 +2598,22 @@ pure def lawSignedOutCannotOpenBoundPasswords(scope: str, generationId: str): bo
 
 ### Linking local passwords requires account verification and the person's approval
 
-The host verifies the current account and product scope before binding the current credential generation. Linking existing device-only entries additionally requires confirmation from the person after device authentication. A successor acknowledged through the same lease retains the verified credential binding. A different owner cannot take over this vault.
+The host verifies the current account and product scope before binding the current credential generation. Linking existing device-only entries additionally requires her yes, and proof that she is present. On a tablet with a screen lock that proof is its unlock. Grace's own tablets have no screen lock, so there it is a fresh sign-in to the account she links: the one she just finished, or a new one she starts from the link button. A sign-in counts as fresh for ten minutes after she finishes it with Google, a code or the browser. An account the tablet confirms at any other time, such as after a lost connection, a restart or a sign-out that failed, is not a fresh sign-in, because nobody proved who was holding the tablet. Right after a sign-in Grace asks once whether to link passwords saved before it. If she says no, nothing changes and Passwords keeps offering the link. A successor acknowledged through the same lease retains the verified credential binding. A different owner cannot take over this vault.
 
 ```quint
-pure def mayBindPasswords(custody: PasswordCustody, verifiedScope: str, activeId: str, hasEntries: bool, confirmedLink: bool): bool =
+pure def mayBindPasswords(custody: PasswordCustody, verifiedScope: str, activeId: str, hasEntries: bool, confirmedLink: bool, screenLock: bool, presence: RecoveryPresence): bool =
   verifiedScope != "" and activeId != "" and
   (match custody {
-    | DevicePasswordCustody => not(hasEntries) or confirmedLink
+    | DevicePasswordCustody => not(hasEntries) or (confirmedLink and recoveryPresenceConfirmed(screenLock, presence))
     | BoundPasswordCustody(owner) => owner.scope == verifiedScope
   })
-pure def lawCannotClaimAnotherPasswordOwner(scope: str, other: str, generationId: str): bool =
-  scope != other implies not(mayBindPasswords(BoundPasswordCustody({ scope: scope, generationId: generationId }), other, generationId, true, true))
-pure def lawDevicePasswordsNeedExplicitLink(scope: str, generationId: str): bool =
-  not(mayBindPasswords(DevicePasswordCustody, scope, generationId, true, false))
+pure def lawCannotClaimAnotherPasswordOwner(scope: str, other: str, generationId: str, screenLock: bool, presence: RecoveryPresence): bool =
+  scope != other implies not(mayBindPasswords(BoundPasswordCustody({ scope: scope, generationId: generationId }), other, generationId, true, true, screenLock, presence))
+pure def lawDevicePasswordsNeedExplicitLink(scope: str, generationId: str, screenLock: bool, presence: RecoveryPresence): bool =
+  not(mayBindPasswords(DevicePasswordCustody, scope, generationId, true, false, screenLock, presence))
+pure def lawLinkingNeedsHerPresence(scope: str, generationId: str, screenLock: bool): bool =
+  not(mayBindPasswords(DevicePasswordCustody, scope, generationId, true, true, screenLock, ForegroundVaultAccess)) and
+  not(mayBindPasswords(DevicePasswordCustody, scope, generationId, true, true, true, FreshRecoverySignIn))
 ```
 
 ## Story: Back up and recover my saved passwords
@@ -1956,9 +2630,13 @@ Grace. It can use shared Eliza Cloud production or standalone
 Grace Cloud production. Shared Eliza Cloud staging and standalone Grace
 Cloud staging are for debug builds only.
 Grace offers Backup and recovery when exactly one acknowledged native
-account on the selected deployment, the tablet's screen lock, and that
-deployment's backup service are ready. An unavailable deployment leaves
-the local vault available under its usual rules.
+account on the selected deployment and that deployment's backup service
+are ready. A tablet with a screen lock must be unlocked. A tablet without
+one can use Backup and recovery too: every action already starts with a
+fresh sign-in. An unavailable deployment leaves the local vault available
+under its usual rules, and Passwords says that Grace can't back it up right
+now. Payment cards are never in the backup, and Grace says so before she
+makes one.
 
 ```quint
 type PasswordCloudProfile = SharedElizaProduction | SharedElizaStaging | StandaloneGraceProduction | StandaloneGraceStaging
@@ -1973,14 +2651,14 @@ pure def passwordCloudIssuer(profile: PasswordCloudProfile): str =
     | StandaloneGraceProduction => "https://api.graceforseniors.com"
     | StandaloneGraceStaging => "https://api-staging.graceforseniors.com"
   }
-pure def passwordRecoveryOffered(profile: PasswordCloudProfile, acknowledgedAccounts: int, debugBuild: bool, screenSecure: bool, serviceReady: bool): bool =
-  acknowledgedAccounts == 1 and (not(stagingPasswordCloud(profile)) or debugBuild) and screenSecure and serviceReady
+pure def passwordRecoveryOffered(profile: PasswordCloudProfile, acknowledgedAccounts: int, debugBuild: bool, screenUnlocked: bool, serviceReady: bool): bool =
+  acknowledgedAccounts == 1 and (not(stagingPasswordCloud(profile)) or debugBuild) and screenUnlocked and serviceReady
 pure def lawAmbiguousAccountCannotOpenPasswordRecovery(profile: PasswordCloudProfile, debugBuild: bool): bool =
   not(passwordRecoveryOffered(profile, 2, debugBuild, true, true))
-pure def lawProductionBuildCannotOpenStagingPasswordRecovery(screenSecure: bool, serviceReady: bool): bool =
-  not(passwordRecoveryOffered(SharedElizaStaging, 1, false, screenSecure, serviceReady))
-pure def lawProductionBuildCannotOpenStandaloneStagingPasswordRecovery(screenSecure: bool, serviceReady: bool): bool =
-  not(passwordRecoveryOffered(StandaloneGraceStaging, 1, false, screenSecure, serviceReady))
+pure def lawProductionBuildCannotOpenStagingPasswordRecovery(screenUnlocked: bool, serviceReady: bool): bool =
+  not(passwordRecoveryOffered(SharedElizaStaging, 1, false, screenUnlocked, serviceReady))
+pure def lawProductionBuildCannotOpenStandaloneStagingPasswordRecovery(screenUnlocked: bool, serviceReady: bool): bool =
+  not(passwordRecoveryOffered(StandaloneGraceStaging, 1, false, screenUnlocked, serviceReady))
 ```
 
 ### Each deployment approves through its own sign-in
@@ -2002,9 +2680,9 @@ in that flow's deployment.
 type PasswordBackupPurpose = VerifyPasswordOwner | SavePasswordBackup | RestorePasswordBackup | DeletePasswordBackup
 type PasswordBackupBinding = { profile: PasswordCloudProfile, issuer: str, registrationId: str, accountId: str, organizationId: str, generationId: str, requestId: str, purpose: PasswordBackupPurpose }
 type PasswordBackupApproval = SharedNativePasswordApproval({ binding: PasswordBackupBinding }) | StandaloneBrowserPasswordApproval({ binding: PasswordBackupBinding })
-pure def lawSharedBackupNeedsAdvertisedAuthority(acknowledgedAccounts: int, debugBuild: bool, screenSecure: bool): bool =
-  not(passwordRecoveryOffered(SharedElizaProduction, acknowledgedAccounts, debugBuild, screenSecure, false)) and
-  not(passwordRecoveryOffered(SharedElizaStaging, acknowledgedAccounts, debugBuild, screenSecure, false))
+pure def lawSharedBackupNeedsAdvertisedAuthority(acknowledgedAccounts: int, debugBuild: bool, screenUnlocked: bool): bool =
+  not(passwordRecoveryOffered(SharedElizaProduction, acknowledgedAccounts, debugBuild, screenUnlocked, false)) and
+  not(passwordRecoveryOffered(SharedElizaStaging, acknowledgedAccounts, debugBuild, screenUnlocked, false))
 pure def mayApproveSharedPasswordBackup(freshNativeGoogle: bool, sameAccount: bool, confirmed: bool): bool =
   freshNativeGoogle and sameAccount and confirmed
 pure def validPasswordBackupBinding(binding: PasswordBackupBinding): bool =
@@ -2032,6 +2710,8 @@ pure def lawStandaloneConsentCannotApproveShared(binding: PasswordBackupBinding)
 
 ### A grant can be used once for the current request
 
+Before Grace asks for approval to back up or restore, she writes down or enters
+her recovery key, with no time limit.
 Grace captures the current verified account and the selected deployment's
 registered app when it opens a unique native request. The approval must
 match that deployment and canonical issuer, named app registration,
@@ -2118,22 +2798,31 @@ pure def lawOnlyAVerifiedCurrentExchangeApprovesNativeRecovery(pending: Password
 
 ### Restore fills an empty vault after a fresh unlock
 
-Verifying ownership, saving and restoring require a fresh Android unlock
-confirmation for that operation, even when the foreground Passwords screen is already open.
+Verifying ownership, saving and restoring require proof for that operation that
+she is present, even when the foreground Passwords screen is already open. Where the
+tablet has a screen lock, the proof is a fresh Android unlock and a sign-in never
+replaces it. Where it has none, the proof is the fresh sign-in that approved this
+operation. Restoring also needs her separate recovery key.
 Passwords and the recovery key stay in the protected native flow and are
 kept out of the agent. The cloud receives only the encrypted snapshot.
 Restore fills an empty vault in one step.
 
 ```quint
-type RecoveryPresence = ForegroundVaultAccess | ConfirmedRecoveryUnlock | EndedRecoveryUnlock
-pure def passwordRestoreAdmitted(ownerMatches: bool, presence: RecoveryPresence, recoveryKeyMatches: bool, vaultEmpty: bool): bool =
-  ownerMatches and presence == ConfirmedRecoveryUnlock and recoveryKeyMatches and vaultEmpty
-pure def lawPasswordRecoveryKeepsExistingVault(ownerMatches: bool, presence: RecoveryPresence, recoveryKeyMatches: bool): bool =
-  not(passwordRestoreAdmitted(ownerMatches, presence, recoveryKeyMatches, false))
-pure def lawStaleUnlockCannotRestorePasswords(ownerMatches: bool, recoveryKeyMatches: bool, vaultEmpty: bool): bool =
-  not(passwordRestoreAdmitted(ownerMatches, EndedRecoveryUnlock, recoveryKeyMatches, vaultEmpty))
-pure def lawForegroundVaultCannotAuthorizeRestore(ownerMatches: bool, recoveryKeyMatches: bool, vaultEmpty: bool): bool =
-  not(passwordRestoreAdmitted(ownerMatches, ForegroundVaultAccess, recoveryKeyMatches, vaultEmpty))
+type RecoveryPresence = ForegroundVaultAccess | ConfirmedRecoveryUnlock | EndedRecoveryUnlock | FreshRecoverySignIn
+pure def recoveryPresenceConfirmed(screenLock: bool, presence: RecoveryPresence): bool =
+  presence == (if (screenLock) ConfirmedRecoveryUnlock else FreshRecoverySignIn)
+pure def passwordRestoreAdmitted(ownerMatches: bool, screenLock: bool, presence: RecoveryPresence, recoveryKeyMatches: bool, vaultEmpty: bool): bool =
+  ownerMatches and recoveryPresenceConfirmed(screenLock, presence) and recoveryKeyMatches and vaultEmpty
+pure def lawPasswordRecoveryKeepsExistingVault(ownerMatches: bool, screenLock: bool, presence: RecoveryPresence, recoveryKeyMatches: bool): bool =
+  not(passwordRestoreAdmitted(ownerMatches, screenLock, presence, recoveryKeyMatches, false))
+pure def lawStaleUnlockCannotRestorePasswords(ownerMatches: bool, screenLock: bool, recoveryKeyMatches: bool, vaultEmpty: bool): bool =
+  not(passwordRestoreAdmitted(ownerMatches, screenLock, EndedRecoveryUnlock, recoveryKeyMatches, vaultEmpty))
+pure def lawForegroundVaultCannotAuthorizeRestore(ownerMatches: bool, screenLock: bool, recoveryKeyMatches: bool, vaultEmpty: bool): bool =
+  not(passwordRestoreAdmitted(ownerMatches, screenLock, ForegroundVaultAccess, recoveryKeyMatches, vaultEmpty))
+pure def lawASignInNeverReplacesTheScreenLock(ownerMatches: bool, recoveryKeyMatches: bool, vaultEmpty: bool): bool =
+  not(passwordRestoreAdmitted(ownerMatches, true, FreshRecoverySignIn, recoveryKeyMatches, vaultEmpty))
+pure def lawRestoreNeedsTheRecoveryKey(ownerMatches: bool, screenLock: bool, presence: RecoveryPresence, vaultEmpty: bool): bool =
+  not(passwordRestoreAdmitted(ownerMatches, screenLock, presence, false, vaultEmpty))
 ```
 
 ### Removing the cloud copy keeps the tablet's passwords
@@ -2215,9 +2904,11 @@ pure def lawOnlyMatchingRemovalAcknowledgementClearsCopy(stores: PasswordStores,
 import nativeBridge.* from "../kinds/nativeBridge"
 pure val graceAccountStatusCall: NativeCall = { plugin: "GraceAccount", method: "status", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
 pure val graceAccountBeginSignInCall: NativeCall = { plugin: "GraceAccount", method: "beginSignIn", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val graceAccountOpenAccountPageCall: NativeCall = { plugin: "GraceAccount", method: "openAccountPage", does: "", as: "", platforms: Set(Android), permissions: Set(Network), machine: reflected }
 pure val graceAccountSignOutCall: NativeCall = { plugin: "GraceAccount", method: "signOut", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
 pure val graceAccountCleanupLegacyCall: NativeCall = { plugin: "GraceAccount", method: "cleanupLegacySignIn", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
 pure val graceAccountConnectGoogleCall: NativeCall = { plugin: "GraceAccount", method: "connectGoogle", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val graceAccountCloseGoogleCall: NativeCall = { plugin: "GraceAccount", method: "closeGoogle", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
 pure val graceAccountDisconnectGoogleCall: NativeCall = { plugin: "GraceAccount", method: "disconnectGoogle", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountSendSignInCodeCall: NativeCall = { plugin: "GraceAccount", method: "sendSignInCode", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountVerifySignInCodeCall: NativeCall = { plugin: "GraceAccount", method: "verifySignInCode", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Network, Keychain), machine: reflected }
@@ -2226,6 +2917,13 @@ pure val graceAccountReadGoogleCall: NativeCall = { plugin: "GraceAccount", meth
 pure val graceAccountEnclaveRequestCall: NativeCall = { plugin: "GraceAccount", method: "enclaveRequest", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountStartSpeechCall: NativeCall = { plugin: "GraceAccount", method: "startSpeech", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountStopSpeechCall: NativeCall = { plugin: "GraceAccount", method: "stopSpeech", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val graceDeviceVoiceStatusCall: NativeCall = { plugin: "GraceDevice", method: "voiceStatus", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val graceDeviceSpeakCall: NativeCall = { plugin: "GraceDevice", method: "speak", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val graceDeviceStopSpeakingCall: NativeCall = { plugin: "GraceDevice", method: "stopSpeaking", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val graceDeviceListenCall: NativeCall = { plugin: "GraceDevice", method: "listen", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val graceDeviceStopListeningCall: NativeCall = { plugin: "GraceDevice", method: "stopListening", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val graceDeviceNoteTapCall: NativeCall = { plugin: "GraceDevice", method: "noteTap", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val graceDeviceClearSpelledCall: NativeCall = { plugin: "GraceDevice", method: "clearSpelled", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
 pure val graceAccountRequestCall: NativeCall = { plugin: "GraceAccount", method: "accountRequest", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountSignInMethodsCall: NativeCall = { plugin: "GraceAccount", method: "signInMethods", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountCancelSignInCodeCall: NativeCall = { plugin: "GraceAccount", method: "cancelSignInCode", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
@@ -2238,6 +2936,8 @@ pure val graceAccountSpeechDisclosureCall: NativeCall = { plugin: "GraceAccount"
 pure val graceAccountPrepareSpeechCall: NativeCall = { plugin: "GraceAccount", method: "prepareSpeech", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountPasswordRecoveryStatusCall: NativeCall = { plugin: "GraceAccount", method: "passwordRecoveryStatus", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
 pure val graceAccountShowPasswordRecoveryCall: NativeCall = { plugin: "GraceAccount", method: "showPasswordRecovery", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
+pure val graceAccountPasswordLinkStatusCall: NativeCall = { plugin: "GraceAccount", method: "passwordLinkStatus", does: "", as: "", platforms: Set(Android), permissions: Set(Keychain), machine: reflected }
+pure val graceAccountLinkPasswordsCall: NativeCall = { plugin: "GraceAccount", method: "linkPasswords", does: "", as: "", platforms: Set(Android), permissions: Set(Keychain), machine: reflected }
 pure val graceAccountDismissPasswordRecoveryCall: NativeCall = { plugin: "GraceAccount", method: "dismissPasswordRecovery", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
 pure val matchingLoginCall: NativeCall = { plugin: "GracePrivateView", method: "matchingLogin", does: "", as: "", platforms: Set(Android), permissions: Set(Keychain), machine: reflected }
 pure val managePaymentCardsCall: NativeCall = { plugin: "GracePrivateView", method: "managePaymentCards", does: "", as: "", platforms: Set(Android), permissions: Set(Keychain), machine: reflected }

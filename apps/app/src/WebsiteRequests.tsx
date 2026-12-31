@@ -90,7 +90,7 @@ const savedPlaces = {
 } as const;
 const openBinding = { "data-story": 'spec/app/workspace.md, "Story: Leave and return without hidden work"', "data-quint": "visit" };
 
-function Question({ request, said, waiting, answer }: { request: WebsiteRequest; said: string; waiting: boolean; answer: (accept: boolean, text: string) => void }) {
+function Question({ request, said, suggested, waiting, answer }: { request: WebsiteRequest; said: string; suggested: string | undefined; waiting: boolean; answer: (accept: boolean, text: string) => void }) {
   const { ask } = request;
   switch (ask.tag) {
     case "WebsiteMessage":
@@ -100,6 +100,7 @@ function Question({ request, said, waiting, answer }: { request: WebsiteRequest;
           kind={messageKind(ask.dialog)}
           site="This website"
           message={said}
+          defaultText={suggested}
           onAnswer={(accept, text) => answer(accept, text ?? "")}
           labels={{ says: () => "This website says", leaveTitle: "Leave this page?", stay: "Stay", leave: "Leave", ok: "OK", cancel: "Cancel" }}
         />
@@ -172,7 +173,7 @@ function Question({ request, said, waiting, answer }: { request: WebsiteRequest;
 
 /** @model spec/app/websiteRequests.md */
 export function WebsiteRequests({ manualSignIn = false }: { manualSignIn?: boolean }) {
-  const { requests, can, send, said } = useWebsiteRequests();
+  const { requests, can, send, said, suggested } = useWebsiteRequests();
   const { send: sendWorkspace } = useWorkspaceActions();
   if (!requests) return null;
   const active = manualSignIn ? undefined : presented(requests);
@@ -209,7 +210,7 @@ export function WebsiteRequests({ manualSignIn = false }: { manualSignIn?: boole
       data-quint="answer"
       data-tablet-only="true"
     >
-      {request && <Question key={request.id} request={request} said={said(request.id)} waiting={waiting} answer={answer} />}
+      {request && <Question key={request.id} request={request} said={said(request.id)} suggested={suggested(request.id)} waiting={waiting} answer={answer} />}
       {notices.map(({ key, mark, title, place, close }) => (
         <Card key={key} className="flex-row items-center gap-4 py-4">
           {mark}

@@ -58,7 +58,7 @@ interface TargetConfig {
   readonly cuttlefishBase?: string;
 }
 
-const TARGETS: Readonly<Record<TargetName, TargetConfig>> = {
+export const TARGETS: Readonly<Record<TargetName, TargetConfig>> = {
   cuttlefish_x86_64: {
     target: "cuttlefish_x86_64",
     abi: "x86_64",
@@ -118,6 +118,8 @@ const TARGETS: Readonly<Record<TargetName, TargetConfig>> = {
   },
 };
 
+const FEATURE_DIRECTORY = "brand/image-features";
+
 const chromium = {
   packageName: "org.chromium.chrome",
   versionCode: "807200079",
@@ -140,7 +142,7 @@ const Arguments = Schema.Struct({
   "aosp-source": Schema.optional(Schema.NonEmptyString),
 });
 
-async function loadNodeServicesLayer(): Promise<Layer.Layer<unknown>> {
+export async function loadNodeServicesLayer(): Promise<Layer.Layer<unknown>> {
   const upstreamPkg = path.resolve(appRoot, "../../vendor/eliza/packages/os/package.json");
   const resolver = createRequire(pathToFileURL(upstreamPkg).href);
   const modPath = resolver.resolve("@effect/platform-node/NodeServices");
@@ -199,10 +201,10 @@ function stagePixelDeviceTree(target: TargetConfig, pending: string): void {
   });
 }
 
-function stageVerifiedBootTemplates(target: TargetConfig, pending: string): readonly string[] {
+function stageVerifiedBootTemplates(target: TargetConfig, features: string): readonly string[] {
   const templateDir = path.join(upstreamAospDir, "devices", target.target, "verified-boot");
   if (!fs.existsSync(templateDir)) return [];
-  const dest = path.join(pending, "verified-boot");
+  const dest = path.join(features, "verified-boot");
   fs.mkdirSync(dest, { recursive: true });
   const written: string[] = [];
   for (const name of ["BoardConfig.mk", "Android.mk"]) {
@@ -220,8 +222,8 @@ function stageVerifiedBootTemplates(target: TargetConfig, pending: string): read
     written.push("verified-boot/stock-firmware.avbmeta");
   }
   fs.appendFileSync(
-    path.join(pending, "product.mk"),
-    `\nPRODUCT_ALLOWED_ANDROIDMK_FILES += vendor/${identity.brand}/verified-boot/Android.mk\n`,
+    path.join(features, "product.mk"),
+    `PRODUCT_ALLOWED_ANDROIDMK_FILES += vendor/${identity.brand}/${FEATURE_DIRECTORY}/verified-boot/Android.mk\n`,
   );
   return written;
 }
@@ -248,6 +250,7 @@ function renderProductMakefile(target: TargetConfig, options: { readonly hasBrow
       ? `USE_STOCK_KERNEL := true\n$(call inherit-product, vendor/google_devices/${target.device}/${target.device}.mk)`
       : `$(call inherit-product, ${target.cuttlefishBase ?? ""})`,
     `$(call inherit-product, vendor/${identity.brand}/product.mk)`,
+    ...(target.isPixel ? [`$(call inherit-product, vendor/${identity.brand}/${FEATURE_DIRECTORY}/product.mk)`] : []),
     ...(options.hasBrowser ? [`$(call inherit-product, vendor/${identity.brand}/browser/browser.mk)`] : []),
     `PRODUCT_NAME := ${target.productName}`,
     `PRODUCT_DEVICE := ${target.device}`,
@@ -273,6 +276,49 @@ function renderAndroidProducts(target: TargetConfig): string {
     `    ${target.productName}-${target.releaseConfig}-user`,
     "",
   ].join("\n");
+}
+
+export async function stageProduct(target: TargetConfig, pending: string, options: {
+  readonly hasBrowser: boolean;
+  readonly aospSource?: string | undefined;
+  readonly nodeLayer: Layer.Layer<unknown>;
+}): Promise<readonly string[]> {
+  let verifiedBootFiles: readonly string[] = [];
+  fs.cpSync(path.join(productDir, "overlay"), path.join(pending, "overlay"), { recursive: true });
+  stageRemoteAgent(pending);
+  fs.copyFileSync(path.join(productDir, target.descriptorFile), path.join(pending, "product-descriptor.json"));
+
+  if (target.isPixel) {
+    stagePixelDeviceTree(target, pending);
+    const features = path.join(pending, FEATURE_DIRECTORY);
+    fs.mkdirSync(features, { recursive: true });
+    fs.writeFileSync(path.join(features, "product.mk"), "");
+    if (options.aospSource) {
+      const vb = await runWithNodeServices(
+        stageVerifiedBoot(options.aospSource, features, {
+          target: target.target as VerifiedBootTarget,
+          vendorDirectory: identity.brand,
+          productName: target.productName,
+          aosp: upstreamAospDir,
+        }),
+        options.nodeLayer,
+      );
+      verifiedBootFiles = vb.written;
+    } else {
+      verifiedBootFiles = stageVerifiedBootTemplates(target, features);
+    }
+    const updaterSource = path.join(upstreamAospDir, "system-updater");
+    if (fs.existsSync(updaterSource)) {
+      fs.cpSync(updaterSource, path.join(pending, "system-updater"), { recursive: true });
+    }
+  }
+
+  fs.writeFileSync(
+    path.join(pending, `${target.productName}.mk`),
+    renderProductMakefile(target, { hasBrowser: options.hasBrowser, hasSystemUpdater: target.isPixel }),
+  );
+  fs.writeFileSync(path.join(pending, "AndroidProducts.mk"), renderAndroidProducts(target));
+  return verifiedBootFiles.map((file) => `${FEATURE_DIRECTORY}/${file}`);
 }
 
 async function run(): Promise<void> {
@@ -320,7 +366,6 @@ async function run(): Promise<void> {
   const pending = path.join(stagedRoot, `pending-${target.target}`);
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "grace-aosp-"));
   const nodeLayer = await loadNodeServicesLayer();
-  let verifiedBootFiles: readonly string[] = [];
   let otaEnrolled = false;
 
   try {
@@ -386,37 +431,7 @@ async function run(): Promise<void> {
       fs.writeFileSync(path.join(browserDir, "browser.mk"), "PRODUCT_PACKAGES_DEBUG += GraceChromium\n");
     }
 
-    fs.cpSync(path.join(productDir, "overlay"), path.join(pending, "overlay"), { recursive: true });
-    stageRemoteAgent(pending);
-    fs.copyFileSync(path.join(productDir, target.descriptorFile), path.join(pending, "product-descriptor.json"));
-
-    if (target.isPixel) {
-      stagePixelDeviceTree(target, pending);
-      if (args["aosp-source"]) {
-        const vb = await runWithNodeServices(
-          stageVerifiedBoot(args["aosp-source"], pending, {
-            target: target.target as VerifiedBootTarget,
-            vendorDirectory: identity.brand,
-            productName: target.productName,
-            aosp: upstreamAospDir,
-          }),
-          nodeLayer,
-        );
-        verifiedBootFiles = vb.written;
-      } else {
-        verifiedBootFiles = stageVerifiedBootTemplates(target, pending);
-      }
-      const updaterSource = path.join(upstreamAospDir, "system-updater");
-      if (fs.existsSync(updaterSource)) {
-        fs.cpSync(updaterSource, path.join(pending, "system-updater"), { recursive: true });
-      }
-    }
-
-    fs.writeFileSync(
-      path.join(pending, `${target.productName}.mk`),
-      renderProductMakefile(target, { hasBrowser, hasSystemUpdater: target.isPixel }),
-    );
-    fs.writeFileSync(path.join(pending, "AndroidProducts.mk"), renderAndroidProducts(target));
+    const verifiedBootFiles = await stageProduct(target, pending, { hasBrowser, aospSource: args["aosp-source"], nodeLayer });
 
     if (target.isPixel && (args["ota-enabled"] || args["ota-manifest"] !== undefined || args["ota-cert"] !== undefined)) {
       if (!args["ota-cert"]) throw new Error("OS OTA enrollment requires --ota-cert <releasekey.x509.pem>");
@@ -501,4 +516,6 @@ async function run(): Promise<void> {
   );
 }
 
-await run();
+if (import.meta.main) {
+  await run();
+}

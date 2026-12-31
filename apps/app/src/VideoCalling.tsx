@@ -1,5 +1,5 @@
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Someone asks to join"; spec/shared/calling.md, "Story: Get help from Grace Help"
-import { personOf } from "@repo/shared";
+import { othersOnCall, personOf } from "@repo/shared";
 import { Alert, AppWindow, Avatar, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, ListRow, PageHeading, PageText, Panel, SettingsSwitchRow, SignalBadge } from "@repo/ui";
 import { Mic, MicOff, MonitorUp, PhoneOff, UserPlus, Video, VideoOff } from "lucide-react";
 import { useCallback, useState } from "react";
@@ -113,12 +113,13 @@ function LiveCallStage({
   const sharing = isRemoteStopPillVisible(remote.sharePhase);
   const shareViewers = remote.joined.filter((id) => id !== "senior" && (remote.seeScreen.includes(id) || id === "graceHelp"));
   const graceHelpInCall = remote.joined.includes("graceHelp");
-  const remoteIds = remote.joined.filter((id) => id !== "senior").slice(0, 3);
+  const remoteIds = othersOnCall(remote).slice(0, 3);
   const extraTileIds = liveCall.tiles
     .map((tile) => tile.identity)
     .filter((identity) => !remoteIds.includes(identity))
     .slice(0, Math.max(0, 3 - remoteIds.length));
   const participantIds = [...remoteIds, ...extraTileIds];
+  const onCallNames = remoteIds.map((id) => personLabel(snapshot, id)).join(", ") || activeWithName;
   const displayParticipants = participantIds.length > 0 ? participantIds : [remote.withWhom || "primary"];
 
   const bindSelfVideo = useCallback((el: HTMLVideoElement | null) => {
@@ -132,7 +133,7 @@ function LiveCallStage({
           <div className="flex items-center gap-3">
             <SignalBadge tone="ok" size="sm">On call</SignalBadge>
             <PageHeading level="title">
-              {remoteIds.map((id) => personLabel(snapshot, id)).join(", ") || activeWithName}
+              {onCallNames}
             </PageHeading>
           </div>
           {livekit ? <SignalBadge tone="info" size="sm">Encrypted video</SignalBadge> : null}
@@ -140,14 +141,14 @@ function LiveCallStage({
 
         {micMuted ? (
           <Alert variant="info">
-            {activeWithName} can’t hear you while your microphone is muted.
+            {onCallNames} can’t hear you while your microphone is muted.
           </Alert>
         ) : null}
 
         <div className="relative overflow-hidden rounded-row bg-card p-4 shadow-tile">
           <div className={displayParticipants.length > 1 ? "grid grid-cols-1 gap-3 sm:grid-cols-2" : "grid grid-cols-1 gap-3"}>
             {displayParticipants.map((id, index) => {
-              const tile = liveCall.tiles.find((entry) => entry.identity === id) ?? (index === 0 ? liveCall.tiles[0] : undefined);
+              const tile = liveCall.tiles.find((entry) => entry.identity === id);
               return (
                 <RemoteParticipantTile
                   key={id}

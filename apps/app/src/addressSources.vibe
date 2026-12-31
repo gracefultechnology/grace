@@ -1,0 +1,21 @@
+// spec/app/execution.md, "The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it"
+import { billAvailable } from "../gen/app__calendar.effect.vibe"
+import { showsCalendar } from "../gen/app__calendars.effect.vibe"
+import type { Scene } from "./context.vibe"
+import { herWords } from "./openOffer.ts"
+import { HomeShortcuts } from "./shortcuts.vibe"
+import type { AddressSources } from "./siteAddress.ts"
+
+export effect function addressSources(look: (refreshPage?: boolean) => Scene!!) {
+  const homeShortcuts = try Effect.serviceOption(HomeShortcuts)
+  return effect (): AddressSources!! => {
+    const { workspace, registry, calendars } = try look(false)
+    const shortcuts = Option.isSome(homeShortcuts) ? (try homeShortcuts.value.get()).items : []
+    return {
+      bills: calendars.filter((calendar) => showsCalendar(registry, calendar.key)).flatMap(({ view }) => view.entries.filter(billAvailable)
+        .map(({ committed, identity }) => ({ title: committed.title, address: identity.billOrigin }))),
+      said: herWords(workspace.assistant.conversation.messages),
+      shortcuts: shortcuts.map(({ title, url }) => ({ title, address: url })),
+    }
+  }
+}

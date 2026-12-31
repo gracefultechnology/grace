@@ -1,0 +1,245 @@
+// spec/app/bills.md, "Story: Grace keeps one record of each of my bills"; spec/app/bills.md, "Story: Remind me before my bill is due"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import {
+  alikeBills,
+  billAt,
+  type BillFound,
+  type BillList,
+  billOf,
+  billReminderDay,
+  billsAreRead,
+  keepsWebsiteBill,
+  type KeptBill,
+  Machine as BillsMachine,
+  machine as billsMachine,
+  mayBePaid,
+  mayDenyABill,
+  payAnswer,
+  type PayAnswer,
+  reminderIsOver,
+  sameBillAs,
+} from "../gen/app__bills.effect.vibe"
+import { anotherDueDay } from "../gen/app__billKind.effect.vibe"
+import type { Outcome } from "../gen/app__commitment.effect.vibe"
+import type { Prep } from "../gen/app__prep.effect.vibe"
+import { Machine as Setup } from "../gen/app__setup.effect.vibe"
+import { mayRequestReasoning } from "../gen/app__shell.effect.vibe"
+import { Machine as Workspaces, type Workspace } from "../gen/app__workspace.effect.vibe"
+import { sentBy } from "./actors.auth.vibe"
+import { dollars, dayWords } from "./billFacts.ts"
+import { dayOf } from "./calendarWindow.vibe"
+import { CarePlatform } from "./carePlatform.vibe"
+import { reminderDate } from "./care/reminders.ts"
+import { hostBaseDomain, websiteAddress } from "./origin.ts"
+import { HomeShortcuts } from "./shortcuts.vibe"
+import { listOwners, Walkthrough } from "./walkthrough.vibe"
+
+const storedUnder = (owner: string) => `grace:bills:v1:${owner}`
+
+const StoredBill = Schema.Struct({
+  key: Schema.String, sources: Schema.mutable(Schema.Array(Schema.String)), payee: Schema.String, site: Schema.String, account: Schema.String, dueDay: Schema.Int,
+  amount: Schema.Struct({ known: Schema.Boolean, amount: Schema.Int }), amountsDiffer: Schema.Boolean, paysItself: Schema.Boolean, hers: Schema.Boolean, reminder: Schema.String,
+  result: Schema.Literals(["NotSubmitted", "Unknown", "Pending", "Scheduled", "Accepted", "Completed", "VerifiedFailure", "Returned"]),
+  reference: Schema.String, saidPaid: Schema.Boolean,
+})
+const StoredBills = Schema.fromJsonString(Schema.mutable(Schema.Array(StoredBill)))
+
+export service Bills {
+  readonly changes: Stream.Stream<BillList>
+  get(): BillList!!
+  answer(mention: BillFound, hers: boolean): boolean!!
+  sayPaid(billKey: string): boolean!!
+  remind(billKey: string): boolean!!
+  help(billKey: string): boolean!!
+}
+
+const answerWords: Record<PayAnswer, (bill: KeptBill) => string> = {
+  PaidOnRecord: ({ reference }) => `the website said it was paid${reference === "" ? "" : `, confirmation ${reference}`}`,
+  PaidInHerWords: () => "the person told you they paid it; you have not seen the website say so",
+  PaymentOnItsWay: ({ reference }) => `the website said a payment is on its way${reference === "" ? "" : `, confirmation ${reference}`}`,
+  PaymentNotSure: () => "a payment may have been sent and its result is not known, so the website comes first before paying again",
+  PaymentFailed: () => "the website said the payment did not go through",
+  NoPaymentKnown: () => "you have no record of a payment",
+}
+const billsAlwaysTold = 12
+const mostBillsTold = 30
+const everyCompany = /^(?:the|and|bill|bills|company|corp|inc|llc|co)$/u
+const wordsIn = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 2 && !everyCompany.test(word))
+
+// spec/app/bills.md, "Grace says she has no record of a bill only when she was told every bill"
+export function billsTold(list: BillList, quoted: (text: string) => string, asked = ""): readonly string[] {
+  if (!billsAreRead(list)) return ["You could not look at the person’s bills yet. If they ask about a bill or whether they paid one, say you can’t look at their bills right now, and never say you have no record of it."]
+  const said = new Set(wordsIn(asked))
+  const firstOf = (bill: KeptBill) => wordsIn(`${bill.payee} ${bill.site.split(".")[0]}`).some((word) => said.has(word)) ? 0 : mayBePaid(bill) || bill.paysItself ? 2 : 1
+  const all = list.bills.filter((bill) => bill.hers).toSorted((a, b) => firstOf(a) - firstOf(b) || b.dueDay - a.dueDay)
+  const hers = all.slice(0, Math.min(mostBillsTold, Math.max(billsAlwaysTold, all.filter((bill) => firstOf(bill) < 2).length)))
+  const rest = mayDenyABill(list, all.length, hers.length) ? "For any other bill, say you don’t have a record of it."
+    : `These are not all of them: ${all.length - hers.length} more are kept that you are not shown. If the person asks about a bill that is not here, never say you have no record of it; ask which company and which month it was.`
+  if (hers.length === 0) return ["You have no record of any bill of the person’s. If they ask whether they paid one, say you don’t have a record of it."]
+  return [`Bills the person said are theirs: ${hers.map((bill) => `${quoted(bill.payee)}${bill.amount.known ? ` ${dollars(bill.amount.amount)}` : ""}${bill.dueDay > 0 ? ` due ${dayWords(bill.dueDay)}` : ""}: ${answerWords[payAnswer(bill)](bill)}`).join("; ")}. ${rest}`]
+}
+
+// spec/app/bills.md, "The website says how a payment ended, and her own word is kept apart as hers"
+export function resultsOf(w: Workspace, list: BillList, dayShown: Readonly<Record<string, number>> = {}) {
+  return [w.commitment, ...w.otherCommitments].flatMap(({ key, attempt, dispatched, result, reference }): { billKey: string; dueDay: number; result: Outcome; reference: string }[] => {
+    const dueDay = dayShown[key.ref] ?? 0
+    const kept = billOf(list, key.ref)
+    return key.kind === "BillPay" && key.owner === list.owner && kept.key !== "" && kept.hers && attempt > 0 && dispatched && !anotherDueDay(kept.dueDay, dueDay) &&
+      result !== "NotSubmitted" && (kept.result !== result || kept.reference !== reference) ? [{ billKey: kept.key, dueDay, result, reference }] : []
+  })
+}
+
+// spec/app/bills.md, "A bill she checked on the company's website is kept too, so its payment is remembered"
+export function websiteBillOf({ key, facts, factsConfirmed }: Prep, payee: (site: string) => string): BillFound | undefined {
+  const url = URL.parse(key.origin)
+  if (key.kind !== "BillPay" || !factsConfirmed || facts.tag !== "BillRead" || url === null) return undefined
+  const { bill } = facts
+  const site = hostBaseDomain(url.hostname)
+  return { ref: key.ref, payee: payee(site), site, account: /^\d{4}$/u.test(key.account) ? key.account : "", dueDay: bill.dueDay,
+    amount: bill.statement, paysItself: false }
+}
+
+const billsImpl = Layer.effect(Bills, effect {
+  const machine = try BillsMachine
+  const store = try KeyValueStore.KeyValueStore
+  const setup = try Setup
+  const workspace = try Workspaces
+  const care = try CarePlatform
+  const shortcuts = try HomeShortcuts
+  const walkthrough = try Walkthrough
+  const gate = try Semaphore.make(1)
+  const signedInOwner = try Ref.make("")
+  const dayShown = try Ref.make<Readonly<Record<string, number>>>({})
+
+  effect function keep(before: BillList) {
+    const { owner, bills } = try machine.get()
+    const saved = store.set(storedUnder(owner), JSON.stringify(bills)) catch () => false
+    if (saved !== false) return true
+    machine.send({ type: "openBills", owner: before.owner, savedBills: before.bills }, sentBy("BillHost")) catch () => undefined
+    return false
+  }
+
+  // spec/app/bills.md, "A bill is kept only on her own answer, and each bill once"
+  effect function openList() {
+    const owner = try Ref.get(signedInOwner)
+    const shown = (try machine.get()).owner
+    if (shown === owner) return
+    const opened = effect {
+      const raw = try store.get(storedUnder(owner))
+      const savedBills = raw === undefined ? [] : try Schema.decodeUnknownEffect(StoredBills)(raw)
+      try machine.send({ type: "openBills", owner, savedBills }, sentBy("BillHost"))
+      return true
+    } catch () => false
+    if (!opened && shown !== "") machine.send({ type: "openBills", owner: "", savedBills: [] }, sentBy("BillHost")) catch () => undefined
+  }
+
+  const withTheList = <A, E, R>(work: Effect.Effect<A, E, R>) => gate.withPermit(Effect.andThen(openList(), work))
+
+  effect function takeAway(billKey: string) {
+    const before = try machine.get()
+    const { reminder } = billAt(before, billKey)
+    const dropped = machine.send({ type: "dropReminder", billKey }, sentBy("BillHost")) catch () => undefined
+    if (dropped === undefined || !(try keep(before))) return
+    if ((try care.snapshot()).reminders.some(({ id }) => id === reminder)) try care.deleteTabletReminder(reminder)
+  }
+
+  effect function endReminders() {
+    for (const bill of (try machine.get()).bills) if (reminderIsOver(bill)) try takeAway(bill.key)
+  }
+
+  effect function answer(mention: BillFound, hers: boolean) {
+    const before = try machine.get()
+    const { reminder } = sameBillAs(before, mention)
+    const answered = machine.send({ type: "answerBill", mention, hers }, sentBy("BillPerson")) catch () => undefined
+    if (answered === undefined || !(try keep(before))) return false
+    if (reminder !== "" && mention.paysItself) try care.deleteTabletReminder(reminder)
+    return true
+  }
+
+  // spec/app/bills.md, "A bill she checked on the company's website is kept too, so its payment is remembered"
+  effect function keepChecked(prep: Prep) {
+    const list = try machine.get()
+    const { items } = try shortcuts.get()
+    const mention = websiteBillOf(prep, (site) => items.find(({ domain }) => domain === site)?.title ?? site)
+    if (mention !== undefined && mention.dueDay > 0) try Ref.update(dayShown, (days) => ({ ...days, [mention.ref]: mention.dueDay }))
+    if (mention !== undefined && prep.key.owner === list.owner && keepsWebsiteBill(list, mention)) try answer(mention, true)
+  }
+
+  effect function sayPaid(ref: string) {
+    const before = try machine.get()
+    const billKey = billOf(before, ref).key
+    const said = machine.send({ type: "sayPaid", billKey }, sentBy("BillPerson")) catch () => undefined
+    if (said === undefined || !(try keep(before))) return false
+    try endReminders()
+    return true
+  }
+
+  effect function record(w: Workspace) {
+    for (const { billKey, dueDay, result, reference } of resultsOf(w, try machine.get(), try Ref.get(dayShown))) {
+      const before = try machine.get()
+      const recorded = machine.send({ type: "recordResult", billKey, dueDay, result, reference }, sentBy("BillHost")) catch () => undefined
+      if (recorded !== undefined) try keep(before)
+    }
+    try endReminders()
+  }
+
+  // spec/app/bills.md, "A reminder comes three days before, once, only on her tap, and ends when the bill is paid"
+  effect function remind(billKey: string) {
+    const known = (try care.snapshot()).reminders.map(({ id }) => id)
+    const kept = billAt(try machine.get(), billKey)
+    if (kept.reminder !== "" && !known.includes(kept.reminder)) try takeAway(billKey)
+    const before = try machine.get()
+    const bill = billAt(before, billKey)
+    const today = dayOf(try Clock.currentTimeMillis)
+    if (bill.key === "" || bill.reminder !== "" || bill.dueDay <= today || mayBePaid(bill) || bill.paysItself || !bill.hers) return false
+    const startDate = try sync(() => reminderDate(billReminderDay(bill.dueDay, today)))
+    const after = try care.addTabletReminder({
+      title: `${bill.payee} bill${bill.amount.known ? `, ${dollars(bill.amount.amount)}` : ""}`,
+      timeLabel: "9:00 am", startDate, recurrence: "Once", tellFamily: false, notes: `Due ${dayWords(bill.dueDay)}.`,
+    })
+    const added = after.reminders.find(({ id }) => !known.includes(id))
+    if (added === undefined) return false
+    const reminded = machine.send({ type: "keepReminder", billKey, reminder: added.id, today }, sentBy("BillPerson")) catch () => undefined
+    if (reminded !== undefined && (try keep(before))) return true
+    try care.deleteTabletReminder(added.id)
+    return false
+  }
+
+  // spec/app/bills.md, "Help me pay opens an address from her own Home shortcuts, never one from the email"
+  effect function help(billKey: string) {
+    const list = try machine.get()
+    const bill = billAt(list, billKey)
+    const shortcut = (try shortcuts.get()).items.find(({ domain }) => domain === bill.site)
+    if (bill.key === "" || !bill.hers || bill.paysItself || mayBePaid(bill) || shortcut === undefined || websiteAddress(shortcut.url) === undefined ||
+      alikeBills(list, { ...bill, ref: bill.key }).some(mayBePaid)) return false
+    const { device, assistant } = try workspace.get()
+    if (device.connectivity !== "Online" || !mayRequestReasoning(device)) {
+      if (device.surface !== "Browser" && (workspace.send({ type: "visit", destination: "Browser" }, sentBy("Person")) catch () => undefined) === undefined) return false
+      return (workspace.send({ type: "changePage", browserInput: { tag: "Navigate", url: shortcut.url } }, sentBy("Person")) catch () => undefined) !== undefined
+    }
+    if (assistant.presentation === "Closed") {
+      const opened = workspace.send({ type: "openGrace" }, sentBy("Person")) catch () => undefined
+      if (opened === undefined) return false
+      workspace.send({ type: "interact", input: { tag: "Resize", expanded: false } }, sentBy("Person")) catch () => undefined
+    }
+    return try walkthrough.begin({ kind: "PayBill", goal: `Pay the ${bill.payee} bill`, owner: list.owner, ref: bill.key, dueDay: bill.dueDay, site: shortcut.url, name: bill.payee,
+      ...(bill.account === "" ? {} : { account: bill.account }) })
+  }
+
+  try fork.scoped Stream.runForEach(listOwners(setup), (owner) => gate.withPermit(Effect.andThen(Ref.set(signedInOwner, owner), openList())))
+  const places = Stream.changes(Stream.map(workspace.changes, ({ device, assistant }) => `${device.surface}/${assistant.presentation}`))
+  try fork.scoped Stream.runForEach(places, () => gate.withPermit(openList()))
+  try fork.scoped Stream.runForEach(workspace.changes, (w) => gate.withPermit(record(w)))
+  try fork.scoped Stream.runForEach(walkthrough.prepChanges, (prep) => withTheList(keepChecked(prep)))
+
+  return {
+    changes: machine.changes,
+    get: () => machine.get(),
+    answer: (mention, hers) => withTheList(answer(mention, hers)),
+    sayPaid: (billKey) => withTheList(sayPaid(billKey)),
+    remind: (billKey) => withTheList(remind(billKey)),
+    help,
+  }
+})
+
+export const bills = Layer.provideMerge(billsImpl, billsMachine())

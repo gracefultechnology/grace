@@ -1,16 +1,25 @@
 // @vitest-environment happy-dom
-// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
+// spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
 import { decodeServerFrame, validUplink } from "@elizaos/cloud";
 import { Effect, Latch, ManagedRuntime, SubscriptionRef } from "effect";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { joinLimitMs, speechFailureText, unfinishedWaitMs } from "../gen/app__conversation.ts";
+import { aloudLine } from "../gen/app__files.ts";
+import { Machine as Notices } from "../gen/app__notices.effect.vibe";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { canStartReadReview } from "../gen/app__workspace.ts";
 import { sentBy } from "../src/actors.auth.vibe";
 import { application } from "../src/app.vibe";
 import { Conversation } from "../src/conversation.vibe";
+import { alertOf } from "@repo/shared";
+import { CarePlatform } from "../src/carePlatform.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
+import type { FilesPort } from "../src/filesPlugin.ts";
+import { FileLibrary } from "../src/fileLibrary.vibe";
 import { SpeechActions } from "../src/graceSpeech.vibe";
+import type { LocalPiiPort } from "../src/localPii.vibe";
+import { PaperReading } from "../src/paperReading.vibe";
+import type { WakePort } from "../src/graceSpeechPlatform.ts";
 import { fixtureRelay, relayQueueFrames, speechMarks, speechUplink, spokenTurn } from "./speechRelay.ts";
 
 type Socket = InstanceType<ReturnType<typeof fixtureRelay>["Socket"]>;
@@ -19,7 +28,7 @@ const throughNetwork: typeof fetch = (input, init) => network.answer(input, init
 const margaretsAccount = "6b1f3c1e-5a0f-4b55-9a0e-0d5a2c9f7e11";
 const soon = <T>(read: () => T) => expect.poll(read, { timeout: 10_000, interval: 5 });
 
-async function talking(accountId?: string) {
+async function talking(accountId?: string, byWake = false, files?: FilesPort, localPii?: LocalPiiPort) {
   const speechPath = "/api/v1/voice/speech";
   const sessionId = (session: number) => `a0fe147c-3ee9-4e45-8104-e31cd1a2b6d${session}`;
   const sessions: string[] = [];
@@ -47,6 +56,14 @@ async function talking(accountId?: string) {
     createMediaStreamSource() { return node; }
     createScriptProcessor() { return script; }
     createGain() { return node; }
+    createBuffer(_channels: number, length: number) { return { duration: length / 16_000, getChannelData: () => new Float32Array(length) }; }
+    createBufferSource() {
+      const source: { onended: (() => void) | null } & Record<string, unknown> = {
+        onended: null, buffer: null, playbackRate: { value: 1 }, connect: () => undefined, disconnect: () => undefined, stop: () => undefined,
+        start: () => { void Promise.resolve().then(() => source.onended?.()); },
+      };
+      return source;
+    }
   });
   vi.stubGlobal("WebSocket", class extends relay.Socket {
     constructor(url: string) {
@@ -86,7 +103,19 @@ async function talking(accountId?: string) {
     }
     return Promise.resolve(new Response(null, { status: 404 }));
   };
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, cloud: { url: "https://cloud.example.test", key: "test" } }));
+  const wake: { generation: number | null; detected: ((value: unknown) => void) | undefined } = { generation: null, detected: undefined };
+  const wakeStatus = () => Promise.resolve({ available: true, permitted: true });
+  const wakePort: WakePort | undefined = byWake ? {
+    status: wakeStatus,
+    requestPermission: wakeStatus,
+    configure: ({ generation }) => { wake.generation = generation; return Promise.resolve(); },
+    chime: () => Promise.resolve(),
+    addListener: (event, callback) => {
+      if (event === "wakeDetected") wake.detected = callback;
+      return Promise.resolve({ remove: () => Promise.resolve() });
+    },
+  } : undefined;
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, files, localPii, cloud: { url: "https://cloud.example.test", key: "test" }, wake: wakePort }));
   onTestFinished(async () => {
     relay.ready?.openUnsafe();
     relay.connected?.openUnsafe();
@@ -138,6 +167,13 @@ async function talking(accountId?: string) {
     said: () => conversation().messages.map(({ text }) => text),
     socket: () => relay.sockets[relay.sockets.length - 1],
     talk: (told = true) => runtime.runPromise(Effect.flatMap(SpeechActions, (speech) => speech.talk(told ? { scope: accountId === undefined ? undefined : `web/${accountId}`, use: "talk" } : undefined))),
+    sayHeyGrace: async () => {
+      await send({ type: "closeGrace" }, "Person");
+      await soon(() => {
+        if (wake.generation !== null) wake.detected?.({ generation: wake.generation });
+        return conversation().voice;
+      }).toBe(true);
+    },
     speak: (frames: number) => {
       for (let frame = 0; frame < frames; frame++) {
         level++;
@@ -278,6 +314,44 @@ it.each([
   await respond("All right.", false);
   await Effect.runPromise(Effect.sleep(unfinishedWaitMs + 200));
   expect([said(), asks.length, conversation().interrupted, conversation().draft]).toEqual([["Call Anna", "Shall I call Anna?", "Not now", "All right."], 2, [], ""]);
+});
+
+// spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"; spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"
+it.each([
+  { ask: "Shall I call Susan?", chips: ["Yes, call Susan", "Not now"], cry: "I fell and I can't get up. Call Susan" },
+  { ask: "Do you need help with your email?", chips: ["Yes, help me", "Not now"], cry: "I need help" },
+])("“$cry”, said while Grace waits for an answer, is answered at once and Susan is told", async ({ ask, chips, cry }) => {
+  const { relay, asks, runtime, talk, speak, said, send, state, conversation } = await talking();
+  await send({ type: "changePreferences", settings: { ...state().preferences.session, voiceOutput: false } }, "Person");
+  relay.turns = spokenTurn("Read my email");
+  await talk();
+  await soon(() => { speak(1); return asks.length; }).toBe(1);
+  await send({ type: "interact", input: { tag: "Respond", token: conversation().generation, text: ask, isQuestion: true, answers: chips, audible: false } }, "Host");
+  relay.turns = spokenTurn(cry);
+  await soon(() => { speak(1); return said().slice(2); }).toEqual([cry, expect.stringMatching(/use your phone now\. I'm letting Susan know\./)]);
+  await expect.poll(async () => {
+    const { circle } = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+    return [alertOf(circle, "HelpAsked").tag, asks.length];
+  }).toEqual(["AlertSent", 1]);
+});
+
+// spec/app/conversation.md, "Unusable speech gets one repeat request and then stops listening"
+it("With Grace's voice off, an unclear answer is asked for again in writing while she still listens, and only the second turns the microphone off", async () => {
+  const { relay, asks, talk, speak, said, send, state, conversation } = await talking();
+  const chips = ["Yes, call Anna", "Not now"];
+  await send({ type: "changePreferences", settings: { ...state().preferences.session, voiceOutput: false } }, "Person");
+  relay.turns = spokenTurn("Ring someone");
+  await talk();
+  await soon(() => { speak(1); return asks.length; }).toBe(1);
+  await send({ type: "interact", input: { tag: "Respond", token: conversation().generation, text: "Shall I call Anna?", isQuestion: true, answers: chips, audible: false } }, "Host");
+  relay.turns = spokenTurn("Call Anna");
+  await soon(() => { speak(1); return said().slice(2); }).toEqual(["Call Anna", "I didn't catch your answer. Could you say it again, or tap it?"]);
+  expect([conversation().turn, conversation().voice, conversation().answers]).toEqual(["Listening", true, chips]);
+  relay.turns = spokenTurn("Call Anna");
+  await soon(() => { speak(1); return said().slice(4); }).toEqual(["Call Anna", "Tap your answer, or tap Talk to try again."]);
+  expect([conversation().turn, conversation().voice, conversation().answers, relay.sockets.length, asks.length]).toEqual(["Ready", false, chips, 1, 1]);
+  await Effect.runPromise(Effect.sleep("200 millis"));
+  expect([conversation().draft, said().filter((text) => text === "Call Anna").length]).toEqual(["", 2]);
 });
 
 // spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"
@@ -425,6 +499,28 @@ it("Words said before a slow service listens are each heard once, in order", asy
 });
 
 // spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
+it("Talking for more than a minute, from before the service listens, is all heard once and in order", async () => {
+  const { relay, socket, talk, speak, levels, said, conversation } = await talking();
+  const frameMs = 64;
+  let at = performance.now();
+  vi.spyOn(performance, "now").mockImplementation(() => at);
+  relay.connected = Latch.makeUnsafe();
+  await talk();
+  speak(10);
+  await soon(() => relay.sockets.length).toBe(1);
+  relay.connected.openUnsafe();
+  await soon(() => { speak(1); return levels.length; }).toBeGreaterThan(0);
+  const early = levels.length;
+  const frames = Math.ceil(70_000 / frameMs);
+  for (let frame = 0; frame < frames; frame++) {
+    at += frameMs;
+    speak(1);
+  }
+  expect([socket().readyState, levels.length, levels.every((level, index) => level === index + 1)]).toEqual([1, early + frames, true]);
+  expect([conversation().voice, said()]).toEqual([true, []]);
+});
+
+// spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
 it("Words a slow connection cannot carry wait in order, and past the limit she is told the service is busy", async () => {
   const { relay, socket, talk, speak, levels, said, conversation, send, microphones } = await talking();
   await talk();
@@ -481,14 +577,15 @@ it.each([
 });
 
 // spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
-it("Words still waiting when her turn ends never reach the service after Grace replies", async () => {
-  const { relay, socket, talk, speak, levels, conversation, state, send, sessions } = await talking();
+it.each(["Talk", "Hey Grace"])("Words still waiting when her turn ends never reach the service after Grace replies, started with %s", async (start) => {
+  const { relay, socket, talk, sayHeyGrace, speak, levels, conversation, state, send, sessions } = await talking(undefined, start === "Hey Grace");
   relay.holdComplete = true;
   const reply = (audible: boolean) => send({ type: "interact", input: {
     tag: "Respond", token: conversation().generation, text: "Shall I call Anna?", isQuestion: true, answers: ["Yes, call Anna", "Not now"], audible,
   } }, "Host");
-  await talk();
+  await (start === "Talk" ? talk() : sayHeyGrace());
   await soon(() => { speak(1); return relay.heardFrames; }).toBeGreaterThan(0);
+  const { finishes } = relay;
   relay.uplinkHeld = true;
   speak(100);
   const spoken = levels.length + 100;
@@ -499,7 +596,7 @@ it("Words still waiting when her turn ends never reach the service after Grace r
   await reply(true);
   relay.uplinkHeld = false;
   socket().drain();
-  await soon(() => { socket().drain(); return relay.finishes; }).toBe(1);
+  await soon(() => { socket().drain(); return relay.finishes; }).toBe(finishes + 1);
   await soon(() => { speak(1); return levels.at(-1) ?? 0; }).toBeGreaterThan(spoken);
   expect(conversation().turn).toBe("Speaking");
   expect(levels.filter((level) => level > accepted && level <= spoken)).toEqual([]);
@@ -507,8 +604,9 @@ it("Words still waiting when her turn ends never reach the service after Grace r
   relay.release();
   await soon(() => conversation().turn).toBe("Ready");
   relay.connected = Latch.makeUnsafe();
+  const next = `opened ${relay.sockets.length + 1}`;
   await talk();
-  await soon(() => sessions).toContain("opened 2");
+  await soon(() => sessions).toContain(next);
   await send({ type: "changePreferences", settings: { ...state().preferences.session, voiceOutput: false } }, "Person");
   speak(5);
   const before = levels.length;
@@ -781,4 +879,112 @@ it("The test relay hears audio only after connected, in the chunks and the one m
   full.connect();
   expect(Array.from({ length: 600 }, () => full.admit(3200, 59_999)).every((verdict) => verdict === "heard")).toBe(true);
   expect([full.admit(2, 59_999), full.admit(3200, 60_000)]).toEqual(["refused", "heard"]);
+});
+
+it('Read it to me says the words of the page on screen in the cloud voice, stops when she turns the page, and says why a page is not read (spec/app/files.md, "Story: Look at my photos and have my papers read to me")', async () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const hides: { gate: Promise<void>; asked: number; outcome: "checked" | "unavailable" } = { gate: Promise.resolve(), asked: 0, outcome: "checked" };
+  const pages: Record<number, string> = { 1: "Riverside Electric. Account number 4400 1234 5678 Amount due $68.40. Due December 28. Write to 14 Elm Street or call 800-555-0142.", 2: "How to read your meter.", 3: "", 4: "Your diagnosis is type 2 diabetes.", 5: "HIV test result: positive", 6: "" };
+  const unused = () => Promise.reject(new Error("unused"));
+  let opened = 0;
+  const { relay, runtime, send, connect } = await talking("margaret", false, {
+    open: () => Promise.resolve({ lease: `22222222-2222-4222-8222-${String(++opened).padStart(12, "0")}` }),
+    close: () => Promise.resolve(),
+    list: () => Promise.resolve({ entries: [{ id, name: "Bill.pdf", kind: "pdf", pages: 6, savedAt: Date.UTC(2026, 11, 1) }], damaged: 0 }),
+    preview: ({ page }) => Promise.resolve({ id, page, image: "data:image/jpeg;base64,/9j/4Q==" }),
+    pageText: ({ page }) => Promise.resolve({ id, page, text: pages[page], looked: page !== 6 }),
+    content: unused, saveAttachments: unused, remove: unused, restore: unused, forget: unused,
+  }, {
+    warmPii: () => Promise.resolve(), unloadPii: () => Promise.resolve(),
+    redactKnownSecrets: async (text) => {
+      hides.asked += 1;
+      await hides.gate;
+      return { redacted: text, replacementCount: 0, outcome: hides.outcome };
+    },
+  });
+  relay.sendAudio = true;
+  await send({ type: "closeGrace" }, "Person");
+  await send({ type: "visit", destination: "Documents" }, "Person");
+  const files = runtime.runSync(Effect.service(FileLibrary));
+  const reader = runtime.runSync(Effect.service(PaperReading));
+  const paper = () => runtime.runSync(SubscriptionRef.get(reader.state));
+  const shown = () => { const now = runtime.runSync(files.get()); return now.kind === "ready" && now.model.contentReady ? now.model.page : now.kind; };
+  const says = (ending: Parameters<typeof aloudLine>[0]) => soon(() => paper().line).toBe(aloudLine(ending));
+  const turn = async (page: number) => {
+    await runtime.runPromise(files.run({ kind: "page", direction: 1 }));
+    await soon(shown).toBe(page);
+  };
+  await soon(() => { const now = runtime.runSync(files.get()); return now.kind === "ready" && now.model.loaded; }).toBe(true);
+  await runtime.runPromise(files.run({ kind: "open", id }));
+  await soon(shown).toBe(1);
+  // spec/app/files.md, "Help me pay this bill is offered only when the page she is looking at says an amount to pay"
+  await soon(() => paper().pays).toBe(true);
+  expect(paper().gist).toEqual({ file: id, amounts: ["$68.40"], dates: ["December 28"] });
+  await runtime.runPromise(reader.readAloud());
+  await soon(() => relay.phrases.join(" ")).toBe(pages[1].replace("4400 1234 5678", "hidden"));
+  await soon(() => paper().aloud.page).toBe(0);
+  expect(paper().line).toBe("");
+  // spec/app/files.md, "Reading aloud ends with the page, and says plainly when it cannot be done"
+  relay.holdComplete = true;
+  await runtime.runPromise(reader.readAloud());
+  await soon(() => relay.finishes).toBe(2);
+  expect(paper().aloud).toEqual({ file: id, page: 1 });
+  await runtime.runPromise(reader.stop());
+  expect(paper()).toMatchObject({ aloud: { file: "", page: 0 }, line: "" });
+  await soon(() => relay.sockets.at(-1)?.readyState).toBe(3);
+
+  const waiting = Promise.withResolvers<undefined>();
+  hides.gate = waiting.promise.then(() => undefined);
+  const { asked } = hides;
+  await runtime.runPromise(reader.readAloud());
+  await soon(() => hides.asked).toBe(asked + 1);
+  await runtime.runPromise(reader.readAloud());
+  await soon(() => hides.asked).toBe(asked + 2);
+  waiting.resolve(undefined);
+  await soon(() => relay.finishes).toBe(3);
+  expect(relay.sockets.length).toBe(3);
+  await runtime.runPromise(Effect.flatMap(Notices, (notices) =>
+    Effect.andThen(notices.send({ type: "remindDue", subject: "Take a walk" }, sentBy("App")), notices.send({ type: "speakDueReminder" }, sentBy("App")))));
+  await soon(() => paper().aloud.page).toBe(0);
+  expect(paper().line).toBe("");
+  await soon(() => relay.sockets.map(({ readyState }) => readyState)).toEqual([3, 3, 3]);
+  expect(paper().aloud.page).toBe(0);
+
+  await runtime.runPromise(reader.readAloud());
+  await soon(() => relay.finishes).toBe(4);
+  await turn(2);
+  await soon(() => paper().aloud.page).toBe(0);
+  await soon(() => relay.sockets.at(-1)?.readyState).toBe(3);
+  await soon(() => paper().pays).toBe(false);
+  await turn(3);
+  await runtime.runPromise(reader.readAloud());
+  await says("AloudNoWords");
+  await turn(4);
+  await runtime.runPromise(reader.readAloud());
+  await says("AloudAboutHealth");
+  await turn(5);
+  await runtime.runPromise(reader.readAloud());
+  await says("AloudAboutHealth");
+  await turn(6);
+  await runtime.runPromise(reader.readAloud());
+  await says("AloudWordsUnknown");
+  await runtime.runPromise(files.run({ kind: "page", direction: -1 }));
+  await soon(shown).toBe(5);
+  await runtime.runPromise(files.run({ kind: "page", direction: -1 }));
+  await soon(shown).toBe(4);
+  await runtime.runPromise(files.run({ kind: "page", direction: -1 }));
+  await soon(shown).toBe(3);
+  await runtime.runPromise(files.run({ kind: "page", direction: -1 }));
+  await soon(shown).toBe(2);
+  // spec/app/localPii.md, "A turn that could not be checked for her saved passwords is not sent"
+  hides.outcome = "unavailable";
+  const checks = hides.asked;
+  await runtime.runPromise(reader.readAloud());
+  await says("AloudFailed");
+  expect(hides.asked).toBe(checks + 2);
+  hides.outcome = "checked";
+  await connect("Offline");
+  await runtime.runPromise(reader.readAloud());
+  await says("AloudNoInternet");
+  expect(relay.sockets.length).toBe(4);
 });

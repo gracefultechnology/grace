@@ -177,9 +177,12 @@
           "reportHomeHazard",
           "askSusanForHelp",
           "askFamilyForHelp",
-          "addReminder"
+          "addReminder",
+          "changeReminder",
+          "deleteReminder",
+          "keepForLater"
         ],
-        "becomes": "spec/app/workspace.md replyControls care actions (music and stations, reminders, and tap-only family call and hazard controls); Rides, Delivery, Medicines, Home Services, Videos, Passwords, and Home shortcuts stay tap-confirmed on their own surfaces"
+        "becomes": "spec/app/workspace.md replyControls care actions (music and stations, reminders, website tasks kept for later, and tap-only family call and hazard controls); Rides, Delivery, Medicines, Home Services, Videos, Passwords, and Home shortcuts stay tap-confirmed on their own surfaces"
       }
     },
     "upstream": {

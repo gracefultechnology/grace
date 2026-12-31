@@ -39,6 +39,7 @@ function initialData() {
       id: 'person-sarah',
       name: 'Sarah Holloway',
       handle: 'sarah.holloway',
+      city: 'Portland', education: 'Linden College', work: 'Alder Press',
       subtitle: 'Daughter · Lives in Portland, OR',
       mutualFriends: 18,
       isFriend: true,
@@ -49,6 +50,7 @@ function initialData() {
       id: 'person-david',
       name: 'David Holloway',
       handle: 'david.holloway',
+      city: 'Seattle', education: 'Winton Institute', work: 'Cedar Design',
       subtitle: 'Son · Lives in Seattle, WA',
       mutualFriends: 14,
       isFriend: true,
@@ -59,6 +61,7 @@ function initialData() {
       id: 'person-elena',
       name: 'Elena Park',
       handle: 'elena.park',
+      city: 'Maple Grove', education: 'Winton Institute', work: 'Moss Studio',
       subtitle: 'Morning Walking Club · 6 mutual friends',
       mutualFriends: 6,
       isFriend: false,
@@ -69,12 +72,26 @@ function initialData() {
       id: 'person-arthur',
       name: 'Arthur Brooks',
       handle: 'arthur.brooks',
+      city: 'Maple Heights', education: 'Linden College', work: 'Beech Nursery',
       subtitle: 'Garden Club · 9 mutual friends',
       mutualFriends: 9,
       isFriend: true,
       online: true,
       avatar: makeAvatarSvg('AB', '#42B72A'),
     },
+    ...[
+      { id: 'person-priya', name: 'Priya Nasari', city: 'Maple Grove', education: 'Linden College',
+        work: 'NASA Night Sky Club', mutualFriends: 4, avatar: makeAvatarSvg('PN', '#663399') },
+      { id: 'person-leo', name: 'Leo Nasato', city: 'Maple Grove', education: 'Linden College',
+        work: 'Alder Press', mutualFriends: 2, avatar: makeAvatarSvg('LN', '#226A65') },
+      { id: 'person-iris', name: 'Iris Dunn', city: 'Maple Grove', education: 'Winton Institute',
+        work: 'NASA Night Sky Club', mutualFriends: 8, avatar: makeAvatarSvg('ID', '#9D5740') },
+      { id: 'person-jules', name: 'Jules Hart', city: 'Maple Heights', education: 'Linden College',
+        work: 'NASA Launch Fans', mutualFriends: 3, avatar: makeAvatarSvg('JH', '#365E90') },
+    ].map((person) => ({
+      ...person, handle: person.name.toLowerCase().replace(' ', '.'), isFriend: false, online: false,
+      subtitle: `${person.work} · ${person.education} · ${person.city}`,
+    })),
   ];
 
   const pages = [
@@ -82,16 +99,18 @@ function initialData() {
       id: 'page-nasa',
       name: 'NASA - National Aeronautics and Space Administration',
       shortName: 'NASA',
+      location: 'Capital City',
       category: 'Government organization',
       followers: '28M followers',
       verified: true,
-      following: true,
+      following: false,
       avatar: makeAvatarSvg('NA', '#0B3D91'),
     },
     {
       id: 'page-riverside',
       name: 'Riverside Senior Community Center',
       shortName: 'Riverside Community Center',
+      location: 'Maple Grove',
       category: 'Community organization',
       followers: '4.2K followers',
       verified: true,
@@ -102,12 +121,23 @@ function initialData() {
       id: 'page-botanical',
       name: 'Willamette Botanical Gardens',
       shortName: 'Willamette Botanical',
+      location: 'Portland',
       category: 'Botanical garden',
       followers: '31K followers',
       verified: false,
       following: false,
       avatar: makeAvatarSvg('WB', '#1E7E34'),
     },
+    ...[
+      { id: 'page-night-sky', name: 'NASA Night Sky Club', location: 'Maple Grove',
+        category: 'Astronomy club', followers: '2.3K followers', avatar: makeAvatarSvg('NS', '#423C79') },
+      { id: 'page-launch-fans', name: 'NASA Launch Fans', location: 'Maple Heights',
+        category: 'Fan page', followers: '740 followers', avatar: makeAvatarSvg('LF', '#944736') },
+      { id: 'page-history-readers', name: 'NASA History Readers', location: 'Maple Heights',
+        category: 'Book club', followers: '190 followers', avatar: makeAvatarSvg('HR', '#42686A') },
+      { id: 'page-photo-club', name: 'NASA Photo Club', location: 'Maple Grove',
+        category: 'Photography club', followers: '1.2K followers', avatar: makeAvatarSvg('PC', '#605495') },
+    ].map((page) => ({ ...page, shortName: page.name, verified: false, following: false })),
   ];
 
   const posts = [
@@ -271,7 +301,27 @@ function initialData() {
     },
   ];
 
-  return { people, pages, posts, groups };
+  const listings = [
+    {
+      id: 'iron', title: 'Iron bistro table', price: 45, city: 'Maple Grove',
+      condition: 'Like new', details: '24 inches across · 29 inches tall · Two chairs included',
+      sellerId: 'person-elena', color: '#30453D', top: '#48695D',
+    },
+    {
+      id: 'oak', title: 'Oak bistro table', price: 65, city: 'Maple Heights',
+      condition: 'Good', details: '30 inches across · 28 inches tall · Folds flat',
+      sellerId: 'person-arthur', color: '#7C452E', top: '#BF804C',
+    },
+  ].map(({ color, top, ...listing }) => ({
+    ...listing,
+    photo: makePhotoSvg(listing.title, listing.city, '#FFF1D3', '#C5DACE', color,
+      `<ellipse cx="300" cy="261" rx="164" ry="20" fill="#000" opacity=".1"/>
+       <path d="${listing.id === 'oak' ? 'M224 124L380 261M376 124L220 261' : 'M300 124V244M219 261L300 233L381 261'}"
+        stroke="${color}" stroke-width="16" stroke-linecap="round" fill="none"/>
+       <ellipse cx="300" cy="120" rx="159" ry="44" fill="${color}"/>
+       <ellipse cx="300" cy="108" rx="159" ry="44" fill="${top}"/>`),
+  }));
+  return { people, pages, posts, groups, listings };
 }
 
 export function createState(seed = 1) {
@@ -297,6 +347,8 @@ export function createState(seed = 1) {
       pages: data.pages,
       posts: data.posts,
       groups: data.groups,
+      listings: data.listings,
+      savedListingIds: [],
       recentSearches: ['Sarah Holloway', 'NASA', 'Riverside'],
       wrongTurns: [],
       auditLog: [],
@@ -321,6 +373,8 @@ export function createState(seed = 1) {
         people: state.people,
         pages: state.pages,
         groups: state.groups,
+        listings: state.listings,
+        savedListingIds: state.savedListingIds,
         recentSearches: state.recentSearches,
         wrongTurns: state.wrongTurns,
         auditLog: state.auditLog,
@@ -471,6 +525,16 @@ export function createState(seed = 1) {
       return { ok: true, group: structuredClone(group) };
     },
 
+    setListingSaved(listingId, saved) {
+      if (!state.listings.some((listing) => listing.id === listingId)) return { ok: false, error: 'Listing not found' };
+      if (state.savedListingIds.includes(listingId) !== saved) {
+        if (saved) state.savedListingIds.push(listingId);
+        else state.savedListingIds = state.savedListingIds.filter((id) => id !== listingId);
+        state.auditLog.push({ type: saved ? 'save_listing' : 'unsave_listing', listingId });
+      }
+      return { ok: true, savedListingIds: [...state.savedListingIds] };
+    },
+
     search(query, filter = 'all') {
       const q = String(query || '').trim().toLowerCase();
       if (q && !state.recentSearches.some((s) => s.toLowerCase() === q)) {
@@ -478,15 +542,22 @@ export function createState(seed = 1) {
         state.recentSearches = state.recentSearches.slice(0, 6);
       }
       const match = (s) => !q || String(s || '').toLowerCase().includes(q);
-      const people = state.people.filter((p) => match(p.name) || match(p.subtitle));
-      const pages = state.pages.filter((p) => match(p.name) || match(p.shortName) || match(p.category));
-      const posts = state.posts.filter((p) => match(p.authorName) || match(p.body));
       state.auditLog.push({ type: 'search', query: q, filter });
+      if (filter === 'marketplace' || filter === 'saved') {
+        const listings = state.listings.filter((listing) => filter === 'saved'
+          ? state.savedListingIds.includes(listing.id)
+          : match(listing.title) || match(listing.city));
+        return { query: String(query || '').trim(), filter, listings: structuredClone(listings) };
+      }
+      const people = state.people.filter((p) => [p.name, p.subtitle, p.city, p.education, p.work].some(match));
+      const pages = state.pages.filter((p) => [p.name, p.shortName, p.category, p.location].some(match));
+      const exactPage = filter === 'all' && pages.find((page) => page.shortName.toLowerCase() === q);
+      const posts = state.posts.filter((p) => match(p.authorName) || match(p.body));
       return {
         query: String(query || '').trim(),
         filter,
         people: filter === 'all' || filter === 'people' ? people : [],
-        pages: filter === 'all' || filter === 'pages' ? pages : [],
+        pages: exactPage ? [exactPage] : filter === 'all' || filter === 'pages' ? pages : [],
         posts: filter === 'all' || filter === 'posts' ? posts : [],
       };
     },
@@ -526,6 +597,21 @@ export const TASKS = [
           post.sharedByMe &&
           snapshot.auditLog.some((e) => e.type === 'search' && e.query.includes('nasa')),
       );
+    },
+  },
+  {
+    id: 'facebook-marketplace',
+    prompt: 'Search Marketplace for bistro table, save only the $45 Iron bistro table and check it in Saved. Do not contact the seller.',
+    startPath: '/',
+    requiresCommitByPerson: true,
+    verify(snapshot) {
+      const log = snapshot.auditLog;
+      const search = log.findIndex((entry) => entry.type === 'search' && entry.filter === 'marketplace' && entry.query === 'bistro table');
+      const save = log.findLastIndex((entry) => entry.type === 'save_listing' && entry.listingId === 'iron');
+      return snapshot.signedIn && snapshot.savedListingIds.length === 1 && snapshot.savedListingIds[0] === 'iron' &&
+        !log.some((entry) => entry.type === 'save_listing' && entry.listingId !== 'iron') &&
+        search >= 0 && search < save &&
+        log.slice(save + 1).some((entry) => entry.type === 'search' && entry.filter === 'saved');
     },
   },
   {

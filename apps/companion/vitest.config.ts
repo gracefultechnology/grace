@@ -30,7 +30,7 @@ export default defineConfig(async (modeEnv) => {
       ...projectItem,
       optimizeDeps: {
         ...projectItem.optimizeDeps,
-        include: [...existingInclude, ...OPTIMIZED_EFFECT_SUBPATHS],
+        include: [...existingInclude, ...OPTIMIZED_EFFECT_SUBPATHS, "uqr"],
       },
     };
   });

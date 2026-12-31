@@ -69,6 +69,10 @@ function isKnownSpaRoute(pathname, state) {
     }
     return state.hasPost(postId) ? 'ok' : 'not-found';
   }
+  const tabMatch = pathname.match(/^\/([a-zA-Z0-9._]+)\/(reels|tagged|saved)\/?$/);
+  if (tabMatch) {
+    return state.hasProfile(tabMatch[1]) ? 'ok' : 'not-found';
+  }
   const handleMatch = pathname.match(/^\/([a-zA-Z0-9._]+)\/?$/);
   if (handleMatch && pathname !== '/stub' && pathname !== '/stub/') {
     return state.hasProfile(handleMatch[1]) ? 'ok' : 'not-found';
@@ -126,6 +130,14 @@ export async function handleRequest(req, res, state, ctx) {
   if (req.method === 'GET' && pathname === '/api/instagram/search') {
     requireSignedIn(state, cookies);
     sendJson(res, state.search(url.searchParams.get('q') || ''));
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/instagram/search/recent') {
+    requireSignedIn(state, cookies);
+    const result = state.openFromSearch((await readJsonBody(req)).handle);
+    if (!result.ok) throw new HttpFault(result.error, 404);
+    sendJson(res, result);
     return true;
   }
 

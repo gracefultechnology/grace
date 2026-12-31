@@ -26,6 +26,7 @@
     "lucide-react": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
+    "uqr": "catalog:",
     "vibelang-runtime": "0.0.13"
   },
   "devDependencies": {

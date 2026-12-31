@@ -34,7 +34,7 @@ export default vibestackConfig({
   tsx,
   own,
   untyped,
-  ignores: ["**/test/fixture/", "**/test/fixtures/", "prototype/", "vendor/", "apps/app/artifacts/", "apps/companion/ios/", "apps/companion/android/", ".worktrees/"],
+  ignores: ["**/test/fixture/", "**/test/fixtures/", "prototype/", "vendor/", "apps/app/artifacts/", "apps/companion/ios/", "apps/companion/android/", "apps/site/public/vendor/", ".worktrees/"],
   commented,
   scheduled,
   plugins: { js, tseslint, vibelang, react, reactHooks, refresh, tailwind },
@@ -59,6 +59,10 @@ export default vibestackConfig({
         }],
         "boundaries/no-unknown-dependencies": "error",
       },
+    },
+    {
+      files: ["apps/site/**/*.{js,mjs}"],
+      languageOptions: { globals: Object.fromEntries(["Buffer", "FormData", "Request", "Response", "TextDecoder", "TextEncoder", "URL", "atob", "btoa", "crypto", "document", "fetch", "process"].map((name) => [name, "readonly"])) },
     },
     {
       files: ["apps/app/src/**/*.{vibe,ts}"],

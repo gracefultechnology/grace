@@ -29,6 +29,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 @CapacitorPlugin(name = "GraceDevice")
 public class GraceDevicePlugin extends Plugin {
  private static final int MEDIA = AudioManager.STREAM_MUSIC;
+ private GraceDeviceVoice voice;
  private static final String VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION";
  private static final String MUTE_CHANGED = "android.media.STREAM_MUTE_CHANGED_ACTION";
  private static final String STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE";
@@ -69,10 +70,31 @@ public class GraceDevicePlugin extends Plugin {
   changes.addAction(GraceDeviceOwner.ACTION_REMOTE_LOCK_APPLIED);
   changes.addAction(GraceDeviceOwner.ACTION_REMOTE_WIPE_COMPLETED);
   ContextCompat.registerReceiver(getContext(), reports, changes, ContextCompat.RECEIVER_NOT_EXPORTED);
+  voice = new GraceDeviceVoice(getContext(), new GraceDeviceVoice.Events() {
+   @Override public void heard(String words) { notifyListeners("heard", new JSObject().put("text", words)); }
+   @Override public void sentence(int index) { notifyListeners("sentence", new JSObject().put("index", index)); }
+   @Override public void capturing(boolean on) { notifyListeners("capturing", new JSObject().put("on", on)); }
+   @Override public void spelled(int count, String kind) { notifyListeners("spelled", new JSObject().put("count", count).put("kind", kind)); }
+   @Override public void level(float level) { notifyListeners("level", new JSObject().put("level", level)); }
+   @Override public void partial(String words) { notifyListeners("partial", new JSObject().put("text", words)); }
+  });
  }
+
+ @PluginMethod public void voiceStatus(PluginCall call) { voice.status(call); }
+ @PluginMethod public void speak(PluginCall call) { voice.speak(call); }
+ @PluginMethod public void stopSpeaking(PluginCall call) { voice.stop(call); }
+ @PluginMethod public void listen(PluginCall call) { voice.listen(call); }
+ @PluginMethod public void stopListening(PluginCall call) { voice.stopListening(call); }
+ @PluginMethod public void noteTap(PluginCall call) {
+  String label = call.getString("label", "");
+  android.util.Log.i("GraceVoice", "tap \"" + (label.length() > 60 ? label.substring(0, 60) : label) + "\"");
+  call.resolve();
+ }
+ @PluginMethod public void clearSpelled(PluginCall call) { voice.clearSpelled(call); }
 
  @Override protected void handleOnDestroy() {
   getContext().unregisterReceiver(reports);
+  voice.destroy();
   hardeningExecutor.shutdownNow();
   super.handleOnDestroy();
  }
@@ -201,6 +223,20 @@ public class GraceDevicePlugin extends Plugin {
   });
  }
 
+ // spec/app/shortcuts.md, "The Spotify tile asks only where Spotify's own app can open"
+ @PluginMethod public void officialApp(PluginCall call) {
+  call.resolve(GraceOfficialApps.facts(getContext(), call.getString("app", "")));
+ }
+
+ // spec/app/shortcuts.md, "Only her own tap on that question opens the app, and Grace does nothing inside it"
+ @PluginMethod public void openOfficialApp(PluginCall call) {
+  getBridge().executeOnMainThread(() -> {
+   if (getActivity() instanceof MainActivity activity && !activity.isDestroyed() && activity.hasWindowFocus()
+     && GraceOfficialApps.open(activity, call.getString("app", ""))) call.resolve();
+   else call.reject("The app did not open", "app_unavailable");
+  });
+ }
+
  @SuppressWarnings("deprecation")
  @PluginMethod public void getWifiSignIn(PluginCall call) {
   ConnectivityManager connectivity = getContext().getSystemService(ConnectivityManager.class);
@@ -244,7 +280,7 @@ public class GraceDevicePlugin extends Plugin {
  @PluginMethod public void joinWifi(PluginCall call) {
   String ssid = call.getString("ssid");
   GraceWifiJoin.Security security = GraceWifiJoin.security(call.getString("security"));
-  String password = call.getString("password");
+  String password = Boolean.TRUE.equals(call.getBoolean("spoken", false)) ? voice.heldSpelled() : call.getString("password");
   call.getData().remove("password");
   if (!GraceDeviceOwner.manages(getContext())) {
    call.reject("Grace does not manage this tablet", "NOT_MANAGED");

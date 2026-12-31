@@ -12,3 +12,7 @@ export function joinWifiWithPassword(
     ? device.joinWifi({ ssid: network.ssid, security: network.security })
     : device.joinWifi({ ssid: network.ssid, security: network.security, password: declassifyToAndroidWifi(password) })
 }
+
+export function joinWifiWithSpokenPassword(device: GraceWifi, network: { readonly ssid: string; readonly security: JoinableWiFiSecurity }): Promise<unknown> {
+  return device.joinWifi({ ssid: network.ssid, security: network.security, spoken: true })
+}

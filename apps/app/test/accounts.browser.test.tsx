@@ -453,10 +453,20 @@ it("Choose what each email brings and take it off the tablet", async () => {
   await expect.element(page.getByRole("switch", { name: "Calendar" })).not.toBeChecked();
   await tap(page.getByRole("button", { name: "Back to Email & calendar" }));
   await expect.element(row(outlook)).toHaveAccessibleName(/Outlook · Email, contacts/);
+  const colourOf = (shown: HTMLElement | SVGElement | null) => {
+    const mark = shown?.querySelector("[class*='bg-avatar-']");
+    assert(mark);
+    return getComputedStyle(mark).backgroundColor;
+  };
+  const inSettings = [outlook, riverview].map((address) => colourOf(row(address).element().parentElement));
 
   // spec/app/accounts.md, "Removing asks first and waits for unsent email"; spec/app/mailboxes.md, "Outbox gathers the shown accounts’ waiting email, and an account with unsent email stays"
   await closeSettings();
   await tap(emailCard());
+  // spec/app/accounts.md, "Story: Connect the email I already use"
+  const folder = (name: string) => page.getByRole("navigation", { name: "Folders" }).getByRole("button", { name: new RegExp(`^${name}`) });
+  await expect.element(folder("Riverview")).toBeVisible();
+  expect([colourOf(folder("Outlook").element()), colourOf(folder("Riverview").element())]).toEqual(inSettings);
   await tap(page.getByRole("button", { name: /St\. Mark’s Church Office/ }));
   await expect.element(page.getByRole("button", { name: "Reply" })).toBeVisible();
   await host(false);

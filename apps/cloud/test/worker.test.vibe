@@ -137,7 +137,7 @@ it.effect('Keep the signed-in browser session for chat, voice and membership (sp
   const cookie = "__Host-eliza-session=eliza_session_" + "s".repeat(43)
   const browser = { Origin: webOrigin, Cookie: cookie }
   const bearer = "Bearer " + cookie.slice(cookie.indexOf("=") + 1)
-  effect function outbound(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, headers: Readonly<Record<string, string>> = browser) {
+  effect function outbound(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, headers: Readonly<Record<string, string>> = browser) {
     const url = new URL(api + path)
     const received = HttpClientRequest.make(method)(url, { headers })
     const request = try HttpClientRequest.toWeb(method === "POST" || method === "PATCH" ? HttpClientRequest.bodyText(received, "{}", "application/json") : received)
@@ -166,8 +166,21 @@ it.effect('Keep the signed-in browser session for chat, voice and membership (sp
   ], [
     [bearer, "{}"], [bearer, "{}"], [bearer, "{}"], [null, ""], [null, ""], [null, "{}"],
     [null, "{}"], [null, "{}"], ["Bearer explicit", "{}"], [bearer, "{}"], [null, ""], [null, "{}"],
-    [bearer, "{}"], [null, "{}"], [bearer, "{}"], [bearer, "{}"], [bearer, "{}"], [bearer, "{}"],
+    [bearer, "{}"], [null, "{}"], [bearer, "{}"], [null, "{}"], [bearer, "{}"], [bearer, "{}"],
   ])
+  for (const method of ["GET", "PUT", "DELETE"] as const) {
+    assert.deepStrictEqual(try outbound(method, backup), [null, ""])
+  }
+  const google = "/api/v1/eliza/google/"
+  for (const read of ["status", "gmail/triage", "gmail/search", "gmail/read", "gmail/attachment", "gmail/send/status", "gmail/inbox-v1/arrival", "calendar/feed", "calendar/series", "calendar/reminder/event"]) {
+    assert.deepStrictEqual([read, ...try outbound("GET", google + read)], [read, null, ""])
+  }
+  for (const change of ["connect/initiate", "connect/native", "disconnect", "gmail/trash", "gmail/send", "calendar/change", "calendar/reminder"]) {
+    assert.deepStrictEqual([change, ...try outbound("POST", google + change)], [change, null, "{}"])
+  }
+  for (const read of ["accounts", "gmail/inbox-v1/drafts", "gmail/inbox-v1/operations/op-1", "calendar/events"]) {
+    assert.deepStrictEqual([read, ...try outbound("GET", google + read)], [read, bearer, ""])
+  }
 })
 
 describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud (spec/cloud/index.md, "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud")', () => {
@@ -185,19 +198,24 @@ describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud 
     assert.strictEqual(allowed.headers.get("access-control-allow-credentials"), "true")
     assert.strictEqual((try preflight("/api/auth/email/send", "https://foreign.example.test", "POST")).status, 403)
     assert.strictEqual((try preflight("/api/auth/email/send", web, "GET")).status, 404)
+    assert.strictEqual((try preflight("/api/v1/eliza/google/gmail/send", web, "POST")).status, 204)
     assert.strictEqual((try preflight("/api/v1/billing/webhook", web, "POST")).status, 404)
   })
 
   it.effect("routes native email enrollment without granting browser-cookie authorization", () => effect {
-    const isolated = createGatewayWorker(async () => HttpServerResponse.toWeb(HttpServerResponse.empty({ status: 200 })))
+    const isolated = createGatewayWorker(async (request) => HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe({ authorization: request.headers.get("authorization") })))
     const api = gatewayFixtureEnv.PUBLIC_API_ORIGIN
     const web = gatewayFixtureEnv.WEB_ORIGIN
     const nativeBearer = "Bearer eliza_session_" + "s".repeat(43)
     const cookie = "__Host-eliza-session=eliza_session_" + "s".repeat(43)
-    effect function request(method: "POST" | "DELETE" | "OPTIONS", path: string, headers: Record<string, string> = {}) {
+    effect function request(method: "GET" | "POST" | "PUT" | "DELETE" | "OPTIONS", path: string, headers: Record<string, string> = {}) {
       const received = HttpClientRequest.make(method)(api + path, { headers })
       const message = try HttpClientRequest.toWeb(method === "POST" ? HttpClientRequest.bodyText(received, "{}", "application/json") : received)
       return try promise(() => isolated.fetch(message, gatewayFixtureEnv))
+    }
+    effect function carried(method: "GET" | "POST" | "PUT" | "DELETE", path: string, authorization?: string) {
+      const response = try request(method, path, authorization === undefined ? {} : { Authorization: authorization })
+      return [response.status, try promise(() => response.json())]
     }
     const emailSend = "/api/v1/auth/email/code/send"
     const connect = "/api/v1/app-auth/connect"
@@ -209,7 +227,28 @@ describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud 
       const connected = try request("POST", connect, { Authorization: nativeBearer })
       assert.strictEqual(connected.status, 200)
       assert.strictEqual((try request("POST", "/api/v1/app-auth/mobile/token")).status, 200)
-      assert.strictEqual((try request("POST", "/api/v1/app-auth/mobile/renew")).status, 200)
+      const refresh = "Bearer eliza_mobile_refresh_" + "r".repeat(43)
+      const forwarded = [200, { authorization: refresh }]
+      assert.deepStrictEqual(try carried("POST", "/api/v1/app-auth/mobile/renew", refresh), forwarded)
+      assert.deepStrictEqual(try carried("POST", "/api/v1/app-auth/mobile/lease", refresh), forwarded)
+      assert.deepStrictEqual(try carried("DELETE", "/api/v1/app-auth/mobile/lease", refresh), forwarded)
+      assert.deepStrictEqual(try carried("POST", "/api/v1/auth/google/native/challenge"), [200, { authorization: null }])
+      assert.deepStrictEqual(try carried("POST", "/api/auth/device/exchange"), [200, { authorization: null }])
+      for (const step of ["ack", "lease", "renew", "revoke"]) {
+        assert.deepStrictEqual(try carried("POST", "/api/auth/device/" + step, refresh), forwarded)
+      }
+      const backup = "/api/v1/app-auth/mobile/password-backup"
+      const operation = "Bearer pbackup_" + "p".repeat(43)
+      assert.deepStrictEqual(try carried("GET", backup + "/readiness"), [200, { authorization: null }])
+      assert.deepStrictEqual(try carried("GET", backup + "/approve"), [200, { authorization: null }])
+      assert.deepStrictEqual(try carried("POST", backup + "/exchange", nativeBearer), [200, { authorization: nativeBearer }])
+      for (const method of ["GET", "PUT", "DELETE"] as const) {
+        assert.deepStrictEqual(try carried(method, backup, operation), [200, { authorization: operation }])
+      }
+      const approved = try request("POST", backup, { Origin: web, Cookie: cookie })
+      assert.deepStrictEqual([approved.status, try promise(() => approved.json())], [200, { authorization: null }])
+      assert.strictEqual((try request("OPTIONS", backup, { Origin: web, "Access-Control-Request-Method": "POST" })).status, 204)
+      assert.strictEqual((try request("OPTIONS", backup, { Origin: web, "Access-Control-Request-Method": "PUT" })).status, 404)
       assert.strictEqual((try request("POST", "/api/v1/auth/logout")).status, 200)
       assert.strictEqual((try request("DELETE", revoke)).status, 401)
       assert.strictEqual((try request("DELETE", revoke, { Authorization: "Bearer eliza_mobile_" + "a".repeat(64) })).status, 200)
@@ -219,8 +258,8 @@ describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud 
 
   it.effect("lowers all declared Endpoint instances and enforces sender admission with receipts", () => effect {
     provide machine() {
-      assert.strictEqual(readOnlyEndpoints.length, 49)
-      assert.strictEqual(gatewayRoutes.length, 51)
+      assert.strictEqual(readOnlyEndpoints.length, 52)
+      assert.strictEqual(gatewayRoutes.length, 62)
       assert.strictEqual(instances.Endpoint.length, readOnlyEndpoints.length + gatewayRoutes.length)
       const chat = try admitGatewayRoute("POST", "/api/v1/chat/completions", "SignedInBrowser")
       assert.deepStrictEqual({ step: chat.receipt.step, effect: chat.receipt.effect, chatTurns: chat.proof.chatTurns }, {
@@ -359,6 +398,8 @@ describe('Route hosted browser sessions and Stripe webhooks through Grace Cloud 
       assert.deepStrictEqual(try post("/api/v1/app-auth/mobile/password-backup"), { status: 401, body: { error: "authentication_required" } })
       assert.deepStrictEqual(try post("/api/v1/eliza/google/gmail/send"), { status: 401, body: { error: "authentication_required" } })
       assert.deepStrictEqual(try post("/api/v1/billing/webhook"), { status: 403, body: { error: "forbidden" } })
+      assert.deepStrictEqual(try post("/api/auth/email/send", validHeaders), { status: 200, body: { ok: true } })
+      assert.deepStrictEqual(try post("/api/auth/email/send", { authorization: "Bearer " + "s".repeat(43) }), { status: 200, body: { ok: true } })
       assert.deepStrictEqual(try post("/api/v1/chat/completions", { "stripe-signature": "t=1,v1=sig" }), { status: 403, body: { error: "forbidden" } })
       assert.deepStrictEqual(try post("/api/v1/undeclared/mutation", validHeaders), { status: 404, body: { error: "not_found" } })
       assert.deepStrictEqual(try post("/api/v1/voice/speech/session/00000000-0000-4000-8000-000000000001/revoke", validHeaders), { status: 409, body: { error: "conflict" } })

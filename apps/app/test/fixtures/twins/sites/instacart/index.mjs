@@ -121,6 +121,7 @@ const PRODUCTS = Object.freeze([
   { id: "ic-soup", storeSlug: "wegmans", name: "Amy's Organic Lentil Vegetable Soup", size: "14.5 oz", aisle: "Pantry", priceCents: 379, origCents: 429, rating: 4.8, reviews: "420", badge: "", icon: "pantry" },
   { id: "ic-icecream", storeSlug: "wegmans", name: "Haagen-Dazs Vanilla Bean Ice Cream", size: "14 fl oz", aisle: "Frozen", priceCents: 529, origCents: 649, rating: 4.9, reviews: "780", badge: "18% off", icon: "frozen" },
   { id: "ic-yogurt", storeSlug: "wegmans", name: "Chobani Plain Non-Fat Greek Yogurt", size: "32 oz", aisle: "Dairy & Eggs", priceCents: 629, origCents: 699, rating: 4.8, reviews: "1.5K", badge: "", icon: "milk" },
+  { id: "ic-milk-hood", storeSlug: "wegmans", name: "Hood Whole Milk", size: "0.5 gal", aisle: "Dairy & Eggs", priceCents: 449, origCents: 449, rating: 4.7, reviews: "125", badge: "", icon: "milk" },
 
   { id: "fb-milk-horizon", storeSlug: "food-bazaar", name: "Horizon Organic Whole Milk Half Gallon", size: "64 fl oz", aisle: "Dairy & Eggs", priceCents: 799, origCents: 899, rating: 4.7, reviews: "133", badge: "Best seller", icon: "milk" },
   { id: "fb-milk-ov", storeSlug: "food-bazaar", name: "Organic Valley Whole Milk", size: "64 fl oz", aisle: "Dairy & Eggs", priceCents: 699, origCents: 849, rating: 4.8, reviews: "1.04K", badge: "Great price", icon: "milk" },
@@ -158,6 +159,11 @@ function findProduct(id) {
 
 function findStore(slug) {
   return STORES.find((s) => s.slug === slug) || null;
+}
+
+function storeNames(items) {
+  const names = [...new Set(items.map((item) => findStore(item.storeSlug).name))];
+  return new Intl.ListFormat("en-US").format(names);
 }
 
 function computeTotals(internal) {
@@ -249,6 +255,7 @@ export function createState(seed = 1) {
       activeStoreSlug: data.activeStoreSlug,
       selectedFilter: data.selectedFilter,
       cart: totals.items,
+      cartStoreNames: storeNames(totals.items),
       cartItemCount: totals.itemCount,
       cartUniqueCount: totals.uniqueCount,
       cartClearedCount: data.cartClearedCount,
@@ -390,11 +397,10 @@ export function createState(seed = 1) {
         throw new HttpFault("Card declined. Choose a different payment method.", 402);
       }
       data.orderSeq += 1;
-      const store = findStore(totals.items[0].storeSlug) || STORES[0];
       const order = {
         id: `IC-2026-${data.orderSeq}`,
-        storeSlug: store.slug,
-        storeName: store.name,
+        storeSlug: totals.items[0].storeSlug,
+        storeName: storeNames(totals.items),
         serviceType: data.serviceType,
         address: { ...data.address },
         deliveryWindow: totals.window.label,
@@ -517,6 +523,7 @@ export async function handleRequest(req, res, state, ctx) {
     (pathname === "/" ||
       pathname === "/store/s" ||
       pathname === "/store/checkout" ||
+      (pathname.startsWith("/products/") && findProduct(pathname.slice("/products/".length))) ||
       /^\/store\/[a-z0-9-]+\/storefront$/.test(pathname) ||
       /^\/store\/orders\/[A-Za-z0-9-]+$/.test(pathname))
   ) {

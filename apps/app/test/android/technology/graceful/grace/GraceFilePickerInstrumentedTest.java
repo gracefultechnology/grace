@@ -23,8 +23,7 @@ public final class GraceFilePickerInstrumentedTest {
   var pickers = new IntentFilter(Intent.ACTION_OPEN_DOCUMENT);
   pickers.addDataType("*/*");
   var picker = instrumentation.addMonitor(pickers, new Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true);
-  var target = instrumentation.getTargetContext();
-  var activity = (MainActivity) instrumentation.startActivitySync(new Intent(target, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+  var activity = GraceOnScreen.open();
   try {
    var asked = new boolean[2];
    instrumentation.runOnMainSync(() -> {
@@ -45,8 +44,7 @@ public final class GraceFilePickerInstrumentedTest {
  }
 
  @Test public void anotherAppInFrontOfGraceIsProtectedUntilSheReturns() {
-  var target = instrumentation.getTargetContext();
-  var activity = (MainActivity) instrumentation.startActivitySync(new Intent(target, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+  var activity = GraceOnScreen.open();
   try {
    var seen = new boolean[2];
    instrumentation.runOnMainSync(() -> {

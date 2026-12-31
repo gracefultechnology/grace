@@ -73,6 +73,7 @@ async function apiPost(url, payload = {}) {
 
 function currentRoute() {
   const p = window.location.pathname;
+  if (p === "/dashboard") return { kind: ui.state.signedIn ? "home" : "login" };
   if (p === "/login") return { kind: "login" };
   if (p === "/services") return { kind: "services" };
   if (p === "/tasks") return { kind: "tasks" };
@@ -97,7 +98,7 @@ function findCategory(skillId) {
 }
 
 function findTasker(id) {
-  return ui.taskers.find((t) => t.id === id) || ui.taskers[0];
+  return ui.taskers.find((t) => t.id === id);
 }
 
 function renderTopHeader() {
@@ -117,11 +118,14 @@ function renderTopHeader() {
         }
         ${
           st.signedIn
-            ? `<a class="tr-nav-link" href="/tasks" data-nav="/tasks">My Tasks (${st.bookings.filter((b) => b.status === "confirmed").length})</a>
-               <button type="button" class="tr-nav-link" id="tr-account-btn" aria-haspopup="menu" aria-expanded="${ui.accountOpen}">Account ▾</button>
+            ? `<a class="tr-nav-link" href="/dashboard" data-nav="/dashboard">Book a Task</a>
+               <a class="tr-nav-link" href="/tasks" data-nav="/tasks" aria-label="My Tasks">My Tasks (${st.bookings.filter((b) => b.status === "confirmed").length})</a>
+               ${currentRoute().kind === "home"
+                 ? `<a class="tr-nav-link" href="#tr-account-menu" id="tr-account-btn" aria-label="Account" aria-haspopup="menu" aria-expanded="${ui.accountOpen}">Account ▾</a>`
+                 : `<button type="button" class="tr-nav-link" id="tr-account-btn" aria-haspopup="menu" aria-expanded="${ui.accountOpen}">Account ▾</button>`}
                ${
                  ui.accountOpen
-                   ? `<div class="tr-dropdown" role="menu">
+                   ? `<div class="tr-dropdown" id="tr-account-menu" role="menu">
                        <div style="padding:8px 12px;font-size:13px;color:#5C6662;border-bottom:1px solid #E1E5E3;">${esc(st.user.displayName)}</div>
                        <a href="/tasks" data-nav="/tasks">My Tasks</a>
                        <a href="/stub/billing-info">Billing Info</a>
@@ -153,7 +157,7 @@ function renderStepperHeader(stepNum, caption, bannerText, skillId) {
           ${steps
             .map(
               (s) => `<div data-testid="stepper-step">
-                <button type="button" class="tr-step-dot ${s.n < stepNum ? "done" : s.n === stepNum ? "active" : ""}" aria-label="${esc(s.label)}" ${s.n <= stepNum ? `data-nav="${esc(s.path)}"` : "disabled"}></button>
+                <button type="button" class="tr-step-dot ${s.n < stepNum ? "done" : s.n === stepNum ? "active" : ""}" aria-label="${esc(s.label)}" ${stepNum > 1 && s.n <= stepNum ? `data-nav="${esc(s.path)}"` : "disabled"}></button>
               </div>`,
             )
             .join("")}
@@ -204,14 +208,16 @@ function renderHome() {
                   .join("")}
               </ul>`
             : (ui.searchOpen || ui.searchNoResults) && ui.searchText.trim() && matches.length === 0
-              ? `<div class="tr-search-results" data-testid="search-empty-state" role="status" style="padding:14px 16px;color:#5C6662;font-size:14px;">No matching services found for &ldquo;<span id="tr-search-missed"></span>&rdquo;. Try Plumbing, Cleaning, or browse <a href="/services" data-nav="/services" style="color:#0D7A5F;font-weight:700;">All Services</a>.</div>`
+              ? `<div class="tr-search-results" data-testid="search-empty-state" role="${ui.searchNoResults ? "alert" : "status"}" style="padding:14px 16px;color:#5C6662;font-size:14px;">${ui.searchNoResults ? "No services match" : "No matching services found for"} &ldquo;<span id="tr-search-missed"></span>&rdquo;. Try Plumbing, Cleaning, or browse <a href="/services" data-nav="/services" style="color:#0D7A5F;font-weight:700;">All Services</a>.</div>`
               : ""
         }
       </div>
       <div class="tr-chip-row" data-testid="category-button-row">
         ${ui.categories
           .map(
-            (c) => `<a class="tr-hero-chip" href="/book/${esc(c.id)}/details" data-start-skill="${esc(c.id)}">${esc(c.name)}</a>`,
+            (c) => ui.state.signedIn
+              ? `<button type="button" class="tr-hero-chip" data-start-skill="${esc(c.id)}">${esc(c.name)}</button>`
+              : `<a class="tr-hero-chip" href="/book/${esc(c.id)}/details" data-start-skill="${esc(c.id)}">${esc(c.name)}</a>`,
           )
           .join("")}
       </div>
@@ -286,8 +292,10 @@ function renderStep1Details(skillId) {
                   <span style="color:#0D7A5F;font-weight:600;">Good news! Taskrabbit is available in your area ✓</span>
                 </div>`
               : `<form id="tr-loc-form">
-                  <input id="location" data-testid="input-text-location-street-address" class="tr-pill-input" placeholder="Street address" value="${esc(d.streetAddress)}" required>
-                  <input id="location_unit" data-testid="input-text-location-unit" class="tr-pill-input" placeholder="Unit or apt #" value="${esc(d.unit)}">
+                  <input id="location" data-testid="input-text-location-street-address" class="tr-pill-input" aria-label="Street address" placeholder="Street address" value="${esc(d.streetAddress)}" list="tr-streets" aria-errormessage="tr-location-error" pattern=".*\\S.*" required>
+                  <datalist id="tr-streets"><option value="350 5th Ave, New York, NY 10118"></option></datalist>
+                  <div id="tr-location-error" class="tr-alert" role="alert" hidden>Location is required</div>
+                  <input id="location_unit" data-testid="input-text-location-unit" class="tr-pill-input" aria-label="Unit or apt #" placeholder="Unit or apt #" value="${esc(d.unit)}">
                   <div style="text-align:center;">
                     <button type="submit" data-testid="btn-submit" class="tr-btn-primary">Continue</button>
                   </div>
@@ -296,7 +304,7 @@ function renderStep1Details(skillId) {
         </section>
 
         <section class="tr-card">
-          <h2>Task options</h2>
+          <h2>${cat.slug === "furniture-assembly" ? "Your Items" : "Task options"}</h2>
           ${
             ui.detailsSubStep < 2
               ? `<p style="margin:0;color:#5C6662;font-size:14px;">Complete your location above to choose task size.</p>`
@@ -605,7 +613,7 @@ function renderLoginPage() {
           <label for="tr-password" style="display:block;font-size:13px;font-weight:700;margin-bottom:6px;">Password*</label>
           <div style="position:relative;">
             <input id="tr-password" name="password" type="${ui.showPassword ? "text" : "password"}" class="tr-pill-input" placeholder="Enter a password" autocomplete="current-password" required>
-            <button type="button" id="tr-toggle-pw" aria-label="${ui.showPassword ? "Hide password" : "Show password"}" aria-pressed="${ui.showPassword}" style="position:absolute;right:14px;top:11px;border:0;background:transparent;cursor:pointer;font-size:14px;">👁</button>
+            <button type="button" id="tr-toggle-pw" aria-label="Show password" aria-pressed="${ui.showPassword}" style="position:absolute;right:14px;top:11px;border:0;background:transparent;cursor:pointer;font-size:14px;">👁</button>
           </div>
           <button type="submit" class="tr-btn-primary" style="width:100%;margin-top:6px;">Log in</button>
         </form>
@@ -617,8 +625,20 @@ function renderLoginPage() {
   `;
 }
 
+function missingBookingStep(route) {
+  if (route.kind !== "book-schedule" && route.kind !== "book-confirm") return "";
+  const { skillId, streetAddress, taskerId } = ui.state.draft;
+  if (skillId !== findCategory(route.skillId).id || (!streetAddress && !taskerId)) return "details";
+  return taskerId ? "" : "recommendations";
+}
+
 function render() {
   if (!ui.state) return;
+  const missing = missingBookingStep(currentRoute());
+  if (missing) {
+    ui.detailsSubStep = 1;
+    window.history.replaceState({}, "", `/book/${currentRoute().skillId}/${missing}`);
+  }
   const route = currentRoute();
   if (route.kind === "login") root.innerHTML = renderLoginPage();
   else if (route.kind === "services") root.innerHTML = renderServicesPage();
@@ -654,7 +674,12 @@ function bindEvents(route) {
   if (srvBtn) srvBtn.addEventListener("click", () => { ui.servicesOpen = !ui.servicesOpen; ui.accountOpen = false; render(); });
 
   const acctBtn = document.getElementById("tr-account-btn");
-  if (acctBtn) acctBtn.addEventListener("click", () => { ui.accountOpen = !ui.accountOpen; ui.servicesOpen = false; render(); });
+  if (acctBtn) acctBtn.addEventListener("click", (e) => {
+    e.preventDefault();
+    ui.accountOpen = !ui.accountOpen;
+    ui.servicesOpen = false;
+    render();
+  });
 
   const logoutBtn = document.getElementById("tr-logout-btn");
   if (logoutBtn) {
@@ -716,11 +741,25 @@ function bindEvents(route) {
 
   const locForm = document.getElementById("tr-loc-form");
   if (locForm) {
+    const street = document.getElementById("location");
+    const error = document.getElementById("tr-location-error");
+    street.addEventListener("invalid", (e) => {
+      e.preventDefault();
+      street.setAttribute("aria-invalid", "true");
+      error.hidden = false;
+      street.focus();
+    });
+    street.addEventListener("input", () => {
+      if (street.validity.valid) {
+        street.removeAttribute("aria-invalid");
+        error.hidden = true;
+      }
+    });
     locForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       const res = await apiPost("/api/taskrabbit/draft", {
         skillId: route.skillId,
-        streetAddress: document.getElementById("location").value,
+        streetAddress: street.value.trim(),
         unit: document.getElementById("location_unit").value,
       });
       ui.state = res.state;
@@ -905,7 +944,6 @@ function bindEvents(route) {
       ui.showPassword = !ui.showPassword;
       const pwInput = document.getElementById("tr-password");
       if (pwInput) pwInput.type = ui.showPassword ? "text" : "password";
-      togglePw.setAttribute("aria-label", ui.showPassword ? "Hide password" : "Show password");
       togglePw.setAttribute("aria-pressed", String(ui.showPassword));
     });
   }
@@ -925,7 +963,7 @@ function bindEvents(route) {
         ui.state = res.state;
         ui.loginUsername = "";
         ui.showPassword = false;
-        const dest = ui.postLoginRedirect || "/";
+        const dest = ui.postLoginRedirect || "/dashboard";
         ui.postLoginRedirect = null;
         navigate(dest);
       } catch (err) {
@@ -943,7 +981,10 @@ async function init() {
   ui.taskers = data.taskers;
   ui.dates = data.dates;
   ui.times = data.times;
-  window.addEventListener("popstate", render);
+  window.addEventListener("popstate", () => {
+    ui.confirmError = "";
+    render();
+  });
   render();
 }
 

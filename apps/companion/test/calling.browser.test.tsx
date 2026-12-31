@@ -1,9 +1,10 @@
 // spec/companion/index.md, "Story: Be in a call with Margaret from my phone"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
 import type { LiveKitClientOptions, LiveKitRoomSession, LiveKitSessionState } from "@repo/shared";
-import { Effect, Exit, Scope } from "effect";
+import { Effect, Exit, Schema, Scope } from "effect";
 import { act } from "react";
 import { expect, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { initial as circleInitial, noPerson } from "../gen/shared__careCircle.ts";
 import { testSender } from "../src/actors.auth.vibe";
 import {
   CallMediaStore,
@@ -17,7 +18,7 @@ import {
   type CompanionRuntime,
 } from "../src/companion.vibe";
 import { pollCallingWhileActive } from "../src/domains/calling.vibe";
-import { EnclaveClient, type EnclaveCallingActionPayload } from "../src/enclaveClient.vibe";
+import { EnclaveClient, EnclaveRequestError, type EnclaveCallingActionPayload } from "../src/enclaveClient.vibe";
 import type { LiveKitConnect } from "../src/livekitMedia.ts";
 import {
   makeCompanionTestEnclave,
@@ -37,13 +38,13 @@ interface FakeLiveKitController {
   setState: (next: LiveKitSessionState) => void;
 }
 
-function makeCanvasStream(): { readonly stream: MediaStream; readonly track: MediaStreamTrack } {
+function makeCanvasStream(width = 16, height = 16): { readonly stream: MediaStream; readonly track: MediaStreamTrack } {
   const canvas = document.createElement("canvas");
-  canvas.width = 16;
-  canvas.height = 16;
+  canvas.width = width;
+  canvas.height = height;
   const ctx = canvas.getContext("2d");
   if (ctx !== null) {
-    ctx.fillRect(0, 0, 16, 16);
+    ctx.fillRect(0, 0, width, height);
   }
   const stream = canvas.captureStream(1);
   const track = stream.getVideoTracks()[0];
@@ -52,6 +53,15 @@ function makeCanvasStream(): { readonly stream: MediaStream; readonly track: Med
     for (const t of stream.getTracks()) t.stop();
   });
   return { stream, track };
+}
+
+function shownPicture(video: HTMLVideoElement | null) {
+  if (video === null) throw new Error("Expected the shared screen");
+  const box = video.getBoundingClientRect();
+  const scale = Math.min(box.width / video.videoWidth, box.height / video.videoHeight);
+  const width = video.videoWidth * scale;
+  const height = video.videoHeight * scale;
+  return { left: box.left + (box.width - width) / 2, top: box.top + (box.height - height) / 2, width, height };
 }
 
 function makeBoundaryLiveKit(options: { readonly initialState?: LiveKitSessionState; readonly publishOk?: boolean } = {}) {
@@ -126,7 +136,7 @@ async function mountCalling(options: CompanionOptions = {}) {
   const effectiveRemote = options.remoteControlEnabled ?? true;
   const runtime = createCompanionRuntime({
     bridge: permissiveNativeBridge(),
-    session: connectedAs("PrimaryCaregiver"),
+    session: connectedAs("PrimaryCaregiver", "susan"),
     enclaveLayer: makeCallingEnclave(),
     videoCallingEnabled: true,
     remoteControlEnabled: effectiveRemote,
@@ -240,6 +250,24 @@ it("CallFacesStage renders up to 4 remote video tiles, self-view from onLocalVid
   const seniorVideo = document.querySelector<HTMLVideoElement>('video[aria-label="Margaret\'s video"]');
   expect(seniorVideo?.srcObject).toBe(senior.stream);
 
+  await act(() => {
+    session.options.onRemoteParticipantTrackRemoved?.("extra-person", "tr-extra", "camera");
+    session.options.onRemoteParticipantTrack?.({
+      participantIdentity: "senior",
+      trackSid: "tr-senior-mic",
+      kind: "audio",
+      source: "microphone",
+      track: senior.track,
+      stream: senior.stream,
+    });
+    session.options.onRemoteParticipantTrackRemoved?.("senior", "tr-senior", "camera");
+    return Promise.resolve();
+  });
+  const seniorPhoto = page.getByRole("img", { name: "Margaret's camera is off" });
+  await expect.element(seniorPhoto).toBeVisible();
+  await expect.element(seniorPhoto).toHaveTextContent("M");
+  expect(document.querySelector('[data-call-tile="senior"] video')).toBeNull();
+
   await page.getByRole("button", { name: "Mute" }).click();
   expect(session.mediaCalls.at(-1)).toEqual({ microphone: false, camera: true });
 
@@ -256,7 +284,7 @@ it("CallScreenMirrorStage renders remote screen-share video and publishes Point,
 
   const session = sessions[0];
   if (session === undefined) throw new Error("Expected LiveKit session");
-  const share = makeCanvasStream();
+  const share = makeCanvasStream(1280, 800);
 
   await runtime.runPromise(
     Effect.flatMap(CallingMachine, (m) => m.send({ type: "startSharing", viewerIds: ["susan"] }, testSender("Tablet"))),
@@ -271,8 +299,20 @@ it("CallScreenMirrorStage renders remote screen-share video and publishes Point,
   expect(shareVideo).not.toBeNull();
   expect(shareVideo?.srcObject).toBe(share.stream);
 
-  await page.getByRole("button", { name: /Point at a spot on Margaret's screen/ }).click();
+  await expect.poll(() => shareVideo?.videoWidth).toBe(1280);
+  const surface = page.getByRole("button", { name: /Point at a spot on Margaret's screen/ });
+  const picture = shownPicture(shareVideo);
+  const onButton = surface.element().getBoundingClientRect();
+  const spot = { x: picture.left + (1220 / 1280) * picture.width, y: picture.top + (60 / 800) * picture.height };
+  await surface.click({ position: { x: spot.x - onButton.left, y: spot.y - onButton.top } });
   await expect.poll(() => session.publishedData.length).toBe(1);
+  const { x, y } = Schema.decodeUnknownSync(Schema.Struct({ x: Schema.Number, y: Schema.Number }))(JSON.parse(session.publishedData[0] ?? "{}"));
+  expect(Math.abs(x - 95.3)).toBeLessThanOrEqual(1);
+  expect(Math.abs(y - 7.5)).toBeLessThanOrEqual(1);
+  await expect.poll(() => {
+    const ring = document.querySelector("[data-copilot-ring]")?.getBoundingClientRect();
+    return ring === undefined ? Infinity : Math.hypot(ring.left + ring.width / 2 - spot.x, ring.top + ring.height / 2 - spot.y);
+  }).toBeLessThan(6);
   const pointMsg: unknown = JSON.parse(session.publishedData[0] ?? "{}");
   expect(pointMsg).toMatchObject({
     type: "screenMsg",
@@ -318,35 +358,33 @@ it("CallScreenMirrorStage renders remote screen-share video and publishes Point,
   });
 
   await page.getByRole("radio", { name: "Drag", exact: true }).click();
-  const beforeDrag = session.publishedData.length;
   const mirrorStage = document.querySelector<HTMLElement>("[data-mirror-state]");
   expect(mirrorStage).not.toBeNull();
   const stageRect = mirrorStage!.getBoundingClientRect();
-  await act(() => {
-    mirrorStage!.dispatchEvent(
-      new PointerEvent("pointerdown", {
-        bubbles: true,
-        button: 0,
-        clientX: stageRect.left + stageRect.width * 0.2,
-        clientY: stageRect.top + stageRect.height * 0.4,
-      }),
-    );
-    mirrorStage!.dispatchEvent(
-      new PointerEvent("pointerup", {
-        bubbles: true,
-        button: 0,
-        clientX: stageRect.left + stageRect.width * 0.75,
-        clientY: stageRect.top + stageRect.height * 0.4,
-      }),
-    );
-    return Promise.resolve();
-  });
-  await expect.poll(() => session.publishedData.length).toBe(beforeDrag + 1);
-  expect(JSON.parse(session.publishedData[beforeDrag] ?? "{}")).toMatchObject({
-    type: "screenMsg",
-    who: "susan",
-    msg: { kind: "Drag", target: "PlainTarget" },
-  });
+  const dragAcross = async () => {
+    const before = session.publishedData.length;
+    await act(() => {
+      for (const [type, across] of [["pointerdown", 0.2], ["pointerup", 0.75]] as const) {
+        mirrorStage!.dispatchEvent(new PointerEvent(type, {
+          bubbles: true,
+          button: 0,
+          clientX: stageRect.left + stageRect.width * across,
+          clientY: stageRect.top + stageRect.height * 0.4,
+        }));
+      }
+      return Promise.resolve();
+    });
+    await expect.poll(() => session.publishedData.length).toBe(before + 1);
+    const sent: unknown = JSON.parse(session.publishedData[before] ?? "{}");
+    expect(sent).toMatchObject({ type: "screenMsg", who: "susan", msg: { kind: "Drag", target: "PlainTarget" } });
+    return Schema.decodeUnknownSync(Schema.Struct({ x: Schema.Number, y: Schema.Number, toX: Schema.Number, toY: Schema.Number }))(sent);
+  };
+  expect(await dragAcross()).toEqual({ x: 20, y: 40, toX: 75, toY: 40 });
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  expect(await dragAcross()).toEqual({ x: 35, y: 45, toX: 62.5, toY: 45 });
+  await page.getByRole("button", { name: "Zoom out" }).click();
+  await page.getByRole("button", { name: "Zoom out" }).click();
 
   const clickAndExpectScreenMsg = async (
     button: ReturnType<typeof page.getByRole>,
@@ -447,14 +485,19 @@ it("Screen control commands fall back to enclave syncCalling when LiveKit is not
 it("pollCallingWhileActive polls enclave.fetchCalling while Ringing/Live, mirrors tablet state, and stops when Ended", async () => {
   const { controllers: sessions, connect } = makeBoundaryLiveKit({ initialState: "connected" });
   let fetchCount = 0;
-  let remoteSnapshot: TestCallingSnapshot = {
+  let remoteSnapshot: TestCallingSnapshot = { householdId: "household-1", state: { phase: "NoCall" } };
+  const ringing = (withWhom: string): TestCallingSnapshot => ({
+    householdId: "household-1",
+    state: { phase: "Ringing", caller: "senior", withWhom, people: ["senior", withWhom], joined: [] },
+  });
+  const answered: TestCallingSnapshot = {
     householdId: "household-1",
     state: {
       phase: "Live",
       seniorAnswered: true,
-      joined: ["senior", "susan"],
+      joined: ["senior", "member-7"],
       sharePhase: "Sharing",
-      viewers: ["susan"],
+      viewers: ["member-7"],
       screen: "OrdinaryScreen",
       controller: "senior",
     },
@@ -465,15 +508,56 @@ it("pollCallingWhileActive polls enclave.fetchCalling while Ringing/Live, mirror
     },
   };
 
+  const rung: EnclaveCallingActionPayload[] = [];
+  const nativeEnded: string[] = [];
+  let refuseRing = false;
+  const base = permissiveNativeBridge();
+  const bridge = {
+    ...base,
+    call: {
+      ...base.call,
+      endCall: ({ callId }: { readonly callId: string }) => {
+        nativeEnded.push(callId);
+        return Promise.resolve({ ended: true });
+      },
+    },
+  };
   const runtime = await mountCalling({
+    bridge,
     livekitConnect: connect,
-    enclaveLayer: makeCallingEnclave({
+    session: connectedAs("PrimaryCaregiver", "member-7"),
+    enclaveLayer: makeCompanionTestEnclave({
+      seniorName: "Margaret",
+      circle: {
+        ...circleInitial,
+        videoCallingEnabled: true,
+        remoteControlEnabled: true,
+        knownIds: ["senior", "member-7"],
+        roles: { senior: "SeniorOwner", "member-7": "PrimaryCaregiver" },
+        statuses: { senior: "ActiveMember", "member-7": "ActiveMember" },
+        people: {
+          senior: { ...noPerson, name: "Margaret" },
+          "member-7": { ...noPerson, name: "Susan", hasCompanion: true, canViewScreen: true, canControlScreen: true },
+        },
+      },
       fetchCalling: () => {
         fetchCount += 1;
-        return remoteSnapshot;
+        return remoteSnapshot.livekit === undefined
+          ? remoteSnapshot
+          : { ...remoteSnapshot, livekit: { ...remoteSnapshot.livekit, token: `tok-${fetchCount}` } };
+      },
+      onSyncCalling: (payload) => {
+        if (refuseRing) return new EnclaveRequestError({ endpoint: "/api/product/enclave/calling", status: 409, reason: "Refused" });
+        rung.push(payload);
+        if ("event" in payload && payload.event.type === "declineCall") {
+          remoteSnapshot = { householdId: "household-1", state: { phase: "Ended", endReason: "Declined" } };
+        }
+        if ("event" in payload && payload.event.type === "ringFromPhone") remoteSnapshot = answered;
+        return undefined;
       },
     }),
   });
+  await runtime.runPromise(Effect.flatMap(CompanionShell, (shell) => shell.hydrateFromEnclave()));
 
   const scope = await runtime.runPromise(Scope.make());
   onTestFinished(() => runtime.runPromise(Scope.close(scope, Exit.void)));
@@ -487,6 +571,7 @@ it("pollCallingWhileActive polls enclave.fetchCalling while Ringing/Live, mirror
       const enclave = yield* EnclaveClient;
       yield* pollCallingWhileActive(
         sessionSvc,
+        bridge,
         calling,
         circle,
         callMediaSvc.store,
@@ -499,21 +584,44 @@ it("pollCallingWhileActive polls enclave.fetchCalling while Ringing/Live, mirror
     }),
   );
 
-  await expect.poll(() => fetchCount).toBeLessThanOrEqual(1);
-  const countBeforePoll = fetchCount;
-  await runtime.runPromise(Effect.sleep("90 millis"));
-  expect(fetchCount).toBe(countBeforePoll);
-
-  await runtime.runPromise(Effect.flatMap(CompanionShell, (shell) => shell.startVideoCall()));
-
-  await expect.poll(() => fetchCount).toBeGreaterThanOrEqual(countBeforePoll + 2);
   await expect
     .poll(async () => runtime.runPromise(Effect.flatMap(CallingMachine, (m) => m.get())))
-    .toMatchObject({ phase: "Live", sharePhase: "Sharing", viewers: ["susan"] });
+    .toMatchObject({ callable: ["member-7"], seeScreen: ["member-7"], primaryCaregiver: "member-7" });
+
+  const beforeAnotherRings = fetchCount;
+  remoteSnapshot = ringing("member-8");
+  await expect.poll(() => fetchCount).toBeGreaterThanOrEqual(beforeAnotherRings + 3);
+  expect((await runtime.runPromise(Effect.flatMap(CallingMachine, (m) => m.get()))).phase).toBe("NoCall");
+
+  await page.getByRole("button", { name: /^Calendar/ }).click();
+  await page.getByRole("button", { name: /^People/ }).click();
+  remoteSnapshot = ringing("member-7");
+  await expect.element(page.getByRole("button", { name: "Answer" })).toBeVisible();
+  await page.getByRole("button", { name: "Decline" }).click();
+  await expect.element(page.getByRole("button", { name: "Answer" })).not.toBeInTheDocument();
+  expect(rung.splice(0)).toMatchObject([{ event: { type: "declineCall", who: "member-7" } }]);
+
+  refuseRing = true;
+  const refused = await runtime.runPromiseExit(Effect.flatMap(CompanionShell, (shell) => shell.startVideoCall()));
+  expect(Exit.isFailure(refused)).toBe(true);
+  expect(nativeEnded.splice(0)).toEqual(["2"]);
+  refuseRing = false;
+
+  await runtime.runPromise(Effect.flatMap(CompanionShell, (shell) => shell.startVideoCall()));
+  expect(rung).toMatchObject([{ event: { type: "ringFromPhone", who: "member-7" } }]);
+
+  await expect
+    .poll(async () => runtime.runPromise(Effect.flatMap(CallingMachine, (m) => m.get())))
+    .toMatchObject({ phase: "Live", sharePhase: "Sharing", viewers: ["member-7"] });
 
   const mediaState = await runtime.runPromise(Effect.map(CallMediaStore, (s) => s.store.get()));
   expect(mediaState.livekit?.roomName).toBe("room-polled");
-  expect(sessions.some((s) => s.options.connection.roomName === "room-polled")).toBe(true);
+  const polledRooms = () => sessions.filter((s) => s.options.connection.roomName === "room-polled");
+  const onceLive = fetchCount;
+  await expect.poll(() => fetchCount).toBeGreaterThanOrEqual(onceLive + 5);
+  expect(polledRooms().map((s) => s.disconnected)).toEqual([false]);
+  polledRooms()[0]?.setState("disconnected");
+  await expect.poll(() => polledRooms().length).toBe(2);
 
   remoteSnapshot = {
     householdId: "household-1",
@@ -522,8 +630,8 @@ it("pollCallingWhileActive polls enclave.fetchCalling while Ringing/Live, mirror
   await expect
     .poll(async () => (await runtime.runPromise(Effect.flatMap(CallingMachine, (m) => m.get()))).phase)
     .toBe("Ended");
-
-  const countAtEnd = fetchCount;
-  await runtime.runPromise(Effect.sleep("120 millis"));
-  expect(fetchCount).toBe(countAtEnd);
+  await expect.poll(() => sessions.every((s) => s.disconnected)).toBe(true);
+  const afterEnd = fetchCount;
+  await expect.poll(() => fetchCount).toBeGreaterThanOrEqual(afterEnd + 3);
+  expect(nativeEnded).toEqual(["2"]);
 });

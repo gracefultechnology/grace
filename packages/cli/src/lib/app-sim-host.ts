@@ -172,10 +172,37 @@ export type PlaywrightFrameLike = {
   name(): string;
 };
 
-type SystemBrowserContext = {
-  newPage(): Promise<PlaywrightRoutablePage & { goto(url: string): Promise<unknown> }>;
+type SystemBrowserPage = { goto(url: string): Promise<unknown>; on(event: "popup", listener: (page: SystemBrowserPage) => void): void };
+type SystemBrowserContext = PlaywrightRoutablePage & {
+  newPage(): Promise<SystemBrowserPage>;
+  newCDPSession(page: SystemBrowserPage): Promise<CdpSessionLike>;
   close(): Promise<void>;
 };
+
+async function emulateRedirectedSignIn(browser: SystemBrowserContext, opened: SystemBrowserPage, googleOrigin: string): Promise<void> {
+  opened.on("popup", (popup) => { void emulateRedirectedSignIn(browser, popup, googleOrigin).catch(() => undefined); });
+  const session = await browser.newCDPSession(opened);
+  session.on("Fetch.requestPaused", (evt) => {
+    const requestId = asString(evt.requestId);
+    const request = isRecord(evt.request) ? evt.request : {};
+    const headers = isRecord(request.headers) ? request.headers : {};
+    void forwardBoundaryRoute({
+      request: () => ({
+        url: () => asString(request.url),
+        method: () => asString(request.method),
+        headers: () => Object.fromEntries(Object.entries(headers).map(([name, value]) => [name, asString(value)])),
+        postDataBuffer: () => typeof request.postData === "string" ? Buffer.from(request.postData) : null,
+      }),
+      fulfill: async (answer) => {
+        await session.send("Fetch.fulfillRequest", {
+          requestId, responseCode: answer.status, body: Buffer.from(answer.body ?? "").toString("base64"),
+          responseHeaders: Object.entries(answer.headers ?? {}).map(([name, value]) => ({ name, value })),
+        });
+      },
+    }, googleOrigin).catch(() => session.send("Fetch.failRequest", { requestId, errorReason: "Failed" })).catch(() => undefined);
+  });
+  await session.send("Fetch.enable", { patterns: [{ urlPattern: `${googleSignInOrigin}/*` }] });
+}
 
 export type PlaywrightPageHostLike = PlaywrightRoutablePage & {
   mainFrame(): PlaywrightFrameLike;
@@ -1016,7 +1043,7 @@ type PageBridgeContext = {
   readonly frameIdToSurface: Map<string, string>;
   readonly pendingChoosers: Map<string, PlaywrightFileChooserLike>;
   readonly pendingDownloads: Map<string, { readonly surfaceId: string; readonly filename: string; readonly saved: Promise<boolean> }>;
-  readonly pendingSignIns: Map<string, { readonly requestId: string; readonly url: string }>;
+  readonly pendingSignIns: Map<string, { readonly requestId: string; readonly website: string }>;
   readonly pushToGrace: (event: string, payload: Record<string, unknown>) => void;
   readonly openInSystemBrowser: (url: string) => Promise<void>;
   readonly resolveSurfaceFrame: (surfaceId: string) => Promise<CdpFrameNode["frame"]>;
@@ -1245,8 +1272,8 @@ async function dispatchSurfaceBridgeCall(
     const waiting = bridge.pendingSignIns.get(surfaceId);
     if (!waiting || waiting.requestId !== asString(payload.requestId)) throw new Error("This sign-in page is no longer waiting");
     bridge.pendingSignIns.delete(surfaceId);
-    await bridge.openInSystemBrowser(waiting.url);
-    return { status: "dispatched" };
+    await bridge.openInSystemBrowser(waiting.website);
+    return { status: "dispatched", reportsClosing: false };
   }
   if (method === "readPage") {
     if (bridge.state.privateView.isProtected()) {
@@ -1400,7 +1427,7 @@ async function attachSimPage(state: HostRuntimeState, page: PlaywrightPageHostLi
   const frameIdToSurface = new Map<string, string>();
   const pendingChoosers = new Map<string, PlaywrightFileChooserLike>();
   const pendingDownloads = new Map<string, { readonly surfaceId: string; readonly filename: string; readonly saved: Promise<boolean> }>();
-  const pendingSignIns = new Map<string, { readonly requestId: string; readonly url: string }>();
+  const pendingSignIns = new Map<string, { readonly requestId: string; readonly website: string }>();
 
   await session.send("Page.enable");
 
@@ -1416,21 +1443,24 @@ async function attachSimPage(state: HostRuntimeState, page: PlaywrightPageHostLi
     ).catch(() => undefined);
   };
 
-  const refuseSignIn = (surfaceId: string, url: string) => {
+  const refuseSignIn = async (surfaceId: string, url: string): Promise<void> => {
     const requestId = `idp-${randomUUID()}`;
-    pendingSignIns.set(surfaceId, { requestId, url });
-    pushToGrace("identityProviderRequested", { id: surfaceId, requestId, provider: "google", url });
+    const { url: website } = await resolveSurfaceFrame(surfaceId);
+    pendingSignIns.set(surfaceId, { requestId, website });
+    pushToGrace("identityProviderRequested", {
+      id: surfaceId, requestId, provider: "google", url, openUrl: website, userGesture: true, browserAvailable: true,
+    });
   };
 
   const openInSystemBrowser = async (url: string): Promise<void> => {
-    state.systemBrowser ??= await ctx.browser?.()?.newContext({ ignoreHTTPSErrors: true });
-    if (!state.systemBrowser) throw new Error("No browser on this device opens this sign-in page");
+    const googleOrigin = state.originProxies.get(googleSignInOrigin) ?? state.emulators.google.origin;
+    if (!state.systemBrowser) {
+      state.systemBrowser = await ctx.browser?.()?.newContext({ ignoreHTTPSErrors: true });
+      if (!state.systemBrowser) throw new Error("No browser on this device opens this website");
+      await installEmulatedNetworkBoundaryRoutes({ page: state.systemBrowser, googleOrigin, stripeOrigin: state.emulators.stripe.origin });
+    }
     const opened = await state.systemBrowser.newPage();
-    await installEmulatedNetworkBoundaryRoutes({
-      page: opened,
-      googleOrigin: state.originProxies.get(googleSignInOrigin) ?? state.emulators.google.origin,
-      stripeOrigin: state.emulators.stripe.origin,
-    });
+    await emulateRedirectedSignIn(state.systemBrowser, opened, googleOrigin);
     await opened.goto(url);
   };
 
@@ -1553,7 +1583,7 @@ async function attachSimPage(state: HostRuntimeState, page: PlaywrightPageHostLi
       return;
     }
     await session.send("Fetch.failRequest", { requestId, errorReason: "Aborted" });
-    refuseSignIn(website, url);
+    await refuseSignIn(website, url);
   };
   session.on("Fetch.requestPaused", (evt) => {
     void settleDocumentRequest(evt).catch(() => undefined);
@@ -1586,8 +1616,7 @@ async function attachSimPage(state: HostRuntimeState, page: PlaywrightPageHostLi
       return;
     }
     await route.fulfill({ status: 204 });
-    if (refusesEmbeddedSignIn(url)) refuseSignIn(bridge.activeSurfaceId, url);
-    else await openWindowInPlace(url).catch(() => undefined);
+    await (refusesEmbeddedSignIn(url) ? refuseSignIn(bridge.activeSurfaceId, url) : openWindowInPlace(url)).catch(() => undefined);
   });
 
   page.on("filechooser", (rawChooser: unknown) => {

@@ -61,7 +61,7 @@ Grace says it aloud when its sheet shows, unless the person turned that off.
 
 A notice is raised by its source with what it is about (a message, an event,
 a photo, a document) and at most one action: Undo, from Email, Photos,
-Documents or Settings. "Back online" is raised only by the connection rule
+Documents, Settings or, for a visit just added, Calendar. "Back online" is raised only by the connection rule
 below. Her own actions come first: a new notice joins the end of the line, and
 while one is showing the others wait, so notices show first come, first shown.
 "Back online" is background news: it shows only when nothing else would, and
@@ -75,7 +75,7 @@ type NoticeActor = Person | App | Host
 type Source = Calendar | Email | Photos | Documents | Calls | Connectivity | Settings
 type Offer = NoOffer | Undo
 type Told = Underway | Happened | WentWrong
-type Place = Home | OtherScreen | Asleep | Background
+type Place = Home | OtherScreen | SetUp | Asleep | Background
 type NoticeApp = NoApp | CallsApp | RemindersApp | RidesApp | DeliveryApp | ServicesApp
 type AskKind = MissedCall | FamilyChange | OnlySheCanAnswer | CaregiverAnswer
 type HerAsk = { id: int, kind: AskKind, app: NoticeApp, subject: str }
@@ -101,7 +101,7 @@ pure val initial: Notices = {
   managed: false, carHere: false, asks: List(), app: NoApp, susanAlert: NoSusanAlert
 }
 pure def offerFits(source: Source, offer: Offer): bool =
-  offer == NoOffer or source == Email or source == Photos or source == Documents or source == Settings
+  offer == NoOffer or Set(Email, Photos, Documents, Settings, Calendar).contains(source)
 pure def isBackOnline(x: Notice): bool = x.source == Connectivity and x.subject == "online"
 pure def inFront(n: Notices): bool = n.place == Home or n.place == OtherScreen
 pure def withShown(shown: List[Notice], n: Notices): Notices =
@@ -178,7 +178,7 @@ then gives way, so a second action is never kept waiting long. The host's
 timer closes only the toast showing now, and the time counts from when it was
 last shown. The person may close the toast showing or press its action at any
 time, and pressing the action closes it. The host sends the action to the
-toast's source: Undo to Email's or Settings' undo. Every closed Undo toast is
+toast's source: Undo to Email's, Settings' or Calendar's undo. Every closed Undo toast is
 reported to its source, which then withdraws that Undo.
 
 ```quint
@@ -303,6 +303,8 @@ sheet is up. It is the first of:
   at any time. Otherwise it leaves after ten seconds. Settings continues
   to say “Needs you” until her email is available. At local midnight the
   host starts a new day. A mailbox that starts showing mail resets the count.
+  A check that cannot tell whether she has email changes nothing: not the
+  count, and not what she was already told.
 - what waits on her answer, in the order it came: a missed call ("Missed call
   from David · 9:41 am" with Call back), a change Susan made ("Susan added
   Water the plants · Every day at 8 pm" with OK and Take it off), a question
@@ -312,6 +314,9 @@ sheet is up. It is the first of:
 
 The cause hides its effects: offline, there is no Grace account, sign-in, Add
 your email, or waiting-ask notice, since she could not resolve them online.
+While set-up is on the screen there is no no-internet notice or other waiting
+notice: before Wi‑Fi, being offline is expected, and set-up is itself the way
+online.
 Blocker notices (no internet, her Grace account and sign-in) leave after 10 seconds, or sooner with ✕ or their
 button, and if the need is still open it is announced again once a day, on her
 first visit to Home. A need that changes is a new notice at once: no Wi‑Fi
@@ -476,13 +481,14 @@ pure val alertLineValues = Set(NoSusanAlert, LeaveNowTellingSusan, UseYourPhoneT
 ### Coming back online is told once, in a notice
 
 When the connection returns, the no-internet notice goes at once, and "Back
-online", "Grace can talk again.", appears once if the space is free. An
-appointment, due sheet, decision, other notice or need takes priority; drop
-the news in that case, so it cannot interrupt a reminder or appear after the
-reminder. Nothing else raises "Back online". The no-internet notice appears
-2 seconds after the connection is lost, or as soon as Wi‑Fi without internet
-is certain, so a short drop is never told, either way. A new drop takes "Back
-online" away at once and is a new notice, even if she closed the last one.
+online", "Grace can talk again.", appears once if the space is free and set-up
+is not on the screen. An appointment, due sheet, decision, other notice or need
+takes priority; drop the news in that case, so it cannot interrupt a reminder
+or appear after the reminder. Nothing else raises "Back online". The
+no-internet notice appears 2 seconds after the connection is lost, or as soon
+as Wi‑Fi without internet is certain, so a short drop is never told, either
+way. A new drop takes "Back online" away at once and is a new notice, even if
+she closed the last one.
 
 ```quint
 pure def canObserveConnection(n: Notices, online: bool, by: NoticeActor): bool = by == Host
@@ -793,7 +799,7 @@ pure def everyReminderPosted(n: Notices): List[str] =
   posted.concat(n.dueSheet.select(r => not(posted.includes(r))))
 pure def canMove(n: Notices, place: Place, by: NoticeActor): bool = by == Host
 pure def move(n: Notices, place: Place, by: NoticeActor): Notices =
-  if (place == Background or place == Asleep)
+  if (place == Background or place == Asleep or place == SetUp)
     { ...n, place: place, shown: List(), waiting: List(),
       androidNotifications: if (place == Background and not(n.managed)) everyReminderPosted(n) else n.androidNotifications }
   else withShown(n.shown, { ...n, place: place })

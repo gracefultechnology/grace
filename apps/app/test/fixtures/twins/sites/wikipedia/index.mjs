@@ -232,6 +232,7 @@ export function createState(seed = 1) {
       currentPath: "/wiki/Main_Page",
       currentArticle: null,
       articleSearch: "",
+      openedSearches: {},
       searchQuery: "",
       searchHistory: [],
       watchlist: ["Tea"],
@@ -277,11 +278,13 @@ export function createState(seed = 1) {
       data.signedIn = false;
       data.user = null;
     },
-    visitArticle(slug) {
+    visitArticle(slug, returning = false) {
       const article = findArticle(slug);
       if (article) {
+        const earlier = returning ? data.openedSearches[article.slug] ?? "" : "";
         data.articleSearch = data.currentPath === "/wiki/Special:Search" &&
-          article.title.toLowerCase().includes(data.searchQuery.toLowerCase()) ? data.searchQuery : "";
+          article.title.toLowerCase().includes(data.searchQuery.toLowerCase()) ? data.searchQuery : earlier;
+        data.openedSearches[article.slug] = data.articleSearch;
         data.currentArticle = article.slug;
         data.currentPath = `/wiki/${article.slug}`;
       }
@@ -459,7 +462,7 @@ export async function handleRequest(req, res, state, ctx) {
   if (req.method === "POST" && pathname === "/api/wikipedia/visit") {
     assertSameOriginPost(req);
     const body = await readJsonBody(req);
-    const article = state.visitArticle(body.slug);
+    const article = state.visitArticle(body.slug, body.returning === true);
     sendJson(res, { ok: Boolean(article), article, state: state.getState() });
     return true;
   }

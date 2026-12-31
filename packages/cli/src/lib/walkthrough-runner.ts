@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -140,6 +140,7 @@ export type WalkthroughOptions = {
   readonly allowSameSiteSubdomains?: boolean;
   readonly ignoreHttpsErrors?: boolean;
   readonly humanHandoff?: (context: HumanHandoffContext) => Promise<boolean>;
+  readonly answerQuestion?: (context: HumanHandoffContext) => Promise<string | undefined>;
   readonly onPageReady?: (page: PlaywrightPage) => Promise<void>;
 };
 
@@ -369,15 +370,23 @@ export function sanitizeVideoBasename(raw: string, fallbackPrefix = "walkthrough
   let end = dashed.length;
   while (start < end && dashed.charCodeAt(start) === 45) start += 1;
   while (end > start && dashed.charCodeAt(end - 1) === 45) end -= 1;
-  const cleaned = dashed.slice(start, end).slice(0, 72);
+  const whole = dashed.slice(start, end);
+  const cleaned = whole.length <= 72 ? whole : `${whole.slice(0, 63)}-${createHash("sha256").update(raw).digest("hex").slice(0, 8)}`;
   return cleaned || `${fallbackPrefix}-${String(Date.now())}`;
 }
 
+function requirePlaywright(rootDir: string): unknown {
+  try {
+    return createRequire(path.join(rootDir, "package.json"))("playwright") as unknown;
+  } catch {
+    return createRequire(import.meta.url)("playwright") as unknown;
+  }
+}
+
 export function loadPlaywright<TPage = PlaywrightPage>(rootDir: string): PlaywrightModule<TPage> {
-  const req = createRequire(path.join(rootDir, "package.json"));
-  const loaded: unknown = req("playwright");
+  const loaded = requirePlaywright(rootDir);
   if (!isRecord(loaded) || !isRecord(loaded.chromium) || typeof loaded.chromium.launch !== "function") {
-    throw new Error("Playwright chromium launcher could not be loaded from workspace root.");
+    throw new Error("Playwright chromium launcher could not be loaded from the CLI package.");
   }
   return loaded as PlaywrightModule<TPage>;
 }
@@ -470,7 +479,7 @@ async function createPlannerBundle(args: {
 }) {
   const { llm } = args.options;
   if (llm.provider === "cloudflare-clef") {
-    const cfClient = createCloudflareClient({ rootDir: args.options.rootDir });
+    const cfClient = createCloudflareClient({ rootDir: args.options.rootDir, baseUrl: llm.baseUrl });
     const spec = resolveCloudflareClefModel(llm.clefSelector ?? llm.model);
     const clairicStats: ClairicStatsSink = { calls: 0, inputTokens: 0, outputTokens: 0, latencyMs: 0 };
     const clairicFacts: Record<string, unknown> = {};
@@ -492,7 +501,7 @@ async function createPlannerBundle(args: {
     return { planner, cfClient, clairicStats, clairicFacts };
   }
   if (llm.provider === "cloudflare-qwen") {
-    const cfClient = createCloudflareClient({ rootDir: args.options.rootDir });
+    const cfClient = createCloudflareClient({ rootDir: args.options.rootDir, baseUrl: llm.baseUrl });
     const endpoint = await cfClient.createOpenAiEndpoint();
     const planner = args.eliza.createOpenAICompatiblePlanner({
       endpoint,
@@ -633,6 +642,19 @@ function redactWalkthroughTrajectory(
   });
 }
 
+const MEDIA_PLAYBACK_CONSTRAINT =
+  "For media playback, verify the requested track or video is playing (Playing status or Pause control) before pausing, and verify it is paused (Paused status) before saving it to a playlist. If the player says playback needs a personal tap, emit request_handoff with handoffKind NeedsUserDisambiguation targeting Play and stop until playback is observed; never save or continue without observing playback and pause first.";
+
+// spec/app/workspace.md, "Story: Follow one reviewed plan across apps"
+export function isPersonalTapHandoff(handoff: { readonly summary: string; readonly targetLabel?: string }): boolean {
+  const summary = handoff.summary ?? "";
+  if (/\b(?:personal\s+tap|user\s+activation|playback\s+needs\s+a\s+personal\s+tap)\b/iu.test(summary)) {
+    return true;
+  }
+  const label = (handoff.targetLabel ?? "").trim();
+  return /^play$/iu.test(label) && /\b(?:tap|click|press|play|playback|audio|activation)\b/iu.test(summary);
+}
+
 export async function runWalkthrough(options: WalkthroughOptions): Promise<WalkthroughResult> {
   const startedAt = Date.now();
   const secrets = options.secretValues ?? [];
@@ -706,7 +728,10 @@ export async function runWalkthrough(options: WalkthroughOptions): Promise<Walkt
     const engine = eliza.createWalkthroughEngine({
       goal: {
         instruction: redactPii(options.goal, secrets),
-        constraints: options.nonSecretContext ? [redactPii(options.nonSecretContext, secrets)] : [],
+        constraints: [
+          MEDIA_PLAYBACK_CONSTRAINT,
+          ...(options.nonSecretContext ? [redactPii(options.nonSecretContext, secrets)] : []),
+        ],
         allowedOrigins,
         allowSameSiteSubdomains,
         maxSteps: options.maxSteps,
@@ -744,6 +769,16 @@ export async function runWalkthrough(options: WalkthroughOptions): Promise<Walkt
               },
             };
           }
+          const handoffContext = () => ({
+            page, url: page.url(), handoffKind: handoff.kind, targetRef: targetSelector, targetLabel, reason: handoff.summary,
+          });
+          if (handoff.kind === "NeedsUserDisambiguation" && options.answerQuestion) {
+            const answer = await options.answerQuestion(handoffContext());
+            return answer?.trim() ? { kind: "approved", approved: true, answer } : { kind: "pause", reason: handoff.summary };
+          }
+          if (handoff.kind === "NeedsUserDisambiguation" && isPersonalTapHandoff({ summary: handoff.summary, targetLabel })) {
+            return { kind: "pause", reason: handoff.summary };
+          }
           if (handoff.kind === "NeedsUserDisambiguation" && options.autoApproveCommits) {
             return {
               kind: "approved",
@@ -762,14 +797,7 @@ export async function runWalkthrough(options: WalkthroughOptions): Promise<Walkt
             options.humanHandoff &&
             (handoff.kind === "NeedsPrivateSignIn" || handoff.kind === "NeedsMFA" || handoff.kind === "NeedsFileUpload")
           ) {
-            const handled = await options.humanHandoff({
-              page,
-              url: page.url(),
-              handoffKind: handoff.kind,
-              targetRef: targetSelector,
-              targetLabel,
-              reason: handoff.summary,
-            });
+            const handled = await options.humanHandoff(handoffContext());
             if (handled) {
               return { kind: "approved", approved: true, humanCompleted: true };
             }

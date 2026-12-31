@@ -1,11 +1,12 @@
 // spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendarView.md, "An account's calendar is bound by its store before Calendar opens"; spec/app/calendarView.md, "Navigation clears detail and only accepts a validated calendar interval"; spec/app/calendarView.md, "Saving a repeating event updates its whole series through the same form"; spec/app/calendarView.md, "Closing Calendar cancels unsubmitted edits and retains submitted writes"; spec/app/calendarView.md, "Story: Delete this occurrence or the whole repeating event"; spec/app/calendar.md, "Time only makes an enabled reminder eligible and never executes the task"; spec/app/calendars.md, "Story: See every calendar together and know where each appointment lives"; spec/app/calendars.md, "Her yes is applied as the exact question she was asked"; spec/app/calendars.md, "Grace is told what changed in a calendar, and being told authorizes nothing"; spec/app/calendars.md, "Calendar turns to the day of Grace’s question and of what was just added, but never past an edit"; spec/app/proposal.md, "An agreed question stays exactly as agreed until the calendar answers"; spec/app/calendarView.md, "A shown reminder appears on Home or as a notice and See details opens its event"; spec/app/notices.md, "One notice shows at a time and the others wait their turn in order"; spec/app/notices.md, "A due appointment waits in the notice place, and reaches Android only on a tablet Grace does not manage"; spec/app/notices.md, "Only the calendar dismisses an appointment or a reminder, and then it is gone everywhere"; spec/app/calendarView.md, "A change at the company names the revision it read and never overwrites a newer one"
 import type { Bare, SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
+import { addBookedVisits } from "./bookedVisits.vibe"
 import { recordCalendarReceipt } from "./receipts.vibe"
 import { WebsiteTask } from "./websiteTask.vibe"
 import { Machine as Accounts, type Account, type Accounts as Registry } from "../gen/app__accounts.effect.vibe"
 import { approveSave, create, initial as noEntry, laterStop, noReminder, save, withCurrent, type Calendar, type EntryDetails } from "../gen/app__calendar.effect.vibe"
-import { askedDay, calendarFree, type CalendarSource, type CalRow, changeOf, confirmationOf, confirmRing, type DayToShow, deletionOf, preservesCreatedEmailDetail, savedDay, shownReminders, showsDay, told, toldCreated, type CalendarTold } from "../gen/app__calendars.effect.vibe"
+import { askedDay, calendarFree, type CalendarSource, type CalRow, changeOf, confirmationOf, confirmRing, type DayToShow, deletionOf, dueReminders, preservesCreatedEmailDetail, savedDay, showsDay, told, toldCreated, type CalendarTold } from "../gen/app__calendars.effect.vibe"
 import { type admits as calendarAdmits, confirmAppointmentAction, type Machine as CalendarMachine, enabled, entryAt, keepsRepetition, step, seriesAt, type CalendarView, type DeleteScope, type Event as CalendarEvent, type SeriesReceipt, type ViewWindow } from "../gen/app__calendarView.effect.vibe"
 import { dispatchAgentAction } from "./kinds/agentAction.vibe"
 import { planned, repetitions as repeatsOf, shifted } from "./schedule.ts"
@@ -603,6 +604,7 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
 
   if ((try lead.get()).owner === "") lead.send({ type: "bindCalendar", owner: "tablet", calendarId: "tablet", timezone: zone() }, sentBy("ViewStore")) catch () => undefined
   try fork.scoped keep(tablet, lead, device, publish, spanOf(lead), workspace, recovery, deletedBy(host))
+  try fork.scoped addBookedVisits(lead, workspace, host)
 
   effect function boxOf(key: number) {
     return shelf.calendar(key) catch () => undefined
@@ -638,7 +640,8 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
     }
   })
 
-  try fork.scoped Stream.runForEach(Stream.filter(Stream.tick("30 seconds"), () => !webView.hidden()), effect () => {
+  const ticks = Stream.filter(Stream.tick("30 seconds"), () => !webView.hidden())
+  try fork.scoped Stream.runForEach(ticks, effect () => {
     for (const key of shownKeys(try registry.get())) {
       const box = try boxOf(key)
       if (box !== undefined) try remind(box)
@@ -706,7 +709,8 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
     const a = try registry.get()
     const sources = try sourcesOf(a)
     const ours = surfaceOwner(try setup.get(), webView.window.location.hash) === "Ours"
-    const due = shownReminders(a, sources).filter((r) => ours || r.key === tablet).sort((x, y) => x.details.startAt - y.details.startAt)
+    // spec/app/calendar.md, "Story: See a reminder and choose what to do"
+    const due = dueReminders(a, sources, try Clock.currentTimeMillis).filter((r) => ours || r.key === tablet).sort((x, y) => x.details.startAt - y.details.startAt)
     try reconcileAppointments(due, sources, known, digest, notices, host)
   })
 
@@ -720,7 +724,7 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
     if (shown.show || p.ask.tag !== "AddAsk" || !(try lead.get()).opened || calendarFree(sources)) try Ref.set(earlier, p)
   })
   try fork.scoped followAccounts(Stream.map(registry.changes, ({ accounts }) => accounts), effect (account) => try fork.scoped Stream.runForEach((try shelf.calendar(account.id)).changes, () => Effect.andThen(noticeReminders, turnToAsk)))
-  try fork.scoped Stream.runForEach(Stream.merge(Stream.merge(registry.changes, lead.changes), setup.changes), () => noticeReminders)
+  try fork.scoped Stream.runForEach(Stream.merge(Stream.merge(Stream.merge(registry.changes, lead.changes), setup.changes), ticks), () => noticeReminders)
   try fork.scoped Stream.runForEach(lead.changes, () => turnToAsk)
 
   const arrival = { type: "visit", destination: "Calendar" } as const

@@ -1,16 +1,21 @@
-// spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Connectivity, the accounts, her name and speech are facts reported to set-up"; spec/app/setup.md, "Within a run, a step advances only on its own answer, a skip, or its outcome coming true"
+// spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Connectivity, the accounts, her name and speech are facts reported to set-up"; spec/app/setup.md, "Within a run, a step advances only on its own answer, a skip, or its outcome coming true"; spec/app/setup.md, "Set-up listens only after saying where her voice goes"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { Machine as Accounts } from "../gen/app__accounts.effect.vibe"
 import {
   Machine as Setup,
   type Setup as SetupState,
+  Schemas,
   type SetupStage,
+  allSetupSteps,
   canAccountChanged,
   canAnswer,
+  canBack,
   canCloudChanged,
   canConnectivityChanged,
   canEndSaveFailed,
   canEndSaved,
+  canHearAnswer,
+  canHearNotNow,
   canLeave,
   canNameChanged,
   canResume,
@@ -19,16 +24,67 @@ import {
   canSkip,
   canSpeechChanged,
   hasActiveSubscription,
+  initial,
+  inv,
+  machineOver,
+  nextStep,
+  noFacts,
+  skipCost,
+  withFacts,
+  withOutcome,
 } from "../gen/app__setup.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { SavedDetailsService } from "./savedDetails.vibe"
 
 const setupDoneKey = "grace:setup:completed:v1"
+const setupRecordKey = "grace:setup:record:v1"
+
+const SetupRecord = Schema.Struct({ phase: Schemas.SetupPhase, progress: Schemas.SetupProgress, wentAway: Schema.Boolean, endToken: Schema.Int })
+const StoredSetup = Schema.fromJsonString(SetupRecord)
+
+const endedBefore: SetupState = {
+  ...initial,
+  phase: "Ended",
+  progress: allSetupSteps.filter((st) => st !== "HandOverStep").reduce(
+    (progress, st) => ({ step: nextStep(st), outcomes: withOutcome(progress, st, skipCost(st) === "NotSkippable") }), initial.progress),
+}
+
+effect function restoredSetup(store: KeyValueStore.KeyValueStore) {
+  const raw = store.get(setupRecordKey) catch () => undefined
+  const record = raw === undefined ? undefined : (Schema.decodeUnknownEffect(StoredSetup)(raw) catch () => undefined)
+  if (record !== undefined) {
+    const kept = withFacts(noFacts, { ...initial, ...record })
+    if (inv(kept)) return kept
+  }
+  return (store.get(setupDoneKey) catch () => undefined) === "1" ? endedBefore : initial
+}
+
+// spec/app/setup.md, "The host's report starts set-up, and a restart keeps the step"
+export const storedSetup = Layer.effect(Setup, effect {
+  const store = try KeyValueStore.KeyValueStore
+  const kept = try Ref.make(try restoredSetup(store))
+  let saved = ""
+  return try machineOver(() => Ref.get(kept), effect (next) => {
+    const { phase, progress, wentAway, endToken } = next
+    const encoded = try Effect.orDie(Schema.encodeEffect(StoredSetup)({ phase, progress, wentAway, endToken }))
+    if (phase !== "Unstarted" && encoded !== saved) {
+      const written = Effect.as(store.set(setupRecordKey, encoded), true) catch effect (cause) => {
+        try logWarning("Set-up progress not saved; a restart may repeat a step", cause)
+        return false
+      }
+      if (written) saved = encoded
+    }
+    try Ref.set(kept, next)
+  })
+})
 
 export service SetupOnboarding {
   start(): boolean!!
   answer(stage: SetupStage): boolean!!
   skip(stage: SetupStage): boolean!!
+  back(): boolean!!
+  hear(stage: SetupStage): boolean!!
+  hearNotNow(stage: SetupStage): boolean!!
   leave(): boolean!!
   resume(): boolean!!
   retryEnd(): boolean!!
@@ -68,7 +124,7 @@ export const setupOnboarding = Layer.effect(SetupOnboarding, effect {
     const connected = a.accounts.some((item) => item.use.mail || item.use.calendar) || current.googleLink.tag === "GoogleLinkConnected"
     const usable = cloudReady(current) || w.device.reasoningAvailable
     const named = (try details.greetingName()) !== ""
-    const available = w.device.microphoneAllowed && w.device.reasoningAvailable && online
+    const available = w.device.reasoningAvailable && online && (current.graceAccount.tag === "GraceSignedIn" || current.graceAccount.tag === "GraceDeviceSignedIn")
     if (current.facts.online !== online && canConnectivityChanged(current, online)) {
       setup.send({ type: "connectivityChanged", online }) catch () => undefined
     }
@@ -104,9 +160,6 @@ export const setupOnboarding = Layer.effect(SetupOnboarding, effect {
   return {
     start: effect () => {
       const current = try setup.get()
-      if (current.phase !== "Unstarted") return false
-      const alreadyDone = Option.isSome(kv) && ((kv.value.get(setupDoneKey) catch () => undefined) === "1")
-      if (alreadyDone) return false
       const w = try workspace.get()
       const a = try accounts.get()
       const online = w.device.connectivity === "Online"
@@ -129,6 +182,27 @@ export const setupOnboarding = Layer.effect(SetupOnboarding, effect {
       const current = try setup.get()
       if (!canSkip(current, st)) return false
       const next = setup.send({ type: "skip", st }) catch () => undefined
+      if (next === undefined) return false
+      if (next.state.phase === "Ending") try persistEnd(next.state.endToken)
+      return true
+    },
+    back: effect () => {
+      if (!canBack(try setup.get())) return false
+      const next = setup.send({ type: "back" }) catch () => undefined
+      return next !== undefined
+    },
+    hear: effect (st) => {
+      const current = try setup.get()
+      if (!canHearAnswer(current, st)) return false
+      const next = setup.send({ type: "hearAnswer", st }) catch () => undefined
+      if (next === undefined) return false
+      if (next.state.phase === "Ending") try persistEnd(next.state.endToken)
+      return true
+    },
+    hearNotNow: effect (st) => {
+      const current = try setup.get()
+      if (!canHearNotNow(current, st)) return false
+      const next = setup.send({ type: "hearNotNow", st }) catch () => undefined
       if (next === undefined) return false
       if (next.state.phase === "Ending") try persistEnd(next.state.endToken)
       return true

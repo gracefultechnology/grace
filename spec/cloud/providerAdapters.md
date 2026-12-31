@@ -95,6 +95,13 @@ pure def lawServerErrorIsUncertain(code: int): bool =
 
 ### Internal enclave callers drive Checkbook, Plaid, Instacart, and Uber Health adapter calls
 
+A ride is sent to the ride service only with its real pickup and destination,
+the rider's name and phone, the moment of pickup and a kind of car that fits
+the rider's mobility. When any of these is missing, or the service has no such
+car, the adapter refuses and nothing is booked; it never fills one in.
+
+Cancelling a trip the service has already cancelled counts as cancelled.
+
 ```quint
 pure def canAdmitCheckbook(s: AdapterState, by: AdapterCaller): bool =
   by == InternalEnclave
@@ -141,6 +148,10 @@ pure def sometimesAllProvidersAdmitted(s: AdapterState): bool =
 > leaks into forwarded evidence.
 
 ### Verified Checkbook and Uber Health webhooks admit provider event forwarding
+
+A verified webhook whose status word Grace does not know is noted and answered,
+and nothing is forwarded; a trip or payment read back with such a word is still
+in progress. Neither is ever taken for a failure.
 
 ```quint
 pure def canAcceptCheckbookWebhook(s: AdapterState, by: AdapterCaller): bool =

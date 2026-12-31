@@ -18,6 +18,7 @@ import {
   decodeCareCircleBody,
   decodeCompanionPairingBody,
   decodeCompanionPushTokenBody,
+  decodeCompanionShow,
   decodeCompanionSyncBody,
   decodeConciergeBillPayBody,
   decodeConciergeGroceryBody,
@@ -59,6 +60,7 @@ import {
   type AuditCategory,
   type AuditResultKind,
   type CarePlanMode,
+  type ConciergeHomeServicesBodySchema,
   type ConciergeOperationsBodySchema,
   type ConciergeRidesBodySchema,
   type ChainedAuditRecord,
@@ -145,7 +147,7 @@ export interface EnclaveCircleMember {
   readonly memberId: string;
   readonly name: string;
   readonly role: ActorRole;
-  status: "InvitedMember" | "ActiveMember" | "RevokedMember";
+  status: "InvitedMember" | "WaitingForHerYes" | "ActiveMember" | "RevokedMember";
   callsHer: string;
   photoHash: string;
   hasCompanion: boolean;
@@ -207,7 +209,7 @@ export interface EnclaveHouseholdState {
   conciergeTasks: Record<string, Record<string, unknown>>;
   conciergeVoice: Record<string, unknown>;
   conciergeVoiceHistory: Record<string, unknown>[];
-  conciergeVerticals: Record<string, Record<string, unknown>>;
+  conciergeVerticals: Record<string, Record<string, unknown>> & { "home-services": HomeServicesState };
   rideDispatch: EnclaveRide[];
   rideState?: RideState;
   providerOperations: RideOperation[];
@@ -341,7 +343,7 @@ export function replyInviteLookup(code: string, state: GraceEnclaveEmulatorState
   });
 }
 
-const COMPANION_AREAS = new Set(["digest", "calendar", "services", "notifications", "pairing", "media", "stations"]);
+const WAITING_PAIRING_ACTIONS = new Set(["joinCircle", "skipPhoto", "askAgain", "cancelPairing"]);
 const SELF_PAIRING_ACTIONS = new Set(["joinCircle", "removeThisPhone", "photoStored", "skipPhoto", "notificationsAnswered", "skipNotifications", "askAgain", "cancelPairing"]);
 
 export function resolveAuditActor(role: EnclaveCallerRole): AuditActor | undefined {
@@ -495,19 +497,21 @@ async function runSigV4KmsAndS3Shred(
   const ns = nsHeaders(namespace);
   if (options.kmsEndpointUrl) {
     const kmsUrl = new URL("/", options.kmsEndpointUrl);
-    const body = JSON.stringify({ KeyId: hh.kmsKeyArn, PendingWindowInDays: 7 });
-    const signed = signAwsSigV4Headers({
-      method: "POST",
-      url: kmsUrl,
-      service: "kms",
-      body,
-      extraHeaders: {
-        "content-type": "application/x-amz-json-1.1",
-        "x-amz-target": "TrentService.ScheduleKeyDeletion",
-      },
-    });
-    const kmsRes = await fetch(kmsUrl, { method: "POST", headers: { ...signed, ...ns }, body });
-    if (!kmsRes.ok) return { ok: false };
+    for (const [target, fields] of [["CreateKey", {}], ["ScheduleKeyDeletion", { PendingWindowInDays: 7 }]] as const) {
+      const body = JSON.stringify({ KeyId: hh.kmsKeyArn, ...fields });
+      const signed = signAwsSigV4Headers({
+        method: "POST",
+        url: kmsUrl,
+        service: "kms",
+        body,
+        extraHeaders: {
+          "content-type": "application/x-amz-json-1.1",
+          "x-amz-target": `TrentService.${target}`,
+        },
+      });
+      const kmsRes = await fetch(kmsUrl, { method: "POST", headers: { ...signed, ...ns }, body });
+      if (!kmsRes.ok) return { ok: false };
+    }
   }
   if (options.s3EndpointUrl) {
     const bucket = options.s3PhiBucket ?? "grace-phi-enclave";
@@ -682,11 +686,25 @@ async function forwardZoneTwoVendor(
 
 export function handleHealthRoute(ctx: RouteContext): boolean {
   if (ctx.req.method !== "GET" || ctx.req.pathname !== "/api/product/enclave/health") return false;
+  const self = ctx.hh.circleMembers[ctx.session.memberId];
+  const join = self === undefined || self.role === "SeniorOwner" ? undefined : {
+    householdId: ctx.hh.householdId,
+    memberId: self.memberId,
+    role: self.role,
+    invitedBy: "Margaret",
+    firstName: "Margaret",
+    grants: { call: true, screen: self.canViewScreen, help: self.canViewScreen && self.canControlScreen, calendar: true, alerts: self.role === "PrimaryCaregiver" || self.role === "CaregiverEditor" },
+  };
+  if (self?.status === "WaitingForHerYes") {
+    ctx.reply(200, { status: "ok", zoneMode: "two-zone-hipaa", waitingForHerYes: join });
+    return true;
+  }
   ctx.reply(200, {
     status: "ok",
     zoneMode: "two-zone-hipaa",
     enclaveHostZone: "zone-1-aws-alb",
     householdId: ctx.hh.householdId,
+    ...(self?.status === "ActiveMember" && join !== undefined ? { joined: join } : {}),
     actorRole: ctx.session.actorRole,
     hdekStatus: ctx.hh.hdekStatus,
     rlsEnforced: true,
@@ -812,7 +830,7 @@ export function initialConciergeVerticals(): EnclaveHouseholdState["conciergeVer
     grocery: { orders: [] },
     medications: { meds: [] },
     "bill-pay": initialBillPolicy(),
-    "home-services": { searches: [], jobs: [] },
+    "home-services": initialHomeServices(),
     "human-desk": { tickets: [], verified: false },
   };
 }
@@ -825,6 +843,7 @@ export function initialCompanionSync(): EnclaveHouseholdState["companion"] {
     notifications: { revision: 0, data: {} },
     pairing: { revision: 0, data: {} },
     media: { revision: 0, data: {} },
+    stations: { revision: 0, data: {} },
   };
 }
 
@@ -1202,6 +1221,11 @@ function applyCircleMutation(ctx: RouteContext, body: ReturnType<typeof decodeCa
     if (body.on && !serverVideoCallingEnabled(options)) return { ok: false, error: "feature_disabled" };
     if (body.on === hh.videoCallingEnabled) return { ok: false };
   }
+  if (body.action === "accept") {
+    const inv = Object.hasOwn(state.invites, body.inviteToken) ? state.invites[body.inviteToken] : undefined;
+    if (hh.circleMembers[body.memberId]?.status !== "InvitedMember" || !inv || inv.used ||
+        inv.householdId !== hh.householdId || inv.memberId !== body.memberId) return { ok: false };
+  }
   if (body.action === "setRemoteControlEnabled") {
     if (role !== "SeniorOwner" && role !== "PrimaryCaregiver") return { ok: false };
     if (body.on && !serverRemoteControlEnabled(options)) return { ok: false, error: "remote_control_disabled" };
@@ -1241,7 +1265,7 @@ function applyCircleMutation(ctx: RouteContext, body: ReturnType<typeof decodeCa
     case "accept": {
       const member = hh.circleMembers[body.memberId];
       if (!member) return { ok: false };
-      member.status = "ActiveMember";
+      member.status = "WaitingForHerYes";
       const inv = state.invites[body.inviteToken];
       if (inv) inv.used = true;
       return { ok: true };
@@ -1250,6 +1274,9 @@ function applyCircleMutation(ctx: RouteContext, body: ReturnType<typeof decodeCa
     case "revokeMember": {
       const member = hh.circleMembers[body.memberId];
       if (member) member.status = "RevokedMember";
+      for (const inv of Object.values(state.invites)) {
+        if (inv.householdId === hh.householdId && inv.memberId === body.memberId) inv.used = true;
+      }
       hh.vaultEpoch += 1;
       return { ok: true };
     }
@@ -1432,7 +1459,7 @@ function callingGlanceFor(calling: Record<string, unknown>) {
   if (calling.videoCallingEnabled !== true) return { tag: "CallingDisabled" };
   const phase = asString(calling.phase) ?? "NoCall";
   const withWhom = asString(calling.withWhom) ?? "";
-  if (phase === "Live") return { tag: "OnCallWith", onCallWho: withWhom };
+  if (phase === "Live") return { tag: "OnCallWith" };
   if (phase === "Ringing") return { tag: "CallingOut", callingWho: withWhom };
   return { tag: "CallableFaces" };
 }
@@ -1484,6 +1511,10 @@ export async function handleCareCallingRoutes(ctx: RouteContext): Promise<boolea
         });
       }
       const { record } = appendAudit(hh, "Auth", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `circle.${body.action}`);
+      if (body.action === "accept") {
+        reply(200, { householdId, action: body.action, auditSeq: record.seq });
+        return true;
+      }
       const snap = circleSnapshot(hh);
       reply(body.action === "invite" || body.action === "inviteMember" ? 201 : 200, {
         householdId,
@@ -1574,7 +1605,7 @@ export async function handleCareCallingRoutes(ctx: RouteContext): Promise<boolea
           hh.calling.seeScreen = seeIds;
           hh.calling.helpOnScreen = helpIds;
           hh.calling.primaryCaregiverId = primaryCaregiverId;
-          hh.calling.primaryId = helpIds.includes(primaryCaregiverId) ? primaryCaregiverId : "";
+          hh.calling.primaryId = hh.carePlan === "ManagedMemorySupport" && helpIds.includes(primaryCaregiverId) ? primaryCaregiverId : "";
           hh.calling.videoCallingEnabled = hh.videoCallingEnabled;
         } else if (body.action === "sfuJoined") {
           const joined = callingList(hh.calling, "joined");
@@ -1978,6 +2009,13 @@ export function handleDocumentsRoutes(ctx: RouteContext): boolean {
         reply(404, { error: "document_not_found", documentId: body.documentId });
         return true;
       }
+      // spec/shared/documentVault.md, "Quarantined secret documents are never indexed and only verified documents enter agent retrieval"
+      const refused = () =>
+        auditedDeny(ctx, "Phi", `documents.${body.action}.rejected`, 403, {
+          error: "document_transition_denied",
+          action: body.action,
+          documentId: body.documentId,
+        });
       if (body.action === "verify") {
         if (session.actorRole !== "PrimaryCaregiver" && session.actorRole !== "CaregiverEditor" && session.actorRole !== "SystemService") {
           return auditedDeny(ctx, "Phi", `documents.verify.role_denied.${session.actorRole}`, 403, {
@@ -1986,6 +2024,7 @@ export function handleDocumentsRoutes(ctx: RouteContext): boolean {
             actorRole: session.actorRole,
           });
         }
+        if (existing.quarantineStatus !== "ExtractedUnverified" || (body.allowExternalCall && !body.allowAgentContext)) return refused();
         existing.quarantineStatus = "VerifiedDoc";
         existing.agentContextAllowed = body.allowAgentContext;
         existing.externalCallShareable = body.allowExternalCall;
@@ -1997,10 +2036,17 @@ export function handleDocumentsRoutes(ctx: RouteContext): boolean {
             action: "updateScopes",
           });
         }
+        const allowExternalCall = body.allowExternalCall ?? existing.externalCallShareable;
+        if (existing.quarantineStatus !== "VerifiedDoc" || (allowExternalCall && !body.allowAgentContext)) return refused();
         existing.visibilityScope = body.visibilityScope;
         existing.agentContextAllowed = body.allowAgentContext;
-        existing.externalCallShareable = body.allowExternalCall ?? existing.externalCallShareable;
+        existing.externalCallShareable = allowExternalCall;
+        existing.indexedForRag = body.allowAgentContext;
         existing.highSensitivity = body.highSensitivity ?? existing.highSensitivity;
+        if (!existing.highSensitivity) {
+          existing.stepUpLeaseRemainingMin = 0;
+          existing.stepUpLeaseUntil = null;
+        }
       } else if (body.action === "grantStepUpLease") {
         if (session.actorRole !== "PrimaryCaregiver" && session.actorRole !== "SystemService") {
           return auditedDeny(ctx, "Phi", `documents.grantStepUpLease.role_denied.${session.actorRole}`, 403, {
@@ -2008,10 +2054,17 @@ export function handleDocumentsRoutes(ctx: RouteContext): boolean {
             action: "grantStepUpLease",
           });
         }
+        if (existing.quarantineStatus !== "VerifiedDoc" || !existing.highSensitivity) return refused();
         existing.stepUpLeaseRemainingMin = Math.min(15, body.durationMin);
         existing.stepUpLeaseUntil = new Date(1764000000000 + existing.stepUpLeaseRemainingMin * 60_000).toISOString();
       } else {
+        if (existing.quarantineStatus === "ArchivedDoc") return refused();
         existing.quarantineStatus = "ArchivedDoc";
+        existing.indexedForRag = false;
+        existing.agentContextAllowed = false;
+        existing.externalCallShareable = false;
+        existing.stepUpLeaseRemainingMin = 0;
+        existing.stepUpLeaseUntil = null;
       }
       const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `documents.${body.action}`);
       reply(200, documentPayload(hh, existing, body.action, record.seq));
@@ -2057,7 +2110,65 @@ const CONCIERGE_ONLY_VERTICAL_ACTIONS: Readonly<Record<string, ReadonlySet<strin
   "home-services": new Set(["checkTrustedPros", "searchGooglePlaces", "placeVendorQuoteCall", "recordVendorQuote", "markNoneFound"]),
 };
 
-function decodeVerticalBody(vertical: string, ctx: RouteContext): { readonly action: string; readonly raw: Record<string, unknown>; readonly ride?: RideRequest } | undefined {
+type HomeServicesRequest = typeof ConciergeHomeServicesBodySchema.Type;
+type HomeServicesState = {
+  jobs: ReturnType<typeof askedHomeJob>[];
+  asks: unknown[];
+  setUp: boolean;
+  serviceCapCents: number;
+  askEveryTime: boolean;
+  trustedPros: string[];
+  proPhones: { proId: string; phone: string }[];
+  openProblems: string[];
+  homeAddress: string;
+};
+
+export function askedHomeJob(id: string, category: string, summary: string) {
+  return {
+    id, category, summary, phase: "Asking", legwork: "GraceCalls", urgent: false, trustedChecked: true, searchedPlaces: false,
+    pickedPro: "", pickedSlot: 0, pickedRevision: 0, pickedPriceCents: 0, coSignNeeded: false, coSignedBy: "NoTap", coSignedPro: "",
+    coSignedRevision: 0, caregiverDeclined: false, tappedBy: "NoTap", hireTaps: 0, addressReleased: false, bookedEvidence: "",
+    completedBy: "NoTap", invoiceRef: "", cancelling: false,
+  };
+}
+
+export function initialHomeServices(): HomeServicesState {
+  return {
+    jobs: [], asks: [], setUp: false, serviceCapCents: 15000, askEveryTime: false, trustedPros: [], proPhones: [], openProblems: [], homeAddress: "",
+  };
+}
+
+// spec/concierge/homeServices.md, "Story: Margaret sets up Services"; spec/concierge/homeServices.md, "Story: Find and hire help"
+function projectHomeServices(state: HomeServicesState, req: HomeServicesRequest): boolean {
+  if (req.action === "setUpServices") {
+    if (state.setUp) return false;
+    Object.assign(state, { setUp: true, homeAddress: req.homeAddress });
+  } else if (req.action === "setServiceCap") {
+    if (req.serviceCapCents <= 0) return false;
+    Object.assign(state, { serviceCapCents: req.serviceCapCents, askEveryTime: req.askEveryTime });
+  } else if (req.action === "addTrustedPro") {
+    if (state.proPhones.some((pro) => pro.proId === req.proId)) return false;
+    if (!state.trustedPros.includes(req.proId)) state.trustedPros.push(req.proId);
+    state.proPhones.push({ proId: req.proId, phone: req.phone });
+  } else if (req.action === "requestQuotes" || req.action === "askForHelp") {
+    if (state.jobs.some((job) => job.id === req.jobId || (job.category === req.category && job.phase === "Asking"))) return false;
+    state.jobs.push({ ...askedHomeJob(req.jobId, req.category, req.summary), trustedChecked: req.action === "requestQuotes" });
+  } else if (req.action === "cancelService") {
+    const job = state.jobs.find((item) => item.id === req.jobId && item.phase === "Asking");
+    if (!job) return false;
+    job.phase = "Cancelled";
+  }
+  return true;
+}
+
+type VerticalBody = {
+  readonly action: string;
+  readonly raw: Record<string, unknown>;
+  readonly ride?: RideRequest;
+  readonly home?: HomeServicesRequest;
+};
+
+function decodeVerticalBody(vertical: string, ctx: RouteContext): VerticalBody | undefined {
   switch (vertical) {
     case "rides": {
       const v = parseBodyOrReject(ctx, decodeConciergeRidesBody);
@@ -2077,7 +2188,7 @@ function decodeVerticalBody(vertical: string, ctx: RouteContext): { readonly act
     }
     case "home-services": {
       const v = parseBodyOrReject(ctx, decodeConciergeHomeServicesBody);
-      return v ? { action: v.action, raw: v as unknown as Record<string, unknown> } : undefined;
+      return v ? { action: v.action, raw: v, home: v } : undefined;
     }
     case "human-desk": {
       const v = parseBodyOrReject(ctx, decodeConciergeHumanDeskBody);
@@ -2258,21 +2369,12 @@ async function lookupRide(ctx: RouteContext, op: RideOperation, ref: string, key
   }
 }
 
-function readmitBooking(hh: EnclaveHouseholdState, ride: EnclaveRide, operation: RideOperation) {
-  operation.phase = "OpAdmitted";
-  delete operation.lastError;
-  ride.pending = false;
-  const state = hh.rideState;
-  const row = state?.rides.find((item) => item.id === ride.id && item.quote.quoteRef === operation.quoteRef);
-  if (state && row?.phase === "Requested" && !row.vendorRef) {
-    row.phase = "Quoted";
-    row.requestedBy = "NoTap";
-    row.returnAuthorizedBy = "NoTap";
-    if (row.returnMode === "ReturnAt") {
-      state.rides = state.rides.filter((leg) => leg.returnOf !== row.id);
-      row.rideHomeId = "";
-    }
-  }
+// spec/concierge/ridePlanning.md, "Only the person's own tap, or a caregiver's in the Companion, books a ride, and the ride home with it"
+function ridesNotReceived(hh: EnclaveHouseholdState): string[] {
+  const readmitted = new Set(hh.providerOperations.filter((op) => op.action === "bookRide" && op.phase === "OpAdmitted").map((op) => op.subjectId));
+  return (hh.rideState?.rides ?? [])
+    .filter((row) => row.phase === "Requested" && !row.vendorRef && readmitted.has(row.returnOf || row.id))
+    .map((row) => row.id);
 }
 
 // spec/concierge/fulfillment.md, "Story: Settle uncertain and confirmed outcomes only from observed provider evidence"
@@ -2341,7 +2443,9 @@ async function handleRideOperation(ctx: RouteContext, body: typeof ConciergeOper
     operation.lastError = "reconciled_from_dispatching";
   }
   if (!trip && !home && !cancel && operation.phase === "OpUncertain" && !operation.providerRef) {
-    readmitBooking(hh, ride, operation);
+    operation.phase = "OpAdmitted";
+    delete operation.lastError;
+    ride.pending = false;
     return success("reconcile.not_found_readmitted", { reconciled: true, found: false, readmitted: true });
   }
   if (!trip || (paired && (!home || home.status !== trip.status || home.tripRef === trip.tripRef)) ||
@@ -2498,6 +2602,7 @@ async function dispatchRide(ctx: RouteContext, data: RideRequest, state: Record<
   const current = hh.rideState ?? initialRides();
   const booking = action === "bookRide" || action === "cancelRide";
   const replay = ride?.pending || (action === "bookRide" ? ride?.receipt !== undefined : ride?.cancelled);
+  const notReceived = id !== undefined && ridesNotReceived(hh).includes(id);
   let next = hh.rideState;
   const readyHome = action === "triggerReadyToGoHome";
   if (setup || readyHome || hh.rideState || (action === "prepareRide" && !hh.rideDispatch.length)) {
@@ -2507,7 +2612,7 @@ async function dispatchRide(ctx: RouteContext, data: RideRequest, state: Record<
     }
     if (setup || readyHome || action === "prepareRide" || action === "quoteRide" || (booking && !replay)) {
       next = structuredClone(current);
-      if (!projectRide(next, data, caregiver)) return denied();
+      if (!(notReceived && action === "bookRide") && !projectRide(next, data, caregiver)) return denied();
       if (setup || readyHome) {
         hh.rideState = next;
         const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `concierge.rides.${action}`);
@@ -2540,10 +2645,17 @@ async function dispatchRide(ctx: RouteContext, data: RideRequest, state: Record<
   if (session.actorRole !== "SeniorOwner" && session.actorRole !== "PrimaryCaregiver" && session.actorRole !== "CaregiverEditor") {
     return auditedDeny(ctx, "Phi", `concierge.rides.${action}.role_denied`, 403, { error: "concierge_rides_denied", action });
   }
+  if (ride && notReceived && action === "cancelRide") {
+    hh.rideState = next;
+    ride.cancelled = true;
+    const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `concierge.rides.${action}`);
+    reply(200, { householdId, vertical: "rides", action, state: next, result: { cancelled: [] }, auditSeq: record.seq });
+    return true;
+  }
   const provider = ride?.provider;
   if (!ride || !provider || !ride.quoteRef || (action === "cancelRide" && !ride.receipt) || (action === "bookRide" && ride.cancelled)) return denied();
   const origin = provider === "LyftConcierge" ? options.lyftHealthcareOrigin : options.uberHealthOrigin;
-  const rejected = () => auditedDeny(ctx, "Phi", `concierge.rides.${action}.provider_error`, 503, {
+  const rejected = () => auditedDeny(ctx, "Phi", `concierge.rides.${action}.provider_error`, action === "bookRide" ? 422 : 503, {
     error: "concierge_provider_error", reason: "Ride dispatch was not accepted",
   });
   if (!origin) return rejected();
@@ -2658,10 +2770,29 @@ async function dispatchRide(ctx: RouteContext, data: RideRequest, state: Record<
 }
 
 type VerticalExtraResult = {
+  readonly pending?: true;
   readonly errorStatus?: number;
   readonly errorBody?: Record<string, unknown>;
   readonly extra: Record<string, unknown>;
 };
+
+async function askVendor(url: string, init: RequestInit): Promise<Record<string, unknown> | "refused" | "uncertain"> {
+  try {
+    const response = await fetch(url, init);
+    if (response.status >= 400 && response.status < 500) return "refused";
+    if (!response.ok) return "uncertain";
+    return asRecord((await response.json()) as unknown) ?? "uncertain";
+  } catch {
+    return "uncertain";
+  }
+}
+
+const vendorRefused: VerticalExtraResult = {
+  errorStatus: 503,
+  errorBody: { error: "concierge_provider_error", reason: "The provider did not accept the request" },
+  extra: {},
+};
+const vendorUncertain: VerticalExtraResult = { pending: true, extra: {} };
 
 async function buildMedicationLookupExtra(
   decoded: { readonly action: string; readonly raw: Record<string, unknown> },
@@ -2727,10 +2858,16 @@ async function buildBillPayVerticalExtra(
   vState: Record<string, unknown>,
   ctx: RouteContext,
 ): Promise<VerticalExtraResult> {
-  const { options, hh, namespace } = ctx;
+  const { options, hh, namespace, session } = ctx;
   const ns = nsHeaders(namespace);
   const extra: Record<string, unknown> = {};
+  const rejected = {
+    errorStatus: 409,
+    errorBody: { error: "concierge_vertical_rejected", vertical: "bill-pay", action: decoded.action },
+    extra,
+  };
   if (decoded.action === "evaluateBill") {
+    if (vState.phase !== "BillIdle" || asRecord(vState.pendingBill)?.uncertain === true) return rejected;
     let rollingAvgCents =
       typeof decoded.raw.rollingAvgCents === "number"
         ? decoded.raw.rollingAvgCents
@@ -2755,11 +2892,17 @@ async function buildBillPayVerticalExtra(
     return { extra };
   }
   const pending = asRecord(vState.pendingBill);
-  const payeeRef = asString(pending?.payeeRef) ?? "Pacific Power";
-  const amountCents = typeof pending?.amountCents === "number" ? pending.amountCents : 8420;
-  const portalSupported = pending?.portalSupported !== false;
-  const preferDigitalCheck = pending?.preferDigitalCheck === true;
-  const fundingTokenRef = asString(pending?.fundingTokenRef) ?? "fund-emu-1";
+  const payeeRef = asString(pending?.payeeRef);
+  if (!pending || payeeRef === undefined || typeof pending.amountCents !== "number") return rejected;
+  const { amountCents } = pending;
+  const portalSupported = pending.portalSupported !== false;
+  const isCaregiver = session.actorRole === "PrimaryCaregiver" || session.actorRole === "CaregiverEditor";
+  if (session.actorRole !== "SeniorOwner" && (portalSupported || !isCaregiver)) {
+    return { errorStatus: 403, errorBody: { error: "concierge_bill_pay_denied", action: decoded.action }, extra };
+  }
+  if (pending.uncertain === true) return vendorUncertain;
+  const preferDigitalCheck = pending.preferDigitalCheck === true;
+  const fundingTokenRef = asString(pending.fundingTokenRef) ?? "fund-emu-1";
   const railPath = portalSupported
     ? "/v3/payment/portal"
     : preferDigitalCheck
@@ -2769,26 +2912,27 @@ async function buildBillPayVerticalExtra(
   let paymentRef = `cb-portal-${String((Array.isArray(vState.payments) ? vState.payments.length : 0) + 1)}`;
   let status = "dispatched";
   if (options.checkbookPlaidOrigin) {
-    try {
-      const upRes = await fetch(`${options.checkbookPlaidOrigin}${railPath}`, {
-        method: "POST",
-        headers: { authorization: "Bearer emu-checkbook-key", "content-type": "application/json", ...ns },
-        body: JSON.stringify({ payeeRef, amountCents, fundingTokenRef }),
-      });
-      if (upRes.ok) {
-        const upJson = asRecord((await upRes.json()) as unknown);
-        const ref = asString(upJson?.paymentRef) ?? asString(upJson?.id) ?? asString(upJson?.check_id);
-        if (ref) paymentRef = ref;
-        const upStatus = asString(upJson?.status);
-        if (upStatus) status = upStatus;
-      }
-    } catch {
-      extra.upstreamFallback = true;
+    vState.pendingBill = { ...pending, uncertain: true };
+    const upJson = await askVendor(`${options.checkbookPlaidOrigin}${railPath}`, {
+      method: "POST",
+      headers: { authorization: "Bearer emu-checkbook-key", "content-type": "application/json", ...ns },
+      body: JSON.stringify({ payeeRef, amountCents, fundingTokenRef }),
+    });
+    if (upJson === "refused") {
+      vState.pendingBill = pending;
+      return vendorRefused;
     }
+    const ref = upJson === "uncertain" ? undefined : asString(upJson.paymentRef) ?? asString(upJson.id) ?? asString(upJson.check_id);
+    if (upJson === "uncertain" || !ref) return vendorUncertain;
+    paymentRef = ref;
+    status = asString(upJson.status) ?? status;
   }
   const receipt = { paymentRef, payeeRef, amountCents, rail, status };
   const payments = Array.isArray(vState.payments) ? [...(vState.payments as unknown[]), receipt] : [receipt];
   vState.payments = payments;
+  vState.phase = "BillDispatched";
+  vState.paidBy = isCaregiver ? "CaregiverInCompanion" : "PersonOnTablet";
+  delete vState.pendingBill;
   extra.receipt = receipt;
   extra.paymentRef = paymentRef;
   extra.confirmationRef = paymentRef;
@@ -2824,25 +2968,20 @@ async function buildConciergeVerticalExtra(
       : ["sku-milk-2pct"];
     let orderRef = `groc-ord-${cartId}`;
     if (options.groceryOrigin) {
-      try {
-        const upstream = await fetch(`${options.groceryOrigin}/v1/orders`, {
-          method: "POST",
-          headers: { authorization: "Bearer emu-grocery-key", "content-type": "application/json", ...ns },
-          body: JSON.stringify({
-            householdId: hh.householdId,
-            channel: "InstacartList",
-            deliveryAddress,
-            itemSkus,
-          }),
-        });
-        if (upstream.ok) {
-          const upJson = asRecord((await upstream.json()) as unknown);
-          const ref = asString(upJson?.orderRef) ?? asString(upJson?.order_id) ?? asString(upJson?.id);
-          if (ref) orderRef = ref;
-        }
-      } catch {
-        extra.upstreamFallback = true;
-      }
+      const upJson = await askVendor(`${options.groceryOrigin}/v1/orders`, {
+        method: "POST",
+        headers: { authorization: "Bearer emu-grocery-key", "content-type": "application/json", ...ns },
+        body: JSON.stringify({
+          householdId: hh.householdId,
+          channel: "InstacartList",
+          deliveryAddress,
+          itemSkus,
+        }),
+      });
+      if (upJson === "refused") return vendorRefused;
+      const ref = upJson === "uncertain" ? undefined : asString(upJson.orderRef) ?? asString(upJson.order_id) ?? asString(upJson.id);
+      if (!ref) return vendorUncertain;
+      orderRef = ref;
     }
     const orders = Array.isArray(vState.orders)
       ? [...(vState.orders as unknown[]), { id: cartId, orderRef, deliveryAddress, itemSkus, status: "placed" }]
@@ -2890,10 +3029,8 @@ async function buildConciergeVerticalExtra(
         candidates = [];
       }
     }
-    const jobs = Array.isArray(vState.jobs) && vState.jobs.length > 0 ? vState.jobs : [{ jobId: asString(decoded.raw.jobId) ?? "job-1", status: "open" }];
-    vState.jobs = jobs;
     extra.candidates = candidates;
-    extra.glance = { openJobCount: jobs.length };
+    extra.glance = { openJobCount: hh.conciergeVerticals["home-services"].jobs.filter((job) => job.phase === "Asking").length };
     return { extra };
   }
   if (vertical === "home-services" && decoded.action === "requestQuotes") {
@@ -3050,26 +3187,24 @@ async function handleConciergeVoiceRoute(ctx: RouteContext): Promise<boolean> {
   if (options.telnyxOrigin) {
     const telnyxHeaders = { authorization: "Bearer emu-telnyx-baa-key", "content-type": "application/json", ...ns };
     if (body.action === "dial") {
-      try {
-        const dialRes = await fetch(`${options.telnyxOrigin}/v2/calls`, {
-          method: "POST",
-          headers: telnyxHeaders,
-          body: JSON.stringify({
-            connection_id: "conn-emu-1",
-            from: body.poolDid,
-            to: body.destinationRef,
-            record: "none",
-          }),
+      const dialJson = await askVendor(`${options.telnyxOrigin}/v2/calls`, {
+        method: "POST",
+        headers: telnyxHeaders,
+        body: JSON.stringify({
+          connection_id: "conn-emu-1",
+          from: body.poolDid,
+          to: body.destinationRef,
+          record: "none",
+        }),
+      });
+      const dialed = typeof dialJson === "string" ? undefined : asString(asRecord(dialJson.data)?.call_control_id);
+      if (!dialed) {
+        return auditedDeny(ctx, "VoiceCall", "concierge.voice.provider_boundary_blocked", 503, {
+          error: "outbound_voice_provider_error",
+          reason: "The carrier did not place the call",
         });
-        if (dialRes.ok) {
-          const dialJson = asRecord((await dialRes.json()) as unknown);
-          const dataRec = asRecord(dialJson?.data);
-          const ccid = asString(dataRec?.call_control_id);
-          if (ccid) callRef = ccid;
-        }
-      } catch {
-        callRef = undefined;
       }
+      callRef = dialed;
     } else if (callRef && (body.action === "disclose" || body.action === "voicemail")) {
       const text =
         body.action === "disclose"
@@ -3228,7 +3363,7 @@ export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean>
       }
       if (vertical === "rides" && (hh.rideState || !hh.rideDispatch.length)) {
         const trips = activeTrips(hh);
-        reply(200, { householdId, vertical, state: hh.rideState ?? initialRides(), glance: { activeCount: trips.length }, trips });
+        reply(200, { householdId, vertical, state: hh.rideState ?? initialRides(), glance: { activeCount: trips.length }, trips, notReceived: ridesNotReceived(hh) });
         return true;
       }
       reply(200, { householdId, vertical, state: vState });
@@ -3283,9 +3418,22 @@ export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean>
       }
       if (decoded.ride && await dispatchRide(ctx, decoded.ride, vState)) return true;
       if (vertical === "bill-pay" && reviewWebsiteBill(ctx, decoded.action, decoded.raw, vState)) return true;
-      vState.lastAction = decoded.action;
-      vState.lastPayload = decoded.raw;
+      if (!decoded.home) {
+        vState.lastAction = decoded.action;
+        vState.lastPayload = decoded.raw;
+      } else if (!projectHomeServices(hh.conciergeVerticals["home-services"], decoded.home)) {
+        return auditedDeny(ctx, "Phi", `concierge.home_services.${decoded.action}.rejected`, 403, {
+          error: "concierge_home_services_rejected",
+          action: decoded.action,
+        });
+      }
       const outcome = await buildConciergeVerticalExtra(vertical, decoded, vState, ctx);
+      if (outcome.pending) {
+        reply(202, {
+          householdId, vertical, action: decoded.action, status: "uncertain_pending", pending: true, reconciliationRequired: true, state: vState,
+        });
+        return true;
+      }
       if (outcome.errorStatus !== undefined && outcome.errorBody !== undefined) {
         return auditedDeny(ctx, "Phi", `concierge.${vertical}.${decoded.action}.failed`, outcome.errorStatus, outcome.errorBody);
       }
@@ -3514,6 +3662,46 @@ function registerCompanionPushToken(ctx: RouteContext): boolean {
   return true;
 }
 
+// spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"
+function mediaDataToSave(
+  { hh, session }: RouteContext,
+  action: string | undefined,
+  data: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, unknown>> | undefined {
+  const stored = hh.companion.media.data;
+  const clips: readonly unknown[] = Array.isArray(stored.clips) ? stored.clips : [];
+  const savedShows: readonly unknown[] = Array.isArray(stored.shows) ? stored.shows : stored.kind === "VideoShow" ? [stored] : [];
+  const shows = savedShows.flatMap((row) => {
+    const show = decodeCompanionShow(row);
+    return Option.isSome(show) ? [{ addedBy: "Family", ...show.value }] : [];
+  });
+  const onTablet: readonly unknown[] = Array.isArray(stored.onTablet) ? stored.onTablet : [];
+  if (action === "sendVideoShow") {
+    const sent = decodeCompanionShow(data);
+    if (Option.isNone(sent)) return undefined;
+    const { id, title, url } = sent.value;
+    const addedBy = hh.circleMembers[session.memberId]?.name.trim() || "Family";
+    return { clips, shows: [...shows.filter((show) => show.id !== id), { id, title, url, addedBy }], onTablet: onTablet.filter((held) => held !== id) };
+  }
+  if (action === "removeMediaItem") {
+    const kept = (row: unknown) => typeof row !== "object" || row === null || !("id" in row) || row.id !== data.id;
+    return { clips: clips.filter(kept), shows: shows.filter(kept), onTablet: onTablet.filter((held) => held !== data.id) };
+  }
+  if (action === "confirmOnTablet" && session.actorRole === "SeniorOwner") {
+    const held: readonly unknown[] = Array.isArray(data.onTablet) ? data.onTablet : [];
+    return { clips, shows, onTablet: shows.map((show) => show.id).filter((id) => held.includes(id)) };
+  }
+  return clips.length === 0 && shows.length === 0 ? data : { ...data, clips, shows, onTablet };
+}
+
+function digestOf(data: Record<string, unknown>) {
+  return {
+    seniorName: typeof data.seniorName === "string" && data.seniorName.trim().length > 0 ? data.seniorName : "Margaret Hill",
+    online: typeof data.online === "boolean" ? data.online : true,
+    batteryPct: typeof data.batteryPct === "number" && Number.isFinite(data.batteryPct) ? data.batteryPct : 92,
+  };
+}
+
 export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
   if (handlePlatformComplianceRoutes(ctx)) return true;
   const { req, hh, session, reply } = ctx;
@@ -3530,27 +3718,25 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
   const companionPrefix = "/api/product/enclave/companion/";
   if (req.pathname.startsWith(companionPrefix)) {
     const area = req.pathname.slice(companionPrefix.length);
-    if (!COMPANION_AREAS.has(area)) return false;
-    const recordArea = hh.companion[area];
+    const recordArea = Object.hasOwn(hh.companion, area) ? hh.companion[area] : undefined;
     if (!recordArea) return false;
     const admin = session.actorRole === "SeniorOwner" || session.actorRole === "PrimaryCaregiver";
     const editor = session.actorRole === "CaregiverEditor";
     if (session.actorRole === "ConciergeAgent" || (req.method === "GET" && area === "services" && !editor && !admin)) {
       return auditedDeny(ctx, "Auth", `companion.${area}.role_denied`, 403, { error: "companion_sync_denied", area });
     }
+    const self = hh.circleMembers[session.memberId];
+    const waiting = self?.status === "WaitingForHerYes";
     if (req.method === "GET") {
+      if (area === "pairing" && session.actorRole !== "SeniorOwner") {
+        const { action, memberId, yes } = waiting ? recordArea.data : { action: "seniorAnswerJoin", memberId: session.memberId, yes: true };
+        const mine = action === "seniorAnswerJoin" && memberId === session.memberId;
+        reply(200, { householdId, area, revision: recordArea.revision, data: mine ? { action, memberId, yes } : {} });
+        return true;
+      }
       if (area === "digest") {
-        const seniorName =
-          typeof recordArea.data.seniorName === "string" && recordArea.data.seniorName.trim().length > 0
-            ? recordArea.data.seniorName
-            : "Margaret Hill";
-        const online = typeof recordArea.data.online === "boolean" ? recordArea.data.online : true;
-        const batteryPct =
-          typeof recordArea.data.batteryPct === "number" && Number.isFinite(recordArea.data.batteryPct)
-            ? recordArea.data.batteryPct
-            : 92;
-        const enrichedData = { seniorName, online, batteryPct, ...recordArea.data };
-        reply(200, { seniorName, online, batteryPct, householdId, area, revision: recordArea.revision, data: enrichedData });
+        const digest = digestOf(recordArea.data);
+        reply(200, { ...digest, householdId, area, revision: recordArea.revision, data: { ...digest, ...recordArea.data } });
         return true;
       }
       reply(200, { householdId, area, revision: recordArea.revision, data: recordArea.data });
@@ -3572,8 +3758,13 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
       }
       const body = parseBodyOrReject(ctx, decodeCompanionSyncBody);
       if (!body) return true;
+      const answersJoin = area === "pairing" &&
+        (body.action === "seniorAnswerJoin" || body.data.action === "seniorAnswerJoin" || "yes" in body.data || "seniorAnswered" in body.data);
+      if ((answersJoin && session.actorRole !== "SeniorOwner") || (waiting && !WAITING_PAIRING_ACTIONS.has(body.action ?? ""))) {
+        return auditedDeny(ctx, "Auth", "companion.pairing.answer.role_denied", 403, { error: "forbidden_actor", area, actorRole: session.actorRole });
+      }
       const personal = area === "pairing" && SELF_PAIRING_ACTIONS.has(body.action ?? "");
-      const share = area === "media" && session.actorRole === "FamilyMember" && body.action === "sendPhotoOrClip";
+      const share = area === "media" && session.actorRole === "FamilyMember" && (body.action === "sendPhotoOrClip" || body.action === "sendVideoShow");
       const stationEdit = area === "stations" && (session.actorRole === "FamilyMember" || session.actorRole === "CareHelper");
       if (!admin && !personal && !share && !stationEdit && !(editor && area !== "pairing")) {
         return auditedDeny(ctx, "Auth", `companion.${area}.write.role_denied`, 403, {
@@ -3597,6 +3788,15 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
           currentRevision: recordArea.revision,
         });
         return true;
+      }
+      if (answersJoin && body.data.yes === true) {
+        const joining = hh.circleMembers[asString(body.data.memberId) ?? ""];
+        if (joining?.status !== "WaitingForHerYes" && joining?.status !== "ActiveMember") {
+          return auditedDeny(ctx, "Auth", "companion.pairing.answer_conflict", 409, { error: "companion_join_conflict" });
+        }
+        joining.status = "ActiveMember";
+      } else if (waiting && body.action === "cancelPairing") {
+        self.status = "RevokedMember";
       }
       let data = body.data;
       // spec/companion/index.md, "Remove this phone forgets the circle, and the household can end the session"
@@ -3633,6 +3833,14 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
           data = { ...data, seen };
         }
       }
+      if (area === "media") {
+        const media = mediaDataToSave(ctx, body.action, body.data);
+        if (media === undefined) {
+          reply(400, { error: "invalid_request", detail: "schema_validation_failed" });
+          return true;
+        }
+        data = media;
+      }
       recordArea.revision += 1;
       recordArea.data = body.action === "sheSawIt" && area === "calendar"
         ? { ...recordArea.data, ...data }
@@ -3641,11 +3849,8 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
           : data;
       const { record } = appendAudit(hh, "Auth", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `companion.${area}.${body.action ?? "sync"}`);
       if (area === "media") {
-        const mediaId =
-          typeof recordArea.data.id === "string" && recordArea.data.id.trim().length > 0
-            ? recordArea.data.id
-            : `media-${String(record.seq)}`;
-        const tabletReported = typeof recordArea.data.tabletReported === "boolean" ? recordArea.data.tabletReported : false;
+        const mediaId = typeof body.data.id === "string" && body.data.id.trim() ? body.data.id : `media-${String(record.seq)}`;
+        const tabletReported = typeof body.data.tabletReported === "boolean" ? body.data.tabletReported : false;
         reply(200, { id: mediaId, tabletReported, householdId, area, revision: recordArea.revision, data: recordArea.data, auditSeq: record.seq });
         return true;
       }
@@ -3705,6 +3910,7 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
           previous.recurrence === reminder.recurrence && JSON.stringify(previous.days) === JSON.stringify(reminder.days);
         hh.reminders[reminder.id] = {
           ...(previous?.photoRef ? { photoRef: previous.photoRef } : {}),
+          ...(previous?.countsFrom === undefined ? {} : { countsFrom: previous.countsFrom }),
           ...reminder,
           markedByCaregiver: sameDay && previous?.markedByCaregiver === true,
           history,

@@ -2,7 +2,7 @@
 import { Alert, AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, Input, PageHeading, PageText, Panel, SettingsSwitchRow, SignalBadge } from "@repo/ui";
 import { AlarmClock, Bell, Check, Pencil, Plus, Trash2 } from "lucide-react";
 import { type ComponentProps, useState } from "react";
-import { mayChooseTellFamily } from "../gen/app__calendar.ts";
+import { mayChooseTellFamily, showsUnread } from "../gen/app__calendar.ts";
 import { useMachine as useNotices } from "../gen/app__notices.react.ts";
 import { sentBy } from "./actors.auth.vibe";
 import { primaryHelperNameOf } from "./carePlatform.vibe";
@@ -17,12 +17,14 @@ import {
   reminderOffersNotToday,
   reminderRecurrenceLabel,
   reminderTabletStatus,
+  reminderTooLate,
   type NewReminderInput,
   type ReminderRecurrence,
   type TabletReminder,
 } from "./care/reminders.ts";
+import { LaterThingsList } from "./LaterThings.tsx";
 import { WindowNotice } from "./Notices.tsx";
-import { useCarePlatform, useCarePlatformActions, useRuntime, useToday } from "./useApp.ts";
+import { useCarePlatform, useCarePlatformActions, useLeaveAfterLifetime, useMinute, useRuntime, useToday } from "./useApp.ts";
 
 type Covered = Pick<ComponentProps<"div">, "inert" | "aria-hidden">;
 
@@ -62,6 +64,9 @@ function ReminderForm({
   const [recurrence, setRecurrence] = useState<ReminderRecurrence>(initial?.recurrence ?? "Daily");
   const [days, setDays] = useState<readonly number[]>(initial?.days.length ? initial.days : [1, 3, 5]);
   const [tellFamily, setTellFamily] = useState(initial?.tellFamily ?? false);
+  const now = useMinute().getTime();
+  const passed = reminderTooLate({ recurrence, startDate, timeLabel }, now) && !(recurrence === initial?.recurrence &&
+    startDate === initial.startDate && reminderMinutes(timeLabel) === reminderMinutes(initial.timeLabel));
 
   const toggleDay = (day: number) => {
     setDays((prev) => (prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day].sort((a, b) => a - b)));
@@ -89,6 +94,7 @@ function ReminderForm({
         <label htmlFor="reminder-time" className="text-body-lg font-bold text-foreground">Time</label>
         <Input id="reminder-time" value={timeLabel} onChange={(event) => setTimeLabel(event.currentTarget.value)} />
         {reminderMinutes(timeLabel) === undefined && <PageText>Enter a time like 8:30 am or 14:30.</PageText>}
+        {passed && <PageText>That time has passed. Choose a later one.</PageText>}
       </div>
 
       <div className="flex flex-col gap-2">
@@ -155,7 +161,7 @@ function ReminderForm({
           variant="prominent"
           size="pill"
           data-story='spec/app/calendar.md, "Story: Be reminded at the time and say I did it"' data-quint="validReminder"
-          disabled={title.trim() === "" || reminderMinutes(timeLabel) === undefined || reminderDay(startDate) === undefined || (recurrence === "OnDays" && days.length === 0)}
+          disabled={title.trim() === "" || reminderMinutes(timeLabel) === undefined || reminderDay(startDate) === undefined || passed || (recurrence === "OnDays" && days.length === 0)}
           onClick={() => {
             onSubmit({
               title: title.trim(),
@@ -352,6 +358,7 @@ export function Reminders({ onClose, ...cover }: Covered & { onClose: () => void
   const [adding, setAdding] = useState<false | string>(false);
   const draft = snapshot.reminderDraft;
   const [deletedReminder, setDeletedReminder] = useState<TabletReminder | null>(null);
+  const leaveAfterLifetime = useLeaveAfterLifetime();
 
   if (adding === "new" || (draft && adding === draft.id)) {
     return (
@@ -374,7 +381,11 @@ export function Reminders({ onClose, ...cover }: Covered & { onClose: () => void
         helperName={helperName}
         onBack={() => setSelectedId(null)}
         onClose={onClose}
-        onDeleted={(rem) => setDeletedReminder(rem)}
+        onDeleted={(rem) => {
+          const told = { ...rem };
+          setDeletedReminder(told);
+          leaveAfterLifetime("Undo", () => setDeletedReminder((shown) => shown === told ? null : shown));
+        }}
       />
     );
   }
@@ -396,6 +407,11 @@ export function Reminders({ onClose, ...cover }: Covered & { onClose: () => void
       >
         <div className="flex flex-col gap-6 pb-6">
           {snapshot.lastNotice ? <Alert variant="caution">{snapshot.lastNotice}</Alert> : null}
+          {showsUnread(snapshot.reminders.length + snapshot.unreadReminders, snapshot.reminders.length) && <Alert variant="caution"
+            data-story='spec/app/calendar.md, "Story: Be reminded at the time and say I did it"' data-quint="showsUnread">
+            {snapshot.unreadReminders === 1 ? "Grace couldn’t read one reminder, so it won’t ring." : `Grace couldn’t read ${snapshot.unreadReminders} reminders, so they won’t ring.`}
+            {helperName !== "your family" && ` Ask ${helperName} to look at your reminders.`}
+          </Alert>}
 
           {draft && <Panel className="flex flex-col gap-3"
             data-story={'spec/app/calendars.md, "Story: See today\'s reminders at a glance on Home"'} data-quint="reminderDraftRows">
@@ -462,6 +478,7 @@ export function Reminders({ onClose, ...cover }: Covered & { onClose: () => void
               <span className="text-body text-muted-foreground">{reminderRecurrenceLabel(r)}{r.startDate ? ` · ${r.startDate}` : ""}</span>
             </button>)}
           </section>}
+          <LaterThingsList />
           <ReminderSound />
           <section aria-label="Morning check-in" className="flex flex-col gap-3">
             <PageHeading level="title">Morning check-in</PageHeading>

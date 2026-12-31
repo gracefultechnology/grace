@@ -1,6 +1,7 @@
 // spec/app/videos.md, "Story: Watch what my family sent"; spec/app/videos.md, "Captions are on unless she turns them off"; spec/app/videos.md, "The end screen's Next names the video that comes next, and there is none after the last"
 import { personOf } from "@repo/shared";
 import { AppWindow, Button, EmptyState, ListRow, PageHeading, PageText, Panel, SettingsSwitchRow, SignalBadge } from "@repo/ui";
+import { Exit } from "effect";
 import { Film, Pause, Play, RotateCcw, Subtitles, Video, X } from "lucide-react";
 import { useCallback, useMemo } from "react";
 import { resolveCircleMemberId, type VideoClipInfo } from "./carePlatform.vibe";
@@ -28,6 +29,8 @@ function videoTitle(
   return shows.find((s) => s.id === id)?.title ?? id;
 }
 
+type CareSurface = ReturnType<typeof useCareSurface>;
+
 function VideoPlayerWindow({
   cover,
   onClose,
@@ -41,10 +44,11 @@ function VideoPlayerWindow({
   bindVideo,
   run,
   send,
+  watch,
 }: {
   cover: Covered;
   onClose: () => void;
-  videos: ReturnType<typeof useCareSurface>["snapshot"]["videos"];
+  videos: CareSurface["snapshot"]["videos"];
   clipsMeta: Readonly<Record<string, VideoClipInfo>>;
   currentClip: VideoClipInfo | undefined;
   nextId: string | undefined;
@@ -52,8 +56,9 @@ function VideoPlayerWindow({
   canCallSender: boolean;
   resolvedSenderId: string | undefined;
   bindVideo: (el: HTMLVideoElement | null) => void;
-  run: ReturnType<typeof useCareSurface>["run"];
-  send: ReturnType<typeof useCareSurface>["send"];
+  run: CareSurface["run"];
+  send: CareSurface["send"];
+  watch: (id: string) => void;
 }) {
   const title = videoTitle(videos.current, clipsMeta, videos.shows);
   const ended = videos.playback === "VideoEnded";
@@ -89,7 +94,7 @@ function VideoPlayerWindow({
                   size="pill"
                   data-story='spec/app/videos.md, "Story: Watch what my family sent"'
                   data-quint="playVideo"
-                  onClick={() => void run((care) => care.playVideo(nextId))}
+                  onClick={() => watch(nextId)}
                 >
                   <Play size={22} aria-hidden />
                   Next: {videoTitle(nextId, clipsMeta, videos.shows)}
@@ -120,7 +125,6 @@ function VideoPlayerWindow({
                 ref={bindVideo}
                 data-video-id={videos.current}
                 src={src}
-                controls
                 playsInline
                 aria-label={title}
                 className="h-[320px] w-full rounded-row bg-card object-contain"
@@ -210,73 +214,12 @@ function VideoPlayerWindow({
   );
 }
 
-export function Videos({ onClose, ...cover }: Covered & { onClose: () => void }) {
-  const { snapshot, run, send, online } = useCareSurface();
-  const fileSnapshot = useFileLibrarySnapshot();
-
-  const { videos, circle, remote } = snapshot;
-
-  const clipsMeta = useMemo<Readonly<Record<string, VideoClipInfo>>>(() => {
-    const merged: Record<string, VideoClipInfo> = { ...snapshot.clipsMeta };
-    if (fileSnapshot.kind === "ready") {
-      for (const entry of fileSnapshot.model.entries) {
-        if (entry.kind !== "Video") continue;
-        const senderId = entry.origin === "companion" ? entry.account : "";
-        const senderName = senderId ? (personOf(circle, senderId).name || fileSnapshot.origins[entry.id]?.from || senderId) : (fileSnapshot.origins[entry.id]?.from || "Family");
-        merged[entry.id] = {
-          title: entry.name.replace(/\.\w+$/, ""),
-          sender: senderName,
-          senderId,
-          duration: "Family clip",
-          url: clipStreamUrl(entry.contentRef || entry.id),
-        };
-      }
-    }
-    return merged;
-  }, [snapshot.clipsMeta, fileSnapshot, circle]);
-
-  const orderedIds = [...videos.clips, ...videos.shows.map((s) => s.id)];
-  const currentIndex = orderedIds.indexOf(videos.current);
-  const nextId = currentIndex >= 0 && currentIndex + 1 < orderedIds.length ? orderedIds[currentIndex + 1] : undefined;
-  const currentClip = videos.current ? clipsMeta[videos.current] : undefined;
-
-  const isPlaying = videos.playback === "VideoPlaying" || videos.playback === "VideoLoading";
-  const bindVideo = useCallback((el: HTMLVideoElement | null) => {
-    if (!el) return;
-    for (const track of Array.from(el.textTracks)) {
-      track.mode = videos.captions ? "showing" : "hidden";
-    }
-    if (isPlaying) {
-      const p = el.play();
-      if (p !== undefined) void p.catch(() => undefined);
-    } else {
-      el.pause();
-    }
-  }, [isPlaying, videos.captions]);
-
-  if (videos.playback !== "VideoIdle" && videos.current !== "") {
-    const resolvedSenderId = currentClip
-      ? (resolveCircleMemberId(circle, currentClip.senderId) ?? resolveCircleMemberId(circle, currentClip.sender) ?? (currentClip.senderId || undefined))
-      : undefined;
-    const canCallSender = remote.videoCallingEnabled && resolvedSenderId !== undefined && remote.callable.includes(resolvedSenderId);
-    return (
-      <VideoPlayerWindow
-        cover={cover}
-        onClose={onClose}
-        videos={videos}
-        clipsMeta={clipsMeta}
-        currentClip={currentClip}
-        nextId={nextId}
-        online={online}
-        canCallSender={canCallSender}
-        resolvedSenderId={resolvedSenderId}
-        bindVideo={bindVideo}
-        run={run}
-        send={send}
-      />
-    );
-  }
-
+function VideoList({ videos, clipsMeta, online, run, watch, onClose, ...cover }: Covered & Pick<CareSurface, "online" | "run"> & {
+  videos: CareSurface["snapshot"]["videos"];
+  clipsMeta: Readonly<Record<string, VideoClipInfo>>;
+  watch: (id: string) => void;
+  onClose: () => void;
+}) {
   return (
     <AppWindow
       {...cover}
@@ -347,7 +290,9 @@ export function Videos({ onClose, ...cover }: Covered & { onClose: () => void })
                           variant="tinted"
                           size="pill"
                           disabled={!online || videos.inCall}
-                          onClick={() => void run((care) => care.playVideo(show.id))}
+                          data-story='spec/app/videos.md, "Story: Watch what my family sent"'
+                          data-quint="playVideo"
+                          onClick={() => watch(show.id)}
                         >
                           <Play size={20} aria-hidden />
                           Watch
@@ -374,4 +319,90 @@ export function Videos({ onClose, ...cover }: Covered & { onClose: () => void })
       </div>
     </AppWindow>
   );
+}
+
+export function Videos({ onClose, ...cover }: Covered & { onClose: () => void }) {
+  const { snapshot, run, send, online } = useCareSurface();
+  const fileSnapshot = useFileLibrarySnapshot();
+
+  const { videos, circle, remote } = snapshot;
+
+  const clipsMeta = useMemo<Readonly<Record<string, VideoClipInfo>>>(() => {
+    const merged: Record<string, VideoClipInfo> = { ...snapshot.clipsMeta };
+    if (fileSnapshot.kind === "ready") {
+      for (const entry of fileSnapshot.model.entries) {
+        if (entry.kind !== "Video") continue;
+        const senderId = entry.origin === "companion" ? entry.account : "";
+        const senderName = senderId ? (personOf(circle, senderId).name || fileSnapshot.origins[entry.id]?.from || senderId) : (fileSnapshot.origins[entry.id]?.from || "Family");
+        merged[entry.id] = {
+          title: entry.name.replace(/\.\w+$/, ""),
+          sender: senderName,
+          senderId,
+          duration: "Family clip",
+          url: clipStreamUrl(entry.contentRef || entry.id),
+        };
+      }
+    }
+    return merged;
+  }, [snapshot.clipsMeta, fileSnapshot, circle]);
+
+  const orderedIds = [...videos.clips, ...videos.shows.map((s) => s.id)];
+  const currentIndex = orderedIds.indexOf(videos.current);
+  const nextId = currentIndex >= 0 && currentIndex + 1 < orderedIds.length ? orderedIds[currentIndex + 1] : undefined;
+  const currentClip = videos.current ? clipsMeta[videos.current] : undefined;
+
+  // spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"
+  const watch = (id: string) => {
+    const link = snapshot.showLinks[id];
+    if (link === undefined) {
+      void run((care) => care.playVideo(id));
+      return;
+    }
+    if (videos.playback !== "VideoIdle") void run((care) => care.closeVideo());
+    void send({ type: "visit", destination: "Browser" }).then((exit) => {
+      if (Exit.isSuccess(exit)) void send({ type: "changePage", browserInput: { tag: "Navigate", url: link } });
+    });
+  };
+
+  const isPlaying = videos.playback === "VideoPlaying" || videos.playback === "VideoLoading";
+  const bindVideo = useCallback((el: HTMLVideoElement | null) => {
+    if (!el) return;
+    for (const track of Array.from(el.textTracks)) {
+      track.mode = videos.captions ? "showing" : "hidden";
+    }
+    if (isPlaying) {
+      if (el.error) el.load();
+      void el.play().catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "NotAllowedError") void run((care) => care.reportVideoFailed());
+      });
+    } else {
+      el.pause();
+    }
+  }, [isPlaying, videos.captions, run]);
+
+  if (videos.playback !== "VideoIdle" && videos.current !== "") {
+    const resolvedSenderId = currentClip
+      ? (resolveCircleMemberId(circle, currentClip.senderId) ?? resolveCircleMemberId(circle, currentClip.sender) ?? (currentClip.senderId || undefined))
+      : undefined;
+    const canCallSender = remote.videoCallingEnabled && resolvedSenderId !== undefined && remote.callable.includes(resolvedSenderId);
+    return (
+      <VideoPlayerWindow
+        cover={cover}
+        onClose={onClose}
+        videos={videos}
+        clipsMeta={clipsMeta}
+        currentClip={currentClip}
+        nextId={nextId}
+        online={online}
+        canCallSender={canCallSender}
+        resolvedSenderId={resolvedSenderId}
+        bindVideo={bindVideo}
+        run={run}
+        send={send}
+        watch={watch}
+      />
+    );
+  }
+
+  return <VideoList {...cover} videos={videos} clipsMeta={clipsMeta} online={online} run={run} watch={watch} onClose={onClose} />;
 }

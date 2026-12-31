@@ -1,14 +1,15 @@
 import { Effect, ManagedRuntime, Option, Schema } from "effect";
 import { act } from "react";
-import { expect, vi } from "vitest";
-import { type Locator, page, userEvent } from "vitest/browser";
+import { createRoot } from "react-dom/client";
+import { expect, onTestFinished, vi } from "vitest";
+import { type Locator, cdp, page, userEvent } from "vitest/browser";
 import { openingLine } from "../gen/app__conversation.ts";
 import type { EmbeddedAgent } from "../src/agentPlugin.ts";
 import { personSays } from "../src/agentTurn.ts";
 import { application } from "../src/app.vibe";
 import { Conversation } from "../src/conversation.vibe";
 import type { PasswordVault } from "../src/passwords.vibe";
-import type { SurfacePlugin } from "../src/surfacePlugin.ts";
+import type { SurfacePlugin, WebsiteFieldPlugin } from "../src/surfacePlugin.ts";
 import { fixtureListener, tabletView } from "./screen.tsx";
 
 export const hello = () => openingLine(false, new Date().getHours());
@@ -77,6 +78,28 @@ export function fakePlugin(controlPage?: (options: Record<string, unknown>) => u
   };
 }
 
+export function fakeWebsiteField(native: ReturnType<typeof fakePlugin>) {
+  const listeners = new Map<string, (event: unknown) => void>();
+  const field = { supported: true, focused: false, changes: 0 };
+  const expected: unknown[] = [];
+  const tell = (focused: boolean) => {
+    if (field.focused !== focused) field.changes++;
+    field.focused = focused;
+    const { owner, session, epoch, id } = native.calls("createSurface")[0];
+    listeners.get("websiteFieldChanged")!({ owner, session, epoch, id, focused });
+  };
+  const websiteField: WebsiteFieldPlugin = {
+    expectWebsite: (website) => { expected.push([website.id, native.calls("createSurface").length]); return Promise.resolve(); },
+    websiteField: ({ id }) => Promise.resolve(id === "tab-1" ? { ...field } : { supported: false, focused: true, changes: 0 }),
+    addListener: (event, listener) => {
+      listeners.set(event, listener as (event: unknown) => void);
+      return Promise.resolve({ remove: () => Promise.resolve() });
+    },
+  };
+  const focus = (focused: boolean) => act(() => { tell(focused); return Promise.resolve(); });
+  return { websiteField, field, expected, tell, focus };
+}
+
 export const shown = (locator: Locator) => locator.query()?.checkVisibility({ visibilityProperty: true }) ?? false;
 
 export const foregroundVault = {
@@ -124,7 +147,7 @@ const routeBody = Schema.decodeUnknownOption(Schema.Struct({ text: Schema.Trimme
 
 type Said = { role: "user" | "assistant"; content: string };
 
-export const deviceAgent = (model?: (history: readonly Said[], text: string) => Promise<string>) => {
+export const deviceAgent = (model?: (history: readonly Said[], text: string) => Promise<string>, recognizer = true) => {
   const listeners = new Map<string, (input: unknown) => void>();
   const requests: Parameters<EmbeddedAgent["requestStream"]>[0][] = [];
   const stopped: string[] = [];
@@ -142,7 +165,7 @@ export const deviceAgent = (model?: (history: readonly Said[], text: string) => 
       if (path === "/api/privacy/local-pii") {
         const enabled = typeof body === "object" && body !== null && "enabled" in body && body.enabled === true;
         piiToggles.push(enabled);
-        return Promise.resolve({ status: 200, data: { enabled, loaded: enabled } });
+        return Promise.resolve({ status: enabled && !recognizer ? 503 : 200, data: { enabled, loaded: enabled && recognizer, available: recognizer } });
       }
       if (path === "/api/turns/warm") {
         warmed.push(path);
@@ -212,4 +235,39 @@ export async function pressBack() {
   const event = new Event("hardware-back", { cancelable: true });
   await act(() => { window.dispatchEvent(event); return Promise.resolve(); });
   return event.defaultPrevented;
+}
+
+export async function tabletReturnHarness(
+  patterns: readonly string[],
+  fetchReply: (path: string, input: RequestInfo | URL, init: RequestInit | undefined, network: typeof window.fetch) => Promise<Response>,
+) {
+  const original = location.href;
+  const saved = ["grace-device-sign-in", "grace-tablet-visit"].map((key) => [key, sessionStorage.getItem(key)] as const);
+  const went: string[] = [];
+  const browser = cdp();
+  const captureReturn = async ({ request, requestId }: { request: { url: string }; requestId: string }) => {
+    went.push(request.url);
+    await browser.send("Fetch.fulfillRequest", { requestId, responseCode: 204 });
+  };
+  browser.on("Fetch.requestPaused", captureReturn);
+  await browser.send("Fetch.enable", { patterns: patterns.map((urlPattern) => ({ urlPattern })) });
+  const network = window.fetch.bind(window);
+  const service = vi.spyOn(window, "fetch").mockImplementation((input, init) => {
+    const path = typeof input === "string" ? new URL(input, location.href).pathname : "";
+    return fetchReply(path, input, init, network);
+  });
+  const runtimes: { dispose: () => Promise<void> }[] = [];
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  onTestFinished(async () => {
+    service.mockRestore();
+    browser.off("Fetch.requestPaused", captureReturn);
+    await browser.send("Fetch.disable");
+    await act(() => { root.unmount(); return Promise.resolve(); });
+    for (const one of runtimes) await one.dispose();
+    host.remove();
+    history.replaceState(null, "", original);
+    for (const [key, value] of saved) if (value === null) sessionStorage.removeItem(key); else sessionStorage.setItem(key, value);
+  });
+  return { original, went, runtimes, root };
 }

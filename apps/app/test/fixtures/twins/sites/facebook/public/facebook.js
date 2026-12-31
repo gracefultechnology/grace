@@ -18,7 +18,6 @@ const app = {
   state: null,
   route: { view: 'home', query: '', filter: 'all' },
   searchResults: null,
-  searchOpen: false,
   accountMenuOpen: false,
   postMenuId: null,
   sharePostId: null,
@@ -60,21 +59,28 @@ function showToast(msg) {
   render();
   app.toastTimer = setTimeout(() => {
     app.toast = '';
-    render();
+    document.querySelector('.fb-toast')?.remove();
   }, 3500);
 }
 
-function parseRouteFromLocation() {
-  const u = new URL(window.location.href);
+function parseRouteFromLocation(u = new URL(window.location.href)) {
   const p = u.pathname;
   if (p === '/login' || p === '/login/') return { view: 'login', query: '', filter: 'all' };
+  if (p.startsWith('/pages/')) return { view: 'page', id: p.split('/')[2], tab: u.searchParams.get('tab') };
+  if (p === '/marketplace' || p.startsWith('/marketplace/')) {
+    const id = p.startsWith('/marketplace/item/') ? p.split('/')[3] : '';
+    const saved = p.startsWith('/marketplace/saved') || (id && u.searchParams.get('source') === 'saved');
+    return { view: 'marketplace', id, filter: saved ? 'saved' : 'marketplace', query: saved ? '' : u.searchParams.get('query') || '' };
+  }
   if (p.startsWith('/search/')) {
     const seg = p.split('/')[2] || 'top';
-    const filterMap = { top: 'all', posts: 'posts', people: 'people', pages: 'pages' };
+    const filterMap = { top: 'all', posts: 'posts', people: 'people', pages: 'pages', reels: 'reels', groups: 'groups', events: 'events' };
     return {
       view: 'search',
       query: u.searchParams.get('q') || '',
-      filter: filterMap[seg] || u.searchParams.get('filter') || 'all',
+      result: u.searchParams.get('result'),
+      filter: Object.hasOwn(filterMap, seg) ? filterMap[seg]
+        : Object.values(filterMap).find((option) => option === u.searchParams.get('filter')) || 'all',
     };
   }
   if (p === '/friends' || p === '/friends/') return { view: 'friends', query: '', filter: 'all' };
@@ -83,18 +89,23 @@ function parseRouteFromLocation() {
   return { view: 'home', query: '', filter: 'all' };
 }
 
-async function navigate(path, push = true) {
-  if (push) window.history.pushState({}, '', path);
-  app.route = parseRouteFromLocation();
+async function renderRoute(path) {
+  const route = app.route;
+  if (app.state?.signedIn && (route.view === 'search' || (route.view === 'marketplace' && !route.id))) {
+    const results = await api(`/api/facebook/search?q=${encodeURIComponent(route.query)}&filter=${encodeURIComponent(route.filter)}`);
+    if (app.route !== route) return;
+    app.searchResults = results;
+  }
+  if (path) window.history.pushState({ from: window.location.pathname + window.location.search }, '', path);
+  render();
+}
+
+function navigate(path, push = true) {
+  app.route = parseRouteFromLocation(new URL(path, window.location.href));
   app.accountMenuOpen = false;
   app.postMenuId = null;
   app.searchOpen = false;
-  if (app.route.view === 'search' && app.state?.signedIn) {
-    app.searchResults = await api(
-      `/api/facebook/search?q=${encodeURIComponent(app.route.query)}&filter=${encodeURIComponent(app.route.filter)}`,
-    );
-  }
-  render();
+  return renderRoute(push ? path : undefined);
 }
 
 async function refreshState() {
@@ -109,12 +120,7 @@ async function refreshState() {
     window.history.replaceState({}, '', '/');
     app.route = { view: 'home', query: '', filter: 'all' };
   }
-  if (app.state.signedIn && app.route.view === 'search') {
-    app.searchResults = await api(
-      `/api/facebook/search?q=${encodeURIComponent(app.route.query)}&filter=${encodeURIComponent(app.route.filter)}`,
-    );
-  }
-  render();
+  await renderRoute();
 }
 
 function renderLoginPage() {
@@ -183,7 +189,6 @@ function renderLoginPage() {
 function renderTopBanner() {
   const user = app.state.user;
   const view = app.route.view;
-  const recent = app.state.recentSearches || [];
   return `
     <div class="fb-banner" role="banner">
       <div class="fb-banner-left">
@@ -201,23 +206,11 @@ function renderTopBanner() {
               aria-label="Search Facebook"
               placeholder="Search Facebook"
               aria-autocomplete="list"
-              aria-expanded="${app.searchOpen ? 'true' : 'false'}"
+              aria-controls="fb-search-options"
+              aria-expanded="false"
             >
           </div>
-          ${
-            app.searchOpen
-              ? `<div class="fb-search-popover" role="listbox" aria-label="Recent searches">
-                  <div class="fb-search-popover-head">Recent</div>
-                  ${recent
-                    .map(
-                      (term) => `<button type="button" class="fb-search-option" role="option" data-search-term="${esc(term)}">
-                        ${SVG_SEARCH}<span>${esc(term)}</span>
-                      </button>`,
-                    )
-                    .join('')}
-                </div>`
-              : ''
-          }
+          <div id="fb-search-options" class="fb-search-popover" role="listbox" hidden></div>
         </div>
       </div>
 
@@ -229,7 +222,7 @@ function renderTopBanner() {
       </nav>
 
       <div class="fb-banner-right" role="navigation" aria-label="Account Controls and Settings">
-        <a class="fb-circle-btn" href="/stub/marketplace" aria-label="Marketplace" title="Marketplace">M</a>
+        <a class="fb-circle-btn" href="/marketplace/" data-nav="/marketplace/" aria-label="Marketplace" title="Marketplace">M</a>
         <a class="fb-circle-btn" href="/stub/gaming" aria-label="Gaming" title="Gaming">G</a>
         <div
           class="fb-avatar-btn"
@@ -269,6 +262,275 @@ function renderTopBanner() {
         : ''
     }
   `;
+}
+
+const reels = [
+  { id: 'post-nasa-meteor', name: 'NASA Geminid meteor shower', subtitle: 'Reel · 0:24' },
+  { id: 'post-elena-walk', name: 'Cedar Park Morning Walking Club', subtitle: 'Reel · 0:38' },
+];
+
+function bindReel() {
+  const video = document.getElementById('fb-reel');
+  if (!video) return;
+  const toggle = video.nextElementSibling;
+  const poster = new Image();
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  const night = video.dataset.post === 'post-nasa-meteor';
+  let frame, previous, elapsed = 0;
+  function draw() {
+    ctx.drawImage(poster, 0, 0);
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 5; i++) {
+      const x = (elapsed * (night ? 350 + i * 20 : 48) + i * 145) % 720 - 40;
+      const y = night ? i * 32 + x * 0.25 : 50 + i * 21 + Math.sin(elapsed + i) * 10;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      if (night) {
+        const tail = ctx.createLinearGradient(x, y, x - 80, y - 20);
+        tail.addColorStop(0, '#fff');
+        tail.addColorStop(1, 'transparent');
+        ctx.strokeStyle = tail;
+        ctx.lineTo(x - 80, y - 20);
+      } else {
+        const wing = y - 6 * Math.sin(elapsed * 6 + i);
+        ctx.strokeStyle = '#073c37';
+        ctx.moveTo(x - 10, wing);
+        ctx.quadraticCurveTo(x - 4, wing - 2, x, y);
+        ctx.quadraticCurveTo(x + 4, wing - 2, x + 10, wing);
+      }
+      ctx.stroke();
+    }
+  }
+  function animate(now) {
+    if (!video.isConnected || video.paused) return;
+    elapsed += (now - previous) / 1000;
+    previous = now;
+    draw();
+    frame = requestAnimationFrame(animate);
+  }
+  poster.onload = () => {
+    canvas.width = poster.width;
+    canvas.height = poster.height;
+    video.srcObject = canvas.captureStream(24);
+    draw();
+    toggle.disabled = false;
+  };
+  video.onplay = () => {
+    toggle.textContent = 'Pause';
+    previous = performance.now();
+    frame = requestAnimationFrame(animate);
+  };
+  video.onpause = () => {
+    cancelAnimationFrame(frame);
+    toggle.textContent = 'Play';
+  };
+  toggle.onclick = () => video.paused ? video.play() : video.pause();
+  poster.src = video.poster;
+  return () => {
+    poster.onload = null;
+    cancelAnimationFrame(frame);
+    video.srcObject?.getTracks().forEach((track) => track.stop());
+    video.srcObject = null;
+  };
+}
+
+let releaseReel;
+
+function renderCategoryResults({ filter, query }) {
+  const headings = { reels: 'Reels', groups: 'Groups', events: 'Events' };
+  if (!Object.hasOwn(headings, filter)) return '';
+  const entries = {
+    reels,
+    groups: [
+      { id: 'grp-skywatchers', name: 'NASA Skywatchers', subtitle: 'Public group · 820 members', description: 'Share your meteor sightings and plan local stargazing walks.' },
+      ...app.state.groups.map((group) => ({
+        id: group.id, name: group.name, subtitle: `Public group · ${group.members}`,
+        description: `${group.postsPerDay} · ${group.joined ? 'Joined' : 'Suggested'}`,
+      })),
+    ],
+    events: [
+      { id: 'post-nasa-meteor', name: 'NASA meteor watch party', subtitle: 'Tonight at 9 PM · Cedar Park' },
+      { id: 'post-riverside-concert', name: 'Riverside Winter String Quartet', subtitle: 'Thursday at 2 PM · Magnolia Room' },
+    ],
+  }[filter];
+  const matches = entries.filter((item) => `${item.name} ${item.subtitle}`.toLowerCase().includes(query.toLowerCase()));
+  if (!matches.length) return '';
+  const path = `/search/${filter}/?q=${encodeURIComponent(query)}`;
+  const selected = matches.find((item) => item.id === app.route.result);
+  if (selected) {
+    const post = app.state.posts.find((item) => item.id === selected.id);
+    document.title = `${selected.name} | Facebook`;
+    return `<article class="fb-entity-card">
+      <a href="${path}" data-nav="${path}">Back to search results</a>
+      <h2>${esc(selected.name)}</h2>
+      <p>${esc(selected.subtitle)}</p>
+      ${filter === 'reels' ? `<video id="fb-reel" class="fb-post-media" data-post="${esc(selected.id)}"
+        aria-label="${esc(selected.name)}" poster="${esc(post.imageUrl)}" autoplay muted playsinline></video>
+        <button type="button" class="fb-secondary-btn" disabled>Play</button>`
+        : post ? `<img class="fb-post-media" src="${esc(post.imageUrl)}" alt="${esc(post.imageAlt)}">` : ''}
+      <p>${esc(selected.description || post?.body)}</p>
+    </article>`;
+  }
+  return `<section class="fb-entity-card" aria-label="${headings[filter]}">
+    <h2>${headings[filter]}</h2>
+    ${matches.map((item) => {
+      const href = `${path}&amp;result=${encodeURIComponent(item.id)}`;
+      return `<div class="fb-entity-row"><div>
+        <a href="${href}" data-nav="${href}">${esc(item.name)}</a>
+        <div style="color:var(--secondary-text)">${esc(item.subtitle)}</div>
+      </div></div>`;
+    }).join('')}
+  </section>`;
+}
+
+function renderPageProfile() {
+  const page = app.state.pages.find((entry) => entry.id === app.route.id);
+  if (!page) return `${renderTopBanner()}<main class="fb-search-results-main" style="padding-top:calc(var(--header-height) + 20px)"><h1>Page unavailable</h1></main>`;
+  document.title = `${page.name} | Facebook`;
+  const posts = app.state.posts.filter((post) => post.authorId === page.id);
+  const sections = ['All', 'About', 'Reels', 'Photos', 'Followers'];
+  const active = sections.find((name) => name.toLowerCase() === app.route.tab) ?? 'All';
+  const tabs = sections.map((name) => {
+    const slug = name.toLowerCase();
+    const href = `/pages/${encodeURIComponent(page.id)}/?tab=${slug}`;
+    const selected = name === active;
+    return `<a class="fb-nav-tab" style="min-width:90px;height:48px" role="tab" id="fb-page-${slug}"
+      aria-controls="fb-page-panel" aria-selected="${selected}" tabindex="${selected ? 0 : -1}"
+      ${selected ? 'aria-current="page"' : ''} href="${href}" data-nav="${href}">${name}</a>`;
+  });
+  function panel() {
+    if (active === 'All') return posts.map(renderPostCard).join('') || '<div class="fb-entity-card">No posts yet.</div>';
+    const photos = posts.filter((post) => post.imageUrl).map((post) =>
+      `<img class="fb-post-media" src="${esc(post.imageUrl)}" alt="${esc(post.imageAlt || page.name)}">`);
+    const content = {
+      About: `${esc(page.name)} · ${esc(page.category)}`,
+      Reels: reels.filter((reel) => posts.some((post) => post.id === reel.id)).map((reel) => {
+        const href = `/search/reels/?q=${encodeURIComponent(page.shortName)}&amp;result=${reel.id}`;
+        return `<a href="${href}" data-nav="${href}">${esc(reel.name)}</a>`;
+      }).join('') || 'No reels yet.',
+      Photos: photos.join('') || 'No photos yet.',
+      Followers: esc(page.followers),
+    };
+    return `<div class="fb-entity-card"><h2>${active}</h2>${content[active]}</div>`;
+  }
+  return `${renderTopBanner()}
+    <main class="fb-search-results-main" style="padding-top:calc(var(--header-height) + 20px)">
+      <header class="fb-entity-card fb-info-anchor">
+        <div class="fb-entity-row" style="flex-wrap:wrap">
+          <div class="fb-entity-left" style="flex:1 1 320px">
+            <img src="${esc(page.avatar)}" alt="">
+            <div>
+              <h1 style="font-size:22px;margin:0 0 4px">${esc(page.name)} ${page.verified ? SVG_VERIFIED : ''}</h1>
+              <div style="color:var(--secondary-text)">${esc(page.category)} · ${esc(page.followers)}</div>
+            </div>
+          </div>
+          <button type="button" class="${page.following ? 'fb-secondary-btn' : 'fb-primary-sm-btn'}"
+            data-action="toggle-page" data-page-id="${esc(page.id)}" aria-pressed="${page.following}">
+            ${page.following ? 'Following' : 'Follow'}
+          </button>
+        </div>
+        <div class="fb-page-tabs" role="tablist" aria-label="Page sections" style="display:flex;overflow:auto;border-top:1px solid var(--divider)">
+          ${tabs.join('')}
+          <button type="button" class="fb-nav-tab fb-page-more" role="tab" id="fb-page-more"
+            tabindex="-1" aria-selected="false" aria-haspopup="menu" aria-controls="fb-page-menu"
+            aria-expanded="false">More profile sections</button>
+        </div>
+        ${renderInfoMenu('fb-page', [['about', 'About'], ['photos', 'Photos'], ['followers', 'Followers']])}
+      </header>
+      <section id="fb-page-panel" role="tabpanel" tabindex="0" aria-labelledby="fb-page-${active.toLowerCase()}">${panel()}</section>
+    </main>`;
+}
+
+function renderInfoMenu(id, destinations) {
+  return `<div class="fb-info-menu" role="menu" id="${id}-menu" aria-labelledby="${id}-more" hidden>
+    ${destinations.map(([slug, label]) =>
+      `<button type="button" class="fb-menu-item" role="menuitem" tabindex="-1" data-jump="${id}-${slug}">${label}</button>`
+    ).join('')}
+  </div>`;
+}
+
+function bindInfoMenu(id) {
+  const trigger = document.getElementById(`${id}-more`);
+  const menu = document.getElementById(`${id}-menu`);
+  const items = Array.from(menu.querySelectorAll('[role="menuitem"]'));
+  function setOpen(open, index = 0) {
+    menu.hidden = !open;
+    trigger.setAttribute('aria-expanded', String(open));
+    if (open) items[index].focus();
+  }
+  trigger.addEventListener('mousedown', (event) => {
+    if (!menu.hidden) event.preventDefault();
+  });
+  trigger.addEventListener('click', () => {
+    setOpen(menu.hidden);
+    if (menu.hidden) trigger.focus();
+  });
+  trigger.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    setOpen(true, event.key === 'ArrowDown' ? 0 : items.length - 1);
+  });
+  menu.addEventListener('mousedown', (event) => event.preventDefault());
+  menu.addEventListener('focusout', (event) => {
+    if (!menu.contains(event.relatedTarget)) setOpen(false);
+  });
+  menu.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      setOpen(false);
+      trigger.focus();
+      return;
+    }
+    const index = items.indexOf(event.target);
+    const target = {
+      ArrowDown: (index + 1) % items.length,
+      ArrowUp: (index + items.length - 1) % items.length,
+      Home: 0,
+      End: items.length - 1,
+    }[event.key];
+    if (typeof target !== 'number') return;
+    event.preventDefault();
+    items[target].focus();
+  });
+  for (const item of items) {
+    item.addEventListener('click', () => {
+      const target = document.getElementById(item.dataset.jump);
+      setOpen(false);
+      if (target.getAttribute('role') === 'tab') target.click();
+      else target.focus();
+    });
+  }
+  return trigger;
+}
+
+function bindPageTabs() {
+  const list = document.querySelector('.fb-page-tabs');
+  if (!list) return;
+  const more = bindInfoMenu('fb-page');
+  const tabs = Array.from(list.querySelectorAll('[role="tab"]'));
+  list.addEventListener('keydown', (event) => {
+    const index = tabs.indexOf(event.target);
+    if (index < 0) return;
+    const target = {
+      ArrowLeft: (index + tabs.length - 1) % tabs.length,
+      ArrowRight: (index + 1) % tabs.length,
+      Home: 0,
+      End: tabs.length - 1,
+      ' ': index,
+    }[event.key];
+    if (typeof target !== 'number') return;
+    event.preventDefault();
+    if (tabs[target] === more && event.key !== ' ') more.focus();
+    else tabs[target].click();
+  });
+  list.addEventListener('click', (event) => {
+    if (event.target !== more && tabs.includes(event.target)) document.getElementById(event.target.id)?.focus();
+  });
 }
 
 function renderPostCard(post) {
@@ -375,7 +637,7 @@ function renderPostCard(post) {
           class="fb-action-btn"
           role="button"
           tabindex="0"
-          aria-label="Send this to friends or post it on your profile."
+          aria-label="${app.route.view === 'page' ? 'Share' : 'Send this to friends or post it on your profile.'}"
           data-action="open-share"
           data-post-id="${esc(post.id)}"
         >
@@ -470,7 +732,7 @@ function renderFeedShell() {
         <a class="fb-rail-item ${view === 'friends' ? 'active' : ''}" href="/friends" data-nav="/friends">Friends</a>
         <a class="fb-rail-item ${view === 'watch' ? 'active' : ''}" href="/watch" data-nav="/watch">Watch</a>
         <a class="fb-rail-item ${view === 'groups' ? 'active' : ''}" href="/groups/feed/" data-nav="/groups/feed/">Groups</a>
-        <a class="fb-rail-item" href="/stub/marketplace">Marketplace</a>
+        <a class="fb-rail-item" href="/marketplace/" data-nav="/marketplace/">Marketplace</a>
         <a class="fb-rail-item" href="/stub/gaming">Gaming</a>
         <div class="fb-rail-footer">
           <a href="/stub/privacy">Privacy</a>
@@ -550,30 +812,82 @@ function renderFeedShell() {
   `;
 }
 
+function filterSearchResults(results) {
+  const { filter } = results;
+  const labels = filter === 'people' ? ['City', 'Education', 'Work'] : filter === 'pages' ? ['Location'] : [];
+  if (!labels.length) return { res: results, controls: '' };
+  const params = new URLSearchParams(window.location.search);
+  const entries = results[filter];
+  let matches = entries;
+  const selects = labels.map((label) => {
+    const field = label.toLowerCase();
+    const values = [...new Set(entries.map((entry) => entry[field]))].sort();
+    const selected = params.get(field);
+    if (values.includes(selected)) matches = matches.filter((entry) => entry[field] === selected);
+    return `<label>${label}
+      <select name="${field}" aria-label="${label}" class="fb-secondary-btn" style="width:100%;margin-top:4px">
+        <option value="">Any</option>
+        ${values.map((value) => `<option ${value === selected ? 'selected' : ''}>${esc(value)}</option>`).join('')}
+      </select>
+    </label>`;
+  });
+  const controls = `<form id="fb-search-filters" style="display:grid;gap:10px;padding:12px 16px">
+    ${selects.join('')}
+    <button class="fb-primary-sm-btn" type="reset">Clear filters</button>
+  </form>`;
+  return { res: { ...results, [filter]: matches }, controls };
+}
+
+function bindSearchFilters() {
+  const form = document.getElementById('fb-search-filters');
+  if (!form) return;
+  function update(event) {
+    const clear = event.type === 'reset';
+    if (clear) event.preventDefault();
+    const url = new URL(window.location.href);
+    for (const [name, value] of new FormData(form)) {
+      if (clear || !value) url.searchParams.delete(name);
+      else url.searchParams.set(name, value);
+    }
+    window.history.replaceState(window.history.state, '', url);
+    render();
+    document.getElementById('fb-search-filters').elements[clear ? 0 : event.target.name].focus();
+  }
+  form.addEventListener('change', update);
+  form.addEventListener('reset', update);
+}
+
 function renderSearchPage() {
-  const res = app.searchResults || { query: app.route.query, filter: app.route.filter, people: [], pages: [], posts: [] };
+  const { res, controls } = filterSearchResults(app.searchResults || {
+    query: app.route.query, filter: app.route.filter, people: [], pages: [], posts: [],
+  });
   const filters = [
     { id: 'all', label: 'All', path: `/search/top/?q=${encodeURIComponent(res.query)}` },
     { id: 'posts', label: 'Posts', path: `/search/posts/?q=${encodeURIComponent(res.query)}` },
     { id: 'people', label: 'People', path: `/search/people/?q=${encodeURIComponent(res.query)}` },
+    { id: 'reels', label: 'Reels results', path: `/search/reels/?q=${encodeURIComponent(res.query)}` },
+    { id: 'marketplace', label: 'Marketplace results', path: marketSearchPath(res.query) },
     { id: 'pages', label: 'Pages', path: `/search/pages/?q=${encodeURIComponent(res.query)}` },
+    { id: 'groups', label: 'Groups results', path: `/search/groups/?q=${encodeURIComponent(res.query)}` },
+    { id: 'events', label: 'Events', path: `/search/events/?q=${encodeURIComponent(res.query)}` },
   ];
   document.title = `${res.query ? `${res.query} - ` : ''}Search results | Facebook`;
 
-  const empty = res.people.length === 0 && res.pages.length === 0 && res.posts.length === 0;
+  const category = renderCategoryResults(res);
+  const empty = res.people.length === 0 && res.pages.length === 0 && res.posts.length === 0 && !category;
 
   return `
     ${renderTopBanner()}
     <div class="fb-search-layout">
       <aside class="fb-search-sidebar">
-        <h1>Search results</h1>
-        <div class="fb-search-filter-label">Filters</div>
+        <h1>Search results${res.query ? ` for ${esc(res.query)}` : ''}</h1>
+        <h2 class="fb-search-filter-label">Filters</h2>
         <nav aria-label="Search results filters">
           ${filters
             .map(
               (f) => `<a class="fb-filter-btn" href="${f.path}" data-nav="${f.path}" ${
                 res.filter === f.id ? 'aria-current="page"' : ''
-              }>${f.label}</a>`,
+              }>${f.label}</a>${res.filter === f.id ? controls : ''}`,
             )
             .join('')}
         </nav>
@@ -585,7 +899,7 @@ function renderSearchPage() {
                 <h2>People</h2>
                 ${res.people
                   .map(
-                    (p) => `<div class="fb-entity-row">
+                    (p) => `<div class="fb-entity-row" role="group" aria-label="${esc(p.name)}">
                       <div class="fb-entity-left">
                         <img src="${esc(p.avatar)}" alt="${esc(p.name)}">
                         <div>
@@ -608,14 +922,14 @@ function renderSearchPage() {
                 <h2>Pages</h2>
                 ${res.pages
                   .map(
-                    (pg) => `<div class="fb-entity-row">
+                    (pg) => `<div class="fb-entity-row" role="group" aria-label="${esc(pg.name)}">
                       <div class="fb-entity-left">
                         <img src="${esc(pg.avatar)}" alt="${esc(pg.name)}">
                         <div>
                           <div style="font-weight:600;display:flex;align-items:center;gap:5px;">
-                            <span>${esc(pg.name)}</span>${pg.verified ? SVG_VERIFIED : ''}
+                            <a href="/pages/${pg.id}/" data-nav="/pages/${pg.id}/">${esc(pg.name)}</a>${pg.verified ? SVG_VERIFIED : ''}
                           </div>
-                          <div style="font-size:13px;color:var(--secondary-text);">${esc(pg.category)} · ${esc(pg.followers)}</div>
+                          <div style="font-size:13px;color:var(--secondary-text);">${esc(pg.category)} · ${esc(pg.location)} · ${esc(pg.followers)}</div>
                         </div>
                       </div>
                       <button type="button" class="${pg.following ? 'fb-secondary-btn' : 'fb-primary-sm-btn'}" data-action="toggle-page" data-page-id="${esc(pg.id)}">
@@ -628,10 +942,162 @@ function renderSearchPage() {
             : ''
         }
         ${res.posts.map(renderPostCard).join('')}
+        ${category}
         ${empty ? `<div class="fb-entity-card"><p style="margin:0;color:var(--secondary-text);">No results found for “<span id="fb-empty-query"></span>”.</p></div>` : ''}
       </main>
     </div>
   `;
+}
+
+function marketSearchPath(query) {
+  return query ? `/marketplace/local/search/?query=${encodeURIComponent(query)}` : '/marketplace/';
+}
+
+function renderListing(listing) {
+  const seller = app.state.people.find((person) => person.id === listing.sellerId);
+  const saved = app.state.savedListingIds.includes(listing.id);
+  return `<div class="fb-dialog-backdrop">
+    <div role="dialog" aria-modal="true" class="fb-listing" aria-labelledby="fb-listing-title">
+    <div class="fb-listing-grid">
+      <button type="button" class="fb-dialog-close" aria-label="Close">&times;</button>
+      <img class="fb-listing-photo" src="${esc(listing.photo)}" alt="${esc(listing.title)}">
+      <section class="fb-dialog-body">
+        <h1 id="fb-listing-title">${esc(listing.title)}</h1>
+        <strong>$${listing.price}</strong>
+        <p>Local pickup in ${esc(listing.city)}</p>
+        <div class="fb-listing-actions fb-info-anchor">
+          <button type="button" class="fb-primary-sm-btn" data-draft="Message">Message</button>
+          <button type="button" class="fb-secondary-btn" id="fb-save-listing">${saved ? 'Remove from saved' : 'Save'}</button>
+          <button type="button" class="fb-secondary-btn" aria-label="Share ${esc(listing.title)}" data-draft="Share">Share</button>
+          <button type="button" class="fb-secondary-btn" id="fb-item-more" aria-label="More Item Options"
+            aria-haspopup="menu" aria-controls="fb-item-menu" aria-expanded="false">•••</button>
+          ${renderInfoMenu('fb-item', [['details', 'Details'], ['seller', 'Seller information']])}
+        </div>
+        <div id="fb-draft" hidden>
+          <p>Practice draft only. Nothing will be sent.</p>
+          <textarea rows="3"></textarea>
+          <button type="button" class="fb-secondary-btn">Cancel</button>
+        </div>
+        <h2 id="fb-item-details" tabindex="-1">Details</h2>
+        <strong>Condition</strong> · ${esc(listing.condition)}
+        <p>${esc(listing.details)}</p>
+        <h2 id="fb-item-seller" tabindex="-1">Seller information</h2>
+        <div class="fb-entity-left">
+          <img src="${esc(seller.avatar)}" alt="">
+          <div><strong>${esc(seller.name)}</strong><br>
+            <a href="#fb-seller" aria-controls="fb-seller" aria-expanded="false">Seller details</a>
+          </div>
+        </div>
+        <p id="fb-seller" hidden>${esc(seller.subtitle)}</p>
+      </section>
+    </div>
+    </div>
+  </div>`;
+}
+
+function renderMarketplace() {
+  const { id, filter, query } = app.route;
+  const saved = filter === 'saved';
+  const selected = app.state.listings.find((item) => item.id === id);
+  document.title = `${selected?.title || (saved ? 'Saved' : 'Marketplace')} | Facebook`;
+  if (selected) return renderListing(selected);
+  const suffix = saved ? '?source=saved' : query ? `?query=${encodeURIComponent(query)}` : '';
+  const results = id ? [] : app.searchResults.listings;
+  return `${renderTopBanner()}
+    <div class="fb-search-layout">
+      <aside class="fb-search-sidebar">
+        <h1>Marketplace</h1>
+        <form role="search" id="fb-market-search" class="fb-search-input-wrap">
+          ${SVG_SEARCH}
+          <input class="fb-search-input" type="search" role="combobox" aria-expanded="false"
+            aria-label="Search Marketplace" placeholder="Search Marketplace" name="query" value="${esc(query)}">
+        </form>
+        <nav aria-label="Marketplace">
+          <a class="fb-filter-btn" href="/marketplace/" data-nav="/marketplace/" ${saved || query ? '' : 'aria-current="page"'}>Browse all</a>
+          <a class="fb-filter-btn" href="/marketplace/saved/" data-nav="/marketplace/saved/" ${saved ? 'aria-current="page"' : ''}>Saved</a>
+        </nav>
+      </aside>
+      <main class="fb-market-results">
+        <h2>${saved ? 'Saved' : query ? `Search results for ${esc(query)}` : "Today's picks"}</h2>
+        <div class="fb-market-grid">
+          ${results.map((item) => {
+            const url = `/marketplace/item/${item.id}/${suffix}`;
+            return `<a href="${url}" data-nav="${url}" class="fb-market-card">
+              <img src="${esc(item.photo)}" alt="">
+              <strong>$${item.price}</strong>
+              <span>${esc(item.title)}</span>
+              <small>${esc(item.city)}</small>
+            </a>`;
+          }).join('')}
+        </div>
+        ${!id && !results.length ? `<p role="status">${saved ? 'No saved listings.' : 'No listings found.'}</p>` : ''}
+        ${id && !selected ? '<p role="status">Listing unavailable.</p>' : ''}
+      </main>
+    </div>`;
+}
+
+function bindMarketplace() {
+  const form = document.getElementById('fb-market-search');
+  form?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    navigate(marketSearchPath(form.elements.query.value.trim()));
+  });
+  const dialog = document.querySelector('.fb-listing');
+  if (!dialog) return;
+  bindInfoMenu('fb-item');
+  const route = app.route;
+  const results = route.filter === 'saved' ? '/marketplace/saved/' : marketSearchPath(route.query);
+  const close = dialog.querySelector('.fb-dialog-close');
+  close.addEventListener('click', () => {
+    if (window.history.state?.from === results) window.history.back();
+    else {
+      window.history.replaceState({}, '', results);
+      navigate(results, false);
+    }
+  });
+  const save = dialog.querySelector('#fb-save-listing');
+  save.addEventListener('click', async () => {
+    const remove = app.state.savedListingIds.includes(route.id);
+    save.disabled = true;
+    try {
+      const result = await api(`/api/facebook/marketplace/${route.id}/${remove ? 'unsave' : 'save'}`,
+        { method: 'POST', body: '{}' });
+      app.state.savedListingIds = result.savedListingIds;
+      save.textContent = remove ? 'Save' : 'Remove from saved';
+    } finally {
+      save.disabled = false;
+    }
+  });
+  const seller = dialog.querySelector('#fb-seller');
+  dialog.querySelector('[aria-controls="fb-seller"]').addEventListener('click', (event) => {
+    event.preventDefault();
+    seller.hidden = !seller.hidden;
+    event.currentTarget.setAttribute('aria-expanded', String(!seller.hidden));
+  });
+  const draft = dialog.querySelector('#fb-draft');
+  const textarea = draft.querySelector('textarea');
+  let opener;
+  for (const button of dialog.querySelectorAll('[data-draft]')) {
+    button.addEventListener('click', () => {
+      opener = button;
+      draft.hidden = false;
+      textarea.setAttribute('aria-label', `${button.dataset.draft} draft`);
+      textarea.value = '';
+      textarea.focus();
+    });
+  }
+  function cancelDraft() {
+    textarea.value = '';
+    draft.hidden = true;
+    opener.focus();
+  }
+  draft.querySelector('button').addEventListener('click', cancelDraft);
+  dialog.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    if (draft.hidden) close.click();
+    else cancelDraft();
+  });
+  close.focus();
 }
 
 function renderShareDialog() {
@@ -686,7 +1152,9 @@ function render() {
     bindEvents();
     return;
   }
-  const body = app.route.view === 'search' ? renderSearchPage() : renderFeedShell();
+  const body = app.route.view === 'search' ? renderSearchPage()
+    : app.route.view === 'page' ? renderPageProfile()
+    : app.route.view === 'marketplace' ? renderMarketplace() : renderFeedShell();
   root.innerHTML = `${body}${renderShareDialog()}${app.toast ? `<div class="fb-toast" role="status">${esc(app.toast)}</div>` : ''}`;
   const emptyQuery = document.getElementById('fb-empty-query');
   if (emptyQuery) emptyQuery.textContent = app.searchResults?.query ?? app.route.query;
@@ -705,7 +1173,72 @@ async function submitComment(postId) {
   showToast('Comment posted.');
 }
 
+function bindSearch() {
+  const input = document.getElementById('fb-search-input');
+  if (!input) return;
+  const list = document.getElementById('fb-search-options');
+  input.value = app.route.view === 'search' ? app.route.query : '';
+  let active = -1;
+  const searchPath = (term) => app.state.listings.some((listing) => listing.title.toLowerCase() === term.toLowerCase())
+    ? marketSearchPath(term)
+    : `/search/top/?q=${encodeURIComponent(term)}`;
+  function hide() {
+    active = -1;
+    input.removeAttribute('aria-activedescendant');
+    input.setAttribute('aria-expanded', 'false');
+    list.hidden = true;
+  }
+  function suggest(query) {
+    hide();
+    const matches = [...app.state.people, ...app.state.pages, ...app.state.listings]
+      .map((item) => item.name || item.title)
+      .filter((name) => name.toLowerCase().includes(query.toLowerCase()));
+    const terms = query ? [...new Set([query, ...matches])].slice(0, 8) : app.state.recentSearches;
+    list.setAttribute('aria-label', query ? `${terms.length} suggested searches` : 'Recent searches');
+    list.innerHTML = (query ? '' : '<div class="fb-search-popover-head">Recent</div>') + terms.map((term, index) =>
+      `<div id="fb-option-${index}" role="option" aria-selected="false">
+        <a class="fb-search-option" tabindex="-1" href="${searchPath(term)}">${SVG_SEARCH}<span>${esc(term)}</span></a>
+       </div>`).join('');
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+  }
+  input.addEventListener('focus', () => suggest(''));
+  input.addEventListener('input', () => suggest(input.value.trim()));
+  input.addEventListener('blur', (event) => {
+    if (!list.contains(event.relatedTarget)) hide();
+  });
+  list.addEventListener('click', (event) => {
+    const link = event.target.closest('a');
+    if (!link) return;
+    event.preventDefault();
+    navigate(link.getAttribute('href'));
+  });
+  input.addEventListener('keydown', (event) => {
+    if (event.isComposing) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      hide();
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      const link = list.querySelector('[aria-selected=true] a');
+      navigate(!list.hidden && link ? link.getAttribute('href') : searchPath(input.value.trim()));
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (list.hidden) suggest(input.value.trim());
+      const options = list.querySelectorAll('[role=option]');
+      if (!options.length) return;
+      options[active]?.setAttribute('aria-selected', 'false');
+      active = event.key === 'ArrowDown' ? (active + 1) % options.length : active <= 0 ? options.length - 1 : active - 1;
+      options[active].setAttribute('aria-selected', 'true');
+      input.setAttribute('aria-activedescendant', options[active].id);
+      options[active].scrollIntoView({ block: 'nearest' });
+    }
+  });
+}
+
 function bindEvents() {
+  releaseReel?.();
+  releaseReel = bindReel();
   const loginForm = document.getElementById('login_form');
   if (loginForm) {
     loginForm.addEventListener('submit', async (e) => {
@@ -731,36 +1264,10 @@ function bindEvents() {
     });
   });
 
-  const searchInput = document.getElementById('fb-search-input');
-  if (searchInput) {
-    searchInput.value = app.route.query;
-    searchInput.addEventListener('focus', () => {
-      if (!app.searchOpen) {
-        app.searchOpen = true;
-        render();
-        document.getElementById('fb-search-input')?.focus();
-      }
-    });
-    searchInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        const q = searchInput.value.trim();
-        app.searchOpen = false;
-        navigate(`/search/top/?q=${encodeURIComponent(q)}`);
-      } else if (e.key === 'Escape') {
-        app.searchOpen = false;
-        render();
-      }
-    });
-  }
-
-  document.querySelectorAll('[data-search-term]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const q = btn.getAttribute('data-search-term') || '';
-      app.searchOpen = false;
-      navigate(`/search/top/?q=${encodeURIComponent(q)}`);
-    });
-  });
+  bindSearch();
+  bindSearchFilters();
+  bindPageTabs();
+  if (app.route.view === 'marketplace') bindMarketplace();
 
   document.querySelectorAll('[data-comment-input]').forEach((box) => {
     const postId = box.getAttribute('data-comment-input');

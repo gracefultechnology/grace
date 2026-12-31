@@ -1,4 +1,4 @@
-// spec/app/shell.md, "A pinned tablet starts only Grace and the web browser"; spec/app/shell.md, "A pinned tablet keeps the power menu and Home, and nothing that shares the screen"; spec/app/shell.md, "A managed tablet refuses safe mode and apps from outside an app store"; spec/app/shell.md, "A managed tablet opens Grace when it starts, and Home returns to her"; spec/app/shell.md, "Support with the tablet in hand can unpin Grace until she next starts"; spec/platform/deviceHardening.md, "Story: Enforce two-tier tablet auto-lock and Keystore-first remote crypto-wipe"
+// spec/app/shell.md, "A pinned tablet starts only Grace and the web browser"; spec/app/shell.md, "On a managed tablet only Grace Passwords offers to save a password"; spec/app/shell.md, "A pinned tablet keeps the power menu and Home, and nothing that shares the screen"; spec/app/shell.md, "A managed tablet refuses safe mode and apps from outside an app store"; spec/app/shell.md, "A managed tablet opens Grace when it starts, and Home returns to her"; spec/app/shell.md, "Support with the tablet in hand can unpin Grace until she next starts"; spec/platform/deviceHardening.md, "Story: Enforce two-tier tablet auto-lock and Keystore-first remote crypto-wipe"
 package technology.graceful.grace;
 
 import ai.eliza.plugins.passwords.PasswordVaultAccess;
@@ -17,6 +17,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -319,6 +320,10 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
    policy.setPermissionGrantState(admin, context.getPackageName(), Manifest.permission.POST_NOTIFICATIONS, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED);
   }
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) policy.setLocationEnabled(admin, true);
+  Bundle existing = policy.getApplicationRestrictions(admin, "com.android.chrome");
+  Bundle chrome = existing == null ? new Bundle() : new Bundle(existing);
+  chrome.putBoolean("PasswordManagerEnabled", false);
+  policy.setApplicationRestrictions(admin, "com.android.chrome", chrome);
   for (String restriction : RESTRICTIONS) {
    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q || !UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY.equals(restriction)) {
     policy.addUserRestriction(admin, restriction);

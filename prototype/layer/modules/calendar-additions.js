@@ -213,6 +213,8 @@ function arrangementOf(event) {
   return null;
 }
 
+const laterOne = (event) => event.repeat !== 'Never' && !sameD(G.shownDay(event), event.day);
+
 function paintDeleteDialog() {
   const event = X.cal.dlg && eventOf(X.cal.dlg);
   const dialog = event && $('axScrim').querySelector('.a-dlg');
@@ -220,7 +222,7 @@ function paintDeleteDialog() {
   if (!plan || dialog.dataset.gxArranged) return;
   dialog.dataset.gxArranged = '1';
   const said = dialog.querySelector('.a-b');
-  if (said) said.insertAdjacentHTML('afterend', `<div class="a-b" data-t="cal-delete-also" style="margin-top:8px">${esc(plan.line)}</div>`);
+  if (said) said.insertAdjacentHTML('afterend', `<div class="a-b" data-t="cal-delete-also" style="margin-top:8px">${esc(laterOne(event) ? `If you delete every one: ${plan.line}` : plan.line)}</div>`);
   dialog.querySelectorAll('[data-ax^="delall:"], [data-ax^="delone:"]').forEach((button) => {
     button.dataset.ax = `gx-cal-delete:${event.id}:${button.dataset.ax.startsWith('delone') ? 'one' : 'all'}`;
     if (plan.kind === 'ride' && /Delete it$/.test(button.textContent)) button.lastChild.textContent = plan.offline ? 'Delete the appointment only' : plan.both ? 'Delete and cancel rides' : 'Delete and cancel ride';
@@ -308,11 +310,9 @@ LAYER.act('cal-delete', (value) => {
   const [id, mode] = value.split(':');
   const event = eventOf(Number(id));
   if (!event) return;
-  const plan = arrangementOf(event);
-  if (mode === 'one' && event.repeat !== 'Never') {
-    event.skip = (event.skip || []).concat([+X.cal.sel]);
-    event.day = G.addD(event.day, event.repeat === 'Every week' ? 7 : 30);
-  } else X.cal.events = X.cal.events.filter((entry) => entry.id !== event.id);
+  const plan = mode === 'one' && laterOne(event) ? null : arrangementOf(event);
+  if (mode === 'one' && event.repeat !== 'Never') G.deleteOne(event);
+  else X.cal.events = X.cal.events.filter((entry) => entry.id !== event.id);
   X.cal.dlg = null;
   X.cal.detail = null;
   LAYER.dropHeld((notice) => notice.eventId === event.id);
@@ -679,12 +679,13 @@ const DRAFT_CHIPS = ['Yes, add it', 'Change it', 'Not now'];
 const draftDay = (day) => (sameD(day, D0) ? 'today' : sameD(day, G.addD(D0, 1)) ? 'tomorrow' : dayName(day));
 let spokenDraft = null;
 
+const dayNamed = (word) => (word === 'today' ? D0 : word === 'tomorrow' ? G.addD(D0, 1) : G.addD(D0, ((WEEKDAYS.indexOf(word.replace(/^(next|this) /, '')) - D0.getDay() + 6) % 7) + 1));
+
 function draftOf(text) {
   const found = ADD_ASK.exec(text.trim());
   if (!found) return null;
   const [, title, dayWord, timeWord] = found;
-  const day = dayWord.toLowerCase();
-  const date = day === 'today' ? D0 : day === 'tomorrow' ? G.addD(D0, 1) : G.addD(D0, ((WEEKDAYS.indexOf(day.replace(/^(next|this) /, '')) - D0.getDay() + 6) % 7) + 1);
+  const date = dayNamed(dayWord.toLowerCase());
   const [, hours, minutes = '0', half] = /^(\d{1,2})(?::(\d{2}))?\s*(a|p)?/i.exec(timeWord.replace(/^(noon|midday)$/i, '12 pm').replace(/\./g, ''));
   const hour = Number(hours) % 12 + ((half ? half.toLowerCase() === 'p' : Number(hours) === 12 || Number(hours) < 8) ? 12 : 0);
   const pad = (value) => String(value).padStart(2, '0');
@@ -723,7 +724,9 @@ LAYER.canned((lower) => {
   if (offered && /^\W*(no|no thanks|no, thanks|not now)\W*$/.test(lower)) return 'All right. It’s on your calendar.';
   const handled = hairAnswer(lower) || rideCancelAnswer(lower) || cancelAnswer(lower);
   if (handled) return handled;
-  if (!/calendar|appointment|doctor|today|tomorrow/.test(lower) || /weather|remind|pill|ride\b|\bcar\b|\b(take|drive|get) me (over )?to\b/.test(lower)) return null;
+  const rides = LAYER.need('rides');
+  if (rides && rides.listening()) return null;
+  if (!/calendar|appointment|doctor|today|tomorrow/.test(lower) || /weather|remind|pill|ride\b|\b(car|uber|lyft|taxi)\b|\b(take|drive|get) me (over )?to\b/.test(lower)) return null;
   if (/\btomorrow\b/.test(lower)) return tomorrowAnswer();
   const now = new Date().getHours() * 60 + new Date().getMinutes();
   const week = G.addD(D0, 7);
@@ -741,6 +744,7 @@ function homeAgain(event) {
 }
 
 LAYER.provide('calendar', {
+  dayNamed,
   busyAt: (day, start, end, except) => X.cal.events.find((event) => !event.draft && event.kind !== 'Reminder' && event.id !== except && event.where && !event.atHome && sameD(event.day, day) && start < homeAgain(event) + HOME_AGAIN.settle && end > event.start - 60) || null,
   appointments: () => X.cal.events.filter((event) => !event.draft).map((event) => ({ id: event.id, title: event.title, day: event.day, start: event.start, end: event.end, where: event.where, who: event.who || '', getThere: event.getThere || null, ride: event.ride || null })),
   linkRide: (eventId, ride) => {

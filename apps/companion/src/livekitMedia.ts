@@ -153,6 +153,7 @@ const decodeKillSwitch = Schema.decodeUnknownOption(KillSwitchSchema);
 
 interface ActiveRoom {
   readonly key: string;
+  readonly token: string;
   session: LiveKitRoomSession | null;
   microphone: boolean;
   camera: boolean;
@@ -238,7 +239,7 @@ export function createCallMediaController(
   };
 
   const openRoom = (grant: CallMediaGrant, key: string, microphone: boolean, camera: boolean): void => {
-    const room: ActiveRoom = { key, session: null, microphone, camera, localStream: null, tracks: new Map() };
+    const room: ActiveRoom = { key, token: grant.token, session: null, microphone, camera, localStream: null, tracks: new Map() };
     active = room;
     emit({ ...IDLE, state: "connecting" });
     const live = () => active === room;
@@ -278,8 +279,10 @@ export function createCallMediaController(
 
   return {
     sync: (grant, microphone, camera) => {
-      const key = grant === null ? "" : `${grant.url}|${grant.roomName}|${grant.token}|${grant.transport ?? ""}`;
-      if (active !== null && active.key !== key) close();
+      const key = grant === null ? "" : `${grant.url}|${grant.roomName}|${grant.transport ?? ""}`;
+      const state = active?.session?.state();
+      const dropped = (state === "disconnected" || state === "failed") && active?.token !== grant?.token;
+      if (active !== null && (dropped || active.key !== key)) close();
       if (grant === null) return;
       if (active === null) {
         openRoom(grant, key, microphone, camera);

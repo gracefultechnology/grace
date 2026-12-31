@@ -395,7 +395,12 @@ export type PlaywrightRoutablePage = {
   ): Promise<void>;
 };
 
-export async function forwardBoundaryRoute(route: PlaywrightBoundaryRoute, upstreamOrigin: string): Promise<void> {
+type ForwardedRoute = {
+  request(): Pick<PlaywrightBoundaryRouteRequest, "url" | "method" | "headers" | "postDataBuffer">;
+  fulfill: PlaywrightBoundaryRoute["fulfill"];
+};
+
+export async function forwardBoundaryRoute(route: ForwardedRoute, upstreamOrigin: string): Promise<void> {
   const req = route.request();
   const parsed = URL.parse(req.url());
   if (!parsed) {
@@ -459,7 +464,7 @@ export async function installEmulatedNetworkBoundaryRoutes(args: {
   readonly page: PlaywrightRoutablePage;
   readonly googleOrigin: string;
   readonly stripeOrigin: string;
-  readonly refuseSignIn?: (surfaceId: string, url: string) => void;
+  readonly refuseSignIn?: (surfaceId: string, url: string) => Promise<void>;
 }): Promise<void> {
   if (typeof args.page.route !== "function") return;
   await args.page.route(`${googleSignInOrigin}/**`, async (route) => {
@@ -468,7 +473,7 @@ export async function installEmulatedNetworkBoundaryRoutes(args: {
       await forwardBoundaryRoute(route, args.googleOrigin);
       return;
     }
-    args.refuseSignIn?.(website, route.request().url());
+    await args.refuseSignIn?.(website, route.request().url());
     await route.fulfill({ status: 204 });
   });
   await args.page.route("https://checkout.stripe.com/**", (route) =>

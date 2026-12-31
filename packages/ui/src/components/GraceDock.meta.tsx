@@ -23,7 +23,7 @@ export const meta: ComponentMeta<GraceDockProps> = {
     "Set-up typing": { value: "margaret.ellis@gmail.com", setup: true, composerOpen: true },
     "Set-up offline": { placeholder: "Waiting for internet.", setup: true, offline: true },
     Listening: { listening: true, value: "Can you help me", placeholder: "" },
-    "Grace's turn": { quiet: true, placeholder: "" },
+    "Grace's turn": { quiet: true },
     "Mic off": { mic: false, placeholder: "Tap to type a message, or turn on the mic" },
     "Mic starting": { mic: false, micStarting: true, placeholder: "Tap to type a message, or turn on the mic" },
     "Mic unavailable": { micUnavailable: "Grace can’t hear you. Allow the microphone in Settings.", fixMicLabel: "Allow mic", onFixMic: fixMic, onValueChange: typed },
@@ -63,6 +63,16 @@ export const meta: ComponentMeta<GraceDockProps> = {
     },
     "Set-up listening": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       await expect(within(canvasElement).getByRole("button", { name: "Talk" }).getAttribute("aria-pressed")).toBe("true");
+    },
+    "Grace's turn": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+      const field = within(canvasElement).getByRole("textbox", { name: "Message to Grace" });
+      await expect(field.getAttribute("placeholder")).toBe("Talk or tap to type a message");
+      const faded: string[] = [];
+      for (let at: Element | null = field; at && at !== canvasElement; at = at.parentElement) {
+        const opacity = getComputedStyle(at).opacity;
+        if ((opacity !== "" && Number(opacity) < 1) || /(?:^|\s)opacity-(?!100\b)\d+\b/u.test(at.getAttribute("class") ?? "")) faded.push(at.tagName);
+      }
+      await expect(faded).toEqual([]);
     },
     "Mic unavailable": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       fixMic.mockClear();

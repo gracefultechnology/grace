@@ -1,0 +1,666 @@
+// spec/app/setup.md, "Inside a step, Grace follows the voice onboarding script"; spec/app/setup.md, "Every step but Meet Grace can be put off, at a stated cost, and is offered again in one place"; spec/app/setup.md, "Get connected says what went wrong with the Wi-Fi in Grace's words"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/network.md, "Story: Join the network I choose"
+import { Machine as Setup, Schemas as SetupSchemas, answerFillMs, answerLeavesMs, answerMovesMs, beforeListeningMs, accountReadyMs, accountSlowMs, canOpenGoogle, checksVolumeFirst, mayStartGoogleSignIn, gapBetweenRecordingsMs, nudgeAfterMs, nudgeLimit, orderOf, quietMoveMs, readingMs, sentenceGapMs, showsSetUp, stageOfNode, waitingScreenMs, quietWaitingScreenMs } from "../gen/app__setup.effect.vibe"
+import { speechRatePercent, volumeChoice } from "../gen/app__preferences.effect.vibe"
+import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
+import { type DeviceVoice, type SpelledKind, deviceVoice, tapLabel } from "./deviceVoice.ts"
+import { browserVoice } from "./browserVoice.ts"
+import { type RecordedVoice, paddingOf, recordedVoice, recordingsFor } from "./recordedVoice.ts"
+import { deviceWifiStore } from "./wifiStore.ts"
+import { AccountActions } from "./graceAccount.vibe"
+import { Conversation } from "./conversation.vibe"
+import { SavedDetailsService } from "./savedDetails.vibe"
+import { SetupOnboarding } from "./setupOnboarding.vibe"
+import { type Act, type NodeId, type Outcome, type Piece, type Step, type Talk, afterOutcome, asksLate, heardInPlace, canGoBack, googleOpensDirectly, chatter, heardSoFar, ctxOf, decide, emptyDone, entryOf, expand, joinOutcome, keepsPassword, lastOf, liveOf, moved, nodeNow, nodeOf, nudged, sentences, pacePercentOf, piecesOf, questionOf, replyAlone, spelledCountInPlace, spellsAloud, spokenText, startTalk, submitted, textSizeOf, toggled, typedInPlace, wentBack, wordCount } from "./setupScript.ts"
+import { webView } from "./surfacePlugin.ts"
+import { sentBy } from "./actors.auth.vibe"
+
+export service SetupSpeech {
+  readonly talk: SubscriptionRef.SubscriptionRef<Talk>
+  answer(words: string, fromTap: boolean): void!!
+  skip(): void!!
+  back(): void!!
+  toggleVoice(): void!!
+  submit(typed: string): void!!
+  typing(value: string): void!!
+}
+
+type Resume = { parts: readonly Piece[]; index: number; late: boolean }
+type Job = { kind: "turn"; from?: Resume } | { kind: "go"; step: Step | "back"; chip?: string; quiet: boolean } | { kind: "quiet" } | { kind: "outcome"; step: Step }
+type Heard = { kind: "heard"; words: string } | { kind: "partial"; words: string } | { kind: "capturing"; on: boolean } | { kind: "caption"; line: string | undefined; asked: boolean } | { kind: "spelled"; count: number; spelledKind: SpelledKind }
+
+const calc = <A>(f: () => A) => Effect.orDie(Effect.try(f))
+
+type Services = {
+  setup: Setup.Shape
+  workspace: Workspaces.Shape
+  onboarding: SetupOnboarding["Service"]
+  details: SavedDetailsService["Service"]
+  replies: Conversation["Service"]
+  accounts: AccountActions["Service"]
+}
+
+effect function waitForJoin() {
+  const already = try calc(() => joinOutcome(deviceWifiStore.network()))
+  if (already !== undefined) return already
+  const changes = Stream.callback<Outcome | undefined>((queue) => acquireRelease(
+    Effect.sync(() => {
+      const unwatch = deviceWifiStore.watch(() => { Queue.offerUnsafe(queue, joinOutcome(deviceWifiStore.network())) })
+      const now = joinOutcome(deviceWifiStore.network())
+      if (now !== undefined) Queue.offerUnsafe(queue, now)
+      return unwatch
+    }),
+    (unwatch) => Effect.sync(() => unwatch()),
+  ))
+  const first = try Effect.timeoutOrElse(Stream.runHead(Stream.filter(changes, (o) => o !== undefined)), { duration: 45_000, orElse: () => Effect.succeed(Option.none()) })
+  const outcome: Outcome = Option.getOrElse(first, () => "far" as Outcome) ?? "far"
+  return outcome
+}
+
+effect function perform(s: Services, act: Act, step: Step, phone: string) {
+  if (act.kind === "turnOn") {
+    tryPromise(() => deviceWifiStore.turnOn()) catch () => undefined
+    return "done" as Outcome
+  }
+  if (act.kind === "lookAgain") {
+    tryPromise(() => deviceWifiStore.lookAgain()) catch () => undefined
+    return "done" as Outcome
+  }
+  if (act.kind === "choose") {
+    const chosen = tryPromise(() => deviceWifiStore.chooseSaid(act.network)) catch () => false
+    if (!chosen) return "far" as Outcome
+    if (step.to === "password") return "done" as Outcome
+    return try waitForJoin()
+  }
+  if (act.kind === "join") {
+    tryPromise(() => deviceWifiStore.join(act.password)) catch () => undefined
+    return try waitForJoin()
+  }
+  if (act.kind === "joinSpoken") {
+    tryPromise(() => deviceWifiStore.joinSpoken()) catch () => undefined
+    return try waitForJoin()
+  }
+  if (act.kind === "sendCode") {
+    const sent = try s.accounts.run({ kind: "sendCode", provider: "sms", address: `+1${act.phone}` })
+    return (sent ? "done" : "failed") as Outcome
+  }
+  if (act.kind === "verify") {
+    const code = try calc(() => Schema.decodeUnknownSync(SetupSchemas.SecretSignInCode)(act.code))
+    const verified = try s.accounts.run({ kind: "verifyCode", provider: "sms", address: `+1${phone}`, code })
+    return (verified ? "done" : "failed") as Outcome
+  }
+  if (act.kind === "redeem") {
+    const account = (try s.setup.get()).graceAccount
+    if (account.tag !== "GraceSignedIn") return "failed" as Outcome
+    const code = try calc(() => Schema.decodeUnknownSync(SetupSchemas.SecretRedemptionCode)(act.plan))
+    const redeemed = try s.accounts.run({ kind: "redeemMembershipCode", code, expectedAccountId: account.accountId })
+    return (redeemed ? "done" : "failed") as Outcome
+  }
+  if (act.kind === "name") {
+    const saved = try s.details.saveName(act.name)
+    return (saved ? "done" : "failed") as Outcome
+  }
+  return "done" as Outcome
+}
+
+effect function googleEnded(s: Services, talk: SubscriptionRef.SubscriptionRef<Talk>, jobs: Queue.Queue<Job>, outcome: Outcome) {
+  try SubscriptionRef.update(talk, (now) => ({ ...now, waiting: undefined }))
+  const t = try SubscriptionRef.get(talk)
+  if ((try calc(() => lastOf(t))).id !== "emailSignIn") return
+  const step = try calc(() => afterOutcome({ to: "emailSignIn", act: { kind: "google" } }, outcome, ctxOf(t), "emailSignIn"))
+  if (step.act?.kind === "name") try perform(s, step.act, step, "")
+  try Queue.offer(jobs, { kind: "outcome", step })
+}
+
+effect function openGoogle(s: Services, talk: SubscriptionRef.SubscriptionRef<Talk>, jobs: Queue.Queue<Job>) {
+  const before = try s.setup.get()
+  if (before.googleOpen) return
+  if (!canOpenGoogle(before)) return try googleEnded(s, talk, jobs, before.facts.online ? "failed" : "offline")
+  const opened = s.setup.send({ type: "openGoogle" }) catch () => undefined
+  if (opened === undefined) return try googleEnded(s, talk, jobs, "failed")
+  if (mayStartGoogleSignIn("TabletGoogleEntry", "ChromeSignInSheet", before.graceAccount)) {
+    const returned = try s.accounts.run({ kind: "signIn" })
+    if (returned) {
+      s.setup.send({ type: "googleReturned" }) catch () => undefined
+      try SubscriptionRef.update(talk, (now) => ({ ...now, waiting: "account" as const }))
+      try s.accounts.run({ kind: "refresh" })
+    }
+    const signedOut = (try s.setup.get())
+    if (!returned || mayStartGoogleSignIn("TabletGoogleEntry", "ChromeSignInSheet", signedOut.graceAccount)) {
+      s.setup.send({ type: "googleReturned" }) catch () => undefined
+      return try googleEnded(s, talk, jobs, !signedOut.facts.online ? "offline" : returned ? "failed" : "closed")
+    }
+    const settled = Stream.filter(Stream.concat(Stream.fromEffect(s.setup.get()), s.setup.changes), (now) => now.googleLink.tag === "GoogleLinkConnected" || googleOpensDirectly(now))
+    const soon = try Effect.timeoutOrElse(Stream.runHead(settled), { duration: accountSlowMs, orElse: () => Effect.succeed(Option.none()) })
+    if (Option.isNone(soon)) try SubscriptionRef.update(talk, (now) => ({ ...now, waiting: "slow" as const }))
+    const ready = Option.isSome(soon) ? soon : try Effect.timeoutOrElse(Stream.runHead(settled), { duration: accountReadyMs - accountSlowMs, orElse: () => Effect.succeed(Option.none()) })
+    const signedUp = try s.setup.get()
+    if (Option.isNone(ready) || signedUp.googleLink.tag === "GoogleLinkConnected") {
+      s.setup.send({ type: "googleReturned" }) catch () => undefined
+      return try googleEnded(s, talk, jobs, Option.isNone(ready) ? (signedUp.facts.online ? "failed" : "offline") : "signedIn")
+    }
+  }
+  const current = try s.setup.get()
+  const direct = try calc(() => googleOpensDirectly(current))
+  let openedSecond = false
+  if (direct && !current.googleOpen && canOpenGoogle(current)) {
+    openedSecond = (s.setup.send({ type: "openGoogle" }) catch () => undefined) !== undefined
+    if (openedSecond) try SubscriptionRef.update(talk, (now) => ({ ...now, waiting: undefined }))
+  }
+  const connected = direct && (current.googleOpen || openedSecond) && (try s.accounts.run({ kind: "openAccountPage" }))
+  const after = try s.setup.get()
+  const outcome: Outcome = connected && after.googleLink.tag === "GoogleLinkConnected" ? "signedIn" : after.facts.online ? (direct ? "closed" : "failed") : "offline"
+  if (after.googleOpen) s.setup.send({ type: "googleReturned" }) catch () => undefined
+  try googleEnded(s, talk, jobs, outcome)
+}
+
+effect function syncStage(s: Services, from: NodeId, to: NodeId, skips: boolean, skipped: readonly string[]) {
+  if (from === "hearLater" || to === "hearLater") return
+  const fromStage = stageOfNode(nodeOf[from])
+  const toStage = stageOfNode(nodeOf[to])
+  for (let guard = 0; guard < 9; guard++) {
+    const state = try s.setup.get()
+    const at = state.progress.step
+    if (orderOf(at) > orderOf(toStage) && orderOf(toStage) < orderOf(fromStage)) {
+      const backed = try s.onboarding.back()
+      if (!backed) return
+      continue
+    }
+    if (orderOf(at) >= orderOf(toStage)) return
+    const putOff = skips || skipped.includes(at === "WifiStep" ? "wifi" : at === "AccountStep" ? "account" : at === "EmailStep" ? "email" : "")
+    const passed = putOff ? (try s.onboarding.skip(at)) : ((try s.onboarding.answer(at)) || (at === "TogetherStep" && (try s.onboarding.hear(at))) || (try s.onboarding.skip(at)))
+    if (!passed) return
+  }
+}
+
+effect function setPrefs(workspace: Services["workspace"], patch: { volume?: number; scale?: number; pace?: Talk["live"]["pace"]; voice?: boolean }) {
+  const prefs = (try workspace.get()).preferences.session
+  let settings = prefs
+  if (patch.volume !== undefined && patch.volume !== prefs.volume) settings = volumeChoice(settings, patch.volume)
+  const scale = patch.scale
+  if (scale !== undefined) settings = { ...settings, textSize: try calc(() => textSizeOf(scale)) }
+  if (patch.pace !== undefined) settings = { ...settings, pace: patch.pace }
+  if (patch.voice !== undefined) settings = { ...settings, voiceOutput: patch.voice }
+  if (settings !== prefs) workspace.send({ type: "changePreferences", settings }, sentBy("Person")) catch () => undefined
+}
+
+type Mutable = { resume: Resume | undefined; asking: boolean; typingNow: boolean; hearingStop: (() => Promise<void>) | undefined; heardHere: number; alone: boolean }
+type TurnDeps = {
+  talk: SubscriptionRef.SubscriptionRef<Talk>
+  jobs: Queue.Queue<Job>
+  events: Queue.Queue<Heard>
+  io: DeviceVoice | undefined
+  recorded: RecordedVoice | undefined
+  status: { speaks: boolean; hears: boolean }
+  workspace: Workspaces.Shape
+  scope: Scope.Scope
+  m: Mutable
+  update: (f: (t: Talk) => Talk) => void!!
+  apply: (step: Step | "back", joining: boolean) => void!!
+  answer: (words: string, fromTap: boolean) => void!!
+  openGoogle: () => void!!
+}
+
+effect function hush(d: TurnDeps) {
+  const device = d.io
+  if (device !== undefined) tryPromise(() => device.stop()) catch () => undefined
+  const recorded = d.recorded
+  if (recorded !== undefined) Effect.try(() => recorded.stop()) catch () => undefined
+  const stop = d.m.hearingStop
+  d.m.hearingStop = undefined
+  if (stop !== undefined) tryPromise(() => stop()) catch () => undefined
+}
+
+effect function recordingsOf(piece: Piece) {
+  const offline = piece.offline
+  const said = offline === undefined ? undefined : offline === "" ? [] : (try calc(() => sentences(offline)))
+  return try calc(() => recordingsFor(piece.text, said))
+}
+
+effect function speakOne(d: TurnDeps, piece: Piece) {
+  const { text, shown } = piece
+  const device = d.io
+  const prefs = (try d.workspace.get()).preferences.session
+  if (device === undefined || !d.status.speaks) {
+    if (shown) try d.update((t) => ({ ...t, line: text, asked: t.asked === true || piece.question, ...(d.m.alone ? { alone: true, status: "talking" } : {}) }))
+    try Effect.sleep(try calc(() => readingMs(wordCount(text), pacePercentOf[prefs.pace])))
+    return undefined
+  }
+  const rate = speechRatePercent(prefs) / 100
+  const caption = () => { Queue.offerUnsafe(d.events, { kind: "caption", line: shown ? text : undefined, asked: shown && piece.question }) }
+  const recorded = d.recorded
+  const files = try recordingsOf(piece)
+  if (recorded !== undefined && files !== undefined) {
+    if (files.length === 0) {
+      caption()
+      try Effect.sleep(try calc(() => readingMs(wordCount(text), pacePercentOf[prefs.pace])))
+      return undefined
+    }
+    let before: string | undefined = undefined
+    for (const file of files) {
+      if (before !== undefined) {
+        const tail = try calc(() => paddingOf(before ?? "").tailMs)
+        const lead = try calc(() => paddingOf(file).leadMs)
+        try Effect.sleep(Math.round(gapBetweenRecordingsMs(tail / rate, lead / rate)))
+      }
+      const played = tryPromise(() => recorded.play(file, rate, prefs.volume / 100, before === undefined ? caption : () => undefined)) catch () => false
+      if (!played && before === undefined) break
+      before = file
+    }
+    if (before !== undefined) return (try calc(() => paddingOf(before ?? "").tailMs)) / rate
+  }
+  const said = try calc(() => spokenText(text))
+  tryPromise(() => device.say([said], rate, prefs.volume / 100, caption)) catch () => false
+  return undefined
+}
+
+effect function leadOf(d: TurnDeps, piece: Piece | undefined) {
+  if (piece === undefined || d.recorded === undefined) return undefined
+  const files = try recordingsOf(piece)
+  const first = files?.[0]
+  if (first === undefined) return undefined
+  const prefs = (try d.workspace.get()).preferences.session
+  return (try calc(() => paddingOf(first).leadMs)) / (speechRatePercent(prefs) / 100)
+}
+
+effect function runTurn(d: TurnDeps, from: Resume | undefined) {
+  const t = try SubscriptionRef.get(d.talk)
+  if (!t.started) return
+  if ((try calc(() => lastOf(t))).id === "emailSignIn") {
+    try d.update((now) => ({ ...now, busy: true }))
+    try fork.in(d.scope) Effect.ignore(d.openGoogle())
+  }
+  try acquireRelease(Effect.void, () => Effect.ignore(hush(d)))
+  let parts: readonly Piece[] = from?.parts ?? (try calc(() => expand(piecesOf(t))))
+  let late = from?.late ?? (try calc(() => asksLate(t)))
+  let index = from?.index ?? 0
+  try d.update((now) => ({ ...now, status: "talking" }))
+  while (true) {
+    if (index >= parts.length && late) {
+      const latest = try SubscriptionRef.get(d.talk)
+      parts = [...parts, ...(try calc(() => questionOf(latest)))]
+      late = false
+    }
+    const piece = parts[index]
+    if (piece === undefined) break
+    d.m.asking = piece.question
+    const voiceOn = (try SubscriptionRef.get(d.talk)).live.voice
+    if (!piece.shown && !voiceOn) {
+      index += 1
+      continue
+    }
+    d.m.resume = { parts, index, late }
+    if (!voiceOn) {
+      const prefs = (try d.workspace.get()).preferences.session
+      try d.update((now) => ({ ...now, line: piece.shown ? piece.text : undefined, asked: now.asked === true || (piece.shown && piece.question) }))
+      try Effect.sleep(try calc(() => readingMs(wordCount(piece.text), pacePercentOf[prefs.pace])))
+    } else {
+      if (index === 0 && piece.shown) try d.update((now) => ({ ...now, line: "" }))
+      const tail = try speakOne(d, piece)
+      const latestOf = try SubscriptionRef.get(d.talk)
+      const following = parts[index + 1] ?? (late ? (try calc(() => questionOf(latestOf)))[0] : undefined)
+      const lead = tail === undefined ? undefined : (try leadOf(d, following))
+      if (tail !== undefined && lead !== undefined) {
+        try Effect.sleep(Math.round(gapBetweenRecordingsMs(tail, lead)))
+        index += 1
+        continue
+      }
+    }
+    try Effect.sleep(index + 1 < parts.length || late ? sentenceGapMs : beforeListeningMs)
+    index += 1
+  }
+  d.m.resume = undefined
+  d.m.asking = false
+  try listen(d)
+}
+
+effect function listen(d: TurnDeps) {
+  const t = try SubscriptionRef.get(d.talk)
+  const node = try calc(() => nodeNow(t))
+  const last = try calc(() => lastOf(t))
+  const auto = node.auto
+  if (auto !== undefined) {
+    try d.update((now) => ({ ...now, status: "idle" }))
+    try Effect.sleep(t.live.voice ? waitingScreenMs : quietWaitingScreenMs)
+    if (last.id === "wifiLooking") {
+      const settled = Stream.filter(Stream.map(SubscriptionRef.changes(d.talk), (now) => now.live.wifi), (wifi) => wifi !== "looking" && wifi !== "off")
+      try Effect.timeoutOrElse(Stream.runHead(settled), { duration: 20_000, orElse: () => Effect.succeed(Option.none()) })
+    }
+    const now = try SubscriptionRef.get(d.talk)
+    const step = try calc(() => auto(ctxOf(now)))
+    try d.apply(step, false)
+    return
+  }
+  if (node.home) {
+    try d.update((now) => ({ ...now, started: false, status: "idle" }))
+    return
+  }
+  if (!t.live.voice) {
+    try d.update((now) => ({ ...now, status: "idle" }))
+    return
+  }
+  try d.update((now) => ({ ...now, status: "idle" }))
+  const device = d.io
+  if (device !== undefined && d.status.hears) {
+    const spell = last.id === "password" && (try calc(() => spellsAloud(node, last.id)))
+    d.m.hearingStop = tryPromise(() => device.listen({
+      heard: (words) => { Queue.offerUnsafe(d.events, { kind: "heard", words }) },
+      partial: (words) => { Queue.offerUnsafe(d.events, { kind: "partial", words }) },
+      capturing: (on) => { Queue.offerUnsafe(d.events, { kind: "capturing", on }) },
+      spelled: (count, spelledKind) => { Queue.offerUnsafe(d.events, { kind: "spelled", count, spelledKind }) },
+    }, spell)) catch () => undefined
+  }
+  if (t.nudge < nudgeLimit && last.id !== "emailSignIn") {
+    while (true) {
+      const before = d.m.heardHere
+      try Effect.sleep(nudgeAfterMs)
+      if (d.m.heardHere === before) break
+    }
+    if (!d.m.typingNow) {
+      try hush(d)
+      try d.update((now) => nudged(now))
+      try Queue.offer(d.jobs, { kind: "turn" })
+      return
+    }
+  }
+  try Effect.never
+}
+
+effect function waitForReply(update: (f: (t: Talk) => Talk) => void!!, chip: string | undefined, quiet: boolean) {
+  if (quiet) return try Effect.sleep(quietMoveMs)
+  const filled = chip !== undefined
+  if (filled) {
+    try Effect.sleep(answerFillMs)
+    try update((now) => ({ ...now, reply: now.reply === undefined ? undefined : { ...now.reply, phase: "fly" } }))
+  }
+  try Effect.sleep(answerLeavesMs(filled) - (filled ? answerFillMs : 0))
+  try update((now) => ({ ...now, reply: now.reply === undefined ? undefined : { ...now.reply, phase: "leave" } }))
+  try Effect.sleep(answerMovesMs(filled) - answerLeavesMs(filled))
+}
+
+function wifiChangesStream() {
+  return Stream.callback<number>((queue) => acquireRelease(
+    Effect.sync(() => {
+      const leave = deviceWifiStore.subscribe(() => { Queue.offerUnsafe(queue, 0) })
+      const unwatch = deviceWifiStore.watch(() => { Queue.offerUnsafe(queue, 0) })
+      return () => {
+        unwatch()
+        leave()
+      }
+    }),
+    (release) => Effect.sync(() => release()),
+  ))
+}
+
+effect function watchDeviceTaps(setup: Setup.Shape) {
+  const device = deviceVoice
+  if (device === undefined) return
+  try fork.scoped Stream.runForEach(Stream.fromEventListener(webView.document, "click"), effect (event) => {
+    const label = try calc(() => tapLabel(event))
+    if (label !== undefined && showsSetUp(try setup.get())) tryPromise(() => device.noteTap(label)) catch () => undefined
+  })
+}
+
+export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect {
+  const setup = try Setup
+  const workspace = try Workspaces
+  const onboarding = try SetupOnboarding
+  const details = try SavedDetailsService
+  const replies = try Conversation
+  const accounts = try AccountActions
+  const scope = try Scope.Scope
+  const services: Services = { setup, workspace, onboarding, details, replies, accounts }
+  const io: DeviceVoice | undefined = deviceVoice ?? (native ? undefined : (try calc(() => browserVoice())))
+  const status = io === undefined ? { speaks: false, hears: false } : (tryPromise(() => io.status()) catch () => ({ speaks: false, hears: false }))
+  const talk = try SubscriptionRef.make<Talk>(try calc(() => startTalk({ scale: 100, pace: "Normal", volume: 60, voice: true, online: false, account: false, wifi: "none", networks: [] })))
+  const jobs = try Queue.unbounded<Job>()
+  const events = try Queue.unbounded<Heard>()
+  const m: Mutable = { resume: undefined, asking: false, typingNow: false, hearingStop: undefined, heardHere: 0, alone: false }
+  let voiceByStep = false
+  let handled = (try workspace.get()).preferences.session.voiceOutput
+
+  effect function liveNow() {
+    const prefs = (try workspace.get()).preferences.session
+    const state = try setup.get()
+    return try calc(() => liveOf(prefs, state, deviceWifiStore.network(), deviceWifiStore.networks()))
+  }
+
+  effect function update(f: (t: Talk) => Talk) {
+    try SubscriptionRef.update(talk, f)
+  }
+
+  effect function refreshLive() {
+    const live = try liveNow()
+    try update((t) => ({ ...t, live }))
+  }
+
+  effect function apply(step: Step | "back", joining: boolean) {
+    const before = try SubscriptionRef.get(talk)
+    const from = (try calc(() => lastOf(before))).id
+    const voiceOn = before.live.voice
+    const moving = try calc(() => step === "back" ? wentBack(before) : moved(before, step, (target, here, heard) => checksVolumeFirst(nodeOf[target], nodeOf[here], voiceOn, heard, false, joining)))
+    try SubscriptionRef.set(talk, { ...moving, reply: undefined, busy: false, status: "talking", line: "", asked: false, alone: false })
+    if (step !== "back") {
+      const patch = step.patch ?? {}
+      if (step.voice !== undefined && step.voice !== voiceOn) voiceByStep = true
+      try setPrefs(workspace, { volume: patch.volume, scale: patch.scale, pace: patch.pace, voice: step.voice })
+    }
+    const landed = try calc(() => lastOf(moving))
+    if (io !== undefined && !(try calc(() => keepsPassword(landed.id))) && ((try calc(() => keepsPassword(from))) || before.trail.some((e) => e.ctx.spokenPasswordCount > 0))) {
+      tryPromise(() => io.clearSpelled()) catch () => undefined
+    }
+    try syncStage(services, from, landed.id, step !== "back" && step.skips === true, landed.ctx.skipped)
+    try refreshLive()
+    const now = try SubscriptionRef.get(talk)
+    if (now.live.voice !== handled) try toggle(now.live.voice)
+    else try Queue.offer(jobs, { kind: "turn" })
+  }
+
+  effect function go(step: Step | "back", words: string, chip: string | undefined, quiet: boolean) {
+    const t = try SubscriptionRef.get(talk)
+    if (t.reply !== undefined) return
+    const held = t.status === "talking" && words !== ""
+    try update((now) => ({ ...now, status: "idle", line: "", reply: quiet ? { words, phase: "leave", quiet: true, held } : { words, chip, phase: chip !== undefined ? "fill" : "fly" } }))
+    const scale = step === "back" ? undefined : step.patch?.scale
+    if (scale !== undefined) {
+      try setPrefs(workspace, { scale })
+      try refreshLive()
+    }
+    try Queue.offer(jobs, { kind: "go", step, chip, quiet })
+  }
+
+  effect function runGo(step: Step | "back", chip: string | undefined, quiet: boolean) {
+    try hush(deps)
+    const current = try SubscriptionRef.get(talk)
+    const here = (try calc(() => lastOf(current))).id
+    const phone = (try calc(() => ctxOf(current))).phone
+    const act = step === "back" ? undefined : step.act
+    const acting = act === undefined || step === "back" ? undefined : (try fork.in(scope) perform(services, act, step, phone))
+    if (acting !== undefined) try update((now) => ({ ...now, busy: true }))
+    try waitForReply(update, chip, quiet)
+    if (acting === undefined || step === "back") return try onward(step, here, false)
+    const outcome = try Fiber.join(acting)
+    const latest = try SubscriptionRef.get(talk)
+    const ctx = try calc(() => ctxOf(latest))
+    try onward(try calc(() => afterOutcome(step, outcome, ctx, here)), here, act?.kind === "join" || act?.kind === "joinSpoken" || act?.kind === "choose")
+  }
+
+  effect function onward(step: Step | "back", here: NodeId, joining: boolean) {
+    if (step === "back") return try apply(step, joining)
+    const parts = try calc(() => replyAlone(step, here))
+    if (parts.length === 0) return try apply(step, joining)
+    try update((now) => ({ ...now, busy: false }))
+    m.alone = true
+    for (const [index, piece] of parts.entries()) {
+      if ((try SubscriptionRef.get(talk)).live.voice) {
+        const tail = try speakOne(deps, piece)
+        try Effect.sleep(index + 1 >= parts.length ? beforeListeningMs : tail === undefined ? sentenceGapMs : Math.round(gapBetweenRecordingsMs(tail, 0)))
+      } else {
+        const prefs = (try workspace.get()).preferences.session
+        try update((now) => ({ ...now, line: piece.text, alone: true, status: "talking" }))
+        try Effect.sleep(try calc(() => readingMs(wordCount(piece.text), pacePercentOf[prefs.pace])))
+      }
+    }
+    m.alone = false
+    try apply({ ...step, say: undefined, offline: undefined }, joining)
+  }
+
+  effect function toggle(speaks: boolean) {
+    const t = try SubscriptionRef.get(talk)
+    if (t.reply !== undefined || speaks === handled) return
+    handled = speaks
+    if (voiceByStep) {
+      voiceByStep = false
+      try Queue.offer(jobs, { kind: "turn" })
+      return
+    }
+    const r = try calc(() => toggled(t, speaks, m.resume !== undefined, m.asking))
+    try SubscriptionRef.set(talk, r.talk)
+    const from = m.resume
+    if (r.then === "resume" && from !== undefined) try Queue.offer(jobs, { kind: "turn", from })
+    else if (r.then === "turn") try Queue.offer(jobs, { kind: "turn" })
+    else if (r.then === "listen") try Queue.offer(jobs, { kind: "turn", from: { parts: [], index: 0, late: false } })
+    else if (!speaks) try Queue.offer(jobs, { kind: "quiet" })
+  }
+
+  effect function heard(words: string) {
+    const t = try SubscriptionRef.get(talk)
+    if (try calc(() => chatter(nodeNow(t), ctxOf(t), words))) return
+    const kept = t.reply === undefined && t.started ? (try calc(() => heardInPlace(t, words))) : undefined
+    if (kept !== undefined) {
+      m.heardHere += 1
+      try SubscriptionRef.set(talk, kept)
+      return
+    }
+    try answer(words, false)
+  }
+
+  effect function answer(words: string, fromTap: boolean) {
+    const t = try SubscriptionRef.get(talk)
+    if (t.reply !== undefined || !t.started) return
+    const decision = try calc(() => decide(nodeNow(t), lastOf(t).id, ctxOf(t), words, fromTap, t.trail.length > 1))
+    if (decision !== undefined) try go(decision.step, words, decision.chip, decision.quiet)
+  }
+
+  const recorded = try calc(() => recordedVoice())
+  if (recorded !== undefined) try addFinalizer(() => Effect.sync(() => { recorded.close() }))
+  const deps: TurnDeps = { talk, jobs, events, io, recorded, status, workspace, scope, m, update, apply, answer, openGoogle: () => openGoogle(services, talk, jobs) }
+
+  effect function run(job: Job) {
+    if (job.kind === "turn") return try runTurn(deps, job.from)
+    if (job.kind === "go") return try runGo(job.step, job.chip, job.quiet)
+    if (job.kind === "outcome") return try apply(job.step, false)
+    try hush(deps)
+    try update((now) => ({ ...now, status: "idle" }))
+  }
+
+  try fork.scoped Stream.runDrain(Stream.switchMap(Stream.fromQueue(jobs), (job) => Stream.fromEffect(Effect.ignore(scoped(run(job))))))
+
+  effect function heardSpelled(count: number, spelledKind: SpelledKind) {
+    const t = try SubscriptionRef.get(talk)
+    if (t.reply !== undefined || !t.started || (try calc(() => lastOf(t))).id !== "password") return
+    m.heardHere += 1
+    try update((now) => spelledCountInPlace(now, count))
+    if (spelledKind === "DONE") return try go({ to: "email", say: "You’re connected!", act: { kind: "joinSpoken" } }, "", undefined, true)
+    if (spelledKind === "NOTHING_YET") return try go({ to: "password", say: "I haven’t got any letters yet. Go ahead.", brief: true }, "", undefined, true)
+    if (spelledKind === "TAKEN_OFF") return try go({ to: "password", say: "Taken off.", brief: true }, "", undefined, true)
+    if (spelledKind === "STARTED_OVER") return try go({ to: "password", say: "Let’s start again. Go ahead.", brief: true }, "", undefined, true)
+  }
+
+  try fork.scoped Stream.runForEach(Stream.fromQueue(events), effect (event) => {
+    if (event.kind === "caption") try update((t) => ({ ...t, line: event.line, asked: t.asked === true || event.asked, ...(m.alone ? { alone: true, status: "talking" } : {}) }))
+    else if (event.kind === "capturing") try update((t) => ({ ...t, status: event.on && t.status !== "talking" && t.reply === undefined ? "listening" : t.status === "listening" ? "idle" : t.status }))
+    else if (event.kind === "partial") {
+      m.heardHere += 1
+      try update((t) => heardSoFar(t, event.words))
+    }
+    else if (event.kind === "spelled") try heardSpelled(event.count, event.spelledKind)
+    else try heard(event.words.trim())
+  })
+
+  try fork.scoped Stream.runForEach(Stream.mergeAll([
+    Stream.as(wifiChangesStream(), 0),
+    Stream.as(Stream.changes(Stream.map(workspace.changes, (w) => `${w.preferences.session.voiceOutput}|${w.preferences.session.volume}|${w.preferences.session.textSize}|${w.preferences.session.pace}`)), 0),
+    Stream.as(setup.changes, 0),
+  ], { concurrency: "unbounded" }), effect () => {
+    try refreshLive()
+    const state = try setup.get()
+    const t = try SubscriptionRef.get(talk)
+    const shown = showsSetUp(state) && state.phase === "Answering"
+    if (shown && (!t.started || ((try calc(() => lastOf(t))).id === "done" && state.progress.step !== "HandOverStep"))) {
+      const live = try liveNow()
+      const at = try calc(() => entryOf(state.progress.step, { ...lastOf(t).ctx, ...live }))
+      try SubscriptionRef.set(talk, { ...(try calc(() => startTalk(live, at))), started: true, status: "talking", line: "" })
+      handled = live.voice
+      try Queue.offer(jobs, { kind: "turn" })
+      return
+    }
+    if (!shown && t.started) {
+      const handingOver = (try calc(() => lastOf(t))).id === "done" && state.progress.step === "HandOverStep" && state.phase !== "Unstarted"
+      if (io !== undefined) tryPromise(() => io.clearSpelled()) catch () => undefined
+      if (!handingOver) {
+        try update((now) => ({ ...now, started: false, status: "idle", line: "", reply: undefined }))
+        try Queue.offer(jobs, { kind: "quiet" })
+      }
+      return
+    }
+    if (!t.started || t.reply !== undefined) return
+    if (t.live.voice !== handled) return try toggle(t.live.voice)
+  })
+
+  try watchDeviceTaps(setup)
+
+  effect function skip() {
+    const t = try SubscriptionRef.get(talk)
+    const putOff = (try calc(() => nodeNow(t))).skip
+    if (putOff === undefined || t.reply !== undefined) return
+    const step = try calc(() => putOff(ctxOf(t)))
+    const leaving = (try calc(() => lastOf(t))).id === "emailSignIn" && (try setup.get()).googleOpen
+    if (leaving) setup.send({ type: "googleLeft" }) catch () => undefined
+    try go(step, "Skip", "Skip", false)
+    if (leaving) try accounts.closeGoogle()
+  }
+
+  effect function back() {
+    const t = try SubscriptionRef.get(talk)
+    if (try calc(() => canGoBack(t))) try go("back", "Back", undefined, true)
+  }
+
+  effect function toggleVoice() {
+    const prefs = (try workspace.get()).preferences.session
+    try setPrefs(workspace, { voice: !prefs.voiceOutput })
+  }
+
+  effect function submit(typed: string) {
+    m.typingNow = false
+    const t = try SubscriptionRef.get(talk)
+    const words = typed.trim()
+    if (t.reply !== undefined) return
+    const node = try calc(() => nodeNow(t))
+    if (node.mode === "password" && words === "" && (try calc(() => ctxOf(t))).spokenPasswordCount > 0) {
+      return try go({ to: "email", say: "You’re connected!", act: { kind: "joinSpoken" } }, "", undefined, true)
+    }
+    if (words === "") return try go(try calc(() => emptyDone(lastOf(t).id)), "", undefined, true)
+    const step = try calc(() => submitted(node, ctxOf(t), node.mode === "password" ? typed : words))
+    if (step !== undefined) try go(step, node.mode === "password" ? "" : words, undefined, true)
+    else try answer(words, false)
+  }
+
+  effect function typed(value: string) {
+    m.typingNow = true
+    const t = try SubscriptionRef.get(talk)
+    if (io !== undefined && (try calc(() => nodeNow(t))).mode === "password" && (try calc(() => ctxOf(t))).spokenPasswordCount > 0) {
+      tryPromise(() => io.clearSpelled()) catch () => undefined
+    }
+    try update((now) => typedInPlace(now, value))
+  }
+
+  return {
+    talk,
+    answer: (words, fromTap) => answer(words, fromTap),
+    skip: () => skip(),
+    back: () => back(),
+    toggleVoice: () => toggleVoice(),
+    submit: (typed) => submit(typed),
+    typing: (value) => typed(value),
+  }
+})

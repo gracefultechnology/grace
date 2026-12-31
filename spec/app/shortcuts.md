@@ -461,7 +461,9 @@ Seven of the eight, all but Wikipedia, [bar automation](./execution.md#on-a-webs
 
 ### Each default shortcut opens only its own website when the person taps
 
-Opening a tile only navigates to its destination. It never changes another
+Opening a tile only navigates to its destination, except that the Spotify tile
+[asks first](#the-spotify-tile-asks-only-where-spotifys-own-app-can-open) where
+Spotify's own app is on the tablet. It never changes another
 tile or signs the person in. The [website guide](./billCues.md) uses only
 controls on the current page and leaves each final action to the person.
 
@@ -488,4 +490,73 @@ pure def lawOpeningDefaultShortcutLoadsItsCanonicalUrl(id: str): bool =
     openShortcut(initial, id, ShortcutPerson).homePage == initial.homePage and
     openShortcut(initial, id, ShortcutPerson).lastOpenedUrl == findShortcut(defaultShortcuts, id).url
   ))
+```
+
+## Story: Choose the Spotify app where my tablet has it
+
+> As Margaret, whose family put Spotify's own app on my tablet, I want the
+> Spotify tile to ask me whether to open that app or the website, so that I
+> can use the one that plays my music and am never sent to a look-alike.
+
+### The Spotify tile asks only where Spotify's own app can open
+
+When Margaret taps Spotify, Grace asks Android whether Spotify's own app is
+installed, whether it carries a signature Spotify publishes for it, and
+whether the tablet is pinned. With the real app there and the tablet not
+pinned, she is asked: "Open the Spotify app" or "Use the website". In every
+other case the tile opens the website at once, as every other tile does. A
+[pinned tablet](./shell.md#a-pinned-tablet-starts-only-grace-and-the-web-browser)
+starts no app but Grace and the web browser, so there the question never
+shows. An app that only calls itself Spotify is never offered or opened.
+Grace never installs an app and never says one is missing.
+
+The Spotify tile is the one whose website is Spotify's own, `spotify.com`. It
+asks when she took it away and added it again under another name, and a tile
+for any other website never asks, even one she named "Spotify". The words
+always say Spotify, whatever she calls the tile.
+
+```quint
+type OfficialApp = { domain: str, installed: bool, genuine: bool, lockTaskActive: bool }
+type TileOpening = AsksAppOrWebsite | OpensItsWebsite
+pure def hasItsOwnApp(domain: str): bool = domain == spotifyShortcut.domain
+pure def ownAppKey(domain: str): str = if (hasItsOwnApp(domain)) "spotify" else ""
+pure def ownAppName(domain: str): str = if (hasItsOwnApp(domain)) "Spotify" else ""
+pure def tileOpening(officialApp: OfficialApp): TileOpening =
+  if (hasItsOwnApp(officialApp.domain) and officialApp.installed and officialApp.genuine and not(officialApp.lockTaskActive)) AsksAppOrWebsite
+  else OpensItsWebsite
+pure def lawAPinnedTabletAsksAboutNoOtherApp(officialApp: OfficialApp): bool =
+  officialApp.lockTaskActive implies tileOpening(officialApp) == OpensItsWebsite
+pure def lawOnlySpotifysOwnAppIsOffered(officialApp: OfficialApp): bool =
+  tileOpening(officialApp) == AsksAppOrWebsite implies
+    (officialApp.domain == spotifyShortcut.domain and officialApp.installed and officialApp.genuine)
+pure def lawATilesNameNeverDecidesWhoseAppItOffers(entry: Shortcut, title: str): bool = {
+  val renamed = { ...entry, title: title }
+  ownAppName(renamed.domain) == ownAppName(entry.domain) and
+  (ownAppName(entry.domain) != "" implies entry.domain == spotifyShortcut.domain)
+}
+pure val entryValues = Set(
+  spotifyShortcut, { ...spotifyShortcut, id: "spotify-web-player", title: "Spotify Web Player", kind: CustomShortcut },
+  { ...customWeatherShortcut, title: "Spotify" }
+)
+pure val spotifyAppHere: OfficialApp = { domain: "spotify.com", installed: true, genuine: true, lockTaskActive: false }
+pure val officialAppValues: Set[OfficialApp] = Set(
+  spotifyAppHere, { ...spotifyAppHere, installed: false }, { ...spotifyAppHere, genuine: false },
+  { ...spotifyAppHere, lockTaskActive: true }, { ...spotifyAppHere, domain: "youtube.com" }
+)
+```
+
+### Only her own tap on that question opens the app, and Grace does nothing inside it
+
+Grace cannot open the app from anything she says or reads, and she does not
+see, tap or control anything inside it. The question says so and says how to
+come back. Closing it opens nothing. If the app does not open, Margaret is
+told and the website is still offered.
+
+```quint
+type AppAnswer = UseTheApp | UseTheWebsite | NeitherNow
+pure def opensTheApp(officialApp: OfficialApp, appAnswer: AppAnswer): bool =
+  tileOpening(officialApp) == AsksAppOrWebsite and appAnswer == UseTheApp
+pure def lawNothingButHerAnswerOpensTheApp(officialApp: OfficialApp, appAnswer: AppAnswer): bool =
+  opensTheApp(officialApp, appAnswer) implies (appAnswer == UseTheApp and not(officialApp.lockTaskActive))
+pure val appAnswerValues: Set[AppAnswer] = Set(UseTheApp, UseTheWebsite, NeitherNow)
 ```

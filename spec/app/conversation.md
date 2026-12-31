@@ -7,8 +7,9 @@ events are reachable. Sources: INT 08–11, VOICE 01–05, RESP 02/06 and the ne
 prototype's composer and Expand/Collapse controls. Hearing her and Grace's
 voice are both Grace's cloud speech service (Cartesia, through her Eliza Cloud
 account): nothing is recognised or synthesised on the tablet, so speech needs
-the internet and the signed-in account. Attaching a photo or file to a chat
-message is not part of the MVP.
+the internet and the signed-in account. What she attaches to a message, a photo
+or a page of a paper, is in [files](./files.md), "Story: Show Grace a photo or
+a paper"; it travels beside her words and never becomes part of them.
 
 ## Story: Talk or type without losing the conversation
 
@@ -271,7 +272,10 @@ A reply that only repeats words of the
 question or of a chip, such as "open chase.com" to "Shall I open chase.com?",
 or mixes yes and no, is unclear: Grace asks once more and keeps
 the chips (as for unusable speech), and never acts on it (PRD: a low-confidence
-yes asks again). Words that interrupt Grace while she is still saying her
+yes asks again). A reply with other words in it, such as "How much was my Chase
+bill last month?", is a new request. So is a report that she needs help now,
+such as "I need help", even when every word of it is in Grace's question.
+Words that interrupt Grace while she is still saying her
 question, or that began before the question was there, are never an answer and
 never unclear, whatever they are: she may not have heard the question or its
 chips yet, so they are a new request, and Grace is told she was interrupted. That is
@@ -515,6 +519,7 @@ nothing, asks nothing, counts as nothing and leaves the microphone as it was,
 so her next sentence is answered. The first unusable utterance asks once; the
 second turns capture off and offers the existing Talk and Type controls. No guessed request is emitted. The repeat
 request is a question, so Grace listens for its answer as for any question.
+With her voice output off it is only written, and Grace goes on listening at once.
 An unclear answer to a question with answer chips is unusable too; Grace then
 asks for the answer again and keeps the same chips, so one tap or one clear
 word still answers it, and after a second unclear answer the chips stay on
@@ -537,7 +542,7 @@ pure def currentQuestionText(c: Conversation): str =
     c.messages.foldl("", (latest, message) =>
       if (message.author == GraceMessage and not(toldByTablet(message.text)) and not(unusablePrompt(message.text))) message.text else latest)
   else ""
-pure def unusableSpeech(c: Conversation, token: int, text: str, owner: AudioOwner, by: ConversationActor): Conversation =
+pure def unusableSpeech(c: Conversation, token: int, text: str, owner: AudioOwner, audible: bool, by: ConversationActor): Conversation =
   { ...appended(GraceMessage,
       if (c.unusable == 0)
         (if (keepsAnswers(c)) "I didn't catch your answer. Could you say it again, or tap it?" else "I didn't catch that. Could you say it again?")
@@ -545,7 +550,7 @@ pure def unusableSpeech(c: Conversation, token: int, text: str, owner: AudioOwne
         (if (keepsAnswers(c)) "Tap your answer, or tap Talk to try again." else "Use Type, or tap Talk to try again."),
       appended(HumanMessage, text, c)),
     unusable: c.unusable + 1, generation: c.generation + 1,
-    voice: c.unusable == 0, turn: if (c.unusable == 0) Speaking else Ready,
+    voice: c.unusable == 0, turn: if (c.unusable > 0) Ready else if (audible) Speaking else Listening,
     question: c.unusable == 0 or keepsAnswers(c), answers: if (keepsAnswers(c)) c.answers else List() }
 
 pure def alwaysRecognitionRetriesAreBounded(c: Conversation): bool =
@@ -605,6 +610,22 @@ submitted as the notice and answered in the same step
 answer. Words shown while she talks pass the same check. Sanitized
 state replaces any retained prompt/context copy; raw capture buffers and logs
 are outside this model and must be scrubbed by the same privacy boundary.
+
+The detection removes a card number with a passing check digit, a security
+code, a sign-in code, a PIN, a Social Security number, a Medicare number, a
+bank account number, a driver's license or passport number, her mother's maiden
+name and a password. It knows them as she says them: “my password for Chase is
+Buddy1943”, “my password is sunshine”, “my social is” and nine digits, “the
+three digits on the back are” and three digits, with the digits together,
+apart, or said as words, and a password spelled one character at a time. A
+password or maiden name of several words, such as “Buddy 1943”, “blue horse 42”
+or “Van Dyke”, is removed up to the end of that part of the sentence or its first
+everyday word. It is not a promise to catch every way of saying one, so nothing in Grace says it is.
+A sentence that only talks about one stays as she said it: “my password is not
+working”, “my password is getting rejected”, “my password is suddenly not
+working”, “my wedding pin is gold”, “I forgot my password”, “my driver's license is expired”, a phone
+number, a date, a total, and a word spelled for another reason.
+
 What the tablet tells Grace with each turn, on either path, passes through
 the same detection before it leaves the tablet: the screen, the open
 website's host, the inbox, the open email and the calendar. The tablet uses
@@ -616,7 +637,12 @@ the mail in Email and enter requested information directly on the website.
 While a password or sign-in code box on the website has focus, Grace
 receives nothing of the page and no ambient inbox, mail account, target or
 mail activity information. Other detected private text is
-masked before sending. When on-device PII redaction is enabled
+masked before sending. A private box on a website is always told as blank,
+and what is in it is removed from the rest of the page: her password, card or
+code wherever it stands as a whole, a three-digit code where the page speaks
+of a code or a mistake, and a month or another short choice only in that box's
+own label and the words beside it. A total such as $115.10 stays readable
+when she chooses month 1 or year 15. When on-device PII redaction is enabled
 ([localPii](./localPii.md)), personal details such as names, emails, phone
 numbers and addresses are additionally replaced with stable placeholders by the
 tablet's local PII model before outbound cloud requests and restored on
@@ -732,7 +758,9 @@ before the service is listening is a busy service, not a normal end, so she is
 told to try again. When the connection cannot keep up, her words wait on the
 tablet in the same order up to the same limit; past it the service is busy, the
 microphone goes off and she is told, or told once Grace has answered if Grace is
-thinking. Words still waiting on the tablet when Grace's reply begins are
+thinking. The service takes one minute of sound in a session's first minute.
+Sound beyond that, such as words held while it connected, waits on the tablet
+and is sent once that minute has passed. Words still waiting on the tablet when Grace's reply begins are
 erased, so nothing she said before it can count as its answer. An
 exchange has at most one session. If its session is lost while Grace thinks about
 a request the person spoke, a new one opens at once and hears what the microphone
@@ -756,6 +784,9 @@ their own consent. A prepared session opens no audio connection. Only its owner
 can use it, for one exchange, while it has enough time left to connect.
 
 ```quint
+pure val speechMinuteMs: int = 60000
+pure def fitsFirstMinute(soundMs: int, sinceOpenedMs: int): bool =
+  soundMs <= speechMinuteMs or sinceOpenedMs >= speechMinuteMs
 pure def sendsHerVoice(c: Conversation): bool = c.voice and (c.turn == Listening or c.turn == Speaking or thinksAboutWhatSheSaid(c))
 pure def lawOnlyASpokenRequestIsHeardWhileGraceThinks(c: Conversation): bool =
   (sendsHerVoice(c) and c.turn == Thinking) implies (c.voice and c.pieces > 0)
@@ -921,7 +952,9 @@ quiet, or when Grace is opened without it: the notice on the screen says so.
 The message shows when the connection stops something: she sends, taps the
 microphone, or a drop cuts off Grace's answer or what she was saying. Send
 without a connection puts her words in the chat as a message marked "Waiting
-to send", which she can remove. Words she was saying when it dropped join the
+to send", which she can remove. While Grace is ready, a call for help, a problem
+at home or a message that holds a secret never waits: the tablet answers it at
+once, as it does online. Words she was saying when it dropped join the
 draft, after any words already there, and are never sent without her.
 
 ```quint
@@ -1004,7 +1037,8 @@ pure def lawOfflineFailuresSpeakOfTheConnection(online: bool, onWifi: bool, fail
 
 The failure ends capture and any spoken reply, and writes its explanation in
 the transcript. The written reply, the draft and the current question stay, and
-words she was saying join the draft.
+words she was saying join the draft. It is no act of hers, so a Continue she
+tapped before it still counts.
 Nothing reopens the microphone by itself. A failure while Grace is thinking is
 a response failure, not a speech failure. If the voice service fails then with
 words of hers on screen, nothing is written about it: the Mic switch shows off, her
@@ -1035,6 +1069,15 @@ pure def speechFailure(c: Conversation, token: int, failure: SpeechFailure, by: 
 pure def stepSpeechFailureStopsVoice(before: Conversation, via: str, after: Conversation): bool =
   via == "speechFailure" implies
     not(after.voice) and after.turn == Ready and after.generation > before.generation and after.question == before.question
+pure def onlySpeechFailedSince(c: Conversation, now: Conversation): bool =
+  now.generation == c.generation + 1 and now.exchange == c.exchange and now.origin == c.origin and
+  now.turn == Ready and not(now.voice) and now.messages.length() > c.messages.length()
+pure def lawAToldSpeechFailureIsNoActOfHers(c: Conversation, token: int, failure: SpeechFailure, by: ConversationActor): bool =
+  (canSpeechFailure(c, token, failure, by) and not(toldByTablet(speechFailureText(failure)))) implies
+    onlySpeechFailedSince(c, speechFailure(c, token, failure, by))
+pure def lawStopTalkAndHerWordsAreNoSpeechFailure(c: Conversation, text: str, by: ConversationActor): bool =
+  not(onlySpeechFailedSince(c, quiet(c, by))) and not(onlySpeechFailedSince(c, talk(c, by))) and
+    not(onlySpeechFailedSince(c, submitted(text, c)))
 pure def turnsMicOff(c: Conversation, replacedBefore: bool, fellBehind: bool, wordsShown: bool): bool =
   c.voice and c.turn == Thinking and (wordsShown or (thinksAboutWhatSheSaid(c) and (replacedBefore or fellBehind)))
 pure def replacesSession(c: Conversation, replacedBefore: bool, fellBehind: bool, wordsShown: bool): bool =

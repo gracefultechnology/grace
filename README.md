@@ -60,7 +60,7 @@ verification and a security assessment.
 · [Gmail scopes](https://developers.google.com/workspace/gmail/api/auth/scopes).
 
 The deployment targets `app.graceforseniors.com` for Grace and
-`api.graceforseniors.com` for its API. The marketing site retains the apex.
+`api.graceforseniors.com` for its API. The [marketing site](#marketing-site) retains the apex.
 Use `pnpm --filter @grace/cloud bundle` to build the UI and dry-run the Worker.
 The production command is `pnpm --filter @grace/cloud deploy` after the Grace
 database, Cloudflare bindings, provider registrations and launch journeys are ready.
@@ -73,7 +73,8 @@ prepaid ticket reconciliation. Keep the old scheduled reconciliation running
 until it has settled and pruned every ticket. Apply the pinned database migrations with
 the ordinary migration command. The Worker Redis user needs its existing commands
 plus `MGET`, `ZCARD`, `ZREMRANGEBYSCORE`, `ZREVRANGE` and `ZSCORE` on the
-single deployment namespace returned by `inferenceCacheFor`. The separate
+single deployment namespace returned by `inferenceCacheFor`. The retire command
+below also needs `HSCAN` there. The Worker does not. The separate
 `replay-inventory` Redis user has `SCAN` on this dedicated cache and `GET` on
 the previous ledger and archived epoch. With the reviewed environment's database
 and inference cache bindings, run
@@ -103,7 +104,12 @@ the same environment and run
 The operation checks the database identity and confirms the previous cache admission
 is paused. It imports and verifies client replay receipts, keeps settled realtime
 speech windows in their original SQL audit rows and rotates the SQL epoch so a
-previous Worker cannot reactivate it. A retry resumes the same transfer. Keep traffic paused if the transfer
+previous Worker cannot reactivate it. A retry resumes the same transfer. It also
+carries replay receipts from the archive name an earlier release used to the name
+the current Worker reads. Where an earlier release already retired the tickets,
+nothing needs to run again. Grace gives every request a new random name, holds it
+in memory only while it retries, and had no request open when the tickets were
+retired, so no request can match those receipts. Keep traffic paused if the transfer
 fails. After it succeeds, send traffic only to the read-only Worker and run
 its scheduled accounting against the same database and cache. Redeploying the
 prepaid Worker requires a separate recovery of its admission epoch and SQL fence.
@@ -122,9 +128,66 @@ upgrade. Restart any tablet pairing that was still in progress. If the new
 Worker has accepted writes, preserve them and reconcile any provider effects
 before recovering.
 
+The Worker rewrites device grants stored under an earlier release's names by
+itself. Each minute its scheduled work takes up to 200 of them and logs the number
+as `carriedGrants`, so a deployment needs no count, pause or command first. A tablet
+whose grant is not rewritten yet is answered with `503` and tries again, usually for
+less than a minute. While an old Worker is still being replaced it cannot read a
+rewritten grant, and any grant it writes is rewritten a minute later. Putting only
+the Worker back to an earlier release leaves it unable to read the rewritten grants.
+The migration command does not rewrite grants, because an old Worker that still
+serves could not read them.
+
+If the Worker logs `Tablet sign-ins from an earlier release were not carried` or
+`await the next tick` for more than a few minutes, those tablets keep getting `503`
+until the cause is fixed. The first line names it. `code` is PostgreSQL's own
+error code: `42501` means the Worker's database role lacks `SELECT` on `cloud_identity`
+or `SELECT` and `UPDATE` on `device_grants`. A database that is not this environment's
+means the `HYPERDRIVE` binding or `CLOUD_IDENTITY_DIGEST` is wrong. The second line
+means the database did not answer within ten seconds. Once the cause is fixed, the
+next minute's run rewrites the grants without a command.
+
+A push to `develop` that changes `vendor/eliza`, `apps/app` or `apps/cloud` deploys
+staging by itself and runs no migration. Production is started by hand. A retry of a
+request whose hold an earlier release imported as `legacy-chargeable`, `legacy-free`
+or `legacy-conflict` is refused after the update. Send it as a new request.
+
 The reference documentation for Vibestack follows.
 
 <div align="center">
+
+## Marketing site
+
+`apps/site` is the public site on graceforseniors.com, graceful.technology and the other
+Grace domains: the Cloudflare Worker `grace-landing` with static assets in `public/`.
+Run it with `pnpm --filter @grace/site dev` (port 4193), test it with
+`pnpm --filter @grace/site test`, and publish it with `pnpm --filter @grace/site deploy`.
+
+- **Homepage.** `public/index.html` is the exported landing-page design. Its
+  "Join the pilot" buttons link to `/pilot`, and an old `/#pilot` link goes there too.
+- **Signup pages.** `/pilot` and `/waitlist` show one form (email, optional phone,
+  senior / caregiver / other, optional note); only the heading and button text differ.
+  The Worker renders both from `src/signup-page.js`, styled by `public/signup.css`, and
+  `public/signup.js` posts the form to `POST /api/signup` with the page as `source`.
+- **Signups.** The Worker validates each one, stores it in the D1 database
+  `grace-signups` (one row per email), limits a connection to 5 an hour, and emails
+  `NOTIFY_TO`. The `source` column holds `pilot`, `waitlist`, or both once the same
+  email has used each page. Apply schema changes in `migrations/` with
+  `wrangler d1 migrations apply grace-signups --remote` from `apps/site` before deploying
+  code that needs them.
+- **Account details.** The repository is public, so `wrangler.jsonc` names no account or
+  address. Wrangler reads `CLOUDFLARE_ACCOUNT_ID` from the ignored `apps/site/.env`, and
+  the notification addresses `NOTIFY_FROM` and `NOTIFY_TO` are Worker secrets, set once
+  with `wrangler secret put` and kept across deploys.
+- **Admin.** `/admin` lists signups and `/admin/signups.csv` downloads them, behind HTTP
+  Basic auth checked against the Worker secret `ADMIN_PASSWORD`; without the secret it
+  answers 503.
+- **Blog.** `/blog` is generated from the Markdown articles in `blog/` by
+  `pnpm --filter @grace/site blog`; add `-- --og` to redraw the share cards. Commit the
+  output in `public/blog/` and `public/sitemap.xml` with the article: a test fails when a
+  published page is stale.
+- **Share card and icons.** `pnpm --filter @grace/site assets` redraws
+  `public/og-image.png` from `og/og-image.html` and the icons from `public/favicon.svg`.
 
 # Vibestack
 

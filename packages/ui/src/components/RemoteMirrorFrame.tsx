@@ -35,7 +35,7 @@ export type RemoteMirrorFrameProps = Omit<ComponentProps<"section">, "children">
   onPointerPlace?: (coord: RemotePointerCoord) => void;
   /** Called with normalized `0`–`100` coordinates when tapping during live unredacted `ActiveTakeover`. */
   onTakeoverTap?: (coord: RemotePointerCoord) => void;
-  /** Optional mirrored video or preview node rendered inside the unredacted live viewport. */
+  /** Optional mirrored video, `block w-full` at its own height: the live viewport takes the picture's exact shape, so a touch lands where it was aimed. */
   preview?: ReactNode;
   /** Optional footer slot outside the mirrored canvas, such as a `StopSafeZonePill`. */
   footer?: ReactNode;
@@ -98,6 +98,7 @@ export function RemoteMirrorFrame({
   const modeMeta = modeLabels[mode];
   const live = phase === "Live";
   const interactive = live && !protectedSurface && (mode === "CoPilotPointer" || mode === "ActiveTakeover");
+  const mirrored = live && !protectedSurface && preview != null;
   const ModeIcon = mode === "ActiveTakeover" ? Hand : mode === "CoPilotPointer" ? MousePointerClick : Eye;
   const hintId = useId();
   const [aim, setAim] = useState<RemotePointerCoord | undefined>(undefined);
@@ -160,7 +161,7 @@ export function RemoteMirrorFrame({
 
       <div
         data-mirror-state={live ? (protectedSurface ? "protected" : mode) : phase}
-        className="relative aspect-16/10 min-h-[220px] w-full overflow-hidden rounded-tile border border-border bg-gradient-frame-soft"
+        className={cn("relative w-full overflow-hidden rounded-tile border border-border bg-gradient-frame-soft", !mirrored && "aspect-16/10 min-h-[220px]")}
       >
         {!live ? (
           <div className="flex size-full flex-col items-center justify-center gap-2 bg-sleep p-6 text-center text-sleep-ink">
@@ -183,10 +184,8 @@ export function RemoteMirrorFrame({
             </p>
           </div>
         ) : (
-          <div className="relative flex size-full flex-col justify-between p-4">
-            {preview ? (
-              <div className="size-full">{preview}</div>
-            ) : (
+          <div className={mirrored ? "relative" : "relative flex size-full flex-col justify-between p-4"}>
+            {preview ?? (
               <div className="my-auto rounded-row bg-card/92 p-4 shadow-elevation-panel">
                 <p className="m-0 text-control leading-6 font-bold text-foreground">
                   {sidebandSummary ?? "Screen connected"}

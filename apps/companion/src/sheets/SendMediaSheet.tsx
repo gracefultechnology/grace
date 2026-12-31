@@ -12,14 +12,13 @@ import {
   type SegmentedOption,
 } from "@repo/ui";
 import { Exit } from "effect";
-import { Film, Image, Radio, Trash2 } from "lucide-react";
+import { Film, Radio, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { clipFits, maxStations, roomForStation, sendWords } from "../../gen/companion.ts";
+import { maxStations, roomForStation, sendWords } from "../../gen/companion.ts";
 import { isYoutubeUrl, type MediaKind } from "../companionTypes.ts";
 import { useActionFeedback, useMediaState, useSeniorLabel } from "../useCompanion.ts";
 
 const MEDIA_OPTIONS: SegmentedOption[] = [
-  { value: "PhotoClip", label: "Photos & clips" },
   { value: "RadioStation", label: "Radio" },
   { value: "VideoShow", label: "Shows" },
 ];
@@ -60,10 +59,7 @@ export function SendMediaSheet({
   const media = useMediaState();
   const seniorLabel = useSeniorLabel();
   const { error, busy, run } = useActionFeedback();
-  const [kind, setKind] = useState<MediaKind>("PhotoClip");
-  const [photoTitle, setPhotoTitle] = useState("");
-  const [selectedFileName, setSelectedFileName] = useState("");
-  const [durationSec, setDurationSec] = useState("15");
+  const [kind, setKind] = useState<MediaKind>("RadioStation");
   const [stationName, setStationName] = useState("");
   const [streamUrl, setStreamUrl] = useState("");
   const [showTitle, setShowTitle] = useState("");
@@ -73,8 +69,6 @@ export function SendMediaSheet({
 
   const nameForHer = seniorLabel || "her";
   const addedStations = media.stations.filter((station) => station.addedBy !== "").length;
-  const parsedDuration = Number(durationSec);
-  const clipValid = photoTitle.trim() !== "" && Number.isFinite(parsedDuration) && clipFits(Math.trunc(parsedDuration));
   const stationValid =
     stationName.trim() !== "" &&
     streamUrl.trim() !== "" &&
@@ -94,77 +88,10 @@ export function SendMediaSheet({
           size="sm"
           value={kind}
           onValueChange={(next) => {
-            if (next === "PhotoClip" || next === "RadioStation" || next === "VideoShow") setKind(next);
+            if (next === "RadioStation" || next === "VideoShow") setKind(next);
           }}
           options={MEDIA_OPTIONS}
         />
-
-        {kind === "PhotoClip" ? (
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="media-photo-file">Choose photo or video</Label>
-              <Input
-                id="media-photo-file"
-                type="file"
-                accept="image/*,video/*"
-                className="block min-h-12 w-full rounded-tile border border-border bg-panel px-3 py-2.5 text-detail text-foreground"
-                onChange={(event) => {
-                  const file = event.currentTarget.files?.[0];
-                  if (!file) return;
-                  setSelectedFileName(file.name);
-                  if (photoTitle.trim() === "") {
-                    setPhotoTitle(file.name.replace(/\.[^.]+$/, ""));
-                  }
-                }}
-              />
-              {selectedFileName ? (
-                <span className="text-detail text-muted-foreground">Selected: {selectedFileName}</span>
-              ) : null}
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="media-photo-title">Photo or clip caption</Label>
-              <Input
-                id="media-photo-title"
-                placeholder="Garden roses"
-                value={photoTitle}
-                onChange={(event) => setPhotoTitle(event.currentTarget.value)}
-                className="h-12 text-detail"
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="media-clip-seconds">Clip length (seconds, up to 180)</Label>
-              <Input
-                id="media-clip-seconds"
-                type="number"
-                value={durationSec}
-                onChange={(event) => setDurationSec(event.currentTarget.value)}
-                className="h-12 text-detail"
-              />
-            </div>
-            <Button
-              variant="prominent"
-              size="md"
-              loading={busy}
-              disabled={busy || !clipValid}
-              data-story='spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"'
-              data-quint="sendWords"
-              className="min-h-12 rounded-full text-control font-bold"
-              onClick={() => {
-                void run((shell) =>
-                  shell.sendPhotoOrClip({ title: photoTitle, durationSec: Math.trunc(parsedDuration) }),
-                ).then((exit) => {
-                  if (Exit.isSuccess(exit)) {
-                    setPhotoTitle("");
-                    setSelectedFileName("");
-                  }
-                });
-              }}
-            >
-              <Image aria-hidden size={18} />
-              Send to {nameForHer}
-            </Button>
-          </div>
-        ) : null}
 
         {kind === "RadioStation" ? (
           <div className="flex flex-col gap-3">

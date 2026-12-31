@@ -16,7 +16,7 @@ export interface LoopbackEnclaveHandle {
 
 /** @throws {never} */
 export async function startLoopbackEnclave(
-  onRequest?: (req: LoopbackEnclaveRequest) => { readonly status?: number; readonly payload?: unknown } | void,
+  onRequest?: (req: LoopbackEnclaveRequest) => { readonly status?: number; readonly payload?: unknown; readonly after?: Promise<void> } | void,
 ): Promise<LoopbackEnclaveHandle> {
   const requests: LoopbackEnclaveRequest[] = [];
   const server = await createEmulatorServer({
@@ -37,7 +37,7 @@ export async function startLoopbackEnclave(
         (entry.url === "/api/product/enclave/health"
           ? { status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb" }
           : { ok: true });
-      sendJson(res, status, payload);
+      void (custom?.after ?? Promise.resolve()).then(() => { sendJson(res, status, payload); });
     },
   });
   return {

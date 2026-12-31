@@ -7,7 +7,6 @@ Object.assign(G.AXP, {
 });
 
 const FAMILY = ['Susan', 'David'];
-const PENDING_RECEIPT_MS = 2200;
 const READ_SCAN_MS = 2000;
 const SAVE_SCAN_MS = 1400;
 const FONT = 'Figtree,Arial,sans-serif';
@@ -56,12 +55,6 @@ function graceEvent(event, offlineReply, reply) {
   askGrace(`[Event] ${event}`, true);
 }
 
-const pendingIcon = () => LAYER.ui.spinner().replace('width="26" height="26"', 'width="30" height="30"');
-
-function pendingNotice(text) {
-  G.notice({ i: pendingIcon(), c: '', t: text, l: '', b: [], x: 'ntcx' }, 0);
-}
-
 function failNotice(text, line, retryKey) {
   G.notice({ i: axi('alert', 30, 2.2), c: 'err', t: text, l: line, b: retryKey ? [['Try again', retryKey, 1]] : [], x: 'ntcx' }, 10000);
 }
@@ -92,46 +85,18 @@ LAYER.hook('drawBanner', (original) => () => {
   }
 });
 
-const share = { item: null, sending: null };
+const share = { item: null };
 
 function openShare(item) {
   share.item = item;
 }
 
-function sendToFamily(name) {
-  const item = share.item;
-  share.item = null;
-  if (!item) return;
-  if (!X.online) {
-    share.sending = { name, item };
-    failNotice(`Couldn’t send to ${name}`, 'This needs the internet.', 'gx-share-retry');
-    return;
-  }
-  share.sending = { name, item };
-  pendingNotice(`${item.pending || 'Sending to'} ${name}…`);
-  setTimeout(() => {
-    if (!X.online) {
-      failNotice(`Couldn’t send to ${name}`, 'This needs the internet.', 'gx-share-retry');
-      return;
-    }
-    share.sending = null;
-    if (item.received) item.received(name);
-    const phone = LAYER.need('companion');
-    if (phone && name === 'Susan') phone.log(item.icon || 'image', `${phone.callsHer()} sent you ${item.what}`);
-    LAYER.tell({ t: `${item.done || 'Sent to'} ${name}` });
-    G.axTell(`Margaret sent ${item.what} to ${name}; ${name}’s phone confirmed it arrived.`, `You sent ${item.what} to ${name}.`);
-    G.render();
-  }, PENDING_RECEIPT_MS);
-}
-
 LAYER.dialog('family-share', () => {
   const item = share.item;
   if (!item) return '';
-  const faces = FAMILY.map((name) => `<button class="a-person" data-ax="gx-share-to:${esc(name)}" data-t="share-${esc(name.toLowerCase())}" data-final style="border:0;cursor:pointer;font-family:${FONT}">${LAYER.avatar(name, 88)}${esc(name)}</button>`).join('');
-  return `<h2 class="a-h">${esc(item.title)}</h2><p class="a-s" style="margin:8px 0 0">It goes straight to their phone.</p><div class="a-people" style="grid-template-columns:repeat(2,1fr);margin-top:22px">${faces}</div><div class="a-btns"><button class="a-btn" data-ax="gx-share-email">${axi('mail', 22, 2.2)}Email it to someone else</button><button class="a-btn" data-ax="gx-share-cancel">Close</button></div>`;
+  return `<h2 class="a-h">${esc(item.title)}</h2><p class="a-s" style="margin:8px 0 0">Grace can’t send photos or papers to a family phone yet.</p><div class="a-btns"><button class="a-btn" data-ax="gx-share-email">${axi('mail', 22, 2.2)}Email it to someone else</button><button class="a-btn" data-ax="gx-share-cancel">Close</button></div>`;
 });
 
-LAYER.act('share-to', (name) => sendToFamily(name));
 LAYER.act('share-cancel', () => {
   share.item = null;
 });
@@ -140,15 +105,8 @@ LAYER.act('share-email', () => {
   share.item = null;
   if (item && item.email) item.email();
 });
-LAYER.act('share-retry', () => {
-  const sending = share.sending;
-  X.ntc = null;
-  if (!sending) return;
-  share.item = sending.item;
-  sendToFamily(sending.name);
-});
 
-LAYER.provide('familyShare', { open: openShare, family: FAMILY, graceBeside, graceEvent, pendingNotice, failNotice, refuseNotice, undoNotice, undoFailNotice, endUndo });
+LAYER.provide('familyShare', { attach: attachForGrace, open: openShare, family: FAMILY, graceBeside, graceEvent, failNotice, refuseNotice, undoNotice, undoFailNotice, endUndo });
 
 const BILL_DUE = addD(D0, 1);
 const billDueWords = () => {
@@ -204,19 +162,43 @@ function helpPayBill(source) {
   S.task = true;
   S.history.push({ role: 'user', content: `[Event] Margaret tapped “Help me pay this bill” on her Chase statement (${BILL.amount}, due ${BILL.due}) in ${source}. The tablet opened Chase’s sign-in page.` });
   const passwords = LAYER.need('passwords');
-  const fills = passwords && passwords.fillsChase();
-  graceBeside(fills ? 'Here’s Chase’s sign-in page. Tap Fill my saved password.' : 'Here’s Chase’s sign-in page. Tap the password box, then type your password.');
-  S.guide = fills ? { target: 'pwfill', kind: 'instruction', title: 'Tap Fill my saved password', detail: '', scrollUntil: Date.now() + 20000 } : { target: 'password', kind: 'instruction', title: 'Tap the password box', detail: '', scrollUntil: Date.now() + 20000 };
+  const saved = passwords && passwords.chaseLoginNext();
+  graceBeside(saved ? 'Here’s Chase’s sign-in page. Tap Saved Chase login to see your password.' : 'Here’s Chase’s sign-in page. Tap the password box, then type your password.');
+  S.guide = saved ? { target: 'ws-pwsaved', kind: 'instruction', title: 'Tap Saved Chase login', detail: '', scrollUntil: Date.now() + 20000 } : { target: 'password', kind: 'instruction', title: 'Tap the password box', detail: '', scrollUntil: Date.now() + 20000 };
 }
 
 function billRow(source) {
   const result = paymentResult();
   if (!result && BILL.submittedAt !== null) return `<div class="a-att" data-t="bill" role="status" style="margin-top:14px"><span class="ft" style="color:var(--gx-site-brand)">${axi('file', 26, 2)}</span><div><div class="a-ttl" style="font-size:22px">A bill from ${BILL.payee} · ${BILL.amount} · Sent ${tLab(BILL.submittedAt)}, not confirmed yet</div><div class="a-sub">Please don’t pay it again.</div></div><span class="a-btns"><button class="a-btn" data-ax="gx-check-chase" data-t="checkchase">${axi('fwd', 22, 2.2)}Check with Chase</button></span></div>`;
   if (result) return `<div class="a-att" data-t="payresult" role="status" style="margin-top:14px"><span class="ft" style="color:var(--gx-ok)">${axi('check', 28, 2.6)}</span><div><div class="a-ttl" style="font-size:22px">${esc(result)}</div><div class="a-sub">You don’t need to pay this bill again.</div></div></div>`;
-  return `<div class="a-att" data-t="bill" style="margin-top:14px"><span class="ft" style="color:var(--gx-site-brand)">${axi('file', 26, 2)}</span><div><div class="a-ttl" style="font-size:22px">Pay it on ${BILL.site}</div></div><span class="a-btns"><button class="a-btn" data-ax="gx-pay-bill:${esc(source)}" data-t="paybill">${axi('fwd', 22, 2.2)}Help me pay this bill</button></span></div>`;
+  return `<div class="a-att" data-t="bill" style="margin-top:14px"><span class="ft" style="color:var(--gx-site-brand)">${axi('file', 26, 2)}</span><div><div class="a-ttl" style="font-size:22px">Pay it on ${BILL.site}</div></div><span class="a-btns"><button class="a-btn" data-ax="gx-pay-bill:${esc(source)}" data-t="paybill"${source === 'Documents' ? lookStory('offersToPay') : ''}>${axi('fwd', 22, 2.2)}Help me pay this bill</button></span></div>`;
 }
 
-LAYER.act('pay-bill', (source) => helpPayBill(source || 'Documents'));
+function askToPay(doc) {
+  if (BILL.submittedAt !== null && !S.paid) {
+    graceBeside(unconfirmedWords());
+    return;
+  }
+  if (!attachForGrace({ name: titleOf(doc), health: aboutHealth(doc) })) return;
+  Object.assign(S, { open: true, started: true, mini: false, expanded: false });
+  $('field').value = `Help me pay ${titleOf(doc)}`;
+  G.render();
+}
+
+LAYER.act('pay-bill', (source) => {
+  const doc = source === 'Documents' && docByName(state.open);
+  if (doc) askToPay(doc);
+  else helpPayBill(source || 'Documents');
+});
+LAYER.canned((lower) => {
+  if (!/^\s*help me pay chase statement\b/.test(lower) || S.paid) return null;
+  if (BILL.submittedAt !== null) return unconfirmedWords();
+  queueMicrotask(() => {
+    helpPayBill('Documents');
+    G.render();
+  });
+  return 'Opening Chase for you.';
+});
 LAYER.act('check-chase', () => {
   LAYER.run('site', 'chase');
   graceBeside('Here’s Chase. Sign in, then look at your payment activity to see whether it went through.');
@@ -236,7 +218,6 @@ const PAPERS = {
     from: 'Main St Clinic',
     short: 'the clinic',
     seen: false,
-    print: true,
     gist: () => `Bring this to Dr. Patel on ${dLong(appointmentDay())} at 10 am · The clinic can help you fill it in`,
     pages: () => [
       pageHead('var(--gx-info)', 'Main St Clinic', 'Patient visit form') + line('Patient', 'Margaret Hill') + line('Appointment', `${dLong(appointmentDay())} at 10 am`) + line('Doctor', 'Dr. Patel') + bars([80, 100, 60]),
@@ -271,6 +252,7 @@ const PAPERS = {
       morePage('var(--gx-ok)', 'Medicare Summary Notice', 'How to appeal'),
       morePage('var(--gx-ok)', 'Medicare Summary Notice', 'Where to get help'),
     ],
+    health: true,
     spoken: () => 'This is your Medicare Summary Notice. It is not a bill. Two visits were approved, at Main St Clinic and Clearview Optical. You may owe up to $36.20 later.',
   },
   'Book club list.pdf': {
@@ -393,6 +375,55 @@ function pagesOf(doc) {
 function spokenOf(doc) {
   const paperMeta = meta(doc);
   return paperMeta.spoken ? paperMeta.spoken() : `This is ${titleOf(doc)}.`;
+}
+
+const lookStory = (quint) => ` data-story='spec/app/files.md, "Story: Look at my photos and have my papers read to me"' data-quint="${quint}"`;
+const SHOW_STORY = 'spec/app/files.md, "Story: Show Grace a photo or a paper"';
+const showStory = (quint) => ` data-story='${SHOW_STORY}' data-quint="${quint}"`;
+const MOST_ATTACHED = 4;
+const PICTURE_GOES = 'The picture goes to Grace’s cloud service just as it is, so please don’t attach one about your health.';
+let attached = [];
+
+function drawAttached() {
+  const dock = $('dock');
+  let tray = $('gxAttached');
+  if (!tray) {
+    tray = document.createElement('div');
+    tray.id = 'gxAttached';
+    dock.prepend(tray);
+  }
+  tray.hidden = attached.length === 0;
+  dock.classList.toggle('gx-hands', attached.length > 0);
+  const chips = attached.map((item, index) => `<button class="gx-attached-item" data-ax="gx-doc-unattach:${index}" aria-label="Take out ${esc(item.name)}"${showStory('detach')}>${axi(item.picture ? 'image' : 'file', 22, 2)}<b>${esc(item.name)}</b>${axi('x', 22, 2.4)}</button>`).join('');
+  const html = `<div class="gx-attached-list" role="group" aria-label="Attached for Grace">${chips}</div>${attached.some((item) => item.picture) ? `<p class="a-s" role="status">${PICTURE_GOES}</p>` : ''}`;
+  if (tray.innerHTML !== html) tray.innerHTML = html;
+}
+
+const aboutHealth = (doc) => meta(doc).health === true;
+
+function attachForGrace(item) {
+  if (item.health) {
+    graceBeside('That page may be about your health, so it stays on your tablet.');
+    return false;
+  }
+  if (attached.some((held) => held.name === item.name)) return true;
+  if (attached.length >= MOST_ATTACHED) {
+    graceBeside('That’s four already. Take one out before you add another.');
+    return false;
+  }
+  attached = [...attached, item];
+  drawAttached();
+  return true;
+}
+
+LAYER.act('doc-unattach', (index) => {
+  attached = attached.filter((_, at) => at !== Number(index));
+  drawAttached();
+});
+
+for (const kind of ['camera', 'photo', 'file']) {
+  const option = document.querySelector(`#addPop [data-add="${kind}"]`);
+  if (option) Object.assign(option.dataset, { story: SHOW_STORY, quint: 'leavingAs' });
 }
 
 const EVERYTHING = { from: '', dates: 'all', kind: '' };
@@ -583,14 +614,14 @@ function gistStrip(doc) {
   const paperMeta = meta(doc);
   const reading = isReadingAloud(doc);
   const readButton = reading
-    ? `<button class="a-btn prom" data-ax="gx-doc-read" data-t="readaloud" data-story='spec/app/files.md, "Story: Look at my photos and have my papers read to me"' data-quint="openFile">${axi('stop', 22, 2.4)}Stop</button>`
-    : `<button class="a-btn prom" data-ax="gx-doc-read" data-t="readaloud" data-story='spec/app/files.md, "Story: Look at my photos and have my papers read to me"' data-quint="openFile">${axi('spk', 22, 2.2)}Read it to me</button>`;
+    ? `<button class="a-btn prom" data-ax="gx-doc-read" data-t="readaloud"${lookStory('readAloudPage')}>${axi('stop', 22, 2.4)}Stop</button>`
+    : `<button class="a-btn prom" data-ax="gx-doc-read" data-t="readaloud"${lookStory('readAloudPage')}>${axi('spk', 22, 2.2)}Read it to me</button>`;
   if (paperMeta.scan && !paperMeta.read) {
     const waiting = paperMeta.reading ? `${LAYER.ui.spinner()}<span>Grace is reading this paper…</span>` : `<span style="display:flex;color:var(--gx-muted-foreground)">${axi('wifi', 26, 2)}</span><span>Grace can read this once you’re back online.</span>`;
     return `<div class="a-row" data-t="gist" role="status" style="min-height:88px;gap:14px"><span class="a-s" style="display:flex;align-items:center;gap:14px;color:var(--gx-foreground)">${waiting}</span></div>`;
   }
   if (!gistReady(doc)) return `<div class="a-row" style="min-height:88px"><span style="flex:1"></span>${readButton}</div>`;
-  return `<div class="a-row" data-t="gist" style="min-height:96px"><div style="min-width:0;flex:1"><div class="a-ttl">${esc(paperMeta.gist())}</div><div class="a-sub" style="display:flex;align-items:center;gap:8px"><span style="display:flex;color:var(--gx-lavender)">${axi('sparkle', 20, 2)}</span>Grace’s summary</div></div>${readButton}</div>`;
+  return `<div class="a-row" data-t="gist"${lookStory('showsGist')} style="min-height:96px"><div style="min-width:0;flex:1"><div class="a-ttl">${esc(paperMeta.gist())}</div><div class="a-sub" style="display:flex;align-items:center;gap:8px"><span style="display:flex;color:var(--gx-lavender)">${axi('sparkle', 20, 2)}</span>Grace’s summary</div></div>${readButton}</div>`;
 }
 
 function pager(doc, pages) {
@@ -604,9 +635,8 @@ function viewerView(doc) {
   const pages = pagesOf(doc);
   const at = Math.min(state.page, pages.length - 1);
   const bill = paperMeta.bill ? LAYER.need('chaseBill').row('Documents') : '';
-  const offer = `<div class="a-row" role="button" tabindex="0" data-ax="gx-doc-ask" data-t="askgrace" style="min-height:80px;margin-top:18px;cursor:pointer"><span style="display:flex;color:var(--gx-lavender)">${axi('sparkle', 28, 2)}</span><span class="a-b">Not sure what this says? Ask Grace</span><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`;
-  const print = paperMeta.print ? `<button class="a-btn" data-ax="gx-doc-print" data-t="doc-print">${axi('fwd', 22, 2.2)}Ask Susan to print it</button>` : '';
-  const actions = `<div class="a-btns" style="gap:16px;margin-top:18px">${print}<button class="a-btn" data-ax="gx-doc-share" data-t="doc-share" data-story='spec/shared/documentVault.md, "Story: Read my own papers and share one with Susan"' data-quint="seniorMayOpen">${axi('fwd', 22, 2.2)}Share</button><button class="a-btn warn" data-ax="gx-doc-delete" data-t="doc-delete" data-story='spec/app/files.md, "Story: Save, share and remove the chosen file"' data-quint="isWrite">${axi('trash', 22, 2.2)}Delete</button></div>`;
+  const offer = `<div class="a-row" role="button" tabindex="0" data-ax="gx-doc-ask" data-t="askgrace"${showStory('attach')} style="min-height:80px;margin-top:18px;cursor:pointer"><span style="display:flex;color:var(--gx-lavender)">${axi('sparkle', 28, 2)}</span><span class="a-b">Not sure what this says? Ask Grace</span><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`;
+  const actions = `<div class="a-btns" style="gap:16px;margin-top:18px"><button class="a-btn" data-ax="gx-doc-share" data-t="doc-share" data-story='spec/shared/documentVault.md, "Story: Read my own papers and share one with Susan"' data-quint="seniorMayOpen">${axi('fwd', 22, 2.2)}Share</button><button class="a-btn warn" data-ax="gx-doc-delete" data-t="doc-delete" data-story='spec/app/files.md, "Story: Save, share and remove the chosen file"' data-quint="isWrite">${axi('trash', 22, 2.2)}Delete</button></div>`;
   return `${gistStrip(doc)}${bill}<div style="background:var(--gx-panel);border-radius:26px;padding:28px 28px 20px;margin-top:18px"><div style="display:flex;justify-content:center;margin-bottom:18px">${sizeButtons(state.size, 'gx-doc-size')}</div><div style="overflow:auto"><div class="a-pdf" data-t="page" aria-label="Page ${at + 1} of ${pages.length}" style="width:100%;zoom:${state.size / 100}">${pages[at]}</div></div>${pages.length > 1 ? pager(doc, pages) : ''}</div>${offer}${actions}`;
 }
 
@@ -727,25 +757,20 @@ LAYER.act('doc-read', () => {
   const doc = docByName(state.open);
   if (!doc) return;
   if (isReadingAloud(doc)) stopReading();
+  else if (aboutHealth(doc)) graceBeside('This page may be about your health, so it stays on your tablet and I can’t read it out loud.');
   else readAloud(doc);
 });
 LAYER.act('doc-ask', () => {
   const doc = docByName(state.open);
-  if (!doc) return;
+  if (!doc || !attachForGrace({ name: titleOf(doc), health: aboutHealth(doc) })) return;
   graceEvent(`Margaret tapped “Not sure what this says? Ask Grace.” on “${titleOf(doc)}”. The page says: “${spokenOf(doc)}” Explain the paper in two short sentences from what the page says, and say what, if anything, she needs to do.`, 'I need the internet to talk this paper through with you. You can tap Read it to me, and I’ll read it out.', spokenOf(doc));
 });
 
 LAYER.act('doc-share', () => {
   const doc = docByName(state.open);
   if (!doc) return;
-  const paperMeta = meta(doc);
   openShare({
     title: 'Share this paper',
-    icon: 'file',
-    what: `the paper “${titleOf(doc)}”`,
-    received: (name) => {
-      if (!paperMeta.sharedWith.includes(name)) paperMeta.sharedWith.push(name);
-    },
     email: () => {
       const key = `gxdoc${docIndex(doc.name)}`;
       PHOTO[key] = `<span style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:100%;height:100%;background:var(--gx-card);color:var(--gx-destructive);font:800 13px/1 ${FONT}">${axi('file', 28, 2)}PDF</span>`;
@@ -755,23 +780,6 @@ LAYER.act('doc-share', () => {
       X.mail.compose = { to: '', cc: [], bcc: [], subj: titleOf(doc), body: '', att: [key], picker: true };
     },
   });
-});
-
-LAYER.act('doc-print', () => {
-  const doc = docByName(state.open);
-  if (!doc) return;
-  const paperMeta = meta(doc);
-  share.item = {
-    title: titleOf(doc),
-    icon: 'file',
-    what: `the paper “${titleOf(doc)}”, to print`,
-    received: (name) => {
-      if (!paperMeta.sharedWith.includes(name)) paperMeta.sharedWith.push(name);
-      const phone = LAYER.need('companion');
-      if (phone && phone.post) phone.post({ kind: 'asked', icon: 'file', title: `${LAYER.her()} asked you to print the ${titleOf(doc).toLowerCase()}`, detail: `For Dr. Patel · ${dLong(appointmentDay())} at 10 am` });
-    },
-  };
-  sendToFamily('Susan');
 });
 
 LAYER.dialog('doc-delete', () => {
@@ -936,7 +944,9 @@ LAYER.act('scan-save', () => {
     const when = monthDay(D0);
     const want = state.want;
     const name = want ? SCAN_WANTS[want].name : 'Paper you scanned';
-    const unique = X.files.docs.some((doc) => doc.name === name) ? `${name} (${X.files.docs.filter((doc) => doc.name.startsWith(name)).length + 1})` : name;
+    const taken = (called) => docByName(called) || (state.undo && state.undo.doc.name === called);
+    let unique = name;
+    for (let copy = 2; taken(unique); copy += 1) unique = `${name} (${copy})`;
     X.files.docs.unshift({ name: unique, sub: 'Scanned today', pages: state.kept });
     const scannedPaper = scanPaper(when, want);
     const kept = state.kept;
@@ -980,6 +990,7 @@ function choosePaper(doc) {
   state.picker = null;
   S.view = picker.returnTo;
   X._key = null;
+  if (!attachForGrace({ name: titleOf(doc), health: aboutHealth(doc) })) return;
   graceEvent(`Margaret chose the paper “${titleOf(doc)}” from Documents to show you. The page says: “${spokenOf(doc)}” Tell her in one sentence what it is, then ask what she would like to do with it.`, `You chose ${titleOf(doc)}. I need the internet to look at it with you.`, `${spokenOf(doc)} What would you like to do with it?`);
 }
 
@@ -1013,10 +1024,12 @@ LAYER.hook('axRender', (original) => () => {
     endUndo('gx-doc-undo');
   }
   lastView = S.view;
+  if (!S.open) attached = [];
+  drawAttached();
   original();
 });
 
-LAYER.rule('documents', 'Documents holds Margaret’s papers: one list over the tablet and the papers Susan shares, newest first. Ring a paper with its target (fd-0, fd-1, …). To open one, send "documents": {"open": "fd-N"}; to read the open page aloud, send "documents": {"read": true}. Say only what the page says, and only amounts and dates that are on it. On a bill, never pay: point at “Help me pay this bill” (target paybill); only her own tap starts it. Sharing a paper is her tap on Share.');
+LAYER.rule('documents', 'Documents holds Margaret’s papers: one list over the tablet and the papers Susan shares, newest first. Ring a paper with its target (fd-0, fd-1, …). To open one, send "documents": {"open": "fd-N"}; to read the open page aloud, send "documents": {"read": true}. Say only what the page says, and only amounts and dates that are on it. On a bill, never pay: point at “Help me pay this bill” (target paybill). Her tap attaches the page and writes “Help me pay” with the paper’s name in the message box for her to send; only then help her on Chase’s website. Sharing a paper is her tap on Share.');
 LAYER.rule('*', 'Photos and Documents replace the Files app: pictures are in Photos, papers in Documents. "files": {"tab": "Photos" or "Documents", "find": …} opens the right one and rings the item.');
 
 LAYER.apply('documents', (value) => {

@@ -19,6 +19,8 @@ export interface FilesPort {
   list(input: { lease: string }): Promise<unknown>;
   preview(input: { lease: string; id: string; page: number; small?: boolean; width?: number }): Promise<unknown>;
   content(input: { lease: string; id: string }): Promise<unknown>;
+  pageText?(input: { lease: string; id: string; page: number }): Promise<unknown>;
+  sendingCopy?(input: { lease: string; id: string; page: number }): Promise<unknown>;
   pick?(input: { lease: string; kind: "photo" | "pdf" }): Promise<unknown>;
   capture?(input: { lease: string }): Promise<unknown>;
   importDownload?(input: { lease: string; name: string; type: string; website: string; since: number }): Promise<unknown>;
@@ -39,14 +41,3 @@ export interface FilesPort {
 export type FilesClient = FilesPort;
 
 export const filesPlugin = Capacitor.isPluginAvailable("GraceFiles") ? registerPlugin<FilesPort>("GraceFiles") : undefined;
-
-export function speakFileText(text: string): void {
-  const synth = typeof window !== "undefined" ? window.speechSynthesis : undefined;
-  if (!synth || typeof SpeechSynthesisUtterance !== "function") return;
-  synth.cancel();
-  synth.speak(new SpeechSynthesisUtterance(text));
-}
-
-export function cancelFileSpeech(): void {
-  if (typeof window !== "undefined") window.speechSynthesis?.cancel();
-}

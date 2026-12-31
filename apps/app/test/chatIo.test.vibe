@@ -20,7 +20,7 @@ import { initial as initialWorkspace, replyActionsWithoutAControl, tabletAgentIs
 import { actionKinds, kindsWithoutTabletControl, tabletVocabulary, vocabulary } from "../src/actionVocabulary.ts"
 import { emailAccessOf, helpWith, render, screen, type Scene } from "../src/context.vibe"
 import { createKnownSecretRedactor, createLocalPiiSession, KNOWN_SECRET_PLACEHOLDER } from "../src/localPiiSession.ts"
-import { Action, GraceScreen, Reply, tapOnlyCareActions } from "../src/reply.schema.ts"
+import { Action, GraceScreen, Reply, tapOnlyActions } from "../src/reply.schema.ts"
 import { createStreamingScreener, extractStreamingReplyText, safeStreamingText, screenStreamingText } from "../src/streamText.ts"
 
 type PlannerRuntime = Parameters<typeof configurePlannerProfile>[0]
@@ -58,6 +58,14 @@ it.live("streamText incrementally decodes JSON text fields without exposing raw 
     expect(safeStreamingText('{"text": "Your password is secret123"}')).toBeUndefined()
     expect(safeStreamingText('{"text": "Call 911 right away."}')).toBeUndefined()
     expect(safeStreamingText('{"text": "I called your daughter for you."}')).toBeUndefined()
+    // spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+    for (const words of ["I saved the Iron bistro table listing.", "I've just booked your ride.", "We’ve submitted it.", "I paid"]) {
+      expect(screenStreamingText(words, true)).toBeUndefined()
+    }
+    for (const words of ["I opened Saved.", "I have not saved it.", "The listing is in Saved."]) {
+      expect(screenStreamingText(words, true)).toBe(words)
+    }
+    expect(screenStreamingText("I saved a draft.")).toBe("I saved a draft.")
     expect(screenStreamingText("You should take 500mg ibuprofen twice daily to treat this.")).toBeUndefined()
   })
 })
@@ -80,6 +88,8 @@ it.live("Path E product plugin configures core tools and searchable appGuideSect
     await initPromise
     await Promise.resolve()
     expect(plannerProfileOf(runtime).coreTools).toEqual(["IGNORE", "NONE", "REPLY"])
+    expect(plannerProfileOf(runtime).streamCleanRepliesImmediately).toBe(true)
+    expect(plannerProfileOf(runtime).useHostCues).toBeUndefined()
     expect(runtime.character.system).toBe(`${character.system}\n\n${tabletVocabulary}`)
 
     const browserSearch = executeToolSearch(runtime, emptySearchMessage, [], {
@@ -126,6 +136,17 @@ it.live("character.json, policy.json, and android/agent.json stay compact, recon
     expect(character.system).toContain("mode=voice")
     expect(character.system).toContain("mode=typed")
     expect(GRACE_DOMAIN_GUIDE_TEXT.length).toBeGreaterThan(500)
+    // spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+    expect(GRACE_DOMAIN_GUIDE_TEXT).toContain("Yes, that's right")
+    expect(GRACE_DOMAIN_GUIDE_TEXT).toContain("Only the person’s own tap")
+    expect(GRACE_DOMAIN_GUIDE_TEXT).toContain("Never tell the person to tap the final button")
+    expect(GRACE_DOMAIN_GUIDE_TEXT).toContain("only to see options or review a price, read the result and stop")
+    expect(GRACE_DOMAIN_GUIDE_TEXT).not.toContain("Approve & submit")
+    // spec/app/execution.md, "Story: Get help on the website I chose"
+    expect(GRACE_DOMAIN_GUIDE_TEXT).toContain("Never ask the person to repeat your own action")
+    expect(GRACE_DOMAIN_GUIDE_TEXT).toContain("quote its exact visible label")
+    expect(GRACE_DOMAIN_GUIDE_TEXT).toContain("Use walkthroughStep yourself for ordinary links")
+    expect(GRACE_DOMAIN_GUIDE_TEXT).toContain("Saving a listing as a bookmark has no payment amount")
     expect(character.system).not.toMatch(/sk-[A-Za-z0-9]|AIza|AKIA|-----BEGIN/)
 
     expect(GRACE_PRODUCT_PLUGIN_NAME).toBe("@repo/app")
@@ -185,10 +206,10 @@ it.live("graceProductPlugin local PII toggle route loads on enable and unloads o
     }
     expect(PII_ENTITY_RECOGNIZER_SERVICE_NAME).toBe("pii_entity_recognizer")
     const disabled = await applyLocalPiiSetting(runtime, false)
-    expect(disabled).toEqual({ enabled: false, loaded: false })
+    expect(disabled).toEqual({ enabled: false, loaded: false, available: true })
     expect(settings.get(LOCAL_PII_ENABLED_SETTING)).toBe("false")
     const enabled = await applyLocalPiiSetting(runtime, true)
-    expect(enabled).toEqual({ enabled: true, loaded: true })
+    expect(enabled).toEqual({ enabled: true, loaded: true, available: true })
     expect(settings.get(LOCAL_PII_ENABLED_SETTING)).toBe("true")
     expect(calls).toEqual(["unload", "load"])
 
@@ -202,7 +223,7 @@ it.live("graceProductPlugin local PII toggle route loads on enable and unloads o
           : null,
       ),
     }
-    expect(await applyLocalPiiSetting(deferredRuntime, true)).toEqual({ enabled: true, loaded: true })
+    expect(await applyLocalPiiSetting(deferredRuntime, true)).toEqual({ enabled: true, loaded: true, available: true })
     expect(calls).toEqual(["unload", "load", "deferred-load"])
 
     const missingServiceRuntime = {
@@ -210,8 +231,8 @@ it.live("graceProductPlugin local PII toggle route loads on enable and unloads o
       setSetting: (key: string, value: string | boolean | null) => { settings.set(key, value) },
       getService: () => null,
     }
-    expect(await applyLocalPiiSetting(missingServiceRuntime, true)).toEqual({ enabled: true, loaded: false })
-    expect(await applyLocalPiiSetting(undefined, true)).toEqual({ enabled: true, loaded: false })
+    expect(await applyLocalPiiSetting(missingServiceRuntime, true)).toEqual({ enabled: true, loaded: false, available: false })
+    expect(await applyLocalPiiSetting(undefined, true)).toEqual({ enabled: true, loaded: false, available: false })
 
     const unloadedRuntime = {
       ...fakePlannerRuntime(),
@@ -220,7 +241,7 @@ it.live("graceProductPlugin local PII toggle route loads on enable and unloads o
         ? { setEnabled: () => Promise.resolve(), isEnabled: () => true, isLoaded: () => false }
         : null,
     }
-    expect(await applyLocalPiiSetting(unloadedRuntime, true)).toEqual({ enabled: true, loaded: false })
+    expect(await applyLocalPiiSetting(unloadedRuntime, true)).toEqual({ enabled: true, loaded: false, available: true })
 
     const throwingRuntime = {
       ...fakePlannerRuntime(),
@@ -229,7 +250,7 @@ it.live("graceProductPlugin local PII toggle route loads on enable and unloads o
         ? { setEnabled: () => Promise.reject(new Error("gguf load failed")) }
         : null,
     }
-    expect(await applyLocalPiiSetting(throwingRuntime, true)).toEqual({ enabled: true, loaded: false })
+    expect(await applyLocalPiiSetting(throwingRuntime, true)).toEqual({ enabled: true, loaded: false, available: true })
 
     const knownRedactor = createKnownSecretRedactor(["VaultPass#99"])
     const knownRuntime = {
@@ -255,11 +276,21 @@ it.live("graceProductPlugin local PII toggle route loads on enable and unloads o
     await graceProductPlugin.init?.({}, unloadedRuntime as unknown as PlannerRuntime)
     expect(await toggleRoute?.handler({ body: { enabled: true } } as never)).toEqual({
       status: 503,
-      body: { enabled: true, loaded: false },
+      body: { enabled: true, loaded: false, available: true },
     })
     expect(await toggleRoute?.handler({ body: { enabled: "yes" } } as never)).toEqual({
       status: 400,
       body: { error: "enabled must be a boolean" },
+    })
+
+    await graceProductPlugin.init?.({}, missingServiceRuntime as unknown as PlannerRuntime)
+    expect(await toggleRoute?.handler({ body: { enabled: true } } as never)).toEqual({
+      status: 503,
+      body: { enabled: true, loaded: false, available: false },
+    })
+    expect(await toggleRoute?.handler({ body: { enabled: false } } as never)).toEqual({
+      status: 200,
+      body: { enabled: false, loaded: false, available: false },
     })
 
     await graceProductPlugin.init?.({}, knownRuntime as unknown as PlannerRuntime)
@@ -350,6 +381,7 @@ it.live("The app guide returns every section whole and teaches only actions that
       "guide me on this website": "websites-and-walkthroughs",
       "fill this form": "website-forms",
       "sign in": "website-sign-in",
+      "can you look at this photo": "photos-and-papers",
     }
     for (const [query, first] of Object.entries(asked)) {
       const found = search(query)
@@ -378,8 +410,8 @@ it.live("The tablet's agent is told each action it can offer once, with its allo
       expect(times(tabletVocabulary, kind), kind).toBe(tabletAgentIsTold(kind) ? 1 : 0)
     }
     expect([...kindsWithoutTabletControl].toSorted()).toEqual([...replyActionsWithoutAControl].toSorted())
-    expect([...tapOnlyCareActions].toSorted()).toEqual([...tapOnlyReplyActions].toSorted())
-    for (const kind of tapOnlyCareActions) {
+    expect([...tapOnlyActions].toSorted()).toEqual([...tapOnlyReplyActions].toSorted())
+    for (const kind of tapOnlyActions) {
       expect(times(vocabulary, kind), kind).toBe(0)
     }
     expect(vocabulary).toContain('"kind": "forwardMessage"')
@@ -448,7 +480,7 @@ it.live("The pinned agent sends the tablet's action list once when it warms up a
 
 it.live("Path A vocabulary drops forbidden and redundant legacy aliases while keeping Reply decoding compatible", () => effect {
   try Effect.try(() => {
-    for (const forbidden of tapOnlyCareActions) {
+    for (const forbidden of tapOnlyActions) {
       expect(vocabulary).not.toContain(`"kind": "${forbidden}"`)
     }
     for (const alias of ["draftMessage", "deleteAppointment", "confirmAppointment", "cancelAppointment", "fill", "ReachNamedPage", "SortPublicListing", "SearchPublicSite", "ReadLatestRecord"]) {
@@ -501,7 +533,7 @@ it.live("render omits always() inbox and calendar dump during an active browser 
     expect(linked).toContain("Email this tablet can connect now: Gmail; Outlook or Hotmail. Not ready yet: Yahoo; iCloud; AOL; other email.")
     expect(linked).not.toContain("Settings › Account")
 
-    const signedIn = { tag: "GraceSignedIn", accountId: "margaret", email: "margaret@gmail.test", plan: planWith("PlanActive", 0, false, true) } as const
+    const signedIn = { tag: "GraceSignedIn", accountId: "margaret", email: "margaret@gmail.test", name: "", plan: planWith("PlanActive", 0, false, true) } as const
     const home = baseScene("Home", "Idle")
     const emailPage = (emailAccess: Scene["emailAccess"]): Scene => ({
       ...home, emailAccess,

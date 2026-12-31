@@ -1,4 +1,4 @@
-import { useId, type ComponentProps, type ReactNode } from "react";
+import { useId, useRef, type ComponentProps, type ReactNode } from "react";
 import { ArrowUp, ChevronDown, Image, Plus, X } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { cn, focusRing, withKeys } from "../lib/cn.ts";
@@ -260,6 +260,7 @@ export function MailCompose({
   const sending = sendStatus === "sending";
   const canSend = Boolean(onSend) && !sending && sendStatus !== "unknown" && sendStatus !== "saveFailed";
   const subjectId = useId();
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
   const recipients = (field: MailRecipientField, people: MailContact[]) => (
     <Line label={l[field]}>
       <span className="flex flex-1 flex-wrap items-center gap-2.5 py-1.5">
@@ -289,7 +290,7 @@ export function MailCompose({
       }
       {...props}
     >
-      <form className="font-sans" onSubmit={(event) => { event.preventDefault(); if (canSend) onSend?.(); }}>
+      <form className="font-sans" onSubmit={(event) => { event.preventDefault(); bodyRef.current?.focus(); }}>
         {draftError != null && (
           <MailNotice data-tablet-only="true" actionLabel={onRetryDraft && l.retry} onAction={onRetryDraft} className="mb-3">
             {draftError}
@@ -329,6 +330,7 @@ export function MailCompose({
             guide,
             "body",
             <textarea
+              ref={bodyRef}
               aria-label={l.bodyPlaceholder}
               value={body}
               placeholder={l.bodyPlaceholder}
@@ -362,7 +364,7 @@ export function MailCompose({
           {guided(
             guide,
             "send",
-            <Button type="submit" data-tablet-only="true" variant="prominent" size="pill" className={appProminent} aria-busy={sending || undefined} disabled={!canSend}>
+            <Button type="button" data-tablet-only="true" onClick={onSend} variant="prominent" size="pill" className={appProminent} aria-busy={sending || undefined} disabled={!canSend}>
               {pendingMark(sending, <ArrowUp size={22} strokeWidth={2.4} aria-hidden />)}
               {l.send}
             </Button>,

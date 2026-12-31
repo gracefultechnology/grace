@@ -363,8 +363,9 @@ the need's home and stays after its notice leaves, until the need ends. It
 sits on Settings' Email & calendar row while there is no email or an email
 account needs her to sign in again ([Notices](./notices.md) `emailNeedsYou`),
 on the Account row while [her Grace account needs her](./setup.md)
-(`accountNeedsYou`), and on the rail's Settings button for either
-(`settingsNeedsYou`).
+(`accountNeedsYou`), and on What Grace remembers while [a detail waits for her
+Keep](./savedDetails.md) (`detailsNeedHerAnswer`). The rail's Settings button
+shows it for any of the three.
 
 People who help (sidebar nav label `Helpers`, page header `People who help`) exposes Care Circle invite/revoke, Care Plan visibility, Spending limits, and the Activity / Audit log symmetrically with the Companion. Each person's independent `Can see my screen` and `Can control my screen` switches (both off by default) show only when both `videoCallingEnabled` and `remoteControlEnabled` are `true`. Account sits at the top of Settings (with `Your photo` when `videoCallingEnabled` is `true`). What Grace remembers (sidebar nav label `Memory`, page header `What Grace remembers`) exposes Saved details (`Forget this` + Undo, `Forget everything`), `Websites you've visited` + `Sign out of all websites`, and `Open Passwords`.
 
@@ -492,8 +493,9 @@ offer, so it has no sparkle and says only how photos arrive. Email’s and Calen
 are [Email across accounts](./mailboxes.md)’s and
 [Calendars across accounts](./calendars.md)’s; the other cards' statuses are
 the glances of the apps they open. The one notice at a time, and its order,
-is [Notices](./notices.md)’. The shell composes every sentence; the rules
-choose what each card says.
+is [Notices](./notices.md)’; while set-up is on the screen there is no
+no-internet banner and no Back online, since set-up is the way online. The
+shell composes every sentence; the rules choose what each card says.
 
 ### Photos says No photos yet, and how photos arrive, while it holds none
 
@@ -602,7 +604,7 @@ pure def servicesLineIsLive(kind: HS::ServicesGlanceKind): bool =
   kind == HS::VisitArrived or kind == HS::BookingPro or kind == HS::CancellingVisit or
     kind == HS::AskingPros or kind == HS::DeskLooking
 pure def callingLineIsLive(glance: CL::CallingGlance, callWith: str): bool =
-  glance == CL::OnCallWith({ onCallWho: callWith }) or glance == CL::CallingOut({ callingWho: callWith })
+  glance == CL::OnCallWith or glance == CL::CallingOut({ callingWho: callWith })
 pure def lineShown(connectivity: Connectivity, live: bool): bool = connectivity == Online or not(live)
 pure def lawOfflineRidesShowNoLiveLine(rideKind: RP::RideGlanceKind, connectivity: Connectivity): bool =
   (connectivity != Online and lineShown(connectivity, rideLineIsLive(rideKind)) implies not(rideLineIsLive(rideKind))) and
@@ -620,7 +622,7 @@ pure def lawOfflineCallingShowsNoLiveLine(glance: CL::CallingGlance, callWith: s
   (connectivity == Online implies lineShown(connectivity, callingLineIsLive(glance, callWith))) and
   not(callingLineIsLive(CL::MissedCallFrom({ missedWho: callWith }), callWith))
 pure val callWithValues = Set("david", "susan")
-pure val glanceValues = Set(CL::OnCallWith({ onCallWho: "david" }), CL::CallingOut({ callingWho: "david" }),
+pure val glanceValues = Set(CL::OnCallWith, CL::CallingOut({ callingWho: "david" }),
   CL::MissedCallFrom({ missedWho: "david" }), CL::CallableFaces)
 ```
 
@@ -687,6 +689,8 @@ work prevents a forced sleep. Android can always sleep sooner on its own.
 
 ```quint
 import nativeBridge.* from "../kinds/nativeBridge"
+pure val graceDeviceOfficialAppCall: NativeCall = { plugin: "GraceDevice", method: "officialApp", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val graceDeviceOpenOfficialAppCall: NativeCall = { plugin: "GraceDevice", method: "openOfficialApp", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
 pure val graceDevicePowerDemandCall: NativeCall = { plugin: "GraceDevice", method: "setPowerDemand", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
 pure val lowBatteryPercent: int = 15
 pure val recoveredBatteryPercent: int = 20
@@ -809,10 +813,10 @@ developer's phone, is left as Android set it up: Grace has no right to lock it.
 
 While Grace is pinned, Android starts no app in a window of its own except
 Grace and the web browsers installed on the tablet. The browser stays open to
-Grace because Grace account sign-in, Google consent on the web, billing and
-approval of a password backup open there, and Back or Home returns to Grace
-from it. The app store, Android's settings and every other app do not start,
-so nothing new can be installed or set up from them; an app store keeps
+Grace because Grace account sign-in, Google sign-in and consent on the web,
+billing and approval of a password backup open there, and Back or Home returns
+to Grace from it. The app store, Android's settings and every other app do not
+start, so nothing new can be installed or set up from them; an app store keeps
 updating the apps already installed in the background. The camera and
 document picker can open inside Grace's task and return to her. Google consent
 and sharing rely on Android opening the requested activity inside that task.
@@ -822,7 +826,8 @@ person manually pinning the screen. The option returns when support unpins the
 managed tablet. A website's link to another app, or a reminder's link to the
 calendar app, does not open it, and a website's Open email app or Open
 messages app [says the app could not open](./browserControls.md), while Open
-Grace Email still shows the connected inbox.
+Grace Email still shows the connected inbox. The Spotify tile opens the
+website and [does not ask about Spotify's own app](./shortcuts.md).
 
 ```quint
 type AndroidApp = GraceApp | WebBrowser | AppStore | AndroidSettings | OtherApps
@@ -839,6 +844,29 @@ pure def lawAPinnedTabletStartsOnlyGraceAndTheBrowser(tablet: Tablet, androidApp
 pure val tabletValues: Set[Tablet] = Set({ managed: true, heldForSupport: false }, { managed: true, heldForSupport: true },
   { managed: false, heldForSupport: false }, { managed: false, heldForSupport: true })
 pure val androidAppValues: Set[AndroidApp] = Set(GraceApp, WebBrowser, AppStore, AndroidSettings, OtherApps)
+```
+
+### On a managed tablet only Grace Passwords offers to save a password
+
+After any sign-in in Chrome or its sheet over Grace, the offer to save the
+password comes from Grace Passwords through Android's own autofill save
+confirmation, and the password reaches the vault only through that
+confirmation and Grace's native save screen, never through Grace's web
+code, its agent or its logs. Chrome's own password manager never offers: on
+a tablet Grace manages, Grace sets Chrome's managed policy that turns its
+password manager off. Android gives a device owner no way to choose the
+autofill service, so Grace OS makes Grace Passwords the tablet's autofill
+service; on a tablet without Grace OS it is chosen in Android's settings.
+Chrome passes sign-in forms to Android's autofill only once "Autofill using
+another service" is chosen in Chrome's settings, under Autofill services.
+A tablet Grace does not manage keeps Chrome's own choice.
+
+```quint
+type PasswordSaver = GracePasswordsSave | ChromePasswordManager
+pure def offersToSavePasswords(tablet: Tablet, saver: PasswordSaver): bool =
+  saver == GracePasswordsSave or not(tablet.managed)
+pure def lawAManagedTabletLetsOnlyGracePasswordsOfferToSave(tablet: Tablet, saver: PasswordSaver): bool =
+  (tablet.managed and offersToSavePasswords(tablet, saver)) implies saver == GracePasswordsSave
 ```
 
 ### A pinned tablet keeps the power menu and Home, and nothing that shares the screen
@@ -980,4 +1008,6 @@ pure def lawOnlySupportUnpinsAManagedTablet(tablet: Tablet): bool =
 ```quint
 pure val gracePrivateViewProtectCall: NativeCall = { plugin: "GracePrivateView", method: "protect", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(None), machine: reflected }
 pure val gracePrivateViewVerificationCall: NativeCall = { plugin: "GracePrivateView", method: "openVerificationApp", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(None), machine: reflected }
+pure val gracePrivateViewExpectWebsiteCall: NativeCall = { plugin: "GracePrivateView", method: "expectWebsite", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val gracePrivateViewWebsiteFieldCall: NativeCall = { plugin: "GracePrivateView", method: "websiteField", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
 ```

@@ -3,7 +3,7 @@ import { execFile, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { promisify } from "node:util";
 import { createHash } from "node:crypto";
-import { inferenceCacheFor, legacyInferenceReplayKey, type InferenceCache } from "@elizaos/cloud-worker";
+import { inferenceCacheFor, directInferenceReplayKey, type InferenceCache } from "@elizaos/cloud-worker";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -14,7 +14,9 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Test from "@alchemy.run/test/Vitest";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Logger from "effect/Logger";
 import * as Redacted from "effect/Redacted";
+import * as References from "effect/References";
 import { expect } from "vitest";
 import { hashAssetDirectory, resolveStage } from "vibestack/alchemy";
 import { createEmulatorControlClient, type RunningEmulator } from "vibestack/emulate";
@@ -125,12 +127,17 @@ async function startDatabase() {
     const sql = (statement: string) => run("psql", ["-XAt", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1", "-p", String(port), "-U", "postgres", "-c", statement]);
     const identity = wrangler.env.staging.vars.CLOUD_IDENTITY_DIGEST;
     if (!identity || !/^[a-f0-9]{64}$/.test(identity)) throw new Error("Invalid staging database identity");
-    sql(`CREATE SEQUENCE health_identity_reads;
+    sql(`CREATE ROLE cloud_worker LOGIN;
+      CREATE SEQUENCE health_identity_reads;
       CREATE VIEW cloud_identity AS
       SELECT true AS singleton, '${identity}'::text AS digest, 'staging'::text AS environment
-      WHERE nextval('health_identity_reads') > 0`);
+      WHERE nextval('health_identity_reads') > 0;
+      CREATE TABLE device_grants(key text PRIMARY KEY, revision bigint NOT NULL, state jsonb NOT NULL);
+      GRANT SELECT ON cloud_identity TO cloud_worker;
+      GRANT USAGE ON SEQUENCE health_identity_reads TO cloud_worker;
+      GRANT SELECT, UPDATE ON device_grants TO cloud_worker`);
     return {
-      origin: { scheme: "postgres", host: "127.0.0.1", port, user: "postgres", database: "postgres", password: Redacted.make("fixture") } as const,
+      origin: { scheme: "postgres", host: "127.0.0.1", port, user: "cloud_worker", database: "postgres", password: Redacted.make("fixture") } as const,
       url: `postgres://postgres@127.0.0.1:${port}/postgres`,
       sql,
       reads: () => Number(sql("SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM health_identity_reads")),
@@ -149,7 +156,8 @@ const GraceCloudWorkerdStack = Alchemy.Stack(
     state: Alchemy.localState(),
   },
   Effect.gen(function* () {
-    const { origin } = yield* database;
+    const { origin: { port: _port, ...server }, proxy } = yield* database;
+    const origin = { ...server, port: proxy.port };
     const hyperdrive = yield* Cloudflare.Hyperdrive.Connection("Hyperdrive", { origin, dev: { ...origin, sslmode: "disable" } });
     const assets = hashAssetDirectory(fixtureAssetsDir);
     const signInEmail = yield* Cloudflare.Email.SendEmail("SIGN_IN_EMAIL", {
@@ -189,12 +197,38 @@ const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   stage,
 });
 
-const database = beforeAll(Effect.promise(startDatabase));
+async function startStallingProxy(port: number) {
+  const held = new Set<net.Socket>();
+  let holds = 0;
+  const server = net.createServer((client) => {
+    client.on("error", () => client.destroy());
+    if (holds > 0) {
+      holds -= 1;
+      held.add(client);
+      client.resume();
+      return;
+    }
+    const upstream = net.connect(port, "127.0.0.1");
+    upstream.on("error", () => client.destroy());
+    client.on("close", () => upstream.destroy());
+    client.pipe(upstream).pipe(client);
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("The proxy needs a loopback TCP port");
+  const release = () => { holds = 0; for (const socket of held) socket.destroy(); held.clear(); };
+  return { port: address.port, hold: (count: number) => { holds = count; }, held: () => held.size, release, close: () => { release(); server.close(); } };
+}
+
+const database = beforeAll(Effect.promise(async () => {
+  const pg = await startDatabase();
+  return { ...pg, proxy: await startStallingProxy(pg.origin.port) };
+}));
 const stack = beforeAll(deploy(GraceCloudWorkerdStack));
 afterAll(
   Effect.gen(function* () {
     const pg = yield* database;
-    yield* destroy(GraceCloudWorkerdStack).pipe(Effect.ensuring(Effect.sync(() => pg.close())));
+    yield* destroy(GraceCloudWorkerdStack).pipe(Effect.ensuring(Effect.sync(() => { pg.proxy.close(); pg.close(); })));
     fs.rmSync(fixtureAssetsDir, { recursive: true, force: true });
   }),
 );
@@ -252,6 +286,84 @@ test("boots Grace Cloud in local workerd and serves assetlinks, SPA assets, CSP,
   expect(pg.reads()).toBeGreaterThan(reads);
 }));
 
+// spec/cloud/index.md, "Grace Android completes email sign-in and manages its device credential"
+test("the deployed Worker carries tablet sign-ins an earlier release stored under its own names, a page at a time", Effect.gen(function* () {
+  const url = (yield* stack)?.url;
+  if (!url) throw new Error("Missing local workerd URL");
+  const pg = yield* database;
+  const tick = () => Effect.promise(() => requestWithHost(url, apiHost, "/cdn-cgi/local/scheduled"));
+  const stored = () => pg.sql("SELECT key || ' ' || revision || ' ' || state::text FROM device_grants WHERE key NOT LIKE 'many-%' ORDER BY key").split("\n");
+  const earlier = () => Number(pg.sql("SELECT count(*) FROM device_grants WHERE state->'phase'->>'tag' = 'LegacyActive' OR state->'origin'->>'tag' = 'LegacyGrant'"));
+  const current = ['approved 4 {"phase": {"tag": "Active", "userId": "u1"}, "origin": {"tag": "ApprovedGrant"}}', 'waiting 1 {"phase": {"tag": "Pending"}, "origin": {"tag": "ApprovedGrant"}}'];
+  pg.sql(`INSERT INTO device_grants VALUES
+    ('approved', 4, '{"phase":{"tag":"Active","userId":"u1"},"origin":{"tag":"ApprovedGrant"}}'),
+    ('earlier-both', 7, '{"phase":{"tag":"LegacyActive","userId":"u2","keyHash":"k2"},"origin":{"tag":"LegacyGrant","at":3},"clientId":"grace"}'),
+    ('earlier-origin', 2, '{"phase":{"tag":"Active","userId":"u3"},"origin":{"tag":"LegacyGrant"}}'),
+    ('waiting', 1, '{"phase":{"tag":"Pending"},"origin":{"tag":"ApprovedGrant"}}')`);
+  yield* tick();
+  const carried = [
+    current[0],
+    'earlier-both 8 {"phase": {"tag": "ImportedActive", "userId": "u2", "keyHash": "k2"}, "origin": {"at": 3, "tag": "ImportedGrant"}, "clientId": "grace"}',
+    'earlier-origin 3 {"phase": {"tag": "Active", "userId": "u3"}, "origin": {"tag": "ImportedGrant"}}',
+    current[1],
+  ];
+  expect(stored()).toEqual(carried);
+  yield* tick();
+  expect(stored()).toEqual(carried);
+
+  pg.sql(`INSERT INTO device_grants SELECT 'many-' || n, 1, '{"phase":{"tag":"LegacyActive"},"origin":{"tag":"LegacyGrant"}}' FROM generate_series(1, 250) n`);
+  yield* tick();
+  expect(earlier()).toBe(50);
+  yield* tick();
+  expect(earlier()).toBe(0);
+  expect(stored()).toEqual(carried);
+}));
+
+// spec/cloud/index.md, "Grace Android completes email sign-in and manages its device credential"
+test("a database connection that never answers holds up neither the minute's other work nor the next minute", Effect.gen(function* () {
+  const url = (yield* stack)?.url;
+  if (!url) throw new Error("Missing local workerd URL");
+  const pg = yield* database;
+  yield* Effect.addFinalizer(() => Effect.sync(() => pg.proxy.release()));
+  const tick = () => requestWithHost(url, apiHost, "/cdn-cgi/local/scheduled");
+  const reads = pg.reads();
+  pg.proxy.hold(1);
+  const oneHeld = tick();
+  yield* Effect.promise(() => expect.poll(() => pg.reads(), { timeout: 20_000 }).toBeGreaterThan(reads));
+  expect(pg.proxy.held()).toBe(1);
+  yield* Effect.promise(() => oneHeld);
+
+  pg.proxy.hold(Number.POSITIVE_INFINITY);
+  expect((yield* Effect.promise(tick)).status).toBe(200);
+  expect(pg.proxy.held()).toBeGreaterThan(1);
+  pg.proxy.release();
+  pg.sql(`INSERT INTO device_grants VALUES ('after-stall', 1, '{"phase":{"tag":"LegacyActive"},"origin":{"tag":"LegacyGrant"}}')`);
+  yield* Effect.promise(tick);
+  expect(pg.sql("SELECT state->'phase'->>'tag' FROM device_grants WHERE key = 'after-stall'")).toBe("ImportedActive");
+}).pipe(Effect.scoped));
+
+// spec/cloud/index.md, "Grace Android completes email sign-in and manages its device credential"
+test("a rewriting that cannot succeed is logged with its cause and without the database address", Effect.gen(function* () {
+  const pg = yield* database;
+  const { keepEarlierTabletsSignedIn } = yield* Effect.promise(async () =>
+    await import(pathToFileURL(path.join(cloudDir, "dist/src/importedGrants.js")).href) as { keepEarlierTabletsSignedIn: (env: Record<string, unknown>) => Effect.Effect<void> });
+  const { CLOUD_IDENTITY_DIGEST, CLOUD_ENVIRONMENT } = wrangler.env.staging.vars;
+  const env = { CLOUD_IDENTITY_DIGEST, CLOUD_ENVIRONMENT, DATABASE_URL: `postgres://cloud_worker:fixture@127.0.0.1:${pg.origin.port}/postgres` };
+  const logged = (bindings: Record<string, unknown>) => Effect.gen(function* () {
+    const entries: unknown[] = [];
+    const capture = Logger.make(({ logLevel, message, fiber }) => { entries.push([logLevel, message, fiber.getRef(References.CurrentLogAnnotations)]); });
+    yield* keepEarlierTabletsSignedIn(bindings).pipe(Effect.provide(Logger.layer([capture])));
+    return entries;
+  });
+  const refused = (facts: Record<string, string>) => [["Error", ["Tablet sign-ins from an earlier release were not carried"], facts]];
+  expect(yield* logged(env)).toEqual([]);
+  expect(yield* logged({ ...env, CLOUD_IDENTITY_DIGEST: "0".repeat(64) })).toEqual(refused({ problem: "the database is not this environment's" }));
+  expect(yield* logged({ ...env, DATABASE_URL: undefined })).toEqual(refused({ problem: "no database is configured" }));
+  pg.sql("REVOKE UPDATE ON device_grants FROM cloud_worker");
+  yield* Effect.addFinalizer(() => Effect.sync(() => pg.sql("GRANT UPDATE ON device_grants TO cloud_worker")));
+  expect(yield* logged(env)).toEqual(refused({ problem: "the database refused", operation: "query", code: "42501" }));
+}).pipe(Effect.scoped));
+
 test('retire prepaid speech and chat after preserving each account’s receipts (spec/app/conversation.md, "Story: Talk with Grace through her cloud voice")', Effect.scoped(Effect.gen(function* () {
   const pg = yield* database;
   const { CLOUD_IDENTITY_DIGEST: digest, PUBLIC_API_ORIGIN, WEB_ORIGIN } = wrangler.env.staging.vars;
@@ -284,8 +396,14 @@ test('retire prepaid speech and chat after preserving each account’s receipts 
   const hello = digestOf("hello");
   const speak = digestOf("speak");
   const retry = digestOf("retry");
+  const archived = digestOf("archived");
   const requests = `${namespace}request:customer:`;
-  pg.sql(`CREATE TABLE cached_admission_cutover(singleton boolean PRIMARY KEY, epoch text, sealed boolean);
+  const earlierArchive = `${cache.prefix}legacy:replay:customer:`;
+  yield* Effect.promise(() => cache.command(["HSET", earlierArchive + "inference", archived, "chargeable", hello, "chargeable"]));
+  yield* Effect.promise(() => cache.command(["HSET", earlierArchive + "speech", archived, "free"]));
+  pg.sql(`CREATE TABLE organizations(id text PRIMARY KEY);
+    INSERT INTO organizations VALUES ('customer'),('someone-else');
+    CREATE TABLE cached_admission_cutover(singleton boolean PRIMARY KEY, epoch text, sealed boolean);
     CREATE TABLE cached_service_tickets(hold_key text PRIMARY KEY,organization_id text,service text,request_fingerprint text,receipt text,reconciled_at bigint,cache_pruned_at bigint);
     INSERT INTO cached_admission_cutover VALUES (true,'epoch-a',true);
     INSERT INTO cached_service_tickets VALUES ('a','customer','chat','${requests}chat:${hello}','{"kind":"known","actual":9}',1,1),
@@ -335,9 +453,9 @@ test('retire prepaid speech and chat after preserving each account’s receipts 
   expect(yield* Effect.promise(() => cache.command(["EVAL", activate, 1, namespace, "epoch-a"]))).toBe(0);
   yield* Effect.promise(retire);
   expect(yield* Effect.promise(() => cache.command(["GET", namespace + "ledger"]))).toBeNull();
-  expect(yield* Effect.promise(() => cache.command(["HGET", legacyInferenceReplayKey(cache, "customer", "inference"), hello]))).toBe("chargeable");
-  expect(yield* Effect.promise(() => cache.command(["HMGET", legacyInferenceReplayKey(cache, "customer", "speech"), speak, retry]))).toEqual(["free", "chargeable"]);
-  expect(yield* Effect.promise(() => cache.command(["EXISTS", legacyInferenceReplayKey(cache, "someone-else", "speech")]))).toBe(0);
+  expect(yield* Effect.promise(() => cache.command(["HMGET", directInferenceReplayKey(cache, "customer", "inference"), hello, archived]))).toEqual(["chargeable", "chargeable"]);
+  expect(yield* Effect.promise(() => cache.command(["HMGET", directInferenceReplayKey(cache, "customer", "speech"), speak, retry, archived]))).toEqual(["free", "chargeable", "free"]);
+  expect(yield* Effect.promise(() => cache.command(["EXISTS", directInferenceReplayKey(cache, "someone-else", "speech")]))).toBe(0);
   const recorded = yield* Effect.promise(() => restControl.requests({ method: "POST", path: "/" }));
   expect(recorded.length).toBeGreaterThan(0);
 })), 150_000);

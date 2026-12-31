@@ -238,6 +238,14 @@ button, input, textarea {
   width: auto;
 }
 
+.ig-sidebar-brand svg:first-child, .ig-sidebar.narrow .ig-sidebar-brand svg:last-child {
+  display: none;
+}
+
+.ig-sidebar.narrow .ig-sidebar-brand svg:first-child {
+  display: block;
+}
+
 .ig-sidebar.narrow .ig-nav-label {
   display: none;
 }
@@ -320,7 +328,7 @@ button, input, textarea {
   top: 0;
   bottom: 0;
   left: var(--nav-narrow-width);
-  width: 397px;
+  width: min(397px, 100vw - var(--nav-narrow-width));
   background: var(--ig-elevated-background);
   border-right: 1px solid var(--ig-separator);
   border-radius: 0 16px 16px 0;
@@ -353,6 +361,7 @@ button, input, textarea {
 
 .ig-search-input {
   flex: 1;
+  min-width: 0;
   border: 0;
   background: transparent;
   font-size: 15px;
@@ -567,6 +576,8 @@ button, input, textarea {
 }
 
 .ig-icon-btn {
+  background: transparent;
+  border: 0;
   width: 40px;
   height: 40px;
   display: inline-flex;
@@ -679,6 +690,7 @@ button, input, textarea {
 
 .ig-profile-top-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 14px;
   margin-bottom: 16px;
@@ -708,6 +720,7 @@ button, input, textarea {
 
 .ig-profile-stats {
   display: flex;
+  flex-wrap: wrap;
   gap: 32px;
   margin-bottom: 14px;
   font-size: 15px;
@@ -735,9 +748,25 @@ button, input, textarea {
   cursor: pointer;
 }
 
-.ig-profile-tab[aria-selected="true"] {
+.ig-profile-tab[aria-current="page"] {
   color: var(--ig-primary-text);
   border-top-color: var(--ig-primary-text);
+}
+
+.ig-reel {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 12px;
+  width: min(100%, 320px);
+  margin: auto;
+}
+
+.ig-reel video {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: 12px;
+  grid-column: 1 / -1;
 }
 
 .ig-grid-3 {
@@ -788,6 +817,59 @@ button, input, textarea {
   align-items: center;
   justify-content: center;
   position: relative;
+}
+
+.ig-local-dialog {
+  width: min(400px, 92vw);
+  padding: 0;
+  border: 0;
+  overflow: auto;
+}
+
+.ig-local-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.65);
+}
+
+.ig-local-dialog .ig-more-item {
+  justify-content: center;
+}
+
+.ig-local-dialog textarea {
+  min-height: 84px;
+  resize: vertical;
+  outline: revert;
+}
+
+@media (max-width: 900px) {
+  .ig-sidebar {
+    width: var(--nav-narrow-width);
+  }
+  .ig-sidebar .ig-nav-label, .ig-right-rail {
+    display: none;
+  }
+  .ig-sidebar-brand svg:first-child {
+    display: block;
+    max-width: 100%;
+  }
+  .ig-sidebar-brand svg:last-child {
+    display: none;
+  }
+  .ig-main {
+    margin-left: var(--nav-narrow-width);
+    min-width: 0;
+    padding-inline: 10px;
+  }
+  .ig-profile-header, .ig-profile-stats, .ig-profile-tabs {
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .ig-profile-header {
+    padding: 8px 4px 24px;
+  }
+  .ig-profile-avatar {
+    width: 80px;
+    height: 80px;
+  }
 }
 
 .ig-dialog-head h2 {

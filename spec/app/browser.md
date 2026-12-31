@@ -146,9 +146,10 @@ pure def closeBrowser(b: Browser): Browser = {
 ## Story: Sign in on the website I am on
 
 > On a website, I sign in on the page I am on, as Grace shows me: "Tap the
-> password box, then type your password." Android offers my saved login in
-> that box. Grace reads nothing of the page while I type a password or a
-> code, and once I'm signed in she carries on with me on the same tab.
+> password box, then type your password." If I saved the login, I show or
+> copy it in Passwords, then type or paste it in that box. Grace reads nothing
+> of the page while I type a password or a code, and once I'm signed in she
+> carries on with me on the same tab.
 
 ### The browser knows when a password or code box has focus, and each change of focus changes the page
 
@@ -503,7 +504,8 @@ pure def sometimesAHungLoadOffersReload(b: Browser): bool = activeTab(b).load ==
 ### Opened offline, the browser shows the offline page, never a blank page
 
 Internet opens whether or not the tablet is connected. A network that asks
-for its sign-in counts as connected here, so its sign-in page can show. While
+for its sign-in counts as not connected here, because it holds back every
+website and its own page [cannot open](./network.md#a-network-that-needs-web-sign-in-says-the-tablet-cannot-open-its-page). While
 the tablet is not connected, the page area shows Grace's offline page in the browser's own grey, never a
 blank or black page and never plum, in Camilla's words: "Not connected to the
 internet" over "Websites need the internet." ("Connected, but no internet"
@@ -570,11 +572,14 @@ page still loading, one that failed and one blocked for security never show
 it, and every new load, Back, Forward and reload takes it away until that
 load ends. While the person types an address the bar shows her draft, not
 the page's address, so the padlock is hidden until she submits or dismisses
-it. An `http://` address, typed or followed from a page, opens as any
-other: the adapter reports its connection as not secure, so the page loads
-without the padlock. On the tablet the surface refuses every certificate
-error and all mixed content, so the adapter reports a page that loaded at an
-`https://` address as secure. Decision: the prototype draws the padlock in every address bar,
+it. A page that loads at an `http://` address is reported as not secure and
+has no padlock. The tablet allows no unencrypted connection. There an
+`http://` address, typed or followed from a page, is tried once at its
+`https://` address. When that loads, the bar shows the `https://` address
+and the padlock. A website with no secure version does not open, and Grace
+shows that the page failed. On the tablet the surface refuses every
+certificate error and all mixed content, so the adapter reports a page that
+loaded at an `https://` address as secure. Decision: the prototype draws the padlock in every address bar,
 even on an empty new tab (`prototype/grace.js` `drawTabs`); that is
 a drawing shortcut, not product behavior, since an origin is never itself
 proof that a website is safe.

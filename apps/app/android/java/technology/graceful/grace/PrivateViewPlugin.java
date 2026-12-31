@@ -51,13 +51,42 @@ public final class PrivateViewPlugin extends Plugin {
   String text = call.getString("text", "");
   Activity activity = getActivity();
   if (activity == null || activity.isDestroyed() || activity.isFinishing() || text.isEmpty()) {
-   call.resolve(new JSObject().put("redacted", text).put("replacementCount", 0));
+   call.resolve(new JSObject().put("redacted", text).put("replacementCount", 0).put("outcome", text.isEmpty() ? "checked" : "unavailable"));
    return;
   }
   GraceKnownSecretRedactor.Result result = GraceKnownSecretRedactor.redact(activity, text);
   call.resolve(new JSObject()
    .put("redacted", result.redacted)
-   .put("replacementCount", result.replacementCount));
+   .put("replacementCount", result.replacementCount)
+   .put("outcome", result.outcome));
+ }
+
+ private GracePrivateField fields;
+
+ @Override public void load() {
+  fields = new GracePrivateField(getBridge().getWebView(), (website, focused) -> {
+   JSObject changed = new JSObject().put("focused", focused);
+   for (String key : new String[] { "owner", "session", "epoch", "id" }) changed.put(key, website.opt(key));
+   notifyListeners("websiteFieldChanged", changed);
+  });
+ }
+
+ // spec/app/browser.md, "The browser knows when a password or code box has focus, and each change of focus changes the page"
+ @PluginMethod public void expectWebsite(PluginCall call) {
+  onTheMainThread(call, () -> {
+   fields.expect(call.getData());
+   call.resolve();
+  });
+ }
+
+ @PluginMethod public void websiteField(PluginCall call) {
+  onTheMainThread(call, () -> fields.ask(call.getString("id", ""), call::resolve));
+ }
+
+ private void onTheMainThread(PluginCall call, Runnable action) {
+  Activity activity = getActivity();
+  if (activity == null || fields == null) call.reject("Private view is unavailable");
+  else runOnMain(activity, action);
  }
 
  private PaymentCards cards;

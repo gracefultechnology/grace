@@ -71,6 +71,7 @@ overrides:
   typescript: ^6.0.3
   unenv: 2.0.0-rc.24
   workerd: 1.20261113.1
+  ws: ">=8.23.2"
 
 # madge 8 declares TypeScript 5 as an optional peer; it reads TypeScript 6
 # projects through --ts-config all the same.
